@@ -133,3 +133,110 @@ describe('computeImplicitDeleteEdges: custom resource before its handler policy 
     expect(computeImplicitDeleteEdges(resources)).toEqual([]);
   });
 });
+
+describe('computeImplicitDeleteEdges: custom resource before its handler runtime (#7208)', () => {
+  const vpcStack = (): Record<string, DeleteOrderingResource> => ({
+    Vpc: { resourceType: 'AWS::EC2::VPC', physicalId: 'vpc' },
+    Subnet: { resourceType: 'AWS::EC2::Subnet', physicalId: 'subnet', dependencies: ['Vpc'] },
+    Sg: { resourceType: 'AWS::EC2::SecurityGroup', physicalId: 'sg', dependencies: ['Vpc'] },
+    VpcS3: { resourceType: 'AWS::EC2::VPCEndpoint', physicalId: 'vpce', dependencies: ['Vpc'] },
+    Nat: { resourceType: 'AWS::EC2::NatGateway', physicalId: 'nat', dependencies: ['Subnet'] },
+    Egress: { resourceType: 'AWS::EC2::SecurityGroupEgress', physicalId: 'e', dependencies: ['Sg'] },
+    Role: { resourceType: 'AWS::IAM::Role', physicalId: 'role' },
+    Handler: {
+      resourceType: 'AWS::Lambda::Function',
+      physicalId: 'fn',
+      properties: { VpcConfig: { SubnetIds: ['subnet'], SecurityGroupIds: ['sg'] } },
+      dependencies: ['Role', 'Subnet', 'Sg'],
+    },
+    Cr: { resourceType: 'Custom::Probe', physicalId: 'cr', dependencies: ['Handler'] },
+  });
+
+  it('orders a VPC-handled custom resource before every network-path resource', () => {
+    expect(computeImplicitDeleteEdges(vpcStack())).toEqual(
+      expect.arrayContaining([
+        { before: 'Cr', after: 'VpcS3' },
+        { before: 'Cr', after: 'Nat' },
+        { before: 'Cr', after: 'Egress' },
+      ])
+    );
+    expect(computeImplicitDeleteEdges(vpcStack())).toHaveLength(3);
+  });
+
+  it('reads a VPC handler from a subnet dependency when VpcConfig is unreadable', () => {
+    const resources = vpcStack();
+    resources.Handler = { ...resources.Handler!, properties: {} };
+    expect(computeImplicitDeleteEdges(resources)).toHaveLength(3);
+  });
+
+  it('reads a VPC handler from VpcConfig when its subnets are not in the stack', () => {
+    const resources = vpcStack();
+    // Imported subnet ids: the record names no subnet resource.
+    resources.Handler = { ...resources.Handler!, dependencies: ['Role'] };
+    expect(computeImplicitDeleteEdges(resources)).toHaveLength(3);
+  });
+
+  it('adds no network edge for a handler outside a VPC', () => {
+    const resources = vpcStack();
+    resources.Handler = { ...resources.Handler!, properties: {}, dependencies: ['Role'] };
+    expect(computeImplicitDeleteEdges(resources)).toEqual([]);
+  });
+
+  it('follows a provider framework to the Lambda it invokes, for its policies and its VPC', () => {
+    const resources = vpcStack();
+    // The framework's onEvent Lambda is outside the VPC; the user handler is in it.
+    resources.Framework = {
+      resourceType: 'AWS::Lambda::Function',
+      physicalId: 'framework',
+      dependencies: ['FrameworkRole', 'Handler'],
+    };
+    resources.FrameworkRole = { resourceType: 'AWS::IAM::Role', physicalId: 'frole' };
+    resources.HandlerGrants = {
+      resourceType: 'AWS::IAM::Policy',
+      physicalId: 'hg',
+      dependencies: ['Role'],
+    };
+    resources.Cr = { ...resources.Cr!, dependencies: ['Framework'] };
+    const edges = computeImplicitDeleteEdges(resources);
+    expect(edges).toEqual(
+      expect.arrayContaining([
+        { before: 'Cr', after: 'HandlerGrants' },
+        { before: 'Cr', after: 'VpcS3' },
+      ])
+    );
+  });
+
+  it('covers a state machine handler role (the provider framework waiter)', () => {
+    const resources: Record<string, DeleteOrderingResource> = {
+      SmRole: { resourceType: 'AWS::IAM::Role', physicalId: 'smrole' },
+      SmGrants: { resourceType: 'AWS::IAM::Policy', physicalId: 'smg', dependencies: ['SmRole'] },
+      Waiter: {
+        resourceType: 'AWS::StepFunctions::StateMachine',
+        physicalId: 'sm',
+        dependencies: ['SmRole'],
+      },
+      Framework: {
+        resourceType: 'AWS::Lambda::Function',
+        physicalId: 'framework',
+        dependencies: ['Waiter'],
+      },
+      Cr: { resourceType: 'Custom::Probe', physicalId: 'cr', dependencies: ['Framework'] },
+    };
+    expect(computeImplicitDeleteEdges(resources)).toEqual([{ before: 'Cr', after: 'SmGrants' }]);
+  });
+
+  it('skips a network edge that would close a cycle', () => {
+    const resources = vpcStack();
+    // The endpoint's policy names the custom resource's output.
+    resources.VpcS3 = { ...resources.VpcS3!, dependencies: ['Vpc', 'Cr'] };
+    const edges = computeImplicitDeleteEdges(resources);
+    expect(edges).not.toContainEqual({ before: 'Cr', after: 'VpcS3' });
+    expect(edges).toHaveLength(2);
+  });
+
+  it('adds nothing without a custom resource', () => {
+    const resources = vpcStack();
+    delete resources.Cr;
+    expect(computeImplicitDeleteEdges(resources)).toEqual([]);
+  });
+});

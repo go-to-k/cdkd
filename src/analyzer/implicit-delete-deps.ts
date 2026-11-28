@@ -190,13 +190,13 @@ export function extractReferencedAlarmNames(alarmRule: string): string[] {
  * We therefore emit an edge making the composite alarm delete BEFORE every
  * alarm its `AlarmRule` references (handling composite-of-composite too).
  *
- * It also deletes a custom resource BEFORE each IAM policy attached to its
- * ServiceToken Lambda's role (go-to-k/cdkd#7208), the delete-side mirror of
- * `DagBuilder`'s custom-resource policy edge: the handler's `Delete` call needs
- * the policy's grants. The recorded `dependencies` carry the chain (custom
- * resource -> Lambda -> role <- policy), since a record's properties hold
- * resolved values and no `Ref`. An edge that would close a cycle is skipped, as
- * `DagBuilder` skips one, so the delete graph stays acyclic.
+ * It also deletes a custom resource BEFORE what its handler runs on
+ * (go-to-k/cdkd#7208): each IAM policy on a handler's role (the delete-side
+ * mirror of `DagBuilder`'s custom-resource policy edge) and, for a handler in a
+ * VPC, the stack's network path. The recorded `dependencies` carry the chain
+ * (custom resource -> Lambda -> role <- policy), since a record's properties
+ * hold resolved values and no `Ref`. An edge that would close a cycle is
+ * skipped, as `DagBuilder` skips one, so the delete graph stays acyclic.
  *
  * @param resources logical id -> resource (the subset of resources participating
  *   in the delete). Only entries whose logical id is a key in this record are
@@ -210,7 +210,7 @@ export function computeImplicitDeleteEdges(
   context: Record<string, DeleteOrderingResource> = resources
 ): ImplicitDeleteEdge[] {
   const edges = computeAlarmRuleEdges(resources);
-  edges.push(...computeCustomResourcePolicyEdges(resources, context, edges));
+  edges.push(...computeCustomResourceRuntimeEdges(resources, context, edges));
   return edges;
 }
 
@@ -252,7 +252,64 @@ function computeAlarmRuleEdges(
   return edges;
 }
 
-function computeCustomResourcePolicyEdges(
+/** What a custom resource's handler can run as, followed from the resource. */
+const HANDLER_TYPES: ReadonlySet<string> = new Set([
+  'AWS::Lambda::Function',
+  'AWS::Lambda::Alias',
+  'AWS::Lambda::Version',
+  'AWS::StepFunctions::StateMachine',
+]);
+
+/**
+ * The network path a VPC handler reaches AWS through (go-to-k/cdkd#7208): the
+ * handler's `Delete` answers through S3 and calls the service it manages, so
+ * an endpoint, a NAT gateway, a route or an egress rule deleted from under it
+ * times the call out. Nothing in the template references these from the
+ * handler, so no recorded dependency orders them.
+ */
+const HANDLER_NETWORK_PATH_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EC2::VPCEndpoint',
+  'AWS::EC2::NatGateway',
+  'AWS::EC2::Route',
+  'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::EC2::InternetGateway',
+  'AWS::EC2::VPCGatewayAttachment',
+  'AWS::EC2::EgressOnlyInternetGateway',
+  'AWS::EC2::SecurityGroupEgress',
+  'AWS::EC2::NetworkAclEntry',
+  'AWS::EC2::SubnetNetworkAclAssociation',
+  'AWS::EC2::TransitGatewayAttachment',
+  'AWS::EC2::TransitGatewayVpcAttachment',
+  'AWS::EC2::TransitGatewayRoute',
+  'AWS::EC2::TransitGatewayRouteTableAssociation',
+  'AWS::EC2::TransitGatewayRouteTablePropagation',
+  'AWS::EC2::VPCDHCPOptionsAssociation',
+  'AWS::Route53Resolver::ResolverRuleAssociation',
+]);
+
+function isVpcHandler(
+  handler: DeleteOrderingResource,
+  own: (id: string) => DeleteOrderingResource | undefined
+): boolean {
+  if (handler.resourceType !== 'AWS::Lambda::Function') return false;
+  const vpcConfig: unknown = handler.properties?.['VpcConfig'];
+  if (typeof vpcConfig === 'object' && vpcConfig !== null) {
+    const subnets: unknown = (vpcConfig as Record<string, unknown>)['SubnetIds'];
+    if (Array.isArray(subnets) && subnets.length > 0) return true;
+  }
+  return recordedDependencies(handler).some((d) => own(d)?.resourceType === 'AWS::EC2::Subnet');
+}
+
+/**
+ * A custom resource's handler runs during its `Delete`, so what it runs on
+ * goes after it (go-to-k/cdkd#7208): every IAM policy on the role of a
+ * handler the resource reaches (its ServiceToken Lambda, and through a
+ * provider framework the Lambdas and state machines it invokes), and, when a
+ * handler runs in a VPC, every network-path resource of the stack
+ * ({@link HANDLER_NETWORK_PATH_TYPES}). A level-by-level delete gave this
+ * order by accident; an event-driven one deletes such a resource at once.
+ */
+function computeCustomResourceRuntimeEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource>,
   existing: readonly ImplicitDeleteEdge[]
@@ -261,21 +318,29 @@ function computeCustomResourcePolicyEdges(
     Object.prototype.hasOwnProperty.call(bag, id) && typeof bag[id] === 'object' && bag[id] !== null
       ? bag[id]
       : undefined;
+  const inContext = (id: string) => own(context, id);
+
+  const customResources = Object.entries(resources).filter(
+    ([, r]) => typeof r === 'object' && r !== null && isCustomResourceType(r.resourceType)
+  );
+  // No custom resource, no work: an ordinary delete pays nothing for this.
+  if (customResources.length === 0) return [];
 
   // roleId -> the participating policies attached to it.
   const policiesOfRole = new Map<string, string[]>();
-  for (const [policyId, policy] of Object.entries(resources)) {
-    if (typeof policy !== 'object' || policy === null) continue;
-    if (!IAM_ROLE_POLICY_TYPES.has(policy.resourceType)) continue;
-    for (const roleId of recordedDependencies(policy)) {
-      if (own(context, roleId)?.resourceType !== 'AWS::IAM::Role') continue;
+  const networkPath: string[] = [];
+  for (const [id, r] of Object.entries(resources)) {
+    if (typeof r !== 'object' || r === null) continue;
+    if (HANDLER_NETWORK_PATH_TYPES.has(r.resourceType)) networkPath.push(id);
+    if (!IAM_ROLE_POLICY_TYPES.has(r.resourceType)) continue;
+    for (const roleId of recordedDependencies(r)) {
+      if (inContext(roleId)?.resourceType !== 'AWS::IAM::Role') continue;
       const list = policiesOfRole.get(roleId) ?? [];
-      list.push(policyId);
+      list.push(id);
       policiesOfRole.set(roleId, list);
     }
   }
-  // No policy, no work: an ordinary delete pays nothing for this.
-  if (policiesOfRole.size === 0) return [];
+  if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
 
   const edges: ImplicitDeleteEdge[] = [];
   // Delete-before adjacency over `context`, built on the first candidate.
@@ -320,25 +385,40 @@ function computeCustomResourcePolicyEdges(
     }
     return false;
   };
+  const addEdge = (crId: string, targetId: string): void => {
+    if (targetId === crId) return;
+    if (before === undefined) buildBefore();
+    if (before!.get(crId)?.has(targetId)) return;
+    // The target already goes before the custom resource: an edge back would
+    // close a cycle.
+    if (reaches(targetId, crId)) return;
+    addBefore(crId, targetId);
+    edges.push({ before: crId, after: targetId });
+  };
 
-  for (const [crId, cr] of Object.entries(resources)) {
-    if (typeof cr !== 'object' || cr === null || !isCustomResourceType(cr.resourceType)) continue;
-    for (const lambdaId of recordedDependencies(cr)) {
-      const lambda = own(context, lambdaId);
-      if (lambda?.resourceType !== 'AWS::Lambda::Function') continue;
-      for (const roleId of recordedDependencies(lambda)) {
-        for (const policyId of policiesOfRole.get(roleId) ?? []) {
-          if (policyId === crId) continue;
-          if (before === undefined) buildBefore();
-          if (before!.get(crId)?.has(policyId)) continue;
-          // The policy already goes before the custom resource: an edge back
-          // would close a cycle.
-          if (reaches(policyId, crId)) continue;
-          addBefore(crId, policyId);
-          edges.push({ before: crId, after: policyId });
-        }
+  for (const [crId, cr] of customResources) {
+    // The handlers the resource reaches, through handler types only.
+    const handlers = new Set<string>();
+    const queue = recordedDependencies(cr).filter((d) =>
+      HANDLER_TYPES.has(inContext(d)?.resourceType ?? '')
+    );
+    while (queue.length > 0) {
+      const id = queue.pop()!;
+      if (handlers.has(id)) continue;
+      handlers.add(id);
+      for (const dep of recordedDependencies(inContext(id))) {
+        if (HANDLER_TYPES.has(inContext(dep)?.resourceType ?? '')) queue.push(dep);
       }
     }
+    let inVpc = false;
+    for (const handlerId of handlers) {
+      const handler = inContext(handlerId)!;
+      if (isVpcHandler(handler, inContext)) inVpc = true;
+      for (const roleId of recordedDependencies(handler)) {
+        for (const policyId of policiesOfRole.get(roleId) ?? []) addEdge(crId, policyId);
+      }
+    }
+    if (inVpc) for (const targetId of networkPath) addEdge(crId, targetId);
   }
   return edges;
 }

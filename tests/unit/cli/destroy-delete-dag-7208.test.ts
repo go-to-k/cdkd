@@ -130,6 +130,28 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
     expect(r.started.size).toBe(7);
   });
 
+  it('keeps the network path of a VPC handler until its custom resource is gone (destroy-interrupt shape)', async () => {
+    // A custom resource on a VPC Lambda answers through an S3 gateway
+    // endpoint that nothing references: event-driven, the endpoint was
+    // deleted beside the custom resource and the handler timed out.
+    const state = makeState({
+      Vpc: { type: 'AWS::EC2::VPC' },
+      Subnet: { type: 'AWS::EC2::Subnet', deps: ['Vpc'] },
+      Sg: { type: 'AWS::EC2::SecurityGroup', deps: ['Vpc'] },
+      VpcS3: { type: 'AWS::EC2::VPCEndpoint', deps: ['Vpc'] },
+      Role: { type: 'AWS::IAM::Role' },
+      HandlerFn: {
+        type: 'AWS::Lambda::Function',
+        deps: ['Role', 'Subnet', 'Sg'],
+        props: { VpcConfig: { SubnetIds: ['subnet'], SecurityGroupIds: ['sg'] } },
+      },
+      CrProbe: { type: 'Custom::Probe', deps: ['HandlerFn'] },
+    });
+    const r = await run(state, { delayMs: { CrProbe: 30 } });
+    expect(r.before('CrProbe', 'VpcS3')).toBe(true);
+    expect(r.before('CrProbe', 'HandlerFn')).toBe(true);
+  });
+
   it('starts no new delete once interrupted, and finishes the ones in flight', async () => {
     const state = makeState({
       C: { type: 'AWS::SQS::Queue' },
