@@ -44,8 +44,9 @@
  *    (#7193), so it must be REPORTED (`unverifiableNoEchoRecords`, and its
  *    per-record warning), never counted clean. A record under `R` is never
  *    reported. A clean one under `G` may be: with no positions recorded,
- *    nothing tells it from a pre-v11 record (`applyNoEchoPersist`: a carried
- *    record gains no empty `noEchoLeaves`).
+ *    nothing tells it from a pre-v11 record (`applyNoEchoPersist`: a dropped
+ *    record gains no empty `noEchoLeaves`). That is the fail-safe direction,
+ *    and #7224 tracks the false finding for a record this cdkd wrote.
  *
  * Not claimed, each a stated limit rather than a case:
  * - a `plain` record under `G` through `cdkd scrub`: nothing in the run knows
@@ -471,7 +472,7 @@ async function problemsFor(writer: Writer, c: Case, index: number, form: Form): 
       // A record today's template positions is never unverifiable. One it
       // does not position MAY be reported though clean: with no positions,
       // nothing tells "written before v11" from "no NoEcho position"
-      // (`applyNoEchoPersist`: a carried record gains no empty `noEchoLeaves`).
+      // (`applyNoEchoPersist`: a dropped record gains no empty `noEchoLeaves`; #7224).
       if (row.logicalId.startsWith('R') && ids.has(row.logicalId)) problems.push(`${label}: reported unverifiable`);
     }
   }
