@@ -118,14 +118,13 @@ cross-stack-references	2026-11-28T18:25:41Z	PASS	75	standard	70cca7954 #7204; de
 cross-stack-replace-consumer-rollback	2026-11-29T01:27:50Z	PASS	156	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 cross-stack-replace-consumer-rollback	2026-11-28T22:17:11Z	PASS	241	verify.sh	us-east-2; #7209 part2 cleanup DAG; orph clean
 cross-stack-references	2026-11-28T20:12:42Z	PASS	73	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-cross-stack-replace-consumer-rollback	2026-11-26T03:28:33Z	PASS	190	verify.sh	rc ok, orph clean; step 2b producer-alone keeps q1
+cross-stack-replace-consumer-rollback	2026-11-28T22:17:11Z	PASS	241	verify.sh	us-east-2; #7209 part2 cleanup DAG; orph clean
 cross-stack-secret-import	2026-11-27T14:15:54Z	PASS	607	verify.sh	PR #7116 3c1fcbcb2 step 11g (#7097) temp bucket cdkd-integ-7097-f-1795788299 (deleted); rc 0, 0 orphans
 custom-resource-getatt-data	2026-11-28T11:56:34Z	PASS	411	verify.sh	rc ok, orph clean, 0 versions; 42af0d727 (#7200 3c)
 custom-resource-masked-service-token	2026-11-28T00:22:30Z	PASS	206	verify.sh	rc 0, destroy 0 errors, 0 orphans, no readable state versions; PR #7162 @fe146162a
 custom-resource-noecho-nested	2026-11-28T05:49:46Z	PASS	1443	verify.sh	rc ok, orph clean, 0 versions; #7179 helper, derived v17
 custom-resource-payload-types	2026-11-14T19:25:11Z	PASS	150	verify.sh	rc ok, orph clean
 custom-resource-physid-replace	2026-11-28T22:17:11Z	PASS	185	verify.sh	us-east-2; #7209 part2 cleanup DAG; orph clean
-custom-resource-physid-replace	2026-11-28T19:08:05Z	PASS	182	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 custom-resource-provider	2026-11-25T07:06:26Z	PASS	295	verify.sh	rc ok, orph clean, PR #6968 f350f555: 2 settle INFO lines per deploy, 0 transient-authz
 custom-resource-resolved-secret	2026-11-28T01:35:39Z	PASS	471	verify.sh	PR7168 49bc28993 us-east-1 rc ok, orph clean, 0 surviving versions
 custom-resource-service-token-change	2026-11-28T19:08:05Z	FAIL	122	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=1; phase-4 assertion RevisionId unchanged: deferred replaced-delete (#6397) makes fixture stale; same assert fails on main 9423769e2 (A/B), not a regression; destroy clean
@@ -398,9 +397,6 @@ nested-stack	2026-11-29T01:27:50Z	PASS	65	verify.sh	#7209 part 3 (PR #7232) us-e
 nested-stack-3level	2026-11-28T19:59:16Z	FAIL	215	verify.sh	us-east-2 #7209 part1; Step 3c FramedSsmPass (#3156) assertion before cleanup; main 9423769e2 fails identically
 nested-stack-deep	2026-11-29T01:27:50Z	PASS	80	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 nested-stack-deep	2026-11-28T19:59:16Z	PASS	165	verify.sh	us-east-2 #7209 part1 rc 0, orphans clean
-nested-stack	2026-11-28T19:08:05Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-nested-stack-3level	2026-11-16T12:51:14Z	PASS	559	verify.sh	rc ok, orph clean (#6398)
-nested-stack-deep	2026-11-28T19:08:05Z	PASS	163	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 nested-stack-replace-guard	2026-11-16T12:51:14Z	PASS	85	verify.sh	rc ok, orph clean (#6398)
 nested-stack-rollback	2026-11-28T19:59:16Z	PASS	125	verify.sh	us-east-2 #7209 part1 rc 0, orphans clean
 nested-stack-secret	2026-11-27T10:17:19Z	PASS	380	verify.sh	rc ok, orph clean (#7103 517fbd2c3; early PASS, probe FAIL at #7077 arm)
@@ -414,7 +410,6 @@ nodejs-function	2026-11-04T05:36:33Z	PASS	79	verify.sh	batch 4; rc ok, 0 orph
 noecho-named-producer	2026-11-04T19:47:52Z	PASS	105	verify.sh	rc ok, orph clean
 noecho-parameter-masking	2026-11-28T20:53:57Z	PASS	1418	verify.sh	rc ok, orph clean
 noecho-restapi-body-mac	2026-11-13T16:57:39Z	PASS	117	verify.sh	rc ok, orph clean
-opensearch-domain-getatt	2026-11-28T19:31:27Z	PASS	1764	verify.sh	rc ok, orph clean
 opensearch-domain-getatt	2026-11-28T21:12:32Z	PASS	2010	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 orphan-getatt-takeover	2026-11-07T11:44:37Z	PASS	211	verify.sh	rc ok, orph clean, PR #5991 subnet orphan live attrs
 orphan-resource	2026-11-04T05:17:34Z	PASS	99	standard	manual README flow (no verify.sh): deploy, orphan, state/bucket survive, import, destroy 0 errors; orph clean
@@ -461,7 +456,7 @@ remote-nested-stack-refusal	2026-11-16T07:40:23Z	PASS	20	verify.sh	rc ok, orph c
 removal-delete-failure-kept	2026-11-29T01:27:50Z	PASS	85	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 remove-protection	2026-11-28T18:25:41Z	PASS	832	verify.sh	70cca7954 #7204; rc ok, orph clean
 removal-delete-failure-kept	2026-11-28T20:12:42Z	PASS	87	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-remove-protection	2026-11-25T15:18:54Z	PASS	809	verify.sh	rc ok, orph clean
+remove-protection	2026-11-28T18:25:41Z	PASS	832	verify.sh	70cca7954 #7204; rc ok, orph clean
 remove-protection-compensation	2026-11-17T03:39:15Z	PASS	315	verify.sh	rc ok, orph clean (#6437 PR #6469)
 remove-protection-journaled-orphan	2026-11-28T18:52:45Z	PASS	673	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 rename-refactor	2026-11-07T00:09:50Z	PASS	131	verify.sh	#5938 ssm-parameter split head; rc ok, orph clean
@@ -589,7 +584,7 @@ throttle-wide-dag	2026-11-25T03:30:44Z	PASS	267	verify.sh	rc ok, orph clean; #69
 type-change-replacement	2026-11-29T01:27:50Z	PASS	211	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 type-change-replacement	2026-11-28T22:17:11Z	PASS	291	verify.sh	us-east-2; #7209 part2 cleanup DAG; orph clean
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-type-change-replacement	2026-11-21T12:40:02Z	PASS	225	verify.sh	rc ok, orph clean (#6762 run)
+type-change-replacement	2026-11-28T22:17:11Z	PASS	291	verify.sh	us-east-2; #7209 part2 cleanup DAG; orph clean
 unrecognized-key-autoroute	2026-11-03T14:15:44Z	PASS	90	verify.sh	rc ok, orph clean; #5695 sdkUnwired rename
 update-deleted-outside	2026-11-11T11:02:54Z	PASS	139	verify.sh	rc ok, orph clean
 update-policy-mutations	2026-11-04T08:15:09Z	PASS	70	verify.sh	rc ok, orph clean
@@ -603,3 +598,4 @@ wait-condition-ec2-signal	2026-11-26T05:45:44Z	PASS	276	verify.sh	rc ok, orph cl
 wait-condition-handle	2026-11-20T18:28:25Z	PASS	90	verify.sh	rc ok, orph clean; #6704 placeholder untouched (us-east-1)
 wide-independent	2026-11-28T18:09:29Z	PASS	1439	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 wide-web-functions	2026-11-28T18:09:29Z	PASS	408	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+cc-protection-flip-eks	2026-11-28T22:50:24Z	PASS	732	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
