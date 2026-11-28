@@ -308,3 +308,21 @@ describe('computeImplicitDeleteEdges: custom resource before its handler runtime
     expect(computeImplicitDeleteEdges(resources)).toEqual([]);
   });
 });
+
+describe('computeImplicitDeleteEdges: an alarm name two records hold (#7208)', () => {
+  it('orders the composite alarm before every record holding the name', () => {
+    const edges = computeImplicitDeleteEdges({
+      Composite: {
+        resourceType: 'AWS::CloudWatch::CompositeAlarm',
+        physicalId: 'composite',
+        properties: { AlarmRule: 'ALARM("child")' },
+      },
+      ChildNew: { resourceType: 'AWS::CloudWatch::Alarm', physicalId: 'child' },
+      ChildOld: { resourceType: 'AWS::CloudWatch::Alarm', physicalId: 'child' },
+    });
+    expect(edges).toEqual([
+      { before: 'Composite', after: 'ChildNew' },
+      { before: 'Composite', after: 'ChildOld' },
+    ]);
+  });
+});

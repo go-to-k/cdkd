@@ -223,14 +223,17 @@ function computeAlarmRuleEdges(
   // AlarmRule would reference them by: their AlarmName property if set, else
   // their physical id (CloudWatch alarm physical id IS the alarm name).
   const alarmTypes = new Set(['AWS::CloudWatch::Alarm', 'AWS::CloudWatch::CompositeAlarm']);
-  const nameToLogicalId = new Map<string, string>();
+  // A name can be held by more than one record (an old copy beside its
+  // replacement), so each name maps to every record holding it.
+  const nameToLogicalIds = new Map<string, string[]>();
   for (const [logicalId, resource] of Object.entries(resources)) {
     if (!alarmTypes.has(resource.resourceType)) continue;
     const alarmName =
       typeof resource.properties?.['AlarmName'] === 'string'
         ? (resource.properties['AlarmName'] as string)
         : resource.physicalId;
-    if (alarmName) nameToLogicalId.set(alarmName, logicalId);
+    if (alarmName)
+      nameToLogicalIds.set(alarmName, [...(nameToLogicalIds.get(alarmName) ?? []), logicalId]);
   }
 
   for (const [logicalId, resource] of Object.entries(resources)) {
@@ -239,13 +242,14 @@ function computeAlarmRuleEdges(
     if (typeof alarmRule !== 'string') continue;
 
     for (const referencedName of extractReferencedAlarmNames(alarmRule)) {
-      const referencedLogicalId = nameToLogicalId.get(referencedName);
       // Skip names we can't resolve to a same-stack resource and skip a
       // self-reference (a composite alarm cannot reference itself, but guard
       // against it so we never emit a self-cycle).
-      if (!referencedLogicalId || referencedLogicalId === logicalId) continue;
-      // The composite (logicalId) must be deleted BEFORE the referenced alarm.
-      edges.push({ before: logicalId, after: referencedLogicalId });
+      for (const referencedLogicalId of nameToLogicalIds.get(referencedName) ?? []) {
+        if (referencedLogicalId === logicalId) continue;
+        // The composite (logicalId) must be deleted BEFORE the referenced alarm.
+        edges.push({ before: logicalId, after: referencedLogicalId });
+      }
     }
   }
 
