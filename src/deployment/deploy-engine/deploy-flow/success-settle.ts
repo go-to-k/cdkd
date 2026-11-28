@@ -146,6 +146,7 @@ export async function settleSuccessfulDeploy(
     ...((actualCounts.crossPrefixKept ?? 0) > 0 && {
       crossPrefixKept: actualCounts.crossPrefixKept,
     }),
+    ...((actualCounts.queuedRemovals ?? 0) > 0 && { queuedRemovals: actualCounts.queuedRemovals }),
     unchanged: unchangedCount,
     durationMs,
     outputs: buildDisplayOutputs(

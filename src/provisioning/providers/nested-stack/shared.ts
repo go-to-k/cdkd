@@ -6,7 +6,10 @@ import {
 } from '../../nested-stack-context.js';
 import { withoutSdkUnwiredProperties } from '../../property-coverage.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { markSameGenerationBag } from '../../../deployment/secret-redaction.js';
+import {
+  carryRedactionMarks,
+  markSameGenerationBag,
+} from '../../../deployment/secret-redaction.js';
 
 /**
  * The record-only key a nested row carries while its child still holds a
@@ -23,6 +26,13 @@ import { markSameGenerationBag } from '../../../deployment/secret-redaction.js';
  * `cdkd diff` preview that re-run. It holds the child's `deleteSkipped`, which
  * includes every descendant's, so each level's row re-runs the level below;
  * a clean re-run records the desired bag again and the key is gone.
+ *
+ * go-to-k/cdkd#7209: it also holds the child's removed resources whose
+ * deletes wait in the root's cleanup queue (`DeployResult.queuedRemovals`),
+ * so one that cleanup keeps, or never reaches, is retried the same way. The
+ * root takes its own row's share back off once they are deleted; a deeper
+ * row (or the root's row under a held producer's cleanup, whose record is
+ * already saved) keeps it, which re-runs that child once, with no change.
  *
  * No CloudFormation property name contains `:`, so the key cannot shadow a
  * real one, and no template can declare it.
@@ -56,6 +66,30 @@ export function recordWithPendingChildDeletes(
     ...withoutSdkUnwiredProperties(NESTED_STACK_TYPE, properties),
     [PENDING_CHILD_DELETES_KEY]: pendingChildDeletes,
   });
+}
+
+/**
+ * go-to-k/cdkd#7209: a row's recorded bag once `settled` of the child deletes
+ * its key counted are done (the root's cleanup deleted removals the child
+ * queued there), or `undefined` when it carries no count. The key goes at 0;
+ * the copy keeps the bag's redaction marks, as it holds only values the bag
+ * held.
+ */
+export function withPendingChildDeletesSettled(
+  properties: Record<string, unknown> | undefined,
+  settled: number
+): Record<string, unknown> | undefined {
+  if (properties === undefined || !Object.hasOwn(properties, PENDING_CHILD_DELETES_KEY)) {
+    return undefined;
+  }
+  const pending: unknown = properties[PENDING_CHILD_DELETES_KEY];
+  if (typeof pending !== 'number') return undefined;
+  const { [PENDING_CHILD_DELETES_KEY]: _pending, ...rest } = properties;
+  const left = pending - settled;
+  return carryRedactionMarks(
+    properties,
+    left > 0 ? { ...rest, [PENDING_CHILD_DELETES_KEY]: left } : rest
+  );
 }
 
 /**

@@ -6,6 +6,10 @@
  * dependency order. Before, the removal was deleted first, AWS refused it
  * while the old copy still used it, and the deploy kept its record and
  * exited 2.
+ *
+ * go-to-k/cdkd#7209: both are nodes of ONE cleanup pass after the deploy
+ * succeeded, ordered by each record's own dependencies, so the early pass that
+ * deleted such old copies before the removals is gone.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
@@ -13,7 +17,6 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
-import { InterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
 import { NestedCleanupQueue } from '../../../src/deployment/nested-cleanup-scope.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
@@ -197,18 +200,19 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
   });
 
   /**
-   * `consumers`: a producer with a same-run consumer (go-to-k/cdkd#7012), whose
-   * stacks' records the state backend serves (`unreadable` throws). `run` names
-   * the run's consumers (`consumerStacks`, default every stack in `states`).
+   * `consumers`: the stacks' records the state backend serves (`unreadable`
+   * throws); `hold`: a producer with a same-run consumer (go-to-k/cdkd#7012),
+   * whose cleanup waits in `heldQueue`.
    */
+  let heldQueue: NestedCleanupQueue;
   function makeEngine(
     templateDeps: Record<string, string[]>,
     consumers?: {
       states: Record<string, StackState | 'unreadable'>;
-      nested?: true;
-      run?: string[];
+      hold?: true;
     }
   ): DeployEngine {
+    heldQueue = new NestedCleanupQueue();
     const registry = {
       getProvider: vi.fn().mockReturnValue(provider),
       getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' as const }),
@@ -248,16 +252,7 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
       {
         concurrency: 4,
         noRollback: true,
-        ...(consumers !== undefined && { consumerCleanupQueue: new NestedCleanupQueue() }),
-        ...(consumers !== undefined && {
-          consumerStacks: (consumers.run ?? Object.keys(consumers.states)).map((name) => ({
-            stackName: name,
-            region: 'us-east-1',
-          })),
-        }),
-        ...(consumers?.nested === true && {
-          parentStackInfo: { parentStack: 'MyStack', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
-        }),
+        ...(consumers?.hold === true && { consumerCleanupQueue: heldQueue }),
       } as never,
       'us-east-1'
     );
@@ -351,9 +346,9 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
     expect(result.state.resources['Alias']?.physicalId).toBe('Alias-new');
     expect(supersededResourcesOf(result.state)).toEqual([]);
     expect(printed.warn).toEqual([]);
-    expect(printed.info.join('\n')).toContain(
-      'Deleting the old resource of 1 replaced resource(s) first: they use a resource removed from the template'
-    );
+    // One cleanup pass: the deploy's counts are today's.
+    expect(result.actualCounts['deleted']).toBe(1);
+    expect(result.actualCounts['deleteSkipped']).toBe(0);
   });
 
   it('also deletes first, dependents first, an old copy using one taken there', async () => {
@@ -375,8 +370,19 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
     expect(printed.warn).toEqual([]);
   });
 
-  it('leaves an old copy no removed resource uses to the cleanup phase, after the removals', async () => {
+  it('an old copy no removed resource uses does not wait for the removals', async () => {
     usedBy.set('OldVersion-old', ['Alias-old']);
+    // `Other`'s old copy is sent while the removal still waits for the alias.
+    let releaseAlias!: () => void;
+    const aliasDeleted = new Promise<void>((resolve) => {
+      releaseAlias = resolve;
+    });
+    const inner = vi.mocked(provider.delete).getMockImplementation()!;
+    vi.mocked(provider.delete).mockImplementation(async (logicalId, physicalId, ...rest) => {
+      if (physicalId === 'Alias-old') await aliasDeleted;
+      if (physicalId === 'Other-old') releaseAlias();
+      return inner(logicalId, physicalId, ...rest);
+    });
 
     await deploy({
       replaced: ['Alias', 'Other'],
@@ -385,14 +391,16 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
       levels: [['Alias', 'Other']],
     });
 
+    expect(at('delete Other-old')).toBeLessThan(at('delete Alias-old'));
     expect(at('delete Alias-old')).toBeLessThan(at('delete OldVersion-old'));
-    expect(at('delete OldVersion-old')).toBeLessThan(at('delete Other-old'));
     expect(printed.warn).toEqual([]);
   });
 
-  it('takes nothing first when a removed resource itself uses one of those old copies', async () => {
-    // Removed `Perm` uses the old alias, which uses removed `OldVersion`: no
-    // two-pass order deletes all three correctly, so the order stays as it was.
+  it('orders a removed resource using an old copy before it, and the old copy before the removal it uses', async () => {
+    // Removed `Perm` uses the old alias, which uses removed `OldVersion`: the
+    // two passes could not order all three; the one pass does.
+    usedBy.set('OldVersion-old', ['Alias-old']);
+    usedBy.set('Alias-old', ['Perm-old']);
     await deploy({
       replaced: ['Alias'],
       removed: [
@@ -404,32 +412,8 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
     });
 
     expect(at('delete Perm-old')).toBeLessThan(at('delete Alias-old'));
-    expect(at('delete OldVersion-old')).toBeLessThan(at('delete Alias-old'));
-    expect(printed.info.join('\n')).not.toContain('replaced resource(s) first');
-  });
-
-  it('a removal interrupted after them journals the old copy as deleted, so a rollback re-creates it', async () => {
-    usedBy.set('OldVersion-old', ['Alias-old']);
-    failDelete.set('OldVersion-old', () => new InterruptedWaitError('Delete of OldVersion'));
-    const engine = makeEngine({});
-
-    await expect(
-      deployOn(engine, {
-        replaced: ['Alias'],
-        removed: [['OldVersion', VERSION]],
-        recordDeps: { Alias: ['OldVersion'] },
-        levels: [['Alias']],
-      })
-    ).rejects.toThrow();
-
     expect(at('delete Alias-old')).toBeLessThan(at('delete OldVersion-old'));
-    expect(live.has('Alias-old')).toBe(false);
-    const op = journaled.flat().find((o) => o.logicalId === 'Alias');
-    expect(op?.changeType).toBe('UPDATE');
-    // Gone, not 'deferred': the rollback re-creates the old alias rather than
-    // re-adopting a deleted id.
-    expect(op?.oldResourceMaySurvive).toBeUndefined();
-    expect(op?.oldResourceIdentity).toBeUndefined();
+    expect(printed.warn).toEqual([]);
   });
 
   describe('a producer whose cleanup waits for the run consumers (go-to-k/cdkd#7204)', () => {
@@ -459,123 +443,22 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
       levels: [['Alias']],
     };
 
-    it('takes nothing first while a consumer names the old copy: the old copy waits, the removal is kept', async () => {
+    it('holds the whole pass, the removal included, even when no consumer names the old copy', async () => {
       usedBy.set('OldVersion-old', ['Alias-old']);
 
       const result = await deployOn(
-        makeEngine({}, { states: { Consumer: consumer('Alias-old') } }),
+        makeEngine({}, { states: { Consumer: consumer('Alias-new') }, hold: true }),
         shape
       );
 
-      expect(order).not.toContain('delete Alias-old');
-      // The removal is kept without its delete being sent.
-      expect(order).not.toContain('delete OldVersion-old');
-      expect(result.actualCounts['deleteSkipped']).toBe(1);
-      expect(printed.warn.join('\n')).toContain(
-        'OldVersion (AWS::Lambda::Version) was removed from the template, but the old Alias still uses it and waits for the stacks importing this stack\'s outputs'
-      );
-      // Only the run's consumers are read.
+      // Nothing is deleted before the consumers deployed, and nothing is read.
+      expect(order.filter((entry) => entry.startsWith('delete'))).toEqual([]);
       expect(listStacksCalls).toBe(0);
-      expect(live.has('Alias-old')).toBe(true);
-      expect(live.has('OldVersion-old')).toBe(true);
+      expect(result.actualCounts['deleted']).toBe(0);
+      expect(result.actualCounts['deleteSkipped']).toBe(0);
       expect(result.state.resources['OldVersion']?.physicalId).toBe('OldVersion-old');
-      expect(supersededResourcesOf(result.state).map((e) => e.state.physicalId)).toEqual([
-        'Alias-old',
-      ]);
-      const info = printed.info.join('\n');
-      expect(info).not.toContain('replaced resource(s) first');
-      expect(info).toContain(
-        "Consumer (importing this stack's outputs) still uses an old copy of a replaced resource"
-      );
-    });
-
-    it('takes nothing first when a consumer record cannot be read', async () => {
-      usedBy.set('OldVersion-old', ['Alias-old']);
-
-      const result = await deployOn(
-        makeEngine({}, { states: { Consumer: 'unreadable' } }),
-        shape
-      );
-
-      expect(order).not.toContain('delete Alias-old');
-      expect(order).not.toContain('delete OldVersion-old');
-      expect(result.state.resources['OldVersion']?.physicalId).toBe('OldVersion-old');
-      const info = printed.info.join('\n');
-      expect(info).not.toContain('replaced resource(s) first');
-      expect(info).toContain('Consumer (its state could not be read)');
-    });
-
-    it('a nested child of such a producer asks the consumers of its top-level stack', async () => {
-      usedBy.set('OldVersion-old', ['Alias-old']);
-      stackName = 'MyStack~Child';
-
-      const result = await deployOn(
-        makeEngine({}, { states: { Consumer: consumer('Alias-old') }, nested: true }),
-        shape
-      );
-
-      // Not first, and the removal it uses is kept unsent. (With no root
-      // engine on this test's stack, the child runs its own cleanup pass.)
-      expect(order).not.toContain('delete OldVersion-old');
-      expect(order).toContain('delete Alias-old');
-      expect(result.state.resources['OldVersion']?.physicalId).toBe('OldVersion-old');
-      expect(printed.info.join('\n')).toContain(
-        "Consumer (importing this stack's outputs) still uses an old copy of a replaced resource"
-      );
-    });
-
-    it('a value the new copy shares with the old one names no old copy', async () => {
-      usedBy.set('OldVersion-old', ['Alias-old']);
-      oldAttributes = { VpcId: 'vpc-0123456789' };
-      createAttributes = { VpcId: 'vpc-0123456789' };
-
-      await deployOn(
-        makeEngine({}, { states: { Consumer: consumer('vpc-0123456789') } }),
-        shape
-      );
-
-      expect(at('delete Alias-old')).toBeLessThan(at('delete OldVersion-old'));
-    });
-
-    it('still deletes first when no consumer names the old copy', async () => {
-      usedBy.set('OldVersion-old', ['Alias-old']);
-
-      const result = await deployOn(
-        makeEngine(
-          {},
-          {
-            states: {
-              Consumer: consumer('Alias-new'),
-              // Names the old copy but imports from another stack.
-              Unrelated: consumer('Alias-old', 'OtherStack'),
-            },
-          }
-        ),
-        shape
-      );
-
-      expect(at('delete Alias-old')).toBeLessThan(at('delete OldVersion-old'));
-      expect(result.state.resources['OldVersion']).toBeUndefined();
-      expect(printed.info.join('\n')).toContain('replaced resource(s) first');
-    });
-    it('reads only the run consumers, not every stack in the bucket', async () => {
-      usedBy.set('OldVersion-old', ['Alias-old']);
-
-      await deployOn(
-        makeEngine(
-          {},
-          {
-            // `Outside` imports this stack and names the old copy, but is not
-            // in the run: the export guard owns it.
-            states: { Consumer: consumer('Alias-new'), Outside: consumer('Alias-old') },
-            run: ['Consumer'],
-          }
-        ),
-        shape
-      );
-
-      expect(at('delete Alias-old')).toBeLessThan(at('delete OldVersion-old'));
-      expect(listStacksCalls).toBe(0);
+      expect(heldQueue.size).toBe(1);
+      expect(printed.warn).toEqual([]);
     });
 
     it('keeps unsent the removal an old copy an earlier deploy kept for a consumer still uses', async () => {
@@ -588,16 +471,63 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
         state: record('Alias-old', ALIAS, ['OldVersion']),
       };
 
-      const result = await deployOn(
-        makeEngine({}, { states: { Consumer: consumer('Alias-old') } }),
-        { replaced: [], removed: [['OldVersion', VERSION]], recordDeps: {}, levels: [], carried: [kept] }
-      );
+      const result = await deployOn(makeEngine({}, { states: { Consumer: consumer('Alias-old') } }), {
+        replaced: [],
+        removed: [['OldVersion', VERSION]],
+        recordDeps: {},
+        levels: [],
+        carried: [kept],
+      });
 
       expect(order).not.toContain('delete OldVersion-old');
       expect(order).not.toContain('delete Alias-old');
       expect(result.state.resources['OldVersion']?.physicalId).toBe('OldVersion-old');
       expect(result.actualCounts['deleteSkipped']).toBe(1);
       expect(printed.warn.join('\n')).toContain('but the old Alias still uses it and waits');
+    });
+
+    it('holds by type the removal a kept row naming no dependency uses', async () => {
+      live.add('Group-old');
+      const kept: SupersededResourceRecord = {
+        logicalId: 'Group',
+        supersededAt: 1,
+        heldForConsumers: true,
+        state: record('Group-old', 'AWS::EC2::SecurityGroup', []),
+      };
+
+      const result = await deployOn(makeEngine({}, { states: { Consumer: consumer('Group-old') } }), {
+        replaced: [],
+        removed: [['Vpc', 'AWS::EC2::VPC']],
+        recordDeps: {},
+        levels: [],
+        carried: [kept],
+      });
+
+      expect(order).not.toContain('delete Vpc-old');
+      expect(result.actualCounts['deleteSkipped']).toBe(1);
+    });
+
+    it('deletes, old copy first, once no consumer names the kept row', async () => {
+      usedBy.set('OldVersion-old', ['Alias-old']);
+      live.add('Alias-old');
+      const kept: SupersededResourceRecord = {
+        logicalId: 'Alias',
+        supersededAt: 1,
+        heldForConsumers: true,
+        state: record('Alias-old', ALIAS, ['OldVersion']),
+      };
+
+      const result = await deployOn(makeEngine({}, { states: { Consumer: consumer('Alias-new') } }), {
+        replaced: [],
+        removed: [['OldVersion', VERSION]],
+        recordDeps: {},
+        levels: [],
+        carried: [kept],
+      });
+
+      expect(at('delete Alias-old')).toBeLessThan(at('delete OldVersion-old'));
+      expect(result.state.resources['OldVersion']).toBeUndefined();
+      expect(result.actualCounts['deleteSkipped']).toBe(0);
     });
   });
 });

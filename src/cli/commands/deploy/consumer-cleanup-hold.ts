@@ -77,11 +77,6 @@ export class ConsumerCleanupHold<K> {
     return this.consumers.has(producer);
   }
 
-  /** The stacks of the run importing `producer`'s outputs (go-to-k/cdkd#7204). */
-  consumersOf(producer: K): K[] {
-    return [...(this.consumers.get(producer) ?? [])];
-  }
-
   /** The queue a producer's engine holds its cleanup in; `undefined` for any other stack. */
   queueFor(producer: K): NestedCleanupQueue | undefined {
     return this.hasConsumers(producer) ? new NestedCleanupQueue() : undefined;
@@ -147,7 +142,8 @@ interface HoldLogger {
  * A producer's held cleanup, run from its own deploy (its clients, lock
  * manager and state backend still open): waits for the consumers, then runs
  * the queue, or abandons it with one line naming the consumers that did not
- * deploy. Answers the partial updates the pass left (exit 2). The passes
+ * deploy. Answers the partial updates and the kept removals the pass left
+ * (exit 2), and the producer's removals it deleted. The passes
  * run up to `concurrency` at once, children first (go-to-k/cdkd#7209).
  */
 export async function runHeldProducerCleanup<K extends { stackName: string }>(
@@ -162,8 +158,15 @@ export async function runHeldProducerCleanup<K extends { stackName: string }>(
     logger.info(
       safeMsg`Keeping the replaced resources of stack ${displayStackName(producer.stackName)}: ${notDeployed.map((c) => displayStackName(c.stackName)).join(', ')} (importing its outputs) did not deploy and may still use them. cdkd keeps them in state, and the next deploy deletes them`
     );
-    queue.abandon('consumer-failed');
-    return { updatePartial: 0, nestedUpdatePartial: 0, updatedToPartial: 0 };
+    // go-to-k/cdkd#7209: its removed resources are kept too (exit 2).
+    const kept = queue.abandon('consumer-failed');
+    return {
+      updatePartial: 0,
+      nestedUpdatePartial: 0,
+      updatedToPartial: 0,
+      deleted: 0,
+      deleteSkipped: kept,
+    };
   }
   // The producer's deploy took its SIGINT handler with it: a Ctrl-C now stops
   // the queue between passes (each pass installs its own while it runs).

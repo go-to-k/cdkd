@@ -145,9 +145,8 @@ export async function runChildDeploy(
       // export that this run deploys is exempt from the child's in-use export
       // refusal exactly as it is from the parent's. `consumerCleanupQueue`
       // (go-to-k/cdkd#7012) holds the top-level stack's cleanup; a child
-      // inherits it, and reads it only to ask the top-level stack's consumers
-      // (`consumerStacks`, inherited with it) before an early delete of an old
-      // copy (go-to-k/cdkd#7204).
+      // inherits it and reads none of it: its own pass waits in the root's
+      // queue, which the top-level stack hands to it (go-to-k/cdkd#7209).
       ...(parentCtx.options ?? {}),
       // Always overwrite (never spread-inherit) parameters: the parent's
       // `--parameters Foo=Bar` CLI option lives in `parentCtx.options.parameters`,
@@ -236,11 +235,14 @@ export async function runChildDeploy(
     slot.last = {
       deleteSkipped: childResult.deleteSkipped,
       updatePartial: (slot.last?.updatePartial ?? 0) + childResult.updatePartial,
+      ...((childResult.queuedRemovals ?? 0) > 0 && { queuedRemovals: childResult.queuedRemovals }),
     };
   }
   // Issue #4453: the skipped DELETEs (this child's and every descendant's)
   // that the next deploy must re-attempt. See `PENDING_CHILD_DELETES_KEY`.
-  return childResult.deleteSkipped;
+  // go-to-k/cdkd#7209: and its removals waiting in the root's cleanup, until
+  // that cleanup deleted them (`withPendingChildDeletesSettled`).
+  return childResult.deleteSkipped + (childResult.queuedRemovals ?? 0);
 }
 
 /**

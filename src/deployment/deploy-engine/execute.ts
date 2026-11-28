@@ -2,12 +2,7 @@ import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
 import { writeRollbackJournalSegment } from './rollback.js';
 import { warnUnretriedReplacedDeletes } from './replacement.js';
-import {
-  deleteUsersOfRemovalsFirst,
-  runCleanupPhase,
-  runOrQueueCleanups,
-} from './nested-cleanup.js';
-import { deleteCarriedUsersOfRemovalsFirst } from './carried-users-of-removals.js';
+import { runCleanupPhase, runOrQueueCleanups } from './nested-cleanup.js';
 import {
   NestedCleanupQueue,
   getNestedCleanupQueue,
@@ -21,7 +16,6 @@ import {
 import {
   type DeployEngine,
   type ProvisionCounts,
-  type ResourceOutcomeSignal,
   InterruptedError,
   crossStackReadsForPartialSave,
 } from '../deploy-engine.js';
@@ -38,27 +32,25 @@ import {
   orphansCarriedFrom,
   skippedOutputsCarriedFrom,
 } from '../../types/state.js';
-import { cyan, red } from '../../utils/colors.js';
+import { cyan } from '../../utils/colors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { DagExecutor } from '../dag-executor.js';
-import {
-  buildDeletionDependencies,
-  hasPending,
-  nearestMemberDependencies,
-} from './dependencies.js';
+import { hasPending, nearestMemberDependencies } from './dependencies.js';
 import { orderInlinePolicyWriters } from '../inline-policy-claims.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import type { CompletedOperation, FailedOperation } from '../rollback-executor.js';
 import { deployStackRecordsView, type InFlightWrite } from '../stack-records-scope.js';
 import { resolveOutputs } from './outputs.js';
 import { withTemplateDependencies } from './record-shape.js';
-import { provisionResource } from './provision.js';
-import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
 import { type ReportedCreateToSettle, recordUnsettledMarks } from './execute/helpers.js';
 import { enqueueLostChildren } from './execute/lost-children.js';
 import { provisionCreateUpdateNode } from './execute/provision-node.js';
-import { RemovalDeletesKept } from './execute/removal-delete-kept.js';
+import {
+  type QueuedRemovalMode,
+  cleanupPassFlusher,
+  removalCleanup,
+} from './execute/cleanup-removals.js';
 import { settleFailedDeployRecords } from './execute/failed-deploy-records.js';
 import { rollbackFailedDeploy } from './execute/rollback-after-failure.js';
 import type { DeployRun } from './execute/run.js';
@@ -74,8 +66,9 @@ import type { AffectedExport } from '../export-change-guard.js';
  * - CREATE/UPDATE follow forward dependency order (a node starts as soon as
  *   ALL of its dependencies are completed — does not wait for unrelated
  *   siblings in the same "level")
- * - DELETE follows reverse dependency order (a node starts as soon as all
- *   resources that depend ON it have finished deleting)
+ * - a resource removed from the template is deleted in the cleanup pass, once
+ *   the deploy succeeded, in reverse dependency order beside the replaced
+ *   resources' old copies (go-to-k/cdkd#7209)
  *
  * A ROOT engine (no `parentStackInfo`) binds the nested cleanup queue its
  * descendants' cleanup phases wait in (go-to-k/cdkd#6398). Every run's
@@ -306,11 +299,10 @@ async function executeDeploymentBody(
   // scope removes it when the run settles. In memory: an uninterrupted deploy
   // makes no extra call.
   let createUpdateExecutor: DagExecutor<ResourceChange> | undefined;
-  let deleteExecutor: DagExecutor<ResourceChange> | undefined;
   const forceQuit = registerForceQuitFlush(
     forceQuitFlusher(
       run,
-      { executors: () => [createUpdateExecutor, deleteExecutor], saveChain: () => saveChain },
+      { executors: () => [createUpdateExecutor], saveChain: () => saveChain },
       currentEtag === undefined
     )
   );
@@ -405,6 +397,8 @@ async function executeDeploymentBody(
     // the failure path below: the automatic rollback re-sends each custom
     // resource's previous properties (CloudFormation's order: update, then the
     // export check, then the rollback), and `--no-rollback` journals instead.
+    // The removed resources are deleted only in the cleanup pass below
+    // (go-to-k/cdkd#7209): a failure here leaves them alive and recorded.
     await refuseDeferredExportChanges(engine, {
       stackName,
       deferred: deferredExports,
@@ -422,158 +416,6 @@ async function executeDeploymentBody(
         return engine.resolver.resolve(value, context);
       },
     });
-
-    // Step 2: Process DELETE operations in reverse dependency order.
-    if (deleteChanges.size > 0) {
-      // go-to-k/cdkd#6977: an old copy still using a removed resource goes first
-      // (one a consumer names waits with what it uses, go-to-k/cdkd#7204).
-      const heldForOldCopies = new Map(
-        await deleteUsersOfRemovalsFirst(
-          engine,
-          stackName,
-          actualCounts,
-          deleteChanges,
-          currentState,
-          completedOperations,
-          newResources
-        )
-      );
-      // go-to-k/cdkd#7076: so does one an earlier deploy kept.
-      carriedSuperseded = await deleteCarriedUsersOfRemovalsFirst(
-        run,
-        carriedSuperseded,
-        heldForOldCopies
-      );
-
-      engine.logger.info(safeMsg`${red('Deleting')} ${red(deleteChanges.size)} resource(s)`);
-
-      const deleteDeps = buildDeletionDependencies(deleteChanges, currentState, engine.logger);
-      const deletes = new DagExecutor<ResourceChange>(phaseScope);
-      deleteExecutor = deletes;
-      const removalKept = new RemovalDeletesKept(heldForOldCopies);
-      for (const id of deleteChanges) {
-        deletes.add({
-          id,
-          dependencies: deleteDeps.get(id) ?? new Set(),
-          state: 'pending',
-          data: changes.get(id)!,
-        });
-      }
-
-      try {
-        await deletes.execute(
-          concurrency,
-          async (node) => {
-            const logicalId = node.id;
-            const change = node.data;
-
-            const previousState = currentState.resources[logicalId]
-              ? { ...currentState.resources[logicalId] }
-              : undefined;
-
-            // A removed resource a held old copy uses (go-to-k/cdkd#7204), or
-            // one whose dependent's delete failed and was kept (go-to-k/cdkd#6969),
-            // stays, record and all.
-            if (
-              removalKept.keepUnsent(
-                engine,
-                { logicalId, change, dependencies: node.dependencies, record: previousState },
-                stackName,
-                actualCounts,
-                progress
-              )
-            ) {
-              return;
-            }
-
-            let deleteOutcome: ResourceOutcomeSignal | void;
-            try {
-              deleteOutcome = await timePhase(
-                phaseScope,
-                'resource delete',
-                () =>
-                  provisionResource(
-                    engine,
-                    logicalId,
-                    change,
-                    newResources,
-                    stackName,
-                    template,
-                    parameterValues,
-                    conditions,
-                    actualCounts,
-                    progress
-                  ),
-                `${logicalId} ${change.resourceType}`
-              );
-            } catch (provisionError) {
-              // go-to-k/cdkd#6969: kept, as CloudFormation's cleanup phase
-              // keeps the update; only an interrupt fails the deploy here.
-              if (
-                removalKept.keepFailure(
-                  engine,
-                  logicalId,
-                  change,
-                  provisionError,
-                  actualCounts,
-                  progress
-                )
-              ) {
-                return;
-              }
-              engine.interrupted = true;
-              engine.interruptCause ??= 'sibling-failure';
-              // #1198: a failed DELETE leaves the resource in place — the
-              // record documents it in the journal (no revert needed).
-              failedOperations.push({
-                logicalId,
-                changeType: 'DELETE',
-                resourceType: change.resourceType,
-                provisionedBy: previousState?.provisionedBy,
-                ...(previousState && { previousState }),
-                physicalId: previousState?.physicalId,
-              });
-              throw provisionError;
-            }
-
-            // Issue #1762: a skipped DELETE is NOT a completed operation.
-            // Journaling it would make `cdkd rollback` re-CREATE a resource
-            // that was never deleted — colliding on its name at best, and
-            // producing a second live copy at worst. The state record was
-            // kept, so there is nothing to revert and nothing to persist
-            // beyond what is already there.
-            if (deleteOutcome) return;
-
-            completedOperations.push({
-              logicalId,
-              changeType: 'DELETE',
-              resourceType: change.resourceType,
-              provisionedBy: previousState?.provisionedBy,
-              previousState,
-            });
-            // go-to-k/cdkd#5064 phase 2: the record left the stack (deleted, or
-            // kept under Retain), so a later create of its logical id asks for
-            // the next generation's name -- never one this copy held. Every save
-            // carries the field through `stackInstanceIdCarriedFrom`.
-            if (previousState !== undefined && newResources[logicalId] === undefined) {
-              Object.assign(
-                currentState,
-                retiredNameGenerationsAfter(currentState, [{ logicalId, record: previousState }])
-              );
-            }
-
-            saveStateAfterResource(logicalId);
-          },
-          () => engine.interrupted
-        );
-      } finally {
-        await timePhase(phaseScope, 'wait for queued saves (delete)', () => saveChain);
-      }
-
-      if (engine.interrupted && hasPending(deletes)) {
-        throw new InterruptedError(engine.interruptCause ?? 'user');
-      }
-    }
   } catch (error) {
     // go-to-k/cdkd#5380: again here, for a mark a provider made after its
     // resource's own failure was recorded (the per-resource deadline abandons
@@ -790,18 +632,28 @@ async function executeDeploymentBody(
   });
 
   // go-to-k/cdkd#6894: every operation and output landed. The cleanup phase
-  // below deletes superseded resources, which a segment written over it would
-  // not describe, so a force-quit from here on journals nothing, as before;
+  // below deletes superseded and removed resources, which a segment written
+  // over it would not describe, so a force-quit from here on journals nothing;
   // one whose flush already started stops this run before any delete.
   if (!(await forceQuit.takeOver())) throw new InterruptedError('user');
+  // go-to-k/cdkd#7209: the resources removed from the template. A force-quit
+  // during their deletes stops the pass and lets the queued saves land.
+  const removals = removalCleanup(run);
+  const cleanupForceQuit =
+    removals === undefined
+      ? undefined
+      : registerForceQuitFlush(cleanupPassFlusher(engine, () => saveChain));
 
   // go-to-k/cdkd#4900: CloudFormation's cleanup phase, for the deletes a
-  // still-unupdated dependent refused inside the DAG. After the outputs
-  // resolved (go-to-k/cdkd#6398): an output failure writes a rollback journal
-  // segment, which must not describe deletes already made.
+  // still-unupdated dependent refused inside the DAG, and (go-to-k/cdkd#7209)
+  // the removed resources. After the outputs resolved (go-to-k/cdkd#6398): an
+  // output failure writes a rollback journal segment, which must not describe
+  // deletes already made. CloudFormation never rolls a cleanup back: an
+  // interrupt or a failed delete keeps what is left (exit 2).
   if (engine.interrupted) {
     warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), 'interrupted');
-    nestedCleanups?.abandon('interrupted');
+    actualCounts.deleteSkipped += nestedCleanups?.abandon('interrupted') ?? 0;
+    actualCounts.deleteSkipped += removals?.keepAll('interrupted') ?? 0;
   } else {
     // go-to-k/cdkd#5111: a deploy that deleted or replaced anything may have
     // just removed what used a carried entry (a deleted load balancer's
@@ -818,7 +670,8 @@ async function executeDeploymentBody(
       );
     const cleanup = (
       carried: readonly SupersededResourceRecord[],
-      counts: { updated: number; updatePartial: number }
+      counts: ProvisionCounts,
+      queuedRemovals?: QueuedRemovalMode
     ): Promise<void> =>
       runCleanupPhase(engine, {
         stackName,
@@ -828,6 +681,7 @@ async function executeDeploymentBody(
         carried,
         resources: newResources,
         releasedSomething,
+        ...(removals !== undefined && { removals: removals.pass(queuedRemovals) }),
       });
     // go-to-k/cdkd#6398 / #7012: the descendants' queued passes, then this
     // stack's own, run now or wait (for the root, or for the stacks of this
@@ -838,13 +692,26 @@ async function executeDeploymentBody(
       currentState,
       nestedCleanups,
       actualCounts,
-      (stillOwed, counts) => cleanup(carriedSuperseded.filter(stillOwed), counts)
+      (stillOwed, counts, queuedRemovals) =>
+        cleanup(carriedSuperseded.filter(stillOwed), counts, queuedRemovals),
+      removals,
+      newResources
     );
     if (queued) {
       engine.logger.debug(safeMsg`Cleanup of ${stackName} waits for the stacks it serves`);
+      // go-to-k/cdkd#7209: the parent's row records them as pending, so a
+      // removal the root's cleanup keeps is retried by the next deploy.
+      if (removals !== undefined && engine.options.parentStackInfo !== undefined) {
+        actualCounts.queuedRemovals = (actualCounts.queuedRemovals ?? 0) + removals.count;
+      }
     } else {
       try {
-        await cleanup(carriedSuperseded, actualCounts);
+        try {
+          await cleanup(carriedSuperseded, actualCounts);
+        } finally {
+          // The removal deletes' per-resource saves land before the final one.
+          await timePhase(phaseScope, 'wait for queued saves (cleanup)', () => saveChain);
+        }
       } catch (cleanupError) {
         // A pass that threw fails the deploy as it did inside the DAG, but
         // every change and output landed, so it ends as an output failure
@@ -874,6 +741,7 @@ async function executeDeploymentBody(
       }
     }
   }
+  await cleanupForceQuit?.takeOver();
 
   // go-to-k/cdkd#6308: a record no provider call rewrote (a NO_CHANGE row, a
   // DependsOn-only change) takes today's dependencies, so destroy orders by

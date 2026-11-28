@@ -175,6 +175,8 @@ const deployHooks = vi.hoisted(() => new Map<string, () => Promise<void>>());
 const heldLeft = vi.hoisted(() => new Map<string, number>());
 /** go-to-k/cdkd#7209: of `heldLeft`, the producer's rows the held pass moved out of Updated. */
 const heldMoved = vi.hoisted(() => new Map<string, number>());
+/** go-to-k/cdkd#7209: the removals a producer's held pass deletes and keeps. */
+const heldRemovals = vi.hoisted(() => new Map<string, { deleted: number; deleteSkipped: number }>());
 /** go-to-k/cdkd#7209: the producer's `updated` count, as its engine returned it. */
 const updatedRows = vi.hoisted(() => new Map<string, number>());
 /** Stacks whose deploy throws after queueing its cleanup. */
@@ -210,9 +212,12 @@ vi.mock('../../../src/deployment/deploy-engine.js', () => ({
             return {
               updatePartial: heldLeft.get(stackName) ?? 0,
               updatedToPartial: heldMoved.get(stackName) ?? 0,
+              ...heldRemovals.get(stackName),
             };
           },
-          abandon: (why) => events.push(`abandon ${stackName} ${why}`),
+          abandon: (why) => {
+            events.push(`abandon ${stackName} ${why}`);
+          },
           fail: () => ({ updatePartial: 0 }),
         });
         // A deploy that fails after its engine queued the pass (a final save).
@@ -309,6 +314,7 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     deployHooks.clear();
     heldLeft.clear();
     heldMoved.clear();
+    heldRemovals.clear();
     updatedRows.clear();
     failAfterQueueing.clear();
     failingStacks.clear();
@@ -322,38 +328,6 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     delete process.env['CDKD_NO_LIVE'];
   });
 
-  it("hands the producer each consumer's own region (go-to-k/cdkd#7204)", async () => {
-    synthStacks.value = [
-      producer(),
-      makeStack('Consumer', {
-        region: 'eu-west-1',
-        template: {
-          Resources: {
-            Fn: {
-              Type: 'AWS::Lambda::Function',
-              Properties: {
-                Environment: {
-                  QURL: {
-                    'Fn::GetStackOutput': {
-                      StackName: 'Producer',
-                      OutputName: 'QueueUrl',
-                      Region: 'us-east-1',
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      }),
-    ];
-    const { error } = await runDeploy(['--all', '--yes']);
-    expect(error).toBeUndefined();
-    expect(engineOptions.get('Producer')?.['consumerStacks']).toEqual([
-      { stackName: 'Consumer', region: 'eu-west-1' },
-    ]);
-  });
-
   it('runs the held pass only after the consumer deployed', async () => {
     synthStacks.value = [producer(), consumer('Consumer')];
     const { error, exitCode } = await runDeploy(['--all', '--yes']);
@@ -365,11 +339,6 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
       NestedCleanupQueue
     );
     expect(engineOptions.get('Consumer')?.['consumerCleanupQueue']).toBeUndefined();
-    // go-to-k/cdkd#7204: and the run's consumers whose records it may read.
-    expect(engineOptions.get('Producer')?.['consumerStacks']).toEqual([
-      { stackName: 'Consumer', region: expect.any(String) },
-    ]);
-    expect(engineOptions.get('Consumer')?.['consumerStacks']).toBeUndefined();
   });
 
   it('keeps the old copies when the consumer fails, says so once, and exits 1', async () => {
@@ -467,6 +436,20 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     expect(producerRun?.[3]).toMatchObject({ updated: 1, skipped: 1 });
   });
 
+  it("counts a held pass's removed resources in the producer's summary (go-to-k/cdkd#7209)", async () => {
+    synthStacks.value = [producer(), consumer('Consumer')];
+    heldRemovals.set('Producer', { deleted: 2, deleteSkipped: 1 });
+    const { exitCode } = await runDeploy(['--all', '--yes']);
+    expect(exitCode).toBe(2);
+    // eslint-disable-next-line no-control-regex
+    const lines = infoLines().map((l) => l.replace(/\u001b\[[0-9;]*m/g, ''));
+    const summary = lines.indexOf(lines.find((l) => l.includes('Stack:') && l.includes('Producer'))!);
+    expect(lines[summary + 3]).toMatch(/Deleted: 2$/);
+    expect(lines[summary + 4]).toMatch(/Skipped \(not deleted\): 1$/);
+    const producerRun = runOutcomeSpy.mock.calls.find((c) => c[1] === 'Producer');
+    expect(producerRun?.[3]).toMatchObject({ deleted: 2 });
+  });
+
   it('runs the held passes up to --concurrency at once (go-to-k/cdkd#7209)', async () => {
     synthStacks.value = [producer(), consumer('Consumer')];
     const runAll = vi.spyOn(NestedCleanupQueue.prototype, 'runAll');
@@ -553,8 +536,6 @@ describe('ConsumerCleanupHold (#7012)', () => {
     expect(hold.hasConsumers(b)).toBe(false);
     expect(hold.hasConsumers(out)).toBe(false);
     expect(hold.queueFor(p)).toBeInstanceOf(NestedCleanupQueue);
-    expect(hold.consumersOf(p)).toEqual([a, b]);
-    expect(hold.consumersOf(b)).toEqual([]);
     expect(hold.queueFor(a)).toBeUndefined();
   });
 
@@ -595,7 +576,13 @@ describe('ConsumerCleanupHold (#7012)', () => {
     const outcome = await runHeldProducerCleanup(hold, queue, p, logger);
     expect(run).toHaveBeenCalledTimes(1);
     // A producer's own pass is not a nested stack's.
-    expect(outcome).toEqual({ updatePartial: 1, nestedUpdatePartial: 0, updatedToPartial: 0 });
+    expect(outcome).toEqual({
+      updatePartial: 1,
+      nestedUpdatePartial: 0,
+      updatedToPartial: 0,
+      deleted: 0,
+      deleteSkipped: 0,
+    });
   });
 
   it('runHeldProducerCleanup abandons the queue when one did not deploy', async () => {

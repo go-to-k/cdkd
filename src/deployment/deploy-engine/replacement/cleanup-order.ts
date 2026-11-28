@@ -1,23 +1,27 @@
 /**
- * go-to-k/cdkd#7209: the delete order of a cleanup pass's old copies (the
- * deferred deletes of this deploy's replacements, and the superseded entries
- * an earlier deploy recorded), as one dependency graph for `DagExecutor`.
+ * go-to-k/cdkd#7209: the delete order of a cleanup pass (the deferred deletes
+ * of this deploy's replacements, the superseded entries an earlier deploy
+ * recorded, and the resources removed from the template), as one dependency
+ * graph for `DagExecutor`, as CloudFormation's cleanup phase orders them.
  *
- * Built from each old copy's OWN record, never from the live
- * `state.resources`: an old copy's record is not the live row of its logical
- * id. Every edge reads "delete X before Y":
+ * Built from each node's OWN record, never from the live `state.resources`:
+ * an old copy's record is not the live row of its logical id. Every edge
+ * reads "delete X before Y":
  *
- * - recorded: an old copy whose record depends on logical id `L` goes before
- *   every old copy of `L` (an old subnet before its old VPC, go-to-k/cdkd#6374);
- * - per resource: `computeImplicitDeleteEdges` over the old records (a
- *   composite alarm before the alarm its rule names);
- * - type pair: an old copy of a type `typesDeletedBefore` names for type `T`
- *   goes before every old copy of type `T` (an old Events rule before an old
- *   event bus);
+ * - recorded: a node whose record depends on logical id `L` goes before every
+ *   other node of `L` (an old subnet before its old VPC, go-to-k/cdkd#6374; an
+ *   old alias before the removed version it points at, go-to-k/cdkd#6977; a
+ *   removed resource before the old copy of a replaced one it used);
+ * - per resource: `computeImplicitDeleteEdges` over the records (a composite
+ *   alarm before the alarm its rule names);
+ * - type pair: a node of a type `typesDeletedBefore` names for type `T` goes
+ *   before every node of type `T` (an old Events rule before an old event bus);
+ * - between two removals, only `removalOrder` (`buildDeletionDependencies`,
+ *   the order the removal deletes always took);
  * - weak: a carried old copy no other edge touches goes after every deferred
- *   one, as the carried ones always did. A use no record shows would
- *   otherwise let a carried delete wait out an "in use" refusal in a slot
- *   while the deferred delete releasing it cannot start.
+ *   old copy and every removal, as the carried ones always did. A use no
+ *   record shows would otherwise let a carried delete wait out an "in use"
+ *   refusal in a slot while the delete releasing it cannot start.
  *
  * A cycle would stall `DagExecutor` (it rejects on deadlock), so it is broken
  * before dispatch: first the type-pair edges inside each cycle go, keeping the
@@ -30,10 +34,10 @@ import {
   typesDeletedBefore,
 } from '../../../analyzer/implicit-delete-deps.js';
 
-/** One old copy as the order sees it. `id` is the node's namespaced id. */
+/** One node as the order sees it. `id` is the node's namespaced id. */
 export interface CleanupOrderNode {
   readonly id: string;
-  readonly kind: 'deferred' | 'carried';
+  readonly kind: 'deferred' | 'carried' | 'removal';
   readonly logicalId: string;
   readonly resourceType: string;
   readonly dependencies: readonly string[];
@@ -46,14 +50,33 @@ type Edges = Map<string, Set<string>>;
 const emptyEdges = (nodes: readonly CleanupOrderNode[]): Edges =>
   new Map(nodes.map((node) => [node.id, new Set<string>()]));
 
+/** The node id of a removed resource in the cleanup pass (a logical id holds no `#`). */
+export const removalNodeId = (logicalId: string): string => `removal#${logicalId}`;
+
 /**
  * Per node id, the ids of the nodes it waits for (deleted before it). The
  * recorded and type-pair lookups go through per-logical-id and per-type
- * indexes.
+ * indexes. `removalOrder`: per removed logical id, the removed logical ids
+ * deleted before it.
  */
-export function cleanupDeleteOrder(nodes: readonly CleanupOrderNode[]): Map<string, Set<string>> {
+export function cleanupDeleteOrder(
+  nodes: readonly CleanupOrderNode[],
+  removalOrder: ReadonlyMap<string, ReadonlySet<string>> = new Map()
+): Map<string, Set<string>> {
   const strong = emptyEdges(nodes);
   const typed = emptyEdges(nodes);
+  const kindOf = new Map(nodes.map((node) => [node.id, node.kind]));
+  // Two removals are ordered by `removalOrder` alone.
+  const bothRemovals = (a: string, b: string): boolean =>
+    kindOf.get(a) === 'removal' && kindOf.get(b) === 'removal';
+  for (const [removed, before] of removalOrder) {
+    const id = removalNodeId(removed);
+    if (!strong.has(id)) continue;
+    for (const other of before) {
+      const otherId = removalNodeId(other);
+      if (otherId !== id && strong.has(otherId)) strong.get(id)!.add(otherId);
+    }
+  }
   const byLogicalId = new Map<string, CleanupOrderNode[]>();
   const byType = new Map<string, CleanupOrderNode[]>();
   const index = (map: Map<string, CleanupOrderNode[]>, key: string, node: CleanupOrderNode) => {
@@ -69,7 +92,9 @@ export function cleanupDeleteOrder(nodes: readonly CleanupOrderNode[]): Map<stri
     for (const dep of user.dependencies) {
       // An old copy and another old copy of its own logical id are no edge.
       if (dep === user.logicalId) continue;
-      for (const used of byLogicalId.get(dep) ?? []) strong.get(used.id)!.add(user.id);
+      for (const used of byLogicalId.get(dep) ?? []) {
+        if (!bothRemovals(used.id, user.id)) strong.get(used.id)!.add(user.id);
+      }
     }
   }
   // Keyed by node id, so the edges come back in node ids.
@@ -84,7 +109,12 @@ export function cleanupDeleteOrder(nodes: readonly CleanupOrderNode[]): Map<stri
     ])
   );
   for (const { before, after } of computeImplicitDeleteEdges(records)) {
-    if (before !== after && strong.has(before) && strong.has(after)) {
+    if (
+      before !== after &&
+      strong.has(before) &&
+      strong.has(after) &&
+      !bothRemovals(before, after)
+    ) {
       strong.get(after)!.add(before);
     }
   }
@@ -93,7 +123,8 @@ export function cleanupDeleteOrder(nodes: readonly CleanupOrderNode[]): Map<stri
       if (earlierType === type) continue;
       for (const earlier of byType.get(earlierType) ?? []) {
         for (const node of later) {
-          if (!strong.get(node.id)!.has(earlier.id)) typed.get(node.id)!.add(earlier.id);
+          if (bothRemovals(node.id, earlier.id) || strong.get(node.id)!.has(earlier.id)) continue;
+          typed.get(node.id)!.add(earlier.id);
         }
       }
     }
@@ -118,8 +149,8 @@ function union(a: Edges, b: Edges): Edges {
 }
 
 /**
- * A carried node no edge touches waits for every deferred node. It has no
- * edge, so this adds no cycle.
+ * A carried node no edge touches waits for every deferred and removal node.
+ * It has no edge, so this adds no cycle.
  */
 function addWeakCarriedOrder(nodes: readonly CleanupOrderNode[], waitsFor: Edges): void {
   const touched = new Set<string>();
@@ -128,7 +159,7 @@ function addWeakCarriedOrder(nodes: readonly CleanupOrderNode[], waitsFor: Edges
     touched.add(id);
     for (const other of edges) touched.add(other);
   }
-  const deferred = nodes.filter((node) => node.kind === 'deferred').map((node) => node.id);
+  const deferred = nodes.filter((node) => node.kind !== 'carried').map((node) => node.id);
   if (deferred.length === 0) return;
   for (const node of nodes) {
     if (node.kind !== 'carried' || touched.has(node.id)) continue;

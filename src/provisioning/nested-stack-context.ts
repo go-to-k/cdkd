@@ -150,6 +150,8 @@ export interface NestedStackProviderContext {
 export interface NestedChildUnaddressed {
   deleteSkipped: number;
   updatePartial: number;
+  /** go-to-k/cdkd#7209: `DeployResult.queuedRemovals`. Absent means 0. */
+  queuedRemovals?: number;
 }
 
 /**

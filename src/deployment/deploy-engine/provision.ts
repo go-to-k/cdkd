@@ -376,6 +376,11 @@ export async function provisionResource(
       counts.deleteSkipped += nestedChildUnaddressed.deleteSkipped;
       counts.updatePartial += nestedChildUnaddressed.updatePartial;
       counts.nestedUpdatePartial += nestedChildUnaddressed.updatePartial;
+      // go-to-k/cdkd#7209: pending, not unaddressed; only up the rows.
+      if ((nestedChildUnaddressed.queuedRemovals ?? 0) > 0) {
+        counts.queuedRemovals =
+          (counts.queuedRemovals ?? 0) + nestedChildUnaddressed.queuedRemovals!;
+      }
     }
     // Issue #1762: a DELETE the provider refused to issue is NOT a
     // success — the events store is the durable post-mortem, and

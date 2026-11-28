@@ -5,15 +5,20 @@
  * phase, reports `DELETE_FAILED` and ends `UPDATE_COMPLETE`; cdkd keeps the
  * record (the next deploy retries the delete), counts it under
  * `deleteSkipped` (exit 2), and keeps whatever the failed resource depends on
- * instead of deleting it from under it. An interrupt still fails the deploy.
+ * instead of deleting it from under it.
  *
- * Driven through `DeployEngine.deploy()`: the change is in the DELETE
- * executor's catch, which `provisionResource` alone does not reach.
+ * go-to-k/cdkd#7209: the removals are deleted in the cleanup pass, after the
+ * deploy succeeded, and CloudFormation never cancels nor rolls back a cleanup:
+ * an interrupted or timed-out removal delete is kept the same way, with no
+ * rollback, and a deploy that fails before its cleanup deletes none.
+ *
+ * Driven through `DeployEngine.deploy()`: the change is in the cleanup pass's
+ * removal node, which `provisionResource` alone does not reach.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
-import { InterruptedWaitError, isInterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
+import { InterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { getLogger } from '../../../src/utils/logger.js';
@@ -239,41 +244,79 @@ describe('DeployEngine.deploy() — a removed resource whose delete fails (#6969
     }
   });
 
-  it('still fails the deploy when the delete was interrupted', async () => {
-    const engine = buildEngine(new InterruptedWaitError('Delete of Failing'));
-
-    const error = await engine.deploy(STACK, template).then(() => undefined, (e: unknown) => e);
-    expect(isInterruptedWaitError(error)).toBe(true);
-
-    // An interrupted deploy journals the failed DELETE for `cdkd rollback`.
-    expect(appendSegment).toHaveBeenCalledOnce();
-    const segment = appendSegment.mock.calls[0]![2] as { failedOperations?: Array<{ logicalId: string; changeType: string }> };
-    expect(segment.failedOperations).toEqual(
-      expect.arrayContaining([expect.objectContaining({ logicalId: FAILING, changeType: 'DELETE' })])
-    );
-  });
-
-  it('still fails the deploy when the user interrupted it before the delete failed', async () => {
-    const engine = buildEngine(new Error('The bucket you tried to delete is not empty'), (e) => {
-      e.interrupted = true;
-    });
-
-    await expect(engine.deploy(STACK, template)).rejects.toThrow(`Failed to delete resource ${FAILING}`);
-
-    expect(appendSegment).toHaveBeenCalledOnce();
-    const segment = appendSegment.mock.calls[0]![2] as { failedOperations?: Array<{ logicalId: string; changeType: string }> };
-    expect(segment.failedOperations).toEqual(
-      expect.arrayContaining([expect.objectContaining({ logicalId: FAILING, changeType: 'DELETE' })])
-    );
-  });
-
-  it("still fails the deploy when its --resource-timeout fired (the delete keeps running)", async () => {
-    const engine = buildEngine(new ResourceTimeoutError(FAILING, TYPE, "us-east-1", 1_000, "DELETE", 1_000));
-
-    await expect(engine.deploy(STACK, template)).rejects.toThrow(`Failed to delete resource ${FAILING}`);
-
+  /** A kept removal: the deploy completed, nothing was rolled back or journaled. */
+  async function expectKeptWithoutRollback(engine: DeployEngine, why: string): Promise<void> {
+    const result = await engine.deploy(STACK, template);
+    expect(result.deleteSkipped).toBe(3);
+    expect(result.deleted).toBe(1);
+    expect(updateCalls).toEqual([{ logicalId: UPDATED, properties: { v: 2 } }]);
+    expect(appendSegment).not.toHaveBeenCalled();
     expect(deleteCalls).not.toContain(DEPENDENCY);
+    expect(lastSavedResources()).toEqual([DEEP, DEPENDENCY, FAILING, UPDATED]);
     const warnings = vi.mocked(getLogger().warn).mock.calls.map((c) => String(c[0]));
-    expect(warnings.some((w) => w.includes("its cdkd state record was KEPT"))).toBe(false);
+    expect(
+      warnings.some((w) => w.includes(`${FAILING} (${TYPE}) was removed from the template, but ${why}`)),
+      warnings.join('\n')
+    ).toBe(true);
+  }
+
+  it('keeps the removal, with no rollback, when its delete was interrupted (go-to-k/cdkd#7209)', async () => {
+    await expectKeptWithoutRollback(
+      buildEngine(new InterruptedWaitError('Delete of Failing')),
+      'its delete was interrupted'
+    );
+  });
+
+  it('keeps the removal, with no rollback, when the user interrupted the deploy before its delete failed', async () => {
+    await expectKeptWithoutRollback(
+      buildEngine(new Error('The bucket you tried to delete is not empty'), (e) => {
+        e.interrupted = true;
+      }),
+      'its delete was interrupted'
+    );
+  });
+
+  it('keeps the removal when its --resource-timeout fired, and the next deploy retries it', async () => {
+    let fired = false;
+    const engine = buildEngine(
+      new ResourceTimeoutError(FAILING, TYPE, 'us-east-1', 1_000, 'DELETE', 1_000),
+      () => {
+        fired = true;
+      }
+    );
+    await expectKeptWithoutRollback(engine, 'its delete did not finish within --resource-timeout');
+    expect(fired).toBe(true);
+
+    // The next deploy: the record is still there, so the removal is sent again.
+    const provider = vi.mocked(engine.providerRegistry.getProvider)('') as unknown as {
+      delete: ReturnType<typeof vi.fn>;
+    };
+    provider.delete.mockImplementation((logicalId: string) => {
+      deleteCalls.push(logicalId);
+      return Promise.resolve(undefined);
+    });
+    deleteCalls = [];
+    const next = await engine.deploy(STACK, template);
+    expect(next.deleteSkipped).toBe(0);
+    expect(deleteCalls).toEqual(expect.arrayContaining([FAILING, DEPENDENCY, DEEP]));
+  });
+
+  it('a deploy that fails before its cleanup deletes no removal, and its rollback neither deletes nor re-creates one', async () => {
+    const engine = buildEngine(new Error('never reached'));
+    const provider = vi.mocked(engine.providerRegistry.getProvider)('') as unknown as {
+      update: ReturnType<typeof vi.fn>;
+      create: ReturnType<typeof vi.fn>;
+    };
+    provider.update.mockRejectedValueOnce(new Error('UPDATE refused'));
+
+    await expect(engine.deploy(STACK, template)).rejects.toThrow();
+
+    expect(deleteCalls).toEqual([]);
+    expect(provider.create).not.toHaveBeenCalled();
+    // Alive and tracked: every save, the rollback's included, keeps them.
+    for (const call of saveState.mock.calls) {
+      const resources = Object.keys((call[2] as StackState).resources);
+      expect(resources).toEqual(expect.arrayContaining([FAILING, DEPENDENCY, DEEP, UNRELATED]));
+    }
   });
 });

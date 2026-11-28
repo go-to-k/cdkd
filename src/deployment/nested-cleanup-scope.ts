@@ -38,8 +38,10 @@ export interface QueuedNestedCleanup {
   /**
    * The root failed or was interrupted first, or (go-to-k/cdkd#7012) a stack
    * importing the producer's outputs did not deploy: the pass never runs.
+   * Answers how many removed resources it keeps (go-to-k/cdkd#7209), each a
+   * `deleteSkipped` of the run.
    */
-  readonly abandon: (why: CleanupAbandonCause) => void;
+  readonly abandon: (why: CleanupAbandonCause) => number | void;
   /**
    * The root succeeded but the pass could not run (or threw): warn per entry
    * left, and count each as a partial update, the exit-2 contract for a
@@ -59,6 +61,13 @@ export interface NestedCleanupContext {
    * more than `--concurrency` deletes at once. Absent outside `runAll`.
    */
   readonly deleteSlots?: CleanupDeleteSlots;
+  /**
+   * go-to-k/cdkd#7209: told how many removals of a nested stack's queued pass
+   * settled for good (deleted and unrecorded, or no longer owed), so the
+   * root's row of that child takes them off its pending count. Absent where
+   * the root's records are already saved (a held producer's queue).
+   */
+  readonly removalsSettled?: (stackName: string, settled: number) => void;
 }
 
 /**
@@ -98,6 +107,14 @@ export interface NestedCleanupOutcome {
    * child's rows are not its root's `Updated` rows. Absent means 0.
    */
   readonly updatedToPartial?: number;
+  /**
+   * go-to-k/cdkd#7209: the removed resources the pass deleted, and the ones
+   * it kept (exit 2). A nested child's deletes are not its root's rows, as
+   * they never were; its kept ones count toward the root's exit code, as a
+   * child's skipped DELETE always did. Absent means 0.
+   */
+  readonly deleted?: number;
+  readonly deleteSkipped?: number;
 }
 
 /** What `runAll` answers: the queue's partial updates, split by whose rows they are. */
@@ -107,6 +124,10 @@ export interface QueuedCleanupsOutcome {
   readonly nestedUpdatePartial: number;
   /** The producer's own rows moved out of its `Updated` count (`NestedCleanupOutcome.updatedToPartial`). */
   readonly updatedToPartial: number;
+  /** go-to-k/cdkd#7209: the producer's own removals deleted. */
+  readonly deleted: number;
+  /** go-to-k/cdkd#7209: every pass's removals kept (exit 2). */
+  readonly deleteSkipped: number;
 }
 
 /**
@@ -186,6 +207,8 @@ export class NestedCleanupQueue {
     let updatePartial = 0;
     let nestedUpdatePartial = 0;
     let updatedToPartial = 0;
+    let deleted = 0;
+    let deleteSkipped = 0;
     const runOne = async (entry: QueuedNestedCleanup): Promise<void> => {
       const kind = entry.producer === true ? 'stack' : 'nested stack';
       logger.info(
@@ -201,8 +224,12 @@ export class NestedCleanupQueue {
         outcome = entry.fail();
       }
       updatePartial += outcome.updatePartial;
+      deleteSkipped += outcome.deleteSkipped ?? 0;
       if (entry.producer !== true) nestedUpdatePartial += outcome.updatePartial;
-      else updatedToPartial += outcome.updatedToPartial ?? 0;
+      else {
+        updatedToPartial += outcome.updatedToPartial ?? 0;
+        deleted += outcome.deleted ?? 0;
+      }
     };
     // The stacks of the passes in flight, by their promise.
     const inFlight = new Map<Promise<void>, string>();
@@ -236,7 +263,8 @@ export class NestedCleanupQueue {
         try {
           for (let index = 0; index < waiting.length && inFlight.size < limit;) {
             if (context.interrupted()) {
-              for (const rest of waiting.splice(0)) rest.abandon('interrupted');
+              for (const rest of waiting.splice(0))
+                deleteSkipped += rest.abandon('interrupted') ?? 0;
               break;
             }
             if (mustWait(waiting[index]!)) index++;
@@ -257,13 +285,15 @@ export class NestedCleanupQueue {
       this.entries.unshift(...waiting);
       throw failure.error;
     }
-    return { updatePartial, nestedUpdatePartial, updatedToPartial };
+    return { updatePartial, nestedUpdatePartial, updatedToPartial, deleted, deleteSkipped };
   }
 
-  /** The root failed or was interrupted: no queued pass runs. */
-  abandon(why: CleanupAbandonCause): void {
+  /** The root failed or was interrupted: no queued pass runs. Answers the removals kept. */
+  abandon(why: CleanupAbandonCause): number {
     this.open = false;
-    for (const entry of this.entries.splice(0)) entry.abandon(why);
+    let kept = 0;
+    for (const entry of this.entries.splice(0)) kept += entry.abandon(why) ?? 0;
+    return kept;
   }
 }
 
