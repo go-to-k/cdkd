@@ -114,6 +114,10 @@ _revert_identity_probe() {
       cls=unique; val="$(_revert_identity_aws iam get-user --user-name "${pid}" --query 'User.UserId')" || rc=$? ;;
     AWS::IAM::Group)
       cls=unique; val="$(_revert_identity_aws iam get-group --group-name "${pid}" --query 'Group.GroupId')" || rc=$? ;;
+    AWS::CloudFront::Function)
+      # physicalId is the function ARN (the Cloud Control identifier); a
+      # re-create under the same name gets a new CreatedTime.
+      cls=unique; val="$(_revert_identity_aws cloudfront describe-function --name "${pid##*/}" --stage LIVE --query 'FunctionSummary.FunctionMetadata.CreatedTime')" || rc=$? ;;
     AWS::Events::EventBus)
       cls=unique; val="$(_revert_identity_aws events describe-event-bus --region "${region}" --name "${pid}" --query 'CreationTime')" || rc=$? ;;
     AWS::KinesisFirehose::DeliveryStream)
@@ -215,6 +219,12 @@ _revert_identity_probe() {
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-security-group-rules --region "${region}" --security-group-rule-ids "${ctx:?no recorded rule Id}" --query 'SecurityGroupRules[0].SecurityGroupRuleId')" || rc=$? ;;
     AWS::EFS::MountTarget)
       cls=gen-id; val="$(_revert_identity_aws efs describe-mount-targets --region "${region}" --mount-target-id "${pid}" --query 'MountTargets[0].MountTargetId')" || rc=$? ;;
+    AWS::CloudFront::Distribution)
+      cls=gen-id; val="$(_revert_identity_aws cloudfront get-distribution --id "${pid}" --query 'Distribution.Id')" || rc=$? ;;
+    AWS::CloudFront::CachePolicy)
+      cls=gen-id; val="$(_revert_identity_aws cloudfront get-cache-policy --id "${pid}" --query 'CachePolicy.Id')" || rc=$? ;;
+    AWS::CloudFront::OriginRequestPolicy)
+      cls=gen-id; val="$(_revert_identity_aws cloudfront get-origin-request-policy --id "${pid}" --query 'OriginRequestPolicy.Id')" || rc=$? ;;
     # --- no-id --------------------------------------------------------------
     AWS::CloudWatch::AnomalyDetector)
       # Addressed by its metric descriptor (the physicalId is cdkd's spelling

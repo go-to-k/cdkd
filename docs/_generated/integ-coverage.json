@@ -1244,6 +1244,7 @@
         "bench-cdk-sample",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cloudfront-function-url",
+        "drift-revert-cloudfront-dependents",
         "local-engine-role-identity",
         "local-start-cloudfront",
         "local-start-cloudfront-from-state",
@@ -1259,6 +1260,9 @@
           "literal"
         ],
         "cloudfront-function-url": [
+          "l2"
+        ],
+        "drift-revert-cloudfront-dependents": [
           "l2"
         ],
         "local-engine-role-identity": [
@@ -9967,6 +9971,7 @@
         "diff-intrinsic-target-change",
         "drift-revert",
         "drift-revert-arrays",
+        "drift-revert-cloudfront-dependents",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
         "drift-verbatim-readback",
@@ -10107,6 +10112,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-cloudfront-dependents": [
           "l2"
         ],
         "drift-revert-firehose": [
