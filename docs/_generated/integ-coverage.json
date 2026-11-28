@@ -4079,6 +4079,7 @@
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "destroy-network-gaps",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -4244,6 +4245,9 @@
         ],
         "destroy-interrupt": [
           "l2"
+        ],
+        "destroy-network-gaps": [
+          "l1"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -4997,6 +5001,7 @@
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "destroy-network-gaps",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -5177,6 +5182,10 @@
         ],
         "destroy-interrupt": [
           "l2"
+        ],
+        "destroy-network-gaps": [
+          "l1",
+          "literal"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -5551,6 +5560,7 @@
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
         "destroy-interrupt",
+        "destroy-network-gaps",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -5698,6 +5708,10 @@
         ],
         "destroy-interrupt": [
           "l2"
+        ],
+        "destroy-network-gaps": [
+          "l1",
+          "literal"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -12584,6 +12598,7 @@
     "AWS::DocDB::DBClusterParameterGroup",
     "AWS::DocDB::GlobalCluster",
     "AWS::EC2::EIPAssociation",
+    "AWS::EC2::EgressOnlyInternetGateway",
     "AWS::EC2::IPAM",
     "AWS::EC2::IPAMPool",
     "AWS::EC2::IPAMPoolCidr",
@@ -12596,6 +12611,7 @@
     "AWS::EC2::TransitGateway",
     "AWS::EC2::TransitGatewayAttachment",
     "AWS::EC2::VPCCidrBlock",
+    "AWS::EC2::VPCPeeringConnection",
     "AWS::EC2::VPNGateway",
     "AWS::EC2::Volume",
     "AWS::EC2::VolumeAttachment",

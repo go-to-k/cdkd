@@ -1146,6 +1146,11 @@
       "scenarios": []
     },
     {
+      "name": "destroy-network-gaps",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diff-fail-on-destructive",
       "annotated": false,
       "scenarios": []
@@ -4500,6 +4505,7 @@
     "deploy-force-quit-rollback",
     "destroy-failed-delete-keeps-dependencies",
     "destroy-nested-cross-region",
+    "destroy-network-gaps",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
     "diff-superseded-old-copy",

@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-destroy-network-gaps",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Destroy order of VPC network attachments: egress-only IGW, VPC peering, Transit Gateway attachment, VPN gateway attachment (issue #7208)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

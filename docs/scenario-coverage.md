@@ -225,6 +225,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`deploy-force-quit-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/deploy-force-quit-rollback/)
 - [`destroy-failed-delete-keeps-dependencies`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-failed-delete-keeps-dependencies/)
 - [`destroy-nested-cross-region`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-nested-cross-region/)
+- [`destroy-network-gaps`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-network-gaps/)
 - [`diff-fail-on-destructive`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-fail-on-destructive/)
 - [`diff-orphan-retained-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-orphan-retained-removal/)
 - [`diff-superseded-old-copy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-superseded-old-copy/)
