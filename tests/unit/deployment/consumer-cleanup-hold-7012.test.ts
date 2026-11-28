@@ -452,10 +452,29 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
     expect(listed(PRODUCER)).toEqual([]);
     // Under the producer's lock, taken again for the pass.
     expect(locks).toEqual([`lock ${PRODUCER}`, `release ${PRODUCER}`]);
-    expect(outcome).toEqual({ updatePartial: 0, nestedUpdatePartial: 0 });
+    expect(outcome).toEqual({ updatePartial: 0, nestedUpdatePartial: 0, updatedToPartial: 0 });
     expect(silent.info).toHaveBeenCalledWith(
       expect.stringContaining(`Deleting the replaced resources of stack ${PRODUCER}`)
     );
+  });
+
+  it("a held pass's skipped delete moves the producer's row out of Updated, as the inline pass does (go-to-k/cdkd#7209)", async () => {
+    skip.add('RRev-old');
+    // Inline (no hold): the skip moves the replaced row from updated to partial.
+    const inline = await deployStack(makeEngine('R'), PRODUCER, 'R');
+    const inlineCounts = inline.actualCounts as unknown as { updated: number; updatePartial: number };
+    expect(inlineCounts.updatePartial).toBe(1);
+
+    store.clear();
+    const queue = new NestedCleanupQueue();
+    const held = await deployStack(makeEngine('R', undefined, queue), PRODUCER, 'R');
+    const heldCounts = held.actualCounts as unknown as { updated: number; updatePartial: number };
+    const outcome = await queue.runAll({ interrupted: () => false }, silent);
+
+    expect(outcome).toEqual({ updatePartial: 1, nestedUpdatePartial: 0, updatedToPartial: 1 });
+    // Folded back as the CLI does, the two routes report the same summary.
+    expect(heldCounts.updated - outcome.updatedToPartial).toBe(inlineCounts.updated);
+    expect(heldCounts.updatePartial + outcome.updatePartial).toBe(inlineCounts.updatePartial);
   });
 
   it('a consumer did not deploy: abandoning keeps the old copy, recorded, and says so', async () => {
@@ -567,7 +586,7 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
 
     expect(order.indexOf('delete CRev-old')).toBeGreaterThanOrEqual(0);
     expect(order.indexOf('delete CRev-old')).toBeLessThan(order.indexOf('delete RRev-old'));
-    expect(outcome).toEqual({ updatePartial: 0, nestedUpdatePartial: 0 });
+    expect(outcome).toEqual({ updatePartial: 0, nestedUpdatePartial: 0, updatedToPartial: 0 });
   });
 
   it("a child's own engine ignores an inherited consumer queue and still queues at its root", async () => {

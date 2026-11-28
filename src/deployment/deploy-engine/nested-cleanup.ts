@@ -183,9 +183,11 @@ export async function runOrQueueCleanups(
   if (nestedCleanups !== undefined && held !== undefined && nestedCleanups.size > 0) {
     nestedCleanups.drainInto(held);
   } else if (nestedCleanups !== undefined) {
+    // go-to-k/cdkd#7209: side by side up to `--concurrency`, children first.
     const { updatePartial, nestedUpdatePartial } = await nestedCleanups.runAll(
       { interrupted: () => engine.interrupted },
-      engine.logger
+      engine.logger,
+      engine.options.concurrency
     );
     actualCounts.updatePartial += updatePartial;
     actualCounts.nestedUpdatePartial += nestedUpdatePartial;
@@ -357,7 +359,11 @@ async function runQueuedNestedCleanup(
         }
       }
       const before = supersededResourcesOf(host);
-      const counts = { updated: 0, updatePartial: 0 };
+      // go-to-k/cdkd#7209: seeded with one row per deferred delete, so a
+      // skipped delete moves a row out of `updated` as the inline pass does
+      // (never clamped at 0), and the outcome says how many moved.
+      const seeded = run.deferredReplacedDeletes?.size ?? 0;
+      const counts = { updated: seeded, updatePartial: 0 };
       await pass(stillOwed, counts);
       // By key, not identity: a delete whose owed snapshot was taken before it
       // failed swaps its row for one owing none (go-to-k/cdkd#6463), which is
@@ -371,7 +377,10 @@ async function runQueuedNestedCleanup(
         dropped.length > 0 || replaced.length > 0
           ? await persistDropped(engine, stackName, read, dropped, replaced)
           : 0;
-      return { updatePartial: counts.updatePartial + unrecorded };
+      return {
+        updatePartial: counts.updatePartial + unrecorded,
+        updatedToPartial: seeded - counts.updated,
+      };
     } finally {
       try {
         await engine.lockManager.releaseLock(stackName, region);

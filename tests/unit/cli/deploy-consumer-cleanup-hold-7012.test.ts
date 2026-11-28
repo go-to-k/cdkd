@@ -173,6 +173,10 @@ const events = vi.hoisted(() => [] as string[]);
 const deployHooks = vi.hoisted(() => new Map<string, () => Promise<void>>());
 /** What a stack's held pass reports as left undeleted, by stack name. */
 const heldLeft = vi.hoisted(() => new Map<string, number>());
+/** go-to-k/cdkd#7209: of `heldLeft`, the producer's rows the held pass moved out of Updated. */
+const heldMoved = vi.hoisted(() => new Map<string, number>());
+/** go-to-k/cdkd#7209: the producer's `updated` count, as its engine returned it. */
+const updatedRows = vi.hoisted(() => new Map<string, number>());
 /** Stacks whose deploy throws after queueing its cleanup. */
 const failAfterQueueing = vi.hoisted(() => new Set<string>());
 /** Each engine's options, by stack name. */
@@ -203,7 +207,10 @@ vi.mock('../../../src/deployment/deploy-engine.js', () => ({
           producer: true,
           run: async () => {
             events.push(`cleanup ${stackName}`);
-            return { updatePartial: heldLeft.get(stackName) ?? 0 };
+            return {
+              updatePartial: heldLeft.get(stackName) ?? 0,
+              updatedToPartial: heldMoved.get(stackName) ?? 0,
+            };
           },
           abandon: (why) => events.push(`abandon ${stackName} ${why}`),
           fail: () => ({ updatePartial: 0 }),
@@ -213,7 +220,7 @@ vi.mock('../../../src/deployment/deploy-engine.js', () => ({
         return {
           stackName,
           created: 1,
-          updated: 0,
+          updated: updatedRows.get(stackName) ?? 0,
           deleted: 0,
           deleteSkipped: 0,
           updatePartial: 0,
@@ -301,6 +308,8 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     engineOptions.clear();
     deployHooks.clear();
     heldLeft.clear();
+    heldMoved.clear();
+    updatedRows.clear();
     failAfterQueueing.clear();
     failingStacks.clear();
     cancelledStacks.clear();
@@ -441,6 +450,34 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     expect(exitCode).toBe(2);
   });
 
+  it("a held pass's skipped delete moves the producer's row from Updated to a partial (go-to-k/cdkd#7209)", async () => {
+    synthStacks.value = [producer(), consumer('Consumer')];
+    updatedRows.set('Producer', 1);
+    heldLeft.set('Producer', 1);
+    heldMoved.set('Producer', 1);
+    const { exitCode } = await runDeploy(['--all', '--yes']);
+    expect(exitCode).toBe(2);
+    const lines = infoLines();
+    const summary = lines.indexOf(lines.find((l) => l.includes('Stack:') && l.includes('Producer'))!);
+    expect(lines[summary + 2]).toContain('Updated: ');
+    expect(lines[summary + 2]).toMatch(/Updated: \S*1\S*$/);
+    expect(lines.some((l) => l.includes('of which left an orphaned predecessor'))).toBe(true);
+    const producerRun = runOutcomeSpy.mock.calls.find((c) => c[1] === 'Producer');
+    expect(producerRun?.[3]).toMatchObject({ updated: 1, skipped: 1 });
+  });
+
+  it('runs the held passes up to --concurrency at once (go-to-k/cdkd#7209)', async () => {
+    synthStacks.value = [producer(), consumer('Consumer')];
+    const runAll = vi.spyOn(NestedCleanupQueue.prototype, 'runAll');
+    try {
+      await runDeploy(['--all', '--yes', '--concurrency', '7']);
+      expect(runAll).toHaveBeenCalledTimes(1);
+      expect(runAll.mock.calls[0]![2]).toBe(7);
+    } finally {
+      runAll.mockRestore();
+    }
+  });
+
   it('a producer whose deploy fails after queueing its pass abandons it', async () => {
     synthStacks.value = [producer(), consumer('Consumer')];
     failAfterQueueing.add('Producer');
@@ -557,7 +594,7 @@ describe('ConsumerCleanupHold (#7012)', () => {
     const outcome = await runHeldProducerCleanup(hold, queue, p, logger);
     expect(run).toHaveBeenCalledTimes(1);
     // A producer's own pass is not a nested stack's.
-    expect(outcome).toEqual({ updatePartial: 1, nestedUpdatePartial: 0 });
+    expect(outcome).toEqual({ updatePartial: 1, nestedUpdatePartial: 0, updatedToPartial: 0 });
   });
 
   it('runHeldProducerCleanup abandons the queue when one did not deploy', async () => {

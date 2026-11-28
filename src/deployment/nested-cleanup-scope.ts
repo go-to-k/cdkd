@@ -58,6 +58,32 @@ export interface NestedCleanupContext {
 export interface NestedCleanupOutcome {
   /** Rows the pass turned into a partial update (an old resource left in AWS). */
   readonly updatePartial: number;
+  /**
+   * Of those, the rows the pass moved out of the stack's `Updated` count, as
+   * the inline cleanup pass does on the same skipped delete
+   * (`counts.updated - 1`, `counts.updatePartial + 1`). Only a producer's own
+   * pass (go-to-k/cdkd#7012) folds it back into its stack's summary: a nested
+   * child's rows are not its root's `Updated` rows. Absent means 0.
+   */
+  readonly updatedToPartial?: number;
+}
+
+/** What `runAll` answers: the queue's partial updates, split by whose rows they are. */
+export interface QueuedCleanupsOutcome {
+  readonly updatePartial: number;
+  /** The nested children's share of `updatePartial`. */
+  readonly nestedUpdatePartial: number;
+  /** The producer's own rows moved out of its `Updated` count (`NestedCleanupOutcome.updatedToPartial`). */
+  readonly updatedToPartial: number;
+}
+
+/**
+ * Whether `stackName` is a nested descendant of `ancestor`: a child deploys as
+ * `<parent>~<logicalId>` (`deriveChildStackName`), and neither a stack name
+ * nor a logical id can hold a `~`.
+ */
+function isDescendantStack(stackName: string, ancestor: string): boolean {
+  return stackName.startsWith(`${ancestor}~`);
 }
 
 interface CleanupLogger {
@@ -99,43 +125,79 @@ export class NestedCleanupQueue {
   }
 
   /**
-   * The root's success: run every queued pass, in the order the children
-   * finished (a grandchild before its parent child), one stack at a time,
-   * BEFORE the root's own pass, so a child's old resource goes before the
-   * parent's old resource it used (dependents first, as within a stack). An
-   * interrupt between stacks stops it; what is left stays recorded in each
-   * child's state for the next deploy.
+   * The root's success: run every queued pass BEFORE the root's own pass, so a
+   * child's old resource goes before the parent's old resource it used
+   * (dependents first, as within a stack). go-to-k/cdkd#7209: up to
+   * `concurrency` passes at once (the deploy's `--concurrency`), each under
+   * its own stack's lock: a pass starts only once every queued pass of its
+   * descendants finished (a grandchild before its parent child, siblings
+   * side by side), and after any earlier pass of the same stack. With
+   * `concurrency` 1 it runs them one at a time in the order the children
+   * finished, as before. An interrupt stops starting passes; the ones running
+   * stop on their own, and what is left stays recorded in each child's state
+   * for the next deploy. A pass that fails is reported and counted, and every
+   * other pass still runs.
    */
   async runAll(
     context: NestedCleanupContext,
-    logger: CleanupLogger
-  ): Promise<NestedCleanupOutcome & { readonly nestedUpdatePartial: number }> {
+    logger: CleanupLogger,
+    concurrency = 1
+  ): Promise<QueuedCleanupsOutcome> {
     this.open = false;
+    const limit = Number.isFinite(concurrency) && concurrency >= 1 ? Math.floor(concurrency) : 1;
+    const waiting = this.entries.splice(0);
     let updatePartial = 0;
     let nestedUpdatePartial = 0;
-    for (let entry = this.entries.shift(); entry !== undefined; entry = this.entries.shift()) {
-      if (context.interrupted()) {
-        entry.abandon('interrupted');
-        for (const rest of this.entries.splice(0)) rest.abandon('interrupted');
-        break;
-      }
+    let updatedToPartial = 0;
+    const runOne = async (entry: QueuedNestedCleanup): Promise<void> => {
       const kind = entry.producer === true ? 'stack' : 'nested stack';
       logger.info(
         safeMsg`Deleting the replaced resources of ${kind} ${displayStackName(entry.stackName)}`
       );
-      let left: number;
+      let outcome: NestedCleanupOutcome;
       try {
-        left = (await entry.run(context)).updatePartial;
+        outcome = await entry.run(context);
       } catch (error) {
         logger.warn(
           safeMsg`  ⚠ The cleanup of ${kind} ${displayStackName(entry.stackName)} failed: ${asIsMessage(describeAwsFailure(error).summary)}. Its old resources were not deleted`
         );
-        left = entry.fail().updatePartial;
+        outcome = entry.fail();
       }
-      updatePartial += left;
-      if (entry.producer !== true) nestedUpdatePartial += left;
+      updatePartial += outcome.updatePartial;
+      if (entry.producer !== true) nestedUpdatePartial += outcome.updatePartial;
+      else updatedToPartial += outcome.updatedToPartial ?? 0;
+    };
+    // The stacks of the passes in flight, by their promise.
+    const inFlight = new Map<Promise<void>, string>();
+    // A descendant still waiting (whatever its place in the queue) or running
+    // holds the pass back, and so does a running pass of the same stack. The
+    // scan below starts passes in queue order, so of two passes of one stack
+    // the earlier always goes first.
+    const mustWait = (entry: QueuedNestedCleanup): boolean =>
+      waiting.some((other) => isDescendantStack(other.stackName, entry.stackName)) ||
+      [...inFlight.values()].some(
+        (running) => running === entry.stackName || isDescendantStack(running, entry.stackName)
+      );
+    const start = (index: number): void => {
+      const [entry] = waiting.splice(index, 1);
+      const task: Promise<void> = runOne(entry!).finally(() => inFlight.delete(task));
+      inFlight.set(task, entry!.stackName);
+    };
+    while (waiting.length > 0 || inFlight.size > 0) {
+      for (let index = 0; index < waiting.length && inFlight.size < limit;) {
+        if (context.interrupted()) {
+          for (const rest of waiting.splice(0)) rest.abandon('interrupted');
+          break;
+        }
+        if (mustWait(waiting[index]!)) index++;
+        else start(index);
+      }
+      // Never reached: names order the passes without a cycle. Run the
+      // oldest rather than stall.
+      if (inFlight.size === 0 && waiting.length > 0) start(0);
+      if (inFlight.size > 0) await Promise.race(inFlight.keys());
     }
-    return { updatePartial, nestedUpdatePartial };
+    return { updatePartial, nestedUpdatePartial, updatedToPartial };
   }
 
   /** The root failed or was interrupted: no queued pass runs. */

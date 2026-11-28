@@ -480,6 +480,21 @@ describe('a nested child cleanup phase runs at the root (go-to-k/cdkd#6398)', ()
     expect(printed.warn).toEqual([]);
   });
 
+  it("the root runs the queued passes up to the deploy's --concurrency at once (go-to-k/cdkd#7209)", async () => {
+    const root = makeEngine('R');
+    const child = childEngine();
+    nestedRuns.set('RNest', () => deployStack(child, CHILD, 'C'));
+    const runAll = vi.spyOn(NestedCleanupQueue.prototype, 'runAll');
+    try {
+      await deployStack(root, ROOT, 'R', { nested: true });
+      expect(runAll).toHaveBeenCalledTimes(1);
+      expect(runAll.mock.calls[0]![2]).toBe(4);
+    } finally {
+      runAll.mockRestore();
+    }
+    expect(deletesOf('CRev-old')).toBe(1);
+  });
+
   it('a root that fails after the child ran sends none of the child deletes', async () => {
     const root = makeEngine('R');
     const child = childEngine();
