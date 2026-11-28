@@ -9,6 +9,7 @@ import {
 } from './nested-cleanup.js';
 import { deleteCarriedUsersOfRemovalsFirst } from './carried-users-of-removals.js';
 import {
+  type CleanupDeleteSlots,
   NestedCleanupQueue,
   getNestedCleanupQueue,
   withNestedCleanupQueue,
@@ -818,7 +819,8 @@ async function executeDeploymentBody(
       );
     const cleanup = (
       carried: readonly SupersededResourceRecord[],
-      counts: { updated: number; updatePartial: number }
+      counts: { updated: number; updatePartial: number },
+      deleteSlots?: CleanupDeleteSlots
     ): Promise<void> =>
       runCleanupPhase(engine, {
         stackName,
@@ -828,6 +830,7 @@ async function executeDeploymentBody(
         carried,
         resources: newResources,
         releasedSomething,
+        ...(deleteSlots !== undefined && { deleteSlots }),
       });
     // go-to-k/cdkd#6398 / #7012: the descendants' queued passes, then this
     // stack's own, run now or wait (for the root, or for the stacks of this
@@ -838,7 +841,8 @@ async function executeDeploymentBody(
       currentState,
       nestedCleanups,
       actualCounts,
-      (stillOwed, counts) => cleanup(carriedSuperseded.filter(stillOwed), counts)
+      (stillOwed, counts, deleteSlots) =>
+        cleanup(carriedSuperseded.filter(stillOwed), counts, deleteSlots)
     );
     if (queued) {
       engine.logger.debug(safeMsg`Cleanup of ${stackName} waits for the stacks it serves`);

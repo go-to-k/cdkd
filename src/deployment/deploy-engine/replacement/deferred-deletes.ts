@@ -11,7 +11,10 @@ import { type ReportedDeleteGuard, collectDeleteGuards } from '../../delete-guar
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { withStackRecords } from '../../stack-records-scope.js';
 import { maskSecretsInText } from '../../secret-redaction.js';
+import { DagExecutor } from '../../dag-executor.js';
+import type { CleanupDeleteSlots } from '../../nested-cleanup-scope.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
+import { type CleanupOrderNode, cleanupDeleteOrder } from './cleanup-order.js';
 
 /**
  * A replaced resource's delete that failed inside the DAG, kept for one retry
@@ -46,23 +49,44 @@ export interface DeferredReplacedDelete {
 }
 
 /**
+ * go-to-k/cdkd#7209: an old copy an EARLIER deploy recorded
+ * (`StackState.supersededResources`, go-to-k/cdkd#5111), deleted in the same
+ * cleanup pass as this deploy's deferred deletes. `remove` sends it, and is
+ * never meant to throw.
+ */
+export interface CarriedOldCopy {
+  logicalId: string;
+  resourceType: string;
+  /** The old record's own `dependencies`. */
+  dependencies: readonly string[];
+  remove: () => Promise<void>;
+}
+
+/**
  * Retries every deferred delete once the deploy's creates, updates and
  * deletes have all completed (go-to-k/cdkd#4900). Each retry runs under the
  * scopes its row's inline delete had: the row's printing registry, the
  * stack's records, and a delete-guard sink emitted as the row's. A retry that
  * fails warns exactly as the inline delete did; a skip makes the row a
- * partial update, as it would have inline. At most `--concurrency` at once.
+ * partial update, as it would have inline.
+ *
+ * go-to-k/cdkd#7209: one event-driven `DagExecutor` pass over these and the
+ * `carried` old copies, at most `--concurrency` at once, and within `slots`
+ * when passes run side by side (`NestedCleanupQueue.runAll`). Ordered by
+ * each old copy's own record (`cleanupDeleteOrder`).
  */
 export async function retryDeferredReplacedDeletes(
   run: ReplacementRunState,
   deps: ReplacementDeps,
   stackName: string,
-  counts: { updated: number; updatePartial: number }
+  counts: { updated: number; updatePartial: number },
+  carried: readonly CarriedOldCopy[] = [],
+  slots?: CleanupDeleteSlots
 ): Promise<void> {
   const deferred = run.deferredReplacedDeletes;
   run.deferredReplacedDeletes = undefined;
-  if (deferred === undefined || deferred.size === 0) return;
-  const entries = [...deferred.values()];
+  if ((deferred === undefined || deferred.size === 0) && carried.length === 0) return;
+  const entries = [...(deferred?.values() ?? [])];
   const retried = entries.filter((entry) => entry.failureMessage !== undefined).length;
   const cleanup = entries.filter((entry) => entry.cleanupPhase === true).length;
   const movedIds = entries.length - retried - cleanup;
@@ -77,12 +101,72 @@ export async function retryDeferredReplacedDeletes(
       safeMsg`Deleting the old physical id of ${movedIds} replaced custom resource(s)`
     );
   }
-  const pending = new Map(deferred);
-  await runInWaves(run, deps, stackName, counts, pending);
-  // A Ctrl-C between waves sends nothing more: what is left and recorded as
-  // superseded stays for the next deploy or `cdkd destroy`; what was deferred
-  // in memory only (go-to-k/cdkd#6445) is named, as no state tracks it.
+  const pending = new Map(deferred ?? []);
+  await runCleanupDag(run, deps, stackName, counts, pending, carried, slots);
+  // A Ctrl-C sends nothing more: what is left and recorded as superseded
+  // stays for the next deploy or `cdkd destroy`; what was deferred in memory
+  // only (go-to-k/cdkd#6445) is named, as no state tracks it.
   if (pending.size > 0) warnUnsentUntracked(run, deps, pending);
+}
+
+type CleanupJob =
+  | { kind: 'deferred'; logicalId: string; entry: DeferredReplacedDelete }
+  | { kind: 'carried'; copy: CarriedOldCopy };
+
+/**
+ * go-to-k/cdkd#7209: the cleanup pass as one `DagExecutor` run. Node ids are
+ * namespaced (`deferred#<id>`, `carried#<n>#<id>`; a logical id holds no
+ * `#`), so a deferred old copy and a carried one of the same logical id are
+ * two nodes. A deferred entry leaves `pending` only once its delete is sent;
+ * a node that finds the deploy interrupted (waiting for a slot included)
+ * sends nothing, and nothing new starts.
+ */
+async function runCleanupDag(
+  run: ReplacementRunState,
+  deps: ReplacementDeps,
+  stackName: string,
+  counts: { updated: number; updatePartial: number },
+  pending: Map<string, DeferredReplacedDelete>,
+  carried: readonly CarriedOldCopy[],
+  slots: CleanupDeleteSlots | undefined
+): Promise<void> {
+  const jobs = new Map<string, CleanupJob>();
+  const order: CleanupOrderNode[] = [];
+  for (const [logicalId, entry] of pending) {
+    const id = `deferred#${logicalId}`;
+    jobs.set(id, { kind: 'deferred', logicalId, entry });
+    order.push({
+      id,
+      logicalId,
+      resourceType: entry.resourceType,
+      dependencies: entry.dependencies ?? [],
+    });
+  }
+  carried.forEach((copy, index) => {
+    const id = `carried#${index}#${copy.logicalId}`;
+    jobs.set(id, { kind: 'carried', copy });
+    order.push({
+      id,
+      logicalId: copy.logicalId,
+      resourceType: copy.resourceType,
+      dependencies: copy.dependencies,
+    });
+  });
+  const dag = new DagExecutor<CleanupJob>();
+  for (const [id, waitsFor] of cleanupDeleteOrder(order)) {
+    dag.add({ id, dependencies: waitsFor, state: 'pending', data: jobs.get(id)! });
+  }
+  const send = async (job: CleanupJob): Promise<void> => {
+    if (deps.interrupted()) return;
+    if (job.kind === 'carried') return job.copy.remove();
+    pending.delete(job.logicalId);
+    return retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
+  };
+  await dag.execute(
+    Math.max(1, deps.options.concurrency ?? 1),
+    (node) => (slots === undefined ? send(node.data) : slots.run(() => send(node.data))),
+    () => deps.interrupted()
+  );
 }
 
 /**

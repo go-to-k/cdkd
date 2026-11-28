@@ -53,6 +53,38 @@ export type CleanupAbandonCause = 'failed' | 'interrupted' | 'consumer-failed';
 export interface NestedCleanupContext {
   /** The ROOT engine's interrupt flag, read live. */
   readonly interrupted: () => boolean;
+  /**
+   * go-to-k/cdkd#7209: the `--concurrency` slots every pass `runAll` runs side
+   * by side shares for its deletes, so passes in flight together never send
+   * more than `--concurrency` deletes at once. Absent outside `runAll`.
+   */
+  readonly deleteSlots?: CleanupDeleteSlots;
+}
+
+/**
+ * go-to-k/cdkd#7209: a counting semaphore over the deletes of concurrent
+ * cleanup passes. A freed slot goes straight to the oldest waiter.
+ */
+export class CleanupDeleteSlots {
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+  private readonly limit: number;
+
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active < this.limit) this.active++;
+    else await new Promise<void>((resolve) => this.waiters.push(resolve));
+    try {
+      return await fn();
+    } finally {
+      const next = this.waiters.shift();
+      if (next !== undefined) next();
+      else this.active--;
+    }
+  }
 }
 
 export interface NestedCleanupOutcome {
@@ -146,6 +178,11 @@ export class NestedCleanupQueue {
     this.open = false;
     const limit = Number.isFinite(concurrency) && concurrency >= 1 ? Math.floor(concurrency) : 1;
     const waiting = this.entries.splice(0);
+    // go-to-k/cdkd#7209: one `--concurrency` bound over every pass's deletes.
+    const passContext: NestedCleanupContext = {
+      ...context,
+      deleteSlots: context.deleteSlots ?? new CleanupDeleteSlots(limit),
+    };
     let updatePartial = 0;
     let nestedUpdatePartial = 0;
     let updatedToPartial = 0;
@@ -156,7 +193,7 @@ export class NestedCleanupQueue {
       );
       let outcome: NestedCleanupOutcome;
       try {
-        outcome = await entry.run(context);
+        outcome = await entry.run(passContext);
       } catch (error) {
         logger.warn(
           safeMsg`  ⚠ The cleanup of ${kind} ${displayStackName(entry.stackName)} failed: ${asIsMessage(describeAwsFailure(error).summary)}. Its old resources were not deleted`

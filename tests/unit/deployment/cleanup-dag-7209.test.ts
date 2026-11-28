@@ -1,0 +1,400 @@
+/**
+ * go-to-k/cdkd#7209 (part 2): the cleanup phase deletes this deploy's
+ * deferred old copies and the superseded entries an earlier deploy recorded
+ * in ONE event-driven `DagExecutor` pass, bounded by `--concurrency` (and,
+ * across passes `NestedCleanupQueue.runAll` runs side by side, by one shared
+ * bound), ordered by each old copy's own record.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { runCleanupPhase } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
+import {
+  type CarriedOldCopy,
+  type DeferredReplacedDelete,
+  retryDeferredReplacedDeletes,
+} from '../../../src/deployment/deploy-engine/replacement.js';
+import { cleanupDeleteOrder } from '../../../src/deployment/deploy-engine/replacement/cleanup-order.js';
+import {
+  CleanupDeleteSlots,
+  NestedCleanupQueue,
+  type NestedCleanupContext,
+} from '../../../src/deployment/nested-cleanup-scope.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { StackState, SupersededResourceRecord } from '../../../src/types/state.js';
+
+const printed = vi.hoisted(() => ({ info: [] as string[], warn: [] as string[] }));
+vi.mock('../../../src/utils/logger.js', async () => {
+  const sink = (level: 'info' | 'warn') =>
+    vi.fn((message: unknown) => {
+      printed[level].push(String(message));
+    });
+  const fns = {
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: sink('info'),
+    warn: sink('warn'),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const TYPE = 'AWS::Lambda::WebFunctionRevision';
+const RULE = 'AWS::Events::Rule';
+const BUS = 'AWS::Events::EventBus';
+
+const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('cleanupDeleteOrder (go-to-k/cdkd#7209)', () => {
+  const node = (id: string, logicalId: string, dependencies: string[] = [], resourceType = TYPE) => ({
+    id,
+    logicalId,
+    resourceType,
+    dependencies,
+  });
+
+  it('an old copy depending on a logical id goes before every old copy of it, by namespaced id', () => {
+    const order = cleanupDeleteOrder([
+      node('deferred#Vpc', 'Vpc'),
+      node('carried#0#Vpc', 'Vpc'),
+      node('deferred#Subnet', 'Subnet', ['Vpc', 'Subnet']),
+    ]);
+    expect([...order.get('deferred#Vpc')!]).toEqual(['deferred#Subnet']);
+    expect([...order.get('carried#0#Vpc')!]).toEqual(['deferred#Subnet']);
+    // Its own logical id is no edge, and two old copies of one id are unordered.
+    expect(order.get('deferred#Subnet')!.size).toBe(0);
+  });
+
+  it('orders by type pair: an old rule goes before an old event bus', () => {
+    const order = cleanupDeleteOrder([
+      node('deferred#Bus', 'Bus', [], BUS),
+      node('carried#0#Rule', 'Rule', [], RULE),
+    ]);
+    expect([...order.get('deferred#Bus')!]).toEqual(['carried#0#Rule']);
+    expect(order.get('carried#0#Rule')!.size).toBe(0);
+  });
+
+  it('drops the edges inside a cycle, keeping the ones leaving it', () => {
+    const order = cleanupDeleteOrder([
+      node('deferred#A', 'A', ['B', 'C']),
+      node('deferred#B', 'B', ['A']),
+      node('deferred#C', 'C'),
+    ]);
+    expect(order.get('deferred#A')!.size).toBe(0);
+    expect(order.get('deferred#B')!.size).toBe(0);
+    expect([...order.get('deferred#C')!]).toEqual(['deferred#A']);
+  });
+});
+
+describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
+  let deleted: string[];
+  let saved: StackState[];
+  let provider: ResourceProvider;
+  let listStacks: ReturnType<typeof vi.fn>;
+  let getState: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    printed.info.length = 0;
+    printed.warn.length = 0;
+    deleted = [];
+    saved = [];
+    listStacks = vi.fn().mockResolvedValue([]);
+    getState = vi.fn().mockResolvedValue(null);
+    provider = {
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(async (_logicalId: string, physicalId: string) => {
+        deleted.push(physicalId);
+      }),
+      getAttribute: vi.fn(),
+    } as unknown as ResourceProvider;
+  });
+
+  function makeEngine(concurrency = 4): InstanceType<typeof DeployEngine> {
+    const registry = {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' as const }),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+    };
+    return new DeployEngine(
+      {
+        getState,
+        listStacks,
+        saveState: vi.fn(async (_s: string, _r: string, state: StackState) => {
+          saved.push(state);
+          return 'etag';
+        }),
+      } as unknown as never,
+      {} as unknown as never,
+      {} as unknown as never,
+      {} as unknown as never,
+      registry as unknown as never,
+      { concurrency, noRollback: true } as never,
+      'us-east-1'
+    );
+  }
+
+  function deferred(
+    physicalId: string,
+    retry: () => Promise<void>,
+    dependencies?: string[]
+  ): DeferredReplacedDelete {
+    return {
+      physicalId,
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      failureMessage: undefined,
+      cleanupPhase: true,
+      ...(dependencies && { dependencies }),
+      retry,
+    };
+  }
+
+  const counts = () => ({ updated: 0, updatePartial: 0 });
+
+  it('dispatches a dependent as soon as what it waits for is done, not after the whole wave', async () => {
+    const engine = makeEngine(4);
+    const run = engine.replacementRun;
+    const events: string[] = [];
+    run.deferredReplacedDeletes = new Map([
+      ['Subnet', deferred('subnet-old', async () => void events.push('subnet'), ['Vpc'])],
+      ['Vpc', deferred('vpc-old', async () => void events.push('vpc'))],
+      [
+        'Slow',
+        deferred('slow-old', async () => {
+          await tick(30);
+          events.push('slow');
+        }),
+      ],
+    ]);
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts());
+    // Waves would hold the old VPC behind the slow sibling of its subnet.
+    expect(events).toEqual(['subnet', 'vpc', 'slow']);
+  });
+
+  it('never runs more than --concurrency deletes at once', async () => {
+    const engine = makeEngine(2);
+    const run = engine.replacementRun;
+    let active = 0;
+    let peak = 0;
+    const work = async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await tick(5);
+      active--;
+    };
+    run.deferredReplacedDeletes = new Map(
+      ['A', 'B', 'C', 'D', 'E'].map((id) => [id, deferred(`${id}-old`, work)] as const)
+    );
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts());
+    expect(peak).toBe(2);
+  });
+
+  it('shares one bound across passes run side by side', async () => {
+    const slots = new CleanupDeleteSlots(2);
+    let active = 0;
+    let peak = 0;
+    const work = async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await tick(5);
+      active--;
+    };
+    const pass = (engine: DeployEngine) => {
+      engine.replacementRun.deferredReplacedDeletes = new Map(
+        ['A', 'B', 'C'].map((id) => [id, deferred(`${id}-old`, work)] as const)
+      );
+      return retryDeferredReplacedDeletes(
+        engine.replacementRun,
+        engine.replacementDeps(),
+        'S',
+        counts(),
+        [],
+        slots
+      );
+    };
+    await Promise.all([pass(makeEngine(2)), pass(makeEngine(2))]);
+    expect(peak).toBe(2);
+  });
+
+  it('runAll hands every pass the same delete slots', async () => {
+    const queue = new NestedCleanupQueue();
+    const seen: Array<NestedCleanupContext['deleteSlots']> = [];
+    for (const stackName of ['R~A', 'R~B']) {
+      queue.enqueue({
+        stackName,
+        run: async (context) => {
+          seen.push(context.deleteSlots);
+          return { updatePartial: 0 };
+        },
+        abandon: vi.fn(),
+        fail: () => ({ updatePartial: 0 }),
+      });
+    }
+    await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 2);
+    expect(seen[0]).toBeInstanceOf(CleanupDeleteSlots);
+    expect(seen[1]).toBe(seen[0]);
+  });
+
+  it('a delete waiting for a slot after a Ctrl-C sends nothing, and an in-memory one is named', async () => {
+    const engine = makeEngine(4);
+    const run = engine.replacementRun;
+    const slots = new CleanupDeleteSlots(1);
+    const sent: string[] = [];
+    run.deferredReplacedDeletes = new Map([
+      [
+        'A',
+        deferred('a-old', async () => {
+          sent.push('a');
+          (engine as unknown as { interrupted: boolean }).interrupted = true;
+        }),
+      ],
+      ['B', deferred('b-old', async () => void sent.push('b'))],
+    ]);
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts(), [], slots);
+    expect(sent).toEqual(['a']);
+    expect(printed.warn.some((line) => line.includes('Old B') && line.includes('interrupted'))).toBe(
+      true
+    );
+  });
+
+  it('orders a carried old copy and a deferred one by their records, in one pass', async () => {
+    const engine = makeEngine(4);
+    const run = engine.replacementRun;
+    const events: string[] = [];
+    const copy = (logicalId: string, dependencies: string[]): CarriedOldCopy => ({
+      logicalId,
+      resourceType: TYPE,
+      dependencies,
+      remove: async () => {
+        await tick(1);
+        events.push(`carried ${logicalId}`);
+      },
+    });
+    run.deferredReplacedDeletes = new Map([
+      ['Profile', deferred('profile-old', async () => void events.push('deferred Profile'), ['Role'])],
+      ['Group', deferred('group-old', async () => void events.push('deferred Group'))],
+    ]);
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts(), [
+      copy('Role', []),
+      copy('Member', ['Group']),
+    ]);
+    expect(events.indexOf('deferred Profile')).toBeLessThan(events.indexOf('carried Role'));
+    // A carried user of a deferred old copy goes first (it used to wait for every deferred one).
+    expect(events.indexOf('carried Member')).toBeLessThan(events.indexOf('deferred Group'));
+  });
+
+  it('a cycle among old copies still deletes every one, and what they use after them', async () => {
+    const engine = makeEngine(4);
+    const run = engine.replacementRun;
+    const events: string[] = [];
+    run.deferredReplacedDeletes = new Map([
+      ['A', deferred('a-old', async () => void events.push('a'), ['B', 'C'])],
+      ['B', deferred('b-old', async () => void events.push('b'), ['A'])],
+      ['C', deferred('c-old', async () => void events.push('c'))],
+    ]);
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts());
+    expect([...events].sort()).toEqual(['a', 'b', 'c']);
+    expect(events.indexOf('c')).toBeGreaterThan(events.indexOf('a'));
+    expect(events.indexOf('c')).toBeGreaterThan(events.indexOf('b'));
+  });
+
+  it('a deferred old copy and a carried one of the same logical id are two nodes', async () => {
+    const engine = makeEngine(4);
+    const run = engine.replacementRun;
+    const events: string[] = [];
+    run.deferredReplacedDeletes = new Map([
+      ['Role', deferred('role-old', async () => void events.push('deferred Role'))],
+    ]);
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts(), [
+      {
+        logicalId: 'Role',
+        resourceType: TYPE,
+        dependencies: [],
+        remove: async () => void events.push('carried Role'),
+      },
+    ]);
+    expect([...events].sort()).toEqual(['carried Role', 'deferred Role']);
+  });
+
+  describe('runCleanupPhase', () => {
+    const record = (
+      logicalId: string,
+      physicalId: string,
+      dependencies: string[] = [],
+      extra: Partial<SupersededResourceRecord> = {}
+    ): SupersededResourceRecord => ({
+      logicalId,
+      state: { physicalId, resourceType: TYPE, properties: {}, dependencies } as never,
+      ...extra,
+    });
+
+    async function phase(
+      engine: DeployEngine,
+      host: Pick<StackState, 'supersededResources'>,
+      carried: SupersededResourceRecord[]
+    ): Promise<void> {
+      await runCleanupPhase(engine, {
+        stackName: 'S',
+        counts: counts(),
+        completedOperations: [],
+        host,
+        carried,
+        resources: {},
+        releasedSomething: false,
+      });
+    }
+
+    it('with nothing deferred or carried, reads, lists and saves nothing', async () => {
+      const engine = makeEngine();
+      await phase(engine, {}, []);
+      expect(listStacks).not.toHaveBeenCalled();
+      expect(getState).not.toHaveBeenCalled();
+      expect(saved).toEqual([]);
+      expect(provider.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes a carried entry before a deferred old copy it used, dropping its row', async () => {
+      const engine = makeEngine();
+      const role = record('Profile', 'profile-older', ['Role']);
+      const host = { supersededResources: [role] };
+      engine.replacementRun.deferredReplacedDeletes = new Map([
+        ['Role', deferred('role-old', async () => void deleted.push('role-old'))],
+      ]);
+      await phase(engine, host, [role]);
+      expect(deleted).toEqual(['profile-older', 'role-old']);
+      expect(host.supersededResources).toBeUndefined();
+    });
+
+    it('keeps a carried entry a consumer still names (go-to-k/cdkd#7017)', async () => {
+      const engine = makeEngine();
+      const held = record('Queue', 'https://sqs/old-queue', [], { heldForConsumers: true });
+      const host = { supersededResources: [held] };
+      listStacks.mockResolvedValue([{ stackName: 'Consumer', region: 'us-east-1' }]);
+      getState.mockResolvedValue({
+        state: {
+          stackName: 'Consumer',
+          region: 'us-east-1',
+          resources: {
+            Fn: {
+              physicalId: 'fn',
+              resourceType: 'AWS::Lambda::Function',
+              properties: { Url: 'https://sqs/old-queue' },
+            },
+          },
+          imports: [{ sourceStack: 'S', sourceRegion: 'us-east-1' }],
+        },
+      });
+      await phase(engine, host, [held]);
+      expect(provider.delete).not.toHaveBeenCalled();
+      expect(host.supersededResources).toEqual([held]);
+    });
+  });
+});

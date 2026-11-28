@@ -37,24 +37,46 @@ export async function retryCarriedSupersededResources(
   host: Pick<StackState, 'supersededResources'>,
   carried: readonly SupersededResourceRecord[],
   resources: Record<string, ResourceState>,
-  options: {
-    waitInUse?: boolean;
-    /** go-to-k/cdkd#7076: what a failure's warning names as next, when not the default. */
-    keptRemedy?: string;
-  } = {}
+  options: CarriedRetryOptions = {}
 ): Promise<boolean> {
   let changed = false;
   if (carried.length === 0) return changed;
-  // Every record survives these deletes: only the superseded copy goes.
-  const view = {
-    live: () => Object.entries(resources),
-    survivors: () => Object.entries(resources),
-  };
+  const retryOne = carriedSupersededRetrier(engine, host, resources, options);
   // go-to-k/cdkd#6770: dependents first, so a replaced profile or membership
   // goes before the replaced role or group it holds, which would otherwise
   // refuse it as a holder outside the stack.
   for (const entry of supersededDependentsFirst(carried)) {
     if (engine.interrupted) break;
+    if (await retryOne(entry)) changed = true;
+  }
+  return changed;
+}
+
+export interface CarriedRetryOptions {
+  waitInUse?: boolean;
+  /** go-to-k/cdkd#7076: what a failure's warning names as next, when not the default. */
+  keptRemedy?: string;
+}
+
+/**
+ * go-to-k/cdkd#7209: one carried entry's retry, as
+ * {@link retryCarriedSupersededResources} runs it, for a caller that orders
+ * the entries itself (the cleanup pass's `DagExecutor`). Answers whether it
+ * changed `host.supersededResources`.
+ */
+export function carriedSupersededRetrier(
+  engine: DeployEngine,
+  host: Pick<StackState, 'supersededResources'>,
+  resources: Record<string, ResourceState>,
+  options: CarriedRetryOptions = {}
+): (entry: SupersededResourceRecord) => Promise<boolean> {
+  // Every record survives these deletes: only the superseded copy goes.
+  const view = {
+    live: () => Object.entries(resources),
+    survivors: () => Object.entries(resources),
+  };
+  return async (entry) => {
+    let changed = false;
     const { logicalId } = entry;
     const { physicalId, resourceType } = entry.state;
     // The id can spell a secret-derived name (go-to-k/cdkd#3869): the OLD
@@ -73,14 +95,14 @@ export async function retryCarriedSupersededResources(
             safeMsg`  ⚠ ${supersededHeldByOtherTypeWarning(entry, holder.resourceType)}`
           )
         );
-        continue;
+        return changed;
       }
       withPrintingSecrets(bag, () =>
         engine.logger.debug(
           safeMsg`Superseded ${logicalId} (${displayPhysicalId(resourceType, physicalId)}) is held by a record again; not deleting it`
         )
       );
-      continue;
+      return changed;
     }
     await withPrintingSecrets(bag, () =>
       withStackRecords(view, async () => {
@@ -162,6 +184,6 @@ export async function retryCarriedSupersededResources(
         );
       })
     );
-  }
-  return changed;
+    return changed;
+  };
 }

@@ -16,6 +16,7 @@ import {
   queueNestedCleanup,
 } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
 import {
+  CleanupDeleteSlots,
   NestedCleanupQueue,
   withNestedCleanupQueue,
 } from '../../../src/deployment/nested-cleanup-scope.js';
@@ -429,6 +430,22 @@ describe('a nested child cleanup phase runs at the root (go-to-k/cdkd#6398)', ()
 
     expect(deletesOf('CRev-old')).toBe(1);
     expect(live.has('CRev-old')).toBe(false);
+  });
+
+  // go-to-k/cdkd#7209: the queued pass's deletes take the slots `runAll`
+  // shares across the passes it runs side by side.
+  it("the queued child's deletes run within runAll's shared delete slots", async () => {
+    const child = childEngine();
+    const queue = new NestedCleanupQueue();
+    await withNestedCleanupQueue(queue, () => deployStack(child, CHILD, 'C'));
+    const slotRun = vi.spyOn(CleanupDeleteSlots.prototype, 'run');
+    try {
+      await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 3);
+      expect(slotRun).toHaveBeenCalledTimes(1);
+      expect(deletesOf('CRev-old')).toBe(1);
+    } finally {
+      slotRun.mockRestore();
+    }
   });
 
   // A child that replaced nothing and carries nothing queues no entry, so the
