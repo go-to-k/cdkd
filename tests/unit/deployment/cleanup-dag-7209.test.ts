@@ -329,10 +329,11 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
       logicalId: string,
       physicalId: string,
       dependencies: string[] = [],
-      extra: Partial<SupersededResourceRecord> = {}
+      extra: { heldForConsumers?: true } = {}
     ): SupersededResourceRecord => ({
       logicalId,
       state: { physicalId, resourceType: TYPE, properties: {}, dependencies } as never,
+      supersededAt: 1,
       ...extra,
     });
 

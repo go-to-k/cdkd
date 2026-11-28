@@ -277,3 +277,20 @@ export function withNestedCleanupQueue<T>(queue: NestedCleanupQueue, fn: () => T
 export function getNestedCleanupQueue(): NestedCleanupQueue | undefined {
   return nestedCleanupStore.getStore();
 }
+
+/**
+ * go-to-k/cdkd#7209: the delete slots a queued pass shares with the passes
+ * `runAll` runs beside it, bound around the pass by `runQueuedNestedCleanup`
+ * (inside the pass's own async context, which `drainInto` and a held
+ * producer's snapshot restore) and read by its cleanup phase.
+ */
+const cleanupDeleteSlotsStore = new AsyncLocalStorage<CleanupDeleteSlots | undefined>();
+
+export function withCleanupDeleteSlots<T>(slots: CleanupDeleteSlots | undefined, fn: () => T): T {
+  return cleanupDeleteSlotsStore.run(slots, fn);
+}
+
+/** The slots bound by {@link withCleanupDeleteSlots}, or `undefined` outside a queued pass. */
+export function currentCleanupDeleteSlots(): CleanupDeleteSlots | undefined {
+  return cleanupDeleteSlotsStore.getStore();
+}

@@ -7,11 +7,12 @@ import type { ResourceState, StackState, SupersededResourceRecord } from '../../
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, displayStackName, safeMsg } from '../../utils/display-safe.js';
 import {
-  type CleanupDeleteSlots,
   type NestedCleanupContext,
   type NestedCleanupOutcome,
   type NestedCleanupQueue,
+  currentCleanupDeleteSlots,
   getNestedCleanupQueue,
+  withCleanupDeleteSlots,
 } from '../nested-cleanup-scope.js';
 import {
   isSupersededHeld,
@@ -51,7 +52,6 @@ export async function runCleanupPhase(
     carried,
     resources,
     releasedSomething,
-    deleteSlots,
   }: {
     stackName: string;
     counts: { updated: number; updatePartial: number };
@@ -61,8 +61,6 @@ export async function runCleanupPhase(
     resources: Record<string, ResourceState>;
     /** go-to-k/cdkd#5111: whether a carried delete waits out an "in use" refusal. */
     releasedSomething: boolean;
-    /** go-to-k/cdkd#7209: the slots of passes `NestedCleanupQueue.runAll` runs side by side. */
-    deleteSlots?: CleanupDeleteSlots;
   }
 ): Promise<void> {
   // go-to-k/cdkd#5111: an earlier deploy's; one a consumer still names stays
@@ -91,7 +89,8 @@ export async function runCleanupPhase(
       stackName,
       counts,
       carriedCopies,
-      deleteSlots
+      // go-to-k/cdkd#7209: bound by a queued pass (`runQueuedNestedCleanup`).
+      currentCleanupDeleteSlots()
     );
   } finally {
     restampReplacedVerdicts(engine, completedOperations);
@@ -251,9 +250,7 @@ export function queueNestedCleanup(
   host: Pick<StackState, 'supersededResources'>,
   pass: (
     stillOwed: (entry: SupersededResourceRecord) => boolean,
-    counts: { updated: number; updatePartial: number },
-    /** go-to-k/cdkd#7209: shared by the passes `runAll` runs side by side. */
-    deleteSlots: CleanupDeleteSlots | undefined
+    counts: { updated: number; updatePartial: number }
   ) => Promise<void>
 ): boolean {
   const nested = engine.options.parentStackInfo !== undefined;
@@ -398,7 +395,8 @@ async function runQueuedNestedCleanup(
       // (never clamped at 0), and the outcome says how many moved.
       const seeded = run.deferredReplacedDeletes?.size ?? 0;
       const counts = { updated: seeded, updatePartial: 0 };
-      await pass(stillOwed, counts, context.deleteSlots);
+      // go-to-k/cdkd#7209: the pass's deletes take the slots `runAll` shares.
+      await withCleanupDeleteSlots(context.deleteSlots, () => pass(stillOwed, counts));
       // By key, not identity: a delete whose owed snapshot was taken before it
       // failed swaps its row for one owing none (go-to-k/cdkd#6463), which is
       // kept, and written back so the child's next deploy takes no second.
