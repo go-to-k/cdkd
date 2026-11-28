@@ -247,6 +247,44 @@ describe('cdkd drift on a rotation schedule read with its AutomaticallyAfterDays
   });
 });
 
+describe('cdkd drift --revert on a legacy rotation-schedule record (no observed baseline) keeps the declared rule (go-to-k/cdkd#7212)', () => {
+  beforeEach(() => {
+    mockGetState.mockReset();
+    mockListStacks.mockReset();
+    mockRegistryGetProvider.mockReset();
+    mockRegistryGetProvider.mockImplementation(() => provider);
+    mockListStacks.mockResolvedValue([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockImplementation(async () => {
+      const legacy = stack();
+      const record = legacy.state.resources['Sched']!;
+      record.properties = { SecretId: SECRET, RotationLambdaARN: FN, RotationRules: { AutomaticallyAfterDays: 30 } };
+      delete record.observedProperties;
+      return legacy;
+    });
+    sent.length = 0;
+    sentBags.length = 0;
+    routedBy = 'cc-api';
+    mockWriteOnly.mockReset();
+    mockWriteOnly.mockResolvedValue(new Set(['RotateImmediatelyOnUpdate', 'HostedRotationLambda']));
+    mockUnreadableCreateOnly.mockReset();
+    mockUnreadableCreateOnly.mockReturnValue(new Set());
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('__exit__');
+    }) as never);
+  });
+
+  afterEach(() => {
+    exitSpy.mockRestore();
+  });
+
+  it('never drops the declared AutomaticallyAfterDays the overlay restores beside a live expression', async () => {
+    liveRules = stored({ ScheduleExpression: 'rate(10 days)' });
+    await runDrift(['--revert', '--yes']);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const rules of sent) expect(rules).toHaveProperty('AutomaticallyAfterDays', 30);
+  });
+});
+
 describe('cdkd drift --revert carries a Cloud Control record\'s declared write-only properties (go-to-k/cdkd#6498)', () => {
   beforeEach(() => {
     mockGetState.mockReset();

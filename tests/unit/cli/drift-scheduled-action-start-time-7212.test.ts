@@ -255,6 +255,21 @@ describe('stripDerivedEchoMembers: a top-level, undeclared-only echo (go-to-k/cd
     expect(stripDerivedEchoMembers(TYPE, bag, decl)).toBe(bag);
   });
 
+  it('applies only undeclared-only rules under undeclaredOnlyRules (the overlaid revert bag)', () => {
+    expect(
+      stripDerivedEchoMembers(TYPE, bag, { Recurrence: '0 20 * * *' }, { undeclaredOnlyRules: true })
+    ).toEqual({ Recurrence: '0 20 * * *', MaxSize: 1 });
+    // A #6497 pair the overlay put back is left whole.
+    const rules = {
+      RotationRules: { ScheduleExpression: 'rate(10 days)', AutomaticallyAfterDays: 30 },
+    };
+    expect(
+      stripDerivedEchoMembers('AWS::SecretsManager::RotationSchedule', rules, {}, {
+        undeclaredOnlyRules: true,
+      })
+    ).toBe(rules);
+  });
+
   it('keeps a StartTime with no Recurrence beside it (a one-time action)', () => {
     const once = { StartTime: FIRST_RUN, MaxSize: 1 };
     expect(stripDerivedEchoMembers(TYPE, once, {})).toBe(once);

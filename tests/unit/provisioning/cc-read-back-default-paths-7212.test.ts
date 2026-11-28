@@ -142,6 +142,25 @@ describe('withCcReadBackDefaultRemovals: AWS::CloudFront::ResponseHeadersPolicy 
     ).toHaveProperty('XSSProtection');
   });
 
+  it('prunes a placeholder the op carries even where the live header was enabled out of band', () => {
+    const snapshot = rhpLive('v1');
+    const live = rhpLive('v1');
+    const liveConfig = live['ResponseHeadersPolicyConfig'] as Record<string, Record<string, unknown>>;
+    liveConfig['SecurityHeadersConfig'] = {
+      ...liveConfig['SecurityHeadersConfig'],
+      XSSProtection: { Override: true, Protection: true, ModeBlock: true },
+    };
+    const out = withCcReadBackDefaultRemovals(
+      RHP,
+      [configOp(snapshot['ResponseHeadersPolicyConfig'])],
+      snapshot,
+      live
+    );
+    expect(
+      ((out[0]!.value as Record<string, unknown>)['SecurityHeadersConfig'] as Record<string, unknown>)
+    ).toEqual({ FrameOptions: FRAME });
+  });
+
   it("leaves a deploy's replace (the template's config, without placeholders) as written", () => {
     const template = {
       Name: 'n',

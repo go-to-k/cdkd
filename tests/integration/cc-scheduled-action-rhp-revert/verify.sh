@@ -19,9 +19,12 @@
 #      has the new recurrence and max size, and its StartTime is within the
 #      next few minutes (the old read-back StartTime would be the next 20:00).
 #   4. Wait for two runs: AWS advances StartTime; `cdkd drift` exits 0.
-#   5. Out of band: the action's recurrence and max size, the policy's header.
+#   5. Out of band: the action's recurrence and max size, the policy's custom
+#      header, and an XSS-protection header the template does not declare
+#      (its read-back placeholder `{}` is what the revert's replace carries).
 #   6. `cdkd drift` exits 1 naming both.
-#   7. `cdkd drift --revert -y` exits 0; the live values are v2 again.
+#   7. `cdkd drift --revert -y` exits 0; the live values are v2 again and the
+#      XSS-protection header is gone.
 #   8. `cdkd drift` exits 0.
 #   9. Destroy + gone-probes.
 #
@@ -227,9 +230,22 @@ POLICY_ETAG="$(jq -r .ETag <<<"${POLICY_CONFIG}")"
 aws cloudfront update-response-headers-policy --id "${POLICY}" --if-match "${POLICY_ETAG}" \
   --response-headers-policy-config "$(jq -c '.ResponseHeadersPolicyConfig
     | .CustomHeadersConfig.Items[0].Value = "oob"
-    | .SecurityHeadersConfig |= with_entries(select(.value != {}))' <<<"${POLICY_CONFIG}")" >/dev/null
+    | .SecurityHeadersConfig |= with_entries(select(.value != {}))
+    | .SecurityHeadersConfig.XSSProtection = {Override: true, Protection: true, ModeBlock: true}' <<<"${POLICY_CONFIG}")" >/dev/null
 expect_action "0 5 * * *" 1 "Phase 5"
 expect_header oob "Phase 5"
+expect_xss() { # usage: expect_xss <Protection value as text> <phase label>
+  local got
+  got="$(aws cloudfront get-response-headers-policy --id "${POLICY}" \
+    --query 'ResponseHeadersPolicy.ResponseHeadersPolicyConfig.SecurityHeadersConfig.XSSProtection.Protection' \
+    --output text)" || return 1
+  if [ "${got}" != "$1" ]; then
+    echo "FAIL: $2: live XSSProtection.Protection is '${got}', want '$1'" >&2
+    exit 1
+  fi
+  echo "    ok: $2: XSSProtection.Protection ${got}"
+}
+expect_xss True "Phase 5"
 
 echo "==> Phase 6: cdkd drift reports both"
 run_drift
@@ -250,6 +266,8 @@ run_drift --revert -y
 expect_drift_rc 0 "Phase 7"
 expect_action "* * * * *" 2 "Phase 7"
 expect_header v2 "Phase 7"
+# The template declares no XSS protection: the revert's config omits it.
+expect_xss None "Phase 7"
 
 echo "==> Phase 8: cdkd drift is clean again"
 run_drift

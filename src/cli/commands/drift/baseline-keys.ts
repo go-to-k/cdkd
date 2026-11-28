@@ -787,8 +787,10 @@ const DERIVED_ECHO_MEMBERS: Readonly<
  * `--revert`'s desired bag, so the revert's patch removes the live echo and
  * sends the source alone. A side holding the echo WITHOUT the source keeps it:
  * there it is the configured value. An `undeclaredOnly` rule also keeps it
- * when `declared` (the record's `properties`) holds the echo, and strips
- * nothing when `declared` is not given.
+ * when `declared` (the record's `properties`; a record with none declares
+ * nothing) holds the echo, and strips nothing when `declared` is not given.
+ * `undeclaredOnlyRules` applies those rules alone: `--revert`'s overlaid send
+ * bag, where a #6497 rule would drop the declared member the overlay put back.
  *
  * Copy-on-write: `bag` is returned by identity when nothing is stripped, and
  * never mutated. A baseline written before this rule needs no heal, since the
@@ -797,12 +799,14 @@ const DERIVED_ECHO_MEMBERS: Readonly<
 export function stripDerivedEchoMembers(
   resourceType: string,
   bag: Record<string, unknown>,
-  declared?: Record<string, unknown>
+  declared?: Record<string, unknown>,
+  options?: { undeclaredOnlyRules?: boolean }
 ): Record<string, unknown> {
   const rules = DERIVED_ECHO_MEMBERS[resourceType];
   if (!rules) return bag;
   let out = bag;
   for (const { parent, source, echo, undeclaredOnly } of rules) {
+    if (options?.undeclaredOnlyRules && !undeclaredOnly) continue;
     if (undeclaredOnly) {
       const declaredNode = parent === undefined ? declared : declared?.[parent];
       if (typeof declaredNode !== 'object' || declaredNode === null) continue;

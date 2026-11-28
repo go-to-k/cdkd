@@ -473,7 +473,9 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     );
     // go-to-k/cdkd#7212: the overlay's base is the AWS snapshot, so an echo
     // outside every drifted path (a scheduled action's computed `StartTime`)
-    // rides in from it; it leaves the send bag as it left the baseline.
+    // rides in from it; it leaves the send bag as it left the baseline. Only
+    // the undeclared-only rules: a #6497 pair here can hold the member the
+    // overlay restored beside a live one, and the strip would drop that one.
     const overlaid = stripDerivedEchoMembers(
       outcome.resourceType,
       buildRevertNewProperties(
@@ -499,7 +501,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
               ],
             }
       ),
-      stateResource.properties ?? {}
+      stateResource.properties ?? {},
+      { undeclaredOnlyRules: true }
     );
     // Issue #3595: nothing is reverted at an uncertified-baseline
     // position — AWS's own value goes back — and this runs FIRST, so the

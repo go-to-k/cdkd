@@ -123,8 +123,9 @@ function valueAt(bag: unknown, path: readonly string[]): unknown {
  *
  * Where an `add` / `replace` op on an ANCESTOR carries the listed value at the
  * path (`drift --revert` replacing a whole config with its read-back snapshot,
- * go-to-k/cdkd#7212) and the live model holds that value too, the path is
- * pruned from a copy of the op's value instead.
+ * go-to-k/cdkd#7212), the path is pruned from a copy of the op's value instead,
+ * whatever the live model holds there: the op would send the refused value
+ * either way, and a header enabled out of band must still be reverted.
  *
  * Every other type, an empty patch, or nothing to change returns the same
  * array.
@@ -144,9 +145,6 @@ export function withCcReadBackDefaultRemovals(
   for (const entry of defaults) {
     const { path } = entry;
     const pointer = `/${path.map(escapeJsonPointer).join('/')}`;
-    const live = valueAt(liveModel, path);
-    if (live === ABSENT) continue;
-    if (!entry.anyValueWhenUndeclared && !isDeepStrictEqual(live, entry.value)) continue;
     const ancestor = out.findIndex((op) => pointer.startsWith(`${op.path}/`));
     if (ancestor !== -1) {
       if (entry.anyValueWhenUndeclared) continue;
@@ -159,6 +157,9 @@ export function withCcReadBackDefaultRemovals(
       continue;
     }
     if (out.some((op) => op.path === pointer || op.path.startsWith(`${pointer}/`))) continue;
+    const live = valueAt(liveModel, path);
+    if (live === ABSENT) continue;
+    if (!entry.anyValueWhenUndeclared && !isDeepStrictEqual(live, entry.value)) continue;
     const declared = valueAt(desired, path);
     if (entry.anyValueWhenUndeclared) {
       if (declared !== ABSENT) continue;
