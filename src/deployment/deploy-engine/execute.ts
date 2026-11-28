@@ -686,6 +686,7 @@ async function executeDeploymentBody(
     // go-to-k/cdkd#6398 / #7012: the descendants' queued passes, then this
     // stack's own, run now or wait (for the root, or for the stacks of this
     // run importing this one's outputs).
+    const queuedBelow = actualCounts.queuedRemovals ?? 0;
     const queued = await runOrQueueCleanups(
       engine,
       stackName,
@@ -695,7 +696,8 @@ async function executeDeploymentBody(
       (stillOwed, counts, queuedRemovals) =>
         cleanup(carriedSuperseded.filter(stillOwed), counts, queuedRemovals),
       removals,
-      newResources
+      newResources,
+      queuedBelow
     );
     if (queued) {
       engine.logger.debug(safeMsg`Cleanup of ${stackName} waits for the stacks it serves`);

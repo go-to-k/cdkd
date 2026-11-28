@@ -62,12 +62,18 @@ export interface NestedCleanupContext {
    */
   readonly deleteSlots?: CleanupDeleteSlots;
   /**
-   * go-to-k/cdkd#7209: told how many removals of a nested stack's queued pass
-   * settled for good (deleted and unrecorded, or no longer owed), so the
-   * root's row of that child takes them off its pending count. Absent where
-   * the root's records are already saved (a held producer's queue).
+   * go-to-k/cdkd#7209: told how many removals of a queued pass settled for
+   * good (deleted and unrecorded, or no longer owed), so each ancestor's row
+   * of that stack takes them off its pending count: the root's in memory,
+   * through this; a queued ancestor's in its own pass, through `rowsSettled`.
    */
   readonly removalsSettled?: (stackName: string, settled: number) => void;
+  /**
+   * go-to-k/cdkd#7209: set by `runAll` for each pass: per nested row of the
+   * pass's stack, how many removals of that row's descendants settled. Every
+   * descendant's pass finished before this one starts.
+   */
+  readonly rowsSettled?: ReadonlyMap<string, number>;
 }
 
 /**
@@ -209,6 +215,21 @@ export class NestedCleanupQueue {
     let updatedToPartial = 0;
     let deleted = 0;
     let deleteSkipped = 0;
+    // go-to-k/cdkd#7209: removals settled per stack, for its ancestors' rows.
+    const settled = new Map<string, number>();
+    const recordSettled = (stackName: string, count: number): void => {
+      if (count > 0) settled.set(stackName, (settled.get(stackName) ?? 0) + count);
+      context.removalsSettled?.(stackName, count);
+    };
+    const rowsSettledFor = (stackName: string): Map<string, number> => {
+      const rows = new Map<string, number>();
+      for (const [stack, count] of settled) {
+        if (!isDescendantStack(stack, stackName)) continue;
+        const row = stack.slice(stackName.length + 1).split('~')[0]!;
+        rows.set(row, (rows.get(row) ?? 0) + count);
+      }
+      return rows;
+    };
     const runOne = async (entry: QueuedNestedCleanup): Promise<void> => {
       const kind = entry.producer === true ? 'stack' : 'nested stack';
       logger.info(
@@ -216,7 +237,11 @@ export class NestedCleanupQueue {
       );
       let outcome: NestedCleanupOutcome;
       try {
-        outcome = await entry.run(passContext);
+        outcome = await entry.run({
+          ...passContext,
+          removalsSettled: recordSettled,
+          rowsSettled: rowsSettledFor(entry.stackName),
+        });
       } catch (error) {
         logger.warn(
           safeMsg`  ⚠ The cleanup of ${kind} ${displayStackName(entry.stackName)} failed: ${asIsMessage(describeAwsFailure(error).summary)}. Its old resources were not deleted`

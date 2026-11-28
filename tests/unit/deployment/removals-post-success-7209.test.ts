@@ -21,6 +21,16 @@ import {
   withPendingChildDeletesSettled,
 } from '../../../src/provisioning/providers/nested-stack/shared.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
+import {
+  getCurrentStackName,
+  withStackScope,
+} from '../../../src/provisioning/resource-name/stack-scope.js';
+import {
+  type NestedStackProviderContext,
+  getCurrentNestedStackContext,
+  withNestedStackContext,
+} from '../../../src/provisioning/nested-stack-context.js';
+import { cleanupPassFlusher } from '../../../src/deployment/deploy-engine/execute/cleanup-removals.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -477,6 +487,32 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(saves[0]!.state.retiredNameGenerations).toEqual({ AlsoGone: 0 });
     });
 
+    it("deletes in the child's own name scope and nested-stack context, not the root's", async () => {
+      const queue = new NestedCleanupQueue();
+      const childCtx = { parentStackName: 'Root~Child' } as unknown as NestedStackProviderContext;
+      const engine = makeEngine({ nested: true });
+      const result = await withStackScope(
+        { stackName: 'Root~Child', stackInstanceId: undefined, nameGenerations: undefined },
+        () =>
+          withNestedStackContext(childCtx, () =>
+            withNestedCleanupQueue(queue, () => deploy(engine, { stackName: 'Root~Child', removed: ['Gone'] }))
+          )
+      );
+      store.set('Root~Child', { state: structuredClone(result.state), etag: 'child-final' });
+      const seen: Array<[string | undefined, unknown]> = [];
+      onDelete.set('Gone-1', () => {
+        seen.push([getCurrentStackName(), getCurrentNestedStackContext()?.parentStackName]);
+      });
+
+      // The root's own scope, as `runAll` runs in it.
+      await withStackScope(
+        { stackName: 'Root', stackInstanceId: undefined, nameGenerations: undefined },
+        () => queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 4)
+      );
+
+      expect(seen).toEqual([['Root~Child', 'Root~Child']]);
+    });
+
     it('keeps the removals of a pass the root abandoned after its success, counted', async () => {
       const queue = new NestedCleanupQueue();
       await deployChild(queue, ['Gone', 'AlsoGone']);
@@ -512,6 +548,19 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     await runOrQueueCleanups(engine, 'MyStack', {}, queue, counts, vi.fn(), undefined, rootRecords);
 
     expect(rootRecords['Child']!.properties).toEqual({ TemplateURL: 'u', [PENDING_CHILD_DELETES_KEY]: 1 });
+  });
+
+  it("a force-quit during the deploy's own cleanup stops new deletes, waits for the saves, and journals nothing", async () => {
+    const engine = makeEngine();
+    let saved = false;
+    const flush = cleanupPassFlusher(engine, async () => {
+      saved = true;
+    });
+
+    expect(await flush()).toBeUndefined();
+    expect(engine.interrupted).toBe(true);
+    expect(saved).toBe(true);
+    expect(journaled).toEqual([]);
   });
 
   it('withPendingChildDeletesSettled drops the key at zero and leaves a bag without one alone', () => {

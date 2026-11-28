@@ -193,7 +193,9 @@ export async function runOrQueueCleanups(
   /** go-to-k/cdkd#7209: this deploy's removals, deleted in the pass. */
   removals?: RemovalCleanup,
   /** The ROOT's records: a nested row whose child's removals settled drops its pending mark. */
-  rootRecords?: Record<string, ResourceState>
+  rootRecords?: Record<string, ResourceState>,
+  /** go-to-k/cdkd#7209: descendants' removals queued for the root (`ProvisionCounts.queuedRemovals`). */
+  queuedBelow = 0
 ): Promise<boolean> {
   const held =
     engine.options.parentStackInfo === undefined ? engine.options.consumerCleanupQueue : undefined;
@@ -216,7 +218,7 @@ export async function runOrQueueCleanups(
     actualCounts.nestedUpdatePartial += nestedUpdatePartial;
     actualCounts.deleteSkipped += deleteSkipped;
   }
-  return queueNestedCleanup(engine, stackName, host, pass, removals);
+  return queueNestedCleanup(engine, stackName, host, pass, removals, queuedBelow);
 }
 
 /**
@@ -233,9 +235,10 @@ export type CleanupPass = (
 /**
  * go-to-k/cdkd#7209: a nested child records its queued removals on its row in
  * the parent (`PENDING_CHILD_DELETES_KEY`), so a removal its root's cleanup
- * keeps, or never reaches, is retried by the next deploy. Once the root's
- * queued pass settled `settled` of them, the root's row takes them back off;
- * a deeper row keeps its count, which re-runs that child once, harmlessly.
+ * keeps, or never reaches, is retried by the next deploy. Once a queued pass
+ * settled `settled` of them, the root's row takes them back off here, in
+ * memory; a queued ancestor's row does in that ancestor's own pass
+ * (`rowsSettled`).
  */
 function settleChildRemovals(
   rootRecords: Record<string, ResourceState>,
@@ -275,7 +278,13 @@ export function queueNestedCleanup(
   stackName: string,
   host: Pick<StackState, 'supersededResources'>,
   pass: CleanupPass,
-  removals?: RemovalCleanup
+  removals?: RemovalCleanup,
+  /**
+   * Removals of descendants queued for the root: a stack with one queues its
+   * own pass even with nothing to delete, so the pass takes their pending
+   * counts off its rows once they settled (go-to-k/cdkd#7209).
+   */
+  queuedBelow = 0
 ): boolean {
   const nested = engine.options.parentStackInfo !== undefined;
   // go-to-k/cdkd#7012: a ROOT engine queues only into its producer hold.
@@ -285,7 +294,8 @@ export function queueNestedCleanup(
   if (
     (engine.replacementRun.deferredReplacedDeletes?.size ?? 0) === 0 &&
     supersededResourcesOf(host).length === 0 &&
-    (removals?.count ?? 0) === 0
+    (removals?.count ?? 0) === 0 &&
+    queuedBelow === 0
   ) {
     return false;
   }
@@ -453,9 +463,21 @@ async function runQueuedNestedCleanup(
       const replaced = after.filter(
         (row) => !before.includes(row) && before.some((entry) => sameSuperseded(row, entry))
       );
+      const rowsSettled = context.rowsSettled ?? new Map<string, number>();
       const unrecorded =
-        dropped.length > 0 || replaced.length > 0 || queued.deleted.length > 0
-          ? await persistDropped(engine, stackName, read, dropped, replaced, queued.deleted)
+        dropped.length > 0 ||
+        replaced.length > 0 ||
+        queued.deleted.length > 0 ||
+        rowsSettled.size > 0
+          ? await persistDropped(
+              engine,
+              stackName,
+              read,
+              dropped,
+              replaced,
+              queued.deleted,
+              rowsSettled
+            )
           : { superseded: 0, removals: 0 };
       // The row in the parent takes back each removal settled for good.
       context.removalsSettled?.(
@@ -514,8 +536,9 @@ export const PERSIST_DROPPED_ATTEMPTS = 4;
  * deleted (go-to-k/cdkd#7209: never a record a rollback or another deploy
  * wrote since), on the ETag of `fresh`; on a conflict it re-reads and
  * re-filters, up to {@link PERSIST_DROPPED_ATTEMPTS} writes in all. A dropped
- * removal's name generation is retired, as the inline delete does. Every other
- * field is written back as read. Answers how many of each it could NOT drop:
+ * removal's name generation is retired, as the inline delete does, and each
+ * nested row in `rowsSettled` takes its settled count off its pending mark.
+ * Every other field is written back as read. Answers how many of each it could NOT drop:
  * they stay listed, and the child's next deploy sends their deletes again.
  */
 async function persistDropped(
@@ -525,7 +548,9 @@ async function persistDropped(
   dropped: readonly SupersededResourceRecord[],
   /** go-to-k/cdkd#6463: rows whose owed snapshot was taken; the persisted row of the same key drops its mark. */
   replaced: readonly SupersededResourceRecord[] = [],
-  removed: ReadonlyArray<{ logicalId: string; record: ResourceState }> = []
+  removed: ReadonlyArray<{ logicalId: string; record: ResourceState }> = [],
+  /** go-to-k/cdkd#7209: per nested row, the descendants' removals settled. */
+  rowsSettled: ReadonlyMap<string, number> = new Map()
 ): Promise<{ superseded: number; removals: number }> {
   const region = engine.stackRegion;
   let current = fresh;
@@ -559,11 +584,26 @@ async function persistDropped(
     const leaving = removed.filter(({ logicalId, record }) =>
       sameRecord(current.state.resources, logicalId, record)
     );
-    const rowsDropped = kept !== undefined && kept.length !== (rows as unknown[]).length;
-    if (!rowsDropped && !changed && leaving.length === 0) return { superseded: 0, removals: 0 };
-    const { supersededResources: _rows, ...rest } = current.state;
-    const resources = { ...rest.resources };
+    const resources = { ...current.state.resources };
     for (const { logicalId } of leaving) delete resources[logicalId];
+    let rowsChanged = false;
+    for (const [row, count] of rowsSettled) {
+      if (!Object.hasOwn(resources, row)) continue;
+      const record: unknown = resources[row];
+      if (typeof record !== 'object' || record === null) continue;
+      const properties = withPendingChildDeletesSettled(
+        (record as ResourceState).properties,
+        count
+      );
+      if (properties === undefined) continue;
+      resources[row] = { ...(record as ResourceState), properties };
+      rowsChanged = true;
+    }
+    const rowsDropped = kept !== undefined && kept.length !== (rows as unknown[]).length;
+    if (!rowsDropped && !changed && leaving.length === 0 && !rowsChanged) {
+      return { superseded: 0, removals: 0 };
+    }
+    const { supersededResources: _rows, ...rest } = current.state;
     const next: StackState = {
       ...rest,
       resources,
