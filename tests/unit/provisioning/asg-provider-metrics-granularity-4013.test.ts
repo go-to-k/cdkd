@@ -62,6 +62,8 @@ import {
   foldMetricsCollection,
 } from '../../../src/provisioning/providers/asg-provider.js';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../src/types/resource.js';
+import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 
 /** Narrow a `readCurrentState` result to its property bag; fails on `RESOURCE_NOT_FOUND`. */
 function bagOf(
@@ -530,9 +532,59 @@ describe('ASGProvider.canonicalizeDriftProperties — MetricsCollection (#4013)'
   it('returns the bag by identity when nothing folds, and ignores other types', () => {
     const already = { MetricsCollection: [{ Granularity: '1Minute', Metrics: [MIN] }] };
     expect(provider.canonicalizeDriftProperties(TYPE, already)).toBe(already);
-    const absent = { MinSize: 1 };
+    // A String size is already the folded spelling (#7218).
+    const absent = { MinSize: '1' };
     expect(provider.canonicalizeDriftProperties(TYPE, absent)).toBe(absent);
     const other = { MetricsCollection: [{ Granularity: '1Minute' }, { Granularity: '1Minute' }] };
     expect(provider.canonicalizeDriftProperties('AWS::SQS::Queue', other)).toBe(other);
+  });
+});
+
+describe('ASGProvider.canonicalizeDriftProperties — template-shaped sizes and tags (#7218)', () => {
+  const provider = new ASGProvider();
+  // A record deployed before observed-capture holds the template's String
+  // sizes and each tag's PropagateAtLaunch; the readback reports numbers and
+  // no PropagateAtLaunch.
+  const baseline = {
+    MinSize: '0',
+    MaxSize: '2',
+    DesiredCapacity: '1',
+    Tags: [{ Key: 'Owner', PropagateAtLaunch: false, Value: 'cdkd-integ' }],
+  };
+  const readback = {
+    MinSize: 0,
+    MaxSize: 2,
+    DesiredCapacity: 1,
+    Tags: [{ Key: 'Owner', Value: 'cdkd-integ' }],
+  };
+
+  it('compares a template-shaped record clean against the readback', () => {
+    const b = provider.canonicalizeDriftProperties(TYPE, baseline);
+    const a = provider.canonicalizeDriftProperties(TYPE, readback);
+    expect(calculateResourceDrift(b, a, { resourceType: TYPE })).toEqual([]);
+    // Non-vacuity: the raw shapes do drift.
+    expect(calculateResourceDrift(baseline, readback, { resourceType: TYPE })).not.toEqual([]);
+  });
+
+  it('keeps a real size or tag difference', () => {
+    const a = provider.canonicalizeDriftProperties(TYPE, {
+      ...readback,
+      MaxSize: 3,
+      Tags: [{ Key: 'Owner', Value: 'someone-else' }],
+    });
+    const b = provider.canonicalizeDriftProperties(TYPE, baseline);
+    const paths = calculateResourceDrift(b, a, { resourceType: TYPE }).map((d) => d.path);
+    expect(paths).toEqual(expect.arrayContaining(['MaxSize']));
+    expect(paths.some((p) => p.startsWith('Tags'))).toBe(true);
+  });
+
+  it('leaves the input unchanged, by identity, when nothing needs folding', () => {
+    const plain = { MinSize: '0', Tags: [{ Key: 'Owner', Value: 'x' }] };
+    expect(provider.canonicalizeDriftProperties(TYPE, plain)).toBe(plain);
+  });
+
+  it('lets the revert re-read accept the sent template-shaped values (#7031)', () => {
+    const paths = ['MinSize', 'MaxSize', 'DesiredCapacity', 'Tags'];
+    expect(sentDiffPaths(baseline, readback, paths, provider, TYPE, baseline)).toEqual([]);
   });
 });

@@ -165,7 +165,11 @@ describe('ASGProvider drift — an ALL MetricsCollection baseline (#4021)', () =
   it('only ADDS to the baseline and never rewrites the readback side', async () => {
     const readback = await readbackFor(provider, ['GroupFutureMetric', 'GroupMaxSize']);
     const canonicalAws = provider.canonicalizeDriftProperties(TYPE, readback);
-    const out = await compared(provider, { MetricsCollection: [{ Granularity: '1Minute' }] }, readback);
+    const out = await provider.canonicalizeDriftPair(
+      TYPE,
+      provider.canonicalizeDriftProperties(TYPE, { MetricsCollection: [{ Granularity: '1Minute' }] }),
+      canonicalAws
+    );
     expect(out.aws).toBe(canonicalAws);
     const b = (out.baseline['MetricsCollection'] as Array<{ Metrics: string[] }>)[0]!.Metrics;
     expect(b).toEqual([...new Set([...ALL_GROUP_METRICS, 'GroupFutureMetric'])].sort());

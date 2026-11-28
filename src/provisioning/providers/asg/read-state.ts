@@ -28,6 +28,13 @@ import {
  * shaped baseline (a record deployed before observed-capture) carries one
  * entry per CDK `GroupMetrics`, so the same enabled set would otherwise
  * drift forever. Same helper as the update diff, so the two cannot disagree.
+ *
+ * go-to-k/cdkd#7218: such a baseline also carries the template's String
+ * `MinSize` / `MaxSize` / `DesiredCapacity` and each tag's
+ * `PropagateAtLaunch`, while the readback reports numbers and no
+ * `PropagateAtLaunch` (`normalizeAwsTagsToCfn`). Both sides fold to the
+ * template's String sizes and tags without the flag, which the readback
+ * never reports, so nothing it could detect is lost.
  */
 export function canonicalizeDriftProperties(
   this: ASGProvider,
@@ -35,15 +42,39 @@ export function canonicalizeDriftProperties(
   properties: Record<string, unknown>
 ): Record<string, unknown> {
   if (resourceType !== 'AWS::AutoScaling::AutoScalingGroup') return properties;
+  let out = properties;
+  const set = (key: string, value: unknown): void => {
+    if (out === properties) out = { ...properties };
+    out[key] = value;
+  };
+  for (const key of ['MinSize', 'MaxSize', 'DesiredCapacity']) {
+    if (typeof properties[key] === 'number') set(key, String(properties[key]));
+  }
+  const tags = properties['Tags'];
+  if (Array.isArray(tags) && tags.some((tag) => isPlainRecord(tag) && 'PropagateAtLaunch' in tag)) {
+    set(
+      'Tags',
+      tags.map((tag) => {
+        if (!isPlainRecord(tag) || !('PropagateAtLaunch' in tag)) return tag;
+        const { PropagateAtLaunch: _dropped, ...rest } = tag;
+        return rest;
+      })
+    );
+  }
   const key = 'MetricsCollection';
   const metrics = properties[key];
   // Fold only a list every entry of which is readable: the fold would read
   // an unreadable `Metrics` as ALL and hide the difference (and `--accept`
   // would persist that ALL).
-  if (!Array.isArray(metrics) || !metrics.every(isFoldableMetricsEntry)) return properties;
+  if (!Array.isArray(metrics) || !metrics.every(isFoldableMetricsEntry)) return out;
   const folded = foldMetricsCollection(metrics);
-  if (JSON.stringify(folded) === JSON.stringify(metrics)) return properties;
-  return { ...properties, [key]: folded };
+  if (JSON.stringify(folded) === JSON.stringify(metrics)) return out;
+  set(key, folded);
+  return out;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

@@ -155,7 +155,7 @@ drift-revert-cloudfront-dependents	2026-11-28T18:39:50Z	PASS	697	verify.sh	rc ok
 drift-revert-firehose	2026-11-26T07:18:30Z	PASS	365	verify.sh	rc ok, orph clean; #7025 step 6 post-revert verification
 drift-revert-nested-write-only	2026-11-27T05:43:30Z	PASS	386	verify.sh	PR7060 73afba08d us-east-1 rc ok, orph clean
 drift-revert-readback-placeholders	2026-11-27T18:52:08Z	PASS	286	verify.sh	rc ok, orph clean (PR #7137)
-drift-revert-vpc	2026-11-28T18:25:41Z	FAIL	587	verify.sh	70cca7954 #7204; step 6c drift --revert of legacy ALL record: DriftAsg PartialFailureError not applied (2/2 runs); PR touches no drift/ASG code; destroy clean
+drift-revert-vpc	2026-11-28T18:47:00Z	PASS	552	verify.sh	ecf25a05e #7218; rc ok, step 6c passes, orph clean
 drift-rotation-schedule-revert	2026-11-20T11:50:48Z	PASS	138	verify.sh	PR6652 be63cc056, us-west-2; rc 0, revert-identity kept identity x1, orph clean
 drift-sg-sibling-rules	2026-11-26T18:43:17Z	PASS	617	verify.sh	PR7075 run at 430bf0ba0, rc ok, orph clean
 drift-sns-sibling-subscription	2026-11-20T20:41:06Z	PASS	260	verify.sh	rc ok, orph clean (#6711)
