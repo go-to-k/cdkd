@@ -450,7 +450,7 @@ replace-snapshot-failed-rollback	2026-11-17T00:58:18Z	PASS	1599	verify.sh	rc ok,
 replace-squatter-refusal	2026-11-16T08:22:27Z	PASS	100	verify.sh	rc ok, orph clean (#6374 sweep)
 replaced-delete-failed-rollback	2026-11-25T08:13:59Z	PASS	236	verify.sh	rc ok, orph clean (#6977 set)
 replaced-queue-topic-failed-rollback	2026-11-20T19:41:27Z	PASS	95	verify.sh	rc ok, orph clean (#6712)
-replaced-user-of-removed-resource	2026-11-28T18:25:41Z	PASS	125	verify.sh	70cca7954 #7204; rc ok, orph clean
+replaced-user-of-removed-resource	2026-11-28T19:12:45Z	PASS	120	verify.sh	272d8e031 #7204 residuals; rc ok, orph clean
 replacement-fanout	2026-11-16T12:51:14Z	PASS	104	verify.sh	rc ok, orph clean (#6398)
 replacement-immutable-name	2026-11-16T08:22:27Z	PASS	140	verify.sh	rc ok, orph clean (#6374 sweep)
 replacement-rename-onto-holder	2026-11-16T08:22:27Z	PASS	636	verify.sh	rc ok, orph clean (#6374 sweep)
