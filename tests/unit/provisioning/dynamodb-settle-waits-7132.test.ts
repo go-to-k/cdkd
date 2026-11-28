@@ -167,7 +167,10 @@ describe('waitForContributorInsightsSettled (#7132)', () => {
     // expired, and reports the change as not confirmed (the engine's own
     // timeout error may win the race; neither reports success).
     expect(String(error)).toMatch(/resource deadline fired|not confirmed/);
-    expect(send).toHaveBeenCalledTimes(1);
+    // No 60 s poll: one read, or two when the clamped sleep wakes just before
+    // the deadline and the wait reads once more (real timers, CI load).
+    expect(send.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(send.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it('stops on Ctrl-C with the interrupt error, without another read', async () => {
