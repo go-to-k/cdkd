@@ -55,6 +55,7 @@ import { isUsableIdentityValue } from './recorded-identity-attributes.js';
  * see {@link permissionsOnDifferentFunctions}. `AWS::EC2::SecurityGroupIngress`
  * (go-to-k/cdkd#7071): see {@link ingressRulesFromDifferentSources}. The two
  * API Gateway stage types (go-to-k/cdkd#7072): see {@link stagesOnDifferentApis}.
+ * `AWS::Scheduler::Schedule` (go-to-k/cdkd#7233): see {@link schedulesInDifferentGroups}.
  * Every registered SDK type is classified in `tests/unit/deployment/equal-id-population.test.ts`,
  * which fails on a new type until someone decides whether it belongs here. And `AWS::Glue::Table`: its id `<databaseName>|<tableName>` is
  * placed by the recorded `DatabaseName`, and since both names may contain `|`,
@@ -89,6 +90,7 @@ export const EQUAL_ID_HOOK_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroupIngress',
   'AWS::ApiGateway::Stage',
   'AWS::ApiGatewayV2::Stage',
+  'AWS::Scheduler::Schedule',
 ]);
 
 export function equalIdNamesDifferentResources(input: {
@@ -104,6 +106,9 @@ export function equalIdNamesDifferentResources(input: {
   }
   if (input.resourceType === 'AWS::EC2::SecurityGroupIngress') {
     return ingressRulesFromDifferentSources(input.oldProperties, input.newProperties);
+  }
+  if (input.resourceType === 'AWS::Scheduler::Schedule') {
+    return schedulesInDifferentGroups(input.oldProperties, input.newProperties);
   }
   const parentKey = STAGE_PARENT_KEYS[input.resourceType];
   if (parentKey !== undefined) {
@@ -191,6 +196,36 @@ function stagesOnDifferentApis(
   const newApi = newProperties?.[parentKey];
   if (!isUsableIdentityValue(oldApi) || !isUsableIdentityValue(newApi)) return false;
   return oldApi !== newApi;
+}
+
+/**
+ * go-to-k/cdkd#7233: a schedule's id is its bare `Name`, which AWS scopes to
+ * the schedule group, so a schedule moved to another group (a replaced
+ * `AWS::Scheduler::ScheduleGroup`) is a NEW schedule under the old id. The
+ * deploy moves it delete-first, but a rollback reverses that create-first when
+ * the old group is another op's replaced resource (`markDeleteFirstBlocked`),
+ * and the re-create in the old group then returns the old id: reading that as
+ * "the create returned the live new schedule" kept the new schedule's record
+ * (its new group) while AWS held the old one, so the next deploy planned no
+ * change for the schedule and its cleanup deleted the old group, and the
+ * schedule with it.
+ *
+ * Absent `GroupName` is the `default` group. Two groups are proven different
+ * by two readable names that differ; group names are case-sensitive (measured:
+ * `GetScheduleGroup` does not find `a-Ab` as `a-ab`). A mask, a secret
+ * reference, an intrinsic or an absent bag answers `false`, the safe direction.
+ */
+function schedulesInDifferentGroups(
+  oldProperties: Record<string, unknown> | undefined,
+  newProperties: Record<string, unknown> | undefined
+): boolean {
+  if (oldProperties === undefined || newProperties === undefined) return false;
+  const group = (props: Record<string, unknown>): unknown =>
+    props['GroupName'] === undefined ? 'default' : props['GroupName'];
+  const oldGroup = group(oldProperties);
+  const newGroup = group(newProperties);
+  if (!isUsableIdentityValue(oldGroup) || !isUsableIdentityValue(newGroup)) return false;
+  return oldGroup !== newGroup;
 }
 
 /**

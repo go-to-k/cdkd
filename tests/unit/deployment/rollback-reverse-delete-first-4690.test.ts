@@ -1088,3 +1088,117 @@ describe('the delete-first guard ignores what a gone record shares with others (
     expect(result.failures).toBe(0);
   });
 });
+
+/**
+ * go-to-k/cdkd#7233: a schedule moved to a replaced group is replaced
+ * delete-first, and its reversal is kept create-first because its old
+ * `GroupName` names the group the same deploy replaced. The re-create in the
+ * old group returns the old id (a schedule's id is its bare name), which is a
+ * NEW schedule, not the live new one: the new schedule is deleted from the new
+ * group and the record names the old group again. Kept as the live new
+ * schedule, the record named the new group while AWS held the old one, so the
+ * next deploy planned no change for the schedule and its cleanup deleted the
+ * old group with the schedule inside.
+ */
+describe('a schedule whose group the rolled-back deploy replaced (go-to-k/cdkd#7233)', () => {
+  const SCHEDULE = 'AWS::Scheduler::Schedule';
+  const GROUP = 'AWS::Scheduler::ScheduleGroup';
+  const NAME = 'nightly';
+  const props = (group: string) => ({
+    Name: NAME,
+    GroupName: group,
+    ScheduleExpression: 'rate(1 day)',
+    FlexibleTimeWindow: { Mode: 'OFF' },
+  });
+  const scheduleRecord = (group: string): ResourceState => ({
+    physicalId: NAME,
+    resourceType: SCHEDULE,
+    provisionedBy: 'sdk',
+    properties: props(group),
+    attributes: {},
+    dependencies: ['Group'],
+  });
+  const groupRecord = (name: string): ResourceState => ({
+    physicalId: name,
+    resourceType: GROUP,
+    provisionedBy: 'sdk',
+    properties: { Name: name },
+    attributes: {},
+    dependencies: [],
+  });
+
+  function model() {
+    // Schedules keyed by `<group>/<name>`: the name is unique only per group.
+    const live = new Set<string>(['group-two/nightly']);
+    const calls: string[] = [];
+    const scheduleProvider = {
+      create: vi.fn(async (_l: string, _t: string, p: Record<string, unknown>) => {
+        calls.push(`create ${String(p['GroupName'])}/${NAME}`);
+        live.add(`${String(p['GroupName'])}/${NAME}`);
+        return { physicalId: NAME, attributes: {} };
+      }),
+      delete: vi.fn(
+        async (_l: string, _id: string, _t: string, p: Record<string, unknown> | undefined) => {
+          calls.push(`delete ${String(p?.['GroupName'])}/${NAME}`);
+          live.delete(`${String(p?.['GroupName'])}/${NAME}`);
+        }
+      ),
+      update: vi.fn(),
+    };
+    const groupProvider = {
+      create: vi.fn(async () => ({ physicalId: 'group-one', attributes: {} })),
+      delete: vi.fn(async () => undefined),
+      update: vi.fn(),
+    };
+    const m = portModel();
+    const warns: string[] = [];
+    (m.ctx.logger as unknown as { warn: ReturnType<typeof vi.fn> }).warn.mockImplementation(
+      (w: string) => warns.push(w)
+    );
+    (m.ctx.providerRegistry as unknown as { getProviderFor: unknown }).getProviderFor = (r: {
+      resourceType: string;
+    }) => ({ provider: r.resourceType === GROUP ? groupProvider : scheduleProvider });
+    return { ctx: m.ctx, calls, live, warns, scheduleProvider };
+  }
+
+  const ops = (): CompletedOperation[] => [
+    {
+      logicalId: 'Group',
+      changeType: 'UPDATE',
+      resourceType: GROUP,
+      provisionedBy: 'sdk',
+      physicalId: 'group-two',
+      properties: { Name: 'group-two' },
+      previousState: groupRecord('group-one'),
+      oldResourceRetained: false,
+    },
+    {
+      logicalId: 'Schedule',
+      changeType: 'UPDATE',
+      resourceType: SCHEDULE,
+      provisionedBy: 'sdk',
+      physicalId: NAME,
+      properties: props('group-two'),
+      previousState: scheduleRecord('group-one'),
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: true,
+    },
+  ];
+
+  it('re-creates the schedule in the old group, deletes the new one, and records the old group', async () => {
+    const m = model();
+    const state: Record<string, ResourceState> = {
+      Group: groupRecord('group-two'),
+      Schedule: scheduleRecord('group-two'),
+    };
+
+    const result = await replayRollback(ops(), state, 'S', m.ctx);
+
+    expect(m.warns.join('\n')).toContain('not deleting the new Schedule first');
+    expect(m.warns.join('\n')).not.toContain('returned the LIVE new resource');
+    expect(m.calls).toEqual(['create group-one/nightly', 'delete group-two/nightly']);
+    expect([...m.live]).toEqual(['group-one/nightly']);
+    expect(state['Schedule']).toMatchObject({ physicalId: NAME, properties: props('group-one') });
+    expect(result.failures).toBe(0);
+  });
+});

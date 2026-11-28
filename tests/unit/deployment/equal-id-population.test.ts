@@ -161,7 +161,7 @@ const ROWS: ReadonlyArray<readonly [string, IdClass, string]> = [
   ['AWS::S3Tables::Table', 'minted', 'table ARN with AWS-assigned table identifier'],
   ['AWS::S3Tables::TableBucket', 'name', 'table bucket ARN with account, region and name'],
   ['AWS::S3Vectors::VectorBucket', 'name', 'vector bucket name, unique per account and region'],
-  ['AWS::Scheduler::Schedule', 'name', 'bare Name, scoped by GroupName; a group move is replaced delete-first, never create-first'],
+  ['AWS::Scheduler::Schedule', 'hook', 'bare Name, scoped by GroupName; a rollback re-creates the old schedule create-first when its group was replaced (#7233)'],
   ['AWS::SecretsManager::Secret', 'minted', 'ARN with AWS-assigned random suffix'],
   ['AWS::ServiceDiscovery::HttpNamespace', 'minted', 'AWS-assigned namespace id'],
   ['AWS::ServiceDiscovery::PrivateDnsNamespace', 'minted', 'AWS-assigned namespace id'],

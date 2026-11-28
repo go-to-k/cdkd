@@ -491,7 +491,7 @@ s3-subconfig-removal	2026-11-22T06:03:31Z	PASS	351	verify.sh	us-east-1 rc ok, or
 s3-tables	2026-11-22T09:34:17Z	PASS	300	verify.sh	PR6814 2ae78b7f6, us-east-1, rc ok, orph clean; #6772 refusal mask path
 s3-vectors	2026-11-22T09:34:17Z	PASS	90	verify.sh	rc ok, orph clean; Phase 1.9 in-stack index delete cleared listing; #6772 refusal mask path
 sagemaker-domain-vpc	2026-11-27T19:25:29Z	PASS	616	verify.sh	rc ok, orph clean; per-run domain names, advice grep ran (#7126)
-schedule-group-rename-rollback	2026-11-28T22:17:11Z	FAIL	225	verify.sh	us-east-2; Phase 3 schedule missing after group rename (same on main: pre-existing, not cleanup-path); orph clean
+schedule-group-rename-rollback	2026-11-28T22:41:56Z	PASS	286	verify.sh	PR7233 run at d6c3a8d8a eu-west-1, rc ok, orph clean; phase 3 red on main (#7233)
 scheduled-task	2026-11-04T05:01:38Z	PASS	44	standard	deploy+destroy 0 errors, orph clean
 scheduler-custom-group	2026-11-06T23:58:18Z	PASS	119	verify.sh	#5935 scheduler-schedule split head; rc ok, orph clean
 schema-v10-to-v11-migration	2026-11-28T12:22:54Z	PASS	594	verify.sh	#7201 shape-derived version (16), 165 assertions, rc ok, destroy 0 err, orph clean, 0 versions
@@ -562,11 +562,11 @@ synthetics-canary	2026-11-18T13:56:57Z	PASS	175	verify.sh	rc ok, orph clean; mar
 tags-propagation	2026-11-23T19:48:57Z	PASS	396	verify.sh	rc ok, orph clean; #6886 deploy --tags replaces stack tags
 termination-protection	2026-11-05T10:11:05Z	PASS	60	verify.sh	rc ok, orph clean
 throttle-wide-dag	2026-11-25T03:30:44Z	PASS	267	verify.sh	rc ok, orph clean; #6970 EventsV2 pattern
-type-change-replacement	2026-11-28T22:17:11Z	PASS	291	verify.sh	us-east-2; #7209 part2 cleanup DAG; orph clean
+type-change-replacement	2026-11-28T22:41:56Z	PASS	401	verify.sh	PR7233 run at d6c3a8d8a eu-west-1, rc ok, orph clean
 unrecognized-key-autoroute	2026-11-03T14:15:44Z	PASS	90	verify.sh	rc ok, orph clean; #5695 sdkUnwired rename
 update-deleted-outside	2026-11-11T11:02:54Z	PASS	139	verify.sh	rc ok, orph clean
 update-policy-mutations	2026-11-04T08:15:09Z	PASS	70	verify.sh	rc ok, orph clean
-update-replace	2026-11-28T22:17:11Z	PASS	120	verify.sh	us-east-2; #7209 part2 cleanup DAG; orph clean
+update-replace	2026-11-28T22:41:56Z	PASS	150	verify.sh	PR7233 run at d6c3a8d8a eu-west-1, rc ok, orph clean
 vpc-lambda	2026-11-10T16:15:04Z	PASS	339	standard	deploy+destroy rc 0, orph clean
 vpc-lambda-cr-race	2026-11-10T16:21:52Z	PASS	375	standard	deploy+destroy rc 0, orph clean
 vpc-lookup	2026-11-05T10:15:28Z	PASS	25	standard	deploy+destroy rc 0, AlwaysMissingLookup=latest, orph clean (#5811 round 3)
