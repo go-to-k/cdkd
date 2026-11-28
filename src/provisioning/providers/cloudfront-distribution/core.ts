@@ -314,7 +314,10 @@ export function orphanSearchHint(
 /**
  * How many times {@link update} sends `UpdateDistribution` before a
  * `PreconditionFailed` (the ETag changed between the read and the write,
- * go-to-k/cdkd#7211) is surfaced.
+ * go-to-k/cdkd#7211) is surfaced. A stack's dependents are reverted in one
+ * concurrent batch, so each one moves the ETag at most once; three sends cover
+ * two of them landing inside the read/write window; the re-read runs at once,
+ * with no wait, so the success path after a refusal stays as fast as before.
  */
 const UPDATE_PRECONDITION_ATTEMPTS = 3;
 

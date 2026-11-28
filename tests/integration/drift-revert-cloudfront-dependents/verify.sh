@@ -34,6 +34,9 @@
 #   ROUNDS       — drift + revert cycles (default 3)
 
 set -euo pipefail
+# Every ad hoc `aws` call below: a profile's auto-prompt or pager would hang a
+# rejected command instead of failing it.
+export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
 # A destroy/leak assertion must distinguish "not found" from any other probe
@@ -201,6 +204,10 @@ ORP="$(pid_of "${ORP_ID}")"
 FN_ARN="$(pid_of "${FN_ID}")"
 FN="${FN_ARN##*/}"
 BUCKET="$(pid_of "${BUCKET_ID}")"
+if [ -z "${DIST}" ] || [ -z "${CACHE}" ] || [ -z "${ORP}" ] || [ -z "${FN_ARN}" ] || [ -z "${BUCKET}" ]; then
+  echo "FAIL: Phase 1: a distribution, policy, function or bucket record has no physical id" >&2
+  exit 1
+fi
 if [ "$(jq -r --arg id "${DIST_ID}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "sdk" ]; then
   echo "FAIL: premise: ${DIST_ID} is not SDK provisioned — the fixed provider is not on the path" >&2
   exit 1
