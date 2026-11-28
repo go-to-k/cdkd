@@ -214,7 +214,12 @@ export class NestedCleanupQueue {
       }
       if (inFlight.size > 0) await Promise.race(inFlight.keys());
     }
-    if (failure !== undefined) throw failure.error;
+    if (failure !== undefined) {
+      // The passes never started go back on the queue, in order, so the
+      // caller's `abandon` on its error path still names each one's old copies.
+      this.entries.unshift(...waiting);
+      throw failure.error;
+    }
     return { updatePartial, nestedUpdatePartial, updatedToPartial };
   }
 

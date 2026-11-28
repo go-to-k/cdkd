@@ -315,6 +315,10 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     await h.open('R~B');
     await expect(done).rejects.toBe(broken);
     expect(h.started()).toEqual(['R~A', 'R~B']);
+    // The pass never started stays queued: the caller's abandon names it.
+    expect(h.queue.size).toBe(1);
+    h.queue.abandon('failed');
+    expect(h.abandoned).toEqual([['R~C', 'failed']]);
   });
 
   it('an empty queue answers at once', async () => {
