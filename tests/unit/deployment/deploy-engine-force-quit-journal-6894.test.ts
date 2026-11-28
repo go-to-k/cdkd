@@ -364,17 +364,17 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
     expect(createCalls).not.toContain(DEPENDENT);
   });
 
-  it('an in-flight DELETE is journaled as a failed DELETE carrying its record', async () => {
+  it('an in-flight removal DELETE journals nothing: the cleanup runs after success (go-to-k/cdkd#7209)', async () => {
     const deploying = buildEngine({ slowDelete: true }).deploy(STACK, template);
     deploying.catch(() => undefined);
     await vi.waitFor(() => expect(releaseDelete).toBeDefined());
-    await startForceQuitFlushes().done;
-    const segment = appendRollbackJournalSegment.mock.calls[0]![2];
-    expect(segment.failedOperations).toEqual([
-      expect.objectContaining({ logicalId: OLD, changeType: 'DELETE', physicalId: `phys-${OLD}` }),
-    ]);
+    const flushed = await startForceQuitFlushes().done;
+    // No segment: one would offer to revert a deploy that succeeded.
+    expect(flushed).toEqual([]);
+    expect(appendRollbackJournalSegment).not.toHaveBeenCalled();
     releaseDelete!();
-    await expect(deploying).rejects.toThrow();
+    const result = await deploying;
+    expect(result.deleted).toBe(1);
   });
 
   it('an in-flight CREATE whose provider reported its resource is journaled with that id', async () => {

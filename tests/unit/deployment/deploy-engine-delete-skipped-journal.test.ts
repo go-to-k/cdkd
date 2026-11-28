@@ -268,12 +268,17 @@ describe('DeployEngine.deploy() — skipped DELETE (issue #1862)', () => {
   }
 
   it('keeps a skipped DELETE out of the rollback journal while journaling a real one', async () => {
+    // go-to-k/cdkd#7209: the removals are deleted only after the deploy
+    // succeeded, so the journal that carries their DELETEs is a nested
+    // child's success segment (its parent's failure reverts the child from it).
     const engine = buildEngine();
-    const templateWithOutput = failAtOutputResolution(engine);
+    (engine as unknown as { options: Record<string, unknown> }).options['parentStackInfo'] = {
+      parentStack: 'Parent',
+      parentLogicalId: 'Child',
+      parentRegion: 'us-east-1',
+    };
 
-    await expect(engine.deploy(STACK, templateWithOutput)).rejects.toThrow(
-      /unresolvable output|Missing/
-    );
+    await engine.deploy(STACK, template);
 
     // Both deletes were attempted — the suppression below is about what was
     // RECORDED, not about a delete that never ran.
@@ -281,7 +286,7 @@ describe('DeployEngine.deploy() — skipped DELETE (issue #1862)', () => {
 
     expect(journal.appendRollbackJournalSegment).toHaveBeenCalledOnce();
     const segment = journal.appendRollbackJournalSegment.mock.calls[0]![2];
-    expect(segment.reason).toBe('no-rollback-failure');
+    expect(segment.reason).toBe('nested-pending-parent');
 
     const ops = segment.operations as Array<{ logicalId: string; changeType: string }>;
     // The control proves DELETEs reach the journal at all, so the absence
@@ -292,6 +297,20 @@ describe('DeployEngine.deploy() — skipped DELETE (issue #1862)', () => {
     // re-CREATE a resource that is still alive.
     expect(ops.find((o) => o.logicalId === SKIPPED)).toBeUndefined();
     expect(ops).toHaveLength(2);
+  });
+
+  it('a deploy whose outputs fail deletes no removal, and journals none (go-to-k/cdkd#7209)', async () => {
+    const engine = buildEngine();
+    const templateWithOutput = failAtOutputResolution(engine);
+
+    await expect(engine.deploy(STACK, templateWithOutput)).rejects.toThrow(
+      /unresolvable output|Missing/
+    );
+
+    expect(deleteCalls).toEqual([]);
+    const segment = journal.appendRollbackJournalSegment.mock.calls[0]![2];
+    const ops = segment.operations as Array<{ logicalId: string; changeType: string }>;
+    expect(ops.map((o) => o.changeType)).toEqual(['CREATE']);
   });
 
   it('reports the skip on DeployResult.deleteSkipped instead of DeployResult.deleted', async () => {
