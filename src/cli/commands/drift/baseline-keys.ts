@@ -754,10 +754,24 @@ async function lookUpWriteOnlyDriftPaths(resourceType: string): Promise<string[]
  * `--revert` overlaid the echo beside the expression and the update failed.
  * A schedule set as `AutomaticallyAfterDays` alone reads back without an
  * expression, so the other direction needs no entry.
+ *
+ * `AWS::AutoScaling::ScheduledAction` (CDK `scaleOnSchedule`), a TOP-LEVEL
+ * pair (`parent` absent): an action with a `Recurrence` and no declared
+ * `StartTime` reads back the next run AWS computed, and AWS advances it after
+ * every run, so the deploy-time baseline drifted after the first run with
+ * nothing changed, and a revert sent the past time back, which Auto Scaling
+ * refuses (go-to-k/cdkd#7212). `undeclaredOnly`: a `StartTime` the record's
+ * `properties` declare is the user's and stays compared.
  */
 const DERIVED_ECHO_MEMBERS: Readonly<
-  Record<string, readonly { parent: string; source: string; echo: string }[]>
+  Record<
+    string,
+    readonly { parent?: string; source: string; echo: string; undeclaredOnly?: true }[]
+  >
 > = {
+  'AWS::AutoScaling::ScheduledAction': [
+    { source: 'Recurrence', echo: 'StartTime', undeclaredOnly: true },
+  ],
   'AWS::SecretsManager::RotationSchedule': [
     {
       parent: 'RotationRules',
@@ -772,7 +786,11 @@ const DERIVED_ECHO_MEMBERS: Readonly<
  * source member (go-to-k/cdkd#6497). Applied to both comparison sides, and to
  * `--revert`'s desired bag, so the revert's patch removes the live echo and
  * sends the source alone. A side holding the echo WITHOUT the source keeps it:
- * there it is the configured value.
+ * there it is the configured value. An `undeclaredOnly` rule also keeps it
+ * when `declared` (the record's `properties`; a record with none declares
+ * nothing) holds the echo, and strips nothing when `declared` is not given.
+ * `undeclaredOnlyRules` applies those rules alone: `--revert`'s overlaid send
+ * bag, where a #6497 rule would drop the declared member the overlay put back.
  *
  * Copy-on-write: `bag` is returned by identity when nothing is stripped, and
  * never mutated. A baseline written before this rule needs no heal, since the
@@ -780,19 +798,27 @@ const DERIVED_ECHO_MEMBERS: Readonly<
  */
 export function stripDerivedEchoMembers(
   resourceType: string,
-  bag: Record<string, unknown>
+  bag: Record<string, unknown>,
+  declared?: Record<string, unknown>,
+  options?: { undeclaredOnlyRules?: boolean }
 ): Record<string, unknown> {
   const rules = DERIVED_ECHO_MEMBERS[resourceType];
   if (!rules) return bag;
   let out = bag;
-  for (const { parent, source, echo } of rules) {
-    const node = hasOwnKey(out, parent) ? out[parent] : undefined;
+  for (const { parent, source, echo, undeclaredOnly } of rules) {
+    if (options?.undeclaredOnlyRules && !undeclaredOnly) continue;
+    if (undeclaredOnly) {
+      const declaredNode = parent === undefined ? declared : declared?.[parent];
+      if (typeof declaredNode !== 'object' || declaredNode === null) continue;
+      if (hasOwnKey(declaredNode as Record<string, unknown>, echo)) continue;
+    }
+    const node = parent === undefined ? out : hasOwnKey(out, parent) ? out[parent] : undefined;
     if (typeof node !== 'object' || node === null || Array.isArray(node)) continue;
     const members = node as Record<string, unknown>;
     if (!hasOwnKey(members, echo) || !hasOwnKey(members, source)) continue;
     if (members[source] === undefined || members[source] === null) continue;
     const { [echo]: _echo, ...rest } = members;
-    out = { ...out, [parent]: rest };
+    out = parent === undefined ? rest : { ...out, [parent]: rest };
   }
   return out;
 }

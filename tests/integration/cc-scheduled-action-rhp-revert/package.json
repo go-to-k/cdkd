@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-cc-scheduled-action-rhp-revert",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd Cloud Control update of a scheduled action and drift --revert of a response headers policy integ probe",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}
