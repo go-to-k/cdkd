@@ -134,9 +134,12 @@ export async function updateByReplacement(
   });
 
   // Resource replacement. The order is chosen by the arms below: CREATE new
-  // first by default (the old one is deleted in the cleanup phase); DELETE
+  // first by default (the old one is deleted in the cleanup phase, or right
+  // after the create where `deferToCleanupPhase` keeps it inline); DELETE
   // old first for `--recreate-via-*` unless the name moves (#3931), for the
-  // delete-first types, and for `--replace` after a name collision.
+  // delete-first types unless `UpdateReplacePolicy: Retain` keeps the old one
+  // or its link went with a re-created parent,
+  // and for `--replace` after a name collision.
   let replacementReason: string;
   if (recreateViaCcApi) {
     replacementReason = '--recreate-via-cc-api flag (mid-life SDK→CC migration)';

@@ -91,6 +91,11 @@ export async function runCleanupPhase(
  * values through the top-level stack's outputs, so the consumers asked are
  * the top-level stack's. Answers each removed resource a held old copy uses,
  * to that old copy: its delete is kept without being sent (go-to-k/cdkd#6969).
+ *
+ * Accepted residuals, each erring toward keeping: an old copy deferred only in
+ * memory (no superseded record) always holds under a consumer hold; a child's
+ * shared-value filter sees only its own live records, so a value an old copy
+ * shares with a top-level record still counts as naming it.
  */
 export async function deleteUsersOfRemovalsFirst(
   engine: DeployEngine,

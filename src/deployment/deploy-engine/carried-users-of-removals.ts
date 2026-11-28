@@ -180,6 +180,10 @@ function removedDepsOf(
  * consumer still names uses. Without a consumer hold, answers the rows held
  * for consumers that none names any more, so they are deleted first; the
  * mark stays, so a row whose delete fails is asked about again.
+ *
+ * Accepted residual: under a hold, a named row that uses an unnamed kept row,
+ * which itself uses a removed resource, does not hold that removal; its delete
+ * is sent, AWS refuses it, and it is kept (go-to-k/cdkd#6969, exit 2).
  */
 async function holdRemovalsOfNamedRows(
   engine: DeployRun['engine'],
