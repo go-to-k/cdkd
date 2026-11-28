@@ -167,8 +167,10 @@ describe('waitForContributorInsightsSettled (#7132)', () => {
     // expired, and reports the change as not confirmed (the engine's own
     // timeout error may win the race; neither reports success).
     expect(String(error)).toMatch(/resource deadline fired|not confirmed/);
-    // No 60 s poll: one read, or two when the clamped sleep wakes just before
-    // the deadline and the wait reads once more (real timers, CI load).
+    // Never more than two reads: one, or two when the clamped sleep wakes just
+    // before the deadline and the wait reads once more (real timers, CI load).
+    // The engine's own deadline error usually lands first, so this case does
+    // not isolate the clamp; that needs a seam into the deadline scope.
     expect(send.mock.calls.length).toBeGreaterThanOrEqual(1);
     expect(send.mock.calls.length).toBeLessThanOrEqual(2);
   });
