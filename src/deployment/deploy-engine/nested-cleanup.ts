@@ -11,9 +11,7 @@ import {
   type NestedCleanupContext,
   type NestedCleanupOutcome,
   type NestedCleanupQueue,
-  currentCleanupDeleteSlots,
   getNestedCleanupQueue,
-  withCleanupDeleteSlots,
 } from '../nested-cleanup-scope.js';
 import {
   isSupersededHeld,
@@ -103,8 +101,6 @@ export async function runCleanupPhase(
       stackName,
       counts,
       carriedCopies,
-      // go-to-k/cdkd#7209: bound by a queued pass (`runQueuedNestedCleanup`).
-      currentCleanupDeleteSlots(),
       removals
     );
   } finally {
@@ -471,8 +467,7 @@ async function runQueuedNestedCleanup(
         deleted: [],
         notOwed: [],
       };
-      // go-to-k/cdkd#7209: the pass's deletes take the slots `runAll` shares.
-      await withCleanupDeleteSlots(context.deleteSlots, () => pass(stillOwed, counts, queued));
+      await pass(stillOwed, counts, queued);
       // By key, not identity: a delete whose owed snapshot was taken before it
       // failed swaps its row for one owing none (go-to-k/cdkd#6463), which is
       // kept, and written back so the child's next deploy takes no second.

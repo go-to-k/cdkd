@@ -56,12 +56,6 @@ export interface NestedCleanupContext {
   /** The ROOT engine's interrupt flag, read live. */
   readonly interrupted: () => boolean;
   /**
-   * go-to-k/cdkd#7209: the `--concurrency` slots every pass `runAll` runs side
-   * by side shares for its deletes, so passes in flight together never send
-   * more than `--concurrency` deletes at once. Absent outside `runAll`.
-   */
-  readonly deleteSlots?: CleanupDeleteSlots;
-  /**
    * go-to-k/cdkd#7209: told how many removals of a queued pass settled for
    * good (deleted and unrecorded, or no longer owed), so each ancestor's row
    * of that stack takes them off its pending count: the root's in memory,
@@ -74,32 +68,6 @@ export interface NestedCleanupContext {
    * descendant's pass finished before this one starts.
    */
   readonly rowsSettled?: ReadonlyMap<string, number>;
-}
-
-/**
- * go-to-k/cdkd#7209: a counting semaphore over the deletes of concurrent
- * cleanup passes. A freed slot goes straight to the oldest waiter.
- */
-export class CleanupDeleteSlots {
-  private active = 0;
-  private readonly waiters: Array<() => void> = [];
-  private readonly limit: number;
-
-  constructor(limit: number) {
-    this.limit = limit;
-  }
-
-  async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.active < this.limit) this.active++;
-    else await new Promise<void>((resolve) => this.waiters.push(resolve));
-    try {
-      return await fn();
-    } finally {
-      const next = this.waiters.shift();
-      if (next !== undefined) next();
-      else this.active--;
-    }
-  }
 }
 
 export interface NestedCleanupOutcome {
@@ -214,11 +182,9 @@ export class NestedCleanupQueue {
     this.open = false;
     const limit = Number.isFinite(concurrency) && concurrency >= 1 ? Math.floor(concurrency) : 1;
     const waiting = this.entries.splice(0);
-    // go-to-k/cdkd#7209: one `--concurrency` bound over every pass's deletes.
-    const passContext: NestedCleanupContext = {
-      ...context,
-      deleteSlots: context.deleteSlots ?? new CleanupDeleteSlots(limit),
-    };
+    // go-to-k/cdkd#7209: each pass bounds its own deletes by `--concurrency`,
+    // as each stack's creates and updates are.
+    const passContext: NestedCleanupContext = context;
     let updatePartial = 0;
     let nestedUpdatePartial = 0;
     let updatedToPartial = 0;
@@ -341,21 +307,4 @@ export function withNestedCleanupQueue<T>(queue: NestedCleanupQueue, fn: () => T
 /** The root engine's queue, or `undefined` when no root engine is on the stack. */
 export function getNestedCleanupQueue(): NestedCleanupQueue | undefined {
   return nestedCleanupStore.getStore();
-}
-
-/**
- * go-to-k/cdkd#7209: the delete slots a queued pass shares with the passes
- * `runAll` runs beside it, bound around the pass by `runQueuedNestedCleanup`
- * (inside the pass's own async context, which `drainInto` and a held
- * producer's snapshot restore) and read by its cleanup phase.
- */
-const cleanupDeleteSlotsStore = new AsyncLocalStorage<CleanupDeleteSlots | undefined>();
-
-export function withCleanupDeleteSlots<T>(slots: CleanupDeleteSlots | undefined, fn: () => T): T {
-  return cleanupDeleteSlotsStore.run(slots, fn);
-}
-
-/** The slots bound by {@link withCleanupDeleteSlots}, or `undefined` outside a queued pass. */
-export function currentCleanupDeleteSlots(): CleanupDeleteSlots | undefined {
-  return cleanupDeleteSlotsStore.getStore();
 }

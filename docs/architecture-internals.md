@@ -651,8 +651,10 @@ copy's own record (its recorded dependencies, and the per-resource rules such
 as a composite alarm before an alarm its rule names) and by the delete phase's
 type rules. A carried old copy that none of these touches goes after every
 one of this deploy's, as before. A dependency cycle first drops the type-rule
-edges inside it. Old copies still in a cycle delete side by side. The passes
-running side by side share one `--concurrency` bound for their deletes. The same pass deletes the stack's resources removed from the template
+edges inside it. Old copies still in a cycle delete side by side. Each pass
+bounds its own deletes by `--concurrency`, as each stack's creates and updates
+are bounded, so a tree of nested stacks deletes its removals as fast as each
+stack deleted them inline. The same pass deletes the stack's resources removed from the template
 (issue [#7209](https://github.com/go-to-k/cdkd/issues/7209)): two removals
 are ordered as the removal deletes always were (`buildDeletionDependencies`),
 and a removal and an old copy by their records, so an old alias goes before

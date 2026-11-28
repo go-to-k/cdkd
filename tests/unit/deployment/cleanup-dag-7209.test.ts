@@ -15,11 +15,7 @@ import {
   retryDeferredReplacedDeletes,
 } from '../../../src/deployment/deploy-engine/replacement.js';
 import { cleanupDeleteOrder } from '../../../src/deployment/deploy-engine/replacement/cleanup-order.js';
-import {
-  CleanupDeleteSlots,
-  NestedCleanupQueue,
-  type NestedCleanupContext,
-} from '../../../src/deployment/nested-cleanup-scope.js';
+import { NestedCleanupQueue } from '../../../src/deployment/nested-cleanup-scope.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
@@ -251,41 +247,48 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
     expect(peak).toBe(2);
   });
 
-  it('shares one bound across passes run side by side', async () => {
-    const slots = new CleanupDeleteSlots(2);
+  it('bounds each pass by its own --concurrency, side by side as each stack deploys', async () => {
     let active = 0;
     let peak = 0;
-    const work = async () => {
-      active++;
-      peak = Math.max(peak, active);
-      await tick(5);
-      active--;
-    };
-    const pass = (engine: DeployEngine) => {
+    const perPass: number[] = [];
+    const pass = (engine: DeployEngine, index: number) => {
+      let own = 0;
+      perPass[index] = 0;
+      const work = async () => {
+        active++;
+        own++;
+        peak = Math.max(peak, active);
+        perPass[index] = Math.max(perPass[index]!, own);
+        await tick(5);
+        own--;
+        active--;
+      };
       engine.replacementRun.deferredReplacedDeletes = new Map(
         ['A', 'B', 'C'].map((id) => [id, deferred(`${id}-old`, work)] as const)
       );
-      return retryDeferredReplacedDeletes(
-        engine.replacementRun,
-        engine.replacementDeps(),
-        'S',
-        counts(),
-        [],
-        slots
-      );
+      return retryDeferredReplacedDeletes(engine.replacementRun, engine.replacementDeps(), 'S', counts());
     };
-    await Promise.all([pass(makeEngine(2)), pass(makeEngine(2))]);
-    expect(peak).toBe(2);
+    await Promise.all([pass(makeEngine(2), 0), pass(makeEngine(2), 1)]);
+    // go-to-k/cdkd#7209: no bound shared across passes, so a tree of nested
+    // stacks deletes as fast as its stacks' own removal deletes did.
+    expect(perPass).toEqual([2, 2]);
+    expect(peak).toBe(4);
   });
 
-  it('runAll hands every pass the same delete slots', async () => {
+  it('runAll runs side-by-side passes with the context it was given', async () => {
     const queue = new NestedCleanupQueue();
-    const seen: Array<NestedCleanupContext['deleteSlots']> = [];
+    const started: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     for (const stackName of ['R~A', 'R~B']) {
       queue.enqueue({
         stackName,
-        run: async (context) => {
-          seen.push(context.deleteSlots);
+        run: async () => {
+          started.push(stackName);
+          if (started.length === 2) release();
+          await gate;
           return { updatePartial: 0 };
         },
         abandon: vi.fn(),
@@ -293,14 +296,12 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
       });
     }
     await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 2);
-    expect(seen[0]).toBeInstanceOf(CleanupDeleteSlots);
-    expect(seen[1]).toBe(seen[0]);
+    expect(started.sort()).toEqual(['R~A', 'R~B']);
   });
 
-  it('a delete waiting for a slot after a Ctrl-C sends nothing, and an in-memory one is named', async () => {
-    const engine = makeEngine(4);
+  it('a delete not yet started at a Ctrl-C sends nothing, and an in-memory one is named', async () => {
+    const engine = makeEngine(1);
     const run = engine.replacementRun;
-    const slots = new CleanupDeleteSlots(1);
     const sent: string[] = [];
     run.deferredReplacedDeletes = new Map([
       [
@@ -312,7 +313,7 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
       ],
       ['B', deferred('b-old', async () => void sent.push('b'))],
     ]);
-    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts(), [], slots);
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts());
     expect(sent).toEqual(['a']);
     expect(printed.warn.some((line) => line.includes('Old B') && line.includes('interrupted'))).toBe(
       true

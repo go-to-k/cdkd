@@ -13,7 +13,6 @@ import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { withStackRecords } from '../../stack-records-scope.js';
 import { maskSecretsInText } from '../../secret-redaction.js';
 import { DagExecutor } from '../../dag-executor.js';
-import type { CleanupDeleteSlots } from '../../nested-cleanup-scope.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
 import { type CleanupOrderNode, cleanupDeleteOrder, removalNodeId } from './cleanup-order.js';
 
@@ -108,9 +107,9 @@ export interface CleanupRemoval {
  * partial update, as it would have inline.
  *
  * go-to-k/cdkd#7209: one event-driven `DagExecutor` pass over these and the
- * `carried` old copies, at most `--concurrency` at once, and within `slots`
- * when passes run side by side (`NestedCleanupQueue.runAll`). Ordered by
- * each old copy's own record (`cleanupDeleteOrder`).
+ * `carried` old copies (and the removals), at most `--concurrency` at once
+ * per pass, as each stack's creates and updates are bounded. Ordered by each
+ * node's own record (`cleanupDeleteOrder`).
  */
 export async function retryDeferredReplacedDeletes(
   run: ReplacementRunState,
@@ -118,7 +117,6 @@ export async function retryDeferredReplacedDeletes(
   stackName: string,
   counts: { updated: number; updatePartial: number },
   carried: readonly CarriedOldCopy[] = [],
-  slots?: CleanupDeleteSlots,
   removals?: CleanupRemovals
 ): Promise<void> {
   const deferred = run.deferredReplacedDeletes;
@@ -152,17 +150,7 @@ export async function retryDeferredReplacedDeletes(
   const pending = new Map(deferred ?? []);
   const unsentRemovals = new Set(removed.map((removal) => removal.logicalId));
   try {
-    await runCleanupDag(
-      run,
-      deps,
-      stackName,
-      counts,
-      pending,
-      carried,
-      slots,
-      removals,
-      unsentRemovals
-    );
+    await runCleanupDag(run, deps, stackName, counts, pending, carried, removals, unsentRemovals);
   } finally {
     // A removal never sent stays in state; its caller says so and counts it.
     if (unsentRemovals.size > 0) removals?.unsent([...unsentRemovals]);
@@ -194,7 +182,6 @@ async function runCleanupDag(
   counts: { updated: number; updatePartial: number },
   pending: Map<string, DeferredReplacedDelete>,
   carried: readonly CarriedOldCopy[],
-  slots: CleanupDeleteSlots | undefined,
   removals: CleanupRemovals | undefined,
   unsentRemovals: Set<string>
 ): Promise<void> {
@@ -256,7 +243,7 @@ async function runCleanupDag(
   };
   await dag.execute(
     Math.max(1, deps.options.concurrency ?? 1),
-    (node) => (slots === undefined ? send(node.data) : slots.run(() => send(node.data))),
+    (node) => send(node.data),
     () => deps.interrupted()
   );
 }
