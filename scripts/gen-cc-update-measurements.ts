@@ -19,7 +19,11 @@
  *   (f) zero rows, or a helper module with zero parsed types (a parse that
  *       silently found nothing would make (c) and (d) pass vacuously);
  *   (g) a `*-patch` / `cc-read-back-*` module `cloud-control/update.ts`
- *       imports that is neither a fix nor in `NOT_READ_MODEL_FIX_MODULES`.
+ *       imports that is neither a fix nor in `NOT_READ_MODEL_FIX_MODULES`;
+ *   (h) the population (`cc-update-population.ts`, go-to-k/cdkd#7213): a type
+ *       in neither the table nor the frozen `CC_UPDATE_NOT_YET_MEASURED`, a
+ *       frozen entry that has a row or left the population, a frozen length
+ *       other than its ceiling, or a population read below its floor.
  * Helper modules are read as TEXT, never imported.
  *
  * Usage:
@@ -32,9 +36,12 @@ import { fileURLToPath } from 'node:url';
 import {
   CC_UPDATE_FIX_MODULES,
   CC_UPDATE_MEASUREMENTS,
+  CC_UPDATE_NOT_YET_MEASURED,
+  CC_UPDATE_NOT_YET_MEASURED_CEILING,
   type CcUpdateFix,
   type CcUpdateMeasurement,
 } from './cc-update-measurements.ts';
+import { ccUpdatePopulation, l2SynthesizedTypes } from './cc-update-population.ts';
 import { escapeCell } from './markdown-table.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -43,6 +50,67 @@ const repoRoot = resolve(__dirname, '..');
 const PROVISIONING_DIR = resolve(repoRoot, 'src/provisioning');
 const OUT_JSON = resolve(repoRoot, 'docs/_generated/cc-update-measurements.json');
 const OUT_MD = resolve(repoRoot, 'docs/_generated/cc-update-measurements.md');
+const CDK_LIB_ROOT = resolve(repoRoot, 'node_modules/aws-cdk-lib');
+const PROVIDER_COVERAGE = resolve(repoRoot, 'docs/_generated/provider-coverage.json');
+
+/**
+ * Floors on the population read (go-to-k/cdkd#7213): a parser that stopped
+ * matching the installed `aws-cdk-lib` would otherwise find a small or empty
+ * population and pass (h) vacuously. Measured on aws-cdk-lib 2.276.0: 311 L2
+ * types, 181 of them Cloud Control-routed.
+ */
+export const POPULATION_FLOORS = { l2Types: 250, population: 140 } as const;
+
+/** (h): the population against the table and the frozen list. */
+export function findPopulationProblems(
+  l2TypeCount: number,
+  population: readonly string[],
+  rows: readonly CcUpdateMeasurement[],
+  frozen: readonly string[],
+  ceiling: number,
+  unparsedL1Files: readonly string[] = []
+): string[] {
+  const problems: string[] = [];
+  for (const file of unparsedL1Files) {
+    problems.push(
+      `population: aws-cdk-lib/${file} declares a resource type the L1 parse did not read (a new compiled shape? update scripts/cc-update-population.ts)`
+    );
+  }
+  if (l2TypeCount < POPULATION_FLOORS.l2Types) {
+    problems.push(
+      `population: read ${l2TypeCount} L2-synthesized types, below the floor ${POPULATION_FLOORS.l2Types} (parser out of date with aws-cdk-lib?)`
+    );
+  }
+  if (population.length < POPULATION_FLOORS.population) {
+    problems.push(
+      `population: ${population.length} Cloud Control-routed types, below the floor ${POPULATION_FLOORS.population}`
+    );
+  }
+  const measured = new Set(rows.map((r) => r.type));
+  const inPopulation = new Set(population);
+  const frozenSet = new Set(frozen);
+  for (const type of population) {
+    if (!measured.has(type) && !frozenSet.has(type)) {
+      problems.push(
+        `${type}: synthesized by an aws-cdk-lib L2 construct and routed through Cloud Control, but not measured — measure its update and add a row (see the header of scripts/cc-update-measurements.ts)`
+      );
+    }
+  }
+  for (const type of frozen) {
+    if (measured.has(type)) {
+      problems.push(`${type}: has a measurement row — remove it from CC_UPDATE_NOT_YET_MEASURED and lower the ceiling`);
+    } else if (!inPopulation.has(type)) {
+      problems.push(`${type}: no longer in the population — remove it from CC_UPDATE_NOT_YET_MEASURED and lower the ceiling`);
+    }
+  }
+  if (frozenSet.size !== frozen.length) problems.push('CC_UPDATE_NOT_YET_MEASURED: duplicate entry');
+  if (frozen.length !== ceiling) {
+    problems.push(
+      `CC_UPDATE_NOT_YET_MEASURED has ${frozen.length} entries, the ceiling is ${ceiling} — the list only shrinks: lower the ceiling with it, never raise it`
+    );
+  }
+  return problems;
+}
 
 export type HelperTexts = Readonly<Record<CcUpdateFix, string>>;
 
@@ -168,13 +236,32 @@ export function findProblems(
 export interface CcUpdateReport {
   readonly summary: Readonly<Record<CcUpdateMeasurement['result'] | 'types', number>>;
   readonly rows: readonly CcUpdateMeasurement[];
+  /** go-to-k/cdkd#7213: the L2 population and its frozen unmeasured part. */
+  readonly population: {
+    readonly types: number;
+    readonly measured: number;
+    readonly notYetMeasured: readonly string[];
+  };
 }
 
-export function buildReport(rows: readonly CcUpdateMeasurement[]): CcUpdateReport {
+export function buildReport(
+  rows: readonly CcUpdateMeasurement[],
+  population: readonly string[] = [],
+  frozen: readonly string[] = []
+): CcUpdateReport {
   const sorted = [...rows].sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
   const summary = { types: sorted.length } as Record<CcUpdateMeasurement['result'] | 'types', number>;
   for (const result of RESULTS) summary[result] = sorted.filter((r) => r.result === result).length;
-  return { summary, rows: sorted };
+  const measuredTypes = new Set(sorted.map((r) => r.type));
+  return {
+    summary,
+    rows: sorted,
+    population: {
+      types: population.length,
+      measured: population.filter((t) => measuredTypes.has(t)).length,
+      notYetMeasured: [...frozen].sort(),
+    },
+  };
 }
 
 export function renderMarkdown(report: CcUpdateReport): string {
@@ -198,6 +285,22 @@ export function renderMarkdown(report: CcUpdateReport): string {
     '',
     `- Types: **${report.summary.types}**`,
     ...RESULTS.map((r) => `- ${r}: **${report.summary[r]}**`),
+    '',
+    '## Population',
+    '',
+    'Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes ' +
+      '(`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one ' +
+      'in neither the table nor the frozen not-yet-measured list below, which only shrinks.',
+    '',
+    `- Population: **${report.population.types}**`,
+    `- Measured: **${report.population.measured}**`,
+    `- Not yet measured (frozen): **${report.population.notYetMeasured.length}**`,
+    '',
+    '<details><summary>Not yet measured</summary>',
+    '',
+    ...report.population.notYetMeasured.map((t) => `- ${t}`),
+    '',
+    '</details>',
     '',
     '## Table',
     '',
@@ -229,8 +332,23 @@ function atomicWrite(path: string, content: string): void {
   renameSync(tmp, path);
 }
 
+function readPopulation(): {
+  l2TypeCount: number;
+  population: string[];
+  unparsedL1Files: string[];
+} {
+  const l2 = l2SynthesizedTypes(CDK_LIB_ROOT);
+  const tier2 = (JSON.parse(readFileSync(PROVIDER_COVERAGE, 'utf-8')) as { tier2: string[] }).tier2;
+  return {
+    l2TypeCount: l2.types.size,
+    population: ccUpdatePopulation(l2.types, tier2),
+    unparsedL1Files: l2.unparsedL1Files,
+  };
+}
+
 function main(): void {
-  const report = buildReport(CC_UPDATE_MEASUREMENTS);
+  const { l2TypeCount, population, unparsedL1Files } = readPopulation();
+  const report = buildReport(CC_UPDATE_MEASUREMENTS, population, CC_UPDATE_NOT_YET_MEASURED);
   const json = JSON.stringify(report, null, 2) + '\n';
   const md = renderMarkdown(report) + '\n';
   if (process.argv.includes('--check')) {
@@ -238,6 +356,16 @@ function main(): void {
       CC_UPDATE_MEASUREMENTS,
       loadHelperTexts(),
       readFileSync(resolve(PROVISIONING_DIR, 'cloud-control/update.ts'), 'utf-8')
+    );
+    problems.push(
+      ...findPopulationProblems(
+        l2TypeCount,
+        population,
+        CC_UPDATE_MEASUREMENTS,
+        CC_UPDATE_NOT_YET_MEASURED,
+        CC_UPDATE_NOT_YET_MEASURED_CEILING,
+        unparsedL1Files
+      )
     );
     for (const [path, want] of [
       [OUT_JSON, json],
