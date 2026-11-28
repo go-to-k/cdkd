@@ -171,9 +171,11 @@ describe('computeImplicitDeleteEdges: custom resource before its handler runtime
 
   it('reads a VPC handler from VpcConfig when its subnets are not in the stack', () => {
     const resources = vpcStack();
-    // Imported subnet ids: the record names no subnet resource.
+    // Imported subnet ids: the record names no subnet resource, so only a
+    // network resource no stack VPC holds can be on its path.
     resources.Handler = { ...resources.Handler!, dependencies: ['Role'] };
-    expect(computeImplicitDeleteEdges(resources)).toHaveLength(3);
+    resources.Loose = { resourceType: 'AWS::EC2::VPCEndpoint', physicalId: 'loose' };
+    expect(computeImplicitDeleteEdges(resources)).toEqual([{ before: 'Cr', after: 'Loose' }]);
   });
 
   it('adds no network edge for a handler outside a VPC', () => {
@@ -232,6 +234,54 @@ describe('computeImplicitDeleteEdges: custom resource before its handler runtime
     const edges = computeImplicitDeleteEdges(resources);
     expect(edges).not.toContainEqual({ before: 'Cr', after: 'VpcS3' });
     expect(edges).toHaveLength(2);
+  });
+
+  it('scopes the network edges to the handler VPC', () => {
+    const resources = vpcStack();
+    // A second VPC with its own NAT gateway, route and internet gateway.
+    resources.Vpc2 = { resourceType: 'AWS::EC2::VPC', physicalId: 'vpc2' };
+    resources.Subnet2 = {
+      resourceType: 'AWS::EC2::Subnet',
+      physicalId: 's2',
+      dependencies: ['Vpc2'],
+    };
+    resources.Nat2 = { resourceType: 'AWS::EC2::NatGateway', physicalId: 'n2', dependencies: ['Subnet2'] };
+    resources.Rt2 = { resourceType: 'AWS::EC2::RouteTable', physicalId: 'rt2', dependencies: ['Vpc2'] };
+    resources.Route2 = {
+      resourceType: 'AWS::EC2::Route',
+      physicalId: 'r2',
+      dependencies: ['Rt2', 'Nat2'],
+    };
+    resources.Igw2 = { resourceType: 'AWS::EC2::InternetGateway', physicalId: 'igw2' };
+    resources.Attach2 = {
+      resourceType: 'AWS::EC2::VPCGatewayAttachment',
+      physicalId: 'a2',
+      dependencies: ['Vpc2', 'Igw2'],
+    };
+    // The handler VPC's internet gateway, scoped through its attachment.
+    resources.Igw = { resourceType: 'AWS::EC2::InternetGateway', physicalId: 'igw' };
+    resources.Attach = {
+      resourceType: 'AWS::EC2::VPCGatewayAttachment',
+      physicalId: 'a',
+      dependencies: ['Vpc', 'Igw'],
+    };
+    const targets = computeImplicitDeleteEdges(resources)
+      .filter((e) => e.before === 'Cr')
+      .map((e) => e.after)
+      .sort();
+    expect(targets).toEqual(['Attach', 'Egress', 'Igw', 'Nat', 'VpcS3']);
+  });
+
+  it('for a handler in an imported VPC, orders only the network resources no stack VPC holds', () => {
+    const resources = vpcStack();
+    // Imported subnets: the handler reaches no stack VPC.
+    resources.Handler = { ...resources.Handler!, dependencies: ['Role'] };
+    // An endpoint added to the imported VPC by a literal VpcId.
+    resources.ImportedEndpoint = { resourceType: 'AWS::EC2::VPCEndpoint', physicalId: 'vpce2' };
+    const targets = computeImplicitDeleteEdges(resources)
+      .filter((e) => e.before === 'Cr')
+      .map((e) => e.after);
+    expect(targets).toEqual(['ImportedEndpoint']);
   });
 
   it('adds nothing without a custom resource', () => {

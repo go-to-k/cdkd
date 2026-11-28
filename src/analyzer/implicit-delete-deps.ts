@@ -284,6 +284,11 @@ const HANDLER_NETWORK_PATH_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::TransitGatewayRouteTableAssociation',
   'AWS::EC2::TransitGatewayRouteTablePropagation',
   'AWS::EC2::VPCDHCPOptionsAssociation',
+  'AWS::EC2::VPCPeeringConnection',
+  'AWS::EC2::GatewayRouteTableAssociation',
+  'AWS::EC2::VPNGatewayRoutePropagation',
+  'AWS::EC2::CarrierGateway',
+  'AWS::NetworkFirewall::Firewall',
   'AWS::Route53Resolver::ResolverRuleAssociation',
 ]);
 
@@ -305,9 +310,17 @@ function isVpcHandler(
  * goes after it (go-to-k/cdkd#7208): every IAM policy on the role of a
  * handler the resource reaches (its ServiceToken Lambda, and through a
  * provider framework the Lambdas and state machines it invokes), and, when a
- * handler runs in a VPC, every network-path resource of the stack
- * ({@link HANDLER_NETWORK_PATH_TYPES}). A level-by-level delete gave this
- * order by accident; an event-driven one deletes such a resource at once.
+ * handler runs in a VPC, every network-path resource
+ * ({@link HANDLER_NETWORK_PATH_TYPES}) of that VPC. A level-by-level delete
+ * gave this order by accident; an event-driven one deletes such a resource at
+ * once.
+ *
+ * A resource's VPC is the stack's `AWS::EC2::VPC` records its recorded
+ * dependencies reach (an internet gateway's, through the attachments naming
+ * it). One reaching none (a route into an imported VPC) may be on any
+ * handler's path, so it waits for every VPC handler's custom resource. The
+ * scope keeps another VPC's NAT gateway from waiting on the custom resource,
+ * and a failed custom resource's delete (go-to-k/cdkd#5670) from keeping it.
  */
 function computeCustomResourceRuntimeEdges(
   resources: Record<string, DeleteOrderingResource>,
@@ -396,6 +409,45 @@ function computeCustomResourceRuntimeEdges(
     edges.push({ before: crId, after: targetId });
   };
 
+  // The stack VPCs each resource's dependencies reach, memoized.
+  const vpcsOfMemo = new Map<string, ReadonlySet<string>>();
+  const vpcsOf = (start: string): ReadonlySet<string> => {
+    const cached = vpcsOfMemo.get(start);
+    if (cached) return cached;
+    const vpcs = new Set<string>();
+    const seen = new Set<string>([start]);
+    const queue = [start];
+    while (queue.length > 0) {
+      const id = queue.pop()!;
+      const r = inContext(id);
+      if (r?.resourceType === 'AWS::EC2::VPC') {
+        vpcs.add(id);
+        continue;
+      }
+      for (const dep of recordedDependencies(r)) {
+        if (!seen.has(dep)) {
+          seen.add(dep);
+          queue.push(dep);
+        }
+      }
+    }
+    vpcsOfMemo.set(start, vpcs);
+    return vpcs;
+  };
+  const targetVpcs = (id: string): ReadonlySet<string> => {
+    const vpcs = vpcsOf(id);
+    if (vpcs.size > 0 || inContext(id)?.resourceType !== 'AWS::EC2::InternetGateway') return vpcs;
+    // An internet gateway names no VPC; the attachments naming it do.
+    const viaAttachments = new Set<string>();
+    for (const [otherId, other] of Object.entries(context)) {
+      if (typeof other !== 'object' || other === null) continue;
+      if (other.resourceType !== 'AWS::EC2::VPCGatewayAttachment') continue;
+      if (!recordedDependencies(other).includes(id)) continue;
+      for (const vpc of vpcsOf(otherId)) viaAttachments.add(vpc);
+    }
+    return viaAttachments;
+  };
+
   for (const [crId, cr] of customResources) {
     // The handlers the resource reaches, through handler types only.
     const handlers = new Set<string>();
@@ -411,14 +463,24 @@ function computeCustomResourceRuntimeEdges(
       }
     }
     let inVpc = false;
+    const handlerVpcs = new Set<string>();
     for (const handlerId of handlers) {
       const handler = inContext(handlerId)!;
-      if (isVpcHandler(handler, inContext)) inVpc = true;
+      if (isVpcHandler(handler, inContext)) {
+        inVpc = true;
+        for (const vpc of vpcsOf(handlerId)) handlerVpcs.add(vpc);
+      }
       for (const roleId of recordedDependencies(handler)) {
         for (const policyId of policiesOfRole.get(roleId) ?? []) addEdge(crId, policyId);
       }
     }
-    if (inVpc) for (const targetId of networkPath) addEdge(crId, targetId);
+    if (!inVpc) continue;
+    for (const targetId of networkPath) {
+      const vpcs = targetVpcs(targetId);
+      if (vpcs.size === 0 || [...vpcs].some((vpc) => handlerVpcs.has(vpc))) {
+        addEdge(crId, targetId);
+      }
+    }
   }
   return edges;
 }
