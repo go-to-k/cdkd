@@ -22,13 +22,12 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one in neither the table nor the frozen not-yet-measured list below, which only shrinks.
 
-- Population: **202**
+- Population: **182**
 - Measured: **54**
-- Not yet measured (frozen): **148**
+- Not yet measured (frozen): **128**
 
 <details><summary>Not yet measured</summary>
 
-- AWS::AccountAccess::Application
 - AWS::ApiGateway::BasePathMapping
 - AWS::ApiGateway::DomainName
 - AWS::ApiGateway::GatewayResponse
@@ -40,19 +39,15 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::ApiGatewayV2::VpcLink
 - AWS::AppConfig::Extension
 - AWS::AppConfig::ExtensionAssociation
-- AWS::AppIntegrations::Application
-- AWS::AppStream::Application
 - AWS::AppSync::Api
 - AWS::AppSync::ChannelNamespace
 - AWS::AppSync::DomainName
 - AWS::AppSync::DomainNameApiAssociation
 - AWS::AppSync::FunctionConfiguration
 - AWS::AppSync::SourceApiAssociation
-- AWS::ApplicationInsights::Application
 - AWS::AutoScaling::LaunchConfiguration
 - AWS::AutoScaling::LifecycleHook
 - AWS::AutoScaling::WarmPool
-- AWS::B2BI::Transformer
 - AWS::Batch::ComputeEnvironment
 - AWS::Batch::ConsumableResource
 - AWS::Batch::JobDefinition
@@ -106,8 +101,6 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::EKS::FargateProfile
 - AWS::EKS::Nodegroup
 - AWS::EKS::PodIdentityAssociation
-- AWS::EMRServerless::Application
-- AWS::ElasticBeanstalk::Application
 - AWS::ElasticLoadBalancing::LoadBalancer
 - AWS::ElasticLoadBalancingV2::TrustStore
 - AWS::ElasticLoadBalancingV2::TrustStoreRevocation
@@ -121,9 +114,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::Glue::DataQualityRuleset
 - AWS::IAM::OIDCProvider
 - AWS::IAM::SAMLProvider
-- AWS::IoTSiteWise::Application
 - AWS::Kinesis::ResourcePolicy
-- AWS::KinesisAnalyticsV2::Application
 - AWS::LakeFormation::Resource
 - AWS::Lambda::Alias
 - AWS::Lambda::CodeSigningConfig
@@ -135,12 +126,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::Logs::QueryDefinition
 - AWS::Logs::ResourcePolicy
 - AWS::Logs::Transformer
-- AWS::M2::Application
-- AWS::MGN::Application
-- AWS::OpenSearchService::Application
-- AWS::QBusiness::Application
 - AWS::RDS::OptionGroup
-- AWS::RefactorSpaces::Application
 - AWS::Route53::DNSSEC
 - AWS::Route53::HealthCheck
 - AWS::Route53::KeySigningKey
@@ -150,12 +136,9 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::SES::ReceiptRule
 - AWS::SES::ReceiptRuleSet
 - AWS::SES::VdmAttributes
-- AWS::SSO::Application
 - AWS::SecretsManager::ResourcePolicy
 - AWS::SecretsManager::RotationSchedule
 - AWS::SecretsManager::SecretTargetAttachment
-- AWS::SecurityAgent::Application
-- AWS::ServerlessRepo::Application
 - AWS::ServiceCatalog::CloudFormationProduct
 - AWS::ServiceCatalog::LaunchNotificationConstraint
 - AWS::ServiceCatalog::LaunchRoleConstraint
@@ -168,13 +151,10 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::ServiceCatalog::StackSetConstraint
 - AWS::ServiceCatalog::TagOption
 - AWS::ServiceCatalog::TagOptionAssociation
-- AWS::ServiceCatalogAppRegistry::Application
 - AWS::ServiceDiscovery::Instance
 - AWS::StepFunctions::Activity
 - AWS::Synthetics::Canary
 - AWS::Synthetics::Group
-- AWS::SystemsManagerSAP::Application
-- AWS::VpcLattice::Listener
 - AWS::XRay::ResourcePolicy
 
 </details>

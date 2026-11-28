@@ -56,10 +56,10 @@ const PROVIDER_COVERAGE = resolve(repoRoot, 'docs/_generated/provider-coverage.j
 /**
  * Floors on the population read (go-to-k/cdkd#7213): a parser that stopped
  * matching the installed `aws-cdk-lib` would otherwise find a small or empty
- * population and pass (h) vacuously. Measured on aws-cdk-lib 2.276.0: 335 L2
- * types, 202 of them Cloud Control-routed.
+ * population and pass (h) vacuously. Measured on aws-cdk-lib 2.276.0: 312 L2
+ * types, 182 of them Cloud Control-routed.
  */
-export const POPULATION_FLOORS = { l2Types: 250, population: 150 } as const;
+export const POPULATION_FLOORS = { l2Types: 250, population: 140 } as const;
 
 /** (h): the population against the table and the frozen list. */
 export function findPopulationProblems(
@@ -67,9 +67,15 @@ export function findPopulationProblems(
   population: readonly string[],
   rows: readonly CcUpdateMeasurement[],
   frozen: readonly string[],
-  ceiling: number
+  ceiling: number,
+  unparsedL1Files: readonly string[] = []
 ): string[] {
   const problems: string[] = [];
+  for (const file of unparsedL1Files) {
+    problems.push(
+      `population: aws-cdk-lib/${file} declares a resource type the L1 parse did not read (a new compiled shape? update scripts/cc-update-population.ts)`
+    );
+  }
   if (l2TypeCount < POPULATION_FLOORS.l2Types) {
     problems.push(
       `population: read ${l2TypeCount} L2-synthesized types, below the floor ${POPULATION_FLOORS.l2Types} (parser out of date with aws-cdk-lib?)`
@@ -326,14 +332,22 @@ function atomicWrite(path: string, content: string): void {
   renameSync(tmp, path);
 }
 
-function readPopulation(): { l2TypeCount: number; population: string[] } {
+function readPopulation(): {
+  l2TypeCount: number;
+  population: string[];
+  unparsedL1Files: string[];
+} {
   const l2 = l2SynthesizedTypes(CDK_LIB_ROOT);
   const tier2 = (JSON.parse(readFileSync(PROVIDER_COVERAGE, 'utf-8')) as { tier2: string[] }).tier2;
-  return { l2TypeCount: l2.size, population: ccUpdatePopulation(l2, tier2) };
+  return {
+    l2TypeCount: l2.types.size,
+    population: ccUpdatePopulation(l2.types, tier2),
+    unparsedL1Files: l2.unparsedL1Files,
+  };
 }
 
 function main(): void {
-  const { l2TypeCount, population } = readPopulation();
+  const { l2TypeCount, population, unparsedL1Files } = readPopulation();
   const report = buildReport(CC_UPDATE_MEASUREMENTS, population, CC_UPDATE_NOT_YET_MEASURED);
   const json = JSON.stringify(report, null, 2) + '\n';
   const md = renderMarkdown(report) + '\n';
@@ -349,7 +363,8 @@ function main(): void {
         population,
         CC_UPDATE_MEASUREMENTS,
         CC_UPDATE_NOT_YET_MEASURED,
-        CC_UPDATE_NOT_YET_MEASURED_CEILING
+        CC_UPDATE_NOT_YET_MEASURED_CEILING,
+        unparsedL1Files
       )
     );
     for (const [path, want] of [

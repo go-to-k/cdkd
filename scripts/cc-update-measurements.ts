@@ -739,11 +739,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
  * type in neither this list nor the table, on an entry that has a row or left
  * the population, and when the length differs from
  * {@link CC_UPDATE_NOT_YET_MEASURED_CEILING}. Measure a type and move it to
- * the table, lowering the ceiling with it. A type a newer `aws-cdk-lib` adds
- * to the population is measured before the bump merges.
+ * the table, lowering the ceiling with it. Raising the ceiling is a visible
+ * diff the code cannot refuse (there is no baseline to compare with), so a
+ * reviewer refuses it: a type a newer `aws-cdk-lib` adds to the population is
+ * measured before the bump merges.
  */
 export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
-  'AWS::AccountAccess::Application',
   'AWS::ApiGateway::BasePathMapping',
   'AWS::ApiGateway::DomainName',
   'AWS::ApiGateway::GatewayResponse',
@@ -755,19 +756,15 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::ApiGatewayV2::VpcLink',
   'AWS::AppConfig::Extension',
   'AWS::AppConfig::ExtensionAssociation',
-  'AWS::AppIntegrations::Application',
-  'AWS::AppStream::Application',
   'AWS::AppSync::Api',
   'AWS::AppSync::ChannelNamespace',
   'AWS::AppSync::DomainName',
   'AWS::AppSync::DomainNameApiAssociation',
   'AWS::AppSync::FunctionConfiguration',
   'AWS::AppSync::SourceApiAssociation',
-  'AWS::ApplicationInsights::Application',
   'AWS::AutoScaling::LaunchConfiguration',
   'AWS::AutoScaling::LifecycleHook',
   'AWS::AutoScaling::WarmPool',
-  'AWS::B2BI::Transformer',
   'AWS::Batch::ComputeEnvironment',
   'AWS::Batch::ConsumableResource',
   'AWS::Batch::JobDefinition',
@@ -821,8 +818,6 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::EKS::FargateProfile',
   'AWS::EKS::Nodegroup',
   'AWS::EKS::PodIdentityAssociation',
-  'AWS::EMRServerless::Application',
-  'AWS::ElasticBeanstalk::Application',
   'AWS::ElasticLoadBalancing::LoadBalancer',
   'AWS::ElasticLoadBalancingV2::TrustStore',
   'AWS::ElasticLoadBalancingV2::TrustStoreRevocation',
@@ -836,9 +831,7 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::Glue::DataQualityRuleset',
   'AWS::IAM::OIDCProvider',
   'AWS::IAM::SAMLProvider',
-  'AWS::IoTSiteWise::Application',
   'AWS::Kinesis::ResourcePolicy',
-  'AWS::KinesisAnalyticsV2::Application',
   'AWS::LakeFormation::Resource',
   'AWS::Lambda::Alias',
   'AWS::Lambda::CodeSigningConfig',
@@ -850,12 +843,7 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::Logs::QueryDefinition',
   'AWS::Logs::ResourcePolicy',
   'AWS::Logs::Transformer',
-  'AWS::M2::Application',
-  'AWS::MGN::Application',
-  'AWS::OpenSearchService::Application',
-  'AWS::QBusiness::Application',
   'AWS::RDS::OptionGroup',
-  'AWS::RefactorSpaces::Application',
   'AWS::Route53::DNSSEC',
   'AWS::Route53::HealthCheck',
   'AWS::Route53::KeySigningKey',
@@ -865,12 +853,9 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::SES::ReceiptRule',
   'AWS::SES::ReceiptRuleSet',
   'AWS::SES::VdmAttributes',
-  'AWS::SSO::Application',
   'AWS::SecretsManager::ResourcePolicy',
   'AWS::SecretsManager::RotationSchedule',
   'AWS::SecretsManager::SecretTargetAttachment',
-  'AWS::SecurityAgent::Application',
-  'AWS::ServerlessRepo::Application',
   'AWS::ServiceCatalog::CloudFormationProduct',
   'AWS::ServiceCatalog::LaunchNotificationConstraint',
   'AWS::ServiceCatalog::LaunchRoleConstraint',
@@ -883,15 +868,12 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::ServiceCatalog::StackSetConstraint',
   'AWS::ServiceCatalog::TagOption',
   'AWS::ServiceCatalog::TagOptionAssociation',
-  'AWS::ServiceCatalogAppRegistry::Application',
   'AWS::ServiceDiscovery::Instance',
   'AWS::StepFunctions::Activity',
   'AWS::Synthetics::Canary',
   'AWS::Synthetics::Group',
-  'AWS::SystemsManagerSAP::Application',
-  'AWS::VpcLattice::Listener',
   'AWS::XRay::ResourcePolicy',
 ];
 
-/** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down. */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 148;
+/** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 128;

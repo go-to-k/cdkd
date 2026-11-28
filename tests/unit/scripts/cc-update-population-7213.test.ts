@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
   ccUpdatePopulation,
+  countL1Declarations,
   parseL1Types,
   parseL2Sites,
+  parseRequireBindings,
+  requiredModule,
   resolveSite,
 } from '../../../scripts/cc-update-population.ts';
 import {
@@ -14,56 +17,73 @@ import type { CcUpdateMeasurement } from '../../../scripts/cc-update-measurement
 
 // go-to-k/cdkd#7213: the population the measured Cloud Control update table is held to.
 
-// The compiled shape of an aws-cdk-lib `*.generated.js` class (2.276.0).
+// The compiled shapes of aws-cdk-lib `*.generated.js` classes (2.276.0): with
+// the RTTI member, without it (`aws-pi`), and a non-AWS vendor (`alexa-ask`).
 const GENERATED =
   'class CfnScheduledAction extends cdk().CfnResource{static[JSII_RTTI_SYMBOL_1]={fqn:"aws-cdk-lib.aws_autoscaling.CfnScheduledAction",version:"2.276.0"};static CFN_RESOURCE_TYPE_NAME="AWS::AutoScaling::ScheduledAction";static _fromCloudFormation(){}}' +
-  'class CfnPolicy extends cdk().CfnResource{static[JSII_RTTI_SYMBOL_1]={fqn:"aws-cdk-lib.aws_autoscaling.CfnPolicy",version:"2.276.0"};static CFN_RESOURCE_TYPE_NAME="AWS::AutoScaling::Policy";}';
+  'class CfnPerfReports extends cdk().CfnResource{static CFN_RESOURCE_TYPE_NAME="AWS::PI::PerfReports";}' +
+  'class CfnSkill extends cdk().CfnResource{static[JSII_RTTI_SYMBOL_1]={fqn:"aws-cdk-lib.alexa_ask.CfnSkill",version:"2.276.0"};static CFN_RESOURCE_TYPE_NAME="Alexa::ASK::Skill";}';
 
-describe('parseL1Types / parseL2Sites (go-to-k/cdkd#7213)', () => {
-  it('reads each L1 class with its CloudFormation type', () => {
-    expect([...parseL1Types(GENERATED)]).toEqual([
-      ['aws_autoscaling.CfnScheduledAction', 'AWS::AutoScaling::ScheduledAction'],
-      ['aws_autoscaling.CfnPolicy', 'AWS::AutoScaling::Policy'],
+describe('L1 / L2 parsing (go-to-k/cdkd#7213)', () => {
+  it('reads every L1 class shape, keyed by the module the file is in', () => {
+    expect([...parseL1Types('aws_x', GENERATED)]).toEqual([
+      ['aws_x.CfnScheduledAction', 'AWS::AutoScaling::ScheduledAction'],
+      ['aws_x.CfnPerfReports', 'AWS::PI::PerfReports'],
+      ['aws_x.CfnSkill', 'Alexa::ASK::Skill'],
+    ]);
+    expect(countL1Declarations(GENERATED)).toBe(3);
+  });
+
+  it('counts a declaration the parse cannot read, so the caller can fail on it', () => {
+    const odd = GENERATED + 'class CfnOdd extends cdk().CfnResource{static FOO=1;static CFN_RESOURCE_TYPE_NAME="AWS::Odd::Odd";}';
+    expect(parseL1Types('aws_x', odd).size).toBe(3);
+    expect(countL1Declarations(odd)).toBe(4);
+  });
+
+  it('reads each L2 construction site and each lazy require binding', () => {
+    const l2 =
+      'autoscaling_generated_1=()=>{var tmp=require("./autoscaling.generated");return tmp},' +
+      'serverless=()=>{var tmp=__importStar(require("../../aws-sam"));return tmp};' +
+      'resource=new(autoscaling_generated_1()).CfnScheduledAction(this,"Resource",{});' +
+      'x=new(serverless()).CfnApplication(this,"A",{})';
+    expect(parseL2Sites(l2)).toEqual([
+      ['autoscaling_generated_1', 'CfnScheduledAction'],
+      ['serverless', 'CfnApplication'],
+    ]);
+    expect([...parseRequireBindings(l2)]).toEqual([
+      ['autoscaling_generated_1', './autoscaling.generated'],
+      ['serverless', '../../aws-sam'],
     ]);
   });
 
-  it('reads each L2 construction site', () => {
-    const l2 =
-      'resource=new(autoscaling_generated_1()).CfnScheduledAction(this,"Resource",{});' +
-      'x=new(aws_iam_1()).CfnPolicy(this,"P",{});y=new(iam()).CfnRole(scope,"R")';
-    expect(parseL2Sites(l2)).toEqual([
-      ['autoscaling_generated_1', 'CfnScheduledAction'],
-      ['aws_iam_1', 'CfnPolicy'],
-      ['iam', 'CfnRole'],
-    ]);
+  it('resolves a require path to the module directory it loads', () => {
+    const file = 'aws-autoscaling/lib/scheduled-action.js';
+    expect(requiredModule(file, './autoscaling.generated')).toBe('aws_autoscaling');
+    expect(requiredModule(file, '.')).toBe('aws_autoscaling');
+    expect(requiredModule(file, '../../aws-sam')).toBe('aws_sam');
+    expect(requiredModule('aws-eks/lib/private/x.js', '../../../aws-iam')).toBe('aws_iam');
+    expect(requiredModule(file, 'constructs')).toBeUndefined();
   });
 });
 
 describe('resolveSite (go-to-k/cdkd#7213)', () => {
   const l1 = new Map([
-    ['aws_autoscaling.CfnPolicy', 'AWS::AutoScaling::Policy'],
-    ['aws_iam.CfnPolicy', 'AWS::IAM::Policy'],
-    ['aws_iot.CfnPolicy', 'AWS::IoT::Policy'],
-    ['aws_iam.CfnRole', 'AWS::IAM::Role'],
+    ['aws_sam.CfnApplication', 'AWS::Serverless::Application'],
+    ['aws_m2.CfnApplication', 'AWS::M2::Application'],
+    ['aws_sso.CfnApplication', 'AWS::SSO::Application'],
   ]);
 
-  it("takes the site's own module through a generated-module symbol", () => {
-    expect(resolveSite('aws_autoscaling', 'autoscaling_generated_1', 'CfnPolicy', l1)).toEqual([
-      'AWS::AutoScaling::Policy',
-    ]);
+  it('takes the class in the module the symbol requires', () => {
+    expect(resolveSite('aws_sam', 'CfnApplication', l1)).toEqual(['AWS::Serverless::Application']);
   });
 
-  it('takes the module an aws_<m>_1 or bare service symbol names', () => {
-    expect(resolveSite('aws_lambda', 'aws_iam_1', 'CfnPolicy', l1)).toEqual(['AWS::IAM::Policy']);
-    expect(resolveSite('aws_lambda', 'iot', 'CfnPolicy', l1)).toEqual(['AWS::IoT::Policy']);
-  });
-
-  it('over-includes every module defining the class when the symbol names none', () => {
-    expect(resolveSite('aws_lambda', 'helpers_1', 'CfnPolicy', l1).sort()).toEqual([
-      'AWS::AutoScaling::Policy',
-      'AWS::IAM::Policy',
-      'AWS::IoT::Policy',
+  it('over-includes every module defining the class when the symbol resolves to none', () => {
+    expect(resolveSite(undefined, 'CfnApplication', l1).sort()).toEqual([
+      'AWS::M2::Application',
+      'AWS::SSO::Application',
+      'AWS::Serverless::Application',
     ]);
+    expect(resolveSite('core', 'CfnApplication', l1)).toHaveLength(3);
   });
 
   it('keeps only Cloud Control-routed types in the population', () => {
@@ -126,6 +146,12 @@ describe('findPopulationProblems (go-to-k/cdkd#7213)', () => {
       expect.stringContaining('below the floor'),
       expect.stringContaining('below the floor'),
     ]);
+  });
+
+  it('fails a generated file whose declarations the L1 parse did not all read', () => {
+    expect(
+      findPopulationProblems(L2, population, rows, [population[0]!], 1, ['aws-x/lib/x.generated.js'])
+    ).toEqual([expect.stringContaining('aws-cdk-lib/aws-x/lib/x.generated.js declares a resource type')]);
   });
 
   it('reports the population, its measured part and the frozen list', () => {
