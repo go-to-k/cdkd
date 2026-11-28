@@ -57,6 +57,7 @@ cc-nested-create-only-update	2026-11-18T12:47:19Z	PASS	85	verify.sh	rc ok, orph 
 cc-protection-flip	2026-11-02T01:39:49Z	PASS	551	verify.sh	#5611 final @77ac0cf: rc ok, 0 orphans, watchdog 0
 cc-protection-flip-eks	2026-11-04T07:36:26Z	PASS	807	verify.sh	rc ok, orph clean (own state bucket, wrasse)
 cc-required-name-generation	2026-11-05T04:10:23Z	PASS	53	verify.sh	rc ok on main 8547010bb dist, own temp state bucket, destroy 0 errors, orph clean (state keys + live resources, us-east-1/us-west-2)
+cc-scheduled-action-rhp-revert	2026-11-28T17:55:12Z	PASS	345	verify.sh	rc ok, orph clean
 cc-to-sdk-reroute	2026-11-03T04:12:32Z	PASS	210	verify.sh	rc ok, orph clean, 4750ae2de
 cc-to-sdk-reroute-cloudfront-distribution	2026-11-18T01:46:29Z	PASS	666	verify.sh	rc ok, orph clean; phase 7 replay restore (pre-fix probe red at phase 7)
 cc-to-sdk-reroute-common-types	2026-11-20T14:40:31Z	PASS	318	verify.sh	rc ok, orph clean (#6675)
