@@ -8,6 +8,7 @@ import {
   countRawLogInterpolations,
   measure,
 } from '../../../scripts/check-raw-log-interpolation.js';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.ts';
 
 const BASELINE = JSON.parse(
   readFileSync(join(import.meta.dirname, '../../raw-log-interpolation-baseline.json'), 'utf8')
@@ -72,5 +73,5 @@ describe('check-raw-log-interpolation (go-to-k/cdkd#3479)', () => {
     expect(Object.keys(actual).length).toBeGreaterThan(Object.keys(BASELINE).length / 2);
     expect(total).toBeGreaterThan(baselineTotal / 2);
     expect(compare(actual, BASELINE).gained).toEqual([]);
-  });
+  }, CONTENDED_CASE_TIMEOUT_MS);
 });
