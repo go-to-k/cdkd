@@ -85,7 +85,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: destroying any leftover stack + state"
   set +eu
-  rm -f "${DRIFT_LOG:-}"
+  rm -f "${DRIFT_LOG:-}" "${DRIFT_LOG:-}.plain"
   rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* "${REVERT_DIR:-/nonexistent}"/fn-code-* 2>/dev/null
   rmdir "${REVERT_DIR:-/nonexistent}" 2>/dev/null
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
@@ -128,17 +128,21 @@ cleanup
 REVERT_DIR="$(mktemp -d)"
 
 run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output in DRIFT_LOG
-  rm -f "${DRIFT_LOG:-}"
+  rm -f "${DRIFT_LOG:-}" "${DRIFT_LOG:-}.plain"
   DRIFT_LOG="$(mktemp)"
   set +e
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" \
     >"${DRIFT_LOG}" 2>&1
   DRIFT_RC=$?
   set -e
-  # The --verbose revert output is long; show cdkd's own result lines only
-  # (the timestamped log lines stay in DRIFT_LOG).
-  sed $'s/\x1b\\[[0-9;]*m//g' "${DRIFT_LOG}" | grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ' \
-    | sed 's/^/    | /' || true
+  # The --verbose revert output carries every DEBUG line; DRIFT_PLAIN is the
+  # output without them, i.e. what a run without --verbose prints. It is what
+  # is shown here and what the no-replacement check reads (a DEBUG line names
+  # Cloud Control's JSON-patch `"op":"replace"`, which is no replacement).
+  DRIFT_PLAIN="${DRIFT_LOG}.plain"
+  sed $'s/\x1b\\[[0-9;]*m//g' "${DRIFT_LOG}" | grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z DEBUG ' \
+    >"${DRIFT_PLAIN}" || true
+  sed 's/^/    | /' "${DRIFT_PLAIN}"
 }
 expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
   if [ "${DRIFT_RC}" != "$1" ]; then
@@ -230,7 +234,7 @@ for round in $(seq 1 "${ROUNDS}"); do
   revert_identity_snapshot "${REVERT_DIR}/revert-ids-${round}-before" "${STACK}" \
     "${DIST_ID}" "${CACHE_ID}" "${ORP_ID}" "${FN_ID}" || exit 1
   run_drift --revert -y --verbose
-  revert_identity_verify "${REVERT_DIR}/revert-ids-${round}-before" "${REVERT_DIR}/revert-ids-${round}-after" 4 "${DRIFT_LOG}" || exit 1
+  revert_identity_verify "${REVERT_DIR}/revert-ids-${round}-before" "${REVERT_DIR}/revert-ids-${round}-after" 4 "${DRIFT_PLAIN}" || exit 1
   expect_drift_rc 0 "Round ${round} phase 5"
   retries="$(grep -cF "${RETRY_LINE}" "${DRIFT_LOG}" || true)"
   RETRY_TOTAL=$((RETRY_TOTAL + retries))
@@ -260,7 +264,7 @@ assert_gone "bucket ${BUCKET} leaked" aws s3api head-bucket --bucket "${BUCKET}"
 assert_gone "state ${STATE_KEY} leaked" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
-rm -f "${DRIFT_LOG:-}"
+rm -f "${DRIFT_LOG:-}" "${DRIFT_LOG:-}.plain"
 rm -f "${REVERT_DIR}"/revert-ids-* "${REVERT_DIR}"/fn-code-* 2>/dev/null || true
 rmdir "${REVERT_DIR}" 2>/dev/null || true
 echo "PASS: drift-revert-cloudfront-dependents"
