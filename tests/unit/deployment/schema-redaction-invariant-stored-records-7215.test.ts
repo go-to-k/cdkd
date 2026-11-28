@@ -8,7 +8,8 @@
  *
  * The record KINDS are read from the state type: {@link StoredRecordKind} is
  * every `StackState` field (other than `resources`, the #7061 population)
- * holding a `ResourceState`, and {@link CONTAINERS} must name each of them, so
+ * holding a `ResourceState` as a list of `{ state }` entries or a map of them
+ * (the two shapes it detects), and {@link CONTAINERS} must name each, so
  * a new persisted container fails `vp run typecheck:test` (a CI step) until
  * it is placed here.
  *
@@ -58,10 +59,12 @@
  *   changed deploy cleans it (writer 1);
  * - an `older` or `plain` record under `G` through a deploy save, for the same
  *   reason; `cdkd scrub` covers or reports it (writer 3);
- * - the #7151 sub-floor design limit: a `subfloor` record seeds no copy.
+ * - the #7151 sub-floor design limit: a `subfloor` record seeds no copy;
+ * - `cdkd scrub --mask-unpositioned`, which masks a reported record whole
+ *   (`scrub-mask-unpositioned-7194.test.ts`).
  *
  * Sampling rule, to keep the file near 10 s: each writer takes every
- * {@link STRIDES}-th case of each shape, in the generator's order (sorted by
+ * {@link STRIDES}-th case of each shape (a case's first), in the generator's order (sorted by
  * type and path): every 4th for the deploy saves (the whole population costs
  * ~10 s each), every 40th for `cdkd scrub`, which runs the whole command once
  * per case and form. Each writer's sample has a floor, overall and per shape.
@@ -80,7 +83,7 @@ import { markWrittenFromDeployedTemplate } from '../../../src/deployment/masked-
 import { carriedRecordsHoldNoEchoPlaintext } from '../../../src/deployment/deploy-engine/carried-noecho.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { STATE_SCHEMA_VERSION_CURRENT, type ResourceState, type StackState } from '../../../src/types/state.js';
 import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { at, casesOf, placed, type Case, type Shape } from './schema-redaction-cases.js';
 
@@ -233,7 +236,7 @@ function stateOf(
   resources: Record<string, ResourceState>,
   rows: ReadonlyArray<Pick<Row, 'kind' | 'logicalId' | 'record'>>
 ): StackState {
-  const state: StackState = { version: 18 as never, stackName: STACK, region: 'us-east-1', resources, outputs: {}, lastModified: 0 };
+  const state: StackState = { version: STATE_SCHEMA_VERSION_CURRENT, stackName: STACK, region: 'us-east-1', resources, outputs: {}, lastModified: 0 };
   for (const kind of KINDS) {
     const entries = rows.filter((r) => r.kind === kind).map((r) => CONTAINERS[kind](r.logicalId, r.record));
     if (entries.length > 0) (state as unknown as Record<string, unknown>)[kind] = entries;
@@ -398,7 +401,7 @@ async function written(writer: Writer, c: Case, form: Form, sc: Scenario): Promi
         stateBackend as never,
         lockManager as never,
         { dryRun: false, logger: scrubLogger as never }
-      )) as { unverifiableNoEchoRecords?: number };
+      ));
       const call = stateBackend.saveState.mock.calls.at(-1);
       return {
         state: call === undefined ? input : (call[2] as StackState),
@@ -429,7 +432,12 @@ interface Failure {
 }
 
 /** Every problem `writer` shows for the case and form. */
-async function problemsFor(writer: Writer, c: Case, index: number, form: Form): Promise<{ problems: string[]; rows: readonly Row[] }> {
+async function problemsFor(
+  writer: Writer,
+  c: Case,
+  index: number,
+  form: Form
+): Promise<{ problems: string[]; rows: readonly Row[]; saved: boolean }> {
   const sc = await scenarioOf(writer, c, index, form);
   const problems: string[] = [];
   // The input holds what it claims: every stored shape but `current` carries the plaintext.
@@ -476,10 +484,10 @@ async function problemsFor(writer: Writer, c: Case, index: number, form: Form): 
       if (row.logicalId.startsWith('R') && ids.has(row.logicalId)) problems.push(`${label}: reported unverifiable`);
     }
   }
-  return { problems: [...new Set(problems)], rows: sc.rows };
+  return { problems: [...new Set(problems)], rows: sc.rows, saved: out.saved };
 }
 
-/** The cases a writer runs: every {@link STRIDES}-th case of each shape (header). */
+/** The cases a writer runs: every {@link STRIDES}-th case of each case's first shape (header). */
 function casesFor(writer: Writer, cases: readonly Case[]): Array<[number, Case]> {
   const byShape = new Map<Shape, number>();
   return [...cases.entries()].filter(([, c]) => {
@@ -490,7 +498,11 @@ function casesFor(writer: Writer, cases: readonly Case[]): Array<[number, Case]>
   });
 }
 
-/** Every failure of `writer` over its sample, and the records it placed, per container and verdict. */
+/**
+ * Every failure of `writer` over its sample, and the records it placed, per
+ * container and verdict, counted only from runs that WROTE: a run that saved
+ * nothing returns its input, whose clean rows prove nothing.
+ */
 async function failuresOf(
   writer: Writer,
   cases: readonly Case[]
@@ -499,8 +511,8 @@ async function failuresOf(
   const placed = new Map<string, number>();
   for (const [index, c] of casesFor(writer, cases)) {
     for (const form of FORMS) {
-      const { problems, rows } = await problemsFor(writer, c, index, form);
-      for (const row of rows) {
+      const { problems, rows, saved } = await problemsFor(writer, c, index, form);
+      for (const row of saved ? rows : []) {
         const key = `${row.kind} ${row.expect}`;
         placed.set(key, (placed.get(key) ?? 0) + 1);
       }
@@ -550,7 +562,7 @@ describe('schema redaction invariant: orphan and superseded records (go-to-k/cdk
   /** Records placed per container and verdict, over the writer's whole sample: the test sees its input. */
   const PLACED_FLOORS: Readonly<Record<Writer, Readonly<Record<string, number>>>> = {
     'deploy-save': { 'orphans clean': 10_000, 'supersededResources clean': 10_000 },
-    'no-change-save': { 'orphans clean': 8_000, 'supersededResources clean': 8_000 },
+    'no-change-save': { 'orphans clean': 6_000, 'supersededResources clean': 6_000 },
     scrub: {
       'orphans clean': 1_500,
       'supersededResources clean': 1_500,
@@ -566,6 +578,5 @@ describe('schema redaction invariant: orphan and superseded records (go-to-k/cdk
       expect(placed.get(key) ?? 0, key).toBeGreaterThanOrEqual(floor);
     }
     // Every container the state type names takes part in every writer.
-    for (const kind of KINDS) expect(placed.get(`${kind} clean`) ?? 0, kind).toBeGreaterThan(0);
-  });
+    for (const kind of KINDS) expect(placed.get(`${kind} clean`) ?? 0, kind).toBeGreaterThan(0);  });
 });
