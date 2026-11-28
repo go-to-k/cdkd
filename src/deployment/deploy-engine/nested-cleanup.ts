@@ -10,7 +10,9 @@ import {
   type NestedCleanupContext,
   type NestedCleanupOutcome,
   type NestedCleanupQueue,
+  currentCleanupDeleteSlots,
   getNestedCleanupQueue,
+  withCleanupDeleteSlots,
 } from '../nested-cleanup-scope.js';
 import {
   isSupersededHeld,
@@ -19,12 +21,13 @@ import {
   supersededResourcesOf,
 } from '../superseded-resources.js';
 import {
+  type CarriedOldCopy,
   deleteDeferredUsersOfRemovals,
   retryDeferredReplacedDeletes,
   warnUnretriedReplacedDeletes,
 } from './replacement.js';
 import { recordedDependencies } from './dependencies.js';
-import { retryCarriedSupersededResources } from './superseded-retry.js';
+import { carriedSupersededRetrier } from './superseded-retry.js';
 import {
   carriedNotHeldByConsumers,
   markHeldForConsumers,
@@ -35,8 +38,9 @@ import { carryReadOutputs } from './state-persist.js';
 
 /**
  * A deploy's cleanup phase, after its creates, updates and deletes: the
- * replaced resources' deferred deletes (go-to-k/cdkd#4900, #6374), then the
- * ones an earlier deploy recorded (go-to-k/cdkd#5111).
+ * replaced resources' deferred deletes (go-to-k/cdkd#4900, #6374) and the
+ * ones an earlier deploy recorded (go-to-k/cdkd#5111), in one `DagExecutor`
+ * pass ordered by each old copy's own record (go-to-k/cdkd#7209).
  */
 export async function runCleanupPhase(
   engine: DeployEngine,
@@ -59,22 +63,46 @@ export async function runCleanupPhase(
     releasedSomething: boolean;
   }
 ): Promise<void> {
+  // go-to-k/cdkd#5111: an earlier deploy's; one a consumer still names stays
+  // (go-to-k/cdkd#7017). It reads only other stacks' records, and only for an
+  // entry held for consumers, so it is asked before the pass starts.
+  const sendable =
+    carried.length === 0
+      ? []
+      : await carriedNotHeldByConsumers(engine, stackName, carried, resources);
+  const retryCarried =
+    sendable.length === 0
+      ? undefined
+      : carriedSupersededRetrier(engine, host, resources, { waitInUse: releasedSomething });
+  const carriedCopies: CarriedOldCopy[] = sendable.map((entry) => ({
+    logicalId: entry.logicalId,
+    resourceType: entry.state.resourceType,
+    dependencies: recordDependencies(entry),
+    physicalId: entry.state.physicalId,
+    properties: entry.state.properties,
+    remove: async () => {
+      await retryCarried!(entry);
+    },
+  }));
   try {
     await retryDeferredReplacedDeletes(
       engine.replacementRun,
       engine.replacementDeps(),
       stackName,
-      counts
+      counts,
+      carriedCopies,
+      // go-to-k/cdkd#7209: bound by a queued pass (`runQueuedNestedCleanup`).
+      currentCleanupDeleteSlots()
     );
   } finally {
     restampReplacedVerdicts(engine, completedOperations);
   }
-  // go-to-k/cdkd#5111: an earlier deploy's, after this deploy's own; one a
-  // consumer still names stays (go-to-k/cdkd#7017).
-  const sendable = await carriedNotHeldByConsumers(engine, stackName, carried, resources);
-  await retryCarriedSupersededResources(engine, host, sendable, resources, {
-    waitInUse: releasedSomething,
-  });
+}
+
+/** A superseded record's own `dependencies`, the string ones (it is read from state). */
+function recordDependencies(entry: SupersededResourceRecord): string[] {
+  const deps: unknown = entry.state.dependencies;
+  return Array.isArray(deps) ? deps.filter((dep): dep is string => typeof dep === 'string') : [];
 }
 
 /**
@@ -366,10 +394,12 @@ async function runQueuedNestedCleanup(
       const before = supersededResourcesOf(host);
       // go-to-k/cdkd#7209: seeded with one row per deferred delete, so a
       // skipped delete moves a row out of `updated` as the inline pass does
-      // (never clamped at 0), and the outcome says how many moved.
+      // (its `Math.max(0, …)` clamp is never reached), and the outcome says
+      // how many moved.
       const seeded = run.deferredReplacedDeletes?.size ?? 0;
       const counts = { updated: seeded, updatePartial: 0 };
-      await pass(stillOwed, counts);
+      // go-to-k/cdkd#7209: the pass's deletes take the slots `runAll` shares.
+      await withCleanupDeleteSlots(context.deleteSlots, () => pass(stillOwed, counts));
       // By key, not identity: a delete whose owed snapshot was taken before it
       // failed swaps its row for one owing none (go-to-k/cdkd#6463), which is
       // kept, and written back so the child's next deploy takes no second.

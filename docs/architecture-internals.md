@@ -639,10 +639,20 @@ A nested stack's cleanup phase runs at the end of the whole stack tree's
 deploy, as CloudFormation's does. A child's replaced resources stay recorded
 in its state while the rest of the tree deploys, because a sibling or the
 parent may still reference them through a parameter. Once its outputs
-resolved, the top-level stack deletes each child's in the order the children
-finished, each under that child's lock, and then its own, so a child's old
-resource goes before the parent's old resource it used (issue
-[#6398](https://github.com/go-to-k/cdkd/issues/6398)). A top-level deploy that
+resolved, the top-level stack runs the children's cleanup passes, each under
+that child's lock, up to `--concurrency` at once, a pass only after every pass
+of its descendants (issue [#7209](https://github.com/go-to-k/cdkd/issues/7209)),
+and then its own, so a child's old resource goes before the parent's old
+resource it used (issue
+[#6398](https://github.com/go-to-k/cdkd/issues/6398)). Within a pass, the
+stack's old copies (this deploy's and those an earlier deploy recorded) are
+deleted in one dependency-ordered `DagExecutor` pass, ordered by each old
+copy's own record (its recorded dependencies, and the per-resource rules such
+as a composite alarm before an alarm its rule names) and by the delete phase's
+type rules. A carried old copy that none of these touches goes after every
+one of this deploy's, as before. A dependency cycle first drops the type-rule
+edges inside it. Old copies still in a cycle delete side by side. The passes
+running side by side share one `--concurrency` bound for their deletes. A top-level deploy that
 fails sends none of these deletes, and its rollback takes the old resources
 back. The exception is an old resource that still uses a resource its stack's
 template removed: it is deleted right before that removal, in the child's own

@@ -460,7 +460,8 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     const lines = infoLines();
     const summary = lines.indexOf(lines.find((l) => l.includes('Stack:') && l.includes('Producer'))!);
     expect(lines[summary + 2]).toContain('Updated: ');
-    expect(lines[summary + 2]).toMatch(/Updated: \S*1\S*$/);
+    // eslint-disable-next-line no-control-regex
+    expect(lines[summary + 2]!.replace(/\u001b\[[0-9;]*m/g, '')).toMatch(/Updated: 1$/);
     expect(lines.some((l) => l.includes('of which left an orphaned predecessor'))).toBe(true);
     const producerRun = runOutcomeSpy.mock.calls.find((c) => c[1] === 'Producer');
     expect(producerRun?.[3]).toMatchObject({ updated: 1, skipped: 1 });

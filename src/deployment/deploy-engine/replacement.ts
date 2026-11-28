@@ -21,4 +21,4 @@ export {
   retryDeferredReplacedDeletes,
   warnUnretriedReplacedDeletes,
 } from './replacement/deferred-deletes.js';
-export type { DeferredReplacedDelete } from './replacement/deferred-deletes.js';
+export type { CarriedOldCopy, DeferredReplacedDelete } from './replacement/deferred-deletes.js';
