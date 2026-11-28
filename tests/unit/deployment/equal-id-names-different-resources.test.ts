@@ -277,6 +277,62 @@ describe.each([
 });
 
 /**
+ * go-to-k/cdkd#7233: a schedule's id is its bare Name, scoped by a group the id
+ * does not carry, so a schedule moved to another group is a new schedule under
+ * the old id. An absent GroupName is the `default` group.
+ */
+describe('equalIdNamesDifferentResources: AWS::Scheduler::Schedule (go-to-k/cdkd#7233)', () => {
+  const check = (oldGroup: unknown, newGroup: unknown): boolean =>
+    equalIdNamesDifferentResources({
+      resourceType: 'AWS::Scheduler::Schedule',
+      physicalId: 'nightly',
+      oldProperties: { Name: 'nightly', ...(oldGroup !== undefined && { GroupName: oldGroup }) },
+      newProperties: { Name: 'nightly', ...(newGroup !== undefined && { GroupName: newGroup }) },
+    });
+
+  it.each([
+    ['two different groups', 'group-one', 'group-two'],
+    ['the default group and a named one', undefined, 'group-two'],
+    ['an explicit default group and a named one', 'default', 'group-two'],
+    // Group names are case-sensitive (measured with GetScheduleGroup).
+    ['two spellings differing only in case', 'Group-One', 'group-one'],
+  ])('is true for %s', (_n, oldGroup, newGroup) => {
+    expect(check(oldGroup, newGroup)).toBe(true);
+    expect(check(newGroup, oldGroup)).toBe(true);
+  });
+
+  it.each([
+    ['the same group', 'group-one', 'group-one'],
+    ['two absent groups', undefined, undefined],
+    ['an absent group and an explicit default', undefined, 'default'],
+    ['a redaction mask', SECRET_MASK, 'group-two'],
+    ['a secret reference', '{{resolve:ssm:/app/group}}', 'group-two'],
+    ['an unresolved intrinsic', { Ref: 'Group' }, 'group-two'],
+    ['an empty group', '', 'group-two'],
+  ])('is false for %s', (_n, oldGroup, newGroup) => {
+    expect(check(oldGroup, newGroup)).toBe(false);
+    expect(check(newGroup, oldGroup)).toBe(false);
+  });
+
+  it('is false for an absent property bag', () => {
+    const one = { Name: 'nightly', GroupName: 'group-one' };
+    for (const [oldProperties, newProperties] of [
+      [undefined, one],
+      [one, undefined],
+    ] as const) {
+      expect(
+        equalIdNamesDifferentResources({
+          resourceType: 'AWS::Scheduler::Schedule',
+          physicalId: 'nightly',
+          oldProperties,
+          newProperties,
+        })
+      ).toBe(false);
+    }
+  });
+});
+
+/**
  * go-to-k/cdkd#7084: two different recorded sgr- rule ids are two rules,
  * whatever the properties say; any record without one keeps the property reading.
  */
