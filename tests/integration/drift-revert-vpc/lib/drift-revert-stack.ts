@@ -44,12 +44,10 @@ import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
  *    attached target group from `tg1` to `tg2` via
  *    `DetachLoadBalancerTargetGroups` + `AttachLoadBalancerTargetGroups`
  *    (exercises `applyTargetGroupArnsDiff` on revert: detach tg2 +
- *    re-attach tg1). The `Tags` entries are templated WITHOUT
- *    `PropagateAtLaunch` because the AWS-side `Tag` shape carries it
- *    but cdkd's shared `normalizeAwsTagsToCfn` (used by every
- *    provider's `readCurrentState`) strips it back out — templating
- *    the flag would surface a guaranteed false positive on every
- *    `cdkd drift` run unrelated to the round-trip under test.
+ *    re-attach tg1). The `Tags` entry carries `PropagateAtLaunch` (the
+ *    L1 requires it), which cdkd's shared `normalizeAwsTagsToCfn` strips
+ *    from the readback; the ASG drift canonicalizer drops it on both
+ *    sides, so a template-shaped record compares clean (#7218).
  *
  *    LoadBalancerNames (classic ELB) is intentionally NOT exercised:
  *    the provider code path is structurally identical to
