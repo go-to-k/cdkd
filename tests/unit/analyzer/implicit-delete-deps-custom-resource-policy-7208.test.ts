@@ -272,6 +272,24 @@ describe('computeImplicitDeleteEdges: custom resource before its handler runtime
     expect(targets).toEqual(['Attach', 'Egress', 'Igw', 'Nat', 'VpcS3']);
   });
 
+  it('takes the handler VPC from its subnets and security groups, not every dependency', () => {
+    const resources = vpcStack();
+    resources.Vpc2 = { resourceType: 'AWS::EC2::VPC', physicalId: 'vpc2' };
+    resources.Db2Sg = { resourceType: 'AWS::EC2::SecurityGroup', physicalId: 'sg2', dependencies: ['Vpc2'] };
+    resources.Db2 = { resourceType: 'AWS::RDS::DBInstance', physicalId: 'db2', dependencies: ['Db2Sg'] };
+    resources.Endpoint2 = { resourceType: 'AWS::EC2::VPCEndpoint', physicalId: 'e2', dependencies: ['Vpc2'] };
+    // The handler's environment names a database in the other VPC.
+    resources.Handler = {
+      ...resources.Handler!,
+      dependencies: [...resources.Handler!.dependencies!, 'Db2'],
+    };
+    const targets = computeImplicitDeleteEdges(resources)
+      .filter((e) => e.before === 'Cr')
+      .map((e) => e.after);
+    expect(targets).not.toContain('Endpoint2');
+    expect(targets).toContain('VpcS3');
+  });
+
   it('for a handler in an imported VPC, orders only the network resources no stack VPC holds', () => {
     const resources = vpcStack();
     // Imported subnets: the handler reaches no stack VPC.

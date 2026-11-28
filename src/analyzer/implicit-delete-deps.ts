@@ -468,7 +468,13 @@ function computeCustomResourceRuntimeEdges(
       const handler = inContext(handlerId)!;
       if (isVpcHandler(handler, inContext)) {
         inVpc = true;
-        for (const vpc of vpcsOf(handlerId)) handlerVpcs.add(vpc);
+        // From its VpcConfig's subnets and security groups only: another
+        // dependency (an environment Ref) can name a resource in another VPC.
+        for (const dep of recordedDependencies(handler)) {
+          const type = inContext(dep)?.resourceType;
+          if (type !== 'AWS::EC2::Subnet' && type !== 'AWS::EC2::SecurityGroup') continue;
+          for (const vpc of vpcsOf(dep)) handlerVpcs.add(vpc);
+        }
       }
       for (const roleId of recordedDependencies(handler)) {
         for (const policyId of policiesOfRole.get(roleId) ?? []) addEdge(crId, policyId);
