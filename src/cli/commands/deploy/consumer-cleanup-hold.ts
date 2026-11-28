@@ -1,4 +1,7 @@
-import { NestedCleanupQueue } from '../../../deployment/nested-cleanup-scope.js';
+import {
+  NestedCleanupQueue,
+  type QueuedCleanupsOutcome,
+} from '../../../deployment/nested-cleanup-scope.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 
 /**
@@ -144,21 +147,23 @@ interface HoldLogger {
  * A producer's held cleanup, run from its own deploy (its clients, lock
  * manager and state backend still open): waits for the consumers, then runs
  * the queue, or abandons it with one line naming the consumers that did not
- * deploy. Answers the partial updates the pass left (exit 2).
+ * deploy. Answers the partial updates the pass left (exit 2). The passes
+ * run up to `concurrency` at once, children first (go-to-k/cdkd#7209).
  */
 export async function runHeldProducerCleanup<K extends { stackName: string }>(
   hold: ConsumerCleanupHold<K>,
   queue: NestedCleanupQueue,
   producer: K,
-  logger: HoldLogger
-): Promise<{ updatePartial: number; nestedUpdatePartial: number }> {
+  logger: HoldLogger,
+  concurrency?: number
+): Promise<QueuedCleanupsOutcome> {
   const notDeployed = await hold.waitForConsumers(producer);
   if (notDeployed.length > 0) {
     logger.info(
       safeMsg`Keeping the replaced resources of stack ${displayStackName(producer.stackName)}: ${notDeployed.map((c) => displayStackName(c.stackName)).join(', ')} (importing its outputs) did not deploy and may still use them. cdkd keeps them in state, and the next deploy deletes them`
     );
     queue.abandon('consumer-failed');
-    return { updatePartial: 0, nestedUpdatePartial: 0 };
+    return { updatePartial: 0, nestedUpdatePartial: 0, updatedToPartial: 0 };
   }
   // The producer's deploy took its SIGINT handler with it: a Ctrl-C now stops
   // the queue between passes (each pass installs its own while it runs).
@@ -168,7 +173,7 @@ export async function runHeldProducerCleanup<K extends { stackName: string }>(
   };
   process.on('SIGINT', onSigint);
   try {
-    return await queue.runAll({ interrupted: () => interrupted }, logger);
+    return await queue.runAll({ interrupted: () => interrupted }, logger, concurrency);
   } finally {
     process.removeListener('SIGINT', onSigint);
   }

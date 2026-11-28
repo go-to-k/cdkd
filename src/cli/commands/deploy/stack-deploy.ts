@@ -525,10 +525,14 @@ export async function deployStackInScope(
         ctx.consumerHold,
         consumerCleanupQueue!,
         stackInfo,
-        logger
+        logger,
+        options.concurrency
       );
       deployResult = {
         ...deployed,
+        // go-to-k/cdkd#7209: a skipped delete of the producer's own old copy
+        // moves its row from `Updated` to a partial, as the inline pass does.
+        updated: Math.max(0, deployed.updated - held.updatedToPartial),
         updatePartial: deployed.updatePartial + held.updatePartial,
         nestedUpdatePartial: (deployed.nestedUpdatePartial ?? 0) + held.nestedUpdatePartial,
       };
