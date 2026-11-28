@@ -31,6 +31,9 @@ import {
   withNestedStackContext,
 } from '../../../src/provisioning/nested-stack-context.js';
 import { cleanupPassFlusher } from '../../../src/deployment/deploy-engine/execute/cleanup-removals.js';
+import { startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { queueNestedCleanup } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -128,6 +131,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
   let reads: number;
   let lists: number;
   let conflictOnce: (() => StackState) | undefined;
+  let lockFails: boolean;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -143,6 +147,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     reads = 0;
     lists = 0;
     conflictOnce = undefined;
+    lockFails = false;
     journalTap.push = (ops) => journaled.push(ops as CompletedOperation[]);
     provider = {
       create: vi.fn(),
@@ -210,7 +215,9 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
         warmConnections: vi.fn().mockResolvedValue(undefined),
       } as unknown as never,
       {
-        acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+        acquireLockWithRetry: vi.fn(async () => {
+          if (lockFails) throw new Error('LockError: held by another deploy');
+        }),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as unknown as never,
       { getDirectDependencies: () => [] } as unknown as never,
@@ -378,6 +385,86 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     );
   });
 
+  it('a save during the cleanup records the outputs the deploy resolved', async () => {
+    await deploy(makeEngine(), { removed: ['Gone'], outputs: { Out: { Value: 'v-new' } } });
+
+    // The per-resource save after the removal's delete.
+    const last = saves.at(-1)!.state;
+    expect(last.resources['Gone']).toBeUndefined();
+    expect(last.outputs).toEqual({ Out: 'v-new' });
+  });
+
+  /** The removal `Gone`'s deadline fires at once; its delete runs on (`gate`). */
+  function deadlineFiresOnGone(): { release: () => void } {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onDelete.set('Gone-1', () => gate);
+    vi.mocked(withResourceDeadline).mockImplementation(async (operation, opts) => {
+      const fired = opts.onTimeout(1_000) as Error & { logicalId?: string };
+      if (fired.logicalId !== 'Gone') return operation();
+      void operation().catch(() => undefined);
+      throw fired;
+    });
+    return { release };
+  }
+
+  it('waits for a removal whose deadline fired, and counts it deleted once it finished', async () => {
+    const { release } = deadlineFiresOnGone();
+    let settled = false;
+    const deploying = deploy(makeEngine(), { removed: ['Gone'] }).then((result) => {
+      settled = true;
+      return result;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Still running: the pass does not end, nor the lock go, under the delete.
+    expect(settled).toBe(false);
+    release();
+    const result = await deploying;
+
+    expect(result.actualCounts['deleted']).toBe(1);
+    expect(result.actualCounts['deleteSkipped']).toBe(0);
+    expect(result.state.resources['Gone']).toBeUndefined();
+  });
+
+  it('keeps a removal whose deadline fired and whose delete then failed (exit 2)', async () => {
+    const { release } = deadlineFiresOnGone();
+    failDelete.add('Gone-1');
+    const deploying = deploy(makeEngine(), { removed: ['Gone'] });
+    release();
+    const result = await deploying;
+
+    expect(result.actualCounts['deleteSkipped']).toBe(1);
+    expect(result.state.resources['Gone']?.physicalId).toBe('Gone-1');
+    expect(printed.warn.join('\n')).toContain('its delete did not finish within --resource-timeout');
+  });
+
+  it("a force-quit during the deploy's own cleanup stops new deletes and journals nothing", async () => {
+    let release!: () => void;
+    onDelete.set(
+      'First-1',
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        })
+    );
+    const deploying = deploy(makeEngine(), { removed: ['First', 'Second'], deps: { First: ['Second'] } });
+    await vi.waitFor(() => expect(release).toBeDefined());
+
+    const started = startForceQuitFlushes();
+    expect(started.pending).toBe(1);
+    await started.done;
+    release();
+    const result = await deploying;
+
+    expect(deletes()).toEqual(['delete First-1']);
+    expect(result.actualCounts['deleted']).toBe(1);
+    expect(result.actualCounts['deleteSkipped']).toBe(1);
+    expect(result.state.resources['Second']?.physicalId).toBe('Second-1');
+    expect(journaled).toEqual([]);
+  });
+
   it('a deploy that removes nothing makes no extra read, list or save', async () => {
     const result = await deploy(makeEngine());
 
@@ -513,6 +600,75 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(seen).toEqual([['Root~Child', 'Root~Child']]);
     });
 
+    it('a child finishing after its root failed deletes nothing, never running its pass itself', async () => {
+      const queue = new NestedCleanupQueue();
+      queue.abandon('failed');
+
+      const result = await deployChild(queue, ['Gone']);
+
+      expect(deletes()).toEqual([]);
+      expect(result.state.resources['Gone']?.physicalId).toBe('Gone-1');
+      expect(queue.size).toBe(0);
+      expect(printed.warn.join('\n')).toContain(
+        'was removed from the template, but the deploy failed before its cleanup deleted it'
+      );
+    });
+
+    it('a queued pass that cannot take its lock keeps every removal, counted (exit 2)', async () => {
+      const queue = new NestedCleanupQueue();
+      await deployChild(queue, ['Gone', 'AlsoGone']);
+      lockFails = true;
+
+      const outcome = await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 4);
+
+      expect(deletes()).toEqual([]);
+      expect(outcome.deleteSkipped).toBe(2);
+      expect(printed.warn.join('\n')).toContain("but its nested stack's cleanup could not run");
+    });
+
+    it("a queued intermediate stack takes its descendants' settled removals off its own row", async () => {
+      const queue = new NestedCleanupQueue();
+      const mid = makeEngine({ nested: true });
+      store.set('Root~Mid', {
+        state: {
+          version: 13,
+          stackName: 'Root~Mid',
+          region: 'us-east-1',
+          resources: {
+            Grand: {
+              ...record('arn:grand', [], 'AWS::CloudFormation::Stack'),
+              properties: { TemplateURL: 'u', [PENDING_CHILD_DELETES_KEY]: 1 },
+            },
+          },
+          outputs: {},
+          lastModified: 0,
+        } as unknown as StackState,
+        etag: 'mid-final',
+      });
+      // The grandchild's pass settles its one removal.
+      queue.enqueue({
+        stackName: 'Root~Mid~Grand',
+        run: async (context) => {
+          context.removalsSettled?.('Root~Mid~Grand', 1);
+          return { updatePartial: 0 };
+        },
+        abandon: vi.fn(),
+        fail: () => ({ updatePartial: 0 }),
+      });
+      // Mid has nothing of its own to delete, but a descendant queued one.
+      const queued = withNestedCleanupQueue(queue, () =>
+        queueNestedCleanup(mid, 'Root~Mid', {}, vi.fn(async () => undefined), undefined, 1)
+      );
+      expect(queued).toBe(true);
+
+      await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 4);
+
+      expect(saves).toHaveLength(1);
+      expect(saves[0]!.stack).toBe('Root~Mid');
+      expect(saves[0]!.expectedEtag).toBe('mid-final');
+      expect(saves[0]!.state.resources['Grand']!.properties).toEqual({ TemplateURL: 'u' });
+    });
+
     it('keeps the removals of a pass the root abandoned after its success, counted', async () => {
       const queue = new NestedCleanupQueue();
       await deployChild(queue, ['Gone', 'AlsoGone']);
@@ -560,7 +716,6 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     expect(await flush()).toBeUndefined();
     expect(engine.interrupted).toBe(true);
     expect(saved).toBe(true);
-    expect(journaled).toEqual([]);
   });
 
   it('withPendingChildDeletesSettled drops the key at zero and leaves a bag without one alone', () => {

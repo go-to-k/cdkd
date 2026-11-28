@@ -152,6 +152,11 @@ async function executeDeploymentBody(
   // queued save would write the same records again: a completion that finds a
   // save queued joins it instead of queueing another S3 write.
   let queuedSave: string[] | undefined;
+  // go-to-k/cdkd#7209: once the outputs resolved, a save (the cleanup pass's
+  // removal deletes) records them, as the success save will.
+  let resolvedOutputFields:
+    | Pick<StackState, 'outputs' | 'exportNames' | 'skippedOutputs'>
+    | undefined;
   // One per-resource save of the live records; rejects when the save fails.
   const savePartialState = async (savedFor: string): Promise<void> => {
     const partialState: StackState = {
@@ -159,9 +164,11 @@ async function executeDeploymentBody(
       region: engine.stackRegion,
       stackName: currentState.stackName,
       resources: newResources,
-      outputs: currentState.outputs,
-      ...exportNamesCarriedFrom(currentState),
-      ...skippedOutputsCarriedFrom(currentState),
+      ...(resolvedOutputFields ?? {
+        outputs: currentState.outputs,
+        ...exportNamesCarriedFrom(currentState),
+        ...skippedOutputsCarriedFrom(currentState),
+      }),
       ...orphansCarriedFrom(currentState),
       ...stackInstanceIdCarriedFrom(currentState),
       // Issue #2057: the UNION of the pre-deploy snapshot and what THIS
@@ -565,6 +572,13 @@ async function executeDeploymentBody(
       resolvedOutputsBeforeRedaction,
       outputs
     );
+    resolvedOutputFields = {
+      outputs,
+      exportNames: [...engine.outputsRun.resolvedExportNames],
+      ...(engine.outputsRun.skippedOutputs && {
+        skippedOutputs: { ...engine.outputsRun.skippedOutputs },
+      }),
+    };
   } catch (outputError) {
     // go-to-k/cdkd#6894: journaled below, unless a force-quit flush did.
     const journalHere = await forceQuit.takeOver();
@@ -639,10 +653,8 @@ async function executeDeploymentBody(
   // go-to-k/cdkd#7209: the resources removed from the template. A force-quit
   // during their deletes stops the pass and lets the queued saves land.
   const removals = removalCleanup(run);
-  const cleanupForceQuit =
-    removals === undefined
-      ? undefined
-      : registerForceQuitFlush(cleanupPassFlusher(engine, () => saveChain));
+  // The run's flush scope unregisters it when the run settles.
+  if (removals !== undefined) registerForceQuitFlush(cleanupPassFlusher(engine, () => saveChain));
 
   // go-to-k/cdkd#4900: CloudFormation's cleanup phase, for the deletes a
   // still-unupdated dependent refused inside the DAG, and (go-to-k/cdkd#7209)
@@ -743,7 +755,6 @@ async function executeDeploymentBody(
       }
     }
   }
-  await cleanupForceQuit?.takeOver();
 
   // go-to-k/cdkd#6308: a record no provider call rewrote (a NO_CHANGE row, a
   // DependsOn-only change) takes today's dependencies, so destroy orders by

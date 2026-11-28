@@ -217,6 +217,8 @@ vi.mock('../../../src/deployment/deploy-engine.js', () => ({
           },
           abandon: (why) => {
             events.push(`abandon ${stackName} ${why}`);
+            // go-to-k/cdkd#7209: the removals an abandoned pass keeps.
+            return heldRemovals.get(stackName)?.deleteSkipped ?? 0;
           },
           fail: () => ({ updatePartial: 0 }),
         });
@@ -356,6 +358,21 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     );
     expect(kept).toHaveLength(1);
     expect(kept[0]).toContain('Consumer (importing its outputs) did not deploy');
+  });
+
+  it("a failed consumer's abandoned pass counts the producer's kept removals in its summary (go-to-k/cdkd#7209)", async () => {
+    synthStacks.value = [producer(), consumer('Consumer')];
+    failingStacks.add('Consumer');
+    heldRemovals.set('Producer', { deleted: 0, deleteSkipped: 2 });
+    const { exitCode } = await runDeploy(['--all', '--yes']);
+    // The consumer failed, so the run exits 1 whatever the producer left.
+    expect(exitCode).toBe(1);
+    // eslint-disable-next-line no-control-regex
+    const lines = infoLines().map((l) => l.replace(/\u001b\[[0-9;]*m/g, ''));
+    const summary = lines.indexOf(lines.find((l) => l.includes('Stack:') && l.includes('Producer'))!);
+    expect(lines[summary + 4]).toMatch(/Skipped \(not deleted\): 2$/);
+    const producerRun = runOutcomeSpy.mock.calls.find((c) => c[1] === 'Producer');
+    expect(producerRun?.[3]).toMatchObject({ skipped: 2 });
   });
 
   it('keeps the old copies when the consumer is cancelled before it deploys', async () => {

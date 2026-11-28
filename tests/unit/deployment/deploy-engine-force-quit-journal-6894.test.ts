@@ -368,9 +368,12 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
     const deploying = buildEngine({ slowDelete: true }).deploy(STACK, template);
     deploying.catch(() => undefined);
     await vi.waitFor(() => expect(releaseDelete).toBeDefined());
-    const flushed = await startForceQuitFlushes().done;
-    // No segment: one would offer to revert a deploy that succeeded.
-    expect(flushed).toEqual([]);
+    // The cleanup pass's own flusher is registered (the run's first one was
+    // taken over once the outputs resolved) ...
+    const started = startForceQuitFlushes();
+    expect(started.pending).toBe(1);
+    await started.done;
+    // ... and writes no segment: one would offer to revert a deploy that succeeded.
     expect(appendRollbackJournalSegment).not.toHaveBeenCalled();
     releaseDelete!();
     const result = await deploying;

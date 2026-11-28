@@ -57,7 +57,10 @@ treated as expired.
 
 `deploy`, `destroy`, `state destroy` and `rollback` handle both `SIGINT` and
 `SIGTERM`. The first signal finishes in-flight operations, saves state and
-releases the lock. On a deploy it also records a rollback journal.
+releases the lock. On a deploy it also records a rollback journal, except
+during the cleanup phase, after every change and output landed: the deploy
+already succeeded, so it records none, and what the cleanup had not deleted
+stays in state for the next deploy.
 
 GitHub Actions escalates `SIGINT` to `SIGTERM` about 7.5 s later and to
 `SIGKILL` about 2.5 s after that. A job whose in-flight AWS operation outlasts

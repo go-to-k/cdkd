@@ -170,6 +170,17 @@ fi
 if [ "${ALIAS_LINE}" -ge "${VERSION_LINE}" ]; then
   echo "FAIL: Phase 2 deleted ${VERSION_ID} before ${ALIAS_ID}'s old copy" >&2; exit 1
 fi
+# Nothing refused the version's delete, so nothing retried it (go-to-k/cdkd#7209):
+# the cleanup pass sent it once, after the old alias was gone.
+VERSION_LINES="$(grep -F "${VERSION_ID}" "${SCRATCH}/phase2.plain" || true)"
+if grep -qF "Retrying ${VERSION_ID} in " <<<"${VERSION_LINES}"; then
+  echo "FAIL: Phase 2 retried ${VERSION_ID}'s delete: Lambda refused it while the old alias still used it" >&2; exit 1
+fi
+# Sentinel: a refusal named on a line without the retry marker means that
+# marker's wording drifted.
+if grep -qiE "ResourceConflict|still referenc|in use" <<<"${VERSION_LINES}"; then
+  echo "FAIL: Phase 2 shows a refused delete of ${VERSION_ID} without the retry line this fixture parses — update the marker" >&2; exit 1
+fi
 if grep -qF "Skipped (not deleted)" "${SCRATCH}/phase2.plain"; then
   echo "FAIL: Phase 2 left a resource not deleted" >&2; exit 1
 fi

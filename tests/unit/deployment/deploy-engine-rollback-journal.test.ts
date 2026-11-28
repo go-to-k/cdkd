@@ -842,6 +842,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     const warns = (getLogger().warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
     // The run reached both outcomes: C's rollback failed and A was skipped.
     expect(warns.some((m) => m.includes('Rollback failed for C'))).toBe(true);
+    expect(warns.some((m) => m.includes('Cannot restore A — its recorded previous state has no `properties` bag'))).toBe(true);
     expect(warns.some((m) => m.includes('could not revert'))).toBe(false);
   });
 

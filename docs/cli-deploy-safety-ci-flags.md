@@ -140,7 +140,9 @@ not exist warns and keeps its `${...}` text.
 
 A deploy that applied the template can still leave a resource alive in AWS
 that cdkd was responsible for: a delete it skipped, or a resource removed from
-the template whose delete AWS refused. That outcome exits `2`, as `cdkd destroy` does
+the template that its cleanup phase kept: a delete AWS refused, an interrupted
+one, one past its `--resource-timeout`, or one the interrupted cleanup never
+reached. That outcome exits `2`, as `cdkd destroy` does
 for the same case. `--allow-unaddressed` makes it exit `0`.
 
 ```bash

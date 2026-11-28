@@ -153,6 +153,15 @@ interface CleanupLogger {
 export class NestedCleanupQueue {
   private readonly entries: QueuedNestedCleanup[] = [];
   private open = true;
+  private abandonCause: CleanupAbandonCause | undefined;
+
+  /**
+   * go-to-k/cdkd#7209: why the queue was abandoned, or `undefined` while open
+   * or once drained. A pass that finds it abandoned is abandoned with it.
+   */
+  get abandonedWith(): CleanupAbandonCause | undefined {
+    return this.abandonCause;
+  }
 
   /** Queue a child's pass; `false` once the root drained or abandoned the queue. */
   enqueue(entry: QueuedNestedCleanup): boolean {
@@ -316,6 +325,7 @@ export class NestedCleanupQueue {
   /** The root failed or was interrupted: no queued pass runs. Answers the removals kept. */
   abandon(why: CleanupAbandonCause): number {
     this.open = false;
+    this.abandonCause ??= why;
     let kept = 0;
     for (const entry of this.entries.splice(0)) kept += entry.abandon(why) ?? 0;
     return kept;

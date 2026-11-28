@@ -7,6 +7,7 @@ import type { ResourceState, StackState, SupersededResourceRecord } from '../../
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, displayStackName, safeMsg } from '../../utils/display-safe.js';
 import {
+  type CleanupAbandonCause,
   type NestedCleanupContext,
   type NestedCleanupOutcome,
   type NestedCleanupQueue,
@@ -218,7 +219,9 @@ export async function runOrQueueCleanups(
     actualCounts.nestedUpdatePartial += nestedUpdatePartial;
     actualCounts.deleteSkipped += deleteSkipped;
   }
-  return queueNestedCleanup(engine, stackName, host, pass, removals, queuedBelow);
+  return queueNestedCleanup(engine, stackName, host, pass, removals, queuedBelow, (kept) => {
+    actualCounts.deleteSkipped += kept;
+  });
 }
 
 /**
@@ -284,7 +287,9 @@ export function queueNestedCleanup(
    * own pass even with nothing to delete, so the pass takes their pending
    * counts off its rows once they settled (go-to-k/cdkd#7209).
    */
-  queuedBelow = 0
+  queuedBelow = 0,
+  /** Told how many removals a pass abandoned before it was queued keeps. */
+  onKept?: (kept: number) => void
 ): boolean {
   const nested = engine.options.parentStackInfo !== undefined;
   // go-to-k/cdkd#7012: a ROOT engine queues only into its producer hold.
@@ -311,18 +316,31 @@ export function queueNestedCleanup(
   if (!nested) markHeldForConsumers(host);
   const runPass = (context: NestedCleanupContext): Promise<NestedCleanupOutcome> =>
     runQueuedNestedCleanup(engine, stackName, host, pass, context, removals);
-  return queue.enqueue({
-    stackName,
-    ...(!nested && { producer: true as const }),
-    run: (context) =>
-      inDeployScope === undefined ? runPass(context) : inDeployScope(() => runPass(context)),
-    abandon: (why) => {
-      warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), why);
-      // A failed run's rollback leaves the removed resources as they are.
-      return why === 'failed' ? 0 : (removals?.keepAll(why) ?? 0);
-    },
-    fail: () => passCouldNotRun(engine, removals),
-  });
+  const abandon = (why: CleanupAbandonCause): number => {
+    warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), why);
+    // A failed run's rollback leaves the removed resources as they are.
+    return why === 'failed' ? 0 : (removals?.keepAll(why) ?? 0);
+  };
+  if (
+    queue.enqueue({
+      stackName,
+      ...(!nested && { producer: true as const }),
+      run: (context) =>
+        inDeployScope === undefined ? runPass(context) : inDeployScope(() => runPass(context)),
+      abandon,
+      fail: () => passCouldNotRun(engine, removals),
+    })
+  ) {
+    return true;
+  }
+  // go-to-k/cdkd#7209: the root failed or was interrupted before this child
+  // finished (a sibling still running then). Its pass is abandoned as a
+  // queued one was, never run here: a failed deploy deletes no removal.
+  const abandonedWith = queue.abandonedWith;
+  if (abandonedWith === undefined) return false;
+  warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), abandonedWith);
+  onKept?.(removals?.keepAll(abandonedWith) ?? 0);
+  return true;
 }
 
 /**
@@ -643,9 +661,20 @@ async function persistDropped(
             `${logicalId} (${displayPhysicalId(record.resourceType, record.physicalId)})`
         ),
       ].join(', ');
-      engine.logger.warn(
-        safeMsg`  ⚠ Could not record in the state of ${engine.options.parentStackInfo === undefined ? 'stack' : 'nested stack'} ${displayStackName(stackName)} (region ${region}) that these resources were deleted: ${ids}: ${asIsMessage(describeAwsFailure(failure).summary)}. They stay listed there, and its next deploy sends their deletes again`
-      );
+      const kind = engine.options.parentStackInfo === undefined ? 'stack' : 'nested stack';
+      const why = asIsMessage(describeAwsFailure(failure).summary);
+      if (ids !== '') {
+        engine.logger.warn(
+          safeMsg`  ⚠ Could not record in the state of ${kind} ${displayStackName(stackName)} (region ${region}) that these resources were deleted: ${ids}: ${why}. They stay listed there, and its next deploy sends their deletes again`
+        );
+      }
+      // go-to-k/cdkd#7209: a row whose pending count was not taken off keeps
+      // it, so the next deploy re-runs that nested stack once.
+      if (rowsChanged) {
+        engine.logger.warn(
+          safeMsg`  ⚠ Could not record in the state of ${kind} ${displayStackName(stackName)} (region ${region}) that its nested stacks' removed resources were deleted: ${why}. Its next deploy re-runs those nested stacks once`
+        );
+      }
       return { superseded: dropped.length, removals: leaving.length };
     }
     current = again;

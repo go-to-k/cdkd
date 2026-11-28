@@ -34,6 +34,7 @@ import type { CleanupRemovals } from '../replacement.js';
 import { buildDeletionDependencies } from '../dependencies.js';
 import { provisionResource } from '../provision.js';
 import { RemovalDeletesKept, keepRemovalsUnsent } from './removal-delete-kept.js';
+import { deadlineFiredFor } from './helpers.js';
 import type { DeployRun } from './run.js';
 
 /** A queued pass's removal deletes (go-to-k/cdkd#6398, #7012). */
@@ -57,7 +58,7 @@ export interface RemovalCleanup {
   /** One pass's removal nodes; `queued` absent for the deploy's own pass. */
   pass(queued?: QueuedRemovalMode): CleanupRemovals & { held: Map<string, string> };
   /** Keep every removal unsent (the cleanup never ran); answers how many. */
-  keepAll(why: 'interrupted' | 'consumer-failed' | 'cleanup-failed'): number;
+  keepAll(why: 'failed' | 'interrupted' | 'consumer-failed' | 'cleanup-failed'): number;
 }
 
 /** `undefined` for a deploy that removes nothing: the common path builds nothing. */
@@ -187,10 +188,20 @@ async function deleteRemoval(
       `${logicalId} ${change.resourceType}`
     );
   } catch (error) {
-    // go-to-k/cdkd#6969: kept, as CloudFormation's cleanup phase keeps the
-    // update; after success an interrupt or a fired deadline is kept too.
-    kept.keepFailure(engine, logicalId, change, error, counts, progress);
-    return;
+    // A fired deadline does not cancel the delete: wait for it before the
+    // pass (and the lock) ends, as the failure path's rollback did. One that
+    // finished dropped the record and counted itself: it was deleted.
+    const finished =
+      deadlineFiredFor(error, logicalId) &&
+      (await engine.inFlightBodies.get(logicalId)) === true &&
+      !Object.hasOwn(run.newResources, logicalId);
+    if (!finished) {
+      // go-to-k/cdkd#6969: kept, as CloudFormation's cleanup phase keeps the
+      // update; after success an interrupt or a fired deadline is kept too.
+      kept.keepFailure(engine, logicalId, change, error, counts, progress);
+      return;
+    }
+    deleteOutcome = undefined;
   }
   // Issue #1762: a skipped DELETE is NOT a completed operation; its record
   // was kept, and nothing is left to persist.

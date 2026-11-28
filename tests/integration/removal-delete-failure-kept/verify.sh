@@ -177,7 +177,7 @@ assert_removals_alive() { # usage: assert_removals_alive <phase>
   visibility "${ANCHOR_URL}" >/dev/null || { echo "FAIL: $1: ${ANCHOR_ID} is gone from AWS" >&2; exit 1; }
   aws s3api head-object --bucket "${BUCKET}" --key keep.txt --region "${REGION}" >/dev/null ||
     { echo "FAIL: $1: the bucket or its object is gone" >&2; exit 1; }
-  fetch_state || return 1
+  fetch_state || { echo "FAIL: $1: could not read the state file ${STATE_KEY}" >&2; exit 1; }
   [ "$(physical_id "${DOOMED_ID}")" = "${DOOMED_URL}" ] || { echo "FAIL: $1: ${DOOMED_ID} record changed or dropped" >&2; exit 1; }
   [ "$(physical_id "${ANCHOR_ID}")" = "${ANCHOR_URL}" ] || { echo "FAIL: $1: ${ANCHOR_ID} record changed or dropped" >&2; exit 1; }
   [ "$(physical_id "${DATA_ID}")" = "${BUCKET}" ] || { echo "FAIL: $1: ${DATA_ID} record changed or dropped" >&2; exit 1; }

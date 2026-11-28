@@ -266,10 +266,11 @@ stack it does nine things in order:
 5. Diff the template against the state. Each resource becomes `CREATE`,
    `UPDATE`, `DELETE` or `NO_CHANGE`.
 6. Print the plan. With `--dry-run`, stop here.
-7. Run the creates and updates in dependency order, then the deletes in
-   reverse dependency order.
+7. Run the creates and updates in dependency order.
 8. Resolve the template's `Outputs`.
-9. Save the state and release the lock.
+9. Run the cleanup phase: delete the resources removed from the template and
+   the old copies of replaced resources, in reverse dependency order.
+10. Save the state and release the lock.
 
 State is also saved after each resource completes. A crash in the middle of a
 deploy therefore leaves a state file that matches what is in AWS.
