@@ -110,7 +110,10 @@ fields are compared too.
 Secrets Manager reads a rotation schedule set as `rate(N days)` (CDK's
 `automaticallyAfter`) back with `AutomaticallyAfterDays: N` as well, but
 accepts only one of the two in a request. Drift ignores that echo beside the
-expression, and `--revert` sends the expression alone.
+expression, and `--revert` sends the expression alone. Likewise, a recurring
+Auto Scaling scheduled action reads back its next run as `StartTime`, which
+AWS advances after every run: when your template sets no `StartTime`, drift
+ignores it and `--revert` lets AWS compute it.
 
 For a resource managed through Cloud Control, a read never returns a
 write-only value, so `--revert` generally sends the template's declared

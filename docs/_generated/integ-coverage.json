@@ -961,6 +961,7 @@
         "asg-destroy-running-instances",
         "asg-rolling-signals",
         "asg-update-policy",
+        "cc-scheduled-action-rhp-revert",
         "drift-revert-vpc",
         "getatt-asg-arn-rule-name",
         "launchtemplate-asg-inplace",
@@ -978,6 +979,9 @@
         "asg-update-policy": [
           "l2",
           "literal"
+        ],
+        "cc-scheduled-action-rhp-revert": [
+          "l2"
         ],
         "drift-revert-vpc": [
           "l1",
@@ -1982,6 +1986,7 @@
         "cache-streaming",
         "cc-final-snapshot-handlers",
         "cc-protection-flip-eks",
+        "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
         "cc-to-sdk-reroute-ecs-service",
@@ -2112,6 +2117,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -2409,6 +2417,7 @@
         "cache-streaming",
         "cc-final-snapshot-handlers",
         "cc-protection-flip-eks",
+        "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -2533,6 +2542,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -2851,6 +2863,7 @@
         "cache-streaming",
         "cc-final-snapshot-handlers",
         "cc-protection-flip-eks",
+        "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -2978,6 +2991,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -3266,6 +3282,7 @@
         "cache-streaming",
         "cc-final-snapshot-handlers",
         "cc-protection-flip-eks",
+        "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -3395,6 +3412,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -4033,6 +4053,7 @@
         "cache-streaming",
         "cc-final-snapshot-handlers",
         "cc-protection-flip-eks",
+        "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-ecs-service",
@@ -4175,6 +4196,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -4530,6 +4554,7 @@
         "cache-streaming",
         "cc-final-snapshot-handlers",
         "cc-protection-flip-eks",
+        "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -4654,6 +4679,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -4932,6 +4960,7 @@
         "cache-streaming",
         "cc-final-snapshot-handlers",
         "cc-protection-flip-eks",
+        "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -5082,6 +5111,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -5483,6 +5515,7 @@
         "cache-streaming",
         "cc-final-snapshot-handlers",
         "cc-protection-flip-eks",
+        "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -5611,6 +5644,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -12460,6 +12496,7 @@
     "AWS::Athena::NamedQuery",
     "AWS::Athena::WorkGroup",
     "AWS::AutoScaling::ScalingPolicy",
+    "AWS::AutoScaling::ScheduledAction",
     "AWS::Backup::BackupPlan",
     "AWS::Backup::BackupSelection",
     "AWS::Backup::BackupVault",

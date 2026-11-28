@@ -472,8 +472,16 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   // schedule's `AutomaticallyAfterDays` beside its `ScheduleExpression`) is
   // not configuration. `runRevert` strips its desired bag too.
   const paired = {
-    baseline: stripDerivedEchoMembers(resource.resourceType, pairCanonicalized.baseline),
-    aws: stripDerivedEchoMembers(resource.resourceType, pairCanonicalized.aws),
+    baseline: stripDerivedEchoMembers(
+      resource.resourceType,
+      pairCanonicalized.baseline,
+      resource.properties ?? {}
+    ),
+    aws: stripDerivedEchoMembers(
+      resource.resourceType,
+      pairCanonicalized.aws,
+      resource.properties ?? {}
+    ),
   };
   // Issue #4081: a declared Pattern B name the live one is DERIVED from
   // (the legacy stack-name prefix, a sanitize rewrite) is the same name.

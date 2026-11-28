@@ -631,7 +631,12 @@ write accepts only one (`stripDerivedEchoMembers`, go-to-k/cdkd#6497): a
 rotation schedule's `RotationRules.AutomaticallyAfterDays` beside its
 `ScheduleExpression`. The echo is dropped from both comparison sides and from
 the revert's desired bag, so the patch removes the live echo and sends the
-expression alone.
+expression alone. A scheduled action's `StartTime` is the same kind of echo
+when the template omits it (go-to-k/cdkd#7212): AWS computes it from
+`Recurrence` and advances it after every run, so beside a `Recurrence` an
+undeclared `StartTime` is dropped from both sides and from the revert's send
+bag (the snapshot the revert overlays included); a declared one stays
+compared.
 
 `--revert` on a Cloud Control routed record sends the template's value at
 every write-only position (`revertWriteOnlyResendNames` /

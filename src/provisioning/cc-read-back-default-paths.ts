@@ -5,7 +5,14 @@ import type { JsonPatchOp } from './json-patch-generator.js';
 export interface CcReadBackDefault {
   /** Property path segments, from the top-level key down. */
   readonly path: readonly string[];
-  readonly value: unknown;
+  /** The exact value seen refused. */
+  readonly value?: unknown;
+  /**
+   * Instead of `value`: AWS computes the path from a declared member, so ANY
+   * live value is removed, and only while `desired` lacks the path. A
+   * declared value is the user's and is sent as before.
+   */
+  readonly anyValueWhenUndeclared?: true;
 }
 
 /**
@@ -31,6 +38,21 @@ export interface CcReadBackDefault {
  *   Control's model validation refuses every update ("#/VoiceEnhancementConfigs/0:
  *   required key [VoiceEnhancementMode] not found", go-to-k/cdkd#6820). The same
  *   update with it removed succeeds, and AWS still reports the same value.
+ * - `AWS::AutoScaling::ScheduledAction` (CDK `scaleOnSchedule`): an action
+ *   created without an end time reads back `EndTime: "null"` (a STRING), and
+ *   the handler refuses every update carrying it ("Text 'null' could not be
+ *   parsed at index 0", go-to-k/cdkd#7212). Its `StartTime`, when the
+ *   template omits it, is what AWS computed from `Recurrence` (the next run;
+ *   AWS advances it after each run), so re-sending it pins a changed
+ *   recurrence to the OLD schedule's next run, or is refused once past
+ *   ("Given start time is in the past"). CloudFormation's update omits both,
+ *   and AWS computes the new `StartTime` (measured).
+ * - `AWS::CloudFront::ResponseHeadersPolicy`: a policy declaring only some
+ *   security headers reads back an empty object for each of the others, which
+ *   Cloud Control's model validation refuses ("required key [Override] not
+ *   found", go-to-k/cdkd#7212). A deploy's patch replaces the config with the
+ *   template's, which has none; `cdkd drift --revert`'s replace carries the
+ *   read-back placeholders, so they are pruned from inside that op too.
  *
  * A path joins by measurement, never by reading its schema, with the exact
  * value seen refused: a different value is something the user or AWS chose,
@@ -39,6 +61,20 @@ export interface CcReadBackDefault {
  * read-back.
  */
 export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcReadBackDefault[]>> = {
+  'AWS::AutoScaling::ScheduledAction': [
+    { path: ['EndTime'], value: 'null' },
+    { path: ['StartTime'], anyValueWhenUndeclared: true },
+  ],
+  'AWS::CloudFront::ResponseHeadersPolicy': [
+    'ContentSecurityPolicy',
+    'ContentTypeOptions',
+    'ReferrerPolicy',
+    'StrictTransportSecurity',
+    'XSSProtection',
+  ].map((member) => ({
+    path: ['ResponseHeadersPolicyConfig', 'SecurityHeadersConfig', member],
+    value: {},
+  })),
   'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
   'AWS::OpenSearchService::Domain': [
     { path: ['AdvancedOptions', 'override_main_response_version'], value: 'false' },
@@ -59,7 +95,7 @@ export function hasCcReadBackDefaultPaths(resourceType: string): boolean {
 
 const ABSENT = Symbol('absent');
 
-function valueAt(bag: Record<string, unknown>, path: readonly string[]): unknown {
+function valueAt(bag: unknown, path: readonly string[]): unknown {
   let cur: unknown = bag;
   for (const segment of path) {
     if (cur === null || typeof cur !== 'object' || Array.isArray(cur)) return ABSENT;
@@ -77,13 +113,20 @@ function valueAt(bag: Record<string, unknown>, path: readonly string[]): unknown
  *   generator's op already decides what is sent there, and a `remove` under a
  *   replaced or removed ancestor would fail the whole patch (RFC 6902);
  * - `liveModel` (the Cloud Control read model the patch is applied to) holds
- *   exactly the listed value there;
- * - `desired` lacks the path or holds that same value. A deploy's desired bag
- *   is the template, which omits it; `cdkd drift --revert`'s is the AWS
- *   snapshot, which carries the read-back value. Either way the request then
- *   omits it, as a CloudFormation update does, and AWS keeps what it holds.
+ *   exactly the listed value there (any value, for an `anyValueWhenUndeclared`
+ *   path);
+ * - `desired` lacks the path or holds that same value (lacks it, for an
+ *   `anyValueWhenUndeclared` path). A deploy's desired bag is the template,
+ *   which omits it; `cdkd drift --revert`'s is the AWS snapshot, which carries
+ *   the read-back value. Either way the request then omits it, as a
+ *   CloudFormation update does, and AWS keeps what it holds.
  *
- * Every other type, an empty patch, or nothing to remove returns the same
+ * Where an `add` / `replace` op on an ANCESTOR carries the listed value at the
+ * path (`drift --revert` replacing a whole config with its read-back snapshot,
+ * go-to-k/cdkd#7212) and the live model holds that value too, the path is
+ * pruned from a copy of the op's value instead.
+ *
+ * Every other type, an empty patch, or nothing to change returns the same
  * array.
  */
 export function withCcReadBackDefaultRemovals(
@@ -96,22 +139,53 @@ export function withCcReadBackDefaultRemovals(
     ? CC_READ_BACK_DEFAULT_PATHS[resourceType]!
     : [];
   if (defaults.length === 0 || patch.length === 0 || liveModel === undefined) return patch;
+  let out = patch;
   const extra: JsonPatchOp[] = [];
-  for (const { path, value } of defaults) {
+  for (const entry of defaults) {
+    const { path } = entry;
     const pointer = `/${path.map(escapeJsonPointer).join('/')}`;
-    const touched = patch.some(
-      (op) =>
-        op.path === pointer ||
-        op.path.startsWith(`${pointer}/`) ||
-        pointer.startsWith(`${op.path}/`)
-    );
-    if (touched) continue;
-    if (!isDeepStrictEqual(valueAt(liveModel, path), value)) continue;
+    const live = valueAt(liveModel, path);
+    if (live === ABSENT) continue;
+    if (!entry.anyValueWhenUndeclared && !isDeepStrictEqual(live, entry.value)) continue;
+    const ancestor = out.findIndex((op) => pointer.startsWith(`${op.path}/`));
+    if (ancestor !== -1) {
+      if (entry.anyValueWhenUndeclared) continue;
+      const op = out[ancestor]!;
+      if (op.op !== 'add' && op.op !== 'replace') continue;
+      const rest = path.slice(pointerSegments(op.path).length);
+      if (!isDeepStrictEqual(valueAt(op.value, rest), entry.value)) continue;
+      const pruned: JsonPatchOp = { ...op, value: withoutPath(op.value, rest) };
+      out = out.map((o, i) => (i === ancestor ? pruned : o));
+      continue;
+    }
+    if (out.some((op) => op.path === pointer || op.path.startsWith(`${pointer}/`))) continue;
     const declared = valueAt(desired, path);
-    if (declared !== ABSENT && !isDeepStrictEqual(declared, value)) continue;
+    if (entry.anyValueWhenUndeclared) {
+      if (declared !== ABSENT) continue;
+    } else if (declared !== ABSENT && !isDeepStrictEqual(declared, entry.value)) {
+      continue;
+    }
     extra.push({ op: 'remove', path: pointer });
   }
-  return extra.length === 0 ? patch : [...patch, ...extra];
+  return extra.length === 0 && out === patch ? patch : [...out, ...extra];
+}
+
+/** A JSON pointer's unescaped segments (RFC 6901). */
+function pointerSegments(pointer: string): string[] {
+  return pointer
+    .slice(1)
+    .split('/')
+    .map((seg) => seg.replace(/~1/g, '/').replace(/~0/g, '~'));
+}
+
+/** A copy of `value` without the member at `path` (which `valueAt` found). */
+function withoutPath(value: unknown, path: readonly string[]): unknown {
+  if (path.length === 0 || value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return value;
+  }
+  const [head, ...rest] = path as [string, ...string[]];
+  const { [head]: child, ...others } = value as Record<string, unknown>;
+  return rest.length === 0 ? others : { ...others, [head]: withoutPath(child, rest) };
 }
 
 /** RFC 6901, as `json-patch-generator.ts` spells the paths it emits. */

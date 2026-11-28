@@ -162,6 +162,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::AutoScaling::ScheduledAction',
+    probe: 'Recurrence / MaxSize (PutScheduledUpdateGroupAction), deploy and drift --revert',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 7212,
+    measured: '2026-11-28',
+    note: 'read-back EndTime is the string "null" ("Text \'null\' could not be parsed"); the read-back StartTime is the computed next run, refused once past',
+  },
+  {
     type: 'AWS::Backup::BackupPlan',
     probe: 'Rule Lifecycle.DeleteAfterDays (UpdateBackupPlan)',
     result: 'clean',
@@ -192,6 +201,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     note: 'read-back Definition sent beside the declared DefinitionString or DefinitionS3Location',
   },
   {
+    type: 'AWS::CloudFront::CachePolicy',
+    probe: 'Comment (deploy) and DefaultTTL / HeadersConfig (drift --revert) (UpdateCachePolicy)',
+    result: 'clean',
+    issue: 7212,
+    measured: '2026-11-28',
+  },
+  {
     type: 'AWS::CloudFront::Function',
     probe: 'FunctionConfig.Comment (UpdateFunction + PublishFunction)',
     result: 'clean',
@@ -206,11 +222,27 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::CloudFront::OriginRequestPolicy',
+    probe: 'Comment / QueryStringsConfig (drift --revert) (UpdateOriginRequestPolicy)',
+    result: 'clean',
+    issue: 7212,
+    measured: '2026-11-28',
+  },
+  {
     type: 'AWS::CloudFront::PublicKey',
     probe: 'PublicKeyConfig.Comment (UpdatePublicKey)',
     result: 'clean',
     issue: 6676,
     measured: '2026-11-20',
+  },
+  {
+    type: 'AWS::CloudFront::ResponseHeadersPolicy',
+    probe: 'CustomHeadersConfig value (deploy: clean; drift --revert: refused) (UpdateResponseHeadersPolicy)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 7212,
+    measured: '2026-11-28',
+    note: 'read-back {} for each undeclared SecurityHeadersConfig member; model validation refuses them in the revert\'s whole-config replace',
   },
   {
     type: 'AWS::CloudWatch::CompositeAlarm',
@@ -262,6 +294,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::Cognito::IdentityPoolRoleAttachment',
+    probe: 'Roles.unauthenticated added out of band (drift --revert) (SetIdentityPoolRoles)',
+    result: 'clean',
+    issue: 7212,
+    measured: '2026-11-28',
+  },
+  {
     type: 'AWS::Cognito::UserPoolClient',
     probe: 'RefreshTokenValidity (UpdateUserPoolClient)',
     result: 'clean',
@@ -282,6 +321,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'clean',
     issue: 6676,
     measured: '2026-11-20',
+  },
+  {
+    type: 'AWS::Cognito::UserPoolResourceServer',
+    probe: 'Scopes (drift --revert) (UpdateResourceServer)',
+    result: 'clean',
+    issue: 7212,
+    measured: '2026-11-28',
   },
   {
     type: 'AWS::Cognito::UserPoolUser',
@@ -611,6 +657,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     issue: 6676,
     measured: '2026-11-20',
     note: 'UpdateProtectConfiguration (DeletionProtectionEnabled) not probed',
+  },
+  {
+    type: 'AWS::SSM::Document',
+    probe: 'Content (drift --revert) (UpdateDocument, UpdateMethod NewVersion)',
+    result: 'clean',
+    issue: 7212,
+    measured: '2026-11-28',
   },
   {
     type: 'AWS::SSM::MaintenanceWindow',
