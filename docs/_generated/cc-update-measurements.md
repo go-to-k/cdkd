@@ -22,9 +22,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one in neither the table nor the frozen not-yet-measured list below, which only shrinks.
 
-- Population: **182**
+- Population: **181**
 - Measured: **54**
-- Not yet measured (frozen): **128**
+- Not yet measured (frozen): **127**
 
 <details><summary>Not yet measured</summary>
 
@@ -115,7 +115,6 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::IAM::OIDCProvider
 - AWS::IAM::SAMLProvider
 - AWS::Kinesis::ResourcePolicy
-- AWS::LakeFormation::Resource
 - AWS::Lambda::Alias
 - AWS::Lambda::CodeSigningConfig
 - AWS::Lambda::LayerVersionPermission

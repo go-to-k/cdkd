@@ -683,7 +683,7 @@
     }
   ],
   "population": {
-    "types": 182,
+    "types": 181,
     "measured": 54,
     "notYetMeasured": [
       "AWS::ApiGateway::BasePathMapping",
@@ -773,7 +773,6 @@
       "AWS::IAM::OIDCProvider",
       "AWS::IAM::SAMLProvider",
       "AWS::Kinesis::ResourcePolicy",
-      "AWS::LakeFormation::Resource",
       "AWS::Lambda::Alias",
       "AWS::Lambda::CodeSigningConfig",
       "AWS::Lambda::LayerVersionPermission",

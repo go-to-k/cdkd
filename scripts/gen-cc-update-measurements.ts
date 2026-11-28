@@ -56,8 +56,8 @@ const PROVIDER_COVERAGE = resolve(repoRoot, 'docs/_generated/provider-coverage.j
 /**
  * Floors on the population read (go-to-k/cdkd#7213): a parser that stopped
  * matching the installed `aws-cdk-lib` would otherwise find a small or empty
- * population and pass (h) vacuously. Measured on aws-cdk-lib 2.276.0: 312 L2
- * types, 182 of them Cloud Control-routed.
+ * population and pass (h) vacuously. Measured on aws-cdk-lib 2.276.0: 311 L2
+ * types, 181 of them Cloud Control-routed.
  */
 export const POPULATION_FLOORS = { l2Types: 250, population: 140 } as const;
 

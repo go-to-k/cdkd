@@ -77,13 +77,16 @@ describe('resolveSite (go-to-k/cdkd#7213)', () => {
     expect(resolveSite('aws_sam', 'CfnApplication', l1)).toEqual(['AWS::Serverless::Application']);
   });
 
-  it('over-includes every module defining the class when the symbol resolves to none', () => {
+  it("names nothing for a required module without the class (core's generic CfnResource)", () => {
+    expect(resolveSite('core', 'CfnApplication', l1)).toEqual([]);
+  });
+
+  it('over-includes every module defining the class for a site with no binding', () => {
     expect(resolveSite(undefined, 'CfnApplication', l1).sort()).toEqual([
       'AWS::M2::Application',
       'AWS::SSO::Application',
       'AWS::Serverless::Application',
     ]);
-    expect(resolveSite('core', 'CfnApplication', l1)).toHaveLength(3);
   });
 
   it('keeps only Cloud Control-routed types in the population', () => {

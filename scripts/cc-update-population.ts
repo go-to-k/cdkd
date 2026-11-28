@@ -17,8 +17,9 @@
  *   `core` and `cloudformation-include`, which define or import rather than
  *   synthesize) that constructs one (`new(<symbol>()).Cfn<X>(`). The symbol is
  *   resolved through the same file's `<symbol>=()=>{var tmp=require("<path>")`
- *   line to the module directory it loads; a symbol with no such line falls
- *   back to EVERY module defining the class, so an unresolved site
+ *   line to the module directory it loads (a module with no such L1, as
+ *   `core`'s generic `CfnResource`, names none); a symbol with no such line
+ *   falls back to EVERY module defining the class, so an unbound site
  *   over-includes;
  * - Cloud Control-routed: the type is in `provider-coverage.json`'s `tier2`
  *   (no SDK provider). A type auto-routed only by an SDK-unwired property is
@@ -81,7 +82,9 @@ export function requiredModule(fileRel: string, requirePath: string): string | u
 
 /**
  * The types a site names: the class in the module its symbol's `require`
- * loads, else every module defining the class.
+ * loads (none when that module defines no such L1, as `core`'s generic
+ * `CfnResource`), else, for a site with no binding, every module defining
+ * the class.
  */
 export function resolveSite(
   requiredFrom: string | undefined,
@@ -90,7 +93,7 @@ export function resolveSite(
 ): string[] {
   if (requiredFrom !== undefined) {
     const type = l1.get(`${requiredFrom}.${cls}`);
-    if (type !== undefined) return [type];
+    return type === undefined ? [] : [type];
   }
   return [...l1.entries()].filter(([key]) => key.endsWith(`.${cls}`)).map(([, type]) => type);
 }
