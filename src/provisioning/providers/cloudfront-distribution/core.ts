@@ -10,6 +10,7 @@ import {
   type DistributionConfig,
 } from '@aws-sdk/client-cloudfront';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { acquireIdempotencyToken } from '../idempotency-token.js';
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import {
@@ -412,9 +413,7 @@ export async function update(
       } catch (error) {
         if (!isPreconditionFailed(error) || attempt >= UPDATE_PRECONDITION_ATTEMPTS) throw error;
         this.logger.debug(
-          `CloudFront Distribution ${logicalId}: UpdateDistribution was refused with PreconditionFailed ` +
-            `(the ETag changed after it was read); re-reading the config and retrying ` +
-            `(attempt ${attempt + 1}/${UPDATE_PRECONDITION_ATTEMPTS})`
+          safeMsg`CloudFront Distribution ${logicalId}: UpdateDistribution was refused with PreconditionFailed (the ETag changed after it was read); re-reading the config and retrying (attempt ${attempt + 1}/${UPDATE_PRECONDITION_ATTEMPTS})`
         );
       }
     }
