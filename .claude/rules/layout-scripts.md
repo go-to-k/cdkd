@@ -21,7 +21,7 @@ Every area: [code-layout.md](code-layout.md).
 
 - **scripts/gen-in-place-attr-coverage.ts** + **scripts/in-place-attr-classification.ts** - In-place attribute audit (#7001, CI `:check`): a moving hand verdict needs its shared.ts row (its unit test); the writer only shrinks the JSON's `ccBaseline`.
 
-- **scripts/{cc-update-measurements,gen-cc-update-measurements}.ts** + **docs/_generated/cc-update-measurements.{json,md}** - Measured Cloud Control update table (#6676; `:check` in CI): a `refuses` row needs exactly one `fix` / `exemption`, and every fix helper's type needs its row. A `clean` row proves only the probed property.
+- **scripts/{cc-update-measurements,gen-cc-update-measurements}.ts** + **docs/_generated/cc-update-measurements.{json,md}** - Measured Cloud Control update table (#6676; `:check` in CI): a `refuses` row needs exactly one `fix` / `exemption`, and every fix helper's type needs its row. A `clean` row proves only the probed property. Its population (#7213, `scripts/cc-update-population.ts`) is every Cloud Control-routed type an `aws-cdk-lib` L2 synthesizes, read from the installed package: a type in neither the table nor the frozen, ceiling-pinned `CC_UPDATE_NOT_YET_MEASURED` fails, so an `aws-cdk-lib` bump adding one owes its measurement.
 
 - **scripts/gen-nested-key-coverage.ts** + **docs/_generated/nested-key-coverage.{json,md}** - Nested CFn -> SDK SHAPE-divergence matrix + critic (`gen:nested-key-coverage` / `audit:nested-key-coverage:check`), BLOCKING on `array-vs-wrapper` and `definition-member-missing`. Its hand-off walk only decides which paths a generic converter delivers whole (PR #4324); a member sent misspelled, misplaced or not at all is the sdk-wire harness's (`tests/unit/provisioning/sdk-wire-*.ts`).
 
