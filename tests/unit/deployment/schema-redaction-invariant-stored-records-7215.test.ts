@@ -578,5 +578,6 @@ describe('schema redaction invariant: orphan and superseded records (go-to-k/cdk
       expect(placed.get(key) ?? 0, key).toBeGreaterThanOrEqual(floor);
     }
     // Every container the state type names takes part in every writer.
-    for (const kind of KINDS) expect(placed.get(`${kind} clean`) ?? 0, kind).toBeGreaterThan(0);  });
+    for (const kind of KINDS) expect(placed.get(`${kind} clean`) ?? 0, kind).toBeGreaterThan(0);
+  });
 });
