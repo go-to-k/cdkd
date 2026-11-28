@@ -370,6 +370,34 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
     expect(events.indexOf('c')).toBeGreaterThan(events.indexOf('b'));
   });
 
+  it("orders deferred old copies by their records' properties (a composite alarm first)", async () => {
+    const engine = makeEngine(4);
+    const run = engine.replacementRun;
+    const events: string[] = [];
+    run.deferredReplacedDeletes = new Map([
+      [
+        'Child',
+        {
+          ...deferred('child-old', async () => void events.push('child')),
+          resourceType: 'AWS::CloudWatch::Alarm',
+        },
+      ],
+      [
+        'Parent',
+        {
+          ...deferred('parent-old', async () => {
+            await tick(5);
+            events.push('parent');
+          }),
+          resourceType: 'AWS::CloudWatch::CompositeAlarm',
+          properties: { AlarmRule: 'ALARM("child-old")' },
+        },
+      ],
+    ]);
+    await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts());
+    expect(events).toEqual(['parent', 'child']);
+  });
+
   it('a deferred old copy and a carried one of the same logical id are two nodes', async () => {
     const engine = makeEngine(4);
     const run = engine.replacementRun;
@@ -457,6 +485,21 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
       const host = { supersededResources: [role, profile] };
       await phase(engine, host, [role, profile]);
       expect(deleted).toEqual(['profile-older', 'role-older']);
+    });
+
+    it("orders carried entries by their records' properties (a composite alarm first)", async () => {
+      const engine = makeEngine();
+      const child = record('Child', 'child-older');
+      child.state = { ...child.state, resourceType: 'AWS::CloudWatch::Alarm' };
+      const parent = record('Parent', 'parent-older');
+      parent.state = {
+        ...parent.state,
+        resourceType: 'AWS::CloudWatch::CompositeAlarm',
+        properties: { AlarmRule: 'ALARM("child-older")' },
+      };
+      const host = { supersededResources: [child, parent] };
+      await phase(engine, host, [child, parent]);
+      expect(deleted).toEqual(['parent-older', 'child-older']);
     });
 
     it('keeps a carried entry a consumer still names (go-to-k/cdkd#7017)', async () => {
