@@ -445,7 +445,15 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
                 )
               ),
               orphanTemplateProps,
-              state.resources
+              state.resources,
+              undefined,
+              false,
+              // go-to-k/cdkd#7224: a record this deploy wrote from today's
+              // template for this logical id and type (a rollback's minted
+              // orphan) gains the empty `noEchoLeaves` marker as a live record
+              // does, so `cdkd scrub` can tell it from a pre-v11 record once its
+              // id leaves the template. A carried record holds no such mark.
+              sameResource
             ),
             {
               properties: entry.state.properties,

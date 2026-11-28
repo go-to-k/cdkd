@@ -44,10 +44,10 @@
  *    except an `older` `NoEcho` record under `G`: no evidence positions it
  *    (#7193), so it must be REPORTED (`unverifiableNoEchoRecords`, and its
  *    per-record warning), never counted clean. A record under `R` is never
- *    reported. A clean one under `G` may be: with no positions recorded,
- *    nothing tells it from a pre-v11 record (`applyNoEchoPersist`: a dropped
- *    record gains no empty `noEchoLeaves`). That is the fail-safe direction,
- *    and #7224 tracks the false finding for a record this cdkd wrote.
+ *    reported, nor is a `current` one under `G`: this cdkd's save writes its
+ *    `noEchoLeaves`, empty where it found no position (#7224). Only an
+ *    `older` reference-form record under `G` may be reported though clean:
+ *    nothing tells it from a pre-v11 record.
  *
  * Not claimed, each a stated limit rather than a case:
  * - a `plain` record under `G` through `cdkd scrub`: nothing in the run knows
@@ -477,11 +477,13 @@ async function problemsFor(
     for (const row of sc.rows) {
       const label = `${row.kind} ${row.stored} ${row.logicalId.startsWith('R') ? 'in-template' : 'left-template'}`;
       if (row.expect === 'reported' && !ids.has(row.logicalId)) problems.push(`${label}: not reported unverifiable`);
-      // A record today's template positions is never unverifiable. One it
-      // does not position MAY be reported though clean: with no positions,
-      // nothing tells "written before v11" from "no NoEcho position"
-      // (`applyNoEchoPersist`: a dropped record gains no empty `noEchoLeaves`; #7224).
-      if (row.logicalId.startsWith('R') && ids.has(row.logicalId)) problems.push(`${label}: reported unverifiable`);
+      // A record today's template positions is never unverifiable, nor is one
+      // this cdkd wrote (`current`: it carries `noEchoLeaves`, empty where it
+      // found no position, #7224). Only an `older` reference-form record under
+      // `G` may be reported though clean: nothing tells it from a pre-v11 one.
+      if ((row.logicalId.startsWith('R') || row.stored === 'current') && ids.has(row.logicalId)) {
+        problems.push(`${label}: reported unverifiable`);
+      }
     }
   }
   return { problems: [...new Set(problems)], rows: sc.rows, saved: out.saved };
