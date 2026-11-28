@@ -7266,6 +7266,7 @@
         "cdk-cross-account-lookup-role",
         "codebuild-webhook",
         "cross-stack-replace-consumer-rollback",
+        "custom-resource-provider",
         "drift-verbatim-readback",
         "export",
         "generated-name-lifecycle",
@@ -7293,6 +7294,9 @@
         ],
         "cross-stack-replace-consumer-rollback": [
           "literal"
+        ],
+        "custom-resource-provider": [
+          "l2"
         ],
         "drift-verbatim-readback": [
           "l1",
