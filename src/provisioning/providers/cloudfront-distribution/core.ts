@@ -10,6 +10,7 @@ import {
   type DistributionConfig,
 } from '@aws-sdk/client-cloudfront';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { acquireIdempotencyToken } from '../idempotency-token.js';
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import {
@@ -311,6 +312,20 @@ export function orphanSearchHint(
 }
 
 /**
+ * How many times {@link update} sends `UpdateDistribution` before a
+ * `PreconditionFailed` (the ETag changed between the read and the write,
+ * go-to-k/cdkd#7211) is surfaced. A stack's dependents are reverted in one
+ * concurrent batch, so each one moves the ETag at most once; three sends cover
+ * two of them landing inside the read/write window; the re-read runs at once,
+ * with no wait, so the success path after a refusal stays as fast as before.
+ */
+const UPDATE_PRECONDITION_ATTEMPTS = 3;
+
+function isPreconditionFailed(error: unknown): boolean {
+  return error instanceof Error && error.name === 'PreconditionFailed';
+}
+
+/**
  * Update a CloudFront Distribution
  *
  * `UpdateDistribution` is a read-modify-write API that expects the COMPLETE
@@ -324,7 +339,7 @@ export function orphanSearchHint(
  * (matching CFn's omission-resets semantics rather than silently keeping
  * the live value), and `CallerReference` is always preserved from the
  * current config. Then calls `UpdateDistributionCommand` with the required
- * IfMatch ETag.
+ * IfMatch ETag, re-reading and re-merging on a `PreconditionFailed`.
  */
 export async function update(
   this: CloudFrontDistributionProvider,
@@ -357,35 +372,54 @@ export async function update(
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   try {
-    // Get current config and ETag
-    const getConfigResponse = await this.cloudFrontClient.send(
-      new GetDistributionConfigCommand({ Id: physicalId })
-    );
-    const etag = getConfigResponse.ETag!;
-    const currentConfig = getConfigResponse.DistributionConfig!;
-
-    // Merge the template over the current config per top-level member
-    // (issue #1371) — see the method doc for the exact semantics.
     const newDistributionConfig =
       (properties['DistributionConfig'] as Record<string, unknown>) ?? {};
     const previousDistributionConfig =
       (previousProperties['DistributionConfig'] as Record<string, unknown>) ?? {};
-    const sdkConfig = this.mergeUpdateConfig(
-      currentConfig as unknown as Record<string, unknown>,
-      newDistributionConfig,
-      previousDistributionConfig,
-      logicalId,
-      context?.replayingState === true,
-      context?.restoredObservedProperties
-    );
 
-    await this.cloudFrontClient.send(
-      new UpdateDistributionCommand({
-        Id: physicalId,
-        IfMatch: etag,
-        DistributionConfig: sdkConfig as unknown as DistributionConfig,
-      })
-    );
+    // go-to-k/cdkd#7211: updating a cache / origin request / response headers
+    // policy or a function the distribution uses changes the distribution's
+    // ETag at once. `drift --revert` reverts a stack's resources concurrently
+    // with no dependency order, so such a revert can land between this read
+    // and the update, which CloudFront then refuses with PreconditionFailed.
+    // Re-read and re-merge (the live config is the merge's base, so a retry
+    // never resends a stale value) a bounded number of times; the success path
+    // makes no extra call.
+    for (let attempt = 1; ; attempt++) {
+      // Get current config and ETag
+      const getConfigResponse = await this.cloudFrontClient.send(
+        new GetDistributionConfigCommand({ Id: physicalId })
+      );
+      const etag = getConfigResponse.ETag!;
+      const currentConfig = getConfigResponse.DistributionConfig!;
+
+      // Merge the template over the current config per top-level member
+      // (issue #1371) — see the method doc for the exact semantics.
+      const sdkConfig = this.mergeUpdateConfig(
+        currentConfig as unknown as Record<string, unknown>,
+        newDistributionConfig,
+        previousDistributionConfig,
+        logicalId,
+        context?.replayingState === true,
+        context?.restoredObservedProperties
+      );
+
+      try {
+        await this.cloudFrontClient.send(
+          new UpdateDistributionCommand({
+            Id: physicalId,
+            IfMatch: etag,
+            DistributionConfig: sdkConfig as unknown as DistributionConfig,
+          })
+        );
+        break;
+      } catch (error) {
+        if (!isPreconditionFailed(error) || attempt >= UPDATE_PRECONDITION_ATTEMPTS) throw error;
+        this.logger.debug(
+          safeMsg`CloudFront Distribution ${logicalId}: UpdateDistribution was refused with PreconditionFailed (the ETag changed after it was read); re-reading the config and retrying (attempt ${attempt + 1}/${UPDATE_PRECONDITION_ATTEMPTS})`
+        );
+      }
+    }
 
     // Get updated distribution for attributes (and ARN for tag ops)
     const getResponse = await this.cloudFrontClient.send(

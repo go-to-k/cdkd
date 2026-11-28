@@ -816,6 +816,105 @@ describe('CloudFrontDistributionProvider', () => {
       // CallerReference should be preserved from the current config
       expect(updateCall.input.DistributionConfig.CallerReference).toBe('original-caller-ref');
     });
+
+    describe('PreconditionFailed retry (#7211)', () => {
+      const desired = {
+        DistributionConfig: {
+          Comment: 'template comment',
+          DefaultCacheBehavior: { TargetOriginId: 'o1', ViewerProtocolPolicy: 'allow-all' },
+          Enabled: true,
+        },
+      };
+      const liveConfig = (comment: string, priceClass: string) => ({
+        CallerReference: 'caller-ref',
+        Comment: comment,
+        PriceClass: priceClass,
+        Enabled: true,
+        DefaultCacheBehavior: { TargetOriginId: 'o1', ViewerProtocolPolicy: 'allow-all' },
+      });
+      const preconditionFailed = () =>
+        Object.assign(new Error('The request failed because it didn’t meet the preconditions'), {
+          name: 'PreconditionFailed',
+          $fault: 'client',
+          $metadata: { httpStatusCode: 412 },
+        });
+      const names = () => mockSend.mock.calls.map((c) => c[0].constructor.name as string);
+
+      it('re-reads the config and resends with the fresh ETag, merged over the fresh config', async () => {
+        mockSend
+          .mockResolvedValueOnce({ ETag: 'ETAG-1', DistributionConfig: liveConfig('drifted', 'PriceClass_All') })
+          .mockRejectedValueOnce(preconditionFailed())
+          // A concurrent revert changed the distribution between the read and the write.
+          .mockResolvedValueOnce({ ETag: 'ETAG-2', DistributionConfig: liveConfig('drifted', 'PriceClass_100') })
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce({ Distribution: { Id: 'E1', DomainName: 'd1.cloudfront.net' } });
+
+        const result = await provider.update(
+          'Dist',
+          'E1',
+          'AWS::CloudFront::Distribution',
+          desired,
+          desired
+        );
+
+        expect(result.physicalId).toBe('E1');
+        expect(names()).toEqual([
+          'GetDistributionConfigCommand',
+          'UpdateDistributionCommand',
+          'GetDistributionConfigCommand',
+          'UpdateDistributionCommand',
+          'GetDistributionCommand',
+        ]);
+        expect(mockSend.mock.calls[1][0].input.IfMatch).toBe('ETAG-1');
+        const retry = mockSend.mock.calls[3][0].input;
+        expect(retry.IfMatch).toBe('ETAG-2');
+        // The template still wins for what it declares; the member it omits comes
+        // from the FRESH read, not the stale first one.
+        expect(retry.DistributionConfig.Comment).toBe('template comment');
+        expect(retry.DistributionConfig.PriceClass).toBe('PriceClass_100');
+        expect(childLogger.debug).toHaveBeenCalledWith(
+          expect.stringContaining('PreconditionFailed')
+        );
+      });
+
+      it('surfaces PreconditionFailed after 3 attempts', async () => {
+        for (let i = 1; i <= 3; i++) {
+          mockSend
+            .mockResolvedValueOnce({ ETag: `ETAG-${i}`, DistributionConfig: liveConfig('x', 'PriceClass_All') })
+            .mockRejectedValueOnce(preconditionFailed());
+        }
+
+        await expect(
+          provider.update('Dist', 'E1', 'AWS::CloudFront::Distribution', desired, desired)
+        ).rejects.toThrow(/Failed to update CloudFront Distribution Dist: PreconditionFailed/);
+        expect(names()).toEqual([
+          'GetDistributionConfigCommand',
+          'UpdateDistributionCommand',
+          'GetDistributionConfigCommand',
+          'UpdateDistributionCommand',
+          'GetDistributionConfigCommand',
+          'UpdateDistributionCommand',
+        ]);
+        expect(mockSend.mock.calls.map((c) => c[0].input.IfMatch).filter(Boolean)).toEqual([
+          'ETAG-1',
+          'ETAG-2',
+          'ETAG-3',
+        ]);
+      });
+
+      it('does not retry any other UpdateDistribution failure', async () => {
+        mockSend
+          .mockResolvedValueOnce({ ETag: 'ETAG-1', DistributionConfig: liveConfig('x', 'PriceClass_All') })
+          .mockRejectedValueOnce(
+            Object.assign(new Error('bad'), { name: 'InvalidArgument', $fault: 'client', $metadata: {} })
+          );
+
+        await expect(
+          provider.update('Dist', 'E1', 'AWS::CloudFront::Distribution', desired, desired)
+        ).rejects.toThrow(/InvalidArgument/);
+        expect(names()).toEqual(['GetDistributionConfigCommand', 'UpdateDistributionCommand']);
+      });
+    });
   });
 
   describe('CFn -> SDK acronym casing + GeoRestriction shape (#1370)', () => {
