@@ -11562,6 +11562,7 @@
         "ref-shape-vector-namespace-attachment",
         "refactor-command",
         "refactor-move",
+        "removal-delete-failure-kept",
         "remove-protection-journaled-orphan",
         "rename-refactor",
         "replace-resource-flag",
@@ -11956,6 +11957,9 @@
         ],
         "refactor-move": [
           "l2"
+        ],
+        "removal-delete-failure-kept": [
+          "l1"
         ],
         "remove-protection-journaled-orphan": [
           "l1",

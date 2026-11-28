@@ -7,12 +7,25 @@
 # the record (exit 2), keeps what the failed resource depends on, and the next
 # deploy retries the delete.
 #
+# Issue #7209: a removed resource is deleted only after the deploy succeeded,
+# in its cleanup phase. A deploy that fails after its creates and updates
+# (an output `--strict-getatt` cannot resolve) has deleted none, and
+# `cdkd rollback` neither re-creates nor deletes them.
+#
 # Phases:
 #   1. Deploy: Main queue (VisibilityTimeout 30), Data bucket DependsOn Anchor
-#      queue. Put one object in the bucket.
-#   2. Re-deploy CDKD_TEST_UPDATE=true (Main at 60; Data + Anchor removed):
-#      assert rc 2, Main at 60, the bucket and Anchor still live, and both
-#      records kept in state (a pre-fix run exits 1 with Main back at 30).
+#      queue, a Doomed queue, a Probe parameter. Put one object in the bucket.
+#   1b. Re-deploy CDKD_TEST_UPDATE=true CDKD_TEST_OUTPUT_FAIL=true with
+#      --strict-getatt (Main at 60; Data + Anchor + Doomed removed; an output
+#      fails): assert rc != 0 on the output, Main at 60, Doomed, the bucket
+#      (and its object) and Anchor still live and recorded under the same
+#      physical ids (a pre-#7209 run deleted Doomed before the outputs).
+#      Then `cdkd rollback`: Main back at 30, the three still live and
+#      recorded, the journal gone.
+#   2. Re-deploy CDKD_TEST_UPDATE=true (Main at 60; Data + Anchor + Doomed
+#      removed): assert rc 2, Main at 60, Doomed gone, the bucket and Anchor
+#      still live, and both records kept in state (a pre-fix run exits 1 with
+#      Main back at 30).
 #   3. Empty the bucket and re-deploy the same template: assert rc 0, the
 #      bucket and Anchor gone, and their records dropped.
 #   4. Destroy: assert Main and the state file are gone.
@@ -60,6 +73,8 @@ cd "$(dirname "$0")"
 STACK="CdkdRemovalDeleteKeptExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
+PROBE_NAME="${STACK}-probe"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 SCRATCH="$(mktemp -d)"
 BUCKET=""
@@ -71,6 +86,7 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
+  aws ssm delete-parameter --name "${PROBE_NAME}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${BUCKET}" ]; then
     aws s3 rm "s3://${BUCKET}" --recursive --region "${REGION}" >/dev/null 2>&1
     aws s3api delete-bucket --bucket "${BUCKET}" --region "${REGION}" >/dev/null 2>&1
@@ -132,7 +148,7 @@ visibility() {
 }
 
 # --- Phase 1 -----------------------------------------------------------------
-echo "==> Phase 1: deploy Main + Data (DependsOn Anchor)"
+echo "==> Phase 1: deploy Main + Data (DependsOn Anchor) + Doomed"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -140,8 +156,10 @@ fetch_state
 MAIN_ID="$(logical_id Main)"
 ANCHOR_ID="$(logical_id Anchor)"
 DATA_ID="$(logical_id Data)"
+DOOMED_ID="$(logical_id Doomed)"
 MAIN_URL="$(physical_id "${MAIN_ID}")"
 ANCHOR_URL="$(physical_id "${ANCHOR_ID}")"
+DOOMED_URL="$(physical_id "${DOOMED_ID}")"
 if ! node -e 'const s=require(process.argv[1]); process.exit((s.resources[process.argv[2]].dependencies||[]).includes(process.argv[3]) ? 0 : 1)' \
   "${SCRATCH}/state.json" "${DATA_ID}" "${ANCHOR_ID}"; then
   echo "FAIL: Phase 1 state does not record ${DATA_ID} depending on ${ANCHOR_ID} (the precondition under test)" >&2; exit 1
@@ -153,8 +171,50 @@ echo "keep" > "${SCRATCH}/o.txt"
 aws s3 cp "${SCRATCH}/o.txt" "s3://${BUCKET}/keep.txt" --region "${REGION}" --quiet
 echo "    Main at 30, ${DATA_ID} depends on ${ANCHOR_ID}, one object in the bucket"
 
+# The removed resources are alive in AWS and recorded under the ids phase 1 left.
+assert_removals_alive() { # usage: assert_removals_alive <phase>
+  visibility "${DOOMED_URL}" >/dev/null || { echo "FAIL: $1: ${DOOMED_ID} is gone from AWS" >&2; exit 1; }
+  visibility "${ANCHOR_URL}" >/dev/null || { echo "FAIL: $1: ${ANCHOR_ID} is gone from AWS" >&2; exit 1; }
+  aws s3api head-object --bucket "${BUCKET}" --key keep.txt --region "${REGION}" >/dev/null ||
+    { echo "FAIL: $1: the bucket or its object is gone" >&2; exit 1; }
+  fetch_state || return 1
+  [ "$(physical_id "${DOOMED_ID}")" = "${DOOMED_URL}" ] || { echo "FAIL: $1: ${DOOMED_ID} record changed or dropped" >&2; exit 1; }
+  [ "$(physical_id "${ANCHOR_ID}")" = "${ANCHOR_URL}" ] || { echo "FAIL: $1: ${ANCHOR_ID} record changed or dropped" >&2; exit 1; }
+  [ "$(physical_id "${DATA_ID}")" = "${BUCKET}" ] || { echo "FAIL: $1: ${DATA_ID} record changed or dropped" >&2; exit 1; }
+}
+
+# --- Phase 1b (issue #7209) ----------------------------------------------------
+echo "==> Phase 1b: remove Data + Anchor + Doomed, update Main, and fail on an output"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_OUTPUT_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --strict-getatt --yes 2>&1 | tee "${SCRATCH}/phase1b.log"
+RC=${PIPESTATUS[0]}
+set -e
+if [ "${RC}" -eq 0 ]; then
+  echo "FAIL: Phase 1b deploy exited 0, expected the --strict-getatt output failure" >&2; exit 1
+fi
+# The output failure is what stopped it, not anything earlier.
+if ! grep -qF "Failed to resolve output BadOutput" "${SCRATCH}/phase1b.log"; then
+  echo "FAIL: Phase 1b failed (rc ${RC}) without the output failure this phase injects" >&2; exit 1
+fi
+if [ "$(visibility "${MAIN_URL}")" != "60" ]; then
+  echo "FAIL: Phase 1b expected Main VisibilityTimeout 60 (every update lands before the outputs)" >&2; exit 1
+fi
+assert_removals_alive "Phase 1b"
+echo "    rc ${RC} on the output, Main at 60, no removed resource deleted"
+
+echo "==> Phase 1b: cdkd rollback leaves the removed resources alone"
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+if [ "$(visibility "${MAIN_URL}")" != "30" ]; then
+  echo "FAIL: Phase 1b rollback expected Main VisibilityTimeout back at 30" >&2; exit 1
+fi
+assert_removals_alive "Phase 1b rollback"
+assert_gone "rollback journal ${JOURNAL_KEY} still exists after the rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+echo "    Main back at 30; Doomed, the bucket and Anchor live and recorded; journal gone"
+
 # --- Phase 2 -----------------------------------------------------------------
-echo "==> Phase 2: remove Data + Anchor and update Main (the bucket's delete is refused)"
+echo "==> Phase 2: remove Data + Anchor + Doomed and update Main (the bucket's delete is refused)"
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${SCRATCH}/phase2.log"
@@ -185,10 +245,14 @@ if [ "$(visibility "${MAIN_URL}")" != "60" ]; then
 fi
 aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
 visibility "${ANCHOR_URL}" >/dev/null
+assert_gone "Doomed queue still exists after its removal" aws sqs get-queue-attributes --queue-url "${DOOMED_URL}" --region "${REGION}"
 fetch_state
 has_record "${DATA_ID}" || { echo "FAIL: Phase 2 dropped the ${DATA_ID} record" >&2; exit 1; }
 has_record "${ANCHOR_ID}" || { echo "FAIL: Phase 2 dropped the ${ANCHOR_ID} record" >&2; exit 1; }
-echo "    rc 2, Main at 60, bucket and Anchor live and still recorded"
+if has_record "${DOOMED_ID}"; then
+  echo "FAIL: Phase 2 still records the deleted ${DOOMED_ID}" >&2; exit 1
+fi
+echo "    rc 2, Main at 60, Doomed deleted, bucket and Anchor live and still recorded"
 
 # --- Phase 3 -----------------------------------------------------------------
 echo "==> Phase 3: empty the bucket and re-deploy: the retried deletes succeed"

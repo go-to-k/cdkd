@@ -21,7 +21,7 @@ about 5 minutes for the refused delete, keep its record and exit `2`.
 ## Phases
 
 1. Deploy `<stack>-fn-v1`, its `currentVersion` and alias `live`. Assert the alias record depends on the version record.
-2. Redeploy with `CDKD_TEST_UPDATE=true` (function renamed `-fn-v2`). Assert exit code 0, the old alias deleted before the removed version, the old function gone, the new alias live, and no record of the old version or of a superseded resource.
+2. Redeploy with `CDKD_TEST_UPDATE=true` (function renamed `-fn-v2`). Assert exit code 0, no stall (under 200 seconds), the old alias deleted before the removed version in the one cleanup pass (issue [#7209](https://github.com/go-to-k/cdkd/issues/7209)), the old function gone, the new alias live, and no record of the old version or of a superseded resource.
 3. Destroy. Assert the new function and the state file are gone.
 
 ## Run

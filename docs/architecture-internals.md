@@ -652,25 +652,30 @@ as a composite alarm before an alarm its rule names) and by the delete phase's
 type rules. A carried old copy that none of these touches goes after every
 one of this deploy's, as before. A dependency cycle first drops the type-rule
 edges inside it. Old copies still in a cycle delete side by side. The passes
-running side by side share one `--concurrency` bound for their deletes. A top-level deploy that
-fails sends none of these deletes, and its rollback takes the old resources
-back. The exception is an old resource that still uses a resource its stack's
-template removed: it is deleted right before that removal, in the child's own
-deploy, and a rollback re-creates it (issue
-[#6977](https://github.com/go-to-k/cdkd/issues/6977)). Not when the
-top-level stack holds its cleanup for consumers in the same run (below) and a
-consumer's records name that old resource, cannot be read, or the old resource
-has no superseded record: it then waits with the rest, and each removal it
-uses is kept, its delete not sent, for the next deploy. Only the records of
-the run's consumer stacks are read (issue
-[#7204](https://github.com/go-to-k/cdkd/issues/7204)). An old resource an earlier deploy kept
-that uses a removed resource is handled the same way: under the hold, asked of
-the run's consumers; one held for consumers (below), of every stack importing
-the top-level stack; one nobody names is deleted before the removals.
+running side by side share one `--concurrency` bound for their deletes. The same pass deletes the stack's resources removed from the template
+(issue [#7209](https://github.com/go-to-k/cdkd/issues/7209)): two removals
+are ordered as the removal deletes always were (`buildDeletionDependencies`),
+and a removal and an old copy by their records, so an old alias goes before
+the removed version it points at (issue
+[#6977](https://github.com/go-to-k/cdkd/issues/6977)) and a removed resource
+before the old copy of a replaced one it used. A top-level deploy that fails
+sends none of these deletes: its rollback takes the old resources back and
+leaves the removed ones, which it has no operation for, alive and recorded.
+A child's queued pass deletes its removals in the child's name scope and
+nested-stack context, and its one conditional write also drops each deleted
+removal's record (while the fresh read still records it as deleted) and
+retires its name generation. The child's row in its parent records the
+queued removals as pending (`cdkd:PendingChildDeletes`), so one the cleanup
+keeps is retried by the next deploy; the root takes its own row's share back
+off once they are deleted. A removal that an old resource kept for a consumer
+(below) uses is kept with it, its delete not sent (issue
+[#7204](https://github.com/go-to-k/cdkd/issues/7204)). An interrupt or a
+failed delete during the pass rolls nothing back, as CloudFormation never
+rolls a cleanup back: what is left stays recorded, and the deploy exits 2.
 
 A top-level stack whose outputs another stack of the same `cdkd deploy` run
-imports holds its cleanup phase, with its children's queued passes, in the
-same kind of queue (`consumerCleanupQueue`, built by
+imports holds its cleanup phase (its removed resources included), with its
+children's queued passes, in the same kind of queue (`consumerCleanupQueue`, built by
 `src/cli/commands/deploy/consumer-cleanup-hold.ts`). Its state is saved with
 the old resources still listed, its work-graph node completes so the
 consumers can start, and its deploy then waits: once every consumer deployed,

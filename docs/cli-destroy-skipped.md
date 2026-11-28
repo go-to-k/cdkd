@@ -254,13 +254,18 @@ given. cdkd keeps the entry, so the next deploy tries the delete again. Pass
 
 What the deploy does depends on which delete was skipped:
 
-- **A resource removed from the template.** The deploy warns, keeps the entry
-  and counts it under `Skipped (not deleted)`. A delete AWS refuses (a bucket
-  that still holds objects, a Lambda version an alias still routes to) is
-  handled the same way: the deploy's other changes stay applied, as
-  CloudFormation's cleanup phase keeps them, and every resource the kept one
-  depends on is kept with it. An interrupted delete, or one past its
-  `--resource-timeout`, still fails the deploy.
+- **A resource removed from the template.** It is deleted only after the
+  deploy succeeded, in its cleanup phase, as CloudFormation's cleanup phase
+  deletes it. The deploy warns, keeps the entry and counts it under
+  `Skipped (not deleted)`. A delete AWS refuses (a bucket that still holds
+  objects, a Lambda version an alias still routes to) is handled the same way:
+  the deploy's other changes stay applied, and every resource the kept one
+  depends on is kept with it. So is a delete that is interrupted (Ctrl-C), or
+  that runs past its `--resource-timeout`, and every removal the interrupted
+  cleanup had not reached yet: CloudFormation cannot cancel a cleanup and never
+  rolls one back, so nothing is rolled back and the next deploy deletes them.
+  A deploy that fails or is interrupted before its cleanup deletes no removed
+  resource: each stays in AWS and in state, and the rollback leaves it alone.
 - **The old resource of a replacement** (`--replace`, `--recreate-via-*`, or
   an update AWS cannot apply in place). The resource fails. Otherwise the new
   resource would run beside a live old one, or collide with its name.

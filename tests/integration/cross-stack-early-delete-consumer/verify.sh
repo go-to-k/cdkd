@@ -14,16 +14,13 @@
 #
 # Steps:
 #   1. deploy both (phase 1): ALIAS_ARN is v1's alias.
-#   2. deploy both, phase 2 + failure: exit non-zero. The producer did NOT
-#      delete the old alias before the removed old version (#6977's early
-#      delete), because the consumer's records name it, and says so; the
-#      removed old version is kept without its delete being sent; the old
-#      alias and version are alive, and the rolled-back consumer's ALIAS_ARN
-#      names that live alias.
-#   3. deploy both, phase 2 without failure: exit 2 (the consumer's records
-#      still name the old alias until it deploys, so the removed old version
-#      is kept, unsent, once more); ALIAS_ARN is v2's alias, and the old alias
-#      is gone.
+#   2. deploy both, phase 2 + failure: exit non-zero. The producer's whole
+#      cleanup phase waited for the consumer (go-to-k/cdkd#7209): the old
+#      alias and the removed old version it points at are both kept, and
+#      said so; the rolled-back consumer's ALIAS_ARN names that live alias.
+#   3. deploy both, phase 2 without failure: exit 0. The producer's cleanup
+#      runs once the consumer moved to v2's alias: the old alias goes before
+#      the removed old version, and the old function after them.
 #   4. deploy both again: exit 0; nothing of v1 is left, in AWS or state.
 #   5. destroy both; every resource and state record is gone.
 #
@@ -162,22 +159,23 @@ fi
 # The producer did replace the function and its alias.
 alias_arn "${FN2}" >/dev/null
 assert_gone "the refused queue ${QBOOM} exists" aws sqs get-queue-url --queue-name "${QBOOM}" --region "${AWS_REGION}"
-# go-to-k/cdkd#7204: the old alias was not deleted early, and said so.
+# go-to-k/cdkd#7204 / #7209: the old alias was not deleted, and said so.
 if gone_probe aws lambda get-alias --function-name "${FN1}" --name live --region "${AWS_REGION}"; then
-  echo "FAIL: the old alias was deleted before the removed old version although the consumer that names it failed and rolled back (go-to-k/cdkd#7204)" >&2
+  echo "FAIL: the old alias was deleted although the consumer that names it failed and rolled back (go-to-k/cdkd#7204)" >&2
   exit 1
 fi
-if ! grep -q "${CONS} (importing this stack's outputs) still uses an old copy of a replaced resource" <<<"${OUT}"; then
-  echo "FAIL: no line says the consumer still uses the old alias" >&2
+if ! grep -q "Keeping the replaced resources of stack ${PROD}: ${CONS} (importing its outputs) did not deploy" <<<"${OUT}"; then
+  echo "FAIL: no line says the producer keeps its old copies for the failed consumer" >&2
   exit 1
 fi
-if grep -q "replaced resource(s) first: they use a resource removed from the template" <<<"${OUT}"; then
-  echo "FAIL: the producer still announced the early delete" >&2
-  exit 1
-fi
-# ...and the removed old version it uses is kept without its delete being sent.
-if ! grep -q "was removed from the template, but the old Live.* still uses it and waits for the stacks importing this stack's outputs" <<<"${OUT}"; then
-  echo "FAIL: no line says the removed old version is kept while the old alias waits" >&2
+# ...and the removed old version waited with it, its delete never sent.
+if ! grep -q "was removed from the template, but a stack of this run that imports this stack's outputs did not deploy" <<<"${OUT}"; then
+  # Sentinel: the version's delete line means it was sent, or the wording drifted.
+  if grep -q "(AWS::Lambda::Version) deleted" <<<"${OUT}"; then
+    echo "FAIL: the producer deleted the removed old version before its consumer deployed" >&2
+    exit 1
+  fi
+  echo "FAIL: no line says the removed old version is kept while its consumer did not deploy" >&2
   exit 1
 fi
 if gone_probe aws lambda get-function --function-name "${FN1}" --qualifier "${V1}" --region "${AWS_REGION}"; then
@@ -197,16 +195,14 @@ RC=0
 OUT=$(env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true ${CDKD} deploy --all --region "${AWS_REGION}" \
   --state-bucket "${STATE_BUCKET}" 2>&1) || RC=$?
 echo "${OUT}"
-# The consumer's records still name the old alias until it deploys, so the
-# removed old version is kept, unsent, once more (exit 2).
-expect_eq "step 3 exit code" "${RC}" "2"
-if ! grep -q "still uses it and waits for the stacks importing this stack's outputs" <<<"${OUT}"; then
-  echo "FAIL: step 3 does not say the removed old version waits for the old alias" >&2
-  exit 1
-fi
+# The producer's cleanup waited for the consumer, which moved off the old
+# alias first: everything of v1 goes, with no refused delete (exit 0).
+expect_eq "step 3 exit code" "${RC}" "0"
 expect_eq "ALIAS_ARN after phase 2" "$(cons_alias_arn)" "$(alias_arn "${FN2}")"
 assert_gone "the old alias survived the deploy that moved its consumer off it" \
   aws lambda get-alias --function-name "${FN1}" --name live --region "${AWS_REGION}"
+assert_gone "the removed old version ${V1} survived step 3" \
+  aws lambda get-function --function-name "${FN1}" --qualifier "${V1}" --region "${AWS_REGION}"
 
 echo "==> Step 4: deploy both again"
 env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true ${CDKD} deploy --all --region "${AWS_REGION}" \

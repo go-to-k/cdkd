@@ -14,9 +14,11 @@
 #   1. Deploy `<stack>-fn-v1` + currentVersion + alias `live`. Assert the
 #      alias record depends on the version record (the precondition).
 #   2. Re-deploy CDKD_TEST_UPDATE=true (function renamed `-fn-v2`): assert
-#      rc 0 (a pre-fix run exits 2), the old alias deleted before the removed
-#      version, the old function gone, the new alias live, and no record of
-#      the old version or of a superseded resource left in state.
+#      rc 0 (a pre-fix run exits 2), no stall (a refused version delete waits
+#      ~5 minutes), the old alias deleted before the removed version in the
+#      one cleanup pass (issue #7209), the old function gone, the new alias
+#      live, and no record of the old version or of a superseded resource
+#      left in state.
 #   3. Destroy: assert the new function and the state file are gone.
 #
 # Required env vars:
@@ -136,20 +138,27 @@ echo "    ${ALIAS_ID} depends on ${VERSION_ID}; alias live on ${FN_V1}"
 
 # --- Phase 2 -----------------------------------------------------------------
 echo "==> Phase 2: rename the function (alias replaced, old version removed)"
+PHASE2_START=${SECONDS}
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${SCRATCH}/phase2.log"
 RC=${PIPESTATUS[0]}
 set -e
+PHASE2_SECONDS=$((SECONDS - PHASE2_START))
 sed 's/\x1b\[[0-9;]*m//g' "${SCRATCH}/phase2.log" > "${SCRATCH}/phase2.plain"
 if [ "${RC}" -ne 0 ]; then
   echo "FAIL: Phase 2 deploy exited ${RC}, expected 0 (issue #6977: the removed version was deleted before the old alias)" >&2; exit 1
 fi
+# A refused version delete is retried for ~5 minutes before it is kept; the
+# whole deploy takes well under a minute when the order is right.
+if [ "${PHASE2_SECONDS}" -gt 200 ]; then
+  echo "FAIL: Phase 2 took ${PHASE2_SECONDS}s: the removed version's delete stalled on the old alias" >&2; exit 1
+fi
 # Sentinel: the old alias's own delete line is printed whatever the order, so
-# its presence without the marker means the marker's wording drifted.
-if ! grep -qF "replaced resource(s) first: they use a resource removed from the template" "${SCRATCH}/phase2.plain"; then
+# its presence without the cleanup's marker means the marker's wording drifted.
+if ! grep -qF "Deleting the old resource of " "${SCRATCH}/phase2.plain"; then
   if grep -qF "Old ${ALIAS_ID} (" "${SCRATCH}/phase2.plain"; then
-    echo "FAIL: Phase 2 deleted ${ALIAS_ID}'s old copy without the line this fixture parses — update the marker" >&2; exit 1
+    echo "FAIL: Phase 2 deleted ${ALIAS_ID}'s old copy without the cleanup line this fixture parses — update the marker" >&2; exit 1
   fi
   echo "FAIL: Phase 2 never deleted ${ALIAS_ID}'s old copy" >&2; exit 1
 fi
@@ -177,7 +186,7 @@ esac
 if [ "$(superseded_count)" != "0" ]; then
   echo "FAIL: Phase 2 left superseded resources in state" >&2; exit 1
 fi
-echo "    rc 0, old alias deleted before the removed version, ${FN_V1} gone, alias live on ${FN_V2}"
+echo "    rc 0 in ${PHASE2_SECONDS}s, old alias deleted before the removed version, ${FN_V1} gone, alias live on ${FN_V2}"
 
 # --- Phase 3 -----------------------------------------------------------------
 echo "==> Phase 3: destroy"
