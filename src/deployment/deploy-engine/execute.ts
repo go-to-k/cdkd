@@ -574,7 +574,11 @@ async function executeDeploymentBody(
     );
     resolvedOutputFields = {
       outputs,
+      // Always written, `[]` included: on this path the bag was re-resolved,
+      // so the set is KNOWN (issue #2193). Absent would read as "not known".
       exportNames: [...engine.outputsRun.resolvedExportNames],
+      // This pass's skipped set, omitted when empty (issue #2740). Copied,
+      // like the `exportNames` / `imports` spreads beside it.
       ...(engine.outputsRun.skippedOutputs && {
         skippedOutputs: { ...engine.outputsRun.skippedOutputs },
       }),
@@ -629,15 +633,8 @@ async function executeDeploymentBody(
     resources: newResources,
     ...orphansCarriedFrom(currentState),
     ...stackInstanceIdCarriedFrom(currentState),
-    outputs,
-    // Always written, `[]` included: on this path the bag was re-resolved,
-    // so the set is KNOWN (issue #2193). Absent would read as "not known".
-    exportNames: [...engine.outputsRun.resolvedExportNames],
-    // This pass's skipped set, omitted when empty (issue #2740). Copied,
-    // like the `exportNames` / `imports` spreads beside it.
-    ...(engine.outputsRun.skippedOutputs && {
-      skippedOutputs: { ...engine.outputsRun.skippedOutputs },
-    }),
+    // Set once the outputs resolved, which they did on this path.
+    ...resolvedOutputFields!,
     ...(engine.recordedImports.length > 0 && { imports: [...engine.recordedImports] }),
     ...(engine.recordedOutputReads.length > 0 && {
       outputReads: [...engine.recordedOutputReads],
