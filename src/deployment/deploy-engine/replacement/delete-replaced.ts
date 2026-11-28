@@ -143,6 +143,7 @@ export async function deleteReplacedAfterCreate(
       ...(currentResource.dependencies !== undefined && {
         dependencies: currentResource.dependencies,
       }),
+      properties: currentResource.properties,
       retry: () =>
         deleteReplacedAfterCreate(
           run,
@@ -277,6 +278,7 @@ export async function deleteReplacedAfterCreate(
         ...(currentResource.dependencies !== undefined && {
           dependencies: currentResource.dependencies,
         }),
+        properties: currentResource.properties,
         retry: () =>
           deleteReplacedAfterCreate(
             run,

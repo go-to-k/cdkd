@@ -43,6 +43,12 @@ export interface DeferredReplacedDelete {
    * CloudFormation's cleanup does.
    */
   dependencies?: readonly string[];
+  /**
+   * go-to-k/cdkd#7209: the old record's properties, for the per-resource
+   * delete edges (`computeImplicitDeleteEdges`: a composite alarm before the
+   * alarm its rule names). In memory only.
+   */
+  properties?: Record<string, unknown>;
   /** Set by `provisionResource` when the row already ended partial. */
   rowPartial?: boolean;
   retry: () => Promise<void>;
@@ -59,6 +65,9 @@ export interface CarriedOldCopy {
   resourceType: string;
   /** The old record's own `dependencies`. */
   dependencies: readonly string[];
+  /** The old record's physical id and properties, for the per-resource delete edges. */
+  physicalId: string;
+  properties: Record<string, unknown>;
   remove: () => Promise<void>;
 }
 
@@ -137,9 +146,12 @@ async function runCleanupDag(
     jobs.set(id, { kind: 'deferred', logicalId, entry });
     order.push({
       id,
+      kind: 'deferred',
       logicalId,
       resourceType: entry.resourceType,
       dependencies: entry.dependencies ?? [],
+      physicalId: entry.physicalId,
+      ...(entry.properties !== undefined && { properties: entry.properties }),
     });
   }
   carried.forEach((copy, index) => {
@@ -147,9 +159,12 @@ async function runCleanupDag(
     jobs.set(id, { kind: 'carried', copy });
     order.push({
       id,
+      kind: 'carried',
       logicalId: copy.logicalId,
       resourceType: copy.resourceType,
       dependencies: copy.dependencies,
+      physicalId: copy.physicalId,
+      properties: copy.properties,
     });
   });
   const dag = new DagExecutor<CleanupJob>();

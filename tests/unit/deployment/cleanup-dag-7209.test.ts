@@ -53,11 +53,19 @@ const BUS = 'AWS::Events::EventBus';
 const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('cleanupDeleteOrder (go-to-k/cdkd#7209)', () => {
-  const node = (id: string, logicalId: string, dependencies: string[] = [], resourceType = TYPE) => ({
+  const node = (
+    id: string,
+    logicalId: string,
+    dependencies: string[] = [],
+    resourceType = TYPE,
+    properties?: Record<string, unknown>
+  ) => ({
     id,
+    kind: id.startsWith('carried#') ? ('carried' as const) : ('deferred' as const),
     logicalId,
     resourceType,
     dependencies,
+    ...(properties && { properties }),
   });
 
   it('an old copy depending on a logical id goes before every old copy of it, by namespaced id', () => {
@@ -90,6 +98,52 @@ describe('cleanupDeleteOrder (go-to-k/cdkd#7209)', () => {
     expect(order.get('deferred#A')!.size).toBe(0);
     expect(order.get('deferred#B')!.size).toBe(0);
     expect([...order.get('deferred#C')!]).toEqual(['deferred#A']);
+  });
+
+  it('breaks a cycle of three, and two disjoint cycles, each on its own', () => {
+    const order = cleanupDeleteOrder([
+      node('deferred#A', 'A', ['B']),
+      node('deferred#B', 'B', ['C']),
+      node('deferred#C', 'C', ['A', 'D']),
+      node('deferred#D', 'D'),
+      node('deferred#X', 'X', ['Y']),
+      node('deferred#Y', 'Y', ['X']),
+    ]);
+    for (const id of ['A', 'B', 'C', 'X', 'Y']) expect(order.get(`deferred#${id}`)!.size).toBe(0);
+    expect([...order.get('deferred#D')!]).toEqual(['deferred#C']);
+  });
+
+  it('a cycle of a type pair against a recorded edge keeps the recorded edge', () => {
+    // Recorded: the old bus uses the old rule (bus before rule); the type pair
+    // says rule before bus.
+    const order = cleanupDeleteOrder([
+      node('deferred#Bus', 'Bus', ['Rule'], BUS),
+      node('deferred#Rule', 'Rule', [], RULE),
+    ]);
+    expect([...order.get('deferred#Rule')!]).toEqual(['deferred#Bus']);
+    expect(order.get('deferred#Bus')!.size).toBe(0);
+  });
+
+  it('orders a composite alarm before the alarm its rule names (per-resource edge)', () => {
+    const order = cleanupDeleteOrder([
+      node('deferred#Child', 'Child', [], 'AWS::CloudWatch::Alarm', { AlarmName: 'child-old' }),
+      node('carried#0#Parent', 'Parent', [], 'AWS::CloudWatch::CompositeAlarm', {
+        AlarmRule: 'ALARM("child-old")',
+      }),
+    ]);
+    expect([...order.get('deferred#Child')!]).toEqual(['carried#0#Parent']);
+  });
+
+  it('a carried old copy no edge touches goes after every deferred one', () => {
+    const order = cleanupDeleteOrder([
+      node('deferred#A', 'A'),
+      node('deferred#B', 'B'),
+      node('carried#0#C', 'C'),
+      node('carried#1#D', 'D', ['A']),
+    ]);
+    expect([...order.get('carried#0#C')!].sort()).toEqual(['deferred#A', 'deferred#B']);
+    // One an edge touches keeps only its own order.
+    expect(order.get('carried#1#D')!.size).toBe(0);
   });
 });
 
@@ -273,13 +327,23 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
       logicalId,
       resourceType: TYPE,
       dependencies,
-      remove: async () => {
-        await tick(1);
-        events.push(`carried ${logicalId}`);
-      },
+      physicalId: `${logicalId}-older`,
+      properties: {},
+      remove: async () => void events.push(`carried ${logicalId}`),
     });
     run.deferredReplacedDeletes = new Map([
-      ['Profile', deferred('profile-old', async () => void events.push('deferred Profile'), ['Role'])],
+      [
+        'Profile',
+        deferred(
+          'profile-old',
+          async () => {
+            // Unordered, the carried role would go first.
+            await tick(5);
+            events.push('deferred Profile');
+          },
+          ['Role']
+        ),
+      ],
       ['Group', deferred('group-old', async () => void events.push('deferred Group'))],
     ]);
     await retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts(), [
@@ -318,6 +382,8 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
         logicalId: 'Role',
         resourceType: TYPE,
         dependencies: [],
+        physicalId: 'role-older',
+        properties: {},
         remove: async () => void events.push('carried Role'),
       },
     ]);
@@ -372,6 +438,25 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
       await phase(engine, host, [role]);
       expect(deleted).toEqual(['profile-older', 'role-old']);
       expect(host.supersededResources).toBeUndefined();
+    });
+
+    it('deletes two carried entries of one logical id, dropping both rows', async () => {
+      const engine = makeEngine();
+      const first = record('Role', 'role-older');
+      const second = record('Role', 'role-oldest');
+      const host = { supersededResources: [first, second] };
+      await phase(engine, host, [first, second]);
+      expect([...deleted].sort()).toEqual(['role-older', 'role-oldest']);
+      expect(host.supersededResources).toBeUndefined();
+    });
+
+    it('deletes a carried profile before the carried role it holds (go-to-k/cdkd#6770)', async () => {
+      const engine = makeEngine();
+      const role = record('Role', 'role-older');
+      const profile = record('Profile', 'profile-older', ['Role']);
+      const host = { supersededResources: [role, profile] };
+      await phase(engine, host, [role, profile]);
+      expect(deleted).toEqual(['profile-older', 'role-older']);
     });
 
     it('keeps a carried entry a consumer still names (go-to-k/cdkd#7017)', async () => {

@@ -78,6 +78,8 @@ export async function runCleanupPhase(
     logicalId: entry.logicalId,
     resourceType: entry.state.resourceType,
     dependencies: recordDependencies(entry),
+    physicalId: entry.state.physicalId,
+    properties: entry.state.properties,
     remove: async () => {
       await retryCarried!(entry);
     },
@@ -392,7 +394,8 @@ async function runQueuedNestedCleanup(
       const before = supersededResourcesOf(host);
       // go-to-k/cdkd#7209: seeded with one row per deferred delete, so a
       // skipped delete moves a row out of `updated` as the inline pass does
-      // (never clamped at 0), and the outcome says how many moved.
+      // (its `Math.max(0, …)` clamp is never reached), and the outcome says
+      // how many moved.
       const seeded = run.deferredReplacedDeletes?.size ?? 0;
       const counts = { updated: seeded, updatePartial: 0 };
       // go-to-k/cdkd#7209: the pass's deletes take the slots `runAll` shares.

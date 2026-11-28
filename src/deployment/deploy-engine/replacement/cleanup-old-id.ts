@@ -155,6 +155,7 @@ export async function deleteOldIdAfterDeploy(
     failureMessage: undefined,
     // go-to-k/cdkd#6374: ordered against the other cleanup deletes too.
     ...(oldResource.dependencies !== undefined && { dependencies: oldResource.dependencies }),
+    properties: oldResource.properties,
     retry: () => send(true),
   });
   deps.logger.info(
