@@ -35,6 +35,7 @@ import { buildDeletionDependencies } from '../dependencies.js';
 import { provisionResource } from '../provision.js';
 import { RemovalDeletesKept, keepRemovalsUnsent } from './removal-delete-kept.js';
 import { deadlineFiredFor } from './helpers.js';
+import { DEFAULT_UNSETTLED_REVERT_WAIT } from '../options.js';
 import type { DeployRun } from './run.js';
 
 /** A queued pass's removal deletes (go-to-k/cdkd#6398, #7012). */
@@ -193,7 +194,7 @@ async function deleteRemoval(
     // finished dropped the record and counted itself: it was deleted.
     const finished =
       deadlineFiredFor(error, logicalId) &&
-      (await engine.inFlightBodies.get(logicalId)) === true &&
+      (await abandonedDeleteSucceeded(engine, logicalId)) &&
       !Object.hasOwn(run.newResources, logicalId);
     if (!finished) {
       // go-to-k/cdkd#6969: kept, as CloudFormation's cleanup phase keeps the
@@ -228,6 +229,37 @@ async function deleteRemoval(
     );
   }
   run.saveStateAfterResource(logicalId);
+}
+
+/**
+ * Whether the delete a fired deadline abandoned went on to succeed: waited
+ * for within the rollback's bound for an abandoned call
+ * (`unsettledRevertWait.timeoutMs`), and given up on at an interrupt, so a
+ * delete that never ends neither holds the deploy and its lock nor a slot. A
+ * body already gone from `inFlightBodies` settled: its record says how.
+ */
+async function abandonedDeleteSucceeded(engine: DeployEngine, logicalId: string): Promise<boolean> {
+  const running = engine.inFlightBodies.get(logicalId);
+  if (running === undefined) return true;
+  const wait = engine.options.unsettledRevertWait ?? DEFAULT_UNSETTLED_REVERT_WAIT;
+  const deadline = Date.now() + wait.timeoutMs;
+  let timer: NodeJS.Timeout | undefined;
+  const gaveUp = new Promise<false>((resolve) => {
+    const poll = (): void => {
+      if (engine.interrupted || Date.now() >= deadline) {
+        resolve(false);
+        return;
+      }
+      timer = setTimeout(poll, Math.min(wait.pollMs, 1_000, Math.max(0, deadline - Date.now())));
+      timer.unref?.();
+    };
+    poll();
+  });
+  try {
+    return await Promise.race([running, gaveUp]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /**

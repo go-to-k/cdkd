@@ -169,7 +169,9 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     } as unknown as ResourceProvider;
   });
 
-  function makeEngine(opts: { nested?: true; strictGetAtt?: true } = {}): DeployEngine {
+  function makeEngine(
+    opts: { nested?: true; strictGetAtt?: true; wait?: { timeoutMs: number; pollMs: number } } = {}
+  ): DeployEngine {
     const registry = {
       getProvider: vi.fn().mockReturnValue(provider),
       getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' as const }),
@@ -227,6 +229,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
         concurrency: 4,
         noRollback: true,
         ...(opts.strictGetAtt === true && { strictGetAtt: true }),
+        ...(opts.wait !== undefined && { unsettledRevertWait: opts.wait }),
         ...(opts.nested === true && {
           parentStackInfo: { parentStack: 'Root', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
         }),
@@ -395,7 +398,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
   });
 
   /** The removal `Gone`'s deadline fires at once; its delete runs on (`gate`). */
-  function deadlineFiresOnGone(): { release: () => void } {
+  function deadlineFiresOnGone(after?: 'finished'): { release: () => void } {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -404,6 +407,12 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     vi.mocked(withResourceDeadline).mockImplementation(async (operation, opts) => {
       const fired = opts.onTimeout(1_000) as Error & { logicalId?: string };
       if (fired.logicalId !== 'Gone') return operation();
+      if (after === 'finished') {
+        // Fired just as the delete finished: its body is already settled.
+        await operation();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        throw fired;
+      }
       void operation().catch(() => undefined);
       throw fired;
     });
@@ -438,6 +447,39 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     expect(result.actualCounts['deleteSkipped']).toBe(1);
     expect(result.state.resources['Gone']?.physicalId).toBe('Gone-1');
     expect(printed.warn.join('\n')).toContain('its delete did not finish within --resource-timeout');
+  });
+
+  it('gives up on a removal whose deadline fired and whose delete never ends: kept, and the deploy returns', async () => {
+    deadlineFiresOnGone();
+
+    const result = await deploy(makeEngine({ wait: { timeoutMs: 50, pollMs: 10 } }), { removed: ['Gone'] });
+
+    expect(result.actualCounts['deleteSkipped']).toBe(1);
+    expect(result.state.resources['Gone']?.physicalId).toBe('Gone-1');
+  });
+
+  it('an interrupt ends the wait for a removal whose deadline fired: kept', async () => {
+    deadlineFiresOnGone();
+    const engine = makeEngine({ wait: { timeoutMs: 60_000, pollMs: 10 } });
+    setTimeout(() => {
+      engine.interrupted = true;
+      engine.interruptCause = 'user';
+    }, 30);
+
+    const result = await deploy(engine, { removed: ['Gone'] });
+
+    expect(result.actualCounts['deleteSkipped']).toBe(1);
+    expect(result.state.resources['Gone']?.physicalId).toBe('Gone-1');
+  });
+
+  it('a removal whose delete settled before its deadline was read counts as deleted', async () => {
+    deadlineFiresOnGone('finished').release();
+
+    const result = await deploy(makeEngine(), { removed: ['Gone'] });
+
+    expect(result.actualCounts['deleted']).toBe(1);
+    expect(result.actualCounts['deleteSkipped']).toBe(0);
+    expect(result.state.resources['Gone']).toBeUndefined();
   });
 
   it("a force-quit during the deploy's own cleanup stops new deletes and journals nothing", async () => {
