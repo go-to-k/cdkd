@@ -178,25 +178,43 @@ export class NestedCleanupQueue {
       [...inFlight.values()].some(
         (running) => running === entry.stackName || isDescendantStack(running, entry.stackName)
       );
+    // A throw outside a pass's own guarded run (its `fail` or `abandon`, or
+    // the logger) ends the queue as the serial loop did: no further pass
+    // starts. Unlike a rejection mid-race, it surfaces only once every pass
+    // in flight settled, so none still holds its lock or writes its state
+    // after the caller took its error path.
+    let failure: { readonly error: unknown } | undefined;
+    const record = (error: unknown): void => {
+      failure ??= { error };
+    };
     const start = (index: number): void => {
       const [entry] = waiting.splice(index, 1);
-      const task: Promise<void> = runOne(entry!).finally(() => inFlight.delete(task));
+      const task: Promise<void> = runOne(entry!)
+        .catch(record)
+        .finally(() => inFlight.delete(task));
       inFlight.set(task, entry!.stackName);
     };
-    while (waiting.length > 0 || inFlight.size > 0) {
-      for (let index = 0; index < waiting.length && inFlight.size < limit;) {
-        if (context.interrupted()) {
-          for (const rest of waiting.splice(0)) rest.abandon('interrupted');
-          break;
+    while (inFlight.size > 0 || (failure === undefined && waiting.length > 0)) {
+      if (failure === undefined) {
+        try {
+          for (let index = 0; index < waiting.length && inFlight.size < limit;) {
+            if (context.interrupted()) {
+              for (const rest of waiting.splice(0)) rest.abandon('interrupted');
+              break;
+            }
+            if (mustWait(waiting[index]!)) index++;
+            else start(index);
+          }
+          // Never reached: names order the passes without a cycle. Run the
+          // oldest rather than stall.
+          if (inFlight.size === 0 && waiting.length > 0) start(0);
+        } catch (error) {
+          record(error);
         }
-        if (mustWait(waiting[index]!)) index++;
-        else start(index);
       }
-      // Never reached: names order the passes without a cycle. Run the
-      // oldest rather than stall.
-      if (inFlight.size === 0 && waiting.length > 0) start(0);
       if (inFlight.size > 0) await Promise.race(inFlight.keys());
     }
+    if (failure !== undefined) throw failure.error;
     return { updatePartial, nestedUpdatePartial, updatedToPartial };
   }
 

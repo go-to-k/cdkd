@@ -29,7 +29,12 @@ function harness() {
   const abandoned: Array<[string, CleanupAbandonCause]> = [];
   const add = (
     stackName: string,
-    options: { producer?: true; outcome?: NestedCleanupOutcome; failOutcome?: NestedCleanupOutcome } = {}
+    options: {
+      producer?: true;
+      outcome?: NestedCleanupOutcome;
+      failOutcome?: NestedCleanupOutcome;
+      failThrows?: Error;
+    } = {}
   ): void => {
     queue.enqueue({
       stackName,
@@ -53,7 +58,10 @@ function harness() {
           });
         }),
       abandon: (why) => abandoned.push([stackName, why]),
-      fail: () => options.failOutcome ?? { updatePartial: 0 },
+      fail: () => {
+        if (options.failThrows !== undefined) throw options.failThrows;
+        return options.failOutcome ?? { updatePartial: 0 };
+      },
     });
   };
   const logger = { info: vi.fn(), warn: vi.fn() };
@@ -67,15 +75,15 @@ function harness() {
     started: () => events.filter((e) => e.startsWith('start ')).map((e) => e.slice(6)),
     /** Lets every started pass reach its gate. */
     settle: async (): Promise<void> => {
-      for (let i = 0; i < 5; i++) await Promise.resolve();
+      for (let i = 0; i < 20; i++) await Promise.resolve();
     },
     open: async (stackName: string): Promise<void> => {
       gates.get(stackName)!.open();
-      for (let i = 0; i < 5; i++) await Promise.resolve();
+      for (let i = 0; i < 20; i++) await Promise.resolve();
     },
     fail: async (stackName: string, error: Error): Promise<void> => {
       gates.get(stackName)!.fail(error);
-      for (let i = 0; i < 5; i++) await Promise.resolve();
+      for (let i = 0; i < 20; i++) await Promise.resolve();
     },
   };
 }
@@ -279,6 +287,34 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     await h.open('P');
 
     expect(await done).toEqual({ updatePartial: 3, nestedUpdatePartial: 2, updatedToPartial: 1 });
+  });
+
+  it('a throw outside a pass surfaces only after every pass in flight settled, and starts no other', async () => {
+    const h = harness();
+    const broken = new Error('fail path broke');
+    h.add('R~A', { failThrows: broken });
+    h.add('R~B');
+    h.add('R~C');
+
+    let settled: 'pending' | 'resolved' | 'rejected' = 'pending';
+    const done = h.queue.runAll({ interrupted: () => false }, h.logger, 2).then(
+      () => void (settled = 'resolved'),
+      (error: unknown) => {
+        settled = 'rejected';
+        throw error;
+      }
+    );
+    await h.settle();
+    expect(h.started()).toEqual(['R~A', 'R~B']);
+
+    await h.fail('R~A', new Error('boom'));
+    // R~B still runs (its lock held): the queue has not answered yet, and R~C never starts.
+    expect(settled).toBe('pending');
+    expect(h.started()).toEqual(['R~A', 'R~B']);
+
+    await h.open('R~B');
+    await expect(done).rejects.toBe(broken);
+    expect(h.started()).toEqual(['R~A', 'R~B']);
   });
 
   it('an empty queue answers at once', async () => {
