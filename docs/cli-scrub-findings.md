@@ -142,8 +142,8 @@ A current cdkd records an empty `noEchoLeaves` on a record it positioned and
 found no `NoEcho` value in, so a record with no `noEchoLeaves` at all is one
 no such writer positioned. A deploy writes it on a live record, and on an
 orphan or superseded record whose properties that same deploy wrote from its
-template; a record carried over from an earlier save keeps what it had. This finding makes `--fail` exit `1`, and the stack
-is not reported clean. A cdkd release before that change also wrote no
+template; a record carried over from an earlier save keeps what it had.
+This finding makes `--fail` exit `1`, and the stack is not reported clean. A cdkd release before that change also wrote no
 positions for a record that has none, so such a record may well be clean, but
 nothing in state says which.
 

@@ -542,10 +542,10 @@ export function withAttemptedItemsMasked<R extends ResourceState>(
  *   `markEmpty` (the live record's save, and a dropped record's when this
  *   deploy resolved its logical id as its type, go-to-k/cdkd#7224) for a bag
  *   this deploy WROTE from today's template. Any other bag may be of another
- *   template generation: a carried orphan or superseded record, a journal's previous record, a
- *   failed update's kept bag, or a record this deploy never reached (no
- *   template bag either way, so "unchanged" cannot be told from "not
- *   reached" here). Today's template proves nothing about it, so it keeps an
+ *   template generation: a carried orphan or superseded record, a journal's
+ *   previous record, a failed update's kept bag, or a record this deploy
+ *   never reached (no template bag either way, so "unchanged" cannot be told
+ *   from "not reached" here). Today's template proves nothing about it, so it keeps an
  *   empty field it already had, and gains none.
  */
 export function applyNoEchoPersist(
