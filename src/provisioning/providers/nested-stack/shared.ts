@@ -29,10 +29,10 @@ import {
  *
  * go-to-k/cdkd#7209: it also holds the child's removed resources whose
  * deletes wait in the root's cleanup queue (`DeployResult.queuedRemovals`),
- * so one that cleanup keeps, or never reaches, is retried the same way. The
- * root takes its own row's share back off once they are deleted; a deeper
- * row (or the root's row under a held producer's cleanup, whose record is
- * already saved) keeps it, which re-runs that child once, with no change.
+ * so one that cleanup keeps, or never reaches, is retried the same way. Once
+ * they are deleted every ancestor's row takes its share back off: the root's
+ * in memory, any other in that stack's own queued pass, which a stack with
+ * such descendants queues even with nothing of its own to delete.
  *
  * No CloudFormation property name contains `:`, so the key cannot shadow a
  * real one, and no template can declare it.
