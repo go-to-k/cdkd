@@ -13,6 +13,14 @@ export interface CcReadBackDefault {
    * declared value is the user's and is sent as before.
    */
   readonly anyValueWhenUndeclared?: true;
+  /**
+   * The listed value is one the update ALWAYS refuses (a placeholder model
+   * validation rejects), so an ancestor op carrying it is pruned whatever the
+   * live model holds. Without it the prune also needs the live model to hold
+   * the value: a real setting such as OpenSearch's `"false"` may be a value the
+   * template is changing TO, which a prune would silently drop.
+   */
+  readonly pruneWhateverLive?: true;
 }
 
 /**
@@ -74,6 +82,7 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
   ].map((member) => ({
     path: ['ResponseHeadersPolicyConfig', 'SecurityHeadersConfig', member],
     value: {},
+    pruneWhateverLive: true as const,
   })),
   'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
   'AWS::OpenSearchService::Domain': [
@@ -123,9 +132,10 @@ function valueAt(bag: unknown, path: readonly string[]): unknown {
  *
  * Where an `add` / `replace` op on an ANCESTOR carries the listed value at the
  * path (`drift --revert` replacing a whole config with its read-back snapshot,
- * go-to-k/cdkd#7212), the path is pruned from a copy of the op's value instead,
- * whatever the live model holds there: the op would send the refused value
- * either way, and a header enabled out of band must still be reverted.
+ * go-to-k/cdkd#7212), the path is pruned from a copy of the op's value instead
+ * when the live model holds that value too, or whatever it holds for a
+ * `pruneWhateverLive` entry (a header enabled out of band must still be
+ * reverted).
  *
  * Every other type, an empty patch, or nothing to change returns the same
  * array.
@@ -152,6 +162,9 @@ export function withCcReadBackDefaultRemovals(
       if (op.op !== 'add' && op.op !== 'replace') continue;
       const rest = path.slice(pointerSegments(op.path).length);
       if (!isDeepStrictEqual(valueAt(op.value, rest), entry.value)) continue;
+      if (!entry.pruneWhateverLive && !isDeepStrictEqual(valueAt(liveModel, path), entry.value)) {
+        continue;
+      }
       const pruned: JsonPatchOp = { ...op, value: withoutPath(op.value, rest) };
       out = out.map((o, i) => (i === ancestor ? pruned : o));
       continue;

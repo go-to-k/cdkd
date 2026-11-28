@@ -199,6 +199,21 @@ describe('withCcReadBackDefaultRemovals: AWS::CloudFront::ResponseHeadersPolicy 
   });
 });
 
+describe('withCcReadBackDefaultRemovals: an ancestor op on a real setting (go-to-k/cdkd#7212 review)', () => {
+  it('keeps an OpenSearch AdvancedOptions change TO the measured value while live holds another', () => {
+    const live = {
+      DomainName: 'd',
+      AdvancedOptions: { override_main_response_version: 'true' },
+    };
+    const patch: JsonPatchOp[] = [
+      { op: 'replace', path: '/AdvancedOptions', value: { override_main_response_version: 'false' } },
+    ];
+    expect(
+      withCcReadBackDefaultRemovals('AWS::OpenSearchService::Domain', patch, {}, live)
+    ).toBe(patch);
+  });
+});
+
 describe('CloudControlProvider.update wiring: AWS::AutoScaling::ScheduledAction (go-to-k/cdkd#7212)', () => {
   let sentPatch: JsonPatchOp[] | undefined;
 
