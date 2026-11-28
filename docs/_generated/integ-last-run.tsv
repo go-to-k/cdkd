@@ -397,7 +397,7 @@ no-wait-cr-nat-egress	2026-11-24T20:15:56Z	PASS	872	verify.sh	rc ok, orph clean;
 no-wait-getatt-rds-endpoint	2026-11-24T20:15:56Z	PASS	474	verify.sh	rc ok, orph clean; GetAtt endpoint readiness wait
 nodejs-function	2026-11-04T05:36:33Z	PASS	79	verify.sh	batch 4; rc ok, 0 orph
 noecho-named-producer	2026-11-04T19:47:52Z	PASS	105	verify.sh	rc ok, orph clean
-noecho-parameter-masking	2026-11-28T12:29:33Z	PASS	1438	verify.sh	rc ok, orph clean, 0 versions, PR7200 @42af0d727
+noecho-parameter-masking	2026-11-28T20:53:57Z	PASS	1418	verify.sh	rc ok, orph clean
 noecho-restapi-body-mac	2026-11-13T16:57:39Z	PASS	117	verify.sh	rc ok, orph clean
 opensearch-domain-getatt	2026-11-28T19:31:27Z	PASS	1764	verify.sh	rc ok, orph clean
 orphan-getatt-takeover	2026-11-07T11:44:37Z	PASS	211	verify.sh	rc ok, orph clean, PR #5991 subnet orphan live attrs
@@ -457,7 +457,7 @@ replacement-immutable-name	2026-11-16T08:22:27Z	PASS	140	verify.sh	rc ok, orph c
 replacement-rename-onto-holder	2026-11-16T08:22:27Z	PASS	636	verify.sh	rc ok, orph clean (#6374 sweep)
 require-approval-broadening	2026-11-04T17:48:59Z	PASS	81	verify.sh	rc ok, destroy 0 errors, orph clean (state keys + IAM/Lambda/log groups), own state bucket; main-based re-run on wrasse
 retain-orphan-redeploy	2026-11-20T19:04:37Z	PASS	201	verify.sh	rc ok, orph clean, own state bucket, head 870be8d13 (#6702)
-retain-orphan-secret	2026-11-28T04:02:07Z	PASS	130	verify.sh	rc 0, 0 orphans, 0 versions; #7167 @65fe4a6ae
+retain-orphan-secret	2026-11-28T20:53:57Z	PASS	134	verify.sh	rc ok, orph clean
 rollback-attribute-only-revert	2026-11-18T05:18:35Z	PASS	90	verify.sh	rc ok, orph clean (PR #6531)
 rollback-command	2026-11-24T14:31:41Z	PASS	890	verify.sh	rc ok, orph clean (#6933 sweep)
 rollback-cross-region-secret	2026-11-20T11:50:48Z	PASS	298	verify.sh	PR6652 be63cc056, us-west-2+us-east-1; own state bucket (deleted); rc 0, kept identity x2, orph clean
@@ -506,7 +506,7 @@ schema-v6-to-v7-migration	2026-11-28T13:30:37Z	PASS	92	verify.sh	#7201 shape-der
 schema-v7-to-v8-migration	2026-11-28T13:17:14Z	PASS	173	verify.sh	#7201 shape-derived version (16), rc ok, orph clean, 0 versions
 schema-v8-to-v9-migration	2026-11-28T13:23:49Z	PASS	297	verify.sh	#7201 shape-derived version (16), rc ok, orph clean, 0 versions
 schema-v9-to-v10-migration	2026-11-28T13:27:50Z	PASS	198	verify.sh	#7201 shape-derived version, 54 assertions, rc ok, orph clean, 0 versions
-scrub-nested-child	2026-11-28T04:07:01Z	PASS	256	verify.sh	rc 0, 0 orphans, 0 versions; #7167 @65fe4a6ae
+scrub-nested-child	2026-11-28T20:53:57Z	PASS	255	verify.sh	rc ok, orph clean
 sdk-ccapi-crossref	2026-11-18T22:09:14Z	PASS	136	verify.sh	rc ok, destroy 0 errors, orph clean; Discoverer as the CC type; at f07e65185 (#6579)
 sdk-to-cc-autoroute	2026-11-07T08:40:09Z	PASS	235	verify.sh	PR #5946 f7e8b6577 rc ok, orph clean
 sdk-to-cc-identifier	2026-11-25T06:59:42Z	PASS	70	verify.sh	rc ok, orph clean; rerun at dc81f732f (#6976)
@@ -557,7 +557,7 @@ stepfunctions-sync-managed-rule	2026-11-10T13:24:25Z	PASS	100	verify.sh	rc ok, o
 stream-delete-redeploy	2026-11-26T03:14:44Z	PASS	977	verify.sh	PR7013 2de5a0442 us-east-1 rc ok, orph clean
 subnet-mappublicip-removal	2026-11-15T12:58:41Z	PASS	90	verify.sh	rc ok, orph clean; #6342 pre-fix RED at remove phase
 superseded-sg-destroy-order	2026-11-27T06:52:52Z	PASS	616	verify.sh	rc ok, orph clean; #7096 ad018a99d
-superseded-stage-equal-id	2026-11-27T06:52:52Z	PASS	216	verify.sh	rc ok, orph clean (state, APIGW domain, ACM); #7096 ad018a99d
+superseded-stage-equal-id	2026-11-28T20:53:57Z	PASS	230	verify.sh	rc ok, orph clean
 synthetics-canary	2026-11-18T13:56:57Z	PASS	175	verify.sh	rc ok, orph clean; marker re-set after comment-only commit e44c0ae38 (#6553 PR #6554)
 tags-propagation	2026-11-23T19:48:57Z	PASS	396	verify.sh	rc ok, orph clean; #6886 deploy --tags replaces stack tags
 termination-protection	2026-11-05T10:11:05Z	PASS	60	verify.sh	rc ok, orph clean
