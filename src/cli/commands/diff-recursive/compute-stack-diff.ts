@@ -84,6 +84,7 @@ import { previewNoEchoMacChanges } from './noecho-macs.js';
 import { markProducerTaint, recordProducerPreview } from '../../../analyzer/cross-stack-preview.js';
 import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
+import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
 
 /**
  * Compute the per-resource diff for one stack: `currentState` (cdkd state)
@@ -548,7 +549,10 @@ export async function computeStackDiff(
       },
       options.forcedNestedChildRuns,
       // go-to-k/cdkd#6437: the deploy's diff takes the same flag.
-      options.updatePolicy === true
+      options.updatePolicy === true,
+      // go-to-k/cdkd#7316: the renames the deploy's provider makes, in the
+      // `--prefix-user-supplied-names` scope `diff.ts` sets as the deploy does.
+      prefixRenameIdsForPlan(stackName, stateForDiff)
     );
   // go-to-k/cdkd#6871: the rows the deploy updates for their child's tags, then
   // go-to-k/cdkd#7089's `--replace-resource` plan, as the deploy's flow runs them.

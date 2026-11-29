@@ -34,6 +34,7 @@ import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
+import { markPrefixRenames } from './prefix-rename.js';
 import {
   holdsStaleNoEchoLeafAt,
   maskUnmovedRedactionMasks,
@@ -172,7 +173,12 @@ export async function calculateDiff(
    * replacement (`markUpdatePolicyReplacements`). Absent / `false`: no
    * policy replaces anything, as before.
    */
-  updatePolicy?: boolean
+  updatePolicy?: boolean,
+  /**
+   * go-to-k/cdkd#7316: the records a dropped stack-name prefix renames on
+   * their next update (`prefixRenameIdsForPlan`). Absent: none.
+   */
+  prefixRenames?: ReadonlySet<string>
 ): Promise<Map<string, ResourceChange>> {
   const changes = new Map<string, ResourceChange>();
 
@@ -700,6 +706,14 @@ export async function calculateDiff(
   )) {
     forcedReplacements.add(logicalId);
   }
+  // go-to-k/cdkd#7316: a row its provider renames, and its readers.
+  const prefixRenamed = new Set<string>();
+  const markRenames = (): boolean => {
+    const added = markPrefixRenames(changes, currentResources, prefixRenames, prefixRenamed);
+    for (const logicalId of added) forcedReplacements.add(logicalId);
+    return added.length > 0;
+  };
+  markRenames();
 
   // Propagate replacements to dependents (issue #807): a dependent whose
   // only "change" is a Ref / Fn::GetAtt to a resource that will be
@@ -772,24 +786,27 @@ export async function calculateDiff(
   // place under UpdatePolicy EnableVersionUpgrade.
   keepVersionUpgradeInPlace(changes, desiredTemplate);
   do {
-    if (updatePolicy === true) {
-      markUpdatePolicyReplacements(changes, desiredTemplate);
-    }
-    this.promoteReplacementDependents(
-      changes,
-      desiredTemplate,
-      syntheticCreateOnlyPaths,
-      forcedReplacements
+    do {
+      if (updatePolicy === true) {
+        markUpdatePolicyReplacements(changes, desiredTemplate);
+      }
+      this.promoteReplacementDependents(
+        changes,
+        desiredTemplate,
+        syntheticCreateOnlyPaths,
+        forcedReplacements
+      );
+    } while (
+      this.promoteInPlaceAttributeDependents(
+        changes,
+        desiredTemplate,
+        rawGetAttRefs,
+        syntheticCreateOnlyPaths,
+        freshParameters
+      )
     );
-  } while (
-    this.promoteInPlaceAttributeDependents(
-      changes,
-      desiredTemplate,
-      rawGetAttRefs,
-      syntheticCreateOnlyPaths,
-      freshParameters
-    )
-  );
+    // A promoted reader the provider renames is replaced too (go-to-k/cdkd#7316).
+  } while (markRenames());
   // After the replacement passes: a resource the engine replaces anyway is
   // not marked (go-to-k/cdkd#6509).
   dropSupersededProviderReplacements(changes);

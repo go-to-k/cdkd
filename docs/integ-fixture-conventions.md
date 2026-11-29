@@ -644,7 +644,11 @@ default, so the omission lands in one of two wrong places:
   Point `STATE_BUCKET` anywhere else (a per-run isolated bucket, a
   second-account run, the legacy region-suffixed bucket) and the sweep silently
   no-ops: destroys nothing, reports success, and only the fixture's own
-  tag-based AWS sweeps clean up.
+  tag-based AWS sweeps clean up. The same coincidence hides elsewhere: a
+  cross-account producer read from the default bucket while its consumer used
+  `STATE_BUCKET` ([#7308](https://github.com/go-to-k/cdkd/issues/7308)), and an account-id grep matching the bucket name
+  echoed in a remedy ([#7309](https://github.com/go-to-k/cdkd/issues/7309)). A fixture names `STATE_BUCKET` everywhere it
+  means the harness bucket, and names the default bucket only on purpose.
 
 Either way the state record survives and wedges the next run of that fixture.
 

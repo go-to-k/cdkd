@@ -7351,6 +7351,7 @@
       "resourceType": "AWS::IAM::ManagedPolicy",
       "integs": [
         "cc-to-sdk-reroute-common-types",
+        "diff-prefix-migration",
         "drift-revert",
         "drift-verbatim-readback",
         "generated-name-lifecycle",
@@ -7371,6 +7372,9 @@
       "signals": {
         "cc-to-sdk-reroute-common-types": [
           "l1",
+          "literal"
+        ],
+        "diff-prefix-migration": [
           "literal"
         ],
         "drift-revert": [
@@ -7551,6 +7555,7 @@
         "deep-getatt-chains",
         "destroy-interrupt",
         "diff-intrinsic-target-change",
+        "diff-prefix-migration",
         "diff-superseded-old-copy",
         "dlm-lifecycle-policy",
         "docdb-neptune",
@@ -7778,6 +7783,10 @@
         ],
         "diff-intrinsic-target-change": [
           "l2"
+        ],
+        "diff-prefix-migration": [
+          "l2",
+          "literal"
         ],
         "diff-superseded-old-copy": [
           "l2"
@@ -8181,6 +8190,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "cc-to-sdk-reroute-common-types-2",
+        "diff-prefix-migration",
         "drift-verbatim-readback",
         "iam-access-key",
         "iam-managed-policy",
@@ -8199,6 +8209,10 @@
         ],
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
+          "literal"
+        ],
+        "diff-prefix-migration": [
+          "l2",
           "literal"
         ],
         "drift-verbatim-readback": [

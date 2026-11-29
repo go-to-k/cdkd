@@ -17,6 +17,7 @@ import { nodeHasChanges, unreadableCount } from './tree.js';
 import { outputNameRow } from './json.js';
 import { LEGACY_HANDLE_HEAL_REASON } from '../../../analyzer/diff-calculator/legacy-handle-heal.js';
 import { providerReplacementOldDeleted } from '../../../analyzer/diff-calculator/provider-replacement.js';
+import { PREFIX_RENAME_REASON } from '../../../analyzer/diff-calculator/prefix-rename.js';
 import { PLANNED_EARLY_DELETE_CONSEQUENCE } from '../../../deployment/rollback-executor/early-deleted-old.js';
 
 /** The name the human preview prints for each {@link UnreadableContainer}. */
@@ -228,10 +229,18 @@ export function renderChangeLines(
           // succeeds, so say what a failed deploy's rollback lacks. The
           // template type is the record's here: `providerReplacementReason`
           // marks no record of another type, as `plannedEarlyDelete` checks.
-          const early = providerReplacementOldDeleted(change.resourceType);
+          const early = providerReplacementOldDeleted(
+            change.resourceType,
+            change.providerReplacement
+          );
+          // go-to-k/cdkd#7316: a prefix rename creates the new copy first.
+          const order =
+            change.providerReplacement === PREFIX_RENAME_REASON
+              ? 'created under the new name, then the old one deleted'
+              : 'deleted, then created again';
           logFn(
             `      [requires replacement: ${stripForDisplay(change.providerReplacement)}; ` +
-              `deleted, then created again]` +
+              `${order}]` +
               (early !== undefined ? ` — ${PLANNED_EARLY_DELETE_CONSEQUENCE}` : '')
           );
         }

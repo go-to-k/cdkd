@@ -6,12 +6,13 @@ import { serializePrompt } from './confirm-prompt.js';
 import {
   PATTERN_B_NAME_OPTIONS,
   PATTERN_B_NAME_PROPERTIES,
-  PATTERN_B_RESOURCE_TYPES,
   generateResourceName,
+  getCurrentSkipPrefix,
   withSkipPrefix,
   withStackScope,
 } from '../../provisioning/resource-name.js';
 import type { StackState } from '../../types/state.js';
+import type { DestructiveChange } from '../../analyzer/destructive-changes.js';
 
 /**
  * A pending REPLACEMENT predicted by the `--no-prefix-user-supplied-names`
@@ -29,14 +30,57 @@ export interface PendingRename {
   newPhysicalId: string;
 }
 
+/** Where a type's physical id carries the physical name. */
+interface PhysicalNameShape {
+  /** The name the id carries, or `undefined` when the id is not in this shape. */
+  nameOf: (physicalId: string) => string | undefined;
+  /** The same id under another name. */
+  withName: (physicalId: string, name: string) => string;
+}
+
+const NAME_IS_ID: PhysicalNameShape = { nameOf: (id) => id, withName: (_id, name) => name };
+
+/**
+ * go-to-k/cdkd#7316: the Pattern B types whose provider `update()` re-derives
+ * the physical name and re-creates the resource when it differs from the
+ * recorded one (`iam-role/update.ts`, `iam-managed-policy/update.ts`), and how
+ * each one's physical id carries the name. The other Pattern B types keep the
+ * recorded name on every update (IAM `UpdateUser` / `UpdateGroup` send only a
+ * new path, an instance profile cannot be renamed, and an ELBv2 load balancer
+ * or target group update never reads the name), so the prefix migration
+ * replaces none of them and none is flagged.
+ *
+ * A managed policy's id is its ARN, `arn:<partition>:iam::<account>:policy/<path><name>`:
+ * the name is the segment after the last `/`, as `derivePolicyNameFromArn`
+ * reads it.
+ */
+const RENAMED_ON_UPDATE: ReadonlyMap<string, PhysicalNameShape> = new Map([
+  ['AWS::IAM::Role', NAME_IS_ID],
+  [
+    'AWS::IAM::ManagedPolicy',
+    {
+      nameOf: (arn: string) => {
+        if (!arn.startsWith('arn:') || !arn.includes(':policy/')) return undefined;
+        return arn.split('/').at(-1);
+      },
+      withName: (arn: string, name: string) => [...arn.split('/').slice(0, -1), name].join('/'),
+    },
+  ],
+]);
+
 /**
  * Inspect `state` and return the list of Pattern B resources whose
- * `physicalId` starts with `${stackName}-` AND was originally given a
+ * physical name starts with `${stackName}-` AND was originally given a
  * user-supplied physical name (state's recorded `properties[<NameField>]`
- * is set). These are the resources whose next deploy under the v0.94.0
- * default would silently propose REPLACEMENT, because the new template
- * intent is the unprefixed user-supplied name. The caller surfaces them
- * via {@link promptMigrationConfirm} before any provider call runs.
+ * is set). These are the resources whose next update under the v0.94.0
+ * default REPLACES them, because the new template intent is the unprefixed
+ * user-supplied name. The deploy surfaces them via
+ * {@link promptMigrationConfirm} before any provider call runs, and the
+ * diff each of them plans as an UPDATE marks it a replacement
+ * ({@link prefixRenameIdsForPlan}). Only the types in
+ * {@link RENAMED_ON_UPDATE} are considered, and the name is read out of the
+ * physical id (a managed policy's ARN) before it is compared
+ * (go-to-k/cdkd#7316).
  *
  * **Why the user-supplied gate** (load-bearing): Pattern B types accept
  * BOTH user-supplied names (`new iam.Role(this, 'X', { roleName: 'foo' })`)
@@ -92,14 +136,18 @@ export function findPendingPrefixRenames(
 ): PendingRename[] {
   if (!state) return [];
 
-  const patternB = new Set<string>(PATTERN_B_RESOURCE_TYPES);
-  const prefix = `${stackName}-`;
   const out: PendingRename[] = [];
 
   for (const [logicalId, resource] of Object.entries(state.resources)) {
-    if (!patternB.has(resource.resourceType)) continue;
+    // go-to-k/cdkd#7316: only a type whose `update()` re-derives its name.
+    const shape = RENAMED_ON_UPDATE.get(resource.resourceType);
+    if (shape === undefined) continue;
     if (typeof resource.physicalId !== 'string') continue;
-    if (!resource.physicalId.startsWith(prefix)) continue;
+    const recordedName = shape.nameOf(resource.physicalId);
+    // No raw `${stackName}-` pre-filter: a nested child's scope name
+    // `Parent~Child` is sanitized to `Parent-Child-` in the name it generated,
+    // so only the exact `legacyName` comparison below decides.
+    if (recordedName === undefined) continue;
 
     // Gate on user-supplied. The deploy engine only drops the prefix
     // for resources whose name property was explicitly set in CDK
@@ -149,22 +197,42 @@ export function findPendingPrefixRenames(
     // equals `newName`. The old code blindly stripped the prefix, mis-predicted
     // `MyStack-role` -> `role`, and forced a spurious REPLACEMENT prompt that
     // hard-failed every in-place update in non-interactive runs.
-    if (resource.physicalId === newName) continue;
+    if (recordedName === newName) continue;
 
-    // A REPLACE pends only when the recorded physicalId is the genuine legacy
+    // A REPLACE pends only when the recorded name is the genuine legacy
     // auto-prefixed form AND that differs from the new (unprefixed) form.
-    if (resource.physicalId !== legacyName) continue;
+    if (recordedName !== legacyName) continue;
     if (legacyName === newName) continue; // prefix made no difference — nothing to migrate
 
     out.push({
       logicalId,
       resourceType: resource.resourceType,
       oldPhysicalId: resource.physicalId,
-      newPhysicalId: newName,
+      newPhysicalId: shape.withName(resource.physicalId, newName),
     });
   }
 
   return out;
+}
+
+/**
+ * go-to-k/cdkd#7316: the logical ids of `stackName`'s pending renames, for
+ * the diff calculator to mark each one it plans as an UPDATE a replacement
+ * (`markPrefixRenames`), or `undefined` when the run keeps the legacy prefix
+ * (`withSkipPrefix(false)`, the scope `cdkd deploy` and `cdkd diff` set from
+ * `--prefix-user-supplied-names` and its env / cdk.json spellings): then a
+ * provider derives the recorded name and nothing is renamed.
+ *
+ * Every stack, a nested child included: its engine derives names in the same
+ * scope. From records alone, no AWS call.
+ */
+export function prefixRenameIdsForPlan(
+  stackName: string,
+  state: StackState | undefined
+): ReadonlySet<string> | undefined {
+  if (!getCurrentSkipPrefix()) return undefined;
+  const ids = findPendingPrefixRenames(stackName, state).map((r) => r.logicalId);
+  return ids.length > 0 ? new Set(ids) : undefined;
 }
 
 /**
@@ -234,25 +302,50 @@ export async function promptMigrationConfirm(
   });
 }
 
+/** The engine hooks {@link createPrefixMigrationGate} builds. */
+export interface PrefixMigrationGate {
+  /** `DeployEngineOptions.onCurrentStateLoaded`: finds the pending renames. */
+  stateLoaded: (stackName: string, state: StackState | undefined) => Promise<void>;
+  /** `DeployEngineOptions.onDestructivePlan`: warns and asks about the ones the plan replaces. */
+  destructivePlan: (
+    stackName: string,
+    destructive: readonly DestructiveChange[],
+    stage?: 'late'
+  ) => Promise<void>;
+  /**
+   * `DeployEngineOptions.destructivePlanPrompted`: whether the plan-time
+   * question was asked (it may have waited on the user), so the engine reads
+   * its generated-name lookups again, as after `--require-approval`'s.
+   */
+  prompted: (stackName: string) => boolean;
+}
+
 /**
- * Build the `DeployEngineOptions.onCurrentStateLoaded` gate that runs the
- * prefix-migration check, or `undefined` when the check is inactive
- * (`skipPrefix === false`, i.e. the user opted back in to legacy prefixing).
+ * Build the engine hooks that run the prefix-migration check, or `undefined`
+ * when the check is inactive (`skipPrefix === false`, i.e. the user opted
+ * back in to legacy prefixing).
  *
  * Why a gate rather than a pre-lock `getState`: prefix-skipping has been the
  * default since v0.94.0, so the previous shape issued an S3 GET on EVERY
  * deploy of EVERY stack — including brand-new stacks with no state at all —
  * and the deploy engine then read the very same object again immediately
- * after taking the lock. Running as the engine's post-lock gate reuses that
- * read. The contract the check actually depends on ("surface this before any
- * provider call runs") is preserved: the engine invokes the gate immediately
- * after loading state and before parsing, diffing, or provisioning anything.
- * Reading under the lock is also strictly more authoritative — no concurrent
- * deploy can mutate the state between the check and the diff it predicts.
+ * after taking the lock. Running on the engine's post-lock state read reuses
+ * that read, and no concurrent deploy can mutate the state between the check
+ * and the diff it predicts.
+ *
+ * go-to-k/cdkd#7316: the warning and the question come at the PLAN
+ * (`onDestructivePlan`, after the diff, before any provider call), for the
+ * pending renames the plan replaces: the diff marks each one it updates
+ * (`markPrefixRenames`). A pending rename the plan leaves unchanged is not
+ * renamed by this deploy, so it is not asked about; before, every one was,
+ * and a non-interactive deploy that changed none of them was refused. At
+ * the `late` stage (a replacement only AWS proved, mid-deploy, such as a
+ * `NoEcho` value the plan could not read) a rename not yet listed is warned
+ * about without the question: the deploy is already under way, and
+ * `--require-approval` asks its own late question.
  *
  * Declining the prompt raises {@link DeployCancelledError}, which the deploy
- * CLI unwinds quietly (no error output, no FAILED run event) — matching the
- * plain early `return` the pre-lock version used.
+ * CLI unwinds quietly (no error output, no FAILED run event).
  *
  * The gate is scoped to `stackName`: nested-stack children inherit the parent
  * engine's option object, and the check is deliberately top-level-only (it was
@@ -262,17 +355,43 @@ export function createPrefixMigrationGate(opts: {
   stackName: string;
   skipPrefix: boolean;
   yes?: boolean;
-}): ((stackName: string, state: StackState | undefined) => Promise<void>) | undefined {
+}): PrefixMigrationGate | undefined {
   if (!opts.skipPrefix) return undefined;
-  return async (gateStackName: string, state: StackState | undefined): Promise<void> => {
-    if (gateStackName !== opts.stackName) return;
-    const pending = findPendingPrefixRenames(opts.stackName, state);
-    if (pending.length === 0) return;
-    const proceed = await promptMigrationConfirm(pending, {
-      ...(opts.yes !== undefined && { yes: opts.yes }),
-    });
-    if (!proceed) {
-      throw new DeployCancelledError();
-    }
+  let pending: PendingRename[] = [];
+  let asked = false;
+  return {
+    stateLoaded: async (gateStackName, state) => {
+      if (gateStackName !== opts.stackName) return;
+      pending = findPendingPrefixRenames(opts.stackName, state);
+    },
+    prompted: (gateStackName) => gateStackName === opts.stackName && asked,
+    destructivePlan: async (gateStackName, destructive, stage) => {
+      if (gateStackName !== opts.stackName) return;
+      // A ceiling (`MAY_REPLACE`) still hands the row to its provider, which renames it.
+      const replaced = new Set(
+        destructive
+          .filter(
+            (c) =>
+              c.stackName === opts.stackName &&
+              (c.impact === 'WILL_REPLACE' || c.impact === 'MAY_REPLACE')
+          )
+          .map((c) => c.logicalId)
+      );
+      const renames = pending.filter((r) => replaced.has(r.logicalId));
+      if (renames.length === 0) return;
+      // Each rename is listed once.
+      pending = pending.filter((r) => !replaced.has(r.logicalId));
+      if (stage === 'late') {
+        await promptMigrationConfirm(renames, { yes: true });
+        return;
+      }
+      asked = opts.yes !== true;
+      const proceed = await promptMigrationConfirm(renames, {
+        ...(opts.yes !== undefined && { yes: opts.yes }),
+      });
+      if (!proceed) {
+        throw new DeployCancelledError();
+      }
+    },
   };
 }

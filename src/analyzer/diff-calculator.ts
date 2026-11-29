@@ -100,7 +100,8 @@ export class DiffCalculator {
     noEchoCompare?: NoEchoCompareFn,
     readProvenance?: ReadProvenanceSources,
     forcedNestedChildRuns?: ReadonlySet<string>,
-    updatePolicy?: boolean
+    updatePolicy?: boolean,
+    prefixRenames?: ReadonlySet<string>
   ): Promise<Map<string, ResourceChange>> {
     return calculateDiff.call(
       this,
@@ -117,7 +118,8 @@ export class DiffCalculator {
       noEchoCompare,
       readProvenance,
       forcedNestedChildRuns,
-      updatePolicy
+      updatePolicy,
+      prefixRenames
     );
   }
 

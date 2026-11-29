@@ -660,8 +660,8 @@ export const deployOptions = [
       'Pattern B providers (IAM Role / User / Group / InstanceProfile / ManagedPolicy / ELBv2 ' +
       'LoadBalancer / TargetGroup). Enable via this flag, ' +
       'CDKD_PREFIX_USER_SUPPLIED_NAMES=true, or ' +
-      'cdk.json context.cdkd.prefixUserSuppliedNames=true. Applies to ' +
-      '`cdkd deploy` only.'
+      'cdk.json context.cdkd.prefixUserSuppliedNames=true. `cdkd diff` takes ' +
+      'the same flag to preview it.'
   ).default(false),
   // Note: the deprecated `--no-prefix-user-supplied-names` flag is NOT
   // declared as a separate Option. Commander's automatic `--no-X`
@@ -802,6 +802,20 @@ export const noLocalCustomResourcesOption = new Option(
  * neither leaves `updatePolicy` undefined and `resolveUpdatePolicy` falls
  * through to `cdk.json context.cdkd.updatePolicy`.
  */
+/**
+ * go-to-k/cdkd#7316: `cdkd diff` previews the naming `cdkd deploy` applies,
+ * resolved the same way (`resolveSkipPrefix`), so a stack last deployed with
+ * the legacy prefix shows the renames the default deploy makes.
+ */
+export const diffPrefixUserSuppliedNamesOption = new Option(
+  '--prefix-user-supplied-names',
+  'Preview deploy --prefix-user-supplied-names: keep the legacy stack-name prefix on ' +
+    'user-supplied physical names. Without it, a resource an earlier deploy named with ' +
+    'the prefix shows as the replacement the default deploy makes when it updates it. ' +
+    'Enable via this flag, CDKD_PREFIX_USER_SUPPLIED_NAMES=true, or ' +
+    'cdk.json context.cdkd.prefixUserSuppliedNames=true.'
+).default(false);
+
 export const diffUpdatePolicyOptions: readonly Option[] = [
   new Option(
     '--update-policy',
