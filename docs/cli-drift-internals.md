@@ -672,7 +672,13 @@ without its nested member (`ApiKeyValue`), and Cloud Control refused the model.
 - **Lookup.** The names come from one `DescribeType` lookup per region and
   type in `runRevert`, before the plan, and the paths come from that lookup's
   settled schema. The plan names every key sent this way ahead of the
-  confirmation prompt, and a failed lookup sends none.
+  confirmation prompt. A failed lookup is asked once more; when that fails
+  too, the resource is refused before any update (`writeOnlyUnknown` in
+  `runRevert`, counted with the refused-or-unresolvable resources), and the
+  plan says so (#7240). Sending none is never safe: Cloud Control validates
+  the read model it patches, so a BASIC connection's `Description`-only patch
+  is refused for the missing `Password` (measured), and a wholly write-only
+  key would take its default.
 
 ## Malformed records under `--accept` and `--revert`
 

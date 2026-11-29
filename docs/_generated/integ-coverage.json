@@ -12211,6 +12211,7 @@
         "cc-write-only-secret-version",
         "composite-stack",
         "cross-stack-secret-import",
+        "drift-revert-events-connection-basic",
         "drift-revert-nested-write-only",
         "drift-rotation-schedule-revert",
         "drift-verbatim-readback",
@@ -12256,6 +12257,9 @@
           "literal"
         ],
         "cross-stack-secret-import": [
+          "l2"
+        ],
+        "drift-revert-events-connection-basic": [
           "l2"
         ],
         "drift-revert-nested-write-only": [

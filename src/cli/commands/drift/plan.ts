@@ -13,6 +13,7 @@ import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outc
 import { acceptRefusalReason } from './redaction.js';
 import { findRevertPreservedTagKeys, findRevertUnbaselinedAwsKeys } from './revert-merge.js';
 import { deepEqualUnordered } from './revert-payload.js';
+import { writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import {
   isUndeclaredGrantScalarKey,
@@ -355,7 +356,12 @@ export function printRevertPlan(
    * Per drifted outcome, the template's write-only properties its Cloud
    * Control update also sends (go-to-k/cdkd#6498, `revertWriteOnlyResendNames`).
    */
-  writeOnlyResend?: ReadonlyMap<DriftedOutcome, readonly string[]>
+  writeOnlyResend?: ReadonlyMap<DriftedOutcome, readonly string[]>,
+  /**
+   * Drifted outcomes whose write-only lookup failed (go-to-k/cdkd#7240):
+   * `runRevert` refuses them, so the plan announces no update for them.
+   */
+  writeOnlyUnknown?: ReadonlySet<DriftedOutcome>
 ): void {
   for (const report of reports) {
     // Issue #2135: same exhaustive question `runRevert` asks, for the same
@@ -393,6 +399,10 @@ export function printRevertPlan(
               `Deploy a change to this resource first.`) +
             `\n`
         );
+        continue;
+      }
+      if (writeOnlyUnknown?.has(o) === true) {
+        out.write(`  ! ${reportResource(o)}: ${writeOnlyLookupFailedReason(o.resourceType)}\n`);
         continue;
       }
       const word = o.changes.length === 1 ? 'property path' : 'property paths';

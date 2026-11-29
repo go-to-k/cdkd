@@ -117,6 +117,14 @@ export async function runRevert(
   // confirmation) and the update read the same names. One lookup per region
   // and type, in that stack's own region scope, as the update's own is.
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
+  // go-to-k/cdkd#7240: Cloud Control routed outcomes whose lookup failed. The
+  // update cannot be built without it: the send bag is the readback, which
+  // holds no write-only value, so the update would either leave the template's
+  // out (a handler default applied, #6498; a model AWS refuses, as an
+  // EventBridge connection's `AuthParameters` without its password under a
+  // DescribeType throttle storm) or re-add a key readback-shaped. Refused
+  // before any update, in the plan and in the run.
+  const writeOnlyUnknown = new Set<DriftedOutcome>();
   const writeOnlyLookups = new Map<string, Map<string, Promise<ReadonlySet<string> | undefined>>>();
   await Promise.all(
     reports.flatMap((report) =>
@@ -137,13 +145,20 @@ export async function runRevert(
         }
         let lookup = byType.get(o.resourceType);
         if (!lookup) {
-          lookup = runWithStackAwsClients(scope.clients, () =>
-            tryGetTopLevelWriteOnlyProperties(o.resourceType)
-          );
+          // go-to-k/cdkd#7240: a failed lookup is asked once more (a fresh
+          // throttle-retry budget), then refuses the resource below.
+          lookup = runWithStackAwsClients(scope.clients, async () => {
+            const first = await tryGetTopLevelWriteOnlyProperties(o.resourceType);
+            return first ?? (await tryGetTopLevelWriteOnlyProperties(o.resourceType));
+          });
           byType.set(o.resourceType, lookup);
         }
         return [
           lookup.then((writeOnlyNames) => {
+            if (writeOnlyNames === undefined) {
+              writeOnlyUnknown.add(o);
+              return;
+            }
             const names = revertWriteOnlyResendNames(
               o.resourceType,
               record.properties,
@@ -157,7 +172,7 @@ export async function runRevert(
     )
   );
 
-  printRevertPlan(reports, out, lockRecovery, writeOnlyResend);
+  printRevertPlan(reports, out, lockRecovery, writeOnlyResend, writeOnlyUnknown);
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -317,6 +332,7 @@ export async function runRevert(
                   settledByRevert,
                   outcome,
                   writeOnlyResend: writeOnlyResend.get(outcome) ?? [],
+                  writeOnlyLookupFailed: writeOnlyUnknown.has(outcome),
                 });
               }
             )
@@ -703,4 +719,9 @@ export interface RevertDriftedOutcomeArgs {
    * from the lookup the plan printed; `[]` off a Cloud Control route.
    */
   writeOnlyResend: readonly string[];
+  /**
+   * The type's write-only lookup failed twice (go-to-k/cdkd#7240): the
+   * resource is refused before `provider.update`, as the plan said.
+   */
+  writeOnlyLookupFailed: boolean;
 }
