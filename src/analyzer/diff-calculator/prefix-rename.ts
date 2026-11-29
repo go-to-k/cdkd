@@ -30,9 +30,12 @@ export function prefixRenameReason(direction: PrefixRenameDirection): string {
  * `--require-approval destructive`, the plan's export and deferral checks)
  * sees one; a propagated change keeps its ceiling mark, so it stays "may be
  * replaced" until the deploy reads the value. A `NoEcho` promotion is left as
- * it is (the engine settles it with the value in hand): a row with only those
- * is "may be replaced", and the engine replaces it only if it sends an update.
- * Its id seeds the replacement pass, so its readers are promoted.
+ * it is, and a row with only those is not marked: such a promotion recurs on
+ * every deploy that passes the value, and the engine settles it with the value
+ * in hand, so the decision is made there (`routeUnplannedPrefixRename`: a
+ * late question and a create-first replacement when it sends an update), not
+ * a "may be replaced" row every plan would carry. Its id seeds the replacement
+ * pass, so its readers are promoted.
  *
  * `renames` comes from records alone (`prefixRenameIdsForPlan`). A `NO_CHANGE`
  * row, an attribute-only one, a record of another type, or one on Cloud
@@ -56,7 +59,7 @@ export function markPrefixRenames(
     if (change?.changeType !== 'UPDATE' || record === undefined) continue;
     if (record.resourceType !== change.resourceType || record.provisionedBy === 'cc-api') continue;
     const propertyChanges = change.propertyChanges ?? [];
-    if (propertyChanges.length === 0) continue;
+    if (!propertyChanges.some((pc) => pc.noEchoPromoted !== true)) continue;
     change.propertyChanges = propertyChanges.map((pc) =>
       pc.noEchoPromoted === true ? pc : { ...pc, requiresReplacement: true }
     );

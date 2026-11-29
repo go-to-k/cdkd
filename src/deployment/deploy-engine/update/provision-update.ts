@@ -790,16 +790,25 @@ export async function provisionUpdate(
   // rename the role or policy inside `update()`, deleting the old copy before
   // the deploy succeeds and whatever its `UpdateReplacePolicy`. A row whose
   // template changes the skips lowered (a `NoEcho` value AWS holds) still
-  // sends one, so the flag decides, not those changes. A Cloud Control record
-  // this update returns to its SDK provider is marked here, past its questions.
+  // sends one, so the flag decides, not those changes. A rename the plan did
+  // not mark (a NoEcho value that moved, a Cloud Control record returning to
+  // its SDK provider) is marked here, past its late questions.
   await routeUnplannedPrefixRename(engine, {
     stackName,
     logicalId,
     change,
     currentResource,
     resolvedProps,
-    replacing: typeChanged || change.propertyChanges?.some((pc) => pc.requiresReplacement) === true,
+    replacing:
+      typeChanged ||
+      lostWithParent !== undefined ||
+      recreateDirectionFor(engine.options, stackName, logicalId) !== undefined ||
+      change.propertyChanges?.some((pc) => pc.requiresReplacement) === true,
     approveLate: approveReplacementOf,
+    // A cross-prefix refusal counted the resource kept; the seam fails it instead.
+    uncountCrossPrefixKept: () => {
+      if (lateCrossPrefixRefused && counts?.crossPrefixKept !== undefined) counts.crossPrefixKept--;
+    },
   });
   const propertyDrivenReplacement =
     typeChanged ||

@@ -246,6 +246,10 @@ describe('DeployEngine - a prefix rename is replaced create-first by the engine 
     expect(oldDelete).toBeDefined();
     expect(oldDelete!).toBeGreaterThan(lastOrder(sdk.update, 'Other'));
     expect(oldDelete!).toBeGreaterThan(lastOrder(sdk.create, 'Role'));
+    // The engine says why it replaces a role whose declared name is unchanged.
+    expect(vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]))).toContain(
+      `Replacing Role (${ROLE_TYPE}) - its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it`
+    );
   });
 
   it('keeps the old role and the old policy under UpdateReplacePolicy: Retain', async () => {
@@ -274,6 +278,8 @@ describe('DeployEngine - a prefix rename is replaced create-first by the engine 
     expect(callsFor(sdk.create, 'Role')).toHaveLength(1);
     expect(callsFor(sdk.update, 'Role')).toHaveLength(0);
     expect(deleteOrderOf(PREFIXED_ROLE)).toBeUndefined();
+    // The rollback deleted the new copy instead.
+    expect(deleteOrderOf(BARE_ROLE)).toBeDefined();
   });
 
   it('replaces a renamed managed policy the same way, by the name in its ARN', async () => {
@@ -328,21 +334,26 @@ describe('DeployEngine - a prefix rename is replaced create-first by the engine 
       return tpl;
     };
 
-    it('is in the plan as a replacement the deploy may make, so --require-approval destructive asks', async () => {
+    it('is no plan row (the promotion recurs every deploy): an unchanged deploy is not asked about', async () => {
       await deploy(true, noEchoOnly(), { approveDeployment: approve, requireApproval: 'destructive' });
 
-      expect(approve).toHaveBeenCalledTimes(1);
-      expect(
-        approve.mock.calls[0]![0].destructiveChanges.map((c) => [c.logicalId, c.impact])
-        // The policy reads the role and is itself a pending rename: it is
-        // replaced if the role is.
-      ).toEqual([
-        ['Role', 'MAY_REPLACE'],
-        ['Mp', 'MAY_REPLACE'],
-      ]);
+      expect(approve).not.toHaveBeenCalled();
+      expect(callsFor(sdk.create, 'Role')).toHaveLength(0);
     });
 
-    it("is listed by the deploy's prefix-migration warning and question at the plan", async () => {
+    it('the value moved: asked about late, then replaced create-first', async () => {
+      sdk.readCurrentState.mockResolvedValue({ Description: 'an older token' });
+      await deploy(true, noEchoOnly(), { approveDeployment: approve, requireApproval: 'destructive' });
+
+      expect(approve.mock.calls[0]![0].destructiveChanges.map((d) => [d.logicalId, d.impact])).toEqual([
+        ['Role', 'WILL_REPLACE'],
+      ]);
+      expect(callsFor(sdk.update, 'Role')).toHaveLength(0);
+      expect(callsFor(sdk.create, 'Role')).toHaveLength(1);
+    });
+
+    it("the value moved: the deploy's prefix-migration warning lists it, late", async () => {
+      sdk.readCurrentState.mockResolvedValue({ Description: 'an older token' });
       const gate = createPrefixMigrationGate({ stackName: STACK, skipPrefix: true, yes: true })!;
       await deploy(true, noEchoOnly(), {
         onCurrentStateLoaded: gate.stateLoaded,
@@ -405,6 +416,18 @@ describe('DeployEngine - a prefix rename is replaced create-first by the engine 
       expect(callsFor(sdk.update, 'Role')).toHaveLength(0);
       expect(callsFor(sdk.create, 'Role')).toHaveLength(0);
       expect(deleteOrderOf(PREFIXED_ROLE)).toBeUndefined();
+    });
+
+    it('one already replaced for a create-only change is asked about once, at the plan', async () => {
+      const tpl = template();
+      (tpl.Resources['Role']!.Properties as Record<string, unknown>)['Path'] = '/moved/';
+      await deploy(true, tpl, { approveDeployment: approve, requireApproval: 'destructive' });
+
+      expect(
+        approve.mock.calls.filter((c) => c[0].destructiveChanges.some((d) => d.logicalId === 'Role'))
+      ).toHaveLength(1);
+      expect(callsFor(sdk.update, 'Role')).toHaveLength(0);
+      expect(callsFor(sdk.create, 'Role')).toHaveLength(1);
     });
 
     it('NEGATIVE CONTROL: an update that stays on Cloud Control is sent in place (it does not rename)', async () => {

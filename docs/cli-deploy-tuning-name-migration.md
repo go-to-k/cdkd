@@ -56,9 +56,10 @@ as it was. With `UpdateReplacePolicy: Retain` on the role (in CDK,
 `cfnOptions.updateReplacePolicy` on its `CfnRole`), the old role is kept and
 no longer tracked by cdkd.
 
-A role whose only change is a value read from a `NoEcho` parameter is listed as
-`may be replaced`: cdkd compares that value with AWS during the deploy, and
-replaces the role only if it sends an update.
+A role whose only change is a value read from a `NoEcho` parameter is not
+listed: cdkd compares that value with AWS during the deploy. If it moved, the
+deploy prints the warning below and `--require-approval` asks about the
+replacement then, before anything is sent; declined, nothing is sent for it.
 
 It is counted by `cdkd diff --fail-on=destructive`, listed in the `--json`
 output's `destructiveChanges` (and as `prefixRename` on the change), and

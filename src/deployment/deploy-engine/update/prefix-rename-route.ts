@@ -23,7 +23,8 @@ import { isPinnedToCcApi } from '../routing.js';
  * an IAM role or managed policy inside the provider's `update()` (which
  * deletes the old copy before the deploy succeeds, whatever its
  * `UpdateReplacePolicy`). The plan marks the renames it can see
- * (`markPrefixRenames`); this catches an update the plan did not mark: a
+ * (`markPrefixRenames`); this catches an update the plan did not mark: a row
+ * whose only change is a `NoEcho` value that turned out to have moved, a
  * record on Cloud Control (whose update never renames, so the diff leaves it)
  * that this update returns to its SDK provider (both types are `sdk-coverage`
  * sticky exemptions), or a row the engine updates on its own (a reader an
@@ -34,9 +35,11 @@ import { isPinnedToCcApi } from '../routing.js';
  * see gets (`approveLate`: the cross-prefix check and `--require-approval`).
  * Declined, nothing is sent: the update would rename it.
  *
- * A row the diff marked, one already replacing, or one of a type whose update
- * never renames returns at the first checks; only a role or managed policy
- * pays a name derivation, and only a pending rename a routing decision.
+ * A row the diff marked, one already replacing, or one of a type without a
+ * declared-name property returns at the first checks; a type whose update
+ * never renames returns at the record lookup's type check, so only a role or
+ * managed policy pays a name derivation, and only a pending rename a routing
+ * decision.
  */
 export async function routeUnplannedPrefixRename(
   engine: DeployEngine,
@@ -48,6 +51,8 @@ export async function routeUnplannedPrefixRename(
     resolvedProps: Record<string, unknown>;
     replacing: boolean;
     approveLate: (pc: PropertyChange) => Promise<boolean>;
+    /** Called on a decline: a cross-prefix refusal must not also count the resource kept. */
+    uncountCrossPrefixKept: () => void;
   }
 ): Promise<void> {
   const { stackName, logicalId, change, currentResource } = input;
@@ -80,10 +85,11 @@ export async function routeUnplannedPrefixRename(
     requiresReplacement: true,
   };
   if (!(await input.approveLate(asked))) {
+    input.uncountCrossPrefixKept();
     throw markRefusedBeforeApplying(
       markNonRetryable(
         new CdkdError(
-          safeMsg`${logicalId} (${change.resourceType}) is updated by its SDK provider, which renames it: ${prefixRenameReason(direction)}. The replacement was not approved, and any update would rename it, so nothing was sent. Re-run and approve it, or deploy with the other --prefix-user-supplied-names setting.`,
+          safeMsg`${logicalId} (${change.resourceType}) is updated by its SDK provider, which renames it: ${prefixRenameReason(direction)}. The replacement was not approved (or was refused, see above), and any update would rename it, so nothing was sent. Re-run and approve it, or deploy with the other --prefix-user-supplied-names setting.`,
           'PREFIX_RENAME_NOT_APPROVED'
         )
       )

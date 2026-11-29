@@ -288,8 +288,8 @@ env -u CDKD_PREFIX_USER_SUPPLIED_NAMES CDKD_TEST_V2=true CDKD_TEST_FAIL=true nod
 RC=$?
 set -e
 [ "${RC}" != "0" ] || fail_with_log "${LOG_DIR}/deploy-fail.log" "the deploy with the refused queue succeeded (premise)"
-grep -qF 'FailingQueue' "${LOG_DIR}/deploy-fail.log" \
-  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the deploy did not fail on FailingQueue (premise)"
+grep -qF 'Failed to create SQS queue FailingQueue' "${LOG_DIR}/deploy-fail.log" \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the deploy did not fail on FailingQueue's create (premise)"
 # The premise that the deploy renames the role (planned and warned about, before
 # and after the fix) and that the refused queue, ordered after the role, failed.
 grep -qF "from ${STACK}-${ROLE} to ${ROLE}" "${LOG_DIR}/deploy-fail.log" \
@@ -315,6 +315,11 @@ STATE_ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
   | jq -r '.resources | to_entries[] | select(.key | startswith("NamedRole")) | .value.physicalId')"
 [ "${STATE_ROLE}" = "${STACK}-${ROLE}" ] \
   || fail_with_log "${LOG_DIR}/deploy-fail.log" "state names ${STATE_ROLE} for NamedRole after the rollback, expected ${STACK}-${ROLE}"
+# Not vacuous: the role's replacement was made before the queue failed (checked
+# after the assertions above, which are the ones a pre-fix run fails).
+FAIL_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${LOG_DIR}/deploy-fail.log")"
+grep -qE "Replacing NamedRole[A-Za-z0-9]* \(AWS::IAM::Role\) - its name drops the stack-name prefix" <<<"${FAIL_PLAIN}" \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the failing deploy never replaced NamedRole before the queue failed (the arm proved nothing)"
 echo "    the failed deploy kept ${STACK}-${ROLE} (RoleId ${ROLE_ID_1}), ${STACK}-${POLICY} and ${STACK}-${KEPT}"
 
 # --- Phase 2f: the deploy renames the role and the policy -------------------

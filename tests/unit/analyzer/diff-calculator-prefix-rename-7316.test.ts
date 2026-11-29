@@ -221,7 +221,7 @@ describe('prefix-migration renames through DiffCalculator (#7316, #7324)', () =>
     expect(changes.get('Role')!.changeType).toBe('NO_CHANGE');
   });
 
-  it('marks a NoEcho promotion only row "may be replaced", its change left for the engine to settle (#7324)', () => {
+  it('leaves a NoEcho promotion only row unmarked: the engine decides it with the value in hand (#7324)', () => {
     const state = prefixedState();
     const noEcho = {
       path: 'Description',
@@ -233,13 +233,9 @@ describe('prefix-migration renames through DiffCalculator (#7316, #7324)', () =>
     const changes = new Map<string, ResourceChange>([
       ['Role', { logicalId: 'Role', changeType: 'UPDATE', resourceType: ROLE, propertyChanges: [noEcho] }],
     ]);
-    expect(markPrefixRenames(changes, state.resources, DROPS, new Set())).toEqual(['Role']);
-    const role = changes.get('Role')!;
-    expect(role.prefixRename).toBe('drops-prefix');
-    expect(role.propertyChanges).toEqual([noEcho]);
-    expect(findDestructiveChanges('S', [role], state.resources).map((c) => c.impact)).toEqual([
-      'MAY_REPLACE',
-    ]);
+    expect(markPrefixRenames(changes, state.resources, DROPS, new Set())).toEqual([]);
+    expect(changes.get('Role')!.prefixRename).toBeUndefined();
+    expect(findDestructiveChanges('S', [...changes.values()], state.resources)).toEqual([]);
   });
 
   it('leaves a type change, and returns a row already marked only once', () => {

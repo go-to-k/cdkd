@@ -426,7 +426,7 @@ export const EXCEPTIONS: readonly Exception[] = [
       key: `src/provisioning/providers/${path}:update`,
       count: 1,
       kind: 'outside-a-deploy',
-      reason: `the ${type} replace branch runs for a name change. A template change of the name is the engine's create-first replacement; a name the run's prefix naming moves is too, wherever the deploy updates the row: the diff marks it (\`markPrefixRenames\`), and \`routeUnplannedPrefixRename\` replaces any other update that would reach this branch on the SDK route, a reader promoted mid-deploy or a Cloud Control record returning to its SDK provider (go-to-k/cdkd#7324); only a rollback or revert replay reaches it`,
+      reason: `the ${type} replace branch runs for a name change. A template change of the name is the engine's create-first replacement; a name the run's prefix naming moves is too, wherever the deploy updates the row: the diff marks it (\`markPrefixRenames\`), and \`routeUnplannedPrefixRename\` replaces any other update that would reach this branch on the SDK route, a NoEcho value that moved, a reader promoted mid-deploy or a Cloud Control record returning to its SDK provider (go-to-k/cdkd#7324). The stack name keys the state, so the prefix setting is the one run input that moves a declared name; a provider derivation change itself (sanitizing, truncation) would land here and must route the same way. Otherwise only a rollback or revert replay reaches it`,
     })
   ),
   {

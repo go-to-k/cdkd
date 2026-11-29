@@ -69,8 +69,8 @@ export interface ResourceChange {
    * engine replaces the row create-first, as for a create-only change: the new
    * copy first, the old one deleted in the cleanup phase, or kept under
    * `UpdateReplacePolicy: Retain`. Its template changes carry
-   * `requiresReplacement`; a row whose only change is a `NoEcho` promotion
-   * carries none and is replaced only if the deploy sends an update.
+   * `requiresReplacement`. A row whose only change is a `NoEcho` promotion is
+   * not marked: the engine decides it with the value in hand.
    */
   prefixRename?: PrefixRenameDirection;
 }

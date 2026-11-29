@@ -385,14 +385,11 @@ export async function requireOutputsOnlyApproval(args: {
 
 /**
  * An UPDATE whose every property change is a `NoEcho` promotion and that
- * carries no attribute change (go-to-k/cdkd#4043). Not a prefix rename
- * (`prefixRename`, go-to-k/cdkd#7324): an update the engine sends for it
- * replaces the resource, so the plan and its gates show it.
+ * carries no attribute change (go-to-k/cdkd#4043).
  */
 export function isNoEchoPromotionOnly(change: ResourceChange): boolean {
   return (
     change.changeType === 'UPDATE' &&
-    change.prefixRename === undefined &&
     (change.attributeChanges?.length ?? 0) === 0 &&
     (change.propertyChanges?.length ?? 0) > 0 &&
     change.propertyChanges!.every((pc) => pc.noEchoPromoted === true)
