@@ -3767,6 +3767,7 @@
     "--recursive-delete-option",
     "--recursive-loop",
     "--regional-certificate-arn",
+    "--regular-expression-list",
     "--remove-from-version-id",
     "--remove-replica-regions",
     "--replica-updates",

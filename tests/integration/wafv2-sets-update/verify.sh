@@ -145,18 +145,44 @@ expect_live RuleGroup "${RULE_GROUP}" "IR,KP" "rule group after the update"
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the update: $(drifted_ids)" >&2; exit 1; }
 echo "    OK: drift is clean after the update"
 
-echo "==> Change the IP set out of band, then drift --revert"
+echo "==> Change the IP set and the regex set out of band, then drift --revert"
 LOCK=$(aws wafv2 get-ip-set --scope REGIONAL --region "${REGION}" --name "$(name_of "${IP_SET}")" \
   --id "$(id_of "${IP_SET}")" --query LockToken --output text)
 aws wafv2 update-ip-set --scope REGIONAL --region "${REGION}" --name "$(name_of "${IP_SET}")" \
   --id "$(id_of "${IP_SET}")" --addresses 203.0.113.0/24 --lock-token "${LOCK}" >/dev/null
+LOCK=$(aws wafv2 get-regex-pattern-set --scope REGIONAL --region "${REGION}" --name "$(name_of "${REGEX_SET}")" \
+  --id "$(id_of "${REGEX_SET}")" --query LockToken --output text)
+aws wafv2 update-regex-pattern-set --scope REGIONAL --region "${REGION}" --name "$(name_of "${REGEX_SET}")" \
+  --id "$(id_of "${REGEX_SET}")" --regular-expression-list 'RegexString=^/oob' --lock-token "${LOCK}" >/dev/null
 IP_SET_ID=$(record_field IpSet key) || exit 1
-[ "$(drifted_ids)" = "${IP_SET_ID}|0" ] || { echo "FAIL: drift did not report exactly the IP set: $(drifted_ids)" >&2; exit 1; }
-echo "    OK: drift reports the IP set"
+REGEX_SET_ID=$(record_field RegexSet key) || exit 1
+EXPECTED_DRIFT=$(printf '%s\n%s\n' "${IP_SET_ID}" "${REGEX_SET_ID}" | sort | paste -sd, -)
+[ "$(drifted_ids)" = "${EXPECTED_DRIFT}|0" ] || { echo "FAIL: drift did not report exactly the two sets: $(drifted_ids)" >&2; exit 1; }
+echo "    OK: drift reports the IP set and the regex set"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 expect_live IpSet "${IP_SET}" "192.0.2.0/24,198.51.100.0/24" "IP set after drift --revert"
+expect_live RegexSet "${REGEX_SET}" "^/admin,^/debug" "regex set after drift --revert"
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after --revert: $(drifted_ids)" >&2; exit 1; }
 echo "    OK: drift is clean after --revert"
+
+ip_set_description() {
+  aws wafv2 get-ip-set --scope REGIONAL --region "${REGION}" --name "$(name_of "${IP_SET}")" \
+    --id "$(id_of "${IP_SET}")" --query 'IPSet.Description' --output text
+}
+echo "==> Declare a description on the IP set, then remove it from the template"
+deploy_phase desc
+[ "$(record_field IpSet physicalId)" = "${IP_SET}" ] || { echo "FAIL: the IP set was replaced" >&2; exit 1; }
+DESC=$(ip_set_description) || { echo "FAIL: get-ip-set failed" >&2; exit 1; }
+[ "${DESC}" = "declared by the fixture" ] || { echo "FAIL: IP set description is '${DESC}' after declaring it" >&2; exit 1; }
+echo "    OK: the declared description is live"
+deploy_phase true
+[ "$(record_field IpSet physicalId)" = "${IP_SET}" ] || { echo "FAIL: the IP set was replaced" >&2; exit 1; }
+DESC=$(ip_set_description) || { echo "FAIL: get-ip-set failed" >&2; exit 1; }
+# --output text prints an empty string as an empty line, and an absent one as None.
+case "${DESC}" in ''|None) ;; *) echo "FAIL: IP set description is '${DESC}' after removing it from the template" >&2; exit 1 ;; esac
+expect_live IpSet "${IP_SET}" "192.0.2.0/24,198.51.100.0/24" "IP set after the description removal"
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the description removal: $(drifted_ids)" >&2; exit 1; }
+echo "    OK: the removed description is gone and drift is clean"
 
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \

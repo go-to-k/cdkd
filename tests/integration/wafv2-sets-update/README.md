@@ -12,6 +12,8 @@ STATE_BUCKET=<bucket> AWS_REGION=us-east-1 ./verify.sh
 
 Phases: create; `CDKD_TEST_UPDATE=true` changes the addresses, the regex list
 and the rule's country codes (physical ids unchanged, live values read back,
-drift clean); the IP set's addresses are changed out of band, drift reports
-exactly it, `drift --revert` restores them; destroy, and each resource and the
-state file are gone.
+drift clean); the IP set's addresses and the regex list are changed out of
+band, drift reports exactly those two, `drift --revert` restores them;
+`CDKD_TEST_UPDATE=desc` declares a description on the IP set and the next
+`true` deploy removes it again (gone on AWS, drift clean); destroy, and each
+resource and the state file are gone.

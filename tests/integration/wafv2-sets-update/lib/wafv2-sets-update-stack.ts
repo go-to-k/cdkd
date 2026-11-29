@@ -6,15 +6,19 @@ import type { Construct } from 'constructs';
  * WAFv2 Cloud Control-routed types in their CDK-default shape: no `name`, no
  * `description` (go-to-k/cdkd#7262). Such a set reads back
  * `Description: ""`, which Cloud Control's model validation refused on every
- * update. `CDKD_TEST_UPDATE=true` changes one property each.
+ * update. `CDKD_TEST_UPDATE=true` changes one property each;
+ * `CDKD_TEST_UPDATE=desc` keeps those values and declares a description on
+ * the IP set, which the next `true` deploy removes again.
  */
 export class Wafv2SetsUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
-    const update = process.env.CDKD_TEST_UPDATE === 'true';
+    const mode = process.env.CDKD_TEST_UPDATE;
+    const update = mode === 'true' || mode === 'desc';
 
     new wafv2.CfnIPSet(this, 'IpSet', {
       scope: 'REGIONAL',
+      description: mode === 'desc' ? 'declared by the fixture' : undefined,
       ipAddressVersion: 'IPV4',
       addresses: update ? ['192.0.2.0/24', '198.51.100.0/24'] : ['192.0.2.0/24'],
     });
