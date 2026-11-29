@@ -472,7 +472,6 @@ export function isNotFoundError(this: EC2Provider, error: unknown): boolean {
   return (
     message.includes('not found') ||
     message.includes('does not exist') ||
-    message.includes('invalidparametervalue') ||
     name === 'InvalidVpcID.NotFound' ||
     name === 'InvalidSubnetID.NotFound' ||
     name === 'InvalidInternetGatewayID.NotFound' ||

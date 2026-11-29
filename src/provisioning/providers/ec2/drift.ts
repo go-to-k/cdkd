@@ -316,8 +316,13 @@ export async function readCurrentStateOnce(
     // go-to-k/cdkd#4283: only EC2's own `*.NotFound` code proves the
     // resource is gone. The looser message match (`InvalidParameterValue`,
     // "does not exist" text) keeps its old "cannot tell" answer.
+    // `InvalidParameterValue` is no not-found to a delete (#7299), so it is
+    // matched here on its own.
     if (isEc2NotFoundCode(err)) return RESOURCE_NOT_FOUND;
     if (this.isNotFoundError(err)) return undefined;
+    if (err instanceof Error && err.message.toLowerCase().includes('invalidparametervalue')) {
+      return undefined;
+    }
     throw err;
   }
 }
