@@ -25,7 +25,7 @@ const groupWindows = new Map<string, number>();
 const invokedFunctions = new Map<string, number>();
 
 const key = (account: string, region: string, name: string): string =>
-  `${account}\0${region}\0${name}`;
+  JSON.stringify([account, region, name]);
 const defaultGroup = (functionName: string): string => `/aws/lambda/${functionName}`;
 
 function openWindow(windows: Map<string, number>, k: string, end: number): void {
@@ -44,8 +44,10 @@ function openEnd(windows: Map<string, number>, k: string, now: number): number |
 
 /** Any open window for a name in this region, whatever the account (a cheap pre-check). */
 function anyOpen(windows: Map<string, number>, region: string, name: string, now: number): boolean {
-  const suffix = `\0${region}\0${name}`;
-  for (const [k, end] of windows) if (k.endsWith(suffix) && end > now) return true;
+  for (const [k, end] of windows) {
+    const [, r, n] = JSON.parse(k) as [string, string, string];
+    if (r === region && n === name && end > now) return true;
+  }
   return false;
 }
 

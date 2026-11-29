@@ -229,23 +229,22 @@ export async function deleteAgainIfLateLambdaLogsReturn(
       if (back.retentionInDays !== undefined || back.kmsKeyId !== undefined) {
         this.logger.warn(
           mask(
-            `Log group ${physicalId} was created again with a retention or KMS key, so it is not ` +
-              `Lambda's late log delivery; left in place`
+            safeMsg`Log group ${physicalId} was created again with a retention or KMS key, so it is not Lambda's late log delivery; left in place`
           )
         );
         return;
       }
       await this.logsClient.send(new DeleteLogGroupCommand({ logGroupName: physicalId }));
       this.logger.debug(
-        `Log group ${logicalId} came back with its Lambda function's late logs; deleted it again`
+        safeMsg`Log group ${logicalId} came back with its Lambda function's late logs; deleted it again`
       );
     } catch (error) {
       if (error instanceof ResourceNotFoundException) continue;
       const failure = describeAwsFailure(error);
-      this.logger.debug(mask(`Late-log watch of log group ${physicalId}: ${failure.detail}`));
+      this.logger.debug(mask(safeMsg`Late-log watch of log group ${physicalId}: ${failure.detail}`));
       this.logger.warn(
         mask(
-          `Log group ${physicalId} may have come back with its Lambda function's late logs: ${failure.summary}`
+          safeMsg`Log group ${physicalId} may have come back with its Lambda function's late logs: ${failure.summary}`
         )
       );
       return;
