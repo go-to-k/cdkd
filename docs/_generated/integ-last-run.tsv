@@ -562,11 +562,6 @@ synthetics-canary	2026-11-18T13:56:57Z	PASS	175	verify.sh	rc ok, orph clean; mar
 tags-propagation	2026-11-23T19:48:57Z	PASS	396	verify.sh	rc ok, orph clean; #6886 deploy --tags replaces stack tags
 termination-protection	2026-11-05T10:11:05Z	PASS	60	verify.sh	rc ok, orph clean
 throttle-wide-dag	2026-11-25T03:30:44Z	PASS	267	verify.sh	rc ok, orph clean; #6970 EventsV2 pattern
-type-change-replacement	2026-11-28T22:41:56Z	PASS	401	verify.sh	PR7233 run at d6c3a8d8a eu-west-1, rc ok, orph clean
-unrecognized-key-autoroute	2026-11-03T14:15:44Z	PASS	90	verify.sh	rc ok, orph clean; #5695 sdkUnwired rename
-update-deleted-outside	2026-11-11T11:02:54Z	PASS	139	verify.sh	rc ok, orph clean
-update-policy-mutations	2026-11-04T08:15:09Z	PASS	70	verify.sh	rc ok, orph clean
-update-replace	2026-11-28T22:41:56Z	PASS	150	verify.sh	PR7233 run at d6c3a8d8a eu-west-1, rc ok, orph clean
 type-change-replacement	2026-11-29T01:27:50Z	PASS	211	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 unrecognized-key-autoroute	2026-11-03T14:15:44Z	PASS	90	verify.sh	rc ok, orph clean; #5695 sdkUnwired rename
 update-deleted-outside	2026-11-11T11:02:54Z	PASS	139	verify.sh	rc ok, orph clean
