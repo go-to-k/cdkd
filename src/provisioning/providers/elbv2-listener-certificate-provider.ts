@@ -316,8 +316,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     if (typeof listenerArn !== 'string' || listenerArn === '' || certificates === undefined) {
       // No call can be addressed: the record is kept, never read as deleted.
       this.logger.warn(
-        safeMsg`The state record for ListenerCertificate ${logicalId} holds no usable ListenerArn / Certificates, so no certificate was removed from the listener; the record is kept. Remove the certificates by hand (aws elbv2 remove-listener-certificates), then drop the record with ` +
-          `${stateOrphanRecordRemedy(context, logicalId)}.`
+        safeMsg`The state record for ListenerCertificate ${logicalId} holds no usable ListenerArn / Certificates, so no certificate was removed from the listener; the record is kept. Remove the certificates by hand (aws elbv2 remove-listener-certificates), then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
       );
       return { outcome: 'skipped', reason: LISTENER_CERTIFICATE_UNADDRESSABLE_SKIP_REASON };
     }

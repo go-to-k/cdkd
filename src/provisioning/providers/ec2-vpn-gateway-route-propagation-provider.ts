@@ -339,8 +339,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     const routeTableIds = readRouteTableIds(properties?.['RouteTableIds']);
     if (typeof gatewayId !== 'string' || gatewayId === '' || routeTableIds === undefined) {
       this.logger.warn(
-        safeMsg`The state record for VPNGatewayRoutePropagation ${logicalId} holds no usable VpnGatewayId / RouteTableIds, so no route propagation was disabled; the record is kept. Disable it by hand (aws ec2 disable-vgw-route-propagation), then drop the record with ` +
-          `${stateOrphanRecordRemedy(context, logicalId)}.`
+        safeMsg`The state record for VPNGatewayRoutePropagation ${logicalId} holds no usable VpnGatewayId / RouteTableIds, so no route propagation was disabled; the record is kept. Disable it by hand (aws ec2 disable-vgw-route-propagation), then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
       );
       return { outcome: 'skipped', reason: VGW_ROUTE_PROPAGATION_UNADDRESSABLE_SKIP_REASON };
     }
