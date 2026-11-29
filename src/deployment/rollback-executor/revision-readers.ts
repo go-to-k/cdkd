@@ -5,6 +5,7 @@ import {
   HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
 } from '../../analyzer/diff-calculator/shared.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
+import { isReplacementOp } from './plan/classify.js';
 import { SECRET_MASK } from '../secret-redaction/pairs.js';
 import { importableOutputKeys } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -169,8 +170,8 @@ function dependsOn(record: { dependencies?: unknown } | undefined, logicalId: st
  * Step 1's order with every op whose OLD record reads the revision of an
  * earlier-completed revision type's revert moved to just after that revert.
  * The limits ({@link blocksMove}, shared with `orderAfterRegeneratedSecrets`):
- * never past an op that depends on the moved one, nor past one the moved one
- * depends on, nor past a standalone inline policy (#4821);
+ * never past an op that depends on the moved one, nor past a replacement the
+ * moved one depends on, nor past a standalone inline policy (#4821);
  * processed latest-first and repeated until nothing moves, bounded. An op it
  * cannot move keeps its slot and its old value (`readersLeftOnOldRevision`
  * names it after the replay).
@@ -221,10 +222,11 @@ export function orderAfterRevisionReverts(
 /**
  * Whether `op` may not move past `between` to after the upstreams it waits
  * for (`upstreams`): a standalone inline policy (#4821), an op depending on
- * `op`, or an op `op` itself depends on (old or current record) other than
- * those upstreams. Reverting a dependency before its reader inverts the order
- * the replay keeps for it: a renamed reverse-replacement's new copy is deleted
- * at its slot while the moved reader still names it. Shared with
+ * `op`, or a REPLACEMENT op `op` itself depends on (old or current record)
+ * other than those upstreams: its reversal deletes the new copy at its slot
+ * while the moved reader still names it. An in-place dependency keeps its id,
+ * so reverting it before its reader is harmless and does not stop the move.
+ * Shared with
  * `orderAfterRegeneratedSecrets` (go-to-k/cdkd#7292, the same mechanism).
  */
 export function blocksMove(
@@ -242,6 +244,7 @@ export function blocksMove(
       dependsOn(other.previousState, op.logicalId) ||
       dependsOn(stateResources[other.logicalId], op.logicalId) ||
       (!upstreams.has(other.logicalId) &&
+        isReplacementOp(other) &&
         (dependsOn(op.previousState, other.logicalId) || dependsOn(own, other.logicalId)))
   );
 }
@@ -423,6 +426,9 @@ export function movedOutputs(
   if (after === state.outputs || moves === undefined) return after;
   let warned = warnedExports.get(moves);
   if (warned === undefined) warnedExports.set(moves, (warned = new Set()));
+  // Only a record that lists its exports: a legacy one reads every output as
+  // one, and a plain output has no importer to warn about.
+  if (state.exportNames === undefined) return after;
   for (const name of importableOutputKeys(state)) {
     if (warned.has(name) || after[name] === state.outputs[name]) continue;
     warned.add(name);

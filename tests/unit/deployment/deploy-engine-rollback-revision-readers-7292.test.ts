@@ -81,7 +81,7 @@ const template = (fail: boolean): CloudFormationTemplate => ({
       },
     }),
   },
-  Outputs: { JobDefinitionArn: { Value: { Ref: 'Jd' } } },
+  Outputs: { JobDefinitionArn: { Value: { Ref: 'Jd' }, Export: { Name: 'JdArn' } } },
 });
 
 function priorState(): StackState {
@@ -108,8 +108,8 @@ function priorState(): StackState {
         dependencies: ['Jd'],
       },
     },
-    // No `exportNames`: the legacy record reads every output as an export.
-    outputs: { JobDefinitionArn: `${BASE}:3` },
+    outputs: { JobDefinitionArn: `${BASE}:3`, JdArn: `${BASE}:3` },
+    exportNames: ['JdArn'],
     lastModified: 0,
   };
 }
@@ -183,12 +183,12 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
     const saved = stateBackend.saveState.mock.calls.at(-1)![2] as StackState;
     expect(saved.resources['Jd']!.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
     expect(saved.resources['Param']!.properties['Value']).toBe(`${BASE}:5`);
-    expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5` });
+    expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5`, JdArn: `${BASE}:5` });
     const exportLines = (getLogger().warn as ReturnType<typeof vi.fn>).mock.calls
       .map((c) => String(c[0]))
       .filter((l) => l.includes('moved export'));
     expect(exportLines).toEqual([
-      `${STACK}: the rollback moved export JobDefinitionArn to the current revision or address; stacks importing it keep the previous one until they are redeployed.`,
+      `${STACK}: the rollback moved export JdArn to the current revision or address; stacks importing it keep the previous one until they are redeployed.`,
     ]);
     // The restored drift baseline holds the moved revision too.
     expect(saved.resources['Param']!.observedProperties?.['Value']).toBe(`${BASE}:5`);
@@ -208,6 +208,6 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
     expect(failed).toBe(true);
     const saved = stateBackend.saveState.mock.calls.at(-1)![2] as StackState;
     expect(saved.resources['Jd']!.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
-    expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5` });
+    expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5`, JdArn: `${BASE}:5` });
   });
 });

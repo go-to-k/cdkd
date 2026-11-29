@@ -387,15 +387,22 @@ describe('revision ordering limits (#7292)', () => {
   const other = (id: string, type = PARAM, deps: string[] = []): CompletedOperation =>
     op(id, type, rec(`/${id}`, type, { Value: 'x' }, deps));
 
-  it('never moves a reader past an op it depends on itself', () => {
-    expect(ids(orderAfterRevisionReverts([reader(['Jd', 'K']), other('K'), jdOp()], s))).toEqual([
+  it('moves a reader past an in-place dependency of its own (a state machine and its function)', () => {
+    const sm = op('Sm', SFN, rec('sm', SFN, { DefinitionString: `{"jd":"${PRE}"}` }, ['Jd', 'F']));
+    const fn = other('F', 'AWS::Lambda::Function');
+    expect(ids(orderAfterRevisionReverts([sm, fn, jdOp()], s))).toEqual(['F', 'Jd', 'Sm']);
+  });
+
+  it('never moves a reader past a replacement it depends on itself', () => {
+    const replaced = op('K', PARAM, rec('/k-old', PARAM, { Value: 'x' }), '/k-new');
+    expect(ids(orderAfterRevisionReverts([reader(['Jd', 'K']), replaced, jdOp()], s))).toEqual([
       'R',
       'K',
       'Jd',
     ]);
     // Only the current record naming the dependency counts too.
     const current = { ...s, R: rec('/r', PARAM, { Value: FWD }, ['Jd', 'K']) };
-    expect(ids(orderAfterRevisionReverts([reader(['Jd']), other('K'), jdOp()], current))).toEqual([
+    expect(ids(orderAfterRevisionReverts([reader(['Jd']), replaced, jdOp()], current))).toEqual([
       'R',
       'K',
       'Jd',
@@ -477,6 +484,9 @@ describe('revision helpers (#7292)', () => {
       'S: the rollback moved export ExportsArn to the current revision or address; stacks importing it keep the previous one until they are redeployed.',
     ]);
     expect(lines.join('\n')).not.toContain('job-definition');
+    // A legacy record that lists no exports warns about none.
+    movedOutputs({ outputs: { Arn: PRE } }, new Map([['Jd', new Map([[PRE, RB]])]]), 'S', log, 'rollback');
+    expect(lines).toHaveLength(1);
     // Nothing moved: nothing said.
     movedOutputs({ outputs: { ExportsArn: 'x' }, exportNames: ['ExportsArn'] }, new Map(), 'S', log, 'rollback');
     expect(lines).toHaveLength(1);
