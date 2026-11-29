@@ -202,7 +202,12 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   before any integ: gen rewrites `src/provisioning/property-coverage.generated.ts`,
   which `dist/` bundles (#5829: a pre-regen `dist/` routed the PR's own type to
   cc-api and FAILED its arm); push once
-  `git status --porcelain` is empty (`docs/cli-flag-coverage.md` is outside `_generated/`).
+  `git status --porcelain` is empty (`docs/cli-flag-coverage.md` is outside `_generated/`),
+  as `git push --force-with-lease origin <branch>` (a branch rebuilt with
+  `switch -C <b> origin/main` tracks `origin/main`, and a bare push then never
+  reaches the PR), and confirm `gh pr view <n> --json headRefOid` equals the
+  local `HEAD` before arming auto-merge or reading CI: twice the PR stayed on its
+  old head (#6871: CI read green on it; #7213: it stayed CONFLICTING).
 - **A bot can push onto the PR's own branch mid-merge** (#5123): merge with
   `--match-head-commit <the sha you verified>` (all 40 hex, e.g.
   `gh pr view <N> --json headRefOid`: a short sha is refused), take a head you did not author
