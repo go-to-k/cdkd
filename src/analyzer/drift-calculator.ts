@@ -35,9 +35,9 @@ import {
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import {
-  stringPoliciesEqual,
-  unorderedStringPolicyDriftKeys,
-} from './drift-string-policy-normalize.js';
+  policiesEqual,
+  unorderedPolicyDriftKeys,
+} from './drift-unordered-policy-normalize.js';
 import {
   NOT_A_POLICY_PATH,
   canonicalPolicyFoldForm,
@@ -111,9 +111,9 @@ export interface PropertyDrift {
  * `options.resourceType` keeps that type's ORDER-SIGNIFICANT id/ARN lists
  * (Lambda `Layers`, go-to-k/cdkd#6761) out of the id/ARN sort, on both sides.
  * A caller comparing a resource type should always pass it: without it a
- * reordered list compares equal. It also names the type's string policy
- * documents whose unordered lists are compared order-insensitively
- * (`unorderedStringPolicyDriftKeys`, go-to-k/cdkd#7264).
+ * reordered list compares equal. It also names the type's policy documents
+ * whose unordered lists are compared order-insensitively
+ * (`unorderedPolicyDriftKeys`, go-to-k/cdkd#7264).
  */
 export function calculateResourceDrift(
   stateProperties: Record<string, unknown>,
@@ -151,15 +151,15 @@ export function calculateResourceDrift(
   // (FunctionArn, RevisionId, ...) that the provider's wire-layer strip
   // doesn't bother filtering. Union-walk only makes sense one level
   // deeper, on map-shaped values (Environment.Variables, etc.).
-  const stringPolicyKeys = unorderedStringPolicyDriftKeys(options?.resourceType);
+  const policyKeys = unorderedPolicyDriftKeys(options?.resourceType);
   for (const key of Object.keys(stateProperties)) {
     if (isIgnoredPath(key, ignore)) continue;
-    // go-to-k/cdkd#7264: a string policy whose service reorders its unordered
-    // lists between reads. Compared on parsed copies; a difference still
-    // reports (and reverts / accepts) the original strings below.
+    // go-to-k/cdkd#7264: a policy (string or object) whose service reorders its
+    // unordered lists between reads. Compared on canonical copies; a difference
+    // still reports (and reverts / accepts) the original values below.
     if (
-      stringPolicyKeys.includes(key) &&
-      stringPoliciesEqual(stateProperties[key], awsProperties[key])
+      policyKeys.includes(key) &&
+      policiesEqual(stateProperties[key], awsProperties[key])
     ) {
       continue;
     }

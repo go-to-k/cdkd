@@ -1,18 +1,19 @@
 /**
  * go-to-k/cdkd#7264: CloudWatch Logs returns an `AWS::Logs::ResourcePolicy`
- * `PolicyDocument` (a JSON STRING) with its multi-value lists in a varying
- * order from read to read. The comparator compares the two sides' parsed
- * copies with the IAM-grammar unordered lists sorted, so a reorder is clean,
- * while a real change (and every other order) is still drift, reported with
- * the ORIGINAL strings that `--revert` / `--accept` use.
+ * `PolicyDocument` (a JSON STRING) and an `AWS::Logs::LogGroup`
+ * `ResourcePolicyDocument` (an OBJECT) with their multi-value lists in a
+ * varying order from read to read. The comparator compares the two sides'
+ * canonical copies with the IAM-grammar unordered lists sorted, so a reorder is
+ * clean, while a real change (and every other order) is still drift, reported
+ * with the ORIGINAL values that `--revert` / `--accept` use.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import {
-  canonicalStringPolicy,
-  stringPoliciesEqual,
-  unorderedStringPolicyDriftKeys,
-} from '../../../src/analyzer/drift-string-policy-normalize.js';
+  canonicalPolicy,
+  policiesEqual,
+  unorderedPolicyDriftKeys,
+} from '../../../src/analyzer/drift-unordered-policy-normalize.js';
 import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -87,14 +88,14 @@ describe('string policy list order (#7264)', () => {
     expect(drift('{not json', doc(stmt()))).toHaveLength(1);
     expect(drift(doc(stmt()), 'garbage')).toHaveLength(1);
     expect(drift('{a', '{b')).toHaveLength(1);
-    expect(stringPoliciesEqual('{a', '{b')).toBe(false);
+    expect(policiesEqual('{a', '{b')).toBe(false);
   });
 
   it('compares a JSON string that is no policy document as a string', () => {
     const a = JSON.stringify({ Action: ['b', 'a'] });
     const b = JSON.stringify({ Action: ['a', 'b'] });
     expect(drift(a, b)).toHaveLength(1);
-    expect(canonicalStringPolicy(a)).toBeUndefined();
+    expect(canonicalPolicy(a)).toBeUndefined();
   });
 
   it('compares the reorder strictly for an undeclared type, and with no type', () => {
@@ -130,13 +131,13 @@ describe('string policy list order (#7264)', () => {
   it('keeps an own __proto__ key compared', () => {
     const a = '{"Statement":[{"Effect":"Allow","Action":"x","__proto__":{"a":1}}]}';
     const b = '{"Statement":[{"Effect":"Allow","Action":"x","__proto__":{"a":2}}]}';
-    expect(stringPoliciesEqual(a, b)).toBe(false);
-    expect(stringPoliciesEqual(a, a)).toBe(true);
+    expect(policiesEqual(a, b)).toBe(false);
+    expect(policiesEqual(a, a)).toBe(true);
   });
 
-  it('does not touch a non-string side', () => {
+  it('compares a string against an object as before', () => {
     const parsed = JSON.parse(doc(stmt())) as unknown;
-    expect(stringPoliciesEqual(parsed, doc(stmt()))).toBe(false);
+    expect(policiesEqual(parsed, doc(stmt()))).toBe(false);
     expect(drift(parsed, doc(stmt()))).toHaveLength(1);
   });
 
@@ -182,11 +183,12 @@ describe('string policy list order (#7264)', () => {
     expect(drift(doc(stmt(), 'a'), doc(stmt(), 'b'))).toHaveLength(1);
   });
 
-  it('declares only the measured type', () => {
-    expect(unorderedStringPolicyDriftKeys(TYPE)).toEqual(['PolicyDocument']);
-    expect(unorderedStringPolicyDriftKeys('AWS::S3::BucketPolicy')).toEqual([]);
-    expect(unorderedStringPolicyDriftKeys('toString')).toEqual([]);
-    expect(unorderedStringPolicyDriftKeys(undefined)).toEqual([]);
+  it('declares only the measured types', () => {
+    expect(unorderedPolicyDriftKeys(TYPE)).toEqual(['PolicyDocument']);
+    expect(unorderedPolicyDriftKeys('AWS::Logs::LogGroup')).toEqual(['ResourcePolicyDocument']);
+    expect(unorderedPolicyDriftKeys('AWS::S3::BucketPolicy')).toEqual([]);
+    expect(unorderedPolicyDriftKeys('toString')).toEqual([]);
+    expect(unorderedPolicyDriftKeys(undefined)).toEqual([]);
   });
 });
 
@@ -327,5 +329,125 @@ describe('cdkd drift on a Logs resource policy (#7264)', () => {
     expect(outcome.changes!.map((c) => c.path)).toEqual(['PolicyDocument']);
     expect(outcome.changes![0]!.stateValue).toBe(recorded);
     expect(outcome.changes![0]!.awsValue).toBe(live);
+  });
+});
+
+/**
+ * The object form (`AWS::Logs::LogGroup` `ResourcePolicyDocument`), through
+ * the same canonical helper: Cloud Control read the two service principals in
+ * either order (the `logs-resource-policy-drift-order` integ).
+ */
+describe('object-form policy list order (#7264)', () => {
+  const GROUP = 'AWS::Logs::LogGroup';
+  const policy = (...statements: unknown[]) => ({ Version: '2012-10-17', Statement: statements });
+  const group = (document: unknown) => ({ LogGroupName: 'lg', ResourcePolicyDocument: document });
+  const groupDrift = (state: unknown, aws: unknown, resourceType: string = GROUP) =>
+    calculateResourceDrift(group(state), group(aws), { resourceType, unionWalkObjects: true });
+  const flipped = stmt({
+    Principal: { Service: ['delivery.logs.amazonaws.com', 'events.amazonaws.com'] },
+    Action: ['logs:PutLogEvents', 'logs:CreateLogStream'],
+  });
+
+  it('reads the measured reorder as clean on both baselines', () => {
+    expect(groupDrift(policy(stmt()), policy(flipped))).toEqual([]);
+    expect(
+      calculateResourceDrift(group(policy(flipped)), group(policy(stmt())), { resourceType: GROUP })
+    ).toEqual([]);
+  });
+
+  it('reports an added principal, with the live document as the AWS value', () => {
+    const live = policy(
+      stmt({
+        Principal: {
+          Service: ['events.amazonaws.com', 'delivery.logs.amazonaws.com', 'sns.amazonaws.com'],
+        },
+      })
+    );
+    const changes = groupDrift(policy(stmt()), live);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]!.path.startsWith('ResourcePolicyDocument')).toBe(true);
+    expect(JSON.stringify(changes[0]!.awsValue)).toContain('sns.amazonaws.com');
+    expect(JSON.stringify(changes[0]!.stateValue)).not.toContain('sns.amazonaws.com');
+  });
+
+  it('keeps statement order, duplicates and a scalar against a list strict', () => {
+    const a = stmt({ Sid: 'A' });
+    const b = stmt({ Sid: 'B', Effect: 'Deny' });
+    expect(groupDrift(policy(a, b), policy(b, a))).not.toEqual([]);
+    expect(
+      groupDrift(policy(stmt({ Action: ['x', 'x'] })), policy(stmt({ Action: ['x'] })))
+    ).not.toEqual([]);
+    expect(groupDrift(policy(stmt({ Action: 'x' })), policy(stmt({ Action: ['x'] })))).not.toEqual(
+      []
+    );
+  });
+
+  it('folds an undefined member as JSON does, and keeps an own __proto__ key compared', () => {
+    expect(
+      policiesEqual(policy(stmt({ Condition: undefined })), JSON.parse(JSON.stringify(policy(stmt()))))
+    ).toBe(true);
+    const a = JSON.parse('{"Statement":[{"Effect":"Allow","__proto__":{"a":1}}]}') as unknown;
+    const b = JSON.parse('{"Statement":[{"Effect":"Allow","__proto__":{"a":2}}]}') as unknown;
+    expect(policiesEqual(a, b)).toBe(false);
+    expect(policiesEqual(a, a)).toBe(true);
+  });
+
+  it('compares an object with no Statement, or a non-plain value, as before', () => {
+    expect(canonicalPolicy({ Action: ['b', 'a'] })).toBeUndefined();
+    expect(canonicalPolicy(new Date(0))).toBeUndefined();
+    expect(canonicalPolicy(['x'])).toBeUndefined();
+  });
+
+  it('keeps the reorder strict for an undeclared type', () => {
+    expect(groupDrift(policy(stmt()), policy(flipped), 'AWS::S3::BucketPolicy')).not.toEqual([]);
+  });
+
+  it('every unordered position: each permutation clean, a changed set drift', () => {
+    const VALUES = ['v-a', 'v-b', 'v-c'];
+    const perms = [
+      ['v-a', 'v-b', 'v-c'],
+      ['v-a', 'v-c', 'v-b'],
+      ['v-b', 'v-a', 'v-c'],
+      ['v-b', 'v-c', 'v-a'],
+      ['v-c', 'v-a', 'v-b'],
+      ['v-c', 'v-b', 'v-a'],
+    ];
+    const builds: Array<(l: string[]) => Statement> = [
+      (l) => ({ Effect: 'Allow', Action: l, Resource: '*' }),
+      (l) => ({ Effect: 'Allow', NotAction: l, Resource: '*' }),
+      (l) => ({ Effect: 'Allow', Action: 'x', Resource: l }),
+      (l) => ({ Effect: 'Allow', Action: 'x', NotResource: l }),
+      (l) => ({ Effect: 'Allow', Action: 'x', Principal: { Service: l } }),
+      (l) => ({ Effect: 'Deny', Action: 'x', NotPrincipal: { AWS: l } }),
+      (l) => ({ Effect: 'Allow', Action: 'x', Condition: { StringEquals: { 'aws:k': l } } }),
+    ];
+    for (const build of builds) {
+      for (const p of perms) {
+        expect(groupDrift(policy(build(VALUES)), policy(build(p)))).toEqual([]);
+        expect(groupDrift(policy(build(VALUES)), policy(build([...p, 'v-d'])))).not.toEqual([]);
+        expect(groupDrift(policy(build(VALUES)), policy(build(p.slice(1))))).not.toEqual([]);
+      }
+    }
+    const control = (l: string[]) => ({ Effect: 'Allow', Action: 'x', Custom: l });
+    expect(groupDrift(policy(control(VALUES)), policy(control([...VALUES].reverse())))).not.toEqual(
+      []
+    );
+  });
+
+  it('the post-revert re-read reads the log group reorder as clean', async () => {
+    const recorded = group(policy(stmt()));
+    expect(
+      sentDiffPaths(recorded, group(policy(flipped)), ['ResourcePolicyDocument'], {}, GROUP, recorded)
+    ).toEqual([]);
+    expect(
+      sentDiffPaths(
+        recorded,
+        group(policy(stmt({ Principal: { Service: ['events.amazonaws.com'] } }))),
+        ['ResourcePolicyDocument'],
+        {},
+        GROUP,
+        recorded
+      )
+    ).not.toEqual([]);
   });
 });

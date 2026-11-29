@@ -98,9 +98,10 @@ snapshot without redeploying:
 cdkd state refresh-observed MyStack
 ```
 
-`PolicyDocument` on `AWS::Logs::ResourcePolicy` is a JSON string, and
-CloudWatch Logs returns its lists in a different order from one read to the
-next. Drift compares it as a parsed document in which the values of `Action`,
+CloudWatch Logs returns a resource policy's lists in a different order from
+one read to the next: `PolicyDocument` on `AWS::Logs::ResourcePolicy` (a JSON
+string) and `ResourcePolicyDocument` on `AWS::Logs::LogGroup`. Drift compares
+each as a document in which the values of `Action`,
 `NotAction`, `Resource`, `NotResource`, each principal key and each `Condition`
 key are sets, so a reorder is not reported. An added or removed value, a
 duplicated one and a changed statement order are still reported.
