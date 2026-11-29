@@ -34,6 +34,7 @@ import {
   orderSignificantIdArrayPaths,
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
+import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { policiesEqual, unorderedPolicyDriftKeys } from './drift-unordered-policy-normalize.js';
 import {
   NOT_A_POLICY_PATH,
@@ -94,7 +95,11 @@ export interface PropertyDrift {
  * `TargetGroup.Targets`, issue #1620, ordered by a key-order-independent
  * canonical serialization). Those are sorted on BOTH sides before comparison
  * so an AWS-side reorder is not phantom drift. Path matching uses the same
- * prefix rule as `ignorePaths`.
+ * prefix rule as `ignorePaths`. With `options.resourceType`, every array the
+ * type's registry schema marks `insertionOrder: false` is added to them
+ * (`registryDriftUnorderedPaths`, go-to-k/cdkd#7271, #7274), whichever
+ * provider reads the record: CloudFormation drift detection compares those
+ * lists as sets on every type.
  *
  * `options.unionWalkPaths` names subtrees walked by the key UNION even when
  * `unionWalkObjects` is off: properties whose readback echoes the template
@@ -126,7 +131,12 @@ export function calculateResourceDrift(
   const drifts: PropertyDrift[] = [];
   const ignore = options?.ignorePaths ?? [];
   const union = options?.unionWalkObjects ?? false;
-  const unordered = options?.unorderedPaths ?? [];
+  const schemaUnordered =
+    options?.resourceType === undefined ? [] : registryDriftUnorderedPaths(options.resourceType);
+  const unordered =
+    schemaUnordered.length === 0
+      ? (options?.unorderedPaths ?? [])
+      : [...new Set([...(options?.unorderedPaths ?? []), ...schemaUnordered])];
   const unionPaths = options?.unionWalkPaths ?? [];
   const orderedIdPaths = orderSignificantIdArrayPaths(options?.resourceType);
   // Canonicalize tag lists and AWS resource-id/ARN arrays on BOTH sides before

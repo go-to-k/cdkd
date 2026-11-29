@@ -6,6 +6,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as events from 'aws-cdk-lib/aws-events';
 
 /**
  * Drift-revert E2E test stack for TAG-heavy and ARRAY-heavy resource
@@ -275,6 +276,21 @@ export class DriftRevertArraysStack extends cdk.Stack {
       ],
     });
     targetGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    // ─── EventBridge Rule with two targets (go-to-k/cdkd#7274) ─────────
+    // An SDK-routed type whose registry schema marks `Targets`
+    // `insertionOrder: false` while its provider declares no unordered path:
+    // the readback lists the targets in `ListTargetsByRule`'s order. Step 6a
+    // reverses the recorded list to prove the comparator reads it as a set.
+    // A disabled schedule rule at the L1, so CDK adds no topic / queue policy.
+    new events.CfnRule(this, 'ArraysRule', {
+      scheduleExpression: 'rate(1 day)',
+      state: 'DISABLED',
+      targets: [
+        { id: 'arrays-queue', arn: queue.queueArn },
+        { id: 'arrays-topic', arn: topic.topicArn },
+      ],
+    });
 
     new cdk.CfnOutput(this, 'SecurityGroupId', {
       value: securityGroup.securityGroupId,

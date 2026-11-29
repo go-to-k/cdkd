@@ -8,9 +8,10 @@
  * convergence check all call (the re-read's own wiring is covered in
  * `cloud-control-unordered-drift-7271.test.ts`).
  *
- * Each case also runs with NO unordered path, where the same reorder must be
- * drift: the comparator is positional unless the provider declares the list,
- * so a pass here can only come from the declaration.
+ * Each case also runs with NO unordered path and no resource type (which would
+ * add the schema paths itself, go-to-k/cdkd#7274), where the same reorder
+ * must be drift: the comparator is positional unless a list is declared, so a
+ * pass here can only come from the declaration.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
@@ -67,10 +68,17 @@ describe('every snapshot path compares as a set (go-to-k/cdkd#7271)', () => {
         const reordered = bagAt(segments, [b, a], arrays);
         const changed = bagAt(segments, [a, c], arrays);
         const opts = { unorderedPaths: declared, resourceType: type };
+        if (matchesPathPrefix(at, orderSignificantIdArrayPaths(type))) {
+          // Kept positional on purpose (go-to-k/cdkd#7274): neither the
+          // provider nor the comparator may sort it.
+          expect(declared, label).not.toContain(`${at}[]`);
+          expect(calculateResourceDrift(baseline, reordered, opts).length, `${label}: kept ordered`).toBeGreaterThan(0);
+          continue;
+        }
         expect(calculateResourceDrift(baseline, reordered, opts), `${label}: reorder`).toEqual([]);
         expect(calculateResourceDrift(baseline, changed, opts).length, `${label}: change`).toBeGreaterThan(0);
         expect(
-          calculateResourceDrift(baseline, reordered, { resourceType: type }).length,
+          calculateResourceDrift(baseline, reordered).length,
           `${label}: positional without the declaration`
         ).toBeGreaterThan(0);
       }
@@ -78,11 +86,15 @@ describe('every snapshot path compares as a set (go-to-k/cdkd#7271)', () => {
   });
 
   it('never declares a list the drift normalizer keeps ordered', () => {
-    for (const [type, paths] of types) {
+    let kept = 0;
+    for (const [type] of types) {
       const ordered = orderSignificantIdArrayPaths(type);
-      for (const segments of paths) {
-        expect(matchesPathPrefix(segments.join('.'), ordered), `${type} ${segments.join('.')}`).toBe(false);
+      for (const path of provider.getDriftUnorderedPaths(type)) {
+        expect(matchesPathPrefix(path.slice(0, -2), ordered), `${type} ${path}`).toBe(false);
       }
+      kept += capture.types[type]!.filter((s) => matchesPathPrefix(s.join('.'), ordered)).length;
     }
+    // Floor: the go-to-k/cdkd#7274 entries really reach schema paths.
+    expect(kept).toBeGreaterThanOrEqual(20);
   });
 });

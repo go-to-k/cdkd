@@ -50,7 +50,8 @@ const LIST_SEGMENTS = new Set([
 
 /** A bag holding `value` at dotted `path`, a list segment wrapping one element. */
 function bagAt(path: string, value: unknown): Bag {
-  const segments = path.split('.');
+  // A leaf-only entry (`X[]`, go-to-k/cdkd#7274) names the list at `X`.
+  const segments = path.replace(/\[\]$/, '').split('.');
   let node: unknown = value;
   for (let i = segments.length - 1; i > 0; i--) {
     node = { [segments[i]!]: node };
@@ -105,7 +106,7 @@ describe('id / ARN lists: a set, except where the type acts on the order', () =>
 
   // A container's argument vector is passed to the process in list order.
   // Every declared path, so an entry deleted from the table goes red here.
-  const EXPECTED_ORDERED_PATH_COUNT = 22;
+  const EXPECTED_ORDERED_PATH_COUNT = 24;
   const ordered = ORDERED_TYPES.flatMap((type) =>
     orderSignificantIdArrayPaths(type).map((path) => [type, path] as const)
   );
@@ -421,7 +422,9 @@ describe('property: "no drift" if and only if equal under the documented equival
   const isArn = (s: unknown) =>
     typeof s === 'string' && /^(arn:|[a-z][a-z0-9]*-[0-9a-f]{6,}$)/.test(s);
   const underOrdered = (path: string, ordered: readonly string[]) =>
-    ordered.some((e) => path === e || path.startsWith(`${e}.`));
+    ordered.some((e) =>
+      e.endsWith('[]') ? path === e.slice(0, -2) : path === e || path.startsWith(`${e}.`)
+    );
   /**
    * The oracle's canonical form: only the documented equivalences. An array
    * element takes its parent's path, as the comparator's walk gives it.

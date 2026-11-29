@@ -60,6 +60,9 @@
 #   5. cdkd drift --revert -y -> assert exit 0
 #   6. cdkd drift -> assert exit 0 (clean) + the untemplated target is
 #       deregistered and the three templated ones RETAINED
+#   6a. reverse the recorded EventBridge Rule `Targets` in state, then cdkd
+#       drift -> assert exit 0 (#7274: a schema `insertionOrder: false` list
+#       on an SDK-routed type compares as a set)
 #   6b. strip observedProperties from the SGs that template ingress rules,
 #       then cdkd drift -> assert exit 0. This is the ONLY step that fences
 #       the inline numeric-IpProtocol arm: with the deploy-time observed
@@ -262,6 +265,41 @@ if [ "${REVERTED_TARGETS}" != "10.0.0.10 10.0.0.11 10.0.0.12" ]; then
 fi
 echo "[verify] step 6 ok: AWS reverted to template, drift clean; targets = ${REVERTED_TARGETS}"
 
+# go-to-k/cdkd#7274: an SDK-routed list the registry schema marks
+# `insertionOrder: false` compares as a set. `ArraysRule`'s provider declares
+# no unordered path, and its readback keeps `ListTargetsByRule`'s order, so the
+# arm REVERSES the recorded `Targets` (what a later read in another order looks
+# like from the baseline's side). Before the fix the comparator compared the
+# two-target list positionally and drift exited 1 here.
+echo "[verify] step 6a: the recorded EventBridge targets reversed (expect exit 0, #7274)"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+LID_RULE="$(lid_of AWS::Events::Rule ArraysRule)" || exit 1
+RULE_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors)"
+RULE_PHYS="$(jq -r --arg id "${LID_RULE}" '.resources[$id].physicalId' <<<"${RULE_STATE}")"
+RULE_NAME="${RULE_PHYS##*/}"
+[ -n "${RULE_NAME}" ] && [ "${RULE_NAME}" != null ] || { echo "[verify] FAIL: no ArraysRule physical id"; exit 1; }
+LIVE_IDS="$(aws events list-targets-by-rule --rule "${RULE_NAME}" --region "${REGION}" --output json | jq -r '[.Targets[].Id] | join(",")')"
+jq --arg id "${LID_RULE}" '.resources[$id].observedProperties.Targets |= reverse' <<<"${RULE_STATE}" |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+RECORDED_IDS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -r --arg id "${LID_RULE}" '[.resources[$id].observedProperties.Targets[]?.Id] | join(",")')"
+echo "[verify] recorded target order: ${RECORDED_IDS}; live order: ${LIVE_IDS}"
+case "${RECORDED_IDS}" in *,*) ;; *) echo "[verify] FAIL: premise (#7274): the recorded Targets do not hold two targets"; exit 1 ;; esac
+if [ "${RECORDED_IDS}" = "${LIVE_IDS}" ] ||
+  [ "$(tr ',' '\n' <<<"${RECORDED_IDS}" | sort | paste -sd, -)" != "$(tr ',' '\n' <<<"${LIVE_IDS}" | sort | paste -sd, -)" ]; then
+  echo "[verify] FAIL: premise (#7274): the recorded and live targets are not the same set in two orders"
+  exit 1
+fi
+set +e
+${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+rc=$?
+set -e
+if [ "${rc}" -ne 0 ]; then
+  echo "[verify] FAIL: the reordered EventBridge targets reported drift (exit ${rc}) — a schema insertionOrder: false list on an SDK-routed type is compared in order (#7274)"
+  exit 1
+fi
+echo "[verify] step 6a ok: reordered targets are not drift"
+
 # Issue #1643, inline arm. Everything above runs against the deploy-time
 # `observedProperties` baseline, which is captured from the SAME readCurrentState
 # the drift run uses — so both sides already hold AWS's `tcp` and
@@ -272,7 +310,6 @@ echo "[verify] step 6 ok: AWS reverted to template, drift clean; targets = ${REV
 # comparator fall back to `properties` — where state holds the templated '6' and
 # AWS reports 'tcp'. Run LAST so a mutated state cannot affect any step above.
 echo "[verify] step 6b: properties-fallback baseline for the inline numeric rule (expect exit 0)"
-STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_TMP="$(mktemp -t cdkd-state-arrays)"  # removed by cleanup on any failure path
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_TMP}" --region "${REGION}" >/dev/null
 node -e '

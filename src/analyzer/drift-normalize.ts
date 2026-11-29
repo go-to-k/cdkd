@@ -100,11 +100,41 @@ const isIdLike = (s: unknown): boolean =>
  *   `ImageConfig` and EMR's step arguments are the same exec-form vectors.
  *   The services store the vector as sent, so no baseline holds another order.
  *
+ * The same table keeps a list positional that its registry schema marks
+ * `insertionOrder: false` (go-to-k/cdkd#7274): `registryDriftUnorderedPaths`
+ * drops every schema path an entry here matches, so a list AWS acts on in
+ * order is never sorted, whichever sort would reach it. CloudFormation drift
+ * compares those lists as sets, so each such entry is where CloudFormation
+ * PARITY GIVES WAY to "never hide a real change": a reorder of them is a
+ * different resource, and sorting would report it clean.
+ *
+ * - A table's column lists: Glue `Columns`, `PartitionKeys`, `SortColumns`,
+ *   `BucketColumns` and the paired `SkewedColumnNames` / `SkewedColumnValues`,
+ *   and the Iceberg schema, partition-spec and sort-order field lists (Glue
+ *   and S3 Tables): a column's position is its position in the data files, and
+ *   partition-key order is the storage layout (also a Kinesis S3 Tables
+ *   destination's `PartitionFields`, and a Cassandra user-defined type's
+ *   `Fields`, serialized in declared order). A CSV transformer's `Columns`
+ *   (CloudWatch Logs) and a Parquet schema's `Columns` (IoT Analytics) name
+ *   fields by position the same way.
+ * - AppSync `PipelineConfig.Functions`: the order the pipeline runs them.
+ * - DNS server lists (ECS `DnsServers` / `DnsSearchDomains`, Directory
+ *   Service `DnsIpAddresses`, QuickSight `DnsResolvers`): resolvers are tried
+ *   in order, the reason FSx `DnsIps` is not declared unordered either.
+ * - EventBridge Scheduler's ECS `PlacementStrategy`: strategies apply in order.
+ * These #7274 entries are LEAF-ONLY (`X[]`): only the list itself is kept
+ * ordered, and a list nested in its elements keeps its own schema answer (an
+ * SSM plan's `Stages` are engaged in order, the `Targets` inside one stage
+ * together).
+ * - Argument vectors the schema marks unordered (Lightsail `Command`,
+ *   SageMaker `ContainerArguments`), and an SSM Incident Manager plan's
+ *   `Stages`, engaged one after another.
+ *
  * Entries use the {@link matchesPathPrefix} rule, and an array element inherits
  * its parent's path (`ContainerDefinitions.Command` is the `Command` of every
- * container). Add a type here only for a list AWS documents as ordered; an
- * entry on a set brings back the phantom reorder drift the sort exists to
- * remove.
+ * container). Add a type here only for a list AWS documents (or acts on) as
+ * ordered; an entry on a set brings back the phantom reorder drift the sort
+ * exists to remove.
  */
 const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[]>> = {
   'AWS::Lambda::Function': ['Layers', 'ImageConfig.Command', 'ImageConfig.EntryPoint'],
@@ -112,6 +142,8 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
     'ContainerDefinitions.Command',
     'ContainerDefinitions.EntryPoint',
     'ContainerDefinitions.HealthCheck.Command',
+    'ContainerDefinitions.DnsServers[]',
+    'ContainerDefinitions.DnsSearchDomains[]',
   ],
   'AWS::Batch::JobDefinition': [
     'ContainerProperties.Command',
@@ -128,6 +160,40 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
     'NodeProperties.NodeRangeProperties.EksProperties.PodProperties.InitContainers.Args',
   ],
   'AWS::EMR::Step': ['HadoopJarStep.Args'],
+  // go-to-k/cdkd#7274: schema `insertionOrder: false` lists whose order AWS acts on.
+  'AWS::Glue::Table': [
+    'TableInput.StorageDescriptor.Columns[]',
+    'TableInput.PartitionKeys[]',
+    'TableInput.StorageDescriptor.SortColumns[]',
+    'TableInput.StorageDescriptor.BucketColumns[]',
+    'TableInput.StorageDescriptor.SkewedInfo.SkewedColumnNames[]',
+    'TableInput.StorageDescriptor.SkewedInfo.SkewedColumnValues[]',
+    'OpenTableFormatInput.IcebergInput.IcebergTableInput.Schema.Fields[]',
+    'OpenTableFormatInput.IcebergInput.IcebergTableInput.PartitionSpec.Fields[]',
+    'OpenTableFormatInput.IcebergInput.IcebergTableInput.WriteOrder.Fields[]',
+  ],
+  'AWS::S3Tables::Table': [
+    'IcebergMetadata.IcebergSchema.SchemaFieldList[]',
+    'IcebergMetadata.IcebergSchemaV2.SchemaV2FieldList[]',
+    'IcebergMetadata.IcebergPartitionSpec.Fields[]',
+    'IcebergMetadata.IcebergSortOrder.Fields[]',
+  ],
+  'AWS::Logs::Transformer': ['TransformerConfig.Csv.Columns[]'],
+  'AWS::Cassandra::Type': ['Fields[]'],
+  'AWS::Kinesis::Channel': [
+    'S3TablesDestinationConfiguration.S3TablesConfigurationList.PartitionSpec.PartitionFields[]',
+  ],
+  'AWS::IoTAnalytics::Datastore': [
+    'FileFormatConfiguration.ParquetConfiguration.SchemaDefinition.Columns[]',
+  ],
+  'AWS::AppSync::Resolver': ['PipelineConfig.Functions[]'],
+  'AWS::DirectoryService::MicrosoftAD': ['DnsIpAddresses[]'],
+  'AWS::DirectoryService::SimpleAD': ['DnsIpAddresses[]'],
+  'AWS::QuickSight::VPCConnection': ['DnsResolvers[]'],
+  'AWS::Scheduler::Schedule': ['Target.EcsParameters.PlacementStrategy[]'],
+  'AWS::Lightsail::Container': ['ContainerServiceDeployment.Containers.Command[]'],
+  'AWS::SageMaker::ProcessingJob': ['AppSpecification.ContainerArguments[]'],
+  'AWS::SSMContacts::Plan': ['Stages[]'],
   'AWS::EMR::Cluster': [
     'Steps.HadoopJarStep.Args',
     'BootstrapActions.ScriptBootstrapAction.Args',

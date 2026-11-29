@@ -6903,6 +6903,7 @@
     {
       "resourceType": "AWS::Events::Rule",
       "integs": [
+        "drift-revert-arrays",
         "ecs-schedule-targets",
         "eventbridge",
         "eventbridge-api-destination",
@@ -6919,6 +6920,9 @@
         "ssm-secure-dynamic-ref"
       ],
       "signals": {
+        "drift-revert-arrays": [
+          "l1"
+        ],
         "ecs-schedule-targets": [
           "l2",
           "literal"
