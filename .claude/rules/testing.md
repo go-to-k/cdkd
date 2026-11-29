@@ -14,10 +14,11 @@ paths:
 - **`vp test list --changed origin/main --filesOnly` lists the test files the
   branch's change reaches by import** (~20 s, runs no test). Count before
   running: one provider edit reaches ~180 files (the registry imports every
-  provider) and `src/utils/logger.ts` ~770, a suite-sized run, not a few files.
-  It follows imports only — a test that reads a file (a workflow, a doc) or
-  imports it dynamically is not listed — so it narrows runs while iterating and
-  never replaces the full suite before merge.
+  provider) and `src/utils/logger.ts` ~770, and a change to `vite.config.ts`,
+  `package.json` or a setup file lists every file. A list that large is a
+  full-suite run, not a few files. It follows imports only — a test that reads
+  a file (a workflow, a doc) or imports it through a computed path is not
+  listed — so it never replaces the full suite before merge.
 - **`os.tmpdir()` is a per-run directory**: `tests/run-tmpdir-setup.ts` points
   `TMPDIR` at `cdkd-vitest-*` and removes it when the run ends normally, so a
   forgotten `mkdtempSync` cleanup does not pile up in the user's temp directory.
