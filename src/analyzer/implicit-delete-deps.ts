@@ -28,14 +28,6 @@ export const IMPLICIT_DELETE_DEPENDENCIES: Record<string, readonly string[]> = {
   // same NAT-before-IGW ordering.
   'AWS::EC2::InternetGateway': ['AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::NatGateway'],
 
-  // An EIP must be released AFTER every NAT Gateway. The NAT's `AllocationId`
-  // Ref covers the address it declares today, but an update that drops an
-  // address from a regional NAT's declaration leaves no recorded edge while
-  // the gateway may still hold it, and `ReleaseAddress` then refuses with
-  // `InvalidIPAddress.InUse` (#7208: the level-by-level destroy hid this by
-  // releasing every dependency-free EIP last).
-  'AWS::EC2::EIP': ['AWS::EC2::NatGateway'],
-
   // VPCGatewayAttachment (the IGW<->VPC attachment) must be detached AFTER the
   // NAT Gateway is gone — same `mapped public address(es)` rejection as the IGW
   // delete above (the detach is the operation that actually trips the error).
@@ -217,7 +209,107 @@ export function computeImplicitDeleteEdges(
 ): ImplicitDeleteEdge[] {
   const edges = computeAlarmRuleEdges(resources);
   edges.push(...computeCustomResourceRuntimeEdges(resources, context, edges));
+  edges.push(...computeNatHeldAddressEdges(resources, context, edges));
   return edges;
+}
+
+/**
+ * Adds delete-before edges over `context` (recorded dependencies, type pairs
+ * and `existing`), skipping one that would close a cycle, as `DagBuilder`
+ * skips one. The adjacency is built on the first candidate.
+ */
+function cycleSafeEdgeAdder(
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): { add: (first: string, then: string) => void; edges: ImplicitDeleteEdge[] } {
+  const edges: ImplicitDeleteEdge[] = [];
+  let before: Map<string, Set<string>> | undefined;
+  const addBefore = (first: string, then: string): void => {
+    let set = before!.get(first);
+    if (!set) before!.set(first, (set = new Set()));
+    set.add(then);
+  };
+  const buildBefore = (): void => {
+    before = new Map();
+    const byType = new Map<string, string[]>();
+    for (const [id, r] of Object.entries(context)) {
+      if (typeof r !== 'object' || r === null) continue;
+      // A dependent is deleted before what it depends on.
+      for (const dep of recordedDependencies(r)) addBefore(id, dep);
+      const ids = byType.get(r.resourceType) ?? [];
+      ids.push(id);
+      byType.set(r.resourceType, ids);
+    }
+    for (const [type, ids] of byType) {
+      for (const earlierType of typesDeletedBefore(type)) {
+        for (const earlier of byType.get(earlierType) ?? []) {
+          for (const id of ids) addBefore(earlier, id);
+        }
+      }
+    }
+    for (const edge of existing) addBefore(edge.before, edge.after);
+  };
+  const reaches = (from: string, to: string): boolean => {
+    const seen = new Set<string>([from]);
+    const queue = [from];
+    while (queue.length > 0) {
+      const id = queue.pop()!;
+      if (id === to) return true;
+      for (const next of before!.get(id) ?? []) {
+        if (!seen.has(next)) {
+          seen.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    return false;
+  };
+  const add = (first: string, then: string): void => {
+    if (then === first) return;
+    if (before === undefined) buildBefore();
+    if (before!.get(first)?.has(then)) return;
+    // `then` already goes before `first`: an edge back would close a cycle.
+    if (reaches(then, first)) return;
+    addBefore(first, then);
+    edges.push({ before: first, after: then });
+  };
+  return { add, edges };
+}
+
+/**
+ * A NAT gateway can still hold an Elastic IP its record no longer names
+ * (go-to-k/cdkd#7208): an update that drops an address from a regional NAT
+ * gateway's declaration leaves no recorded edge to it, and `ReleaseAddress`
+ * refuses an address in use (`InvalidIPAddress.InUse`). So an address no
+ * instance claims (`InstanceId` unset) is released after every public NAT
+ * gateway being deleted with it. A level-by-level delete gave this order by
+ * accident, releasing every dependency-free address last. An edge that would
+ * close a cycle (an address already ordered before the gateway) is skipped.
+ */
+function computeNatHeldAddressEdges(
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource>,
+  existing: readonly ImplicitDeleteEdge[]
+): ImplicitDeleteEdge[] {
+  const natGateways: string[] = [];
+  const addresses: string[] = [];
+  for (const [id, r] of Object.entries(resources)) {
+    if (typeof r !== 'object' || r === null) continue;
+    if (r.resourceType === 'AWS::EC2::NatGateway') {
+      // A private NAT gateway holds no Elastic IP.
+      if (r.properties?.['ConnectivityType'] !== 'private') natGateways.push(id);
+    } else if (r.resourceType === 'AWS::EC2::EIP') {
+      const instanceId: unknown = r.properties?.['InstanceId'];
+      if (typeof instanceId !== 'string' || instanceId === '') addresses.push(id);
+    }
+  }
+  // No pair, no work: an ordinary delete pays nothing for this.
+  if (natGateways.length === 0 || addresses.length === 0) return [];
+  const adder = cycleSafeEdgeAdder(context, existing);
+  for (const natId of natGateways) {
+    for (const addressId of addresses) adder.add(natId, addressId);
+  }
+  return adder.edges;
 }
 
 function computeAlarmRuleEdges(
@@ -365,59 +457,7 @@ function computeCustomResourceRuntimeEdges(
   }
   if (policiesOfRole.size === 0 && networkPath.length === 0) return [];
 
-  const edges: ImplicitDeleteEdge[] = [];
-  // Delete-before adjacency over `context`, built on the first candidate.
-  let before: Map<string, Set<string>> | undefined;
-  const addBefore = (first: string, then: string): void => {
-    let set = before!.get(first);
-    if (!set) before!.set(first, (set = new Set()));
-    set.add(then);
-  };
-  const buildBefore = (): void => {
-    before = new Map();
-    const byType = new Map<string, string[]>();
-    for (const [id, r] of Object.entries(context)) {
-      if (typeof r !== 'object' || r === null) continue;
-      // A dependent is deleted before what it depends on.
-      for (const dep of recordedDependencies(r)) addBefore(id, dep);
-      const ids = byType.get(r.resourceType) ?? [];
-      ids.push(id);
-      byType.set(r.resourceType, ids);
-    }
-    for (const [type, ids] of byType) {
-      for (const earlierType of typesDeletedBefore(type)) {
-        for (const earlier of byType.get(earlierType) ?? []) {
-          for (const id of ids) addBefore(earlier, id);
-        }
-      }
-    }
-    for (const edge of existing) addBefore(edge.before, edge.after);
-  };
-  const reaches = (from: string, to: string): boolean => {
-    const seen = new Set<string>([from]);
-    const queue = [from];
-    while (queue.length > 0) {
-      const id = queue.pop()!;
-      if (id === to) return true;
-      for (const next of before!.get(id) ?? []) {
-        if (!seen.has(next)) {
-          seen.add(next);
-          queue.push(next);
-        }
-      }
-    }
-    return false;
-  };
-  const addEdge = (crId: string, targetId: string): void => {
-    if (targetId === crId) return;
-    if (before === undefined) buildBefore();
-    if (before!.get(crId)?.has(targetId)) return;
-    // The target already goes before the custom resource: an edge back would
-    // close a cycle.
-    if (reaches(targetId, crId)) return;
-    addBefore(crId, targetId);
-    edges.push({ before: crId, after: targetId });
-  };
+  const { add: addEdge, edges } = cycleSafeEdgeAdder(context, existing);
 
   // The stack VPCs each resource's dependencies reach, memoized.
   const vpcsOfMemo = new Map<string, ReadonlySet<string>>();

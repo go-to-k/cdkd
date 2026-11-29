@@ -51,12 +51,11 @@ describe('IMPLICIT_DELETE_DEPENDENCIES', () => {
     ).toContain('AWS::EC2::NatGateway');
   });
 
-  it('EIP must be released after every NatGateway, Ref or not (#7208)', () => {
-    // A regional NAT whose declaration dropped an address leaves no recorded
-    // edge to it while the gateway may still hold it (InvalidIPAddress.InUse).
-    expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::EIP']).toEqual(['AWS::EC2::NatGateway']);
-    // NatGateway stays a dependee only: a key would close a cycle with this rule.
+  it('registers no NatGateway or EIP type pair (the EIP order is a per-resource edge, #7208)', () => {
+    // A type pair is added unconditionally and can close a cycle (an instance's
+    // EIP behind a route through the NAT); computeImplicitDeleteEdges guards it.
     expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::NatGateway']).toBeUndefined();
+    expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::EIP']).toBeUndefined();
   });
 
   it('CloudFront OAC must be deleted after Distribution', () => {

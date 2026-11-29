@@ -166,6 +166,32 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
     expect(r.before('Nat', 'Eip2')).toBe(true);
   });
 
+  it('adds no EIP-after-NAT edge that would close a cycle, and holds no instance address', async () => {
+    // An instance's EIP behind a route through the NAT (CDK's default
+    // PRIVATE_WITH_EGRESS instance), and an EIP that depends on the NAT itself
+    // (`eip.node.addDependency(vpc)`): both already delete before the NAT.
+    const state = makeState({
+      NatEip: { type: 'AWS::EC2::EIP' },
+      Nat: { type: 'AWS::EC2::NatGateway', deps: ['NatEip'] },
+      Route: { type: 'AWS::EC2::Route', deps: ['Nat'] },
+      Inst: { type: 'AWS::EC2::Instance', deps: ['Route'] },
+      InstEip: { type: 'AWS::EC2::EIP', deps: ['Inst'], props: { InstanceId: 'i-1' } },
+      LateEip: { type: 'AWS::EC2::EIP', deps: ['Nat'] },
+      PrivateNat: { type: 'AWS::EC2::NatGateway', props: { ConnectivityType: 'private' } },
+      FreeEip: { type: 'AWS::EC2::EIP' },
+      PubInst: { type: 'AWS::EC2::Instance' },
+      PubEip: { type: 'AWS::EC2::EIP', deps: ['PubInst'], props: { InstanceId: 'i-2' } },
+    });
+    const r = await run(state, { delayMs: { Nat: 30, PrivateNat: 120 } });
+    expect(r.started.size).toBe(10);
+    expect(r.before('InstEip', 'Inst')).toBe(true);
+    expect(r.before('LateEip', 'Nat')).toBe(true);
+    expect(r.before('Nat', 'FreeEip')).toBe(true);
+    // An instance's address and a private NAT gateway are left out.
+    expect(r.started.get('PubEip')!).toBeLessThan(r.ended.get('Nat')!);
+    expect(r.started.get('FreeEip')!).toBeLessThan(r.ended.get('PrivateNat')!);
+  });
+
   it('starts no new delete once interrupted, and finishes the ones in flight', async () => {
     const state = makeState({
       C: { type: 'AWS::SQS::Queue' },
