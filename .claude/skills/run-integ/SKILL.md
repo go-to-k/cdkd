@@ -97,7 +97,8 @@ verify, clean up.
    newer-schema record. `grep -l rollback-journal` over the set's `verify.sh`
    names the settle readers (`fsx-lustre` ran on the shared bucket and failed,
    #5104); a `cdkd rollback` caller is picked by its invocation. Give each its own
-   bucket: `cdkd bootstrap --state-bucket <unique> --no-assets`, pass
+   bucket (`cdkd-state-<tag>-<accountId>` when the fix concerns the default
+   name's account id, #7309): `cdkd bootstrap --state-bucket <unique> --no-assets`, pass
    `STATE_BUCKET=<unique>`, then after step 6 delete it, every version and
    delete marker with it, via `cls3 -b <unique> -r <region> -f`. A set's buckets in
    one region go in ONE call, deleted in parallel: `cls3 -b <b1> -b <b2> -r
@@ -153,6 +154,7 @@ verify, clean up.
    # FIRE also reaches verify's `node` child. `>>`: cleanup output after a FIRE
    # must not overwrite WATCHDOG_FIRED. Before a re-run, `ps -g <old VPID>` is rc=1.
    # The env: a profile's `cli_auto_prompt`/pager otherwise hangs a bad `aws` call.
+   S=$(date +%s)   # step 11's duration_s, never a log mtime (#7208 sweep rows)
    AWS_PAGER= AWS_CLI_AUTO_PROMPT=off \
    perl -e 'setpgrp(0,0); exec @ARGV or die' bash verify.sh >> "$LOG" 2>&1 &
    VPID=$!
@@ -168,7 +170,7 @@ verify, clean up.
    wait "$VPID"; RC=$?
    wait "$WPID"   # at most 5s more
    grep -c WATCHDOG_FIRED "$LOG" || echo "watchdog did not fire"
-   echo "verify.sh rc=$RC"   # the verdict steps 6-11 read
+   echo "verify.sh rc=$RC duration_s=$(( $(date +%s) - S ))"   # the verdict steps 6-11 read
    ```
 
    The `grep` and `rc` lines are load-bearing: a grep of 1 is a FIRE whatever
@@ -340,7 +342,7 @@ parent retrying a lane's refused call IS that retry);
     # first — `>>` alone creates it headerless and the normalizer preserves
     # whatever header it finds (none).
     TEST="<test-name>"; TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    RESULT="PASS"; DUR="<seconds>"; FLOW="verify.sh"; NOTE="rc ok, orph clean"
+    RESULT="PASS"; DUR="<step 5's duration_s>"; FLOW="verify.sh"; NOTE="rc ok, orph clean"
     # One printf per row from NAMED variables: zsh never word-splits `set -- $row`.
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$TEST" "$TS" "$RESULT" "$DUR" "$FLOW" "$NOTE" >> "$LEDGER"
     vp run integ-ledger-normalize
