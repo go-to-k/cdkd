@@ -473,7 +473,7 @@ require-approval-broadening	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destro
 retain-orphan-redeploy	2026-11-29T11:27:30Z	PASS	208	verify.sh	rc ok, orph clean; #7208 full sweep
 retain-orphan-secret	2026-11-29T12:33:09Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
-rollback-command	2026-11-29T20:27:01Z	PASS	857	verify.sh	rc ok, orph clean
+rollback-command	2026-11-29T21:27:08Z	PASS	867	verify.sh	rc ok, orph clean; re-run on merged head e4ecad618 after #7341
 rollback-cross-region-secret	2026-11-29T14:43:30Z	PASS	310	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-explicit-name-rewrite	2026-11-29T11:30:01Z	PASS	202	verify.sh	rc ok, orph clean; #7208 full sweep
