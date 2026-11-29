@@ -485,7 +485,7 @@ rollback-replacement-retain	2026-11-29T12:52:17Z	PASS	77	verify.sh	rc ok, orph c
 rollback-replay-cc-generated-name	2026-11-29T11:39:57Z	PASS	153	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-same-id-recreate	2026-11-29T11:36:40Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
-rollback-skip-delete-first	2026-11-29T21:07:31Z	PASS	226	verify.sh	rc ok, orph clean
+rollback-skip-delete-first	2026-11-29T21:13:52Z	PASS	220	verify.sh	rc ok, orph clean, on merged head incl #7341
 rollback-sqs-cooldown	2026-11-29T11:35:04Z	PASS	159	verify.sh	rc ok, orph clean; #7208 full sweep
 route53	2026-11-29T10:05:19Z	PASS	538	verify.sh	rc ok, orph clean; #7208 full sweep
 route53-drift-import	2026-11-29T12:33:53Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
