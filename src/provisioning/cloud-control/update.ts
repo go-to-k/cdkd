@@ -697,8 +697,10 @@ export async function updateInIdLogScope(
  * EventBridge connection's missing password) or fills with the handler's
  * default (a rotation schedule's `RotateImmediatelyOnUpdate`, #6498). The
  * rollback replay refuses too: it is a data-safety guard, which
- * `replayingState` never relaxes, and only a type outside the public registry
- * can reach it.
+ * `replayingState` never relaxes. Only a type the snapshot lacks reaches it: a
+ * third-party or private registry type, or an AWS type published after the
+ * snapshot's last refresh. CloudFormation updates those without DescribeType;
+ * cdkd cannot, since it patches a read model that holds no write-only value.
  */
 async function writeOnlyPropertiesOrRefuse(
   resourceType: string,

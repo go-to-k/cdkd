@@ -54,7 +54,8 @@ import {
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { getLogger } from '../utils/logger.js';
 import { parseJsonNamingNoBody } from '../utils/json-parse-failure.js';
-import { safeMsg } from '../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../utils/display-safe.js';
+import { maskCallerIdentity } from './cloud-control/caller-identity.js';
 
 /**
  * Per-type cache of SUCCESSFUL lookups only. The value is the in-flight (or
@@ -173,7 +174,9 @@ export function getTopLevelWriteOnlyProperties(resourceType: string): Promise<Re
         reportAwsEmulatorRegistryMiss(resourceType, 'updates use a minimal patch');
         return new Set<string>();
       }
-      const message = describeAwsFailure(error).detail;
+      // Masked: a denial quotes the caller's ARN and account, and the refusal's
+      // message is printed and persisted (go-to-k/cdkd#2319).
+      const message = maskCallerIdentity(displaySafe(describeAwsFailure(error).detail));
       const snapshot = getSnapshotTopLevelWriteOnlyProperties(resourceType);
       if (snapshot === undefined) throw new WriteOnlyLookupUnresolvedError(resourceType, message);
       getLogger()

@@ -296,6 +296,27 @@ describe('getTopLevelWriteOnlyProperties on a failed lookup (#7253)', () => {
     expect(mockLoggerWarn).not.toHaveBeenCalled();
   });
 
+  it('masks the caller identity a denial quotes, in the refusal and the warning (#2319)', async () => {
+    const arn = 'arn:aws:sts::123456789012:assumed-role/Deployer/session-7253';
+    mockCloudFormationSend.mockRejectedValue(
+      Object.assign(
+        new Error(`User: ${arn} is not authorized to perform: cloudformation:DescribeType`),
+        { name: 'AccessDeniedException' }
+      )
+    );
+    const refused = await getTopLevelWriteOnlyProperties('AWS::NoSnapshot::Type').then(
+      () => undefined,
+      (error: unknown) => error as Error
+    );
+    expect(refused?.message).toContain('is not authorized');
+    expect(refused?.message).not.toContain('123456789012');
+    expect(refused?.message).not.toContain('session-7253');
+    await getTopLevelWriteOnlyProperties('AWS::Events::Connection');
+    const warned = String(mockLoggerWarn.mock.calls[0]![0]);
+    expect(warned).toContain('is not authorized');
+    expect(warned).not.toContain('123456789012');
+  });
+
   it('the snapshot answer is never cached: the live answer wins once it returns', async () => {
     mockCloudFormationSend.mockRejectedValueOnce(denied()).mockResolvedValue({
       Schema: JSON.stringify({ writeOnlyProperties: ['/properties/LiveOnly'] }),
