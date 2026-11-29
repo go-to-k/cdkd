@@ -1,5 +1,6 @@
 import { getLogger } from '../utils/logger.js';
 import { phaseTimingsEnabled, recordPhase } from '../utils/phase-timings.js';
+import { safeMsg } from '../utils/display-safe.js';
 
 export type DagNodeState = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 
@@ -233,7 +234,7 @@ export class DagExecutor<T = unknown> {
             if (verdict === 'failed' && this.hold!.held.has(node.id)) {
               node.state = 'skipped';
               changed = true;
-              this.logger.debug(`Skipped ${node.id}: a nested stack it waited on failed`);
+              this.logger.debug(safeMsg`Skipped ${node.id}: a nested stack it waited on failed`);
               continue;
             }
             const hasFailedDep = [...node.dependencies].some((depId) => {

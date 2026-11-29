@@ -123,7 +123,7 @@ expect_log() { # usage: expect_log <fixed string>
 
 expect_param() { # usage: expect_param <name> <value>
   local got
-  got="$(aws ssm get-parameter --name "$1" --query 'Parameter.Value' --output text)"
+  got="$(aws ssm get-parameter --name "$1" --query 'Parameter.Value' --output text)" || return 1
   if [ "${got}" != "$2" ]; then
     echo "FAIL: parameter $1 is '${got}', expected '$2'" >&2
     cat "${LOG}" >&2
@@ -143,7 +143,7 @@ role_policies() {
 
 expect_policy() { # usage: expect_policy present|absent <action>
   local docs
-  docs="$(role_policies)"
+  docs="$(role_policies)" || return 1
   if [ -z "${docs}" ]; then
     echo "FAIL: no inline policy found on ${ROLE}" >&2
     exit 1
