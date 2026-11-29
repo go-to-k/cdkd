@@ -578,22 +578,17 @@ export async function doDeployWithPrefetch(
       effectiveTemplate,
       currentState
     );
-    const {
-      diffResolverContext,
-      maskedInputs,
-      changes,
-      expectedChildTags,
-      zonelessRecordsHealed,
-      legacyLiteralsHealed,
-    } = await calculateDeployDiff(engine, {
-      stackName,
-      currentState,
-      effectiveTemplate,
-      parameterValues,
-      conditions,
-      clock,
-      forcedNestedChildRuns: nestedCheck?.forcedRows,
-    });
+    // `healed`: the in-memory record heals a no-change plan must still save.
+    const { diffResolverContext, maskedInputs, changes, expectedChildTags, ...healed } =
+      await calculateDeployDiff(engine, {
+        stackName,
+        currentState,
+        effectiveTemplate,
+        parameterValues,
+        conditions,
+        clock,
+        forcedNestedChildRuns: nestedCheck?.forcedRows,
+      });
     clock.lap('diff');
     // The diff was the prefetch's only consumer: withdraw what it did not need, so it
     // stops spending the account's DescribeType quota the deploy's write-only lookups use.
@@ -710,8 +705,7 @@ export async function doDeployWithPrefetch(
         orphansChanged,
         terminationProtectionChanged: terminationProtectionChanged || signalReceiverChanged,
         ssmNamesHealed: ssmNameHeals.length > 0,
-        zonelessRecordsHealed,
-        legacyLiteralsHealed,
+        ...healed,
         nestedSsmNamesMarked: marksNestedCheck,
         resolveStackInstanceId,
         startProvenanceCapture,

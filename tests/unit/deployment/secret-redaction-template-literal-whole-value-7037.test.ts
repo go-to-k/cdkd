@@ -68,9 +68,10 @@ describe('a template literal EQUAL to a recorded plaintext (#7037)', () => {
       }) as Record<string, unknown>;
       expect(out['Engine']).toBe('postgres');
       // A list is walked positionally only where the bag was resolved from the
-      // source; a readback's may be reordered, so each element equal to one
-      // the template spells is kept as that text (go-to-k/cdkd#7291).
-      expect(out['SecurityGroupNames']).toEqual(['postgres', 'web']);
+      // source; a readback's may be reordered, so its leaves take the scan.
+      expect(out['SecurityGroupNames']).toEqual(
+        provenance === 'template-derived' ? ['postgres', 'web'] : [USERNAME, 'web']
+      );
       expect(out['PublicSample']).toBe(PW);
       // The positions whose value came from the secret keep the reference.
       expect(out['MasterUsername']).toBe(USERNAME);

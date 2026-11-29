@@ -246,8 +246,16 @@ describe('a readback list element equal to an all-text template element', () => 
     ]);
   });
 
-  it('answers one bag element per template element: a secret equal to the literal is not kept twice', () => {
-    expect(walk(['postgres', 'postgres'], ['postgres', USERNAME])['L']).toEqual(['postgres', USERNAME]);
+  it('answers one bag element per template element', () => {
+    expect(walk(['aurora-postgresql', 'aurora-postgresql'], ['aurora-postgresql', USERNAME])['L']).toEqual([
+      'aurora-postgresql',
+      MANGLED_ENGINE,
+    ]);
+  });
+
+  it('never keeps an element equal to a recorded secret: a list cannot say which copy was the literal', () => {
+    expect(walk(['postgres', 'postgres'], ['postgres', USERNAME])['L']).toEqual([USERNAME, USERNAME]);
+    expect(walk([{ U: 'postgres' }], [{ U: 'postgres' }])['L']).toEqual([{ U: USERNAME }]);
   });
 
   it('is kept only against an element it equals, whatever the key order', () => {

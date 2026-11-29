@@ -6,6 +6,7 @@ import {
   isSingleDynamicReferenceToken,
 } from '../rules.js';
 import { hasPlainPrototype } from './json-equality.js';
+import { isCarriedSubFloorText } from '../nested-stack/parameter-tables.js';
 
 /**
  * Is `bag` the TEMPLATE's own plain literal, byte for byte (go-to-k/cdkd#6303)?
@@ -169,10 +170,12 @@ export function keepTemplateLiteralLeaves(
  * reference into it (`head-<username>-tail` beside a sibling reading the
  * username).
  *
- * Each source element answers ONE bag element, first come: a secret EQUAL to
- * a literal of its list (`['admin', <ref>]` with the secret `admin`) is kept
- * once and its second copy scanned, so the record spells no more literal than
- * the template does and says nothing about which copy the secret was. What it
+ * Never an element holding a string EQUAL to a recorded secret (a map key, or
+ * a short secret carried down a nested stack): unlike the scalar arm, a list
+ * position cannot say which copy was the literal, and `cdkd scrub` walks a
+ * STATE record whose equal leaf may be a plaintext an older cdkd stored. Each
+ * source element answers ONE bag element, first come, so the record spells no
+ * more literal than the template does. What it
  * keeps is the template's own text, so it discloses nothing; the containment
  * post-pass still masks a kept element holding a fresh `NoEcho` value. A
  * source element holding an intrinsic or a reference never equals what a
@@ -182,7 +185,8 @@ export function keepTemplateLiteralLeaves(
  */
 export function templateLiteralElementKeeper(
   source: readonly unknown[],
-  rules: PathSourceRules
+  rules: PathSourceRules,
+  secrets: RecordedSecretValues
 ): ((item: unknown) => boolean) | undefined {
   if (rules.descendArrays || rules.sourceIsTemplate !== true) return undefined;
   const available = new Map<string, number>();
@@ -191,7 +195,10 @@ export function templateLiteralElementKeeper(
     if (key !== undefined) available.set(key, (available.get(key) ?? 0) + 1);
   }
   if (available.size === 0) return undefined;
+  const isSecret = (text: string): boolean =>
+    (secrets.has(text) && text !== '') || isCarriedSubFloorText(text, secrets);
   return (item) => {
+    if (holdsString(item, isSecret, 0)) return false;
     const key = canonicalJsonKey(item, 0);
     const left = key === undefined ? 0 : (available.get(key) ?? 0);
     if (left === 0) return false;
@@ -201,6 +208,17 @@ export function templateLiteralElementKeeper(
 }
 
 const MAX_CANONICAL_DEPTH = 32;
+
+/** Does `value` hold, at any depth, a string `test` answers? `true` past the depth cap. */
+function holdsString(value: unknown, test: (text: string) => boolean, depth: number): boolean {
+  if (depth > MAX_CANONICAL_DEPTH) return true;
+  if (typeof value === 'string') return test(value);
+  if (Array.isArray(value)) return value.some((v) => holdsString(v, test, depth + 1));
+  if (value !== null && typeof value === 'object') {
+    return Object.values(value).some((v) => holdsString(v, test, depth + 1));
+  }
+  return false;
+}
 
 /**
  * A canonical spelling of a JSON value (strings, finite numbers, booleans,

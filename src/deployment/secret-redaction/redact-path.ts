@@ -422,7 +422,7 @@ export function redactByPath(
     // the mistake the #2012 review measured.
     // A readback element equal to an all-text template element is that
     // element (go-to-k/cdkd#7291), wherever AWS put it.
-    const keep = templateLiteralElementKeeper(source, rules);
+    const keep = templateLiteralElementKeeper(source, rules, secrets);
     const key = identityKeyFor(bag, source);
     if (key !== undefined) {
       const sourceIndexById = new Map<string, number>();
