@@ -124,7 +124,7 @@ custom-resource-payload-types	2026-11-14T19:25:11Z	PASS	150	verify.sh	rc ok, orp
 custom-resource-physid-replace	2026-11-28T22:17:11Z	PASS	185	verify.sh	us-east-2; #7209 part2 cleanup DAG; orph clean
 custom-resource-provider	2026-11-29T01:27:38Z	PASS	205	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 custom-resource-resolved-secret	2026-11-28T01:35:39Z	PASS	471	verify.sh	PR7168 49bc28993 us-east-1 rc ok, orph clean, 0 surviving versions
-custom-resource-service-token-change	2026-11-28T19:08:05Z	FAIL	122	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=1; phase-4 assertion RevisionId unchanged: deferred replaced-delete (#6397) makes fixture stale; same assert fails on main 9423769e2 (A/B), not a regression; destroy clean
+custom-resource-service-token-change	2026-11-29T05:49:04Z	PASS	142	verify.sh	#7251 Phase 4 re-expectation (old copy kept, #6397); rc ok, orph clean
 data-analytics	2026-11-28T19:52:02Z	PASS	132	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 data-pipeline	2026-11-04T05:45:58Z	PASS	65	standard	1104 sweep b5; 7 del 0 err, 0 orph
 datasync-location-role	2026-11-26T19:07:50Z	PASS	180	verify.sh	PR7078 78ab2e630 us-east-1 rc ok, orph clean
