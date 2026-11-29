@@ -293,7 +293,7 @@ exports.handler = async (event) => {
     // of this fixture from a role someone else set on the account.
     //
     // The Account is a REGION-WIDE singleton: deploying it overwrites the
-    // account's CloudWatch role, and destroy clears it. verify.sh records the
+    // account's CloudWatch role, and destroy leaves it (#7322). verify.sh records the
     // pre-run value and restores it on every exit path.
     //
     // CDKD_TEST_REMOVAL=true synthesizes the Account WITHOUT

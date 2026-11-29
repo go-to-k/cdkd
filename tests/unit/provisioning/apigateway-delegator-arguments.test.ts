@@ -69,7 +69,6 @@ const CREATE_COMMAND: Record<string, new (...args: never[]) => unknown> = {
   'AWS::ApiGateway::Deployment': CreateDeploymentCommand,
 };
 const DELETE_COMMAND: Record<string, new (...args: never[]) => unknown> = {
-  'AWS::ApiGateway::Account': UpdateAccountCommand,
   'AWS::ApiGateway::Authorizer': DeleteAuthorizerCommand,
   'AWS::ApiGateway::Resource': DeleteResourceCommand,
   'AWS::ApiGateway::Deployment': DeleteDeploymentCommand,
@@ -163,7 +162,6 @@ describe('ApiGatewayProvider delegator arguments (#5835)', () => {
 
   describe('a failed delete names its resourceType and physicalId', () => {
     const cases: Array<[string, string, Record<string, unknown>]> = [
-      ['AWS::ApiGateway::Account', 'ApiGatewayAccount', {}],
       ['AWS::ApiGateway::Authorizer', 'auth-1', { RestApiId: API }],
       ['AWS::ApiGateway::Resource', 'res-1', { RestApiId: API }],
       ['AWS::ApiGateway::Deployment', 'dep-1', { RestApiId: API }],

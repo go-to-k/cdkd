@@ -34,7 +34,8 @@
 # lists. The authorizer keeps
 # its id and its authorizerUri, as CloudFormation keeps them (A/B, us-east-1).
 #
-# Then destroys and confirms a clean teardown.
+# Then destroys and confirms a clean teardown that leaves the account's
+# CloudWatch role set, as CloudFormation's delete does (issue #7322).
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -194,7 +195,8 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     env -u CDKD_TEST_REMOVAL -u CDKD_TEST_DEPLOYMENT_DESCRIPTION_REMOVAL -u CDKD_TEST_AUTHORIZER_POOL_SWAP -u CDKD_TEST_AUTHORIZER_BACK_TO_TOKEN node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # After the destroy: it clears the account's CloudWatch role.
+  # After the destroy: the deploy pointed the account at the fixture role,
+  # and the destroy leaves it there (#7322).
   if ! restore_account_role; then
     echo "WARN: could not restore the API Gateway account CloudWatch role in ${REGION} to '${PRE_ACCOUNT_ROLE}' (NONE = unset); set it by hand" >&2
   fi
@@ -436,6 +438,7 @@ case "${ACCOUNT_ROLE_NOW}" in
     ;;
 esac
 echo "    OK: account CloudWatch role == the fixture role (baseline for the #1160 removal)"
+FIXTURE_ROLE_ARN="${ACCOUNT_ROLE_NOW}"
 
 # --- Phase 1b: remove CloudWatchRoleArn from the Account (issue #1160) ---
 # CloudFormation clears the account's role ARN when the property is removed
@@ -542,6 +545,12 @@ fi
 echo "    OK: Authorizer ${POOL_AUTHORIZER_ID} switched COGNITO_USER_POOLS -> TOKEN in place, pools removed (issue #5408)"
 
 # --- Phase 2: destroy -------------------------------------------------
+# Issue #7322: CloudFormation's delete leaves the account's CloudWatch role
+# set ("API Gateway can still assume the provided IAM role" after a stack
+# delete). Phase 1b cleared it, so point the account at the fixture role again
+# out of band; the destroy must leave it there. Pre-fix, cdkd's delete sent
+# UpdateAccount and cleared it. restore_account_role puts the pre-run value back.
+set_account_role "${FIXTURE_ROLE_ARN}" || { echo "FAIL: could not point the account at ${FIXTURE_ROLE_ARN} before the destroy" >&2; exit 1; }
 echo "==> Phase 2: destroy"
 CDKD_TEST_REMOVAL=true CDKD_TEST_DEPLOYMENT_DESCRIPTION_REMOVAL=true CDKD_TEST_AUTHORIZER_POOL_SWAP=true CDKD_TEST_AUTHORIZER_BACK_TO_TOKEN=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -558,6 +567,13 @@ echo "    OK: REST API is gone"
 
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"
+
+ACCOUNT_ROLE_AFTER=$(account_role)
+if [ "${ACCOUNT_ROLE_AFTER}" != "${FIXTURE_ROLE_ARN}" ]; then
+  echo "FAIL: account CloudWatch role is '${ACCOUNT_ROLE_AFTER}' after the destroy, expected it left at ${FIXTURE_ROLE_ARN}: CloudFormation's delete leaves it set (issue #7322)" >&2
+  exit 1
+fi
+echo "    OK: the destroy left the account's CloudWatch role set, as CloudFormation's delete does (issue #7322)"
 
 assert_gone "account CloudWatch role ${ROLE_PATH}${ACCOUNT_ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ACCOUNT_ROLE_NAME}"
 echo "    OK: account CloudWatch role is gone"

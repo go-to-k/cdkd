@@ -266,30 +266,20 @@ describe('ApiGatewayProvider', () => {
     });
 
     describe('delete', () => {
-      it('should clear CloudWatchRoleArn on delete', async () => {
-        mockSend.mockResolvedValueOnce({});
-
-        await provider.delete('MyAccount', 'ApiGatewayAccount', resourceType, {});
-
-        expect(mockSend).toHaveBeenCalledTimes(1);
-
-        const command = mockSend.mock.calls[0][0];
-        expect(command.constructor.name).toBe('UpdateAccountCommand');
-        expect(command.input.patchOperations).toEqual([
-          {
-            op: 'replace',
-            path: '/cloudwatchRoleArn',
-            value: '',
-          },
-        ]);
-      });
-
-      it('should throw on delete failure', async () => {
-        mockSend.mockRejectedValueOnce(new Error('Service error'));
-
+      // go-to-k/cdkd#7322: CloudFormation's delete leaves the account's
+      // CloudWatch role set, and other stacks' REST APIs log through it.
+      it('leaves the CloudWatch role set and sends nothing, as CloudFormation does (#7322)', async () => {
         await expect(
-          provider.delete('MyAccount', 'ApiGatewayAccount', resourceType, {})
-        ).rejects.toThrow('Failed to delete API Gateway Account');
+          provider.delete(
+            'MyAccount',
+            'ApiGatewayAccount',
+            resourceType,
+            { CloudWatchRoleArn: 'arn:aws:iam::123456789012:role/apigw-logs' },
+            { expectedRegion: 'us-east-1' }
+          )
+        ).resolves.toBeUndefined();
+
+        expect(mockSend).not.toHaveBeenCalled();
       });
     });
 

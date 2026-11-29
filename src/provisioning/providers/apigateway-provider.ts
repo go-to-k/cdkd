@@ -217,8 +217,8 @@ export class ApiGatewayProvider implements ResourceProvider {
    * Issue #1160: a `CloudWatchRoleArn` REMOVED from the template is cleared,
    * as CloudFormation clears it (measured by a CFn A/B in us-east-1).
    * `UpdateAccount` is a PATCH, so with no operation for the removed key the
-   * role ARN would stay set on the region's account. `''` is the clear value
-   * `deleteAccount` sends; `updateAccountWithRetry` forwards it verbatim as
+   * role ARN would stay set on the region's account. `''` is the clear
+   * value; `updateAccountWithRetry` forwards it verbatim as
    * `replace /cloudwatchRoleArn ''`.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([

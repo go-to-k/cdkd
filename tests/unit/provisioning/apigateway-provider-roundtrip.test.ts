@@ -80,8 +80,8 @@ describe('ApiGatewayProvider read-update round-trip', () => {
     // the next drift would re-detect the same drift forever.
     //
     // After the fix: `cloudWatchRoleArn !== undefined` ships
-    // `replace /cloudwatchRoleArn ''` — the same patch shape
-    // deleteAccount uses, which AWS documents as "clear this field".
+    // `replace /cloudwatchRoleArn ''`, which AWS documents as "clear
+    // this field".
     mockSend.mockResolvedValueOnce({});
 
     await provider.update(

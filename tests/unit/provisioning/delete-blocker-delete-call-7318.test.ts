@@ -40,7 +40,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const REGION = 'us-east-1';
 
 /** Both SHRINK-ONLY, literals the check does not derive from the inventory. */
-const NOOP_COUNT = 4;
+const NOOP_COUNT = 5;
 const TESTED_COUNT = 2;
 
 const registry = new ProviderRegistry();
