@@ -13,6 +13,7 @@ import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import { getLogger } from '../../../src/utils/logger.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -107,6 +108,7 @@ function priorState(): StackState {
         dependencies: ['Jd'],
       },
     },
+    // No `exportNames`: the legacy record reads every output as an export.
     outputs: { JobDefinitionArn: `${BASE}:3` },
     lastModified: 0,
   };
@@ -118,6 +120,7 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
   let revision: number;
 
   beforeEach(() => {
+    (getLogger().warn as ReturnType<typeof vi.fn>).mockClear();
     revision = 3;
     provider = {
       create: vi.fn(async (logicalId: string) => {
@@ -181,6 +184,12 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
     expect(saved.resources['Jd']!.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
     expect(saved.resources['Param']!.properties['Value']).toBe(`${BASE}:5`);
     expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5` });
+    const exportLines = (getLogger().warn as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => String(c[0]))
+      .filter((l) => l.includes('moved export'));
+    expect(exportLines).toEqual([
+      `${STACK}: the rollback moved export JobDefinitionArn to the current revision or address; stacks importing it keep the previous one until they are redeployed.`,
+    ]);
     // The restored drift baseline holds the moved revision too.
     expect(saved.resources['Param']!.observedProperties?.['Value']).toBe(`${BASE}:5`);
   });

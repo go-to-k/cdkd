@@ -22,6 +22,7 @@ import { planRollback } from '../../../src/deployment/rollback-executor/plan.js'
 import {
   orderAfterRevisionReverts,
   outputsAfterRevisionMoves,
+  movedOutputs,
   noteRevisionMove,
   readersLeftOnOldRevision,
   revisionMovesOfReRecords,
@@ -458,6 +459,27 @@ describe('revision helpers (#7292)', () => {
     expect(substituteRevisions('1.2.3.4.5', ip)).toBe('1.2.3.4.5');
     expect(substituteRevisions('x-1.2.3.4', ip)).toBe('x-1.2.3.4');
     expect(substituteRevisions('1.2.3.4/32 at 1.2.3.4.', ip)).toBe('5.6.7.8/32 at 5.6.7.8.');
+  });
+
+  it('warns once per moved export, naming it and never a value', () => {
+    const lines: string[] = [];
+    const log = { warn: (line: string) => lines.push(line) };
+    const state = {
+      outputs: { Arn: PRE, ExportsArn: PRE, 'Masked***': PRE, Kept: 'plain' },
+      exportNames: ['ExportsArn', 'Masked***', 'Kept'],
+    };
+    const local = new Map([['Jd', new Map([[PRE, RB]])]]);
+    const after = movedOutputs(state, local, 'S', log, 'rollback');
+    expect(after).toEqual({ Arn: RB, ExportsArn: RB, 'Masked***': RB, Kept: 'plain' });
+    // A second save of the same rollback warns no more.
+    movedOutputs(state, local, 'S', log, 'rollback');
+    expect(lines).toEqual([
+      'S: the rollback moved export ExportsArn to the current revision or address; stacks importing it keep the previous one until they are redeployed.',
+    ]);
+    expect(lines.join('\n')).not.toContain('job-definition');
+    // Nothing moved: nothing said.
+    movedOutputs({ outputs: { ExportsArn: 'x' }, exportNames: ['ExportsArn'] }, new Map(), 'S', log, 'rollback');
+    expect(lines).toHaveLength(1);
   });
 
   it('reads values only, never keys', () => {

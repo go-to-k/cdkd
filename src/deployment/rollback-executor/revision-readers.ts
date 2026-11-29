@@ -6,6 +6,8 @@ import {
 } from '../../analyzer/diff-calculator/shared.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
 import { SECRET_MASK } from '../secret-redaction/pairs.js';
+import { importableOutputKeys } from '../../types/state.js';
+import { safeMsg } from '../../utils/display-safe.js';
 
 /**
  * go-to-k/cdkd#7292: the readers of a revision an in-place revert moves.
@@ -398,4 +400,36 @@ export function outputsAfterRevisionMoves(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined
 ): StackState['outputs'] {
   return substituteRevisions(outputs, allRevisionMoves(moves));
+}
+
+/** The export names each moves map has already warned about (once per name). */
+const warnedExports = new WeakMap<object, Set<string>>();
+
+/**
+ * {@link outputsAfterRevisionMoves} for a save of `state`, warning once per
+ * moved EXPORT that a stack importing it keeps the previous value until it is
+ * redeployed: the producer cannot reach a consumer's record (no consumer scan
+ * runs here, so none is named). Only the export's name is printed, never a
+ * value, and a name holding a mask is not printed at all.
+ */
+export function movedOutputs(
+  state: Pick<StackState, 'outputs' | 'exportNames'>,
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
+  stackName: string,
+  logger: { warn(line: string): void },
+  by: 'rollback' | 'revert'
+): StackState['outputs'] {
+  const after = outputsAfterRevisionMoves(state.outputs, moves);
+  if (after === state.outputs || moves === undefined) return after;
+  let warned = warnedExports.get(moves);
+  if (warned === undefined) warnedExports.set(moves, (warned = new Set()));
+  for (const name of importableOutputKeys(state)) {
+    if (warned.has(name) || after[name] === state.outputs[name]) continue;
+    warned.add(name);
+    if (name.includes(SECRET_MASK)) continue;
+    logger.warn(
+      safeMsg`${stackName}: the ${by} moved export ${name} to the current revision or address; stacks importing it keep the previous one until they are redeployed.`
+    );
+  }
+  return after;
 }

@@ -41,7 +41,7 @@ import {
 } from '../rollback/applied-nothing.js';
 import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
 import type { DeployRun } from './run.js';
-import { outputsAfterRevisionMoves } from '../../rollback-executor/revision-readers.js';
+import { movedOutputs } from '../../rollback-executor/revision-readers.js';
 
 /**
  * The interrupted path's recovery. Not `recoveryHint`: a nested child's
@@ -318,7 +318,13 @@ export async function rollbackFailedDeploy(
       region: engine.stackRegion,
       stackName: currentState.stackName,
       resources: newResources,
-      outputs: outputsAfterRevisionMoves(currentState.outputs, rollbackRevisionMoves),
+      outputs: movedOutputs(
+        currentState,
+        rollbackRevisionMoves,
+        stackName,
+        engine.logger,
+        'rollback'
+      ),
       ...exportNamesCarriedFrom(currentState),
       ...skippedOutputsCarriedFrom(currentState),
       ...orphansAfterRollback(currentState, rollbackOrphans),
@@ -387,7 +393,13 @@ export async function rollbackFailedDeploy(
         region: engine.stackRegion,
         stackName: currentState.stackName,
         resources: newResources,
-        outputs: outputsAfterRevisionMoves(currentState.outputs, rollbackRevisionMoves),
+        outputs: movedOutputs(
+          currentState,
+          rollbackRevisionMoves,
+          stackName,
+          engine.logger,
+          'rollback'
+        ),
         ...exportNamesCarriedFrom(currentState),
         ...skippedOutputsCarriedFrom(currentState),
         ...orphansAfterRollback(currentState, rollbackOrphans),

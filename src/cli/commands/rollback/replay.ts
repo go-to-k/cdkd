@@ -56,7 +56,7 @@ import {
   demoteSupersededOrphans,
   isJournaledOrphan,
   producerRegionsFromState,
-  outputsAfterRevisionMoves,
+  movedOutputs,
   type RevisionMoves,
   type RollbackExecutorContext,
 } from '../../../deployment/rollback-executor.js';
@@ -575,7 +575,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         version: STATE_SCHEMA_VERSION_CURRENT,
         region,
         resources: { ...stateResources },
-        outputs: outputsAfterRevisionMoves(carriedState.outputs, revisionMoves),
+        outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
         ...orphansAfterRollback(baseState, mintedOrphans),
         // go-to-k/cdkd#5064: what the rollback left in AWS is not taken back.
         ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),

@@ -42,7 +42,7 @@ import { DriftSecretResolvers } from './secret-resolution.js';
 import { maskMarkedNoEchoBaseline } from './redaction.js';
 import { revertDriftedOutcome } from './revert-outcome.js';
 import {
-  outputsAfterRevisionMoves,
+  movedOutputs,
   readersLeftOnOldRevision,
   revisionMovesOfReRecords,
 } from '../../../deployment/rollback-executor/revision-readers.js';
@@ -536,7 +536,7 @@ export async function runRevert(
             ...carriedState,
             ...stackInstanceIdCarriedFrom(report.state),
             resources,
-            outputs: outputsAfterRevisionMoves(carriedState.outputs, moves),
+            outputs: movedOutputs(report.state, moves, report.stackName, logger, 'revert'),
             lastModified: Date.now(),
           };
           const saveOptions: { expectedEtag?: string; migrateLegacy?: boolean } = {

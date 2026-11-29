@@ -125,6 +125,7 @@ function stateOf(resources: Record<string, ResourceState>): { state: StackState;
       region: 'us-east-1',
       resources,
       outputs: { JobDefinitionArn: `${BASE}:3`, Other: 'plain' },
+      exportNames: ['JobDefinitionArn'],
       lastModified: 0,
     },
     etag: '"etag-1"',
@@ -240,6 +241,9 @@ describe('cdkd drift --revert of a job definition names the readers it leaves (#
       'TestStack (us-east-1): reverting Jd gave it a new revision ARN or address, but Pol still reference the one recorded before'
     );
     expect(warned).toContain('cdkd deploy');
+    expect(warned).toContain(
+      'TestStack: the revert moved export JobDefinitionArn to the current revision or address'
+    );
   });
 
   it('says nothing when no reader holds the previous revision', async () => {

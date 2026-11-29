@@ -130,7 +130,8 @@ function install(): void {
       Param: rec('/p', PARAM, { Value: `${BASE}:4` }, ['Jd']),
     },
     // The outputs the deploy before the failed one published.
-    outputs: { JobDefinitionArn: `${BASE}:3`, Other: 'plain' },
+    outputs: { JobDefinitionArn: `${BASE}:3`, Other: 'plain', ExportJd: `${BASE}:3` },
+    exportNames: ['ExportJd'],
     lastModified: 1,
   };
   const backend = {
@@ -200,8 +201,19 @@ describe('cdkd rollback of a job definition revision (#7292)', () => {
     ]);
     // The save right after the job definition's revert already moved them.
     expect(saves[0]?.resources['Jd']?.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
-    expect(saves[0]?.outputs).toEqual({ JobDefinitionArn: `${BASE}:5`, Other: 'plain' });
+    expect(saves[0]?.outputs).toEqual({
+      JobDefinitionArn: `${BASE}:5`,
+      Other: 'plain',
+      ExportJd: `${BASE}:5`,
+    });
     expect(saves.at(-1)?.resources['Param']?.properties['Value']).toBe(`${BASE}:5`);
-    expect(saves.at(-1)?.outputs).toEqual({ JobDefinitionArn: `${BASE}:5`, Other: 'plain' });
+    expect(saves.at(-1)?.outputs?.['ExportJd']).toBe(`${BASE}:5`);
+    // Said once, across every save.
+    const exportLines = (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => String(c[0]))
+      .filter((l) => l.includes('moved export'));
+    expect(exportLines).toEqual([
+      'S: the rollback moved export ExportJd to the current revision or address; stacks importing it keep the previous one until they are redeployed.',
+    ]);
   });
 });
