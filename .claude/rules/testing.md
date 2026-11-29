@@ -11,6 +11,13 @@ paths:
 - `tests/unit/**/*.test.ts`, Vitest. Mock the AWS SDK with `vi.mock()`.
 - **Import test APIs from `'vite-plus/test'`, never `'vitest'`** — a bare
   `'vitest'` resolves locally but fails `vp run typecheck:test` with TS2307.
+- **`vp test list --changed origin/main --filesOnly` lists the test files the
+  branch's change reaches by import** (~20 s, runs no test). Count before
+  running: one provider edit reaches ~180 files (the registry imports every
+  provider) and `src/utils/logger.ts` ~770, a suite-sized run, not a few files.
+  It follows imports only — a test that reads a file (a workflow, a doc) or
+  imports it dynamically is not listed — so it narrows runs while iterating and
+  never replaces the full suite before merge.
 - **`os.tmpdir()` is a per-run directory**: `tests/run-tmpdir-setup.ts` points
   `TMPDIR` at `cdkd-vitest-*` and removes it when the run ends normally, so a
   forgotten `mkdtempSync` cleanup does not pile up in the user's temp directory.
