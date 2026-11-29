@@ -1,6 +1,7 @@
 import { createLookupArn, probeFoundSameId } from '../replacement-name-holder.js';
 import { withSkipPrefix } from '../../provisioning/resource-name.js';
 import { lookupEachName } from '../../provisioning/name-lookup.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
 import type { Candidate, GeneratedNameGuardInput, LicenseSource } from './types.js';
 
 /** Per-name reads through `import()` at once, per type (SNS's API is the strictest). */
@@ -123,12 +124,19 @@ async function lookupType(
   // one `create()` sends already, which a provider whose lookup re-derives a
   // template name (ELBv2) must not prefix a second time.
   return withSkipPrefix(true, async () => {
+    // go-to-k/cdkd#7269: a throttle is "ask again", never the `failed` verdict
+    // that refuses the create; every other error still throws at once.
     if (provider.lookupNames !== undefined) {
-      return provider.lookupNames(resourceType, names, {
-        region: input.region,
-        stackName: input.stackName,
-        propertiesByName: new Map(group.map((c) => [c.name, c.properties])),
-      });
+      const lookupNames = provider.lookupNames.bind(provider);
+      return withGuardReadRetry(
+        () =>
+          lookupNames(resourceType, names, {
+            region: input.region,
+            stackName: input.stackName,
+            propertiesByName: new Map(group.map((c) => [c.name, c.properties])),
+          }),
+        resourceType
+      );
     }
     const lookup = provider.import?.bind(provider);
     if (lookup === undefined) return new Map();
@@ -147,15 +155,19 @@ async function lookupType(
       // the 403 contract, unchecked (warn and create), never silently free.
       let found: Awaited<ReturnType<typeof lookup>>;
       try {
-        found = await lookup({
-          logicalId: c.logicalId,
-          resourceType,
-          stackName: input.stackName,
-          region: input.region,
-          properties:
-            c.property === undefined ? c.properties : { ...c.properties, [c.property]: name },
-          ...(arn !== undefined && { knownPhysicalId: arn.arn }),
-        });
+        found = await withGuardReadRetry(
+          () =>
+            lookup({
+              logicalId: c.logicalId,
+              resourceType,
+              stackName: input.stackName,
+              region: input.region,
+              properties:
+                c.property === undefined ? c.properties : { ...c.properties, [c.property]: name },
+              ...(arn !== undefined && { knownPhysicalId: arn.arn }),
+            }),
+          c.logicalId
+        );
       } catch (error) {
         // Review H-7: S3's 301 for HeadBucket is a bucket of that name in
         // another region -- the name is held, not unreadable.

@@ -62,6 +62,7 @@ import {
   isInterruptedWaitError,
 } from '../../../src/provisioning/interrupt-watch.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
 
 const accessDenied = (): Error =>
   Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } });
@@ -134,6 +135,8 @@ const BUCKET = 'AWS::S3::Bucket';
 const ROLE = 'AWS::IAM::Role';
 
 beforeEach(() => {
+  // go-to-k/cdkd#7269: a throttled (or 503) lookup is retried; no real waits.
+  guardReadRetryDelays.sleep = async () => {};
   ledger.recorded = new Map();
   ledger.readError = undefined;
   ledger.writeError = undefined;

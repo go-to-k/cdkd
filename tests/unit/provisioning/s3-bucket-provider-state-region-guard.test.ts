@@ -41,6 +41,10 @@ import { NoSuchBucket } from '@aws-sdk/client-s3';
 import { S3BucketProvider } from '../../../src/provisioning/providers/s3-bucket-provider.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
+import {
+  GUARD_READ_MAX_THROTTLE_RETRIES,
+  guardReadRetryDelays,
+} from '../../../src/deployment/guard-read-retry.js';
 
 const RESOURCE_TYPE = 'AWS::S3::Bucket';
 const BUCKET = 'my-globally-unique-bucket';
@@ -134,6 +138,18 @@ function throttled(): Error {
 }
 
 /**
+ * go-to-k/cdkd#7269: the probe retries a throttle, so a probe that "could not
+ * answer" on a throttle is one throttled on every attempt.
+ */
+function throttleEveryProbeAttempt(): void {
+  for (let i = 0; i <= GUARD_READ_MAX_THROTTLE_RETRIES; i++) mockSend.mockRejectedValueOnce(throttled());
+}
+const PROBE_ATTEMPTS = Array.from(
+  { length: GUARD_READ_MAX_THROTTLE_RETRIES + 1 },
+  () => 'GetBucketLocationCommand'
+);
+
+/**
  * A 403 whose headers echo the region of the ENDPOINT that answered.
  *
  * This is what a bucket-policy `Deny` on `s3:GetBucketLocation` looks like, and
@@ -197,6 +213,7 @@ describe('S3BucketProvider state-record region guard (issue #2245)', () => {
     vi.clearAllMocks();
     clientRegion.value = 'us-east-1';
     provider = new S3BucketProvider();
+    guardReadRetryDelays.sleep = async () => {};
   });
 
   describe('update() refuses a recorded bucket that lives elsewhere', () => {
@@ -320,7 +337,7 @@ describe('S3BucketProvider state-record region guard (issue #2245)', () => {
       // that has nothing to do with this defect; the defect itself needs a
       // bucket that exists and is owned by this account, for which the probe
       // does answer.
-      mockSend.mockRejectedValueOnce(throttled());
+      throttleEveryProbeAttempt();
       mockSend.mockResolvedValue({});
 
       await expect(
@@ -603,7 +620,7 @@ describe('S3BucketProvider state-record region guard (issue #2245)', () => {
       // fixture: an earlier revision threw `new Error('ThrottlingException:
       // slow down')`, whose `name` is `Error`, and it passed only because the
       // warning was interpolating the message. The SDK puts the code on `name`.
-      mockSend.mockRejectedValueOnce(throttled());
+      throttleEveryProbeAttempt();
       mockSend.mockResolvedValue({});
 
       await provider.delete('MyBucket', BUCKET, RESOURCE_TYPE, undefined, {
@@ -759,14 +776,14 @@ describe('S3BucketProvider state-record region guard (issue #2245)', () => {
     });
 
     it('PROCEEDS when the probe could not answer at all', async () => {
-      mockSend.mockRejectedValueOnce(throttled());
+      throttleEveryProbeAttempt();
       mockSend.mockResolvedValue({});
 
       await provider.delete('MyBucket', BUCKET, RESOURCE_TYPE, undefined, {
         expectedRegion: 'us-east-1',
       });
 
-      expect(sentCommands()).toEqual(['GetBucketLocationCommand', 'DeleteBucketCommand']);
+      expect(sentCommands()).toEqual([...PROBE_ATTEMPTS, 'DeleteBucketCommand']);
     });
 
     it('still empties and deletes a non-empty in-region bucket that opted in', async () => {
