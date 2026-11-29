@@ -70,16 +70,21 @@ Run it with `/run-integ rollback-command` (never invoke `cdkd deploy` /
   leaves `-a` ACTIVE and in state, settling the failed UPDATE as a no-op (the
   old stream was never written to), so the journal is gone; the same deploy
   with the automatic rollback does too. A plain deploy then removes `-a`.
-- **Phase S (a skipped op on the automatic path, issue
-  [#3338](https://github.com/go-to-k/cdkd/issues/3338))**: deploy with
+- **Phase S (a removal's failed delete in the cleanup phase, issues
+  [#6969](https://github.com/go-to-k/cdkd/issues/6969),
+  [#7209](https://github.com/go-to-k/cdkd/issues/7209) and
+  [#7310](https://github.com/go-to-k/cdkd/issues/7310))**: deploy with
   `WITH_SKIP_PAIR=true` (a `SkipBucket` holding one object, no
   `autoDeleteObjects`, and a `SkipDoomed` parameter depending on it) → deploy
-  without the pair and WITH the automatic rollback: `SkipDoomed`'s DELETE
-  completes, `SkipBucket`'s fails, and the rollback cannot undo the completed
-  DELETE → assert the run's `ROLLBACK_RESOURCE_SKIPPED` event for `SkipDoomed`
-  and that the journal kept the full `auto-rollback-started` segment → `cdkd
-  rollback --force` exits 2, records the skip again and clears the journal →
-  empty the bucket and deploy plainly to converge.
+  without the pair, WITH the automatic rollback enabled: `SkipDoomed`'s DELETE
+  completes and `SkipBucket`'s fails, which, as in CloudFormation's cleanup
+  phase, keeps the deploy → assert exit 2, `SkipBucket` still recorded, no
+  rollback journal, and a run with the bucket's `RESOURCE_FAILED` but no
+  `ROLLBACK_*` event → empty the bucket and deploy plainly to converge. This
+  phase used to drive an automatic rollback that skipped `SkipDoomed`'s
+  completed DELETE ([#3338](https://github.com/go-to-k/cdkd/issues/3338)); a
+  deploy now deletes removals only after it succeeded, so that path is pinned
+  by the unit suite instead (`deploy-engine-rollback-journal.test.ts`).
 - **Phase 2 (initialDeploy path)**: first-ever failing `--no-rollback` deploy
   of a second stack → `cdkd rollback --force` deletes the created parameter AND
   removes `state.json` entirely.

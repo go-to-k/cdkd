@@ -35,13 +35,14 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  *     target (issue #1198): the journal records the failed op with its
  *     pre-op state + attempted properties, and
  *     `cdkd rollback --revert-failed` force-reverts it.
- *   - `SkipBucket` + `SkipDoomed` — added ONLY when `WITH_SKIP_PAIR=true`
- *     (go-to-k/cdkd#3338). Removing the pair from the template makes the
- *     deploy DELETE both: `SkipDoomed` (an SSM parameter) first, since it
- *     depends on the bucket, then `SkipBucket`, which verify.sh has put an
- *     object into and which has no `autoDeleteObjects`, so its delete FAILS.
- *     The automatic rollback then meets a COMPLETED DELETE it cannot undo — a
- *     skipped op — which must be recorded as an event and keep the journal.
+ *   - `SkipBucket` + `SkipDoomed` — added ONLY when `WITH_SKIP_PAIR=true`.
+ *     Removing the pair from the template makes the deploy's cleanup phase
+ *     DELETE both: `SkipDoomed` (an SSM parameter) first, since it depends on
+ *     the bucket, then `SkipBucket`, which verify.sh has put an object into
+ *     and which has no `autoDeleteObjects`, so its delete FAILS. As in
+ *     CloudFormation's cleanup phase, the deploy keeps its changes (exit 2,
+ *     the bucket's record kept for the retry) with no rollback and no journal
+ *     (go-to-k/cdkd#6969, #7209, #7310).
  *   - `OrphanStream` — a Kinesis stream added ONLY when
  *     `INJECT_ORPHAN_CREATE=true` (go-to-k/cdkd#1710). `CreateStream`
  *     succeeds, then the retention follow-up is rejected, so the CREATE fails
@@ -168,7 +169,7 @@ export class RollbackCommandStack extends cdk.Stack {
         description: 'completed-DELETE (unrecoverable) target for the cdkd rollback integ',
       });
       // A dependent is deleted BEFORE its dependency: SkipDoomed's delete
-      // completes, then SkipBucket's fails.
+      // completes, then SkipBucket's fails (kept, in the cleanup phase).
       doomed.node.addDependency(skipBucket);
     }
 
