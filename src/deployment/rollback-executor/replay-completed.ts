@@ -309,7 +309,8 @@ export async function replayRollbackUnbound(
       for (const address of regenerated.get(id) ?? []) readsRegenerated.add(address);
     }
     await replaySingle(
-      // go-to-k/cdkd#7292: in memory only; the journal keeps the deploy's op.
+      // go-to-k/cdkd#7292: a copy, in memory only (the journal keeps the deploy's
+      // op); the inline-policy writers settle an op by its logical id.
       withRevisionReaderProperties(op, revisionMoves),
       stateResources,
       stackName,
@@ -331,8 +332,7 @@ export async function replayRollbackUnbound(
       createdInSegment,
       options.onRolledBackCreate,
       deferral,
-      movedIdCleanups,
-      op
+      movedIdCleanups
     );
     if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
     else {
@@ -503,13 +503,7 @@ export async function replaySingle(
   /** go-to-k/cdkd#5064: see {@link ReplayDeferral}. */
   deferral?: ReplayDeferral,
   /** go-to-k/cdkd#6120: the replay's queue of ids a rollback `update()` moved off. */
-  movedIdCleanups?: MovedIdCleanupQueue,
-  /**
-   * go-to-k/cdkd#7292: the journaled op `op` stands in for (its revision
-   * readers' properties substituted), the one the inline-policy writers
-   * registered.
-   */
-  journaledOp: CompletedOperation = op
+  movedIdCleanups?: MovedIdCleanupQueue
 ): Promise<void> {
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
   const { logger } = ctx;
@@ -710,7 +704,7 @@ export async function replaySingle(
     });
   } finally {
     inlinePolicyWriters.noteOutcome(
-      journaledOp,
+      op,
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore
     );
   }
