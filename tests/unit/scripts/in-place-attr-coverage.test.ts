@@ -14,7 +14,6 @@ import {
   OUT_JSON,
   OUT_MD,
   OUT_SRC,
-  RULE_HELD_OUT,
   buildReport,
   classificationKeyFor,
   classifyByRule,
@@ -450,11 +449,10 @@ describe('the #7007 rules, on real spec inputs', () => {
     expect(classifyByRule(synthetic('AWS::X::Thing'), 'Id')).toBe('own-identity');
   });
 
-  it('holds out a pair whose live probe is pending', () => {
+  it('settles VpcLinkId after a measured name-only update (#7007)', () => {
     const link = real('AWS::ApiGatewayV2::VpcLink');
     expect(link.primaryIdentifier).toEqual(['VpcLinkId']);
-    expect(RULE_HELD_OUT.has('AWS::ApiGatewayV2::VpcLink.VpcLinkId')).toBe(true);
-    expect(classifyByRule(link, 'VpcLinkId')).toBeUndefined();
+    expect(classifyByRule(link, 'VpcLinkId')).toBe('primary-identifier');
   });
 
   it('arn-template settles an ARN built only from fixed values', () => {

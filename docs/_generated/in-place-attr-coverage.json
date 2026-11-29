@@ -10,7 +10,7 @@
       "no-in-place-update": 974,
       "creation-timestamp": 381,
       "own-identity": 814,
-      "primary-identifier": 485,
+      "primary-identifier": 486,
       "arn-template": 96,
       "update-timestamp": 372,
       "creator": 26,
@@ -21,7 +21,7 @@
       "operational-status": 624
     },
     "ccByHand": 94,
-    "ccBaseline": 1434
+    "ccBaseline": 1433
   },
   "sdk": [
     {
@@ -5782,9 +5782,6 @@
     "AWS::ApiGatewayV2::DomainName": [
       "RegionalDomainName",
       "RegionalHostedZoneId"
-    ],
-    "AWS::ApiGatewayV2::VpcLink": [
-      "VpcLinkId"
     ],
     "AWS::AppConfig::ConfigurationProfile": [
       "KmsKeyArn"

@@ -234,12 +234,11 @@ const IDENTITY_SHAPED = /(Arn|ARN|Id|ID|Identifier|Uuid|UUID)$/;
 const PSEUDO_PLACEHOLDERS: ReadonlySet<string> = new Set(['Partition', 'Region', 'Account']);
 
 /**
- * Pairs no rule settles (go-to-k/cdkd#7007): a live probe of them is pending
- * (an outside contributor's VpcLink rename probe), or the rule would read a
- * create-only property the live registry makes in place.
+ * Pairs held out of rules because the pinned spec marks a property as
+ * create-only and the live registry allows it to change in place
+ * (go-to-k/cdkd#7007).
  */
 export const RULE_HELD_OUT: ReadonlySet<string> = new Set([
-  'AWS::ApiGatewayV2::VpcLink.VpcLinkId',
   // The live registry makes the ONTAP Protocol in place (the pinned spec
   // called it create-only), and whether an SMB password change re-mints the
   // managed secret is not documented: no rule may settle these.

@@ -13,7 +13,7 @@ Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#
 Source: `@aws-cdk/aws-service-spec` 0.1.235; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 - SDK-provider types: **133**, pairs classified by hand: **392** (moving: **86**)
-- Cloud Control types: **1582**, pairs: **5543** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 814, `primary-identifier` 485, `arn-template` 96, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 68, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **94**; in the baseline: **1434**
+- Cloud Control types: **1582**, pairs: **5543** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 814, `primary-identifier` 486, `arn-template` 96, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 68, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **94**; in the baseline: **1433**
 
 ## SDK-provider types (hand classification)
 
@@ -1598,7 +1598,6 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::ApiGateway::DomainName` | 4 |
 | `AWS::ApiGateway::DomainNameV2` | 1 |
 | `AWS::ApiGatewayV2::DomainName` | 2 |
-| `AWS::ApiGatewayV2::VpcLink` | 1 |
 | `AWS::AppConfig::ConfigurationProfile` | 1 |
 | `AWS::AppConfig::ExperimentDefinition` | 1 |
 | `AWS::AppConfig::ExperimentRun` | 2 |
