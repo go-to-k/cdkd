@@ -100,11 +100,13 @@ describe('SDK-routed types compare schema-unordered lists as sets (go-to-k/cdkd#
 /**
  * Schema `insertionOrder: false` lists whose NAME suggests their order may
  * matter (columns, fields, functions, strategies, DNS servers). Each must carry
- * an explicit decision: kept positional by `ORDER_SIGNIFICANT_ID_ARRAY_PATHS`,
+ * (also argument vectors, stages, steps, priorities, layers) an explicit
+ * decision: kept positional by `ORDER_SIGNIFICANT_ID_ARRAY_PATHS`,
  * or reviewed as a set below. A refresh that adds one fails here until
  * someone decides.
  */
-const ORDER_SUSPECT_LEAF = /Columns|Fields$|FieldList$|PartitionKeys|^Functions$|Strateg|^Dns/;
+const ORDER_SUSPECT_LEAF =
+  /Columns|Fields$|FieldList$|PartitionKeys|^Functions$|Strateg|^Dns|Commands?$|Arguments$|Args$|Stages|Steps|Sequences|Priorit|Activities|Layers/;
 /** Reviewed: a set the service matches by name or membership, not by position. */
 const REVIEWED_AS_SET = new Set([
   'AWS::Bedrock::Agent ActionGroups.FunctionSchema.Functions',
@@ -138,6 +140,13 @@ const REVIEWED_AS_SET = new Set([
   'AWS::Scheduler::Schedule Target.EcsParameters.CapacityProviderStrategy',
   'AWS::WAFv2::LoggingConfiguration RedactedFields',
   'AWS::Wisdom::KnowledgeBase SourceConfiguration.AppIntegrations.ObjectFields',
+  'AWS::Bedrock::Agent PromptOverrideConfiguration.PromptConfigurations.InferenceConfiguration.StopSequences',
+  'AWS::BedrockAgentCore::Evaluator EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.StopSequences',
+  'AWS::BedrockAgentCore::Evaluator EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.InferenceConfig.StopSequences',
+  'AWS::InspectorV2::Filter FilterCriteria.LambdaFunctionLayers',
+  'AWS::IoTAnalytics::Pipeline PipelineActivities',
+  'AWS::Lex::Bot BotLocales.Intents.SlotPriorities',
+  'AWS::SageMaker::ClusterSchedulerConfig SchedulerConfig.PriorityClasses',
 ]);
 
 describe('every order-suspect schema-unordered list carries a decision (go-to-k/cdkd#7274)', () => {

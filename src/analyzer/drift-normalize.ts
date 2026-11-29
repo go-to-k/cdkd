@@ -122,6 +122,9 @@ const isIdLike = (s: unknown): boolean =>
  *   Service `DnsIpAddresses`, QuickSight `DnsResolvers`): resolvers are tried
  *   in order, the reason FSx `DnsIps` is not declared unordered either.
  * - EventBridge Scheduler's ECS `PlacementStrategy`: strategies apply in order.
+ * - Argument vectors the schema marks unordered (Lightsail `Command`,
+ *   SageMaker `ContainerArguments`), and an SSM Incident Manager plan's
+ *   `Stages`, engaged one after another.
  *
  * Entries use the {@link matchesPathPrefix} rule, and an array element inherits
  * its parent's path (`ContainerDefinitions.Command` is the `Command` of every
@@ -184,6 +187,9 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
   'AWS::DirectoryService::SimpleAD': ['DnsIpAddresses'],
   'AWS::QuickSight::VPCConnection': ['DnsResolvers'],
   'AWS::Scheduler::Schedule': ['Target.EcsParameters.PlacementStrategy'],
+  'AWS::Lightsail::Container': ['ContainerServiceDeployment.Containers.Command'],
+  'AWS::SageMaker::ProcessingJob': ['AppSpecification.ContainerArguments'],
+  'AWS::SSMContacts::Plan': ['Stages'],
   'AWS::EMR::Cluster': [
     'Steps.HadoopJarStep.Args',
     'BootstrapActions.ScriptBootstrapAction.Args',
