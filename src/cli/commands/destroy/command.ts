@@ -55,6 +55,7 @@ import { TemplateNoEchoReresolver } from '../../../deployment/noecho-delete-rere
 import { selectDestroyTargets, orderDestroyTargets, type DestroyTarget } from './select-targets.js';
 import { plannedDestroyRegion, protectionNotNamed, purgeEventsAfterDestroy } from './helpers.js';
 import { refuseDestroyTargetsWithoutApp } from '../destroy-runner/emulator-custom-resources.js';
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 
 /**
  * Destroy command implementation
@@ -442,7 +443,13 @@ export async function destroyCommand(
       callerAccountUnreadable = true;
       try {
         const { GetCallerIdentityCommand } = await import('@aws-sdk/client-sts');
-        callerAccount = (await awsClients.sts.send(new GetCallerIdentityCommand({}))).Account;
+        // go-to-k/cdkd#7269: a throttle is asked again, never the refusal below.
+        callerAccount = (
+          await withGuardReadRetry(
+            () => awsClients.sts.send(new GetCallerIdentityCommand({})),
+            'GetCallerIdentity'
+          )
+        ).Account;
         callerAccountUnreadable = callerAccount === undefined;
       } catch (err) {
         logger.debug(safeMsg`Could not read the caller account: ${describeAwsFailure(err).detail}`);

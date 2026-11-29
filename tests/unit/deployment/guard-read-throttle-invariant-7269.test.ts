@@ -59,6 +59,7 @@ import { unsettledInTransition as globalTableHook } from '../../../src/provision
 import { unsettledInTransition as tableHook } from '../../../src/provisioning/providers/dynamodb-table/drift.js';
 import { triggerUnsettledInTransition as glueTriggerHook } from '../../../src/provisioning/providers/glue/trigger.js';
 import { EMRInstanceGroupConfigProvider } from '../../../src/provisioning/providers/emr-instance-group-config-provider.js';
+import { findGroupForPoll } from '../../../src/provisioning/providers/emr-instance-group-config/find-group.js';
 import { CodeCommitRepositoryProvider } from '../../../src/provisioning/providers/codecommit-repository-provider.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceChange, StackOrphanRecord } from '../../../src/types/state.js';
@@ -253,10 +254,17 @@ const unsettledArgs = (provider: Record<string, unknown>) => ({
   names: new Set(['Timeout']),
 });
 
+/**
+ * A refusal is cdkd's own error; a raw `ThrottlingException` reaching the
+ * caller is not one (the hook's exhausted throttle must answer every name).
+ */
 const converged = (pending: Promise<unknown>): Promise<string> =>
   pending.then(
     () => 'converged',
-    () => 'refused'
+    (error: unknown) =>
+      (error as { name?: unknown } | null)?.name === 'ThrottlingException'
+        ? 'raw throttle'
+        : 'refused'
   );
 
 const ENTRY_POINTS: EntryPoint[] = [
@@ -548,36 +556,114 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
     expect(ENTRY_POINTS).toHaveLength(19);
   });
 
-  // The two reads raced against a deadline stop retrying when it passes:
-  // with the real backoff, a retry would send a second read at 1 s.
-  it.each([
-    [
-      'rollback survivor probe',
-      (read: ReturnType<typeof programmed>) =>
-        probeReplacedSurvivor(
-          survivorScope('AWS::SNS::Topic', { readCurrentState: read }),
-          'AWS::SNS::Topic',
-          30
-        ),
-      'unknown',
-    ],
-    [
-      'rollback orphan identity',
-      (read: ReturnType<typeof programmed>) =>
-        readResourceIdentity(
-          { getProviderFor: () => ({ provider: { resourceIdentity: read } }) } as never,
-          { resourceType: ROLE, physicalId: 'role' },
-          'us-east-1',
-          30
-        ),
-      undefined,
-    ],
-  ] as const)('%s: no read is retried past its deadline', async (_label, drive, verdict) => {
-    delete guardReadRetryDelays.sleep;
-    const read = programmed('forever', () => 'never');
-    await expect(drive(read)).resolves.toBe(verdict);
-    await new Promise((r) => setTimeout(r, 1_500));
-    expect(read).toHaveBeenCalledTimes(1);
+  // The reads raced against a deadline stop retrying when it passes. Under
+  // fake timers: each read is answered by a throttle `readMs` after it is
+  // sent, and the backoff is the real one (1s, 2s, 4s, 8s).
+  describe('a read raced against a deadline stops retrying when it passes', () => {
+    beforeEach(() => {
+      delete guardReadRetryDelays.sleep;
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const slowThrottle = (readMs: number) =>
+      vi.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            setTimeout(() => reject(throttle()), readMs);
+          })
+      );
+    // [label, drive, readMs, expected verdict, reads sent by 60 s]. The deadline
+    // passes during the backoff (or the read) after the read counted; without
+    // the abort the next attempts follow.
+    it.each([
+      [
+        'rollback survivor existence (readCurrentState)',
+        (read: ReturnType<typeof slowThrottle>) =>
+          probeReplacedSurvivor(
+            survivorScope('AWS::SNS::Topic', { readCurrentState: read }),
+            'AWS::SNS::Topic',
+            2_500
+          ),
+        0,
+        'unknown',
+        2,
+      ],
+      [
+        'rollback survivor identity (resourceIdentity)',
+        (read: ReturnType<typeof slowThrottle>) =>
+          probeReplacedSurvivor(
+            survivorScope(
+              ROLE,
+              { readCurrentState: async () => ({ RoleName: 'old-id' }), resourceIdentity: read },
+              { RoleId: RECORDED_ROLE_ID }
+            ),
+            ROLE,
+            2_500
+          ),
+        0,
+        'unknown',
+        2,
+      ],
+      [
+        'rollback orphan identity (resourceIdentity)',
+        (read: ReturnType<typeof slowThrottle>) =>
+          readResourceIdentity(
+            { getProviderFor: () => ({ provider: { resourceIdentity: read } }) } as never,
+            { resourceType: ROLE, physicalId: 'role' },
+            'us-east-1',
+            2_500
+          ),
+        0,
+        undefined,
+        2,
+      ],
+      [
+        // The 30 s deadline outlasts the 15 s backoff, so it passes only for
+        // reads that are slow themselves: sent at 0, 11, 23 s, the third
+        // fails at 33 s, after the deadline.
+        'rollback NoEcho readback (readCurrentState)',
+        (read: ReturnType<typeof slowThrottle>) => {
+          const record = {
+            physicalId: 'db',
+            resourceType: 'AWS::RDS::DBCluster',
+            properties: { MasterUserPassword: '***' },
+            attributes: {},
+            dependencies: [],
+            provisionedBy: 'sdk',
+            noEchoLeaves: [['MasterUserPassword']],
+          } as never;
+          return substituteMarkedNoEchoLeaves({
+            desired: { MasterUserPassword: '***' },
+            baseline: record,
+            live: record,
+            logicalId: 'Db',
+            ctx: {
+              region: 'us-east-1',
+              providerRegistry: {
+                getProviderFor: () => ({ provider: { readCurrentState: read } }),
+              },
+            } as never,
+            secrets: new Map(),
+            routedVia: ['sdk'],
+            stackName: 'App',
+          }).then(
+            () => 'substituted',
+            () => 'refused'
+          );
+        },
+        10_000,
+        'refused',
+        3,
+      ],
+    ] as const)('%s', async (_label, drive, readMs, verdict, sent) => {
+      const read = slowThrottle(readMs);
+      const pending = drive(read);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect(pending).resolves.toBe(verdict);
+      expect(read).toHaveBeenCalledTimes(sent);
+    });
   });
 
   for (const point of ENTRY_POINTS) {
@@ -648,6 +734,30 @@ describe('every unsettledInTransition hook rethrows a throttle, and only a throt
         },
       }
     );
+
+  // The EMR hook reads through `findGroupForPoll`, which absorbs a throttle
+  // into `undefined` (read as "not moving") unless its transient budget is 0:
+  // the hook passes 0, so the throttle reaches the retry.
+  it('EMR instance group: the real findGroupForPoll rethrows a throttle under the hook', async () => {
+    const send = programmed('forever', () => ({}));
+    const provider = {
+      getClient: () => ({ send }),
+      logger: { debug: vi.fn() },
+    } as Record<string, unknown>;
+    provider['findGroupForPoll'] = (...args: unknown[]) =>
+      (findGroupForPoll as (...a: unknown[]) => Promise<unknown>).apply(provider, args);
+    await expect(
+      EMRInstanceGroupConfigProvider.prototype.unsettledInTransition.call(
+        provider as never,
+        'ig-1',
+        'Group',
+        'AWS::EMR::InstanceGroupConfig',
+        new Set(['InstanceCount']),
+        { JobFlowId: 'j-1' }
+      )
+    ).rejects.toMatchObject({ name: 'ThrottlingException' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 
   it('covers every hook that answers its own failed read', () => {
     expect(HOOKS).toHaveLength(12);

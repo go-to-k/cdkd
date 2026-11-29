@@ -26,6 +26,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 const caller = vi.hoisted(() => ({
   account: '111111111111',
   fail: false,
+  throttles: 0,
   send: undefined as undefined | ReturnType<typeof vi.fn>,
 }));
 vi.mock('@aws-sdk/client-sts', () => ({
@@ -50,6 +51,13 @@ vi.mock('../../../src/utils/aws-clients.ts', () => ({
     get sts() {
       caller.send ??= vi.fn(async () => {
         if (caller.fail) throw new Error('ExpiredToken');
+        if (caller.throttles > 0) {
+          caller.throttles--;
+          throw Object.assign(new Error('Rate exceeded'), {
+            name: 'Throttling',
+            $metadata: { httpStatusCode: 400 },
+          });
+        }
         return { Account: caller.account };
       });
       return { send: caller.send };
@@ -123,6 +131,10 @@ vi.mock('../../../src/synthesis/synthesizer.js', () => ({
 }));
 
 import { createDestroyCommand } from '../../../src/cli/commands/destroy.js';
+import {
+  GUARD_READ_MAX_THROTTLE_RETRIES,
+  guardReadRetryDelays,
+} from '../../../src/deployment/guard-read-retry.js';
 
 function stageStack(
   stage: string,
@@ -182,7 +194,9 @@ beforeEach(() => {
   held.names = ['Shared'];
   caller.account = '111111111111';
   caller.fail = false;
+  caller.throttles = 0;
   caller.send = undefined;
+  guardReadRetryDelays.sleep = async () => {};
   exitCode = undefined;
   getState.mockImplementation(async (_stack: string, region: string) =>
     held.regions.includes(region) ? { state: stateIn(region), etag: '"e"' } : null
@@ -432,6 +446,33 @@ describe('cdkd destroy over a stackName two regions share (#5176)', () => {
         { ...stageStack('Prod', 'us-east-1'), account: '222222222222' },
       ],
     });
+    await destroySwallowingExit(['Dev/Api', '--force']);
+    expect(runDestroyForStack).not.toHaveBeenCalled();
+    expect(logged.error.join('\n')).toContain('could not be read (STS GetCallerIdentity failed)');
+  });
+
+  // go-to-k/cdkd#7269: a throttled GetCallerIdentity is asked again, never the
+  // "Check the credentials" refusal; one throttled on every attempt still refuses.
+  it('destroys an account-pinned shared-name stack after a throttled caller-account read', async () => {
+    held.regions = ['us-east-1'];
+    const pinned = {
+      manifest: {},
+      assemblyDir: '/tmp/cdk.out',
+      stacks: [
+        { ...stageStack('Dev', 'us-east-1'), account: '111111111111' },
+        { ...stageStack('Prod', 'us-east-1'), account: '222222222222' },
+      ],
+    };
+    synthesize.mockResolvedValue(pinned);
+    caller.throttles = 1;
+    await destroySwallowingExit(['Dev/Api', '--force']);
+    expect(exitCode).toBeUndefined();
+    expect(destroyed()).toEqual(['Shared@us-east-1']);
+    expect(caller.send).toHaveBeenCalledTimes(2);
+
+    runDestroyForStack.mockClear();
+    caller.send = undefined;
+    caller.throttles = GUARD_READ_MAX_THROTTLE_RETRIES + 1;
     await destroySwallowingExit(['Dev/Api', '--force']);
     expect(runDestroyForStack).not.toHaveBeenCalled();
     expect(logged.error.join('\n')).toContain('could not be read (STS GetCallerIdentity failed)');
