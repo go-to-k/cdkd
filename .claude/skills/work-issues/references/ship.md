@@ -177,9 +177,8 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 
 - **Read the merge state before you watch CI** — at `CONFLICTING` CI never
   fires, and `--watch` returns at once while no check EXISTS. Wait with THIS, not
-  a hand-written loop. It re-reads the state every pass and ends non-zero on
-  anything but green CI; the merge verdict is still `CLEAN` (next bullet), not
-  the watch's exit:
+  a hand-written loop; it ends non-zero on anything but green CI, and the merge
+  verdict is still `CLEAN` (next bullet):
 
   ```bash
   R=<owner>/<repo>; N=<n>; rc=1; i=0
@@ -187,7 +186,9 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
     m=$(gh pr view $N -R $R --json state,mergeable -q '.state+" "+.mergeable') || m=ERR
     case "$m" in
       'OPEN MERGEABLE') [ "$(gh pr checks $N -R $R --json state -q length 2>/dev/null || echo 0)" -gt 0 ] \
-        && { gh pr checks $N -R $R --watch; rc=$?; break; } ;;
+        && { gh pr checks $N -R $R --watch; rc=$?   # a network error ends it early
+             [ "$(gh pr checks $N -R $R --json bucket -q 'map(select(.bucket=="pending"))|length' 2>/dev/null || echo 1)" = 0 ] \
+               && break; rc=1; } ;;
       'OPEN CONFLICTING') echo 'CONFLICTING: CI never fires; rebase (above), push, re-run'; break ;;
       'OPEN UNKNOWN'|ERR) ;;   # ERR to the end: a wrong N/R or dead auth
       *) echo "$m: not open"; break ;;
