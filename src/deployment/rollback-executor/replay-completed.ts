@@ -460,14 +460,14 @@ export async function replayRollbackUnbound(
   // and an op it never reached is still pending, so its record holds nothing.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);
 
-  // go-to-k/cdkd#7292: a reader still on a revision a revert moved off (one
-  // the order could not put after it, or one this rollback did not revert)
-  // names an INACTIVE revision until a deploy re-resolves it.
+  // go-to-k/cdkd#7292: a reader still on a value a revert moved off (one the
+  // order could not put after it, or one this rollback did not revert) names
+  // a revision or address AWS took away until a deploy re-resolves it.
   if (revisionMoves.size > 0) {
     const left = readersLeftOnOldRevision(stateResources, revisionMoves);
     if (left.length > 0) {
       ctx.logger.warn(
-        safeMsg`Rollback registered a new revision of ${[...revisionMoves.keys()].map(shownLogicalId).join(', ')}, but ${left.map(shownLogicalId).join(', ')} still reference the revision it replaced, which is no longer active. Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to move them to the current revision.`
+        safeMsg`Rollback gave ${[...revisionMoves.keys()].map(shownLogicalId).join(', ')} a new revision ARN or address, but ${left.map(shownLogicalId).join(', ')} still reference the one it replaced, which AWS no longer holds. Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to move them to the current value.`
       );
     }
     result.revisionMoves = revisionMoves;

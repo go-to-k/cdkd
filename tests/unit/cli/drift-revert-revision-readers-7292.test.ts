@@ -235,7 +235,7 @@ describe('cdkd drift --revert of a job definition names the readers it leaves (#
     expect(saved.resources['Jd']!.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
     const warned = text(warnSpy);
     expect(warned).toContain(
-      'TestStack (us-east-1): reverting Jd registered a new revision, but Pol still reference the revision recorded before it'
+      'TestStack (us-east-1): reverting Jd gave it a new revision ARN or address, but Pol still reference the one recorded before'
     );
     expect(warned).toContain('cdkd deploy');
   });
@@ -245,6 +245,6 @@ describe('cdkd drift --revert of a job definition names the readers it leaves (#
     mockGetState.mockImplementation(async () => stateOf(resources(`${BASE}:30`)));
     await runRevert();
     expect(text(infoSpy)).toContain('Revert summary: 1 reverted.');
-    expect(text(warnSpy)).not.toContain('registered a new revision');
+    expect(text(warnSpy)).not.toContain('a new revision ARN or address');
   });
 });

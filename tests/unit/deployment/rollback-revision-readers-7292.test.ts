@@ -135,6 +135,14 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
               attributes: { JobDefinitionArn: RB },
             };
           }
+          if (logicalId === 'Inst') {
+            // A stop / start revert gives the instance a new public address.
+            return {
+              physicalId,
+              wasReplaced: false,
+              attributes: { PublicIp: '5.6.7.8', PublicDnsName: 'ec2-5-6-7-8.compute-1.amazonaws.com' },
+            };
+          }
           return { physicalId, wasReplaced: false, attributes: {} };
         }
       ),
@@ -165,7 +173,7 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     (props?.['PolicyDocument'] as { Statement: Array<{ Resource: unknown }> } | undefined)
       ?.Statement[0]?.Resource;
   const revisionWarnings = (): string[] =>
-    warnings.filter((w) => w.includes('registered a new revision'));
+    warnings.filter((w) => w.includes('a new revision ARN or address'));
 
   it('reverts the job definition first and moves every reader to the revision it recorded', async () => {
     const s = state();
@@ -295,6 +303,35 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
       ['Jd', 1],
       ['Pol', 1],
     ]);
+  });
+
+  it('moves a reader of an EC2 instance public address its stop / start revert changed', async () => {
+    const INSTANCE = 'AWS::EC2::Instance';
+    const RECORD = 'AWS::Route53::RecordSet';
+    const instAttrs = (ip: string) => ({
+      PublicIp: ip,
+      PublicDnsName: `ec2-${ip.replace(/\./g, '-')}.compute-1.amazonaws.com`,
+    });
+    const instOp = op(
+      'Inst',
+      INSTANCE,
+      rec('i-1', INSTANCE, { InstanceType: 't3.micro' }, [], instAttrs('1.2.3.4'))
+    );
+    // The record holds the address, and a longer one that merely starts with it.
+    const recordOp = op(
+      'Rec',
+      RECORD,
+      rec('rec', RECORD, { Name: 'a.example.com', ResourceRecords: ['1.2.3.4', '1.2.3.45'] }, ['Inst'])
+    );
+    const s: Record<string, ResourceState> = {
+      Inst: rec('i-1', INSTANCE, { InstanceType: 't3.small' }, [], instAttrs('9.9.9.9')),
+      Rec: rec('rec', RECORD, { Name: 'a.example.com', ResourceRecords: ['9.9.9.9', '1.2.3.45'] }, [
+        'Inst',
+      ]),
+    };
+    await replayRollback([instOp, recordOp], s, 'S', ctx);
+    expect(calls).toEqual(['update Inst', 'update Rec']);
+    expect(sent['Rec']!['ResourceRecords']).toEqual(['5.6.7.8', '1.2.3.45']);
   });
 
   it('orders the plan as the replay runs it', () => {

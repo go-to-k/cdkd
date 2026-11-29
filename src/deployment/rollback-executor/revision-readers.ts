@@ -1,6 +1,9 @@
 import type { ResourceState, StackState } from '../../types/state.js';
 import { type CompletedOperation } from './types.js';
-import { HAND_IN_PLACE_UPDATE_REVISION_ATTRS } from '../../analyzer/diff-calculator/shared.js';
+import {
+  HAND_IN_PLACE_UPDATE_DERIVED_ATTRS,
+  HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
+} from '../../analyzer/diff-calculator/shared.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
 
 /**
@@ -15,14 +18,31 @@ import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
  * job definition's rollback ends on, so the replay reverts such a reader
  * after the job definition and sends it the revision the revert recorded.
  *
+ * An EC2 instance's stop / start revert gives it a new public address the
+ * same way, and the old one is released.
+ *
  * Decided by provenance: a reader is an op whose OLD record depends on the
- * job definition and holds the job definition's old recorded revision value
- * (`HAND_IN_PLACE_UPDATE_REVISION_ATTRS`, its `Ref` included, which is the
- * same ARN). The substitution maps exactly that old value to the one the
- * revert recorded, in memory: the journal keeps what the deploy wrote.
+ * upstream and holds the upstream's old recorded value of a
+ * {@link ROLLBACK_MOVED_ATTRS} attribute (a job definition's `Ref` is the same
+ * ARN). The substitution maps exactly that old value to the one the revert
+ * recorded, in memory: the journal keeps what the deploy wrote.
  */
 
-/** Upstream logical id -> (old recorded revision value -> the value its revert recorded). */
+/**
+ * The attributes an in-place revert can move to a value AWS did not hold
+ * before, while AWS takes the old one away: a deregistered job definition
+ * revision, a released public address. Each value is a distinctive string, so
+ * it is matched as a whole token. Left out on purpose: a launch template's or
+ * an AgentCore runtime's version number (the old version stays usable, and a
+ * short integer is no token to match), operational statuses, and the
+ * generated Cloud Control rows (timestamps).
+ */
+const ROLLBACK_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
+  ...HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
+  'AWS::EC2::Instance': HAND_IN_PLACE_UPDATE_DERIVED_ATTRS['AWS::EC2::Instance']!,
+});
+
+/** Upstream logical id -> (old recorded value -> the value its revert recorded). */
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
 
 function revisionValues(
@@ -30,8 +50,8 @@ function revisionValues(
   attributes: Record<string, unknown> | undefined
 ): Map<string, string> {
   const out = new Map<string, string>();
-  if (!Object.hasOwn(HAND_IN_PLACE_UPDATE_REVISION_ATTRS, resourceType)) return out;
-  for (const attr of HAND_IN_PLACE_UPDATE_REVISION_ATTRS[resourceType]!) {
+  if (!Object.hasOwn(ROLLBACK_MOVED_ATTRS, resourceType)) return out;
+  for (const attr of ROLLBACK_MOVED_ATTRS[resourceType]!) {
     const value =
       attributes !== undefined && Object.hasOwn(attributes, attr) ? attributes[attr] : undefined;
     if (typeof value === 'string' && value !== '') out.set(attr, value);
@@ -39,13 +59,13 @@ function revisionValues(
   return out;
 }
 
-/** The revision values `op`'s revert may move: its old record's, for a revision type's UPDATE. */
+/** The values `op`'s revert may move: its old record's, for such a type's UPDATE. */
 function oldRevisionValues(op: CompletedOperation): string[] {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return [];
   return [...revisionValues(op.resourceType, op.previousState.attributes).values()];
 }
 
-/** Can `op`'s revert move a revision its readers hold (a revision type's UPDATE)? */
+/** Can `op`'s revert move a value its readers hold (such a type's UPDATE)? */
 export function revertMayMoveRevision(op: CompletedOperation): boolean {
   return oldRevisionValues(op).length > 0;
 }

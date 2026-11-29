@@ -221,7 +221,7 @@ done
 if grep -qF "Rollback failed for" <<<"${P1C_PLAIN}"; then
   echo "FAIL: a rollback operation failed" >&2; exit 1
 fi
-if grep -qF "still reference the revision it replaced" <<<"${P1C_PLAIN}"; then
+if grep -qF "still reference the one it replaced" <<<"${P1C_PLAIN}"; then
   echo "FAIL: the rollback left a reader on the replaced revision" >&2; exit 1
 fi
 REV1="${ARN1##*:}"
