@@ -14,6 +14,7 @@ import {
   unorderedStringPolicyDriftKeys,
 } from '../../../src/analyzer/drift-string-policy-normalize.js';
 import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
+import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
 const TYPE = 'AWS::Logs::ResourcePolicy';
@@ -21,7 +22,7 @@ const LG = 'arn:aws:logs:us-east-1:123456789012:log-group:lg:*';
 const LG2 = 'arn:aws:logs:us-east-1:123456789012:log-group:lg2:*';
 
 type Statement = Record<string, unknown>;
-const doc = (...statements: Statement[]): string =>
+const doc = (...statements: unknown[]): string =>
   JSON.stringify({ Version: '2012-10-17', Statement: statements });
 const stmt = (over: Statement = {}): Statement => ({
   Effect: 'Allow',
@@ -139,6 +140,48 @@ describe('string policy list order (#7264)', () => {
     expect(drift(parsed, doc(stmt()))).toHaveLength(1);
   });
 
+  it('compares a non-object Principal strictly', () => {
+    expect(drift(doc(stmt({ Principal: '*' })), doc(stmt({ Principal: { AWS: LG } })))).toHaveLength(
+      1
+    );
+    expect(drift(doc(stmt({ Principal: '*' })), doc(stmt({ Principal: '*' })))).toEqual([]);
+    expect(
+      drift(doc(stmt({ Principal: '*' })), doc(stmt({ Principal: 'arn:aws:iam::123456789012:root' })))
+    ).toHaveLength(1);
+    const { Principal: _dropped, ...noPrincipal } = stmt();
+    expect(drift(doc(stmt()), doc(noPrincipal))).toHaveLength(1);
+  });
+
+  it('compares the document members beside Statement', () => {
+    const v = (version: string) =>
+      JSON.stringify({ Version: version, Id: 'x', Statement: [stmt()] });
+    expect(drift(v('2012-10-17'), v('2008-10-17'))).toHaveLength(1);
+    expect(
+      drift(v('2012-10-17'), JSON.stringify({ Version: '2012-10-17', Statement: [stmt()] }))
+    ).toHaveLength(1);
+  });
+
+  it('sorts inside a single-object Statement and inside every statement of a list', () => {
+    const single = (s: Statement) => JSON.stringify({ Version: '2012-10-17', Statement: s });
+    const flipped = stmt({
+      Principal: { Service: ['delivery.logs.amazonaws.com', 'events.amazonaws.com'] },
+    });
+    expect(drift(single(stmt()), single(flipped))).toEqual([]);
+    const first = stmt({ Sid: 'One', Action: 'logs:PutLogEvents' });
+    expect(drift(doc(first, stmt()), doc(first, flipped))).toEqual([]);
+    expect(drift(doc(stmt(), first), doc(flipped, first))).toEqual([]);
+  });
+
+  it('keeps a scalar against a one-element list, and a non-object Condition value, strict', () => {
+    expect(
+      drift(doc(stmt({ Action: 'logs:PutLogEvents' })), doc(stmt({ Action: ['logs:PutLogEvents'] })))
+    ).toHaveLength(1);
+    expect(
+      drift(doc(stmt({ Condition: { Bool: 'x' } })), doc(stmt({ Condition: { Bool: 'y' } })))
+    ).toHaveLength(1);
+    expect(drift(doc(stmt(), 'a'), doc(stmt(), 'b'))).toHaveLength(1);
+  });
+
   it('declares only the measured type', () => {
     expect(unorderedStringPolicyDriftKeys(TYPE)).toEqual(['PolicyDocument']);
     expect(unorderedStringPolicyDriftKeys('AWS::S3::BucketPolicy')).toEqual([]);
@@ -192,6 +235,43 @@ describe('generated: every unordered position, every permutation (#7264)', () =>
   it('control: a list at an ordered position (a custom key) stays ordered', () => {
     const build = (l: string[]) => ({ Effect: 'Allow', Action: 'x', Custom: l });
     expect(drift(doc(build(VALUES)), doc(build([...VALUES].reverse())))).toHaveLength(1);
+  });
+});
+
+describe('the post-revert re-read compares the policy order-insensitively (#7264)', () => {
+  const sent = { PolicyName: 'p', PolicyDocument: doc(stmt()) };
+  const reread = (document: string) =>
+    sentDiffPaths(
+      sent,
+      { PolicyName: 'p', PolicyDocument: document },
+      ['PolicyDocument'],
+      {},
+      TYPE,
+      sent
+    );
+
+  it('reads a reordered live policy as holding what was sent', () => {
+    expect(
+      reread(
+        doc(
+          stmt({ Principal: { Service: ['delivery.logs.amazonaws.com', 'events.amazonaws.com'] } })
+        )
+      )
+    ).toEqual([]);
+  });
+
+  it('reports a live policy holding a principal the revert did not send', () => {
+    expect(
+      reread(
+        doc(
+          stmt({
+            Principal: {
+              Service: ['events.amazonaws.com', 'delivery.logs.amazonaws.com', 'sns.amazonaws.com'],
+            },
+          })
+        )
+      )
+    ).toEqual(['PolicyDocument']);
   });
 });
 

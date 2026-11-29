@@ -9513,6 +9513,7 @@
         "loggroup-never-expire-guard",
         "logs-delivery",
         "logs-loggroup-fix-forward-orphan",
+        "logs-resource-policy-drift-order",
         "monitoring",
         "no-wait-getatt-rds-endpoint",
         "orphan-getatt-takeover",
@@ -9641,6 +9642,9 @@
           "l2"
         ],
         "logs-loggroup-fix-forward-orphan": [
+          "l1"
+        ],
+        "logs-resource-policy-drift-order": [
           "l1"
         ],
         "monitoring": [

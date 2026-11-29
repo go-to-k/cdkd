@@ -8,7 +8,7 @@ import type { Construct } from 'constructs';
  * `Principal.Service`, `Action` and `Resource`, each in a non-sorted order.
  * CloudWatch Logs returns such lists in either order from read to read
  * (go-to-k/cdkd#7264). The `Resource` ARNs name log groups that need not
- * exist, so the stack holds no other resource.
+ * exist.
  */
 export class LogsResourcePolicyDriftOrderStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -32,6 +32,30 @@ export class LogsResourcePolicyDriftOrderStack extends cdk.Stack {
       }),
     });
 
+    // A MEASUREMENT of the object-form sibling (go-to-k/cdkd#7264 left it
+    // unmeasured): a log group whose log-group-scoped ResourcePolicyDocument
+    // lists two service principals. verify.sh reports, never fails on, whether
+    // its reads reorder and whether drift reports it.
+    const groupName = `/cdkd-integ/${this.stackName}-lg`;
+    const group = new logs.CfnLogGroup(this, 'Lg', {
+      logGroupName: groupName,
+      retentionInDays: 1,
+      resourcePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Sid: 'DeliverToThisGroup',
+            Effect: 'Allow',
+            Principal: { Service: ['events.amazonaws.com', 'delivery.logs.amazonaws.com'] },
+            Action: ['logs:PutLogEvents', 'logs:CreateLogStream'],
+            Resource: `arn:${this.partition}:logs:${this.region}:${this.account}:log-group:${groupName}:*`,
+          },
+        ],
+      },
+    });
+    group.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
     new cdk.CfnOutput(this, 'PolicyName', { value: policy.policyName });
+    new cdk.CfnOutput(this, 'LogGroupName', { value: groupName });
   }
 }
