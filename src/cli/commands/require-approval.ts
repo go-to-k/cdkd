@@ -99,7 +99,7 @@ export function renderApprovalRequest(request: DeploymentApprovalRequest): strin
   }
   lines.push(
     request.outputsOnly
-      ? `Stack ${displayIdent(request.stackName)}: no resource changes; its Outputs change.`
+      ? `Stack ${displayIdent(request.stackName)}: no resource changes${request.destructiveChanges.length > 0 ? ' besides the old resources above' : ''}; its Outputs change.`
       : `Stack ${displayIdent(request.stackName)}: ${formatChangeCounts({ orphan: 0, ...request.counts })}.`
   );
   lines.push(

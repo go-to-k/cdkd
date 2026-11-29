@@ -94,62 +94,6 @@ export async function deployWithoutChanges(
 ): Promise<DeployResult> {
   engine.logger.info('No changes detected. Stack is up to date.');
   startProvenanceCapture();
-  // go-to-k/cdkd#5111: an earlier deploy's superseded resources are
-  // retried by every deploy, an unchanged one included. A nested child's
-  // waits for the ROOT deploy's success, which persists the drop itself
-  // (go-to-k/cdkd#6398).
-  // go-to-k/cdkd#7017: a producer held for its consumers marks its entries,
-  // and the mark is saved below before they start.
-  // go-to-k/cdkd#7235: deleting them is destructive, so `--require-approval`
-  // asks first, and that answer covers the Outputs question below: their
-  // deletes would run before it. A dry run deletes nothing and asks nothing.
-  const oldCopiesApproved =
-    !engine.options.dryRun &&
-    (await requireOldCopiesApproval({ options: engine.options, stackName, state: currentState }));
-  const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
-  const supersededChanged = engine.options.dryRun
-    ? false
-    : queueNestedCleanup(engine, stackName, currentState, async (stillOwed) => {
-          await retryCarriedSupersededResources(
-            engine,
-            currentState,
-            await carriedNotHeldByConsumers(
-              engine,
-              stackName,
-              supersededResourcesOf(currentState).filter(stillOwed),
-              currentState.resources
-            ),
-            currentState.resources
-          );
-        })
-      ? engine.options.parentStackInfo === undefined && unmarked
-      : await retryCarriedSupersededResources(
-          engine,
-          currentState,
-          await carriedNotHeldByConsumers(
-            engine,
-            stackName,
-            supersededResourcesOf(currentState),
-            currentState.resources
-          ),
-          currentState.resources
-        );
-  // go-to-k/cdkd#7243: a nested child's old copies still owed (its pass is
-  // queued, or its own retry kept them) stay pending on the parent's row, so
-  // the next deploy runs this child again.
-  const owedCopies =
-    engine.options.parentStackInfo === undefined
-      ? 0
-      : owedOldCopies(currentState, currentState.resources);
-  // go-to-k/cdkd#7191: a carried record holding a `NoEcho` value in the clear
-  // (a pre-v11 binary wrote it) is saved, so the save's positioning masks it.
-  // After the retry above, which may have dropped a superseded one.
-  const carriedNoEchoPending = carriedRecordsHoldNoEchoPlaintext(
-    engine,
-    currentState.resources,
-    currentState.orphans,
-    supersededResourcesOf(currentState)
-  );
 
   // The diff only inspects Resources, so an Outputs-only change (a new
   // Export added because a downstream stack now references this one — its
@@ -383,12 +327,67 @@ export async function deployWithoutChanges(
     // record with no `exportNames` (written before v9) is the backfill of
     // that list, not a change the user made: asking there would fail every
     // non-interactive deploy of an unchanged stack.
-    if (
-      !oldCopiesApproved &&
-      (outputsChanged || (exportSetChanged && currentState.exportNames !== undefined))
-    ) {
+    const outputsAsked =
+      outputsChanged || (exportSetChanged && currentState.exportNames !== undefined);
+    // go-to-k/cdkd#5111: an earlier deploy's superseded resources are
+    // retried by every deploy, an unchanged one included. A nested child's
+    // waits for the ROOT deploy's success, which persists the drop itself
+    // (go-to-k/cdkd#6398).
+    // go-to-k/cdkd#7017: a producer held for its consumers marks its entries,
+    // and the mark is saved below before they start.
+    // go-to-k/cdkd#7235: deleting them is destructive, so `--require-approval`
+    // asks first, in one question that also names an Outputs change. Hence
+    // after the outputs pass, as the change path deletes its old copies only
+    // after its outputs resolved (go-to-k/cdkd#7209).
+    const oldCopiesApproved = await requireOldCopiesApproval({
+      options: engine.options,
+      stackName,
+      state: currentState,
+      outputsChange: outputsAsked,
+    });
+    if (!oldCopiesApproved && outputsAsked) {
       await requireOutputsOnlyApproval({ options: engine.options, stackName });
     }
+    const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
+    const supersededChanged = queueNestedCleanup(
+      engine,
+      stackName,
+      currentState,
+      async (stillOwed) => {
+        await retryCarriedSupersededResources(
+          engine,
+          currentState,
+          await carriedNotHeldByConsumers(
+            engine,
+            stackName,
+            supersededResourcesOf(currentState).filter(stillOwed),
+            currentState.resources
+          ),
+          currentState.resources
+        );
+      }
+    )
+      ? engine.options.parentStackInfo === undefined && unmarked
+      : await retryCarriedSupersededResources(
+          engine,
+          currentState,
+          await carriedNotHeldByConsumers(
+            engine,
+            stackName,
+            supersededResourcesOf(currentState),
+            currentState.resources
+          ),
+          currentState.resources
+        );
+    // go-to-k/cdkd#7191: a carried record holding a `NoEcho` value in the clear
+    // (a pre-v11 binary wrote it) is saved, so the save's positioning masks it.
+    // After the retry above, which may have dropped a superseded one.
+    const carriedNoEchoPending = carriedRecordsHoldNoEchoPlaintext(
+      engine,
+      currentState.resources,
+      currentState.orphans,
+      supersededResourcesOf(currentState)
+    );
 
     // State schema v12: the outputs' share of the migration. A record
     // written before v12 has no `outputReferenceProvenance`; this deploy
@@ -546,6 +545,13 @@ export async function deployWithoutChanges(
       }
     }
   }
+  // go-to-k/cdkd#7243: a nested child's old copies still owed (its pass is
+  // queued, or its own retry kept them) stay pending on the parent's row, so
+  // the next deploy runs this child again. A dry run deletes none.
+  const owedCopies =
+    engine.options.parentStackInfo === undefined
+      ? 0
+      : owedOldCopies(currentState, currentState.resources);
 
   // A clean no-change deploy is still a SUCCESSFUL deploy — drop any
   // lingering rollback journal, matching the documented "deleted on

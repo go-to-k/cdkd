@@ -634,7 +634,10 @@ export interface DeploymentApprovalRequest {
   counts: { create: number; update: number; delete: number; orphan?: number };
   /** The changes that replace, delete or orphan a resource; non-empty under `destructive`. */
   destructiveChanges: DestructiveChange[];
-  /** The stack's Outputs (or its export set) change with no resource change. */
+  /**
+   * The stack's Outputs (or its export set) change with no resource change,
+   * besides the old copies in `destructiveChanges` (go-to-k/cdkd#7235).
+   */
   outputsOnly?: true;
   /**
    * Under `broadening`: the security-change table (IAM and security-group
