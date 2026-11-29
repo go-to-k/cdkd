@@ -26,9 +26,14 @@ import { DELETE_CASES, type DeleteCase } from './delete-blocker-delete-call-case
  * Every SDK client shares smithy's `Client.prototype.send`, so one stub
  * answers them all: each command from its operation's output schema (as the
  * sdk-wire harness does), merged with the case's `responses`. A run ends once
- * the named command is sent, the delete settles, or ten fake minutes pass;
- * its pending timers are then dropped, and any later send of that run is
- * refused, so a waiter left behind never reaches the next row.
+ * the named command is sent, the delete settles, or ten fake minutes pass.
+ * A waiter it leaves on a fake timer never fires once real timers return, and
+ * a send of an ended run (a continuation still in the microtask queue) is
+ * refused, so neither reaches the next row.
+ *
+ * It matches the command CLASS only, not its input: it catches a delete that
+ * sends nothing or the wrong call (#7293), not one sending the right call with
+ * a wrong argument, which the provider's own unit tests pin.
  */
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -81,6 +86,7 @@ afterEach(() => {
 
 interface Outcome {
   readonly sent: readonly string[];
+  readonly settled: boolean;
   readonly error?: unknown;
 }
 
@@ -112,14 +118,23 @@ async function runDelete(type: string, c: DeleteCase, until?: string): Promise<O
     }
   } finally {
     run.done = true;
-    vi.clearAllTimers();
     vi.useRealTimers();
   }
-  return { sent: run.sent, error };
+  return { sent: run.sent, settled, error };
 }
 
-function quoted(text: string, needle: string): boolean {
-  return ["'", '"', '`'].some((q) => text.includes(`${q}${needle}${q}`));
+/** Whether `text` holds an `it(...)` titled `title` (not `it.skip`, not a comment). */
+function hasTest(text: string, title: string): boolean {
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\bit\\(\\s*(['"\`])${escaped}\\1`).test(text);
+}
+
+/** `sent` as `A, B x3`: a waiter polls the same read hundreds of times. */
+function summarize(sent: readonly string[]): string {
+  if (sent.length === 0) return 'nothing';
+  const counts = new Map<string, number>();
+  for (const name of sent) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts].map(([name, n]) => (n > 1 ? `${name} x${n}` : name)).join(', ');
 }
 
 /** Every reason `row`'s delete call is not what its provider does. */
@@ -128,9 +143,9 @@ async function deleteCallProblems(type: string, call: DeleteCall, c: DeleteCase 
     const full = join(repoRoot, call.test.file);
     if (!existsSync(full)) return [`${call.test.file} does not exist`];
     if (call.test.title.length < 15) return [`"${call.test.title}" is shorter than 15 characters`];
-    return quoted(readFileSync(full, 'utf8'), call.test.title)
+    return hasTest(readFileSync(full, 'utf8'), call.test.title)
       ? []
-      : [`${call.test.file} has no string literal "${call.test.title}"`];
+      : [`${call.test.file} has no it(...) titled "${call.test.title}"`];
   }
   if (call.kind === 'sends' && !/^[A-Z][A-Za-z0-9]+Command$/.test(call.command)) {
     return [`"${call.command}" is not an SDK command class name`];
@@ -140,10 +155,11 @@ async function deleteCallProblems(type: string, call: DeleteCall, c: DeleteCase 
     outcome.error === undefined
       ? ''
       : ` (it threw: ${outcome.error instanceof Error ? outcome.error.message.slice(0, 200) : String(outcome.error)})`;
-  const sent = outcome.sent.length > 0 ? outcome.sent.join(', ') : 'nothing';
+  const sent = summarize(outcome.sent);
   if (call.kind === 'sends') {
     return outcome.sent.includes(call.command) ? [] : [`delete() sent ${sent}, never ${call.command}${threw}`];
   }
+  if (!outcome.settled) return [`a noop row's delete() never settled (it sent ${sent})`];
   return outcome.sent.length === 0 && outcome.error === undefined
     ? []
     : [`a noop row's delete() sent ${sent}${threw}`];
@@ -217,13 +233,29 @@ describe('the delete call of every unblocked delete-blocker row (#7318)', () => 
       expect((await deleteCallProblems(type, call)).length).toBeGreaterThan(0);
     });
 
-    it('does not credit a run with a send that happens after it ended', async () => {
-      // A DynamoDB delete polls DescribeTable after DeleteTable: stopping at
-      // DeleteTable leaves that waiter, whose later sends must not land.
-      const first = await runDelete('AWS::DynamoDB::Table', {}, 'DeleteTableCommand');
-      expect(first.sent).toContain('DeleteTableCommand');
-      const second = await runDelete('AWS::BedrockAgentCore::Browser', {});
-      expect(second.sent).toEqual([]);
+    it('refuses, and does not record, a send of a run that has ended', async () => {
+      const ended: Run = { sent: [], responses: {}, done: true };
+      const command = { constructor: { name: 'DeleteTableCommand' } };
+      await expect(runs.run(ended, () => stubbedSend(command))).rejects.toThrow('has ended');
+      expect(ended.sent).toEqual([]);
+    });
+
+    it('rejects a noop row whose delete never settles', async () => {
+      const browser = 'AWS::BedrockAgentCore::Browser';
+      vi.spyOn(registry.getProvider(browser), 'delete').mockReturnValue(new Promise(() => {}));
+      expect(await deleteCallProblems(browser, { kind: 'noop' })).toEqual([
+        "a noop row's delete() never settled (it sent nothing)",
+      ]);
+    });
+
+    it('finds a tested row only by an it(...) title', async () => {
+      const call = (title: string): DeleteCall => ({
+        kind: 'tested',
+        test: { file: 'tests/unit/provisioning/delete-blocker-inventory.test.ts', title },
+      });
+      expect(await deleteCallProblems('X', call('accounts for every registered SDK-provider type exactly once'))).toEqual([]);
+      // A describe() title, not a test.
+      expect(await deleteCallProblems('X', call('the check rejects what it guards against'))).toHaveLength(1);
     });
   });
 });
