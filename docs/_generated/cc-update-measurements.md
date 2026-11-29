@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **94**
+- Types: **95**
 - clean: **65**
-- refuses: **11**
+- refuses: **12**
 - no-mutable-property: **18**
 - not-measured: **0**
 
@@ -23,8 +23,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one in neither the table nor the frozen not-yet-measured list below, which only shrinks.
 
 - Population: **181**
-- Measured: **55**
-- Not yet measured (frozen): **126**
+- Measured: **56**
+- Not yet measured (frozen): **125**
 
 <details><summary>Not yet measured</summary>
 
@@ -92,7 +92,6 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::EC2::VPCEndpointServicePermissions
 - AWS::EC2::VPNConnection
 - AWS::EC2::VPNConnectionRoute
-- AWS::EC2::Volume
 - AWS::ECS::CapacityProvider
 - AWS::ECS::ClusterCapacityProviderAssociations
 - AWS::EKS::AccessEntry
@@ -214,6 +213,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::EC2::TransitGateway | clean | Description (ModifyTransitGateway) |  | #6676 | 2026-11-20 |  |
 | AWS::EC2::TransitGatewayAttachment | clean | Options.ApplianceModeSupport (ModifyTransitGatewayVpcAttachment) |  | #6676 | 2026-11-20 |  |
 | AWS::EC2::VPNGateway | no-mutable-property | none: AmazonSideAsn and Type createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
+| AWS::EC2::Volume | refuses | Size / AutoEnableIO / VolumeType gp2<->gp3 / io1 Iops (deploy); AutoEnableIO and an out-of-band gp2->gp3 (drift --revert) (ModifyVolume, ModifyVolumeAttribute) | `cc-read-back-default-paths` | #7237 | 2026-11-29 | read-back Iops (gp2 baseline, gp3 3000) and gp3 Throughput (125) the template omits; ModifyVolume refuses them beside gp2 ("The parameter iops is not supported for gp2 volumes") |
 | AWS::ECS::Gateway | clean | Configuration.HostSharedAlb.HttpDesync (UpdateGateway) |  | #6676 | 2026-11-20 |  |
 | AWS::ECS::GatewayClusterAssociations | no-mutable-property | none: Gateway and Cluster createOnly, the rest read-only |  | #6676 | 2026-11-20 |  |
 | AWS::EKS::Cluster | clean | Logging.ClusterLogging.EnabledTypes (UpdateClusterConfig) |  | #6676 | 2026-11-20 |  |
