@@ -17,6 +17,7 @@ import {
   withoutOrderSignificant,
 } from '../../../src/provisioning/registry-unordered-paths.js';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { matchesPathPrefix, orderSignificantIdArrayPaths } from '../../../src/analyzer/drift-normalize.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 
 const registry = new ProviderRegistry();
@@ -93,6 +94,68 @@ describe('SDK-routed types compare schema-unordered lists as sets (go-to-k/cdkd#
 
   it('adds nothing without a resource type', () => {
     expect(calculateResourceDrift({ L: ['a', 'b'] }, { L: ['b', 'a'] })).not.toEqual([]);
+  });
+});
+
+/**
+ * Schema `insertionOrder: false` lists whose NAME suggests their order may
+ * matter (columns, fields, functions, strategies, DNS servers). Each must carry
+ * an explicit decision: kept positional by `ORDER_SIGNIFICANT_ID_ARRAY_PATHS`,
+ * or reviewed as a set below. A refresh that adds one fails here until
+ * someone decides.
+ */
+const ORDER_SUSPECT_LEAF = /Columns|Fields$|FieldList$|PartitionKeys|^Functions$|Strateg|^Dns/;
+/** Reviewed: a set the service matches by name or membership, not by position. */
+const REVIEWED_AS_SET = new Set([
+  'AWS::Bedrock::Agent ActionGroups.FunctionSchema.Functions',
+  'AWS::Bedrock::KnowledgeBase KnowledgeBaseConfiguration.SqlKnowledgeBaseConfiguration.RedshiftConfiguration.QueryGenerationConfiguration.GenerationContext.Tables.Columns',
+  'AWS::BedrockAgentCore::Memory MemoryStrategies',
+  'AWS::Cassandra::Table RegularColumns',
+  'AWS::CleanRooms::ConfiguredTable AllowedColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.Aggregation.AggregateColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.Aggregation.DimensionColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.Aggregation.JoinColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.Custom.AggregationThresholds.IdentityColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.Custom.ComparisonControls.AllowedColumnComparisonColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.Custom.ComparisonControls.AllowedLiteralComparisonColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.Custom.DifferentialPrivacy.Columns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.Custom.DisallowedOutputColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.List.JoinColumns',
+  'AWS::CleanRooms::ConfiguredTable AnalysisRules.Policy.V1.List.ListColumns',
+  'AWS::CleanRooms::IntermediateTable AnalysisRules.Policy.V1.Custom.AggregationThresholds.IdentityColumns',
+  'AWS::CleanRooms::IntermediateTable AnalysisRules.Policy.V1.Custom.ComparisonControls.AllowedColumnComparisonColumns',
+  'AWS::CleanRooms::IntermediateTable AnalysisRules.Policy.V1.Custom.ComparisonControls.AllowedLiteralComparisonColumns',
+  'AWS::CleanRooms::IntermediateTable AnalysisRules.Policy.V1.Custom.DifferentialPrivacy.Columns',
+  'AWS::CleanRooms::IntermediateTable AnalysisRules.Policy.V1.Custom.DisallowedOutputColumns',
+  'AWS::CustomerProfiles::ObjectType Fields',
+  'AWS::DataPipeline::Pipeline PipelineObjects.Fields',
+  'AWS::EC2::VPCEndpoint DnsEntries',
+  'AWS::EntityResolution::SchemaMapping MappedInputFields',
+  'AWS::Lex::Bot BotLocales.Intents.QnAIntentConfiguration.DataSourceConfiguration.OpensearchConfiguration.IncludeFields',
+  'AWS::Logs::SubscriptionFilter EmitSystemFields',
+  'AWS::ObservabilityAdmin::OrganizationTelemetryRule Rule.DestinationConfiguration.WAFLoggingParameters.RedactedFields',
+  'AWS::ObservabilityAdmin::TelemetryRule Rule.DestinationConfiguration.WAFLoggingParameters.RedactedFields',
+  'AWS::Scheduler::Schedule Target.EcsParameters.CapacityProviderStrategy',
+  'AWS::WAFv2::LoggingConfiguration RedactedFields',
+  'AWS::Wisdom::KnowledgeBase SourceConfiguration.AppIntegrations.ObjectFields',
+]);
+
+describe('every order-suspect schema-unordered list carries a decision (go-to-k/cdkd#7274)', () => {
+  it('is kept positional or reviewed as a set', () => {
+    const undecided: string[] = [];
+    let kept = 0;
+    for (const [type, paths] of UNORDERED_PATHS_SNAPSHOT) {
+      for (const path of paths) {
+        const at = path.slice(0, -2);
+        if (!ORDER_SUSPECT_LEAF.test(at.split('.').at(-1)!)) continue;
+        if (matchesPathPrefix(at, orderSignificantIdArrayPaths(type))) {
+          kept++;
+          expect(registryDriftUnorderedPaths(type), `${type} ${at}`).not.toContain(path);
+        } else if (!REVIEWED_AS_SET.has(`${type} ${at}`)) undecided.push(`${type} ${at}`);
+      }
+    }
+    expect(undecided).toEqual([]);
+    expect(kept).toBeGreaterThanOrEqual(20);
   });
 });
 

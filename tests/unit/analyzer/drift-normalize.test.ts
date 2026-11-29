@@ -136,6 +136,8 @@ describe('order-significant id/ARN lists (go-to-k/cdkd#6761)', () => {
       'ContainerDefinitions.Command',
       'ContainerDefinitions.EntryPoint',
       'ContainerDefinitions.HealthCheck.Command',
+      'ContainerDefinitions.DnsServers',
+      'ContainerDefinitions.DnsSearchDomains',
     ]);
     expect(orderSignificantIdArrayPaths('AWS::Batch::JobDefinition')).toEqual([
       'ContainerProperties.Command',
