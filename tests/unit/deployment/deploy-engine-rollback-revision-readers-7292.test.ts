@@ -181,5 +181,24 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
     expect(saved.resources['Jd']!.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
     expect(saved.resources['Param']!.properties['Value']).toBe(`${BASE}:5`);
     expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5` });
+    // The restored drift baseline holds the moved revision too.
+    expect(saved.resources['Param']!.observedProperties?.['Value']).toBe(`${BASE}:5`);
+  });
+
+  it('moves the outputs on the post-rollback save retried after an ETag mismatch', async () => {
+    let failed = false;
+    stateBackend.saveState.mockImplementation((_s: string, _r: string, state: StackState) => {
+      const rolledBack = state.resources['Jd']?.attributes?.['JobDefinitionArn'] === `${BASE}:5`;
+      if (rolledBack && !failed) {
+        failed = true;
+        return Promise.reject(new Error('PreconditionFailed'));
+      }
+      return Promise.resolve('etag-new');
+    });
+    await expect(makeEngine().deploy(STACK, template(true))).rejects.toThrow();
+    expect(failed).toBe(true);
+    const saved = stateBackend.saveState.mock.calls.at(-1)![2] as StackState;
+    expect(saved.resources['Jd']!.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
+    expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5` });
   });
 });

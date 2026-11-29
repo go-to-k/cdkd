@@ -22,8 +22,10 @@ import { planRollback } from '../../../src/deployment/rollback-executor/plan.js'
 import {
   orderAfterRevisionReverts,
   outputsAfterRevisionMoves,
+  noteRevisionMove,
   readersLeftOnOldRevision,
   revisionMovesOfReRecords,
+  withRevisionReaderProperties,
   substituteRevisions,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
@@ -109,12 +111,16 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
   let ctx: RollbackExecutorContext;
   let warnings: string[];
   let failJd: boolean;
+  let failOn: Set<string>;
+  let instIp: string;
 
   beforeEach(() => {
     calls = [];
     sent = {};
     warnings = [];
     failJd = false;
+    failOn = new Set();
+    instIp = '5.6.7.8';
     const provider = {
       create: vi.fn(),
       update: vi.fn(
@@ -126,6 +132,7 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
         ) => {
           calls.push(`update ${logicalId}`);
           if (logicalId === 'Jd' && failJd) throw new Error('ClientException');
+          if (failOn.has(logicalId)) throw new Error('AccessDenied');
           sent[logicalId] = props;
           // A job definition update registers a new revision.
           if (logicalId === 'Jd') {
@@ -140,7 +147,7 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
             return {
               physicalId,
               wasReplaced: false,
-              attributes: { PublicIp: '5.6.7.8', PublicDnsName: 'ec2-5-6-7-8.compute-1.amazonaws.com' },
+              attributes: { PublicIp: instIp },
             };
           }
           return { physicalId, wasReplaced: false, attributes: {} };
@@ -190,7 +197,9 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     expect(policyResource(s['Pol']!.properties)).toBe(RB);
     expect(s['Param']!.properties['Value']).toBe(RB);
     expect(s['Param']!.properties['Description']).toBe('one');
-    expect(result.revisionMoves).toEqual(new Map([['Jd', new Map([[PRE, RB]])]]));
+    expect(result.revisionMoves).toEqual(
+      new Map([['Jd', new Map([[PRE, RB], [FWD, RB]])]])
+    );
     expect(revisionWarnings()).toEqual([]);
   });
 
@@ -334,11 +343,99 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     expect(sent['Rec']!['ResourceRecords']).toEqual(['5.6.7.8', '1.2.3.45']);
   });
 
+  it('moves nothing when an EC2 instance revert keeps its address', async () => {
+    const INSTANCE = 'AWS::EC2::Instance';
+    instIp = '1.2.3.4';
+    const instOp = op('Inst', INSTANCE, rec('i-1', INSTANCE, { Tags: [] }, [], { PublicIp: '1.2.3.4' }));
+    const recOp = op('Rec', PARAM, rec('rec', PARAM, { Value: '1.2.3.4' }, ['Inst']));
+    const s: Record<string, ResourceState> = {
+      Inst: rec('i-1', INSTANCE, { Tags: [{ Key: 'a', Value: 'b' }] }, [], { PublicIp: '1.2.3.4' }),
+      Rec: rec('rec', PARAM, { Value: '1.2.3.4', Description: 'x' }, ['Inst']),
+    };
+    const result = await replayRollback([instOp, recOp], s, 'S', ctx);
+    expect(sent['Rec']!['Value']).toBe('1.2.3.4');
+    expect(result.revisionMoves).toBeUndefined();
+    expect(revisionWarnings()).toEqual([]);
+  });
+
+  it("names a reader whose own revert failed, still on the failed deploy's revision", async () => {
+    failOn = new Set(['Pol']);
+    const s = state();
+    const result = await replayRollback([jdOp(), policyOp(), paramOp()], s, 'S', ctx);
+    expect(result.failures).toBe(1);
+    expect(policyResource(s['Pol']!.properties)).toBe(FWD);
+    const lines = revisionWarnings();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('Pol');
+    expect(lines[0]).not.toContain('Param');
+  });
+
   it('orders the plan as the replay runs it', () => {
     const plan = planRollback([jdOp(), policyOp(), paramOp()], state());
     expect(plan.map((p) => p.op.logicalId)).toEqual(['Jd', 'Param', 'Pol']);
     const other = planRollback([jdOp('AWS::Lambda::Function'), policyOp()], state());
     expect(other.map((p) => p.op.logicalId)).toEqual(['Pol', 'Jd']);
+  });
+});
+
+describe('revision ordering limits (#7292)', () => {
+  const s = state();
+  const ids = (ops: CompletedOperation[]): string[] => ops.map((o) => o.logicalId);
+  const reader = (deps: string[]): CompletedOperation =>
+    op('R', PARAM, rec('/r', PARAM, { Value: PRE }, deps));
+  const other = (id: string, type = PARAM, deps: string[] = []): CompletedOperation =>
+    op(id, type, rec(`/${id}`, type, { Value: 'x' }, deps));
+
+  it('never moves a reader past an op it depends on itself', () => {
+    expect(ids(orderAfterRevisionReverts([reader(['Jd', 'K']), other('K'), jdOp()], s))).toEqual([
+      'R',
+      'K',
+      'Jd',
+    ]);
+    // Only the current record naming the dependency counts too.
+    const current = { ...s, R: rec('/r', PARAM, { Value: FWD }, ['Jd', 'K']) };
+    expect(ids(orderAfterRevisionReverts([reader(['Jd']), other('K'), jdOp()], current))).toEqual([
+      'R',
+      'K',
+      'Jd',
+    ]);
+  });
+
+  it('never moves a reader past a standalone inline policy', () => {
+    const rolePolicy = other('Rp', 'AWS::IAM::RolePolicy');
+    expect(ids(orderAfterRevisionReverts([reader(['Jd']), rolePolicy, jdOp()], s))).toEqual([
+      'R',
+      'Rp',
+      'Jd',
+    ]);
+  });
+
+  it("never moves a reader past an op whose CURRENT record depends on it", () => {
+    const withUser = { ...s, U: rec('/U', PARAM, { Value: 'x' }, ['R']) };
+    expect(ids(orderAfterRevisionReverts([reader(['Jd']), other('U'), jdOp()], withUser))).toEqual([
+      'R',
+      'U',
+      'Jd',
+    ]);
+    // Without that edge it moves.
+    expect(ids(orderAfterRevisionReverts([reader(['Jd']), other('U'), jdOp()], s))).toEqual([
+      'U',
+      'Jd',
+      'R',
+    ]);
+  });
+
+  it('keeps an upstream that is itself a reader behind its own reader', () => {
+    const J1_PRE = 'arn:aws:batch:us-east-1:123456789012:job-definition/one:1';
+    const j1 = op('J1', JD, rec('one', JD, jdProps('a'), [], { JobDefinitionArn: J1_PRE }));
+    // J2 reads J1's revision; R reads J2's: J2 may not move past R.
+    const j2 = op(
+      'J2',
+      JD,
+      rec('hunt-jd', JD, { ...jdProps('b'), Parent: J1_PRE }, ['J1'], { JobDefinitionArn: PRE })
+    );
+    const r = op('R', PARAM, rec('/r', PARAM, { Value: PRE }, ['J2']));
+    expect(ids(orderAfterRevisionReverts([j2, r, j1], s))).toEqual(['J2', 'R', 'J1']);
   });
 });
 
@@ -353,6 +450,50 @@ describe('revision helpers (#7292)', () => {
       Name: 'hunt-jd',
     });
     expect(outputsAfterRevisionMoves(outputs, undefined)).toBe(outputs);
+  });
+
+  it('matches a whole token only, never inside a longer dotted or hyphenated one', () => {
+    const ip = new Map([['1.2.3.4', '5.6.7.8']]);
+    expect(substituteRevisions('11.2.3.4', ip)).toBe('11.2.3.4');
+    expect(substituteRevisions('1.2.3.4.5', ip)).toBe('1.2.3.4.5');
+    expect(substituteRevisions('x-1.2.3.4', ip)).toBe('x-1.2.3.4');
+    expect(substituteRevisions('1.2.3.4/32 at 1.2.3.4.', ip)).toBe('5.6.7.8/32 at 5.6.7.8.');
+  });
+
+  it('reads values only, never keys', () => {
+    const records = { Pol: rec('pol', POLICY, { [PRE]: 'key only' }, ['Jd']) };
+    expect(readersLeftOnOldRevision(records, moves)).toEqual([]);
+  });
+
+  it('names only a record that depends on the moved resource', () => {
+    const records = {
+      Dep: rec('d', PARAM, { Value: PRE }, ['Jd']),
+      Free: rec('f', PARAM, { Value: PRE }, ['Other']),
+    };
+    expect(readersLeftOnOldRevision(records, moves)).toEqual(['Dep']);
+  });
+
+  it('never builds a pair from a masked or unresolved value', () => {
+    for (const masked of ['***', '{{resolve:ssm:/p}}']) {
+      const found: RevisionMoves = new Map();
+      const masks = op('Jd', JD, rec('hunt-jd', JD, jdProps('v1'), [], { JobDefinitionArn: masked }));
+      noteRevisionMove(found, masks, {
+        Jd: rec('hunt-jd', JD, jdProps('v1'), [], { JobDefinitionArn: RB }),
+      });
+      expect(found.size).toBe(0);
+      const back: RevisionMoves = new Map();
+      noteRevisionMove(back, jdOp(), {
+        Jd: rec('hunt-jd', JD, jdProps('v1'), [], { JobDefinitionArn: masked }),
+      });
+      expect(back.size).toBe(0);
+      // Nor does a reader's masked leaf move.
+      const reader = op('P', PARAM, rec('/p', PARAM, { Value: masked, Secret: '***' }, ['Jd']));
+      expect(withRevisionReaderProperties(reader, found)).toBe(reader);
+      expect(orderAfterRevisionReverts([reader, masks], {}).map((o) => o.logicalId)).toEqual([
+        'P',
+        'Jd',
+      ]);
+    }
   });
 
   it('finds what a drift revert moved and the readers it left', () => {

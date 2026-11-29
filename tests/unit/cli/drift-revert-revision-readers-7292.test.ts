@@ -124,7 +124,7 @@ function stateOf(resources: Record<string, ResourceState>): { state: StackState;
       stackName: 'TestStack',
       region: 'us-east-1',
       resources,
-      outputs: {},
+      outputs: { JobDefinitionArn: `${BASE}:3`, Other: 'plain' },
       lastModified: 0,
     },
     etag: '"etag-1"',
@@ -233,6 +233,8 @@ describe('cdkd drift --revert of a job definition names the readers it leaves (#
     expect(text(infoSpy)).toContain('Revert summary: 1 reverted.');
     const saved = (mockSaveState.mock.calls[0] as unknown as [string, string, StackState])[2];
     expect(saved.resources['Jd']!.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
+    // The recorded outputs follow the new revision.
+    expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5`, Other: 'plain' });
     const warned = text(warnSpy);
     expect(warned).toContain(
       'TestStack (us-east-1): reverting Jd gave it a new revision ARN or address, but Pol still reference the one recorded before'

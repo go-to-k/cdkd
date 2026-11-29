@@ -5,6 +5,7 @@ import {
   HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
 } from '../../analyzer/diff-calculator/shared.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
+import { SECRET_MASK } from '../secret-redaction/pairs.js';
 
 /**
  * go-to-k/cdkd#7292: the readers of a revision an in-place revert moves.
@@ -54,7 +55,16 @@ function revisionValues(
   for (const attr of ROLLBACK_MOVED_ATTRS[resourceType]!) {
     const value =
       attributes !== undefined && Object.hasOwn(attributes, attr) ? attributes[attr] : undefined;
-    if (typeof value === 'string' && value !== '') out.set(attr, value);
+    // A masked or unresolved value is no token to match: it would rewrite
+    // every masked leaf of a reader (a NoEcho value's `***`).
+    if (
+      typeof value === 'string' &&
+      value !== '' &&
+      !value.includes(SECRET_MASK) &&
+      !value.includes('{{resolve:')
+    ) {
+      out.set(attr, value);
+    }
   }
   return out;
 }
@@ -70,24 +80,38 @@ export function revertMayMoveRevision(op: CompletedOperation): boolean {
   return oldRevisionValues(op).length > 0;
 }
 
-const CONTINUES = /[A-Za-z0-9]/;
+const ALNUM = /[A-Za-z0-9]/;
+const JOINER = /[.\-_]/;
 
 /**
  * Every index where `value` occurs in `text` as a whole value: not inside a
- * longer token (`...:3` is not `...:30`).
+ * longer token (`...:3` is not `...:30`, `1.2.3.4` is not `11.2.3.4` nor
+ * `1.2.3.4.5`). A `.`, `-` or `_` continues the token only when an
+ * alphanumeric follows it outward (a sentence's closing `.` does not).
  */
 function occurrences(text: string, value: string): number[] {
   const out: number[] = [];
   for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
-    const before = at > 0 ? text[at - 1]! : '';
-    const after = text[at + value.length] ?? '';
-    if (!CONTINUES.test(before) && !CONTINUES.test(after)) out.push(at);
+    const b1 = at > 0 ? text[at - 1]! : '';
+    const b2 = at > 1 ? text[at - 2]! : '';
+    const end = at + value.length;
+    const a1 = text[end] ?? '';
+    const a2 = text[end + 1] ?? '';
+    const continuesBefore = ALNUM.test(b1) || (JOINER.test(b1) && ALNUM.test(b2));
+    const continuesAfter = ALNUM.test(a1) || (JOINER.test(a1) && ALNUM.test(a2));
+    if (!continuesBefore && !continuesAfter) out.push(at);
   }
   return out;
 }
 
-function holdsValue(text: string, values: readonly string[]): boolean {
-  return values.some((value) => occurrences(text, value).length > 0);
+/** Does a string LEAF of `value` (never a key) hold one of `values`? */
+function holdsValue(value: unknown, values: readonly string[]): boolean {
+  if (typeof value === 'string') return values.some((v) => occurrences(value, v).length > 0);
+  if (Array.isArray(value)) return value.some((item) => holdsValue(item, values));
+  if (value !== null && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((item) => holdsValue(item, values));
+  }
+  return false;
 }
 
 function substituteString(text: string, moves: ReadonlyMap<string, string>): string {
@@ -142,8 +166,9 @@ function dependsOn(record: { dependencies?: unknown } | undefined, logicalId: st
 /**
  * Step 1's order with every op whose OLD record reads the revision of an
  * earlier-completed revision type's revert moved to just after that revert.
- * The limits mirror `orderAfterRegeneratedSecrets`: never past an op that
- * depends on the moved one, nor past a standalone inline policy (#4821);
+ * The limits ({@link blocksMove}, shared with `orderAfterRegeneratedSecrets`):
+ * never past an op that depends on the moved one, nor past one the moved one
+ * depends on, nor past a standalone inline policy (#4821);
  * processed latest-first and repeated until nothing moves, bounded. An op it
  * cannot move keeps its slot and its old value (`readersLeftOnOldRevision`
  * names it after the replay).
@@ -163,14 +188,14 @@ export function orderAfterRevisionReverts(
     let moved = false;
     for (const op of [...out].reverse()) {
       if (op.changeType === 'CREATE' || op.previousState === undefined) continue;
-      const text = JSON.stringify(op.previousState.properties ?? {});
+      const props = op.previousState.properties;
       const deps = new Set(
         (Array.isArray(op.previousState.dependencies) ? op.previousState.dependencies : []).filter(
           (id): id is string =>
             typeof id === 'string' &&
             id !== op.logicalId &&
             upstreams.has(id) &&
-            holdsValue(text, upstreams.get(id)!)
+            holdsValue(props, upstreams.get(id)!)
         )
       );
       if (deps.size === 0) continue;
@@ -181,16 +206,7 @@ export function orderAfterRevisionReverts(
       });
       if (last <= from) continue;
       const between = out.slice(from + 1, last + 1);
-      if (
-        between.some(
-          (other) =>
-            isStandaloneInlinePolicyType(other.resourceType) ||
-            dependsOn(other.previousState, op.logicalId) ||
-            dependsOn(stateResources[other.logicalId], op.logicalId)
-        )
-      ) {
-        continue;
-      }
+      if (blocksMove(between, op, deps, stateResources)) continue;
       out.splice(from, 1);
       out.splice(last, 0, op);
       moved = true;
@@ -201,25 +217,71 @@ export function orderAfterRevisionReverts(
 }
 
 /**
+ * Whether `op` may not move past `between` to after the upstreams it waits
+ * for (`upstreams`): a standalone inline policy (#4821), an op depending on
+ * `op`, or an op `op` itself depends on (old or current record) other than
+ * those upstreams. Reverting a dependency before its reader inverts the order
+ * the replay keeps for it: a renamed reverse-replacement's new copy is deleted
+ * at its slot while the moved reader still names it. Shared with
+ * `orderAfterRegeneratedSecrets` (go-to-k/cdkd#7292, the same mechanism).
+ */
+export function blocksMove(
+  between: readonly CompletedOperation[],
+  op: CompletedOperation,
+  upstreams: ReadonlySet<string>,
+  stateResources: Record<string, ResourceState>
+): boolean {
+  const own = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  return between.some(
+    (other) =>
+      isStandaloneInlinePolicyType(other.resourceType) ||
+      dependsOn(other.previousState, op.logicalId) ||
+      dependsOn(stateResources[other.logicalId], op.logicalId) ||
+      (!upstreams.has(other.logicalId) &&
+        (dependsOn(op.previousState, other.logicalId) || dependsOn(own, other.logicalId)))
+  );
+}
+
+/**
+ * The values `op`'s record holds before its revert runs (the failed deploy's
+ * forward values), for {@link noteRevisionMove}.
+ */
+export function forwardRevisionValues(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>
+): Map<string, string> {
+  const record = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  return revisionValues(op.resourceType, record?.attributes);
+}
+
+/**
  * After `op` completed: the revision values its record moved off, each to
  * the one it holds now. Nothing for any other type, or a value it kept.
+ * `forward` (the record's values before the revert) adds the failed deploy's
+ * value too, which AWS took away as well: a reader whose own revert failed
+ * still holds it.
  */
 export function noteRevisionMove(
   moves: RevisionMoves,
   op: CompletedOperation,
-  stateResources: Record<string, ResourceState>
+  stateResources: Record<string, ResourceState>,
+  forward?: ReadonlyMap<string, string>
 ): void {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return;
   const before = revisionValues(op.resourceType, op.previousState.attributes);
   if (before.size === 0) return;
-  const record = Object.hasOwn(stateResources, op.logicalId)
-    ? stateResources[op.logicalId]
-    : undefined;
-  const after = revisionValues(op.resourceType, record?.attributes);
+  const after = forwardRevisionValues(op, stateResources);
   const pairs = new Map<string, string>();
   for (const [attr, from] of before) {
     const to = after.get(attr);
-    if (to !== undefined && to !== from) pairs.set(from, to);
+    if (to === undefined || to === from) continue;
+    pairs.set(from, to);
+    const fwd = forward?.get(attr);
+    if (fwd !== undefined && fwd !== from && fwd !== to) pairs.set(fwd, to);
   }
   if (pairs.size > 0) moves.set(op.logicalId, pairs);
 }
@@ -309,7 +371,7 @@ export function readersLeftOnOldRevision(
     for (const [upstream, pairs] of moves) {
       if (dependsOn(record, upstream)) olds.push(...pairs.keys());
     }
-    if (olds.length > 0 && holdsValue(JSON.stringify(record.properties ?? {}), olds)) {
+    if (olds.length > 0 && holdsValue(record.properties, olds)) {
       out.push(logicalId);
     }
   }

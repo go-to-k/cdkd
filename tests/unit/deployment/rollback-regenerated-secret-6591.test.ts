@@ -343,6 +343,23 @@ describe('orderAfterRegeneratedSecrets (#6591)', () => {
     const ordered = orderAfterRegeneratedSecrets([fnOp(), dependent, secretOp()], state());
     expect(ordered.map((op) => op.logicalId)).toEqual(['Fn', 'Alias', 'Sec']);
   });
+
+  // go-to-k/cdkd#7292: the same limit as the revision readers' order.
+  it('never moves a reader past an op it depends on itself', () => {
+    const role: CompletedOperation = {
+      logicalId: 'Role',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::Role',
+      provisionedBy: 'sdk',
+      physicalId: 'role',
+      previousState: rec('role', 'AWS::IAM::Role', {}),
+      oldResourceRetained: false,
+    };
+    const reader = fnOp();
+    reader.previousState = { ...reader.previousState!, dependencies: ['Sec', 'Role'] };
+    const ordered = orderAfterRegeneratedSecrets([reader, role, secretOp()], state());
+    expect(ordered.map((op) => op.logicalId)).toEqual(['Fn', 'Role', 'Sec']);
+  });
 });
 
 describe('revertRegeneratesSecret (#6591)', () => {

@@ -42,9 +42,11 @@ import { DriftSecretResolvers } from './secret-resolution.js';
 import { maskMarkedNoEchoBaseline } from './redaction.js';
 import { revertDriftedOutcome } from './revert-outcome.js';
 import {
+  outputsAfterRevisionMoves,
   readersLeftOnOldRevision,
   revisionMovesOfReRecords,
 } from '../../../deployment/rollback-executor/revision-readers.js';
+import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
 import { revertWriteOnlyResendNames } from './revert-write-only.js';
 import {
   type RevertRedetect,
@@ -526,10 +528,15 @@ export async function runRevert(
           // removing a hit the lookup already falls through past) was not
           // settled — so this arm drops on the rule, not on a verdict.
           const { skippedOutputs: _droppedByRevert, ...carriedState } = report.state;
+          // go-to-k/cdkd#7292: a revert of a Batch job definition registers a
+          // new revision (an EC2 instance's stop / start gives it a new
+          // address); the recorded outputs follow it, as after a rollback.
+          const moves = revisionMovesOfReRecords(report.state.resources, reRecordedByLogicalId);
           const newState: StackState = {
             ...carriedState,
             ...stackInstanceIdCarriedFrom(report.state),
             resources,
+            outputs: outputsAfterRevisionMoves(carriedState.outputs, moves),
             lastModified: Date.now(),
           };
           const saveOptions: { expectedEtag?: string; migrateLegacy?: boolean } = {
@@ -552,15 +559,13 @@ export async function runRevert(
             logger.info(
               `✓ State updated for ${report.stackName} (${report.region}): recorded ${recordedWhat}.`
             );
-            // go-to-k/cdkd#7292: a revert of a Batch job definition registers a
-            // new revision (an EC2 instance's stop / start, a new address). Its readers are not drifted (AWS holds what their
-            // records say), so they are not reverted: a deploy re-resolves them
-            // against the revision recorded here, as it moves them after an update.
-            const moves = revisionMovesOfReRecords(report.state.resources, reRecordedByLogicalId);
+            // go-to-k/cdkd#7292: the moved value's readers are not drifted (AWS
+            // holds what their records say), so they are not reverted: a deploy
+            // re-resolves them against the value recorded here.
             const left = moves.size === 0 ? [] : readersLeftOnOldRevision(resources, moves);
             if (left.length > 0) {
               logger.warn(
-                safeMsg`${report.stackName} (${report.region}): reverting ${[...moves.keys()].join(', ')} gave it a new revision ARN or address, but ${left.join(', ')} still reference the one recorded before, which AWS may no longer hold. Run ${proseQuoted(cdkdRemedy('cdkd deploy', report.stackName))} to move them to the current value.`
+                safeMsg`${report.stackName} (${report.region}): reverting ${[...moves.keys()].map(shownLogicalId).join(', ')} gave it a new revision ARN or address, but ${left.map(shownLogicalId).join(', ')} still reference the one recorded before, which AWS may no longer hold. Run ${proseQuoted(cdkdRemedy('cdkd deploy', report.stackName))} to move them to the current value.`
               );
             }
           } catch (err) {

@@ -63,6 +63,7 @@ import { replayDelete, replayOrphanFlag, replayOrphanRetain } from './replay-orp
 import { replayReadopt, replayRevert } from './replay-revert.js';
 import { replayReverseReplacement } from './replay-reverse-replacement.js';
 import {
+  forwardRevisionValues,
   noteRevisionMove,
   orderAfterRevisionReverts,
   readersLeftOnOldRevision,
@@ -308,6 +309,11 @@ export async function replayRollbackUnbound(
     for (const id of revertReferences(op, stateResources)) {
       for (const address of regenerated.get(id) ?? []) readsRegenerated.add(address);
     }
+    // go-to-k/cdkd#7292: the failed deploy's values, read before the revert
+    // replaces the record.
+    const forward = revertMayMoveRevision(op)
+      ? forwardRevisionValues(op, stateResources)
+      : undefined;
     await replaySingle(
       // go-to-k/cdkd#7292: a copy, in memory only (the journal keeps the deploy's
       // op); the inline-policy writers settle an op by its logical id.
@@ -324,7 +330,9 @@ export async function replayRollbackUnbound(
       // revert, so a caller saving per op records the outputs moved with it.
       revertMayMoveRevision(op) && options.afterOp !== undefined
         ? async (logicalId: string): Promise<void> => {
-            if (logicalId === op.logicalId) noteRevisionMove(revisionMoves, op, stateResources);
+            if (logicalId === op.logicalId) {
+              noteRevisionMove(revisionMoves, op, stateResources, forward);
+            }
             await options.afterOp!(logicalId);
           }
         : options.afterOp,
@@ -337,7 +345,7 @@ export async function replayRollbackUnbound(
     if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
     else {
       if (regenerates) regenerated.set(op.logicalId, regeneratedSecretAddresses(op));
-      noteRevisionMove(revisionMoves, op, stateResources);
+      noteRevisionMove(revisionMoves, op, stateResources, forward);
     }
   };
   const recreateAhead = async (refs: ReadonlySet<string>): Promise<void> => {
