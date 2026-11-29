@@ -194,19 +194,19 @@ export async function deployWithoutChanges(
     const outputsPlan = (m: NoChangeOutputsMerge | undefined) => {
       const bag =
         m === undefined ? resolvedOutputs : m.kind === 'merged' ? m.outputs : persistedOutputs;
-      const exportNames: readonly string[] | undefined =
+      const names: readonly string[] | undefined =
         m === undefined
           ? engine.outputsRun.resolvedExportNames
           : m.kind === 'merged'
             ? m.exportNames
             : undefined;
-      const exportSet = new Set(exportNames ?? []);
+      const exportSet = new Set(names ?? []);
       return {
         bag,
-        exportNames,
+        names,
         valuesChanged: !outputMapsEqual(persistedOutputs, bag),
         exportSetChanged:
-          exportNames !== undefined &&
+          names !== undefined &&
           (currentEffectiveExports.size !== exportSet.size ||
             [...exportSet].some((k) => !currentEffectiveExports.has(k))),
       };
@@ -306,7 +306,7 @@ export async function deployWithoutChanges(
     }
     const {
       bag: outputsToPersist,
-      exportNames: exportNamesToPersist,
+      names: exportNamesToPersist,
       valuesChanged: outputsChanged,
       exportSetChanged,
     } = outputsPlan(merge);
