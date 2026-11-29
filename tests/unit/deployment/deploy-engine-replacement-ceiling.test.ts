@@ -11,6 +11,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { readReaderForFreshNoEchoCeiling } from '../../../src/deployment/deploy-engine/masking.js';
+import {
+  GUARD_READ_MAX_THROTTLE_RETRIES,
+  guardReadRetryDelays,
+} from '../../../src/deployment/guard-read-retry.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -144,6 +148,8 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // go-to-k/cdkd#7269: a throttled readback is retried; no real waits.
+    guardReadRetryDelays.sleep = async () => {};
     provider = {
       create: vi.fn((logicalId: string) => Promise.resolve({ physicalId: `${logicalId}-new` })),
       update: vi.fn(),
@@ -1015,6 +1021,63 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
 
       expectReplaced('read-failed');
       expect(everyLogArg()).not.toContain(SECRET);
+    });
+
+    // go-to-k/cdkd#7269: a throttle is asked again inside the cap, so one
+    // throttled readback still updates in place; one throttled on every
+    // attempt keeps the replacement, and the retry prints nothing.
+    const throttle = (): Error =>
+      Object.assign(new Error(`Rate exceeded for ${SECRET}`), {
+        name: 'ThrottlingException',
+        $metadata: { httpStatusCode: 400 },
+      });
+
+    it('updates the reader IN PLACE after one throttled readback', async () => {
+      provider.readCurrentState
+        .mockRejectedValueOnce(throttle())
+        .mockResolvedValueOnce({ TopicName: SECRET, DisplayName: 'd1' });
+
+      await deploy('d2');
+
+      expect(callsFor(provider.update, 'Reader')).toHaveLength(1);
+      expect(callsFor(provider.create, 'Reader')).toHaveLength(0);
+      expect(callsFor(provider.delete, 'Reader')).toHaveLength(0);
+      expect(provider.readCurrentState).toHaveBeenCalledTimes(2);
+      expect(everyLogArg()).not.toContain(SECRET);
+    });
+
+    it('keeps the replacement when every readback attempt is throttled, logging no value', async () => {
+      provider.readCurrentState.mockRejectedValue(throttle());
+
+      await deploy('d2');
+
+      expectReplaced('read-failed');
+      expect(provider.readCurrentState).toHaveBeenCalledTimes(GUARD_READ_MAX_THROTTLE_RETRIES + 1);
+      expect(everyLogArg()).not.toContain(SECRET);
+    });
+
+    it('stops retrying once the readback cap passes', async () => {
+      delete guardReadRetryDelays.sleep;
+      vi.useFakeTimers();
+      try {
+        provider.readCurrentState.mockRejectedValue(throttle());
+        const deps = {
+          ...makeEngine({ captureObservedState: false }).maskingDeps(),
+          noEchoCeilingReadbackTimeoutMs: () => 2_500,
+        };
+        const pending = readReaderForFreshNoEchoCeiling(
+          deps,
+          'Reader',
+          noEchoState().resources['Reader']!,
+          new Map()
+        );
+        await vi.advanceTimersByTimeAsync(60_000);
+        await expect(pending).resolves.toMatchObject({ failure: 'read-failed' });
+        // Sent at 0 s and 1 s; the next (3 s) is past the 2.5 s cap.
+        expect(provider.readCurrentState).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('keeps the replacement when the readback outlives its cap (read-failed)', async () => {

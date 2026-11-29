@@ -16,6 +16,12 @@
  *
  * Each must sit inside the function `withGuardReadRetry` is handed, or be in
  * {@link NOT_A_GUARD_READ} with the reason its failure decides no refusal.
+ *
+ * SCOPE: `src/deployment/**` and `src/cli/**`, the named provider methods and
+ * `GetCallerIdentityCommand` only. It does not see an arbitrary
+ * `client.send(new Describe...)` there, nor a provider's own pre-flight read
+ * inside `src/provisioning/**` (S3's region probe and the `unsettledInTransition`
+ * hooks are covered by their own tests instead).
  * The behaviour of each wrapped site is pinned in
  * `guard-read-throttle-invariant-7269.test.ts`.
  */
@@ -62,8 +68,6 @@ const NOT_A_GUARD_READ: Readonly<Record<string, string>> = {
     "`cdkd import`'s baseline capture; a failed read captures nothing",
   "src/deployment/deleted-outside-cdkd.ts#failedUpdateResourceIsGone#readCurrentState":
     "a failed read answers \"not gone\", which keeps the record (the safe side)",
-  "src/deployment/deploy-engine/masking.ts#readReaderForFreshNoEchoCeiling#readCurrentState":
-    "a failed read changes nothing: the fresh-NoEcho replacement stays",
   // Detection and the operation itself, not a guard in front of a write.
   "src/cli/commands/drift/detect.ts#runDriftForStack#readCurrentState":
     "`cdkd drift` detection: a failed read is reported for that resource and the run exits non-zero",
