@@ -156,7 +156,7 @@ docker-image-asset	2026-11-23T10:52:49Z	PASS	128	verify.sh	rc ok, orph clean (#6
 drift-cc-read-only-props	2026-11-26T14:23:13Z	PASS	295	verify.sh	PR7065 3b336f1c7 us-east-1 rc ok, orph clean
 drift-ecs-capacity-association	2026-11-22T02:46:37Z	PASS	175	verify.sh	rc ok, orph clean, sha 3116c9288 (#6813 sub-read errors)
 drift-revert	2026-11-29T01:27:50Z	PASS	506	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
-drift-revert-arrays	2026-11-29T11:37:55Z	PASS	411	verify.sh	PR7281 7248bdb7a us-east-1 rc ok, orph clean
+drift-revert-arrays	2026-11-29T13:05:18Z	PASS	396	verify.sh	PR7282 561d0f53c us-east-1 rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T02:38:49Z	PASS	246	verify.sh	PR7244 run at 2ef775dd5; rc ok, orph clean
 drift-revert-cloudfront-dependents	2026-11-28T18:39:50Z	PASS	697	verify.sh	rc ok, orph clean; PreconditionFailed retry fired 1/3 rounds (#7211); pre-fix build failed round 1 twice
 drift-revert-events-connection-basic	2026-11-29T06:13:53Z	PASS	215	verify.sh	PR7259 run at 81bd57084; rc ok, orph clean
