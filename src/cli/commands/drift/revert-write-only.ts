@@ -60,7 +60,8 @@ import { deepEqualUnordered } from './revert-payload.js';
  * Pure: `runRevert` looks the type's write-only names up ONCE, on a Cloud
  * Control route only, and the plan and the update both read the result, so
  * the user confirms what is written. A failed lookup (`undefined`) names none
- * here; `runRevert` refuses that resource before this is asked (#7240).
+ * here; `runRevert` answers it from the committed snapshot (#7253), and refuses
+ * a type the snapshot lacks before this is asked (#7240).
  */
 export function revertWriteOnlyResendNames(
   resourceType: string,
@@ -92,17 +93,19 @@ export function revertWriteOnlyResendNames(
 }
 
 /**
- * Why a Cloud Control routed revert whose write-only lookup failed is refused
- * (go-to-k/cdkd#7240), as the plan and the run print it. Measured: under a
- * DescribeType throttle storm the revert of an EventBridge connection lost its
- * lookup, sent no password, and Cloud Control refused the update. A patch of
- * `Description` alone is refused the same way, since Cloud Control validates
- * the read model it patches, which holds no write-only value.
+ * Why a Cloud Control routed revert whose write-only lookup failed, on a type
+ * cdkd's committed registry snapshot does not carry (go-to-k/cdkd#7253), is
+ * refused (go-to-k/cdkd#7240), as the plan and the run print it. Measured:
+ * under a DescribeType throttle storm the revert of an EventBridge connection
+ * lost its lookup, sent no password, and Cloud Control refused the update. A
+ * patch of `Description` alone is refused the same way, since Cloud Control
+ * validates the read model it patches, which holds no write-only value.
  */
 export function writeOnlyLookupFailedReason(resourceType: string): string {
   return (
     `NOT reverted — cdkd could not read the ${resourceType} schema ` +
-    `(cloudformation:DescribeType failed twice), so it cannot tell which properties ` +
+    `(cloudformation:DescribeType failed twice), and its committed registry schema ` +
+    `snapshot does not carry the type, so it cannot tell which properties ` +
     `AWS never returns on a read. An update built from the read would leave the ` +
     `template's values of those out: AWS may refuse it, or apply defaults there. ` +
     `Re-run the revert; if this persists, grant cloudformation:DescribeType.`

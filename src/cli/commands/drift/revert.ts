@@ -4,6 +4,7 @@
  */
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import {
   cdkdRemedy,
   deployReplaceCommand,
@@ -47,6 +48,7 @@ import {
   verifyRevertedStack,
 } from './revert-verify.js';
 import {
+  getSnapshotTopLevelWriteOnlyProperties,
   isWriteOnlyEmulatorRegistryMissType,
   tryGetTopLevelWriteOnlyProperties,
 } from '../../../provisioning/write-only-properties.js';
@@ -121,11 +123,12 @@ export async function runRevert(
   // confirmation) and the update read the same names. One lookup per region
   // and type, in that stack's own region scope, as the update's own is.
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
-  // go-to-k/cdkd#7240: Cloud Control routed outcomes whose lookup failed. The
-  // update cannot be built without it: the send bag is the readback, which
-  // holds no write-only value, so the update would either leave the template's
-  // out (a handler default applied, #6498; a model AWS refuses, as an
-  // EventBridge connection's `AuthParameters` without its password under a
+  // go-to-k/cdkd#7240: Cloud Control routed outcomes whose lookup failed and
+  // whose type cdkd's committed registry snapshot does not carry (#7253). The
+  // update cannot be built without the names: the send bag is the readback,
+  // which holds no write-only value, so the update would either leave the
+  // template's out (a handler default applied, #6498; a model AWS refuses, as
+  // an EventBridge connection's `AuthParameters` without its password under a
   // DescribeType throttle storm) or re-add a key readback-shaped. Refused
   // before any update, in the plan and in the run.
   const writeOnlyUnknown = new Set<DriftedOutcome>();
@@ -150,7 +153,7 @@ export async function runRevert(
         let lookup = byType.get(o.resourceType);
         if (!lookup) {
           // go-to-k/cdkd#7240: a failed lookup is asked once more (a fresh
-          // throttle-retry budget), then refuses the resource below.
+          // throttle-retry budget), then answered from the snapshot.
           lookup = runWithStackAwsClients(scope.clients, async () => {
             const first = await tryGetTopLevelWriteOnlyProperties(o.resourceType);
             const names = first ?? (await tryGetTopLevelWriteOnlyProperties(o.resourceType));
@@ -160,7 +163,19 @@ export async function runRevert(
               reportAwsEmulatorRegistryMiss(o.resourceType, 'the revert sends no write-only value');
               return new Set<string>();
             }
-            return names;
+            if (names !== undefined) return names;
+            // go-to-k/cdkd#7253: the committed registry snapshot answers, as it
+            // does for the update's own lookup; a type it does not carry stays
+            // refused below.
+            const snapshot = getSnapshotTopLevelWriteOnlyProperties(o.resourceType);
+            if (snapshot !== undefined) {
+              logger.warn(
+                safeMsg`cdkd could not read the ${o.resourceType} schema (cloudformation:DescribeType ` +
+                  `failed twice): its write-only properties come from cdkd's committed ` +
+                  `registry schema snapshot.`
+              );
+            }
+            return snapshot;
           });
           byType.set(o.resourceType, lookup);
         }

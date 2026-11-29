@@ -137,8 +137,10 @@ took with `--accept`. The plan lists those properties on a line starting
 
 To know which fields are write-only, cdkd reads the type's schema
 (`cloudformation:DescribeType`). When that read fails twice, for example under
-heavy throttling or without the permission, the resource is not reverted: the
-plan and the run say so, and the run exits `2`. Re-run the revert.
+heavy throttling or without the permission, cdkd warns and takes the fields from
+its committed snapshot of the public CloudFormation registry schemas. Only a type
+the snapshot does not carry is not reverted: the plan and the run say so, and the
+run exits `2`. Re-run the revert.
 
 A value that holds a dynamic reference (`{{resolve:...}}`) is sent resolved and
 stays masked in the output. When cdkd cannot resolve it, it warns and sends

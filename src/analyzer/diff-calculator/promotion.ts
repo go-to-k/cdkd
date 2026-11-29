@@ -179,7 +179,7 @@ export async function loadSyntheticCreateOnlyPaths(
       }
       const writeOnly = await tryGetTopLevelWriteOnlyProperties(type);
       if (writeOnly === undefined) {
-        // Unknown (DescribeType failed; there is no write-only snapshot):
+        // Unknown (DescribeType failed; this reader does not take the committed snapshot):
         // any whole-property path might be write-only, so none raises a
         // ceiling for this type from such a value. That is `main`'s
         // in-place behaviour, never a replacement nobody can confirm.

@@ -5,8 +5,9 @@
  * the lookup sends none of the template's: under a DescribeType throttle storm
  * an `AWS::Events::Connection` (BASIC) revert went out without its password and
  * Cloud Control refused it (a `Description`-only patch is refused the same way,
- * measured). The revert asks once more, then refuses the resource before any
- * update, in the plan and in the run.
+ * measured). The revert asks once more, then answers from cdkd's committed
+ * registry snapshot (go-to-k/cdkd#7253), and refuses a type the snapshot does
+ * not carry before any update, in the plan and in the run.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
@@ -96,12 +97,16 @@ vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
   getReadOnlyPropertyPaths: vi.fn(async () => ['Arn', 'SecretArn']),
 }));
 const mockEmulatorMiss = vi.hoisted(() => vi.fn((_type: string) => false));
+const mockSnapshot = vi.hoisted(() =>
+  vi.fn<(type: string) => ReadonlySet<string> | undefined>(() => undefined)
+);
 const mockTryWriteOnly = vi.hoisted(() =>
   vi.fn<(type: string) => Promise<ReadonlySet<string> | undefined>>()
 );
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: mockTryWriteOnly,
   isWriteOnlyEmulatorRegistryMissType: mockEmulatorMiss,
+  getSnapshotTopLevelWriteOnlyProperties: mockSnapshot,
   getTopLevelKeysHoldingUnreadableCreateOnly: vi.fn(() => new Set()),
   getWriteOnlyKeysKeptWhenOmittedOnRevert: vi.fn(() => new Set()),
   getSettledWriteOnlyPropertyPaths: () => [['AuthParameters', 'BasicAuthParameters', 'Password']],
@@ -166,7 +171,10 @@ async function runDrift(flags: string[]): Promise<void> {
 
 const REFUSAL =
   'NOT reverted — cdkd could not read the AWS::Events::Connection schema ' +
-  '(cloudformation:DescribeType failed twice)';
+  '(cloudformation:DescribeType failed twice), and its committed registry schema ' +
+  'snapshot does not carry the type';
+const SNAPSHOT_WARNING =
+  "its write-only properties come from cdkd's committed registry schema snapshot";
 
 describe('cdkd drift --revert refuses a resource whose write-only lookup failed (go-to-k/cdkd#7240)', () => {
   beforeEach(() => {
@@ -176,6 +184,8 @@ describe('cdkd drift --revert refuses a resource whose write-only lookup failed 
     mockTryWriteOnly.mockReset();
     mockEmulatorMiss.mockReset();
     mockEmulatorMiss.mockReturnValue(false);
+    mockSnapshot.mockReset();
+    mockSnapshot.mockReturnValue(undefined);
     provider.readCurrentState.mockReset();
     provider.readCurrentState.mockResolvedValue({
       AuthorizationType: 'BASIC',
@@ -196,7 +206,7 @@ describe('cdkd drift --revert refuses a resource whose write-only lookup failed 
     exitSpy.mockRestore();
   });
 
-  it('sends no update when the lookup fails twice, and fails the run', async () => {
+  it('sends no update when the lookup fails twice on a type the snapshot lacks, and fails the run', async () => {
     mockTryWriteOnly.mockResolvedValue(undefined);
     await runDrift(['--revert', '--yes']);
     expect(provider.update).not.toHaveBeenCalled();
@@ -207,6 +217,35 @@ describe('cdkd drift --revert refuses a resource whose write-only lookup failed 
     expect(logLines.some((l) => l.includes('0 reverted') || l.includes('Revert summary'))).toBe(true);
     expect(exitSpy).toHaveBeenCalledWith(2);
     expect(`${stdout}\n${logLines.join('\n')}`).not.toContain(PASSWORD);
+    expect(mockSnapshot).toHaveBeenCalledWith(TYPE);
+  });
+
+  it('reverts from the committed snapshot when the lookup fails twice on a type it carries (#7253)', async () => {
+    mockTryWriteOnly.mockResolvedValue(undefined);
+    mockSnapshot.mockReturnValue(new Set(['AuthParameters']));
+    await runDrift(['--revert', '--yes']);
+    expect(mockTryWriteOnly).toHaveBeenCalledTimes(2);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const sent = provider.update.mock.calls[0]![3] as Record<string, unknown>;
+    expect(sent['AuthParameters']).toEqual({
+      BasicAuthParameters: { Username: 'u', Password: PASSWORD },
+    });
+    expect(sent['Description']).toBe('v1');
+    expect(stdout).toContain("also sends the template's write-only fields of AuthParameters");
+    expect(stdout).not.toContain('NOT reverted');
+    expect(
+      logLines.some((l) => l.startsWith('warn') && l.includes(TYPE) && l.includes(SNAPSHOT_WARNING))
+    ).toBe(true);
+    expect(`${stdout}\n${logLines.join('\n')}`).not.toContain(PASSWORD);
+  });
+
+  it('a snapshot entry with no write-only path reverts with none re-sent (#7253)', async () => {
+    mockTryWriteOnly.mockResolvedValue(undefined);
+    mockSnapshot.mockReturnValue(new Set());
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(stdout).not.toContain('NOT reverted');
+    expect(stdout).not.toContain("also sends the template's write-only fields");
   });
 
   it('prints the refusal in a --dry-run plan', async () => {
@@ -218,7 +257,10 @@ describe('cdkd drift --revert refuses a resource whose write-only lookup failed 
 
   it('reverts with the template password when the second lookup succeeds', async () => {
     mockTryWriteOnly.mockResolvedValueOnce(undefined).mockResolvedValue(new Set(['AuthParameters']));
+    // The live answer wins: the snapshot is not consulted.
+    mockSnapshot.mockReturnValue(new Set(['Unrelated']));
     await runDrift(['--revert', '--yes']);
+    expect(mockSnapshot).not.toHaveBeenCalled();
     expect(provider.update).toHaveBeenCalledTimes(1);
     const sent = provider.update.mock.calls[0]![3] as Record<string, unknown>;
     expect(sent['AuthParameters']).toEqual({
@@ -238,8 +280,11 @@ describe('cdkd drift --revert refuses a resource whose write-only lookup failed 
   it('reads an --aws-emulator registry miss as none, as the update does (#6249)', async () => {
     mockTryWriteOnly.mockResolvedValue(undefined);
     mockEmulatorMiss.mockReturnValue(true);
+    mockSnapshot.mockReturnValue(new Set(['AuthParameters']));
     await runDrift(['--revert', '--yes']);
     expect(provider.update).toHaveBeenCalledTimes(1);
     expect(stdout).not.toContain(REFUSAL);
+    // Kept as #7254 left it: no snapshot answer under the emulator.
+    expect(mockSnapshot).not.toHaveBeenCalled();
   });
 });

@@ -80,8 +80,9 @@ export function buildSnapshot(
     _comment: [
       'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
       `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with its createOnlyProperties paths.`,
-      'Read OFFLINE by scripts/spec-replacement-candidates.ts',
-      '(go-to-k/cdkd#7070). Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
+      'Read OFFLINE by scripts/spec-replacement-candidates.ts (go-to-k/cdkd#7070), and as the',
+      'type list of scripts/gen-property-coverage.ts\'s write-only snapshot (go-to-k/cdkd#7253).',
+      'Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
     ],
     source: BUNDLE_URL,
     homeRegions: sortedHome,

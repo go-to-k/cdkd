@@ -8,8 +8,9 @@
 # not re-send AuthParameters is refused, a Description-only one included:
 #   #/AuthParameters/BasicAuthParameters: required key [Password] not found
 # A `cdkd drift --revert` whose DescribeType lookup failed (a throttle storm)
-# sent no password and hit that refusal. It is now refused by cdkd, before any
-# update, and says why.
+# sent no password and hit that refusal (#7240), and a deploy update read the
+# same failure as "no write-only properties" (#7253). Both now take the
+# write-only names from cdkd's committed registry schema snapshot.
 #
 # Phases:
 #   1. Deploy. Premise: Cloud Control provisioned, the recorded password is a
@@ -18,15 +19,18 @@
 #   2. `cdkd drift` exits 0.
 #   3. Change the description OUT OF BAND.
 #   4. `cdkd drift` exits 1 and names the connection.
-#   5. With the CloudFormation endpoint unreachable (the lookup fails),
-#      `cdkd drift --revert -y` exits 2, names the refusal, sends nothing (the
-#      description stays 'oob'), and never shows Cloud Control's refusal.
-#   6. `cdkd drift --revert -y` exits 0: the plan names AuthParameters, the
-#      output never prints the password, the description is back, the
-#      connection stores the secret's value, and the fixture's secret was not
-#      written (same versions).
-#   7. `cdkd drift` exits 0 again.
-#   8. Destroy + gone-probes.
+#   5. With the CloudFormation endpoint unreachable (every lookup fails),
+#      `cdkd drift --revert -y` exits 0: it names the snapshot, the plan names
+#      AuthParameters, Cloud Control's refusal never shows, the output never
+#      prints the password, the description is back, the connection stores the
+#      secret's value, and the fixture's secret was not written (same versions).
+#   6. `cdkd drift` exits 0 again.
+#   7. With the CloudFormation endpoint unreachable, a deploy changing only the
+#      description (`-c description=updated`) succeeds: the warning names the
+#      snapshot, the description is 'updated', and the connection still stores
+#      the secret's value (same versions).
+#   8. `cdkd drift` exits 0.
+#   9. Destroy + gone-probes.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -79,6 +83,7 @@ PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 CONN_ID="BasicConnConnection9124F23D"
 SECRET_ID="Password67973E0B"
 DRIFT_LOG=""
+DEPLOY_LOG=""
 REVERT_DIR=""
 # Nothing listens here: every DescribeType call fails at once (Phase 5).
 UNREACHABLE_CFN="http://127.0.0.1:9"
@@ -89,7 +94,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: destroying any leftover stack + state"
   set +eu
-  rm -f "${DRIFT_LOG:-}"
+  rm -f "${DRIFT_LOG:-}" "${DEPLOY_LOG:-}"
   rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* 2>/dev/null
   rmdir "${REVERT_DIR:-/nonexistent}" 2>/dev/null
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
@@ -226,46 +231,91 @@ if ! grep -qF "${CONN_ID} (AWS::Events::Connection)" "${DRIFT_LOG}"; then
   exit 1
 fi
 
-echo "==> Phase 5: a revert whose write-only lookup fails is refused, nothing sent"
+echo "==> Phase 5: a revert whose write-only lookup fails reverts from the snapshot"
+revert_identity_snapshot "${REVERT_DIR}/revert-ids-1-before" "${STACK}" "${CONN_ID}" || exit 1
 AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" run_drift --revert -y
-expect_drift_rc 2 "Phase 5"
-if ! grep -qF "NOT reverted — cdkd could not read the AWS::Events::Connection schema" "${DRIFT_LOG}"; then
-  echo "FAIL: Phase 5: no refusal naming the failed schema read" >&2
+# The create-only lookup fails too, and its warning names the replacement
+# classification it falls back to: that wording, not a replacement.
+revert_identity_verify "${REVERT_DIR}/revert-ids-1-before" "${REVERT_DIR}/revert-ids-1-after" 1 "${DRIFT_LOG}" \
+  "ignore=Falling back to the registry-only replacement classification for this resource" \
+  "ignore=to enable schema-driven replacement detection" || exit 1
+expect_drift_rc 0 "Phase 5"
+# Only after the fix: before it, this run was refused (exit 2) or sent no password.
+if ! grep -qF "AWS::Events::Connection schema (cloudformation:DescribeType failed twice): its write-only properties come from cdkd's committed registry schema snapshot" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 5: the revert does not name the snapshot — the lookup did not fail, or the wording drifted" >&2
+  exit 1
+fi
+if grep -qF "NOT reverted" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 5: the revert was refused although the snapshot carries the type" >&2
   exit 1
 fi
 if grep -qF "Model validation failed" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 5: the revert reached Cloud Control without the password" >&2
   exit 1
 fi
-expect_description oob "Phase 5"
-
-echo "==> Phase 6: cdkd drift --revert -y reverts the description, password intact"
-revert_identity_snapshot "${REVERT_DIR}/revert-ids-1-before" "${STACK}" "${CONN_ID}" || exit 1
-run_drift --revert -y
-revert_identity_verify "${REVERT_DIR}/revert-ids-1-before" "${REVERT_DIR}/revert-ids-1-after" 1 "${DRIFT_LOG}" || exit 1
-expect_drift_rc 0 "Phase 6"
 if ! grep -qF "also sends the template's write-only fields of AuthParameters" "${DRIFT_LOG}"; then
-  echo "FAIL: Phase 6: the plan does not name AuthParameters — the plan wording drifted" >&2
+  echo "FAIL: Phase 5: the plan does not name AuthParameters — the plan wording drifted" >&2
   exit 1
 fi
 if [ "$(aws secretsmanager get-secret-value --secret-id "${PW_SECRET_ARN}" --query SecretString --output json 2>/dev/null |
   jq -r --rawfile log "${DRIFT_LOG}" '. as $pw | $log | contains($pw)' 2>/dev/null)" != "false" ]; then
-  echo "FAIL: Phase 6: the revert output prints the password" >&2
+  echo "FAIL: Phase 5: the revert output prints the password" >&2
   exit 1
 fi
-expect_description integ "Phase 6"
-expect_stored_password "Phase 6"
+expect_description integ "Phase 5"
+expect_stored_password "Phase 5"
 if [ "$(secret_versions)" != "${VERSIONS_BEFORE}" ]; then
-  echo "FAIL: Phase 6: the revert wrote the fixture's password secret" >&2
+  echo "FAIL: Phase 5: the revert wrote the fixture's password secret" >&2
   exit 1
 fi
-echo "    ok: Phase 6: the password secret's versions are unchanged"
+echo "    ok: Phase 5: the password secret's versions are unchanged"
 
-echo "==> Phase 7: cdkd drift is clean again"
+echo "==> Phase 6: cdkd drift is clean again"
 run_drift
-expect_drift_rc 0 "Phase 7"
+expect_drift_rc 0 "Phase 6"
 
-echo "==> Phase 8: destroy"
+echo "==> Phase 7: a deploy update whose write-only lookup fails keeps the password"
+DEPLOY_LOG="$(mktemp)"
+set +e
+AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes -c description=updated \
+  >"${DEPLOY_LOG}" 2>&1
+DEPLOY_RC=$?
+set -e
+sed 's/^/    | /' "${DEPLOY_LOG}"
+if [ "${DEPLOY_RC}" != "0" ]; then
+  echo "FAIL: Phase 7: the deploy update exited ${DEPLOY_RC}, want 0" >&2
+  rm -f "${DEPLOY_LOG}"
+  exit 1
+fi
+# Only after the fix: before it, the failed lookup sent no AuthParameters and
+# Cloud Control refused the patch for the missing Password.
+if ! grep -qF "Failed to resolve write-only properties for AWS::Events::Connection via cloudformation:DescribeType" "${DEPLOY_LOG}" ||
+  ! grep -qF "Using cdkd's committed registry schema snapshot instead (AuthParameters)" "${DEPLOY_LOG}"; then
+  echo "FAIL: Phase 7: the deploy does not name the snapshot — the lookup did not fail, or the wording drifted" >&2
+  rm -f "${DEPLOY_LOG}"
+  exit 1
+fi
+if [ "$(aws secretsmanager get-secret-value --secret-id "${PW_SECRET_ARN}" --query SecretString --output json 2>/dev/null |
+  jq -r --rawfile log "${DEPLOY_LOG}" '. as $pw | $log | contains($pw)' 2>/dev/null)" != "false" ]; then
+  echo "FAIL: Phase 7: the deploy output prints the password" >&2
+  rm -f "${DEPLOY_LOG}"
+  exit 1
+fi
+rm -f "${DEPLOY_LOG}"
+expect_description updated "Phase 7"
+expect_stored_password "Phase 7"
+if [ "$(secret_versions)" != "${VERSIONS_BEFORE}" ]; then
+  echo "FAIL: Phase 7: the deploy wrote the fixture's password secret" >&2
+  exit 1
+fi
+echo "    ok: Phase 7: the password secret's versions are unchanged"
+
+echo "==> Phase 8: cdkd drift is clean after the update"
+run_drift
+expect_drift_rc 0 "Phase 8"
+
+echo "==> Phase 9: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "connection ${CONN_NAME} leaked" aws events describe-connection --name "${CONN_NAME}"
 # ForceDeleteWithoutRecovery is asynchronous: poll the strict gone-probe.
