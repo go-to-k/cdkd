@@ -47,7 +47,8 @@ describe('<item>: the inner lists of an array of arrays (go-to-k/cdkd#7279)', ()
   });
 
   it('is not reached by a token subtree entry either', () => {
-    expect(sortAt({ F: { k: [['b', 'a'], ['d', 'c']] } }, ['F.<key>'])).toEqual({
+    // The outer list is sorted (the subtree reaches it), each inner list keeps its order.
+    expect(sortAt({ F: { k: [['d', 'c'], ['b', 'a']] } }, ['F.<key>'])).toEqual({
       F: { k: [['b', 'a'], ['d', 'c']] },
     });
   });
