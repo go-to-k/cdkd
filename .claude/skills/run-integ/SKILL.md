@@ -154,8 +154,8 @@ verify, clean up.
    # FIRE also reaches verify's `node` child. `>>`: cleanup output after a FIRE
    # must not overwrite WATCHDOG_FIRED. Before a re-run, `ps -g <old VPID>` is rc=1.
    # The env: a profile's `cli_auto_prompt`/pager otherwise hangs a bad `aws` call.
-   AWS_PAGER= AWS_CLI_AUTO_PROMPT=off \
    S=$(date +%s)   # step 11's duration_s, never a log mtime (#7208 sweep rows)
+   AWS_PAGER= AWS_CLI_AUTO_PROMPT=off \
    perl -e 'setpgrp(0,0); exec @ARGV or die' bash verify.sh >> "$LOG" 2>&1 &
    VPID=$!
    # 5s polls that end on their own: NEVER kill the watchdog (orphaned `sleep`,
@@ -342,7 +342,7 @@ parent retrying a lane's refused call IS that retry);
     # first — `>>` alone creates it headerless and the normalizer preserves
     # whatever header it finds (none).
     TEST="<test-name>"; TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    RESULT="PASS"; DUR="<seconds>"; FLOW="verify.sh"; NOTE="rc ok, orph clean"
+    RESULT="PASS"; DUR="<step 5's duration_s>"; FLOW="verify.sh"; NOTE="rc ok, orph clean"
     # One printf per row from NAMED variables: zsh never word-splits `set -- $row`.
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$TEST" "$TS" "$RESULT" "$DUR" "$FLOW" "$NOTE" >> "$LEDGER"
     vp run integ-ledger-normalize
