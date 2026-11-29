@@ -14,6 +14,11 @@
 #      recorded outputs to the name (what a cdkd before #7285 published), and
 #      re-deploy the producer unchanged: the export guard must let the
 #      name -> ARN respelling through and republish the ARN. Destroy the consumer.
+#   1c. Deploy CDKD_TEST_UPDATE=true with CDKD_TEST_FAIL=true: the job
+#      definition and its readers update, a queue AWS rejects fails the deploy,
+#      and the automatic rollback reverts them (issue #7292). The revert
+#      registers yet another revision; the policy, the ARN parameter, the
+#      state record and the output must all name it, not the INACTIVE one.
 #   2. Re-deploy with CDKD_TEST_UPDATE=true (a new container command): a new
 #      revision registered in place (same name in state), and the policy, the
 #      parameter and the output all moved to it.
@@ -82,12 +87,14 @@ active_arn() {
     --output text
 }
 
-# A value from the stack's state record: `outputs.<key>` or `resources.<id>.physicalId`.
+# A value from the stack's state record: `outputs.<key>`, `resources.<id>.physicalId`
+# or `resources.<id>.attributes.<name>` (`out:<key>`, `res:<id>`, `attr:<id>:<name>`).
 state_value() {
   local json
   json="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" || return 1
-  node -e 'const s=JSON.parse(process.argv[1]); const [kind, key] = process.argv[2].split(":");
-    const v = kind === "out" ? s.outputs?.[key] : s.resources?.[key]?.physicalId;
+  node -e 'const s=JSON.parse(process.argv[1]); const [kind, key, name] = process.argv[2].split(":");
+    const v = kind === "out" ? s.outputs?.[key]
+      : kind === "attr" ? s.resources?.[key]?.attributes?.[name] : s.resources?.[key]?.physicalId;
     if (typeof v !== "string") { console.error("state_value: missing " + process.argv[2]); process.exit(1); }
     console.log(v);' "${json}" "$1"
 }
@@ -150,7 +157,7 @@ cleanup
 
 # --- Phase 1: deploy ----------------------------------------------------
 echo "==> Phase 1: deploy"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 ARN1="$(active_arn)"
@@ -180,20 +187,69 @@ printf '%s' "${PATCHED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --reg
 echo "    recorded outputs rewritten to ${JD_NAME}"
 # The export is in use by ${CONSUMER}, outside this run: without the
 # respelling rule the guard refuses this unchanged deploy.
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 expect_eq "republished JobDefinitionArn output" "${ARN1}" "$(state_value out:JobDefinitionArn)"
 node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "${IMPORTED_PARAM} still exists after the consumer's destroy" aws ssm get-parameter --name "${IMPORTED_PARAM}" --region "${REGION}"
 
+# --- Phase 1c: the update rolled back; every reader follows the revert ---
+echo "==> Phase 1c: the update with a failing queue (automatic rollback, issue #7292)"
+P1C_LOG="$(mktemp -t cdkd-batch-jd-rollback.XXXXXX)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${P1C_LOG}" 2>&1
+P1C_RC=$?
+set -e
+cat "${P1C_LOG}"
+P1C_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${P1C_LOG}")"
+rm -f "${P1C_LOG}"
+if [ "${P1C_RC}" -eq 0 ]; then
+  echo "FAIL: Phase 1c deploy succeeded, but the failing queue should have failed it" >&2; exit 1
+fi
+# Sentinels: the job definition and both ARN readers updated before the queue
+# failed, and the rollback reverted them, or this phase tests nothing.
+for id in 'Jd91EBA710 \(AWS::Batch::JobDefinition\)' 'ArnParam[0-9A-F]+ \(AWS::SSM::Parameter\)' \
+  'SubmitterDefaultPolicy[0-9A-F]+ \(AWS::IAM::Policy\)'; do
+  if ! grep -qE "${id}.*updated" <<<"${P1C_PLAIN}"; then
+    echo "FAIL: Phase 1c never updated ${id} before failing; the rollback arm was not exercised" >&2; exit 1
+  fi
+  if ! grep -qE "Rollback: ${id%% *} .*restored successfully" <<<"${P1C_PLAIN}"; then
+    echo "FAIL: the rollback did not restore ${id%% *}" >&2; exit 1
+  fi
+done
+if grep -qF "Rollback failed for" <<<"${P1C_PLAIN}"; then
+  echo "FAIL: a rollback operation failed" >&2; exit 1
+fi
+if grep -qF "still reference the one it replaced" <<<"${P1C_PLAIN}"; then
+  echo "FAIL: the rollback left a reader on the replaced revision" >&2; exit 1
+fi
+REV1="${ARN1##*:}"
+ARN_RB="$(active_arn)"
+# The update registered REV1+1 and the revert REV1+2 (Cloud Control
+# deregisters the revision it updates).
+expect_eq "rolled-back revision" "${ARN1%:*}:$((REV1 + 2))" "${ARN_RB}"
+STATUS1="$(aws batch describe-job-definitions --job-definitions "${ARN1}" --region "${REGION}" \
+  --query 'jobDefinitions[0].status' --output text)"
+expect_eq "pre-deploy revision's status (the premise)" "INACTIVE" "${STATUS1}"
+CMD_RB="$(aws batch describe-job-definitions --job-definitions "${ARN_RB}" --region "${REGION}" \
+  --query 'jobDefinitions[0].containerProperties.command[1]' --output text)"
+expect_eq "rolled-back revision's command" "v1" "${CMD_RB}"
+expect_eq "policy Resource" "${ARN_RB}" "$(policy_resource)"
+expect_eq "ARN parameter" "${ARN_RB}" "$(param "${ARN_PARAM}")"
+expect_eq "name parameter" "${JD_NAME}" "$(param "${NAME_PARAM}")"
+expect_eq "state JobDefinitionArn" "${ARN_RB}" "$(state_value attr:Jd91EBA710:JobDefinitionArn)"
+expect_eq "JobDefinitionArn output" "${ARN_RB}" "$(state_value out:JobDefinitionArn)"
+expect_eq "job definition physical id" "${ID1}" "$(state_value res:Jd91EBA710)"
+
 # --- Phase 2: a new revision; every reader follows it --------------------
 echo "==> Phase 2: re-deploy with a new container command (a new revision)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 ARN2="$(active_arn)"
-REV1="${ARN1##*:}"
-expect_eq "new revision" "${ARN1%:*}:$((REV1 + 1))" "${ARN2}"
+REV_RB="${ARN_RB##*:}"
+expect_eq "new revision" "${ARN_RB%:*}:$((REV_RB + 1))" "${ARN2}"
 expect_eq "job definition physical id (updated in place)" "${ID1}" "$(state_value res:Jd91EBA710)"
 expect_eq "policy Resource" "${ARN2}" "$(policy_resource)"
 expect_eq "ARN parameter" "${ARN2}" "$(param "${ARN_PARAM}")"
@@ -219,4 +275,4 @@ assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-na
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    parameters, role and cdkd state removed"
 
-echo "[verify] PASS — Batch job definition Ref is the revision ARN and its readers follow an update, all 3 phases passed"
+echo "[verify] PASS — Batch job definition Ref is the revision ARN and its readers follow an update and its rollback, all phases passed"

@@ -7,6 +7,7 @@ import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
 import { nearestMemberDependencies, recordedDependencies } from '../deploy-engine/dependencies.js';
 import { orderAfterRegeneratedSecrets } from './regenerated-secrets.js';
+import { orderAfterRevisionReverts } from './revision-readers.js';
 
 export {
   resolveReplacementOldType,
@@ -54,8 +55,15 @@ export function planRollback(
 ): RollbackPlanItem[] {
   const { createOps, otherOps } = partitionOps(operations);
   const ordered: CompletedOperation[] = [
-    ...orderAfterRegeneratedSecrets(
-      orderDeleteFirstAfterDependencies([...otherOps].reverse(), stateResources, orphanLogicalIds),
+    ...orderAfterRevisionReverts(
+      orderAfterRegeneratedSecrets(
+        orderDeleteFirstAfterDependencies(
+          [...otherOps].reverse(),
+          stateResources,
+          orphanLogicalIds
+        ),
+        stateResources
+      ),
       stateResources
     ),
     ...sortRollbackCreates(createOps, stateResources),

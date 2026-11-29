@@ -2,7 +2,7 @@ import { dynamicReferenceBody } from '../secret-redaction/recorded-secrecy.js';
 import type { ResourceState } from '../../types/state.js';
 import { type CompletedOperation } from './types.js';
 import { deepEqual, isReplacementOp } from './plan/classify.js';
-import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
+import { blocksMove } from './revision-readers.js';
 import { dynamicReferenceTokens } from '../secret-redaction.js';
 
 /**
@@ -93,7 +93,8 @@ export function leafReadsSecret(leaf: string, addresses: ReadonlySet<string>): b
  * secret moved to just after that secret's revert, so its restore resolves the
  * value the secret holds once reverted. The limits mirror
  * `orderDeleteFirstAfterDependencies`: never past an op that depends on the
- * moved one, nor past a standalone inline policy (#4821); processed
+ * moved one, nor past a standalone inline policy (#4821), nor past a
+ * replacement the moved one depends on (`blocksMove`, go-to-k/cdkd#7292); processed
  * latest-first and repeated until nothing moves, bounded.
  */
 export function orderAfterRegeneratedSecrets(
@@ -124,18 +125,8 @@ export function orderAfterRegeneratedSecrets(
       });
       if (last <= from) continue;
       const between = out.slice(from + 1, last + 1);
-      if (
-        between.some(
-          (other) =>
-            isStandaloneInlinePolicyType(other.resourceType) ||
-            (Array.isArray(other.previousState?.dependencies) &&
-              other.previousState.dependencies.includes(op.logicalId)) ||
-            (Array.isArray(stateResources[other.logicalId]?.dependencies) &&
-              stateResources[other.logicalId]!.dependencies!.includes(op.logicalId))
-        )
-      ) {
-        continue;
-      }
+      // go-to-k/cdkd#7292: nor past a replacement it depends on itself.
+      if (blocksMove(between, op, deps, stateResources)) continue;
       out.splice(from, 1);
       out.splice(last, 0, op);
       moved = true;

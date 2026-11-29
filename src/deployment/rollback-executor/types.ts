@@ -687,6 +687,13 @@ export interface RollbackReplayResult {
    * reading one is reverted after this replay, at the secret's current value.
    */
   regeneratedSecrets?: ReadonlyMap<string, ReadonlySet<string>>;
+  /**
+   * go-to-k/cdkd#7292: logical id -> (old revision ARN -> the one its revert
+   * recorded) of each revision type (a Batch job definition) whose revert in
+   * this replay registered a new revision. The caller's save moves the
+   * stack's recorded outputs with it (`outputsAfterRevisionMoves`).
+   */
+  revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }
 
 /** Spelled locally: importing the CLI's copy would invert the layer direction. */
