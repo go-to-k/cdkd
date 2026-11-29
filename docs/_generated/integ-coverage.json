@@ -11119,6 +11119,7 @@
         "appsync",
         "asg-update-policy",
         "basic",
+        "batch-jobdefinition-ref",
         "bench-cdk-sample",
         "bench-sdk",
         "budgets",
@@ -11238,6 +11239,9 @@
           "l1"
         ],
         "basic": [
+          "l1"
+        ],
+        "batch-jobdefinition-ref": [
           "l1"
         ],
         "bench-cdk-sample": [

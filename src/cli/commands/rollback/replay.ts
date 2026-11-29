@@ -56,6 +56,8 @@ import {
   demoteSupersededOrphans,
   isJournaledOrphan,
   producerRegionsFromState,
+  outputsAfterRevisionMoves,
+  type RevisionMoves,
   type RollbackExecutorContext,
 } from '../../../deployment/rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../../deployment/inline-policy-claims.js';
@@ -363,16 +365,15 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         .filter((op) => op.physicalIdRecoveredFromError === true).length
     );
     const stateResources: Record<string, ResourceState> = { ...baseState.resources };
-    // Resources THIS command's replays leave in AWS under
-    // `DeletionPolicy: Retain` (issue #2934). Declared beside
-    // `stateResources` and NOT inside `saveState`, because both replay call
-    // sites push into it and `saveState` runs repeatedly as they proceed —
-    // it is read inside the state literal rather than captured, so each save
-    // persists the set as it stands at that moment.
+    // Resources THIS command's replays leave in AWS under `DeletionPolicy:
+    // Retain` (issue #2934). Read inside the state literal, not captured, so
+    // each `saveState` persists the set as both replay sites left it.
     const mintedOrphans: StackOrphanRecord[] = [];
     // go-to-k/cdkd#5064: the CREATEs the replay took back, read by every save as
     // it stands (as `mintedOrphans`), so each retires its generation.
     const rolledBackCreates: RolledBackCreate[] = [];
+    // go-to-k/cdkd#7292: read by every save, so the recorded outputs follow it.
+    const revisionMoves: RevisionMoves = new Map();
     // go-to-k/cdkd#5064: the new resources a renamed reversal's deferred
     // delete has yet to remove, kept in every save meanwhile.
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
@@ -574,6 +575,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         version: STATE_SCHEMA_VERSION_CURRENT,
         region,
         resources: { ...stateResources },
+        outputs: outputsAfterRevisionMoves(carriedState.outputs, revisionMoves),
         ...orphansAfterRollback(baseState, mintedOrphans),
         // go-to-k/cdkd#5064: what the rollback left in AWS is not taken back.
         ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
@@ -805,11 +807,9 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                     };
                   }
                 }
-                // go-to-k/cdkd#3869: the completed ops revert under a PRINTING
-                // bag judged from their journal entries and the records they
-                // replaced, against the state as it stands now: a provider's
-                // delete of a resource the failed deploy created, named from
-                // a secret, prints its name otherwise.
+                // go-to-k/cdkd#3869: under a PRINTING bag judged from the journal
+                // entries and the records they replaced, or a provider's delete
+                // of a created resource named from a secret prints its name.
                 const replayResult = await withPrintingSecrets(
                   journaledOrphanPrintingBag(completedReplayEntries(completedOps), stateResources),
                   () =>
@@ -817,14 +817,14 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                       orphanLogicalIds,
                       afterOp: saveState,
                       isInterrupted: () => interrupted,
-                      // Pushed from INSIDE the replay, not after it returns: the
-                      // `afterOp` above saves per op, so a record appended only
-                      // on return would be missing from every intermediate save
-                      // — and a crash there loses it for good (issue #2934).
+                      // Pushed from INSIDE the replay (issue #2934): `afterOp`
+                      // saves per op, and a record appended on return would be
+                      // missing from each intermediate save a crash can keep.
                       onOrphan: (record) => mintedOrphans.push(record),
                       onRolledBackCreate: (create) => rolledBackCreates.push(create),
                       inlinePolicyWriters,
                       failedOperations: failedForGuard,
+                      revisionMoves,
                       ...cleanup,
                     })
                 );

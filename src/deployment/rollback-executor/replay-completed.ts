@@ -62,6 +62,14 @@ import type { ReplayOpScope } from './replay-scope.js';
 import { replayDelete, replayOrphanFlag, replayOrphanRetain } from './replay-orphan-delete.js';
 import { replayReadopt, replayRevert } from './replay-revert.js';
 import { replayReverseReplacement } from './replay-reverse-replacement.js';
+import {
+  noteRevisionMove,
+  orderAfterRevisionReverts,
+  readersLeftOnOldRevision,
+  revertMayMoveRevision,
+  withRevisionReaderProperties,
+  type RevisionMoves,
+} from './revision-readers.js';
 
 /**
  * Replay a list of completed operations against `stateResources` (mutated in
@@ -135,6 +143,12 @@ export async function replayRollbackUnbound(
      * already filled, run with this replay's own after its last op.
      */
     movedIdCleanups?: MovedIdCleanupQueue;
+    /**
+     * go-to-k/cdkd#7292: where the replay notes each revision a revert moved,
+     * the moment it moves, so a caller saving per op (`afterOp`) records the
+     * outputs that follow it. Absent, this replay keeps its own.
+     */
+    revisionMoves?: RevisionMoves;
   } = {}
 ): Promise<RollbackReplayResult> {
   const orphanLogicalIds = options.orphanLogicalIds ?? new Set<string>();
@@ -217,14 +231,21 @@ export async function replayRollbackUnbound(
   // the ops its old record depends on.
   // go-to-k/cdkd#6591: and an op whose old record depends on a secret whose
   // revert regenerates its value runs after that revert.
-  const stepOne = orderAfterRegeneratedSecrets(
-    orderDeleteFirstAfterDependencies(
-      orderInlinePolicyReversals([...otherOps].reverse(), stateResources),
-      stateResources,
-      orphanLogicalIds
+  // go-to-k/cdkd#7292: and an op whose old record reads a revision ARN a
+  // revert moves runs after that revert, sent the revision it recorded.
+  const stepOne = orderAfterRevisionReverts(
+    orderAfterRegeneratedSecrets(
+      orderDeleteFirstAfterDependencies(
+        orderInlinePolicyReversals([...otherOps].reverse(), stateResources),
+        stateResources,
+        orphanLogicalIds
+      ),
+      stateResources
     ),
     stateResources
   );
+  // go-to-k/cdkd#7292: what each completed revert of a revision type moved.
+  const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
   const regenerated = new Map<string, Set<string>>();
@@ -288,7 +309,8 @@ export async function replayRollbackUnbound(
       for (const address of regenerated.get(id) ?? []) readsRegenerated.add(address);
     }
     await replaySingle(
-      op,
+      // go-to-k/cdkd#7292: in memory only; the journal keeps the deploy's op.
+      withRevisionReaderProperties(op, revisionMoves),
       stateResources,
       stackName,
       ctx,
@@ -297,16 +319,25 @@ export async function replayRollbackUnbound(
       result,
       options.onOrphan,
       inlinePolicyWriters,
-      options.afterOp,
+      // go-to-k/cdkd#7292: a move is noted before the save that follows the
+      // revert, so a caller saving per op records the outputs moved with it.
+      revertMayMoveRevision(op) && options.afterOp !== undefined
+        ? async (logicalId: string): Promise<void> => {
+            if (logicalId === op.logicalId) noteRevisionMove(revisionMoves, op, stateResources);
+            await options.afterOp!(logicalId);
+          }
+        : options.afterOp,
       options.isInterrupted,
       createdInSegment,
       options.onRolledBackCreate,
       deferral,
-      movedIdCleanups
+      movedIdCleanups,
+      op
     );
     if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
-    else if (regenerates) {
-      regenerated.set(op.logicalId, regeneratedSecretAddresses(op));
+    else {
+      if (regenerates) regenerated.set(op.logicalId, regeneratedSecretAddresses(op));
+      noteRevisionMove(revisionMoves, op, stateResources);
     }
   };
   const recreateAhead = async (refs: ReadonlySet<string>): Promise<void> => {
@@ -429,6 +460,19 @@ export async function replayRollbackUnbound(
   // and an op it never reached is still pending, so its record holds nothing.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);
 
+  // go-to-k/cdkd#7292: a reader still on a revision a revert moved off (one
+  // the order could not put after it, or one this rollback did not revert)
+  // names an INACTIVE revision until a deploy re-resolves it.
+  if (revisionMoves.size > 0) {
+    const left = readersLeftOnOldRevision(stateResources, revisionMoves);
+    if (left.length > 0) {
+      ctx.logger.warn(
+        safeMsg`Rollback registered a new revision of ${[...revisionMoves.keys()].map(shownLogicalId).join(', ')}, but ${left.map(shownLogicalId).join(', ')} still reference the revision it replaced, which is no longer active. Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to move them to the current revision.`
+      );
+    }
+    result.revisionMoves = revisionMoves;
+  }
+
   ctx.logger.info('Rollback completed. Some resources may remain if deletion failed.');
   ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
   if (regenerated.size > 0) result.regeneratedSecrets = regenerated;
@@ -459,7 +503,13 @@ export async function replaySingle(
   /** go-to-k/cdkd#5064: see {@link ReplayDeferral}. */
   deferral?: ReplayDeferral,
   /** go-to-k/cdkd#6120: the replay's queue of ids a rollback `update()` moved off. */
-  movedIdCleanups?: MovedIdCleanupQueue
+  movedIdCleanups?: MovedIdCleanupQueue,
+  /**
+   * go-to-k/cdkd#7292: the journaled op `op` stands in for (its revision
+   * readers' properties substituted), the one the inline-policy writers
+   * registered.
+   */
+  journaledOp: CompletedOperation = op
 ): Promise<void> {
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
   const { logger } = ctx;
@@ -660,7 +710,7 @@ export async function replaySingle(
     });
   } finally {
     inlinePolicyWriters.noteOutcome(
-      op,
+      journaledOp,
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore
     );
   }

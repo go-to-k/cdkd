@@ -106,6 +106,8 @@ export async function performRollback(
    * (go-to-k/cdkd#4584). The clean-rollback settle records these.
    */
   remainingFailedOps: FailedOperation[];
+  /** go-to-k/cdkd#7292: the revisions the completed-op replay moved (`RollbackReplayResult`). */
+  revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }> {
   // go-to-k/cdkd#4584: CloudFormation parity — a CREATE whose provider proved
   // it made the resource before failing is deleted by the rollback, per its
@@ -311,5 +313,6 @@ export async function performRollback(
     superseded: supersededHost.supersededResources ?? [],
     settledNested: run.settled,
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
+    ...(result.revisionMoves !== undefined && { revisionMoves: result.revisionMoves }),
   };
 }

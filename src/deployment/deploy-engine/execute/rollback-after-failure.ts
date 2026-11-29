@@ -41,6 +41,7 @@ import {
 } from '../rollback/applied-nothing.js';
 import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
 import type { DeployRun } from './run.js';
+import { outputsAfterRevisionMoves } from '../../rollback-executor/revision-readers.js';
 
 /**
  * The interrupted path's recovery. Not `recoveryHint`: a nested child's
@@ -112,6 +113,9 @@ export async function rollbackFailedDeploy(
   // all but the proven failed-CREATE orphans the rollback handled
   // (go-to-k/cdkd#4584).
   let rollbackRemainingFailedOps: FailedOperation[] = failedOperations;
+  // go-to-k/cdkd#7292: the revisions the rollback's reverts moved, which the
+  // recorded outputs follow.
+  let rollbackRevisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
 
   // On SIGINT, skip rollback — just save partial state, record a rollback
   // journal segment so the interrupted deploy is REVERTIBLE (not just
@@ -300,6 +304,7 @@ export async function rollbackFailedDeploy(
     rollbackSuperseded = rollbackResult.superseded;
     rollbackSettledNested = rollbackResult.settledNested;
     rollbackRemainingFailedOps = rollbackResult.remainingFailedOps;
+    rollbackRevisionMoves = rollbackResult.revisionMoves;
   }
 
   // Save state after rollback (reflects rolled-back resource state).
@@ -313,7 +318,7 @@ export async function rollbackFailedDeploy(
       region: engine.stackRegion,
       stackName: currentState.stackName,
       resources: newResources,
-      outputs: currentState.outputs,
+      outputs: outputsAfterRevisionMoves(currentState.outputs, rollbackRevisionMoves),
       ...exportNamesCarriedFrom(currentState),
       ...skippedOutputsCarriedFrom(currentState),
       ...orphansAfterRollback(currentState, rollbackOrphans),
@@ -382,7 +387,7 @@ export async function rollbackFailedDeploy(
         region: engine.stackRegion,
         stackName: currentState.stackName,
         resources: newResources,
-        outputs: currentState.outputs,
+        outputs: outputsAfterRevisionMoves(currentState.outputs, rollbackRevisionMoves),
         ...exportNamesCarriedFrom(currentState),
         ...skippedOutputsCarriedFrom(currentState),
         ...orphansAfterRollback(currentState, rollbackOrphans),

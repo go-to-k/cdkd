@@ -96,6 +96,10 @@ export {
 } from './rollback-executor/plan.js';
 
 export { refuseUnprovenReplaySecret } from './rollback-executor/replay-secrets.js';
+export {
+  outputsAfterRevisionMoves,
+  type RevisionMoves,
+} from './rollback-executor/revision-readers.js';
 
 /**
  * The region classifier and its helpers moved to

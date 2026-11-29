@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as batch from 'aws-cdk-lib/aws-batch';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
@@ -14,6 +15,10 @@ import type { Construct } from 'constructs';
  *
  * `CDKD_TEST_UPDATE=true` changes the container command, which registers a new
  * revision in place; the policy, the parameter and the output must move to it.
+ *
+ * `CDKD_TEST_FAIL=true` also declares a queue AWS rejects (retention out of
+ * range), ordered after the readers, so the job definition and its readers
+ * update first and the automatic rollback reverts them (issue #7292).
  *
  * covers: AWS::Batch::JobDefinition
  */
@@ -44,7 +49,7 @@ export class BatchJobDefinitionRefStack extends cdk.Stack {
       })
     );
 
-    new ssm.StringParameter(this, 'ArnParam', {
+    const arnParam = new ssm.StringParameter(this, 'ArnParam', {
       parameterName: `/${this.stackName}/jd-arn`,
       stringValue: jobDefinition.jobDefinitionArn,
     });
@@ -52,6 +57,15 @@ export class BatchJobDefinitionRefStack extends cdk.Stack {
       parameterName: `/${this.stackName}/jd-name`,
       stringValue: jobDefinition.jobDefinitionName,
     });
+
+    if (process.env.CDKD_TEST_FAIL === 'true') {
+      const failing = new sqs.CfnQueue(this, 'FailingQueue', {
+        queueName: `${this.stackName}-failing-queue`,
+        messageRetentionPeriod: 9999999,
+      });
+      // The role's subtree includes its default policy, the policy reader.
+      failing.node.addDependency(arnParam, submitter);
+    }
 
     new cdk.CfnOutput(this, 'JobDefinitionArn', { value: jobDefinition.jobDefinitionArn });
     new cdk.CfnOutput(this, 'SubmitterRoleName', { value: submitter.roleName });
