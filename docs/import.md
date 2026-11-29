@@ -589,9 +589,9 @@ of the same name.
 | CloudFormation | `AWS::CloudFormation::CustomResource`, `AWS::CloudFormation::WaitCondition`, `AWS::CloudFormation::WaitConditionHandle` |
 | CloudFront | `AWS::CloudFront::CloudFrontOriginAccessIdentity`, `AWS::CloudFront::OriginAccessControl` |
 | CloudWatch | `AWS::CloudWatch::AnomalyDetector` |
-| EC2 | `AWS::EC2::NetworkAclEntry`, `AWS::EC2::Route`, `AWS::EC2::SecurityGroupIngress`, `AWS::EC2::SubnetNetworkAclAssociation`, `AWS::EC2::SubnetRouteTableAssociation`, `AWS::EC2::VPCGatewayAttachment` |
+| EC2 | `AWS::EC2::NetworkAclEntry`, `AWS::EC2::Route`, `AWS::EC2::SecurityGroupIngress`, `AWS::EC2::SubnetNetworkAclAssociation`, `AWS::EC2::SubnetRouteTableAssociation`, `AWS::EC2::VPCGatewayAttachment`, `AWS::EC2::VPNGatewayRoutePropagation` |
 | EFS | `AWS::EFS::MountTarget` |
-| ELB v2 | `AWS::ElasticLoadBalancingV2::Listener` |
+| ELB v2 | `AWS::ElasticLoadBalancingV2::Listener`, `AWS::ElasticLoadBalancingV2::ListenerCertificate` |
 | EventBridge Scheduler | `AWS::Scheduler::Schedule` |
 | IAM | `AWS::IAM::AccessKey`, `AWS::IAM::Policy`, `AWS::IAM::UserToGroupAddition` |
 | Lambda | `AWS::Lambda::EventInvokeConfig`, `AWS::Lambda::EventSourceMapping`, `AWS::Lambda::MicrovmImage`, `AWS::Lambda::NetworkConnector`, `AWS::Lambda::Permission`, `AWS::Lambda::Url`, `AWS::Lambda::WebFunctionEndpoint`, `AWS::Lambda::WebFunctionRevision` |

@@ -165,6 +165,7 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
     'AWS::EC2::VPCEndpoint',
     '{"DnsEntries":"array","DnsOptions":"object","DnsOptions.PrivateDnsSpecifiedDomains":"array","NetworkInterfaceIds":"array","RouteTableIds":"array","SecurityGroupIds":"array","SubnetIds":"array","Tags":"array","Tags[]":"object"}',
   ],
+  ['AWS::EC2::VPNGatewayRoutePropagation', '{"RouteTableIds":"array"}'],
   [
     'AWS::ECR::Repository',
     '{"EncryptionConfiguration":"object","ImageScanningConfiguration":"object","ImageTagMutabilityExclusionFilters":"array","ImageTagMutabilityExclusionFilters[]":"object","LifecyclePolicy":"object","Tags":"array","Tags[]":"object"}',

@@ -58,6 +58,8 @@ export { AgentCoreEvaluatorProvider } from './providers/agentcore-evaluator-prov
 export { StepFunctionsProvider } from './providers/stepfunctions-provider.js';
 export { ECSProvider } from './providers/ecs-provider.js';
 export { ELBv2Provider } from './providers/elbv2-provider.js';
+export { ELBv2ListenerCertificateProvider } from './providers/elbv2-listener-certificate-provider.js';
+export { EC2VPNGatewayRoutePropagationProvider } from './providers/ec2-vpn-gateway-route-propagation-provider.js';
 export { RDSProvider } from './providers/rds-provider.js';
 export { RDSDBProxyProvider } from './providers/rds-dbproxy-provider.js';
 export { RDSDBProxyEndpointProvider } from './providers/rds-dbproxy-endpoint-provider.js';

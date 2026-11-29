@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 100,
-    "wrapped": 92,
+    "classifiedCount": 102,
+    "wrapped": 94,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -242,6 +242,14 @@
       "unresolvedCallees": []
     },
     {
+      "file": "ec2-vpn-gateway-route-propagation-provider.ts",
+      "className": "EC2VPNGatewayRoutePropagationProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
       "file": "ecr-provider.ts",
       "className": "ECRProvider",
       "bucket": "wrapped",
@@ -268,6 +276,14 @@
     {
       "file": "elasticache-provider.ts",
       "className": "ElastiCacheProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "elbv2-listener-certificate-provider.ts",
+      "className": "ELBv2ListenerCertificateProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

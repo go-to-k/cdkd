@@ -1,0 +1,39 @@
+{
+  "resourceType": "AWS::EC2::VPNGatewayRoutePropagation",
+  "generatedAt": "2026-11-29",
+  "properties": [
+    "Id",
+    "RouteTableIds",
+    "VpnGatewayId"
+  ],
+  "readOnlyProperties": [
+    "Id"
+  ],
+  "createOnlyProperties": [],
+  "createOnlyPropertyPaths": [],
+  "primaryIdentifier": [
+    "Id"
+  ],
+  "definitionShapes": {
+    "#top": {
+      "Id": "scalar",
+      "RouteTableIds": "array",
+      "VpnGatewayId": "scalar"
+    }
+  },
+  "definitionRequired": {
+    "#top": [
+      "RouteTableIds",
+      "VpnGatewayId"
+    ]
+  },
+  "propertyShapes": {
+    "RouteTableIds": "array"
+  },
+  "propertyTypes": {
+    "Id": "string",
+    "RouteTableIds": "array",
+    "RouteTableIds[]": "string",
+    "VpnGatewayId": "string"
+  }
+}

@@ -79,6 +79,8 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     StepFunctionsProvider,
     ECSProvider,
     ELBv2Provider,
+    ELBv2ListenerCertificateProvider,
+    EC2VPNGatewayRoutePropagationProvider,
     RDSProvider,
     RDSDBProxyProvider,
     RDSDBProxyEndpointProvider,
@@ -203,6 +205,11 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   registry.register('AWS::EC2::Instance', ec2Provider);
   registry.register('AWS::EC2::NetworkAcl', ec2Provider);
   registry.register('AWS::EC2::NetworkAclEntry', ec2Provider);
+  // go-to-k/cdkd#7236: NON_PROVISIONABLE in Cloud Control; its own provider.
+  registry.register(
+    'AWS::EC2::VPNGatewayRoutePropagation',
+    new EC2VPNGatewayRoutePropagationProvider()
+  );
   registry.register('AWS::EC2::SubnetNetworkAclAssociation', ec2Provider);
   registry.register('AWS::EC2::VPCEndpoint', new EC2VPCEndpointProvider());
 
@@ -243,6 +250,11 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   registry.register('AWS::ElasticLoadBalancingV2::LoadBalancer', elbv2Provider);
   registry.register('AWS::ElasticLoadBalancingV2::TargetGroup', elbv2Provider);
   registry.register('AWS::ElasticLoadBalancingV2::Listener', elbv2Provider);
+  // go-to-k/cdkd#7236: NON_PROVISIONABLE in Cloud Control; its own provider.
+  registry.register(
+    'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+    new ELBv2ListenerCertificateProvider()
+  );
 
   // RDS
   const rdsProvider = new RDSProvider();

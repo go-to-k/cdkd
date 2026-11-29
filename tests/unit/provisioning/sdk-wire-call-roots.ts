@@ -165,6 +165,16 @@ export const CALL_ROOTS: Record<string, CallRoots> = {
       PutUserPolicyCommand: PER_ITEM('Policies', 'PolicyName'),
     },
   },
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate': {
+    repeated: {
+      AddListenerCertificatesCommand: PER_ITEM('Certificates', 'CertificateArn'),
+    },
+  },
+  'AWS::EC2::VPNGatewayRoutePropagation': {
+    repeated: {
+      EnableVgwRoutePropagationCommand: PER_ITEM('RouteTableIds', 'RouteTableId'),
+    },
+  },
   'AWS::IAM::UserToGroupAddition': {
     repeated: {
       AddUserToGroupCommand: PER_ITEM('Users', 'UserName'),

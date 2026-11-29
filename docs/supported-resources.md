@@ -65,12 +65,12 @@ part of the type name.
 | DLM | `AWS::DLM::LifecyclePolicy` |
 | DocDB | `AWS::DocDB::DBCluster`, `AWS::DocDB::DBInstance`, `AWS::DocDB::DBSubnetGroup` |
 | DynamoDB | `AWS::DynamoDB::GlobalTable`, `AWS::DynamoDB::Table` |
-| EC2 | `AWS::EC2::EIP`, `AWS::EC2::Instance`, `AWS::EC2::InternetGateway`, `AWS::EC2::NatGateway`, `AWS::EC2::NetworkAcl`, `AWS::EC2::NetworkAclEntry`, `AWS::EC2::Route`, `AWS::EC2::RouteTable`, `AWS::EC2::SecurityGroup`, `AWS::EC2::SecurityGroupIngress`, `AWS::EC2::Subnet`, `AWS::EC2::SubnetNetworkAclAssociation`, `AWS::EC2::SubnetRouteTableAssociation`, `AWS::EC2::VPC`, `AWS::EC2::VPCEndpoint`, `AWS::EC2::VPCGatewayAttachment` |
+| EC2 | `AWS::EC2::EIP`, `AWS::EC2::Instance`, `AWS::EC2::InternetGateway`, `AWS::EC2::NatGateway`, `AWS::EC2::NetworkAcl`, `AWS::EC2::NetworkAclEntry`, `AWS::EC2::Route`, `AWS::EC2::RouteTable`, `AWS::EC2::SecurityGroup`, `AWS::EC2::SecurityGroupIngress`, `AWS::EC2::Subnet`, `AWS::EC2::SubnetNetworkAclAssociation`, `AWS::EC2::SubnetRouteTableAssociation`, `AWS::EC2::VPC`, `AWS::EC2::VPCEndpoint`, `AWS::EC2::VPCGatewayAttachment`, `AWS::EC2::VPNGatewayRoutePropagation` |
 | ECR | `AWS::ECR::Repository` |
 | ECS | `AWS::ECS::Cluster`, `AWS::ECS::Service`, `AWS::ECS::TaskDefinition` |
 | EFS | `AWS::EFS::AccessPoint`, `AWS::EFS::FileSystem`, `AWS::EFS::MountTarget` |
 | ElastiCache | `AWS::ElastiCache::CacheCluster`, `AWS::ElastiCache::SubnetGroup` |
-| ElasticLoadBalancingV2 | `AWS::ElasticLoadBalancingV2::Listener`, `AWS::ElasticLoadBalancingV2::LoadBalancer`, `AWS::ElasticLoadBalancingV2::TargetGroup` |
+| ElasticLoadBalancingV2 | `AWS::ElasticLoadBalancingV2::Listener`, `AWS::ElasticLoadBalancingV2::ListenerCertificate`, `AWS::ElasticLoadBalancingV2::LoadBalancer`, `AWS::ElasticLoadBalancingV2::TargetGroup` |
 | EMR | `AWS::EMR::Cluster`, `AWS::EMR::InstanceFleetConfig`, `AWS::EMR::InstanceGroupConfig` |
 | Events | `AWS::Events::Archive`, `AWS::Events::EventBus`, `AWS::Events::Rule` |
 | FSx | `AWS::FSx::FileSystem` |
@@ -186,7 +186,7 @@ cdkd will not add SDK providers for these. Use the successor.
 | `AWS::WAF::*` (WAF Classic) | Support ended 2025-09-30. Use `AWS::WAFv2::*`: `WebACL` has an SDK provider, the rest use Cloud Control. |
 | `AWS::WAFRegional::*` | Same WAF Classic family and end of support. |
 | `AWS::CodeStar::GitHubRepository` | AWS CodeStar was discontinued 2024-07-31. |
-| `AWS::AppMesh::*` | End of life announced for 2026-09-30. Use ECS Service Connect or VPC Lattice. |
+| `AWS::AppMesh::*`: `AWS::AppMesh::GatewayRoute`, `AWS::AppMesh::Mesh`, `AWS::AppMesh::Route`, `AWS::AppMesh::VirtualGateway`, `AWS::AppMesh::VirtualNode`, `AWS::AppMesh::VirtualRouter`, `AWS::AppMesh::VirtualService` | End of life announced for 2026-09-30. Use ECS Service Connect or VPC Lattice. |
 | `AWS::Elasticsearch::Domain` | Superseded by `AWS::OpenSearchService::Domain`, which uses Cloud Control. |
 | `AWS::RDS::DBSecurityGroup`, `AWS::RDS::DBSecurityGroupIngress` | EC2-Classic only; EC2-Classic retired 2022-08-15. Use VPC security groups. |
 | `AWS::ElastiCache::SecurityGroup`, `AWS::ElastiCache::SecurityGroupIngress` | Same EC2-Classic family. |

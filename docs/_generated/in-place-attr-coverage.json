@@ -1,15 +1,15 @@
 {
   "specVersion": "0.1.235",
   "summary": {
-    "sdkTypes": 131,
-    "sdkPairs": 390,
+    "sdkTypes": 133,
+    "sdkPairs": 392,
     "sdkMoving": 86,
-    "ccTypes": 1584,
-    "ccPairs": 5545,
+    "ccTypes": 1582,
+    "ccPairs": 5543,
     "ccByRule": {
       "no-in-place-update": 974,
       "creation-timestamp": 381,
-      "own-identity": 816,
+      "own-identity": 814,
       "primary-identifier": 485,
       "arn-template": 96,
       "update-timestamp": 372,
@@ -1091,6 +1091,12 @@
       "reason": "internet or VPN gateway, whichever is attached"
     },
     {
+      "type": "AWS::EC2::VPNGatewayRoutePropagation",
+      "attribute": "Id",
+      "verdict": "never",
+      "reason": "the physical id, which an in-place update keeps"
+    },
+    {
       "type": "AWS::ECR::Repository",
       "attribute": "Arn",
       "verdict": "never",
@@ -1221,6 +1227,12 @@
       "attribute": "ListenerArn",
       "verdict": "never",
       "reason": "an id AWS mints at create, fixed for the resource life"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+      "attribute": "Id",
+      "verdict": "never",
+      "reason": "the physical id, which an in-place update keeps"
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",

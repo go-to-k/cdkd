@@ -649,6 +649,12 @@ export const MEMBER_RENAMES: Record<string, TypeRenames> = {
       Policies: ['PutUserPolicyCommand'],
     },
   },
+  'AWS::EC2::VPNGatewayRoutePropagation': {
+    members: {
+      RouteTableIds: ['RouteTableId'],
+      VpnGatewayId: ['GatewayId'],
+    },
+  },
   'AWS::IAM::UserToGroupAddition': {
     members: {
       Users: ['UserName'],

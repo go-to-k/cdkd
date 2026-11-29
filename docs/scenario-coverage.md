@@ -343,6 +343,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`legacy-synthesizer-assets`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/legacy-synthesizer-assets/)
 - [`lightsail-alarm-throttle`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lightsail-alarm-throttle/)
 - [`list-parameters`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/list-parameters/)
+- [`listener-cert-vgw-propagation`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/listener-cert-vgw-propagation/)
 - [`local-aws-emulator`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-aws-emulator/)
 - [`local-engine-role-identity`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-engine-role-identity/)
 - [`local-start-agentcore`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-start-agentcore/)

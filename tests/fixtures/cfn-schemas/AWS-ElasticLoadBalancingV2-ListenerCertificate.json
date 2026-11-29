@@ -1,0 +1,49 @@
+{
+  "resourceType": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+  "generatedAt": "2026-11-29",
+  "properties": [
+    "Certificates",
+    "Id",
+    "ListenerArn"
+  ],
+  "readOnlyProperties": [
+    "Id"
+  ],
+  "createOnlyProperties": [
+    "ListenerArn"
+  ],
+  "createOnlyPropertyPaths": [
+    [
+      "ListenerArn"
+    ]
+  ],
+  "primaryIdentifier": [
+    "Id"
+  ],
+  "nestedProperties": {
+    "Certificates": [
+      "CertificateArn"
+    ]
+  },
+  "nestedPropertyPaths": {
+    "Certificates": [
+      "CertificateArn"
+    ]
+  },
+  "definitionShapes": {
+    "#top": {
+      "ListenerArn": "scalar",
+      "Certificates": "array",
+      "Id": "scalar"
+    },
+    "Certificate": {
+      "CertificateArn": "scalar"
+    }
+  },
+  "definitionRequired": {
+    "#top": [
+      "Certificates",
+      "ListenerArn"
+    ]
+  }
+}
