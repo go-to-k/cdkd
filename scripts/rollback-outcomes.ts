@@ -3,24 +3,21 @@
  *
  * A row is an action the replay can decide for a journaled op
  * (`RollbackActionKind` for a completed op, `FailedOpActionKind` for a failed
- * one, both in `src/deployment/rollback-executor/types.ts`), plus the two
- * outcomes any arm can end in (`thrown`, `interrupted`). Each says what the
- * replay leaves in the stack's record and what the two callers then do with
- * the journal:
- *
- * - `auto` -- the automatic rollback (`deploy-engine/execute/rollback-after-failure.ts`)
- *   drops the journal only on no failure, no skip and no interrupt, and keeps
- *   every failed op left in `remainingFailedOps`.
- * - `cli`  -- `cdkd rollback` (`cli/commands/rollback/replay.ts`) pops the
- *   segment on no failure and no interrupt (a skip pops after its warning),
- *   and keeps a failed op only while it is in `remainingFailedOps`.
+ * one, both in `src/deployment/rollback-executor/types.ts`), plus the
+ * outcomes any arm can end in ({@link CROSS_OUTCOMES}). Each says, for each of
+ * the three replays that meet a journal ({@link Caller}), what it leaves in
+ * the stack's record and what it does with the journal. The three select
+ * different failed ops: the automatic rollback (`performRollback`) only
+ * journaled orphans, never-swapped replacements and delete-first re-creates;
+ * a plain `cdkd rollback` the same (`failedOpsToReplay`); `--revert-failed`
+ * all of them.
  *
  * `tests/unit/deployment/rollback-outcome-invariant.test.ts` runs every row
  * against a fake AWS and asserts the row: the journal decisions, whether the
  * record matches AWS, and that a record that does not match never loses its
- * journal (or, for `cdkd rollback`, loses it only after a recorded skip).
- * `scripts/gen-rollback-outcomes.ts --check` fails CI when an action kind has
- * no row, a row names no action kind, or the rendered table is stale.
+ * journal except for a reason the row declares ({@link OutcomeRow.dropOverMismatch}).
+ * `scripts/gen-rollback-outcomes.ts --check` fails CI when an action kind or a
+ * result field has no row, a row names nothing, or the rendered table is stale.
  */
 
 import type {
@@ -50,12 +47,34 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult, string> = {
   deletedOutsideOps: 'the skipped ops AWS reports gone: the skip already printed the remedy',
 };
 
-export type JournalDecision = 'keep' | 'drop';
+/**
+ * What a caller does with the journal after its replay: `drop` it (pop the
+ * segment), `keep` the whole segment, or (the automatic rollback after a
+ * clean replay) keep only the failed ops it did not settle, as a failed-only
+ * segment for `cdkd rollback --revert-failed`.
+ */
+export type JournalDecision = 'drop' | 'keep' | 'keep-failed';
+
+/**
+ * The three replays a journal meets: the automatic rollback
+ * (`performRollback`), a plain `cdkd rollback`, and `cdkd rollback
+ * --revert-failed`. They select different failed ops to replay.
+ */
+export type Caller = 'auto' | 'cli' | 'cliRevertFailed';
+export const CALLERS: readonly Caller[] = ['auto', 'cli', 'cliRevertFailed'];
 
 /** The outcomes any arm can end in, beside the classified actions. */
-export type CrossOutcome = 'thrown' | 'interrupted';
+export const CROSS_OUTCOMES = ['thrown', 'thrown-failed-op', 'deleted-outside', 'interrupted'] as const;
+export type CrossOutcome = (typeof CROSS_OUTCOMES)[number];
 
 export type OutcomeKey = RollbackActionKind | FailedOpActionKind | CrossOutcome;
+
+/** One caller's result: its journal decision, and whether the record then matches AWS. */
+export interface CallerOutcome {
+  decision: JournalDecision;
+  /** Every record names a resource AWS holds with the properties AWS reports, and every resource AWS holds is named. */
+  recordMatchesAws: boolean;
+}
 
 export interface OutcomeRow {
   /** Which replay meets it. */
@@ -64,215 +83,317 @@ export interface OutcomeRow {
   forward: string;
   /** What the replay sends to AWS and does to the record. */
   replay: string;
-  /** After the replay, the record agrees with AWS (or is absent, the resource gone). */
-  recordMatchesAws: boolean;
-  journal: { auto: JournalDecision; cli: JournalDecision };
+  callers: Record<Caller, CallerOutcome>;
   /**
-   * `cdkd rollback` drops the journal over a record that does not match AWS,
-   * after a `ROLLBACK_RESOURCE_SKIPPED` event and a warning (exit 2): the
-   * user ran the command and is told what was left.
+   * Why a caller may drop the journal over a record that does not match AWS:
+   * `recorded-skip` -- it recorded a `ROLLBACK_RESOURCE_SKIPPED` event and a
+   * warning (exit 2); `left-as-is` -- plain `cdkd rollback` did not replay the
+   * failed op and its preview named it `(left as-is) ... pass
+   * --revert-failed`. Any other drop over a mismatch fails the invariant.
    */
-  cliDropsAfterWarning?: true;
+  dropOverMismatch?: Partial<Record<Caller, 'recorded-skip' | 'left-as-is'>>;
 }
 
 export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
-  // ---- completed ops (`replay-completed.ts`) ----
-  delete: {
+  'delete': {
     pipeline: 'completed',
     forward: 'completed CREATE',
     replay: 'deletes the resource; drops the record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'delete-with-final-snapshot': {
     pipeline: 'completed',
     forward: 'completed CREATE under DeletionPolicy Snapshot',
     replay: 'takes the final snapshot (unless skipped), deletes the resource; drops the record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'orphan-retain': {
     pipeline: 'completed',
     forward: 'completed CREATE under DeletionPolicy Retain',
     replay: 'leaves the resource; drops the record and returns an orphan record the caller saves',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'orphan-flag': {
     pipeline: 'completed',
     forward: 'any op named by `cdkd rollback --orphan`',
     replay: 'leaves the resource; drops the record (the user asked it to leave management)',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
-  revert: {
+  'revert': {
     pipeline: 'completed',
     forward: 'completed in-place UPDATE',
     replay: 'updates the resource back to the previous properties; restores the previous record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'restore-policies': {
     pipeline: 'completed',
     forward: 'completed UPDATE that changed only DeletionPolicy / UpdateReplacePolicy',
     replay: 'sends nothing; restores the previous policies on the record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'reverse-replacement': {
     pipeline: 'completed',
     forward: 'completed replacement (old resource deleted)',
     replay: 're-creates the old resource, deletes the new one; records the re-created resource',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'reverse-replacement-readopt': {
     pipeline: 'completed',
     forward: 'completed replacement that retained the old copy',
     replay: 'deletes the new resource; points the record back at the retained old one',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'skip-already-done': {
     pipeline: 'completed',
     forward: 'op a previous replay (or a manual fix) already reverted',
     replay: 'sends nothing; leaves the record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'skip-mismatch': {
     pipeline: 'completed',
-    forward: "CREATE whose record now names another physical id (a later attempt's)",
-    replay: "sends nothing; leaves the record; the op's own resource is not proven gone",
-    recordMatchesAws: false,
-    journal: { auto: 'keep', cli: 'drop' },
-    cliDropsAfterWarning: true,
+    forward: 'CREATE whose record now names another physical id (a later attempt\'s)',
+    replay: 'sends nothing; leaves the record; the op\'s own resource is not proven gone',
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'recorded-skip', cliRevertFailed: 'recorded-skip' },
   },
   'skip-absent': {
     pipeline: 'completed',
     forward: 'UPDATE whose record is no longer in state',
     replay: 'sends nothing; the updated resource stays as the forward left it, unrecorded',
-    recordMatchesAws: false,
-    journal: { auto: 'keep', cli: 'drop' },
-    cliDropsAfterWarning: true,
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'recorded-skip', cliRevertFailed: 'recorded-skip' },
   },
   'refuse-replacement-routing': {
     pipeline: 'completed',
     forward: 'completed replacement whose old type cannot be routed',
     replay: 'refuses (counted as a failure); leaves the record',
-    recordMatchesAws: true,
-    journal: { auto: 'keep', cli: 'keep' },
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: true },
+      cli: { decision: 'keep', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'keep', recordMatchesAws: true },
+    },
   },
   'unrecoverable-delete': {
     pipeline: 'completed',
     forward: 'completed DELETE',
     replay: 'sends nothing (a deleted resource cannot be restored); records the skip',
-    recordMatchesAws: true,
-    journal: { auto: 'keep', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
-
-  // ---- failed ops (`replay-failed.ts`) ----
   'revert-failed-update': {
     pipeline: 'failed',
     forward: 'failed UPDATE, partly applied',
     replay: 'updates the resource to the previous properties; restores the previous record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
+    dropOverMismatch: { cli: 'left-as-is' },
   },
   'delete-failed-create': {
     pipeline: 'failed',
     forward: 'failed CREATE that left a recorded resource',
     replay: 'deletes the resource; drops its own record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'delete-failed-create-with-final-snapshot': {
     pipeline: 'failed',
     forward: 'failed CREATE that left a recorded resource, under DeletionPolicy Snapshot',
     replay: 'takes the final snapshot (unless skipped), deletes the resource; drops its own record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'orphan-failed-create-retain': {
     pipeline: 'failed',
     forward: 'failed CREATE that left a recorded resource, under DeletionPolicy Retain',
     replay: 'leaves the resource; drops its own record and returns an orphan record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'skip-failed-unknown': {
     pipeline: 'failed',
     forward: 'failed CREATE that recorded no physical id (not applied, as far as cdkd knows)',
     replay: 'sends nothing; records the skip',
-    recordMatchesAws: true,
-    journal: { auto: 'keep', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'left-as-is', cliRevertFailed: 'recorded-skip' },
   },
   'skip-failed-noop': {
     pipeline: 'failed',
     forward: 'failed DELETE (the resource is still in place), or an op already handled',
     replay: 'sends nothing; leaves the record',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'skip-failed-replaced-deleted': {
     pipeline: 'failed',
     forward: 'failed delete-first replacement: the old resource is gone, the new one never came up',
     replay: 'sends nothing; records the skip',
-    recordMatchesAws: false,
-    journal: { auto: 'keep', cli: 'drop' },
-    cliDropsAfterWarning: true,
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'left-as-is', cliRevertFailed: 'recorded-skip' },
   },
   'recreate-failed-replaced-deleted': {
     pipeline: 'failed',
     forward: 'failed delete-first replacement of a type CloudFormation replaces delete-first',
     replay: 're-creates the old resource; records it',
-    recordMatchesAws: true,
-    journal: { auto: 'drop', cli: 'drop' },
+    callers: {
+      auto: { decision: 'drop', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'skip-failed-superseded': {
     pipeline: 'failed',
     forward: 'failed CREATE whose proven orphan later activity may own',
     replay: 'sends nothing (nothing deleted); records the skip',
-    recordMatchesAws: false,
-    journal: { auto: 'keep', cli: 'drop' },
-    cliDropsAfterWarning: true,
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'recorded-skip', cliRevertFailed: 'recorded-skip' },
   },
   'skip-failed-mismatch': {
     pipeline: 'failed',
     forward: 'failed CREATE whose recorded physical id the record no longer names',
     replay: 'sends nothing (nothing deleted); records the skip',
-    recordMatchesAws: false,
-    journal: { auto: 'keep', cli: 'drop' },
-    cliDropsAfterWarning: true,
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'left-as-is', cliRevertFailed: 'recorded-skip' },
   },
   'skip-failed-absent': {
     pipeline: 'failed',
     forward: 'failed UPDATE with no previous state, or no record',
     replay: 'sends nothing; records the skip',
-    recordMatchesAws: true,
-    journal: { auto: 'keep', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'left-as-is', cliRevertFailed: 'recorded-skip' },
   },
   'skip-failed-type-change': {
     pipeline: 'failed',
     forward: 'failed UPDATE that changed the Type (no in-place revert exists)',
     replay: 'sends nothing; records the skip',
-    recordMatchesAws: true,
-    journal: { auto: 'keep', cli: 'drop' },
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'left-as-is', cliRevertFailed: 'recorded-skip' },
   },
-
-  // ---- any arm ----
-  thrown: {
+  'thrown': {
     pipeline: 'any',
     forward: 'any op whose replay call AWS refuses',
     replay: 'counts a failure; leaves the record as it was',
-    recordMatchesAws: true,
-    journal: { auto: 'keep', cli: 'keep' },
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: true },
+      cli: { decision: 'keep', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'keep', recordMatchesAws: true },
+    },
   },
-  interrupted: {
+  'thrown-failed-op': {
     pipeline: 'any',
-    forward: 'any op the replay had not reached when interrupted (Ctrl-C)',
+    forward: 'a failed op whose revert call AWS refuses',
+    replay: 'counts a failure; the op stays pending, its record as it was',
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'keep', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'left-as-is' },
+  },
+  'deleted-outside': {
+    pipeline: 'any',
+    forward: 'a failed UPDATE whose resource AWS reports gone (deleted outside cdkd)',
+    replay: 'sends nothing; records the skip, naming the resource deleted outside cdkd',
+    callers: {
+      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      cli: { decision: 'drop', recordMatchesAws: false },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
+    },
+    dropOverMismatch: { cli: 'left-as-is', cliRevertFailed: 'recorded-skip' },
+  },
+  'interrupted': {
+    pipeline: 'any',
+    forward: 'ops the replay had not reached when interrupted (Ctrl-C)',
     replay: 'stops; every unreached op stays pending, its record as the forward left it',
-    recordMatchesAws: true,
-    journal: { auto: 'keep', cli: 'keep' },
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: true },
+      cli: { decision: 'keep', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'keep', recordMatchesAws: true },
+    },
   },
 };

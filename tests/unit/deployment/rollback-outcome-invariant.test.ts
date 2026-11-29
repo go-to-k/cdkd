@@ -38,15 +38,20 @@ import {
   type CompletedOperation,
   type FailedOperation,
   type RollbackExecutorContext,
-  type RollbackReplayResult,
-  type FailedOpReplayResult,
 } from '../../../src/deployment/rollback-executor.js';
+import {
+  performRollback,
+  type RollbackDeps,
+} from '../../../src/deployment/deploy-engine/rollback.js';
+import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
+import { failedOpsToReplay } from '../../../src/cli/commands/rollback/render.js';
 import type { DeploymentEvent } from '../../../src/types/deployment-events.js';
-import type { ResourceState } from '../../../src/types/state.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import {
   ROLLBACK_OUTCOMES,
   type OutcomeKey,
+  type Caller,
   type OutcomeRow,
   type JournalDecision,
 } from '../../../scripts/rollback-outcomes.js';
@@ -129,7 +134,8 @@ interface Scenario {
   /** Live physical ids the user asked to leave management (`--orphan`). */
   unmanaged?: string[];
   throwOn?: Array<'create' | 'update' | 'delete'>;
-  interrupt?: boolean;
+  /** The replay is interrupted after this many of its interrupt polls. */
+  interruptAfter?: number;
 }
 
 const A1 = { a: 1 };
@@ -323,10 +329,11 @@ const SCENARIOS: Record<OutcomeKey, () => Scenario> = {
     state: { C: rec('C-1', A1, { deletionPolicy: 'Retain' }) },
     seed: (aws) => aws.seed('C-1', A1),
   }),
+  // The create may have made something before failing; nothing names it.
   'skip-failed-unknown': () => ({
     failed: [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', attemptedProperties: A1 }],
     state: {},
-    seed: () => {},
+    seed: (aws) => aws.seed('C-unrecorded', A1),
   }),
   'skip-failed-noop': () => ({
     failed: [{ logicalId: 'D', changeType: 'DELETE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'D-1', previousState: rec('D-1', A1) }],
@@ -396,7 +403,8 @@ const SCENARIOS: Record<OutcomeKey, () => Scenario> = {
       { logicalId: 'U', changeType: 'UPDATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'U-1', attemptedProperties: A2 },
     ],
     state: { U: rec('U-1', A1) },
-    seed: (aws) => aws.seed('U-1', A1),
+    // Partly applied, as a failed UPDATE may be.
+    seed: (aws) => aws.seed('U-1', A2),
   }),
   'skip-failed-type-change': () => ({
     failed: [
@@ -411,7 +419,8 @@ const SCENARIOS: Record<OutcomeKey, () => Scenario> = {
       },
     ],
     state: { U: rec('U-1', A1, { resourceType: 'AWS::SNS::Topic' }) },
-    seed: (aws) => aws.seed('U-1', A1, 'AWS::SNS::Topic'),
+    // Partly applied, as a failed UPDATE may be.
+    seed: (aws) => aws.seed('U-1', A2, 'AWS::SNS::Topic'),
   }),
 
   // ---- cross-cutting ----
@@ -431,8 +440,50 @@ const SCENARIOS: Record<OutcomeKey, () => Scenario> = {
     seed: (aws) => aws.seed('U-1', A2),
     throwOn: ['update'],
   }),
+  'thrown-failed-op': () => ({
+    failed: [
+      {
+        logicalId: 'U',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'U-1',
+        previousState: rec('U-1', A1),
+        attemptedProperties: A2,
+      },
+    ],
+    state: { U: rec('U-1', A1) },
+    seed: (aws) => aws.seed('U-1', A2),
+    throwOn: ['update'],
+  }),
+  // A failed UPDATE whose resource AWS reports gone (go-to-k/cdkd#6106).
+  'deleted-outside': () => ({
+    failed: [
+      {
+        logicalId: 'U',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'U-1',
+        previousState: rec('U-1', A1),
+        attemptedProperties: A2,
+      },
+    ],
+    state: { U: rec('U-1', A1) },
+    seed: () => {},
+  }),
+  // Two ops; the interrupt lands after the first.
   interrupted: () => ({
     completed: [
+      {
+        logicalId: 'V',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'V-1',
+        properties: A2,
+        previousState: rec('V-1', A1),
+      },
       {
         logicalId: 'U',
         changeType: 'UPDATE',
@@ -443,27 +494,31 @@ const SCENARIOS: Record<OutcomeKey, () => Scenario> = {
         previousState: rec('U-1', A1),
       },
     ],
-    state: { U: rec('U-1', A2) },
-    seed: (aws) => aws.seed('U-1', A2),
-    interrupt: true,
+    state: { U: rec('U-1', A2), V: rec('V-1', A2) },
+    seed: (aws) => {
+      aws.seed('U-1', A2);
+      aws.seed('V-1', A2);
+    },
+    interruptAfter: 1,
   }),
 };
 
 type Recorded = Omit<DeploymentEvent, 'timestamp'>;
 
+/** One caller's run of a scenario, on its own copy of AWS and the state. */
 interface Run {
   aws: FakeAws;
   state: Record<string, ResourceState>;
-  completed?: RollbackReplayResult;
-  failed?: FailedOpReplayResult;
+  decision: JournalDecision;
+  /** The failed ops this caller replayed (the rest it left as they are). */
+  replayedFailed: FailedOperation[];
+  /** Physical ids of the orphan records the replay returned. */
+  orphaned: string[];
+  warnings: number;
   events: Recorded[];
 }
 
-async function run(s: Scenario): Promise<Run> {
-  const aws = new FakeAws();
-  s.seed(aws);
-  for (const m of s.throwOn ?? []) aws.throwOn.add(m);
-  const events: Recorded[] = [];
+function fakeLogger(): RollbackExecutorContext['logger'] {
   const logger = {
     debug: vi.fn(),
     info: vi.fn(),
@@ -472,29 +527,126 @@ async function run(s: Scenario): Promise<Run> {
     setLevel: vi.fn(),
     child: () => logger,
   } as unknown as RollbackExecutorContext['logger'];
+  return logger;
+}
+
+function setUp(s: Scenario): { aws: FakeAws; state: Record<string, ResourceState>; events: Recorded[] } {
+  const aws = new FakeAws();
+  s.seed(aws);
+  for (const m of s.throwOn ?? []) aws.throwOn.add(m);
+  return { aws, state: structuredClone(s.state), events: [] };
+}
+
+/** Polls the replay's interrupt check; true from the `interruptAfter + 1`th poll on. */
+function interruptAfter(s: Scenario): () => boolean {
+  let polls = 0;
+  return () => s.interruptAfter !== undefined && polls++ >= s.interruptAfter;
+}
+
+/**
+ * The automatic rollback, through its real entry (`performRollback`), and
+ * the journal decision `execute/rollback-after-failure.ts` reaches from its
+ * result: the whole segment is kept on a failure, skip or interrupt; after a
+ * clean rollback the failed ops it did not settle are re-written as a
+ * failed-only segment (`settle.ts`) for `cdkd rollback --revert-failed`.
+ */
+async function runAuto(s: Scenario): Promise<Run> {
+  const { aws, state, events } = setUp(s);
+  const interrupted = interruptAfter(s);
+  const secretsRun = new SecretsRunState();
+  const deps = {
+    options: { eventRecorder: { runId: 'run-1' }, skipFinalSnapshot: true },
+    logger: fakeLogger(),
+    providerRegistry: {
+      getProviderFor: () => ({ provider: aws.provider, provisionedBy: 'sdk' }),
+    },
+    stackRegion: 'us-east-1',
+    recordEvent: (e: Recorded) => events.push(e),
+    recordedImports: () => [],
+    recordedOutputReads: () => [],
+    crossStackReadKeyNormalizer: () => (name: string) => name,
+    secretsRun: () => secretsRun,
+    userInterrupted: interrupted,
+  } as unknown as RollbackDeps;
+  const previous: StackState = {
+    version: 10,
+    stackName: 'S',
+    region: 'us-east-1',
+    resources: structuredClone(s.state),
+    outputs: {},
+    lastModified: 0,
+  };
+  const failed = s.failed ?? [];
+  const result = await performRollback(deps, s.completed ?? [], state, 'S', previous, failed);
+  const clean = result.failures === 0 && result.skipped === 0 && !result.interrupted;
+  const remaining = new Set(result.remainingFailedOps.map((op) => op.logicalId));
+  return {
+    aws,
+    state,
+    events,
+    decision: !clean ? 'keep' : remaining.size > 0 ? 'keep-failed' : 'drop',
+    replayedFailed: failed.filter((op) => !remaining.has(op.logicalId)),
+    orphaned: result.orphaned.map((o) => o.state.physicalId),
+    warnings: result.warnings,
+  };
+}
+
+/**
+ * `cdkd rollback` (`cli/commands/rollback/replay.ts`): the failed ops
+ * `failedOpsToReplay` selects (all of them under `--revert-failed`), then the
+ * completed ops; the segment pops on no failure and no interrupt, dropping
+ * the failed ops it left as they are.
+ */
+async function runCli(s: Scenario, revertFailed: boolean): Promise<Run> {
+  const { aws, state, events } = setUp(s);
   const ctx: RollbackExecutorContext = {
     region: 'us-east-1',
-    logger,
+    logger: fakeLogger(),
     providerRegistry: {
       getProviderFor: () => ({ provider: aws.provider, provisionedBy: 'sdk' }),
     } as unknown as RollbackExecutorContext['providerRegistry'],
     recordEvent: (e) => events.push(e),
     skipFinalSnapshot: true,
   };
-  const state = structuredClone(s.state);
-  const isInterrupted = () => s.interrupt === true;
-  const out: Run = { aws, state, events };
-  if (s.failed) {
-    out.failed = await replayFailedOperations(s.failed, state, 'S', ctx, { isInterrupted });
+  const isInterrupted = interruptAfter(s);
+  const toReplay = failedOpsToReplay(s.failed ?? [], revertFailed);
+  let failures = 0;
+  let interrupted = false;
+  let warnings = 0;
+  const orphaned: string[] = [];
+  if (toReplay.length > 0) {
+    const r = await replayFailedOperations(toReplay, state, 'S', ctx, { isInterrupted });
+    failures += r.failures;
+    warnings += r.warnings;
+    interrupted ||= r.interrupted;
+    orphaned.push(...r.orphaned.map((o) => o.state.physicalId));
   }
-  if (s.completed) {
-    out.completed = await replayRollback(s.completed, state, 'S', ctx, {
+  if (!interrupted && s.completed) {
+    const r = await replayRollback(s.completed, state, 'S', ctx, {
       orphanLogicalIds: s.orphanLogicalIds,
       isInterrupted,
     });
+    failures += r.failures;
+    warnings += r.warnings;
+    interrupted ||= r.interrupted;
+    orphaned.push(...r.orphaned.map((o) => o.state.physicalId));
   }
-  return out;
+  return {
+    aws,
+    state,
+    events,
+    decision: failures === 0 && !interrupted ? 'drop' : 'keep',
+    replayedFailed: toReplay,
+    orphaned,
+    warnings,
+  };
 }
+
+const CALLERS: Record<Caller, (s: Scenario) => Promise<Run>> = {
+  auto: runAuto,
+  cli: (s) => runCli(s, false),
+  cliRevertFailed: (s) => runCli(s, true),
+};
 
 /** Disagreements between the record and AWS after the replay (rules 1-2). */
 function disagreements(r: Run, s: Scenario): string[] {
@@ -508,50 +660,23 @@ function disagreements(r: Run, s: Scenario): string[] {
       out.push(`${id}: record ${JSON.stringify(record.properties)} != AWS ${JSON.stringify(hit.props)}`);
     }
   }
-  for (const o of [...(r.completed?.orphaned ?? []), ...(r.failed?.orphaned ?? [])]) {
-    named.add(o.state.physicalId);
-  }
+  // An orphan record the caller saves on `StackState.orphans` names it too.
+  for (const id of r.orphaned) named.add(id);
   for (const id of r.aws.live.keys()) {
     if (!named.has(id)) out.push(`AWS holds ${id}, which no record names`);
   }
   return out;
 }
 
-/**
- * The automatic rollback's decision (`execute/rollback-after-failure.ts`):
- * the journal is dropped only on no failure, no skip and no interrupt, and a
- * failed op stays while it is in `remainingFailedOps`.
- */
-function autoDecision(r: Run): JournalDecision {
-  const results = [r.completed, r.failed].filter((x) => x !== undefined);
-  const kept =
-    results.some((x) => x.failures > 0 || x.skipped > 0 || x.interrupted) ||
-    (r.failed?.remainingFailedOps.length ?? 0) > 0;
-  return kept ? 'keep' : 'drop';
-}
-
-/**
- * `cdkd rollback`'s decision (`cli/commands/rollback/replay.ts`): the segment
- * pops on no failure and no interrupt; a failed op stays only while it is in
- * `remainingFailedOps`. A skip pops after its warning.
- */
-function cliDecision(r: Run): JournalDecision {
-  const results = [r.completed, r.failed].filter((x) => x !== undefined);
-  const kept =
-    results.some((x) => x.failures > 0 || x.interrupted) ||
-    (r.failed?.remainingFailedOps.length ?? 0) > 0;
-  return kept ? 'keep' : 'drop';
-}
-
-function warned(r: Run): boolean {
-  const warnings = (r.completed?.warnings ?? 0) + (r.failed?.warnings ?? 0);
-  return warnings > 0 && r.events.some((e) => e.eventType === 'ROLLBACK_RESOURCE_SKIPPED');
+/** A sentinel the decisions are compared through, so a row reads in one line. */
+function observed(r: Run, s: Scenario): { decision: JournalDecision; recordMatchesAws: boolean } {
+  return { decision: r.decision, recordMatchesAws: disagreements(r, s).length === 0 };
 }
 
 /** A source file with its line comments removed and whitespace collapsed. */
 function squashed(repoPath: string): string {
   return readFileSync(resolve(__dirname, '../../..', repoPath), 'utf8')
-    .replace(/\/\/[^\n]*/g, '')
+    .replace(/^\s*\/\/[^\n]*/gm, '')
     .replace(/\s+/g, ' ');
 }
 
@@ -560,50 +685,67 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
     expect(Object.keys(SCENARIOS).sort()).toEqual(Object.keys(ROLLBACK_OUTCOMES).sort());
   });
 
-  // `autoDecision` / `cliDecision` model the callers; a caller that changes
-  // its rule must change the model (and so the rows) with it.
+  // The journal decisions above model the callers; a caller that changes its
+  // rule must change the model (and so the rows) with it.
   it('the modelled journal rules are still the callers’ rules', () => {
     expect(squashed('src/deployment/deploy-engine/execute/rollback-after-failure.ts')).toContain(
       'autoRollbackClean = autoRollbackJournaled && rollbackResult.failures === 0 && ' +
         'rollbackResult.skipped === 0 && !rollbackResult.interrupted;'
     );
+    expect(squashed('src/deployment/deploy-engine/execute/rollback-after-failure.ts')).toContain(
+      'rollbackRemainingFailedOps = rollbackResult.remainingFailedOps;'
+    );
+    expect(squashed('src/deployment/deploy-engine/rollback/settle.ts')).toContain(
+      "if (revertable.length === 0) return true; const kept = await writeRollbackJournalSegment( deps, stackName, [], revertable, 'auto-rollback-clean',"
+    );
     expect(squashed('src/cli/commands/rollback/replay.ts')).toContain(
       'if (result.interrupted) { interrupted = true; break; } if (result.failures > 0) { break; } ' +
         'await setup.stateBackend.popRollbackJournalSegment(stackName, region);'
     );
+    expect(squashed('src/cli/commands/rollback/replay.ts')).toContain(
+      'failedOpsToReplay(failedOps.replay, options.revertFailed === true)'
+    );
   });
 
   for (const [key, row] of Object.entries(ROLLBACK_OUTCOMES) as Array<[OutcomeKey, OutcomeRow]>) {
-    it(`${key}: the record matches AWS, or the journal is kept`, async () => {
+    describe(key, () => {
       const s = SCENARIOS[key]();
-      // The scenario reaches the arm its row names, so a classifier change
-      // cannot move a row's case onto another arm unseen.
+
       if (row.pipeline !== 'any') {
-        const kind = s.failed
-          ? classifyFailedOp(s.failed[0]!, s.state, s.failed)
-          : classifyRollbackOp(s.completed![0]!, s.state, s.orphanLogicalIds ?? new Set());
-        expect(kind).toBe(key);
+        // The scenario reaches the arm its row names, so a classifier change
+        // cannot move a row's case onto another arm unseen.
+        it('reaches its arm', () => {
+          const kind = s.failed
+            ? classifyFailedOp(s.failed[0]!, s.state, s.failed)
+            : classifyRollbackOp(s.completed![0]!, s.state, s.orphanLogicalIds ?? new Set());
+          expect(kind).toBe(key);
+        });
       }
 
-      const r = await run(s);
-      const diff = disagreements(r, s);
+      for (const caller of Object.keys(CALLERS) as Caller[]) {
+        it(`${caller}: as the row says, and the record matches AWS or the journal stays`, async () => {
+          const r = await CALLERS[caller](s);
+          const diff = disagreements(r, s);
+          // Rule 4: the table says what this caller does.
+          expect(observed(r, s)).toEqual(row.callers[caller]);
 
-      // Rule 4: the table says what the callers do with this result.
-      expect({ auto: autoDecision(r), cli: cliDecision(r) }).toEqual({
-        auto: row.journal.auto,
-        cli: row.journal.cli,
-      });
-      // The table says whether the record agrees with AWS afterwards.
-      expect({ agrees: diff.length === 0, diff }).toMatchObject({ agrees: row.recordMatchesAws });
-
-      // Rule 3: an unresolved outcome is never the journal's last word.
-      if (diff.length > 0) {
-        expect(autoDecision(r)).toBe('keep');
-        if (cliDecision(r) === 'drop') {
-          expect(row.cliDropsAfterWarning).toBe(true);
-          expect(warned(r)).toBe(true);
-        }
+          // Rule 3: an unresolved outcome is never the journal's last word.
+          if (diff.length > 0 && r.decision === 'drop') {
+            const reason = row.dropOverMismatch?.[caller];
+            expect({ caller, diff, reason }).toMatchObject({ reason: expect.any(String) });
+            if (reason === 'recorded-skip') {
+              expect(r.warnings).toBeGreaterThan(0);
+              expect(r.events.some((e) => e.eventType === 'ROLLBACK_RESOURCE_SKIPPED')).toBe(true);
+            } else {
+              // Left as it is: the caller did not replay the op, and its
+              // preview names it `(left as-is)`.
+              expect(caller).toBe('cli');
+              expect(r.replayedFailed).not.toContain(s.failed?.[0]);
+            }
+          }
+        });
       }
     });
   }
 });
+

@@ -20,7 +20,7 @@ import {
   OUT_MD,
   type SourceHost,
 } from '../../../scripts/gen-rollback-outcomes.ts';
-import type { OutcomeRow } from '../../../scripts/rollback-outcomes.ts';
+import { CROSS_OUTCOMES, type OutcomeRow } from '../../../scripts/rollback-outcomes.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -30,8 +30,8 @@ export type FailedOpActionKind = 'skip-failed-noop';
 export interface RollbackReplayResult { failures: number; skipped: number }
 export interface FailedOpReplayResult extends RollbackReplayResult { remainingFailedOps: unknown[] }
 `;
-const COMPLETED = `switch (a) { case 'delete': break; case 'revert': break; }`;
-const FAILED = `switch (a) { case 'skip-failed-noop': break; }`;
+const COMPLETED = `switch (action) { case 'delete': break; case 'revert': break; }`;
+const FAILED = `switch (action) { case 'skip-failed-noop': break; }`;
 
 function host(over: Record<string, string> = {}): SourceHost {
   const files: Record<string, string> = {
@@ -47,20 +47,19 @@ function host(over: Record<string, string> = {}): SourceHost {
   };
 }
 
+const clean_ = { decision: 'drop', recordMatchesAws: true } as const;
 const row = (pipeline: OutcomeRow['pipeline']): OutcomeRow => ({
   pipeline,
   forward: 'f',
   replay: 'r',
-  recordMatchesAws: true,
-  journal: { auto: 'drop', cli: 'drop' },
+  callers: { auto: clean_, cli: clean_, cliRevertFailed: clean_ },
 });
 
 const ROWS: Record<string, OutcomeRow> = {
   delete: row('completed'),
   revert: row('completed'),
   'skip-failed-noop': row('failed'),
-  thrown: row('any'),
-  interrupted: row('any'),
+  ...Object.fromEntries(CROSS_OUTCOMES.map((k) => [k, row('any')])),
 };
 const FIELDS = { failures: 'x', skipped: 'x', remainingFailedOps: 'x' };
 
@@ -83,6 +82,19 @@ describe('gen-rollback-outcomes analyze', () => {
   it('a row under the wrong pipeline is a gap', () => {
     expect(analyze(host(), { ...ROWS, delete: row('failed') }, FIELDS).gaps).toEqual([
       "RollbackActionKind 'delete': its row says pipeline 'failed'",
+    ]);
+  });
+
+  it('a cross outcome under a replay pipeline is a gap', () => {
+    expect(analyze(host(), { ...ROWS, thrown: row('completed') }, FIELDS).gaps).toEqual([
+      "cross outcome 'thrown': its row says pipeline 'completed'",
+    ]);
+  });
+
+  it('a case in another switch does not count as dispatched', () => {
+    const completed = COMPLETED.replace("case 'revert': break; ", '') + " switch (other) { case 'revert': break; }";
+    expect(analyze(host({ [DISPATCH.completed.file]: completed }), ROWS, FIELDS).undispatched).toEqual([
+      `RollbackActionKind 'revert' has no case in ${DISPATCH.completed.file}`,
     ]);
   });
 
@@ -113,12 +125,12 @@ describe('gen-rollback-outcomes on the real tree', () => {
   it('is clean, and reads every action of both unions', () => {
     expect(analyze()).toEqual(clean);
     const report = buildReport();
-    // Floors: 13 completed-op actions, 12 failed-op actions, 2 cross outcomes
+    // Floors: 13 completed-op actions, 12 failed-op actions, 4 cross outcomes
     // and 12 result fields when this test was written. A parse that silently
     // reads less fails here before it can pass every row as clean.
     expect(report.rows.filter((r) => r.pipeline === 'completed').length).toBeGreaterThanOrEqual(13);
     expect(report.rows.filter((r) => r.pipeline === 'failed').length).toBeGreaterThanOrEqual(12);
-    expect(report.rows.filter((r) => r.pipeline === 'any').length).toBe(2);
+    expect(report.rows.filter((r) => r.pipeline === 'any').length).toBe(4);
     expect(report.resultFields.length).toBeGreaterThanOrEqual(12);
   });
 
