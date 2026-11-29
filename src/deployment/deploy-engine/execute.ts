@@ -380,11 +380,10 @@ async function executeDeploymentBody(
         engine.options,
         createUpdates,
         createUpdateIds,
-        changes,
-        createUpdateDeps
+        changes
       );
       const provisionNode = (node: { id: string; data: ResourceChange }): Promise<void> =>
-        approvalHold(node.id, () =>
+        approvalHold(node, () =>
           provisionCreateUpdateNode(
             run,
             createUpdates,

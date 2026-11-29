@@ -18,6 +18,11 @@ export function withNestedApprovalRelease<T>(release: () => void, fn: () => T): 
   return releaseStore.run(release, fn);
 }
 
+/** Runs `fn` with no release bound: a row that is not a nested row's write. */
+export function withoutNestedApprovalRelease<T>(fn: () => T): T {
+  return releaseStore.exit(fn);
+}
+
 /** The release bound for the nested row in flight, or `undefined` outside one. */
 export function getNestedApprovalRelease(): (() => void) | undefined {
   return releaseStore.getStore();

@@ -9,7 +9,10 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
-import { getNestedApprovalRelease } from '../../../src/deployment/nested-approval-scope.js';
+import {
+  getNestedApprovalRelease,
+  withNestedApprovalRelease,
+} from '../../../src/deployment/nested-approval-scope.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
@@ -266,6 +269,32 @@ describe('DeployEngine --require-approval with a nested-stack row (go-to-k/cdkd#
     await makeEngine(options).deploy(STACK_NAME, template);
     expect(releaseSeen).toBeUndefined();
     expect(order).toEqual(['update Marker', 'child done']);
+  });
+
+  it('only a gate row sees a release: inside a child, other rows never see the outer one', async () => {
+    const outer = vi.fn();
+    const seen: Record<string, unknown> = {};
+    siblingUpdate.mockImplementation((logicalId: string) => {
+      seen[logicalId] = getNestedApprovalRelease();
+      return Promise.resolve({ physicalId: 'pid' });
+    });
+    nestedUpdate.mockImplementation(async () => {
+      seen['Child'] = getNestedApprovalRelease();
+      getNestedApprovalRelease()!();
+      return { physicalId: 'child-pid' };
+    });
+    const template = arrange([
+      ['Child', NESTED],
+      ['Marker', 'AWS::SSM::Parameter'],
+    ]);
+    // As a child engine runs: inside its parent row's release.
+    await withNestedApprovalRelease(outer, () =>
+      makeEngine({ ...asking(), onApprovalSettled: outer }).deploy(STACK_NAME, template)
+    );
+    expect(seen['Marker']).toBeUndefined();
+    expect(seen['Child']).toBeTypeOf('function');
+    expect(seen['Child']).not.toBe(outer);
+    expect(outer).toHaveBeenCalledTimes(1);
   });
 
   it('a nested child itself reports its question settled to its parent', async () => {
