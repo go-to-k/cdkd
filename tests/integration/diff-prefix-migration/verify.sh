@@ -325,8 +325,16 @@ assert_gone "the failed deploy's new copy ${ROLE} survived its rollback" aws iam
 # src/deployment/rollback-executor/messages.ts). Phase 2f would collide with
 # it, so it is deleted here, as its remedy says.
 if ! gone_probe aws iam get-role --role-name "${KEPT}"; then
+  # Kept on purpose, not a failed delete: the rollback's Retain warning names it.
+  sed $'s/\x1b\\[[0-9;]*m//g' "${LOG_DIR}/deploy-fail.log" > "${LOG_DIR}/deploy-fail.plain"
+  grep -E "KeptRole[A-Za-z0-9]* \(AWS::IAM::Role\) has UpdateReplacePolicy: Retain — the replacement's new physical resource \(${KEPT}\) is RETAINED by this rollback" \
+    "${LOG_DIR}/deploy-fail.plain" >/dev/null \
+    || fail_with_log "${LOG_DIR}/deploy-fail.log" "${KEPT} survived the rollback without its UpdateReplacePolicy: Retain warning (a failed delete?)"
   echo "    ${KEPT}: kept by the rollback (UpdateReplacePolicy: Retain, as CloudFormation does); deleting it before phase 2f"
   delete_role "${KEPT}"
+  # IAM reads lag its writes: give the delete a few tries to show.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do gone_probe aws iam get-role --role-name "${KEPT}" && break; sleep 2; done
+  assert_gone "the kept ${KEPT} survivor was not deleted" aws iam get-role --role-name "${KEPT}"
 fi
 STATE_KEPT="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
   | jq -r '.resources | to_entries[] | select(.key | startswith("KeptRole")) | .value.physicalId')"
