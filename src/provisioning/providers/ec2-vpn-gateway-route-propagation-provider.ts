@@ -4,6 +4,7 @@ import {
   EnableVgwRoutePropagationCommand,
   DisableVgwRoutePropagationCommand,
   DescribeRouteTablesCommand,
+  DescribeVpnGatewaysCommand,
 } from '@aws-sdk/client-ec2';
 import { getLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -165,7 +166,11 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
 
   /**
    * Enable propagation, waiting out {@link GATEWAY_NOT_ATTACHED} for at most
-   * {@link VGW_NOT_ATTACHED_WAIT_MS}; Ctrl-C ends the wait.
+   * {@link VGW_NOT_ATTACHED_WAIT_MS} while an attachment can still arrive: the
+   * gateway lists one `attaching`, or none yet. A gateway whose attachments
+   * all read `detached` / `detaching` fails at once (a replaced gateway the
+   * attachment moved off), rather than holding the deploy for the whole wait.
+   * Ctrl-C ends the wait.
    */
   private async enable(gatewayId: string, routeTableId: string, logicalId: string): Promise<void> {
     const started = Date.now();
@@ -173,6 +178,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     let watch: ReturnType<typeof startInterruptWatch> | undefined;
     try {
       for (;;) {
+        if (watch?.isInterrupted()) throw watch.onInterrupted();
         try {
           await this.ec2Client.send(
             new EnableVgwRoutePropagationCommand({
@@ -186,6 +192,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
           if (name !== GATEWAY_NOT_ATTACHED || Date.now() - started >= VGW_NOT_ATTACHED_WAIT_MS) {
             throw error;
           }
+          if (!(await this.attachmentMayArrive(gatewayId))) throw error;
           watch ??= startInterruptWatch(`VPNGatewayRoutePropagation ${logicalId}`);
           if (watch.isInterrupted()) throw watch.onInterrupted();
           this.logger.debug(
@@ -198,6 +205,24 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     } finally {
       watch?.dispose();
     }
+  }
+
+  /**
+   * Whether the gateway can still become attached: an attachment reads
+   * `attaching`, or it lists none yet (the attachment's create has not been
+   * sent). A failed read answers true, so the bounded wait decides.
+   */
+  private async attachmentMayArrive(gatewayId: string): Promise<boolean> {
+    let states: string[];
+    try {
+      const resp = await this.ec2Client.send(
+        new DescribeVpnGatewaysCommand({ VpnGatewayIds: [gatewayId] })
+      );
+      states = (resp.VpnGateways?.[0]?.VpcAttachments ?? []).map((a) => String(a.State));
+    } catch {
+      return true;
+    }
+    return states.length === 0 || states.some((st) => st === 'attaching' || st === 'attached');
   }
 
   /** Disable propagation; a route table that is gone took its propagation. */

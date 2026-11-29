@@ -26,6 +26,21 @@ const childLogger = vi.hoisted(() => ({
   error: vi.fn(),
   child: vi.fn(),
 }));
+const interrupt = vi.hoisted(() => ({ on: false }));
+vi.mock('../../../../src/provisioning/interrupt-watch.js', async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import('../../../../src/provisioning/interrupt-watch.js')
+  >();
+  return {
+    ...actual,
+    startInterruptWatch: (what: string) => ({
+      isInterrupted: () => interrupt.on,
+      onInterrupted: () => new actual.InterruptedWaitError(what),
+      dispose: () => undefined,
+    }),
+  };
+});
+
 vi.mock('../../../../src/utils/logger.js', () => ({
   getLogger: () => ({ child: () => childLogger }),
 }));
@@ -68,6 +83,7 @@ describe('EC2VPNGatewayRoutePropagationProvider (#7236)', () => {
   let provider: TestProvider;
   beforeEach(() => {
     vi.useRealTimers();
+    interrupt.on = false;
     clientRegion.value = 'us-east-1';
     ec2Send.mockResolvedValue({});
     provider = new TestProvider();
@@ -102,23 +118,70 @@ describe('EC2VPNGatewayRoutePropagationProvider (#7236)', () => {
       expect(ec2Send).not.toHaveBeenCalled();
     });
 
-    it('waits out Gateway.NotAttached and then enables', async () => {
-      ec2Send
-        .mockRejectedValueOnce(named('Gateway.NotAttached'))
-        .mockRejectedValueOnce(named('Gateway.NotAttached'))
-        .mockResolvedValueOnce({});
+    /**
+     * Answers each Enable from `enables` in turn (an Error rejects) and every
+     * DescribeVpnGateways with the attachment `states`.
+     */
+    const answer = (enables: Array<Error | object>, states: string[]): void => {
+      let i = 0;
+      ec2Send.mockImplementation((cmd: Cmd) => {
+        if (cmd.constructor.name === 'DescribeVpnGatewaysCommand') {
+          return Promise.resolve({
+            VpnGateways: [{ VpcAttachments: states.map((State) => ({ State, VpcId: 'vpc-1' })) }],
+          });
+        }
+        const next = enables[Math.min(i++, enables.length - 1)]!;
+        return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+      });
+    };
+    const enables = (): string[] => calls().filter((c) => c.startsWith('Enable'));
+
+    it.each([[['attaching']], [[]], [['detached', 'attaching']]])(
+      'waits out Gateway.NotAttached while an attachment can arrive (%j), then enables',
+      async (states) => {
+        answer([named('Gateway.NotAttached'), named('Gateway.NotAttached'), {}], states);
+        await provider.create('Prop', TYPE, props('rtb-1'));
+        expect(enables()).toEqual([`Enable ${VGW} rtb-1`, `Enable ${VGW} rtb-1`, `Enable ${VGW} rtb-1`]);
+        expect(provider.sleeps).toEqual([2000, 4000]);
+      }
+    );
+
+    it.each([[['detached']], [['detaching']]])(
+      'fails at once on Gateway.NotAttached when the gateway is %j (no wait)',
+      async (states) => {
+        answer([named('Gateway.NotAttached')], states);
+        await expect(provider.create('Prop', TYPE, props('rtb-1'))).rejects.toThrow(
+          /Failed to create VPNGatewayRoutePropagation Prop/
+        );
+        expect(enables()).toHaveLength(1);
+        expect(provider.sleeps).toEqual([]);
+      }
+    );
+
+    it('keeps waiting when the gateway read fails (the bounded wait decides)', async () => {
+      let i = 0;
+      ec2Send.mockImplementation((cmd: Cmd) =>
+        cmd.constructor.name === 'DescribeVpnGatewaysCommand'
+          ? Promise.reject(named('RequestLimitExceeded'))
+          : i++ === 0
+            ? Promise.reject(named('Gateway.NotAttached'))
+            : Promise.resolve({})
+      );
       await provider.create('Prop', TYPE, props('rtb-1'));
-      expect(calls()).toEqual([
-        `Enable ${VGW} rtb-1`,
-        `Enable ${VGW} rtb-1`,
-        `Enable ${VGW} rtb-1`,
-      ]);
-      expect(provider.sleeps).toEqual([2000, 4000]);
+      expect(provider.sleeps).toEqual([2000]);
+    });
+
+    it('ends the Gateway.NotAttached wait on Ctrl-C, before any sleep', async () => {
+      interrupt.on = true;
+      answer([named('Gateway.NotAttached')], ['attaching']);
+      await expect(provider.create('Prop', TYPE, props('rtb-1'))).rejects.toThrow(/interrupt/i);
+      expect(enables()).toHaveLength(1);
+      expect(provider.sleeps).toEqual([]);
     });
 
     it('gives up on Gateway.NotAttached once the wait budget is spent', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
-      ec2Send.mockRejectedValue(named('Gateway.NotAttached'));
+      answer([named('Gateway.NotAttached')], ['attaching']);
       await expect(provider.create('Prop', TYPE, props('rtb-1'))).rejects.toThrow(
         /Failed to create VPNGatewayRoutePropagation Prop/
       );
@@ -192,6 +255,12 @@ describe('EC2VPNGatewayRoutePropagationProvider (#7236)', () => {
         RouteTableIds: 'junk',
       });
       expect(calls()).toEqual([`Enable ${VGW} rtb-1`]);
+      expect(childLogger.warn).toHaveBeenCalledWith(expect.stringContaining('only the template'));
+    });
+
+    it('meets a record without a gateway with enables alone (never a Disable without one)', async () => {
+      await provider.update('Prop', 'Prop-1', TYPE, props('rtb-2'), { RouteTableIds: ['rtb-1'] });
+      expect(calls()).toEqual([`Enable ${VGW} rtb-2`]);
       expect(childLogger.warn).toHaveBeenCalledWith(expect.stringContaining('only the template'));
     });
 
@@ -294,6 +363,15 @@ describe('EC2VPNGatewayRoutePropagationProvider (#7236)', () => {
     it('adopts an explicit id when every table propagates the gateway', async () => {
       ec2Send.mockResolvedValueOnce({ RouteTables: [{ PropagatingVgws: [{ GatewayId: VGW }] }] });
       expect(await provider.import(input('cfn-id'))).toEqual({ physicalId: 'cfn-id', attributes: {} });
+    });
+
+    it('returns null when only some of the tables propagate', async () => {
+      ec2Send
+        .mockResolvedValueOnce({ RouteTables: [{ PropagatingVgws: [{ GatewayId: VGW }] }] })
+        .mockResolvedValueOnce({ RouteTables: [{ PropagatingVgws: [] }] });
+      expect(
+        await provider.import({ ...input('cfn-id'), properties: props('rtb-1', 'rtb-2') })
+      ).toBeNull();
     });
 
     it('returns null when a table does not propagate, or no id is given', async () => {

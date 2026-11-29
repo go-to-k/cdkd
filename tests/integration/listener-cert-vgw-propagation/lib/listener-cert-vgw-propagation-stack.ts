@@ -22,9 +22,10 @@ import type { Construct } from 'constructs';
  *   on A's tables).
  * - An internal ALB with an HTTPS listener: its default certificate is the
  *   listener's own, and `listener.addCertificates(...)` synthesizes a
- *   `ListenerCertificate`. v1 adds certificate A, v2 swaps it for B (an
- *   in-place update that adds B, then removes A), v3 drops the call (the
- *   ListenerCertificate is deleted; the default certificate stays).
+ *   `ListenerCertificate`. v1 adds certificate A, v2 swaps it for B plus the
+ *   listener's own default ARN (an in-place update that adds both, then
+ *   removes A), v3 drops the call: the ListenerCertificate is deleted, which
+ *   sends a remove for the default ARN too, and the default certificate stays.
  *
  * The certificates are IAM server certificates verify.sh uploads (a
  * self-signed pair each), passed in by ARN: the listener accepts an IAM server
@@ -70,7 +71,12 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
       open: false,
     });
     if (phase !== 'v3') {
-      listener.addCertificates('Extra', [elbv2.ListenerCertificate.fromArn(phase === 'v1' ? certA : certB)]);
+      listener.addCertificates(
+        'Extra',
+        phase === 'v1'
+          ? [elbv2.ListenerCertificate.fromArn(certA)]
+          : [elbv2.ListenerCertificate.fromArn(certB), elbv2.ListenerCertificate.fromArn(certDefault)]
+      );
     }
 
     new cdk.CfnOutput(this, 'ListenerArn', { value: listener.listenerArn });

@@ -318,6 +318,9 @@ describe('ELBv2ListenerCertificateProvider (#7236)', () => {
       elbv2Send.mockRejectedValueOnce(notFound());
       expect(await provider.import(input('cfn-id'))).toBeNull();
       expect(await provider.import(input())).toBeNull();
+      expect(
+        await provider.import({ ...input('cfn-id'), properties: { ListenerArn: LISTENER, Certificates: [] } })
+      ).toBeNull();
     });
   });
 

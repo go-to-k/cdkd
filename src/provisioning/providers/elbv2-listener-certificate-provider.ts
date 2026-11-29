@@ -396,7 +396,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     if (input.resourceType !== TYPE || !input.knownPhysicalId) return null;
     const listenerArn = input.properties['ListenerArn'];
     const wanted = readCertificateArns(input.properties['Certificates']);
-    if (typeof listenerArn !== 'string' || listenerArn === '' || wanted === undefined) return null;
+    if (typeof listenerArn !== 'string' || listenerArn === '' || !wanted?.length) return null;
     const live = await this.readListenerCertificates(listenerArn);
     if (live === undefined || !wanted.every((arn) => live.has(arn))) return null;
     return { physicalId: input.knownPhysicalId, attributes: {} };

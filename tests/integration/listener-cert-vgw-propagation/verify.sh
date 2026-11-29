@@ -9,11 +9,16 @@
 # Phases (CloudFormation measured as the oracle for each transition):
 #   1. deploy v1: the listener holds certificate A beside its default one;
 #      group A's route tables propagate the VPN gateway, group B's do not;
-#   2. deploy v2: A is swapped for B and group B's tables are added -- both
-#      in place (the physical ids are unchanged);
+#   1b. drift is clean; certificate A is removed and one of group A's tables
+#      stops propagating out of band; drift reports both resources, and
+#      drift --revert puts both back;
+#   2. deploy v2: A is swapped for B plus the listener's own default ARN, and
+#      group B's tables are added -- both in place (the physical ids are
+#      unchanged);
 #   3. deploy v3: addCertificates is dropped, so the ListenerCertificate is
-#      deleted while the listener stays: B is removed and the listener's
-#      DEFAULT certificate is still there; group A's tables stop propagating;
+#      deleted while the listener stays: its delete removes B AND the default
+#      ARN, and the listener's DEFAULT certificate is still there; group A's
+#      tables stop propagating;
 #   4. destroy: no load balancer, gateway, VPC or state file left.
 #
 # The certificates are IAM server certificates this script uploads (an
@@ -162,6 +167,15 @@ pids() { # usage: pids <logical id>... -- the recorded physical ids, sorted, com
   local doc; doc="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
   for l in "$@"; do jq -r --arg l "${l}" '.resources[$l].physicalId // ""' <<<"${doc}"; done | LC_ALL=C sort | paste -sd, -
 }
+drifted_ids() { # usage: drifted_ids -- the drifted logical ids, sorted, comma-joined, then |<notCompared count>
+  local report
+  report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
+  jq -r --arg stack "${STACK}" '
+    [.[] | select(.stack == $stack)] as $r |
+    if ($r | length) != 1 then error("no single report for the stack") else
+    ([$r[0].drifted[].logicalId] | sort | join(",")) + "|" + ($r[0].notCompared | length | tostring) end
+  ' <<<"${report}" || { echo "FAIL: unreadable drift report: ${report}" >&2; exit 1; }
+}
 expect() { # usage: expect <what> <got> <want>
   [ "$2" = "$3" ] || { echo "FAIL: $1: got '$2', expected '$3'" >&2; exit 1; }
 }
@@ -199,21 +213,36 @@ expect "phase 1: the listener's extra certificates" "$(listener_certs "${LISTENE
 expect "phase 1: the route tables propagating ${VGW}" "$(propagating "${VPC}" "${VGW}")" "${TABLES_A}"
 echo "    OK: certificate A on the listener; group A propagates the gateway"
 
-echo "==> Phase 2: deploy v2 (A swapped for B; propagation into groups A and B)"
+echo "==> Phase 1b: drift reads both resources back; an out-of-band change is reported and reverted"
+expect "phase 1b: drift after deploy" "$(drifted_ids)" "|0"
+aws elbv2 remove-listener-certificates --region "${REGION}" --listener-arn "${LISTENER}" \
+  --certificates "CertificateArn=${CERT_A}" >/dev/null
+RT_A1_PID="$(pids "${RT_A1}")"
+aws ec2 disable-vgw-route-propagation --region "${REGION}" --gateway-id "${VGW}" --route-table-id "${RT_A1_PID}"
+expect "phase 1b: the extra certificates after the out-of-band removal" "$(listener_certs "${LISTENER}" false)" ""
+expect "phase 1b: drift after the out-of-band changes" "$(drifted_ids)" "$(printf '%s\n' "${LC_ID}" "${PROP_ID}" | LC_ALL=C sort | paste -sd, -)|0"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+expect "phase 1b: the extra certificates after drift --revert" "$(listener_certs "${LISTENER}" false)" "${CERT_A}"
+expect "phase 1b: the route tables propagating ${VGW} after drift --revert" "$(propagating "${VPC}" "${VGW}")" "${TABLES_A}"
+expect "phase 1b: drift after --revert" "$(drifted_ids)" "|0"
+echo "    OK: drift reported both resources and --revert restored them"
+
+echo "==> Phase 2: deploy v2 (A swapped for B plus the default ARN; propagation into groups A and B)"
 deploy "phase 2" v2
 expect "phase 2: the listener's default certificate" "$(listener_certs "${LISTENER}" true)" "${CERT_DEFAULT}"
-expect "phase 2: the listener's extra certificates" "$(listener_certs "${LISTENER}" false)" "${CERT_B}"
+expect "phase 2: the listener's extra certificates" "$(listener_certs "${LISTENER}" false)" "$(printf '%s\n' "${CERT_B}" "${CERT_DEFAULT}" | LC_ALL=C sort | paste -sd, -)"
 expect "phase 2: the route tables propagating ${VGW}" "$(propagating "${VPC}" "${VGW}")" "${TABLES_AB}"
 expect "phase 2: ${LC_ID} physical id (in place)" "$(state_field ".resources.${LC_ID}.physicalId // \"\"")" "${LC_PID}"
 expect "phase 2: ${PROP_ID} physical id (in place)" "$(state_field ".resources.${PROP_ID}.physicalId // \"\"")" "${PROP_PID}"
-expect "phase 2: recorded Certificates" "$(state_field ".resources.${LC_ID}.properties.Certificates | map(.CertificateArn) | join(\",\")")" "${CERT_B}"
-echo "    OK: B replaced A in place; groups A and B propagate the gateway"
+expect "phase 2: recorded Certificates" "$(state_field ".resources.${LC_ID}.properties.Certificates | map(.CertificateArn) | join(\",\")")" "${CERT_B},${CERT_DEFAULT}"
+echo "    OK: B and the default ARN replaced A in place; groups A and B propagate the gateway"
 
 echo "==> Phase 3: deploy v3 (the ListenerCertificate removed; propagation into group B only)"
 deploy "phase 3" v3
 expect "phase 3: ${LC_ID} record" "$(state_field ".resources.${LC_ID} // \"<absent>\"")" "<absent>"
 expect "phase 3: the listener's extra certificates" "$(listener_certs "${LISTENER}" false)" ""
-# THE ARM for the delete: the listener's own default certificate survives.
+# THE ARM for the delete: the record names the default ARN, so the delete
+# sent a remove for it, and the listener's own default certificate survives.
 expect "phase 3: the listener's default certificate" "$(listener_certs "${LISTENER}" true)" "${CERT_DEFAULT}"
 expect "phase 3: the route tables propagating ${VGW}" "$(propagating "${VPC}" "${VGW}")" "${TABLES_B}"
 expect "phase 3: ${PROP_ID} physical id (in place)" "$(state_field ".resources.${PROP_ID}.physicalId // \"\"")" "${PROP_PID}"
