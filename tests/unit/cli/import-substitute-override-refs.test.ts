@@ -10,7 +10,7 @@ import { substituteOverrideRefs } from '../../../src/cli/commands/import.js';
  *
  * The integration coverage lives in
  * `tests/integration/migrate-from-cfn/lib/migrate-small-stack.ts` — once that
- * fixture's `run.sh` no longer needs the `--resource` workaround for the
+ * fixture's `verify.sh` no longer needs the `--resource` workaround for the
  * QueuePolicy, the deeper fix is end-to-end verified against real AWS.
  */
 describe('substituteOverrideRefs', () => {

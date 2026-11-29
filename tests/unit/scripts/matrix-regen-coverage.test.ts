@@ -103,6 +103,7 @@ describe('CI regenerates through gen:all-matrices (#1417)', () => {
         'gen:property-coverage',
         'gen:provider-replace-branches',
         'gen:ref-segment-coverage',
+        'gen:rollback-outcomes',
         'gen:sdk-attr-coverage',
         'gen:spec-replacement-properties',
         'gen:unsupported-types',

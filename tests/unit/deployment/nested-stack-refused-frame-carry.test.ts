@@ -24,7 +24,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import {
-  inheritNestedStackParameterAssociations,
   MIN_NEEDLE_LENGTH,
   recordIntrinsicLeafResolution,
   recordNestedStackParameterExpressions,
@@ -33,9 +32,16 @@ import {
   type RecordedSecretValues,
 } from '../../../src/deployment/secret-redaction.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
-import { TEMPLATE_DERIVED_RULES } from '../../../src/deployment/secret-redaction/rules.js';
 import { hasMaskableValues } from '../../../src/deployment/secret-redaction/log-only.js';
 import { carriesInheritedRedaction } from '../../../src/deployment/secret-redaction/nested-stack/inherited-parameters.js';
+import {
+  NESTED,
+  TEMPLATE_URL,
+  childPersist,
+  contextFor,
+  deployRow,
+  grandchildPersist,
+} from './nested-hand-down-harness.js';
 
 /** The sub-floor secret every reference below resolves to. */
 const PIN = 'q7';
@@ -127,9 +133,6 @@ const { IntrinsicFunctionResolver, resetAccountInfoCache } = await import(
   '../../../src/deployment/intrinsic-function-resolver.js'
 );
 
-const NESTED = 'AWS::CloudFormation::Stack';
-const TEMPLATE_URL = 'https://s3.amazonaws.com/bucket/child.json';
-
 beforeEach(() => {
   logSpies.debug.mockClear();
   logSpies.info.mockClear();
@@ -139,78 +142,6 @@ beforeEach(() => {
   flipReads.flop = 0;
   resetAccountInfoCache();
 });
-
-/**
- * A template declaring `values`' keys as String parameters, the values bound,
- * and two conditions.
- */
-function contextFor(
-  values: Record<string, string>,
-  bag: RecordedSecretValues,
-  inheritedSecrets?: RecordedSecretValues
-) {
-  return {
-    template: {
-      Parameters: Object.fromEntries(Object.keys(values).map((k) => [k, { Type: 'String' }])),
-      Resources: {},
-    } as CloudFormationTemplate,
-    resources: {},
-    parameters: values,
-    // For the `Fn::If` cases (issue #3306); no other case names a condition.
-    conditions: { On: true, Off: false },
-    recordedSecretValues: bag,
-    ...(inheritedSecrets ? { inheritedSecrets } : {}),
-  };
-}
-
-/**
- * One `AWS::CloudFormation::Stack` row through the engine's sequence: resolve
- * `parameters` into a fresh bag, run the carry over the same source object,
- * and persist the row. `inheritedSecrets` makes it a nested engine's row.
- */
-async function deployRow(
-  parameters: Record<string, unknown>,
-  bound: Record<string, string> = {},
-  inheritedSecrets?: RecordedSecretValues,
-  // A resolver and a bag to reuse, and resolutions of the same row source to
-  // run into that bag first (the cache and conflict cases).
-  reuse: {
-    resolver?: InstanceType<typeof IntrinsicFunctionResolver>;
-    earlier?: ReadonlyArray<InstanceType<typeof IntrinsicFunctionResolver>>;
-  } = {}
-) {
-  const bag: RecordedSecretValues = new Map();
-  if (inheritedSecrets) inheritNestedStackParameterAssociations(bag, inheritedSecrets);
-  const source = { TemplateURL: TEMPLATE_URL, Parameters: parameters };
-  for (const earlier of reuse.earlier ?? []) {
-    await earlier.resolve(source, contextFor(bound, bag, inheritedSecrets) as never);
-  }
-  const resolver = reuse.resolver ?? new IntrinsicFunctionResolver('us-east-1');
-  const resolved = (await resolver.resolve(source, contextFor(bound, bag, inheritedSecrets) as never)) as {
-    Parameters: Record<string, unknown>;
-  };
-  recordNestedStackParameterExpressions(bag, NESTED, resolved, source);
-  const record = redactSecretsForState(structuredClone(resolved), bag, source, TEMPLATE_DERIVED_RULES, true) as {
-    Parameters: Record<string, unknown>;
-  };
-  return { bag, resolved, record };
-}
-
-/** A child resource consuming `name` through `{ Ref }`, persisted by the child engine's walk. */
-async function childPersist(parentRowBag: RecordedSecretValues, name: string, value: string): Promise<unknown> {
-  const bag: RecordedSecretValues = new Map();
-  inheritNestedStackParameterAssociations(bag, parentRowBag);
-  const source = { Value: { Ref: name } };
-  const resolver = new IntrinsicFunctionResolver('us-east-1');
-  const resolved = (await resolver.resolve(
-    source,
-    contextFor({ [name]: value }, bag, parentRowBag) as never
-  )) as Record<string, unknown>;
-  const record = redactSecretsForState(structuredClone(resolved), bag, source, TEMPLATE_DERIVED_RULES, true) as {
-    Value: unknown;
-  };
-  return record.Value;
-}
 
 describe('issue #3156 point 1: the carry certifies a refused spelling on the leaf\'s own resolution', () => {
   const SPELLINGS: ReadonlyArray<
@@ -894,29 +825,6 @@ describe('issue #3156 point 2: a grandchild no longer prints the value', () => {
     });
   }
 });
-
-/**
- * A grandchild resource reading `node`, through the child engine's sequence
- * (`grandchildLines`' parameter resolution, then the resource), persisted
- * twice as the save's second walk does.
- */
-async function grandchildPersist(middleRowBag: RecordedSecretValues, deepValue: string, node: unknown): Promise<unknown> {
-  const bag: RecordedSecretValues = new Map();
-  inheritNestedStackParameterAssociations(bag, middleRowBag);
-  const resolver = new IntrinsicFunctionResolver('us-east-1');
-  const context = contextFor({ Deep: deepValue }, bag, middleRowBag);
-  await resolver.resolveParameters(context.template, { Deep: deepValue }, { inheritedSecrets: middleRowBag });
-  const source = { Value: node };
-  const resolved = (await resolver.resolve(source, context as never)) as Record<string, unknown>;
-  const once = redactSecretsForState(structuredClone(resolved), bag, source, TEMPLATE_DERIVED_RULES, true);
-  const record = redactSecretsForState(structuredClone(once), bag, source, TEMPLATE_DERIVED_RULES, true) as {
-    Value: unknown;
-  };
-  // Each walk persists the same value: a writer saving after the first alone
-  // (the rollback journal) must not hold what the second would mask.
-  expect(once).toEqual(record);
-  return record.Value;
-}
 
 const TOP_FRAMES = [
   [

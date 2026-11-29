@@ -186,6 +186,30 @@ describe('a record a pre-#6303 cdkd wrote with the username spliced into Engine'
     expect(run.persisted?.observedProperties?.['Engine']).toBe('aurora-postgresql');
   });
 
+  // go-to-k/cdkd#7303: the heal before the diff makes the plan NO_CHANGE, so
+  // the save is the no-change path's. A record that already holds its
+  // provenance and its baseline gives that path no other reason to save: the
+  // `secret-substring-literal` integ's Phase 4 shape.
+  it('an unchanged template on a record nothing else re-saves: the healed literal is still saved', async () => {
+    const resources = record(MANGLED);
+    resources['Db']!.referenceProvenance = { [USERNAME]: { region: 'us-east-1', versions: ['v1'] } };
+    const run = await deploy(resources, template('aurora-postgresql'), [['Db']]);
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toEqual([]);
+    expect(run.persisted?.properties['Engine']).toBe('aurora-postgresql');
+    expect(run.persisted?.properties['MasterUsername']).toBe(USERNAME);
+    expect(run.persisted?.observedProperties?.['Engine']).toBe('aurora-postgresql');
+  });
+
+  it('control: the same record already holding the literal is not re-saved', async () => {
+    const resources = record('aurora-postgresql');
+    resources['Db']!.referenceProvenance = { [USERNAME]: { region: 'us-east-1', versions: ['v1'] } };
+    const run = await deploy(resources, template('aurora-postgresql'), [['Db']]);
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toEqual([]);
+    expect(run.persisted).toBeUndefined();
+  });
+
   it('a real template edit is still a create-only change', async () => {
     const run = await deploy(record(MANGLED), template('aurora-mysql'), [['Db']]);
     expect(run.calls).toEqual([]);

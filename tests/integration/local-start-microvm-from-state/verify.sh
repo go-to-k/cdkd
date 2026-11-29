@@ -18,7 +18,7 @@
 #   4. With --from-state: each equals the deployed value read back through the
 #      AWS CLI (the bucket answers head-bucket, its ARN is that bucket's, the
 #      parameter answers get-parameter with its value); no drop warning.
-#   5. SIGTERM after each run: exit 0, no `cdkd-local-microvm-<pid>-*`
+#   5. SIGTERM after each run: exit 143, no `cdkd-local-microvm-<pid>-*`
 #      container left.
 #   6. cdkd destroy; the image, bucket, parameter, build role, the image's
 #      build log group, the artifact and the state file are gone.
@@ -207,7 +207,7 @@ boot_run() {
   fail "start-microvm did not print its ready banner in time"
 }
 
-# SIGTERM the run, wait for THAT pid to exit 0, and require its containers gone.
+# SIGTERM the run, wait for THAT pid to exit 143 (128 + 15, cdk-local#893 / #6288), and require its containers gone.
 terminate_run() {
   local pid="${CDKD_PID}" rc left
   kill -TERM "${pid}"
@@ -216,7 +216,7 @@ terminate_run() {
   rc=$?
   set -e
   CDKD_PID=""
-  [ "${rc}" -eq 0 ] || fail "start-microvm exited ${rc} on SIGTERM (want 0)"
+  [ "${rc}" -eq 143 ] || fail "start-microvm exited ${rc} on SIGTERM (want 143)"
   left="$(containers_of "${pid}")" || fail "docker ps failed while checking for leftover containers"
   [ -z "${left}" ] || fail "leftover MicroVM container(s) after SIGTERM: ${left}"
 }
