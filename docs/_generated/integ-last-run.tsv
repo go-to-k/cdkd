@@ -431,9 +431,8 @@ rds-dbinstance-snapshot-restore	2026-11-26T10:17:07Z	PASS	4089	verify.sh	rc ok, 
 rds-express-cluster	2026-11-20T19:36:46Z	PASS	1715	verify.sh	PR6691 run at 3d802a13c, same PR delta; rc ok, orph clean
 rds-fix-forward-orphan	2026-11-20T19:36:46Z	PASS	1225	verify.sh	PR6691 84afba18c; rc ok, orph clean; own bucket (1st try failed on account id in bucket name)
 rds-full-stack	2026-11-21T02:43:57Z	PASS	1040	verify.sh	PR6738 e22f0ed07; rc ok, orph clean
-rds-multiaz-cluster	2026-11-08T20:08:02Z	PASS	4107	verify.sh	3 phases ok; class change ~40m on 3 instances (90m floor), orph clean
-rds-option-group-revert	2026-11-29T04:17:22Z	PASS	188	verify.sh	PR7248 run at 9a89d6aa3; rc ok, orph clean
 rds-multiaz-cluster	2026-11-28T22:21:21Z	PASS	4171	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
+rds-option-group-revert	2026-11-29T04:17:22Z	PASS	188	verify.sh	PR7248 run at 9a89d6aa3; rc ok, orph clean
 recreate-mixed-direction	2026-11-04T19:47:52Z	PASS	100	verify.sh	rc ok, orph clean
 recreate-nested-logical-id-collision	2026-11-04T19:21:11Z	PASS	113	verify.sh	rc ok, orph clean
 recreate-parent-child-permission	2026-11-20T11:22:10Z	PASS	115	verify.sh	PR6652 be63cc056, us-east-1, revert-identity kept, orph clean
