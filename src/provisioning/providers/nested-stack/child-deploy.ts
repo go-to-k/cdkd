@@ -241,7 +241,8 @@ export async function runChildDeploy(
   // Issue #4453: the skipped DELETEs (this child's and every descendant's)
   // that the next deploy must re-attempt. See `PENDING_CHILD_DELETES_KEY`.
   // go-to-k/cdkd#7209: and its removals waiting in the root's cleanup, until
-  // that cleanup deleted them (`withPendingChildDeletesSettled`).
+  // that cleanup deleted them (`withPendingChildDeletesSettled`), and
+  // (go-to-k/cdkd#7243) the old copies its state still owes a delete.
   return childResult.deleteSkipped + (childResult.queuedRemovals ?? 0);
 }
 

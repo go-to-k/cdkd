@@ -1,5 +1,5 @@
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
-import { queueNestedCleanup } from '../nested-cleanup.js';
+import { owedOldCopies, queueNestedCleanup } from '../nested-cleanup.js';
 import { carriedNotHeldByConsumers } from '../consumer-held-superseded.js';
 import { supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
@@ -134,6 +134,13 @@ export async function deployWithoutChanges(
           ),
           currentState.resources
         );
+  // go-to-k/cdkd#7243: a nested child's old copies still owed (its pass is
+  // queued, or its own retry kept them) stay pending on the parent's row, so
+  // the next deploy runs this child again.
+  const owedCopies =
+    engine.options.parentStackInfo === undefined
+      ? 0
+      : owedOldCopies(currentState, currentState.resources);
   // go-to-k/cdkd#7191: a carried record holding a `NoEcho` value in the clear
   // (a pre-v11 binary wrote it) is saved, so the save's positioning masks it.
   // After the retry above, which may have dropped a superseded one.
@@ -571,6 +578,7 @@ export async function deployWithoutChanges(
     deleted: 0,
     deleteSkipped: journaledOrphansLeft,
     updatePartial: 0,
+    ...(owedCopies > 0 && { queuedRemovals: owedCopies }),
     unchanged: Object.keys(currentState.resources).length,
     durationMs: Date.now() - startTime,
     // Redacted again, as the save redacts the bag it writes (issue

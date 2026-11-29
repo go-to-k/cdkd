@@ -232,6 +232,21 @@ export type CleanupPass = (
 ) => Promise<void>;
 
 /**
+ * go-to-k/cdkd#7243: the old copies a nested child's state still owes a
+ * delete (listed in `supersededResources`, held by no record), counted with
+ * its pending child deletes (`PENDING_CHILD_DELETES_KEY`). The parent runs no
+ * child engine for an unchanged row, and only that engine retries them; the
+ * count makes the row change, so the next deploy re-runs the child until they
+ * are gone. A held entry is not counted: no retry deletes it.
+ */
+export function owedOldCopies(
+  host: Pick<StackState, 'supersededResources'>,
+  resources: Record<string, ResourceState>
+): number {
+  return supersededResourcesOf(host).filter((entry) => !isSupersededHeld(entry, resources)).length;
+}
+
+/**
  * go-to-k/cdkd#7209: a nested child records its queued removals on its row in
  * the parent (`PENDING_CHILD_DELETES_KEY`), so a removal its root's cleanup
  * keeps, or never reaches, is retried by the next deploy. Once a queued pass
@@ -492,10 +507,22 @@ async function runQueuedNestedCleanup(
               rowsSettled
             )
           : { superseded: 0, removals: 0 };
-      // The row in the parent takes back each removal settled for good.
+      // go-to-k/cdkd#7243: of the old copies the child counted as owed when it
+      // queued this pass (`owedOldCopies`, against the records it saved), the
+      // ones no longer owed: deleted and unlisted, or no longer listed.
+      // A drop that could not be written leaves every dropped entry listed.
+      const listedAfter = unrecorded.superseded > 0 ? before : after;
+      const copiesOwed = owedOldCopies({ supersededResources: before }, read.state.resources);
+      const copiesLeft = before.filter(
+        (entry) => stillOwed(entry) && listedAfter.some((row) => sameSuperseded(row, entry))
+      ).length;
+      // The row in the parent takes back each removal and old copy settled for good.
       context.removalsSettled?.(
         stackName,
-        queued.deleted.length - unrecorded.removals + queued.notOwed.length
+        queued.deleted.length -
+          unrecorded.removals +
+          queued.notOwed.length +
+          (copiesOwed - copiesLeft)
       );
       return {
         updatePartial: counts.updatePartial + unrecorded.superseded,

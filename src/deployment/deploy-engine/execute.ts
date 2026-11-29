@@ -2,7 +2,7 @@ import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
 import { writeRollbackJournalSegment } from './rollback.js';
 import { warnUnretriedReplacedDeletes } from './replacement.js';
-import { runCleanupPhase, runOrQueueCleanups } from './nested-cleanup.js';
+import { owedOldCopies, runCleanupPhase, runOrQueueCleanups } from './nested-cleanup.js';
 import {
   NestedCleanupQueue,
   getNestedCleanupQueue,
@@ -751,6 +751,14 @@ async function executeDeploymentBody(
         throw cleanupError;
       }
     }
+  }
+
+  // go-to-k/cdkd#7243: a nested child's old copies still owed a delete (its
+  // queued pass has not run yet, or its own pass kept them) are pending on
+  // the parent's row, so the next deploy re-runs this child and retries them.
+  if (engine.options.parentStackInfo !== undefined) {
+    const owed = owedOldCopies(currentState, newResources);
+    if (owed > 0) actualCounts.queuedRemovals = (actualCounts.queuedRemovals ?? 0) + owed;
   }
 
   // go-to-k/cdkd#6308: a record no provider call rewrote (a NO_CHANGE row, a

@@ -132,6 +132,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
   let lists: number;
   let conflictOnce: (() => StackState) | undefined;
   let lockFails: boolean;
+  let saveFails: boolean;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -148,6 +149,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     lists = 0;
     conflictOnce = undefined;
     lockFails = false;
+    saveFails = false;
     journalTap.push = (ops) => journaled.push(ops as CompletedOperation[]);
     provider = {
       create: vi.fn(),
@@ -194,6 +196,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
         }),
         saveState: vi.fn(
           async (stack: string, _region: string, state: StackState, options?: { expectedEtag?: string }) => {
+            if (saveFails) throw new Error('AccessDenied: cannot write the state');
             if (conflictOnce !== undefined && options?.expectedEtag !== undefined) {
               const next = conflictOnce();
               conflictOnce = undefined;
@@ -250,8 +253,10 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       deps?: Record<string, string[]>;
       outputs?: Record<string, unknown>;
       instanceId?: true;
+      /** go-to-k/cdkd#7243: old copies an earlier deploy recorded, by physical id. */
+      superseded?: string[];
     } = {}
-  ): Promise<{ state: StackState; actualCounts: Record<string, number> }> {
+  ): Promise<{ state: StackState; actualCounts: Record<string, number>; host: StackState }> {
     const stackName = opts.stackName ?? 'MyStack';
     const removed = opts.removed ?? [];
     const resources: Record<string, ResourceState> = { Kept: record('kept-1', [], KEPT_TYPE) };
@@ -270,8 +275,16 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       resources,
       outputs: {},
       ...(opts.instanceId === true && { stackInstanceId: 'inst-1' }),
+      ...(opts.superseded !== undefined && {
+        supersededResources: opts.superseded.map((id) => ({
+          logicalId: 'Replaced',
+          supersededAt: 1,
+          state: record(id),
+        })),
+      }),
       lastModified: 0,
     } as unknown as StackState;
+    for (const id of opts.superseded ?? []) live.add(id);
     store.set(stackName, { state: structuredClone(currentState), etag: 'etag-0' });
     const changes = new Map<string, ResourceChange>([
       [
@@ -293,7 +306,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
           ]
       ),
     ]);
-    return (await executeDeployment(
+    const result = (await executeDeployment(
       engine,
       template,
       currentState,
@@ -306,6 +319,7 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       undefined,
       'etag-0'
     )) as unknown as { state: StackState; actualCounts: Record<string, number> };
+    return { ...result, host: currentState };
   }
 
   const at = (entry: string): number => {
@@ -666,6 +680,124 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
       expect(deletes()).toEqual([]);
       expect(outcome.deleteSkipped).toBe(2);
       expect(printed.warn.join('\n')).toContain("but its nested stack's cleanup could not run");
+    });
+
+    // go-to-k/cdkd#7243: an old copy the child's state still owes a delete is
+    // pending on the parent's row as a removal is, so a delete the root's
+    // cleanup could not make is retried by the next deploy, which runs the
+    // child again; once deleted it settles off the row.
+    describe("a nested child's old copies are pending on its row until deleted", () => {
+      async function deployChildWithOldCopy(queue: NestedCleanupQueue) {
+        const engine = makeEngine({ nested: true });
+        const result = await withNestedCleanupQueue(queue, () =>
+          deploy(engine, { stackName: 'Root~Child', superseded: ['old-1'], instanceId: true })
+        );
+        // As deploy-flow's final save leaves the child's record.
+        store.set('Root~Child', {
+          state: structuredClone({
+            ...result.state,
+            supersededResources: result.host.supersededResources,
+          }),
+          etag: 'child-final',
+        });
+        saves.length = 0;
+        return result;
+      }
+      const runQueue = async (queue: NestedCleanupQueue) => {
+        const settled: Array<[string, number]> = [];
+        const outcome = await queue.runAll(
+          { interrupted: () => false, removalsSettled: (stack, n) => settled.push([stack, n]) },
+          { info: vi.fn(), warn: vi.fn() },
+          4
+        );
+        return { settled, outcome };
+      };
+
+      it('counts it pending, then settles it once the queued pass deleted it', async () => {
+        const queue = new NestedCleanupQueue();
+        const result = await deployChildWithOldCopy(queue);
+
+        expect(deletes()).toEqual([]);
+        expect(result.actualCounts['queuedRemovals']).toBe(1);
+
+        const { settled } = await runQueue(queue);
+
+        expect(deletes()).toEqual(['delete old-1']);
+        expect(saves).toHaveLength(1);
+        expect(saves[0]!.state.supersededResources).toBeUndefined();
+        expect(settled).toEqual([['Root~Child', 1]]);
+      });
+
+      it('keeps it pending when the queued pass could not delete it', async () => {
+        const queue = new NestedCleanupQueue();
+        await deployChildWithOldCopy(queue);
+        failDelete.add('old-1');
+
+        const { settled, outcome } = await runQueue(queue);
+
+        expect(deletes()).toEqual(['delete old-1']);
+        expect(store.get('Root~Child')!.state.supersededResources?.map((e) => e.state.physicalId)).toEqual([
+          'old-1',
+        ]);
+        expect(outcome.deleteSkipped ?? 0).toBe(0);
+        expect(settled).toEqual([['Root~Child', 0]]);
+      });
+
+      it('keeps it pending when the drop of a deleted copy could not be written', async () => {
+        const queue = new NestedCleanupQueue();
+        await deployChildWithOldCopy(queue);
+        saveFails = true;
+
+        const { settled } = await runQueue(queue);
+
+        expect(deletes()).toEqual(['delete old-1']);
+        expect(store.get('Root~Child')!.state.supersededResources).toHaveLength(1);
+        expect(settled).toEqual([['Root~Child', 0]]);
+      });
+
+      it('settles one the fresh read no longer lists, without deleting it', async () => {
+        const queue = new NestedCleanupQueue();
+        await deployChildWithOldCopy(queue);
+        // Another deploy of the child deleted and dropped it since.
+        const fresh = store.get('Root~Child')!;
+        delete fresh.state.supersededResources;
+
+        const { settled } = await runQueue(queue);
+
+        expect(deletes()).toEqual([]);
+        expect(settled).toEqual([['Root~Child', 1]]);
+      });
+
+      it('counts none for an old copy a record holds again', async () => {
+        const queue = new NestedCleanupQueue();
+        const engine = makeEngine({ nested: true });
+        // `Kept` names the old copy's physical id under the same type.
+        live.add('kept-1');
+        const result = await withNestedCleanupQueue(queue, () =>
+          deploy(engine, { stackName: 'Root~Child', superseded: ['kept-1'], instanceId: true })
+        );
+
+        expect(result.actualCounts['queuedRemovals'] ?? 0).toBe(0);
+      });
+
+      it('a top-level stack counts none: it retries its own old copies', async () => {
+        failDelete.add('old-1');
+        const result = await deploy(makeEngine(), { superseded: ['old-1'] });
+
+        expect(deletes()).toEqual(['delete old-1']);
+        expect(result.actualCounts['queuedRemovals'] ?? 0).toBe(0);
+      });
+
+      it('counts the one its own pass kept when no root queue takes the pass', async () => {
+        failDelete.add('old-1');
+        const result = await deploy(makeEngine({ nested: true }), {
+          stackName: 'Root~Child',
+          superseded: ['old-1'],
+        });
+
+        expect(deletes()).toEqual(['delete old-1']);
+        expect(result.actualCounts['queuedRemovals']).toBe(1);
+      });
     });
 
     it("a queued intermediate stack takes its descendants' settled removals off its own row", async () => {

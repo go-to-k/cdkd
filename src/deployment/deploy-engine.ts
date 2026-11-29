@@ -177,7 +177,9 @@ export interface ProvisionCounts {
    * descendants whose deletes wait in the root's cleanup queue. Not a count of
    * anything done: the parent's row records it as pending
    * (`PENDING_CHILD_DELETES_KEY`), so a removal the root's cleanup keeps is
-   * retried. Absent means 0.
+   * retried. Absent means 0. go-to-k/cdkd#7243: it also counts the old
+   * copies of replaced resources their states still owe a delete
+   * (`owedOldCopies`), for the same retry.
    */
   queuedRemovals?: number;
 }

@@ -4,6 +4,7 @@
  * child whose row the deploy runs, and a removed child (its destroy deletes
  * them). Not under an unchanged row: the deploy runs no engine there, so it
  * deletes nothing, and `--fail` would stay red over a deploy that does nothing.
+ * Under a row holding a pending count it does (go-to-k/cdkd#7243).
  */
 
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -54,6 +55,7 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { PENDING_CHILD_DELETES_KEY } from '../../../src/provisioning/providers/nested-stack/shared.js';
 
 const ROLE = 'AWS::IAM::Role';
 const roleProps = { AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [] } };
@@ -79,15 +81,22 @@ const record = (
     supersededResources: [{ logicalId: 'R', supersededAt: 1, state: role(oldRole) }],
   }),
 });
-const childRow = (input: string): ResourceState => ({
+const childRow = (input: string, pending?: number): ResourceState => ({
   physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/x/1',
   resourceType: 'AWS::CloudFormation::Stack',
-  properties: { Parameters: { In: input } },
+  properties: {
+    Parameters: { In: input },
+    ...(pending !== undefined && { [PENDING_CHILD_DELETES_KEY]: pending }),
+  },
   attributes: {},
   dependencies: [],
 });
 
-async function diffTree(opts: { childInput?: string; templateHasChild: boolean }) {
+async function diffTree(opts: {
+  childInput?: string;
+  templateHasChild: boolean;
+  pending?: number;
+}) {
   const dir = mkdtempSync(join(tmpdir(), 'cdkd-7235-nested-'));
   try {
     writeFileSync(
@@ -110,7 +119,7 @@ async function diffTree(opts: { childInput?: string; templateHasChild: boolean }
       },
     } as unknown as CloudFormationTemplate;
     const states: Record<string, StackState> = {
-      S: record('S', { R: role('root-new'), Child: childRow('a') }, 'root-old'),
+      S: record('S', { R: role('root-new'), Child: childRow('a', opts.pending) }, 'root-old'),
       'S~Child': record('S~Child', { R: role('child-new') }, 'child-old'),
     };
     return await buildDiffTree({
@@ -152,6 +161,15 @@ describe('cdkd diff: the old copies of nested stacks (#7235)', () => {
     // The root's own old copy still counts.
     expect(oldCopyIds(tree.destructiveChanges)).toEqual(['R']);
     expect(treeHasChanges(tree)).toBe(true);
+  });
+
+  // go-to-k/cdkd#7243: an old copy the child still owes is pending on the
+  // row, so the row changes and the deploy runs the child, which retries it.
+  it('lists a child under a row whose record holds it pending', async () => {
+    const tree = await diffTree({ childInput: 'a', templateHasChild: true, pending: 1 });
+    expect(tree.changes.get('Child')?.changeType).toBe('UPDATE');
+    const child = tree.children.find((c) => c.stackName === 'S~Child');
+    expect(oldCopyIds(child?.destructiveChanges)).toEqual(['R']);
   });
 
   it("lists a removed child's, which its destroy deletes", async () => {

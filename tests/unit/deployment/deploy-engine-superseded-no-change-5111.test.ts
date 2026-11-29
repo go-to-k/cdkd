@@ -1,7 +1,8 @@
 /**
  * go-to-k/cdkd#5111: an UNCHANGED deploy still retries the delete of a
  * superseded resource an earlier deploy recorded, and saves the record
- * without it once it is gone; `--dry-run` sends nothing.
+ * without it once it is gone; `--dry-run` sends nothing. A nested child
+ * reports the ones still owed, pending on its parent's row (go-to-k/cdkd#7243).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
@@ -9,6 +10,10 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import {
+  NestedCleanupQueue,
+  withNestedCleanupQueue,
+} from '../../../src/deployment/nested-cleanup-scope.js';
 
 // No real AWS client: the create-only DescribeType prefetch reads the
 // process-global client factory (see _inert-cloudformation-client.ts).
@@ -195,6 +200,47 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
     );
     expect(approveDeployment).not.toHaveBeenCalled();
     expect(del).not.toHaveBeenCalled();
+  });
+
+  // go-to-k/cdkd#7243: the parent runs no engine for an unchanged row, so an
+  // owed old copy is pending on it: the next deploy runs this child again.
+  describe('a nested child', () => {
+    const nested = {
+      parentStackInfo: { parentStack: 'Root', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+    };
+
+    it('reports the old copy pending while its pass waits in the root queue', async () => {
+      const queue = new NestedCleanupQueue();
+      const result = await withNestedCleanupQueue(queue, () =>
+        makeEngine(false, nested).deploy(STACK_NAME, template)
+      );
+
+      expect(del).not.toHaveBeenCalled();
+      expect(queue.size).toBe(1);
+      expect(result.queuedRemovals).toBe(1);
+    });
+
+    it('reports the one its own retry kept, and none once it deleted it', async () => {
+      del.mockRejectedValueOnce(
+        Object.assign(new Error('Cannot delete entity'), { name: 'DeleteConflict' })
+      );
+      const kept = await makeEngine(false, nested).deploy(STACK_NAME, template);
+      expect(del).toHaveBeenCalledTimes(1);
+      expect(kept.queuedRemovals).toBe(1);
+
+      const deleted = await makeEngine(false, nested).deploy(STACK_NAME, template);
+      expect(del).toHaveBeenCalledTimes(2);
+      expect(deleted.queuedRemovals).toBeUndefined();
+    });
+
+    it('a top-level stack reports none', async () => {
+      del.mockRejectedValueOnce(
+        Object.assign(new Error('Cannot delete entity'), { name: 'DeleteConflict' })
+      );
+      const result = await makeEngine().deploy(STACK_NAME, template);
+      expect(del).toHaveBeenCalledTimes(1);
+      expect(result.queuedRemovals).toBeUndefined();
+    });
   });
 
   it('--dry-run sends nothing', async () => {
