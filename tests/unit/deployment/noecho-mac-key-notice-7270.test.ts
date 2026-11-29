@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vite-plus/test';
 import {
-  noEchoMacKeyNotice,
+  noEchoMacKeyCheck,
   NOTICE_RECHECK_MS,
+  resetNoEchoMacKeyChecks,
 } from '../../../src/deployment/noecho-mac-key-notice.js';
 import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
 import {
@@ -33,8 +34,10 @@ function setup(opts: { key?: 'usable' | 'missing' | 'denied'; states?: Record<st
   };
   const debug = vi.fn();
   const dir = mkdtempSync(join(tmpdir(), 'notice-'));
-  const run = (now: number, cacheDir: string | null = dir) =>
-    noEchoMacKeyNotice({
+  // One process per call: the per-process memo would otherwise answer the second.
+  const check = (now: number, cacheDir: string | null = dir) => {
+    resetNoEchoMacKeyChecks();
+    return noEchoMacKeyCheck({
       kms: { send: kmsSend } as never,
       region: 'us-east-1',
       bucket: 'cdkd-state-123456789012',
@@ -44,15 +47,18 @@ function setup(opts: { key?: 'usable' | 'missing' | 'denied'; states?: Record<st
       debug,
       now: () => now,
     });
-  return { kmsSend, source, debug, dir, run };
+  };
+  const run = async (now: number, cacheDir: string | null = dir) => (await check(now, cacheDir)).notice;
+  return { kmsSend, source, debug, dir, run, check };
 }
 
 afterEach(() => {
   setAwsEndpointOverrideSource(undefined);
   resetNoEchoMacKeyCreations();
+  resetNoEchoMacKeyChecks();
 });
 
-describe('noEchoMacKeyNotice', () => {
+describe('noEchoMacKeyCheck', () => {
   it('an unused key: the notice with its retire command, on every deploy, AWS asked once a day', async () => {
     const t = setup();
     const first = await t.run(1_000);
@@ -185,5 +191,37 @@ describe('noEchoMacKeyNotice', () => {
     const t = setup();
     expect(await t.run(1)).toBeUndefined();
     expect(t.kmsSend).not.toHaveBeenCalled();
+  });
+
+  it('settled: no key, or a key a stack uses; never an unused key or a failed check', async () => {
+    expect((await setup({ key: 'missing' }).check(1)).settled).toBe(true);
+    expect((await setup({ states: { A: user } }).check(1)).settled).toBe(true);
+    expect((await setup().check(1)).settled).toBe(false);
+    expect((await setup({ key: 'denied' }).check(1)).settled).toBe(false);
+    const unreadable = setup();
+    unreadable.source.read.mockRejectedValue(new Error('newer schema'));
+    expect((await unreadable.check(1)).settled).toBe(false);
+    // Cached answers keep their verdict.
+    const none = setup({ key: 'missing' });
+    await none.check(1);
+    expect((await none.check(2)).settled).toBe(true);
+    expect(none.kmsSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('one check per bucket, prefix and region per process, its notice printed once', async () => {
+    const t = setup();
+    resetNoEchoMacKeyChecks();
+    const args = {
+      kms: { send: t.kmsSend } as never,
+      region: 'us-east-1',
+      bucket: 'cdkd-state-123456789012',
+      prefix: 'cdkd',
+      source: t.source,
+      cacheDir: undefined,
+      debug: t.debug,
+    };
+    const [a, b] = await Promise.all([noEchoMacKeyCheck(args), noEchoMacKeyCheck(args)]);
+    expect(t.source.list).toHaveBeenCalledTimes(1);
+    expect([a.notice, b.notice].filter((n) => n !== undefined)).toHaveLength(1);
   });
 });

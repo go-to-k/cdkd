@@ -175,6 +175,13 @@ export interface BootstrapMarker {
   assetSupportVersion: number;
   /** ISO-8601 timestamp of the bootstrap run that wrote the marker. */
   createdAt: string;
+  /**
+   * go-to-k/cdkd#7270: a deploy checked this region for a NoEcho value MAC key
+   * no stack uses (one an older `cdkd bootstrap` created) and found none to
+   * name, so later deploys ask nothing. Additive: an older binary ignores it,
+   * and a bootstrap rewriting the marker drops it (one more check).
+   */
+  noEchoMacKeyChecked?: true;
 }
 
 /**
@@ -185,7 +192,14 @@ export interface BootstrapMarker {
  * - `cdkd-assets` — marker present: assets belong in the cdkd-owned storage
  *   named by the marker (redirection + rewrite land in PR 2 of the phasing).
  */
-export type AssetMode = { mode: 'legacy' } | { mode: 'cdkd-assets'; marker: BootstrapMarker };
+export type AssetMode =
+  | { mode: 'legacy' }
+  | {
+      mode: 'cdkd-assets';
+      marker: BootstrapMarker;
+      /** The key the marker was read from (`BootstrapMarkerRead.resolvedKey`). */
+      markerKey?: string;
+    };
 
 /**
  * A marker-side name for a sentence (go-to-k/cdkd#3950): `'value'` when it is
@@ -368,5 +382,6 @@ export function parseBootstrapMarker(body: string, markerKey: string): Bootstrap
     containerRepo: marker.containerRepo,
     assetSupportVersion: marker.assetSupportVersion,
     createdAt: typeof marker.createdAt === 'string' ? marker.createdAt : '',
+    ...(marker.noEchoMacKeyChecked === true && { noEchoMacKeyChecked: true }),
   };
 }

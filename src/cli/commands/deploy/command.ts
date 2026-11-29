@@ -896,6 +896,7 @@ export async function deployCommand(
             .filter((s) => s.account === undefined || s.account === accountId)
             .map((s) => stackRegions.get(s) ?? deployStackRegion(s, baseRegion))
         ),
+        assetMode: (region) => assetModeResolver.resolved(region),
         bucket: stateBucket,
         prefix: options.statePrefix,
         stateBackend: preflightStateBackend,

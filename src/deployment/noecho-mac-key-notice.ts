@@ -3,11 +3,13 @@
  * value MAC key no stack of the state bucket uses — typically one an older
  * `cdkd bootstrap` created for an account that never used a `NoEcho`
  * parameter, billed monthly. Printed on every deploy until the key is deleted
- * or a stack uses it. The full check (the key, then a count of the bucket's
- * states) runs at most once a day per state bucket, prefix and region, its
- * answer kept in the user's cache home; between checks a deploy with nothing
- * to say reads one small local file, and one about to print the notice first
- * confirms the key still exists (one DescribeKey). Never throws, never deletes.
+ * or a stack uses it. A stack whose check found nothing to name (no key, or a
+ * used one) is marked in its record (`noEchoMacKeyChecked`) and never asks
+ * again, so once the key is gone a deploy makes no call for it at all. Until
+ * then the full check (the key, then a count of the bucket's states) runs at
+ * most once a day per state bucket, prefix and region, its answer kept in the
+ * user's cache home, and a deploy about to print the notice first confirms the
+ * key still exists (one DescribeKey). Never throws, never deletes.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,10 +34,11 @@ const CHECK_TIMEOUT_MS = 15_000;
 
 const CACHE_FILE = 'noecho-mac-key-notice.json';
 
-/** One checked answer: an unused key (named), or nothing to say. */
+/** One checked answer: an unused key (named), nothing to say, and whether that is final. */
 interface CachedAnswer {
   checkedAt: number;
   unusedKeyArn?: string;
+  settled?: true;
 }
 
 function readCache(dir: string): Record<string, CachedAnswer> {
@@ -78,12 +81,29 @@ function noticeFor(
   );
 }
 
+/** What a check found: the notice to print, and whether the stack may stop asking. */
+export interface NoEchoMacKeyCheck {
+  notice?: string;
+  /**
+   * The region has no unused key to name (none, or one a stack uses): the
+   * stack's record is marked and its later deploys ask nothing. A key a stack
+   * stops using later is named by the destroy that removes its last user.
+   */
+  settled: boolean;
+}
+
+/** One check per state bucket, prefix and region per process (`deploy --all`). */
+const inFlight = new Map<string, Promise<NoEchoMacKeyCheck>>();
+
+/** Each notice once per process: the stacks of a run share their region's. */
+const printed = new Set<string>();
+
 /**
- * The notice for `region`, or `undefined`. `cacheDir` `undefined` (no home)
- * asks AWS every time; a failed or timed-out check says nothing and caches
- * nothing.
+ * The check for `region`. `cacheDir` `undefined` (no home) asks AWS every
+ * time; a failed or timed-out check says nothing, caches nothing and is not
+ * settled. Never throws.
  */
-export async function noEchoMacKeyNotice(args: {
+export function noEchoMacKeyCheck(args: {
   kms: Pick<KMSClient, 'send'>;
   region: string;
   bucket: string;
@@ -92,11 +112,33 @@ export async function noEchoMacKeyNotice(args: {
   cacheDir: string | undefined;
   debug: (message: string) => void;
   now?: () => number;
-}): Promise<string | undefined> {
+}): Promise<NoEchoMacKeyCheck> {
+  const slot = JSON.stringify([args.bucket, args.prefix, args.region]);
+  let pending = inFlight.get(slot);
+  if (pending === undefined) {
+    pending = checkOnce(slot, args).catch(() => ({ settled: false }));
+    inFlight.set(slot, pending);
+  }
+  return pending.then((found) => {
+    if (found.notice === undefined || printed.has(found.notice)) return { settled: found.settled };
+    printed.add(found.notice);
+    return found;
+  });
+}
+
+/** Test seam: forget the process's checks and printed notices. */
+export function resetNoEchoMacKeyChecks(): void {
+  inFlight.clear();
+  printed.clear();
+}
+
+async function checkOnce(
+  slot: string,
+  args: Parameters<typeof noEchoMacKeyCheck>[0]
+): Promise<NoEchoMacKeyCheck> {
   const { kms, region, bucket, prefix, source, cacheDir, debug } = args;
-  if (awsEndpointOverrideActive()) return undefined;
+  if (awsEndpointOverrideActive()) return { settled: false };
   const now = (args.now ?? Date.now)();
-  const slot = JSON.stringify([bucket, prefix, region]);
   const cache = cacheDir === undefined ? {} : readCache(cacheDir);
   const cached = cache[slot];
   if (
@@ -105,29 +147,33 @@ export async function noEchoMacKeyNotice(args: {
     now - cached.checkedAt >= 0 &&
     now - cached.checkedAt < NOTICE_RECHECK_MS
   ) {
-    if (typeof cached.unusedKeyArn !== 'string') return undefined;
+    if (typeof cached.unusedKeyArn !== 'string') return { settled: cached.settled === true };
     // The cache is a file: only a plain key ARN is ever sent or rendered.
-    if (noEchoMacKeyDeleteCommand(cached.unusedKeyArn) === undefined) return undefined;
+    if (noEchoMacKeyDeleteCommand(cached.unusedKeyArn) === undefined) return { settled: false };
     // A key this run made MACs with is in use: drop the answer, check afresh next time.
     if (wasNoEchoMacKeyUsed(cached.unusedKeyArn)) {
       delete cache[slot];
       if (cacheDir !== undefined) writeCache(cacheDir, cache);
-      return undefined;
+      return { settled: false };
     }
     // Only a deploy that would print the notice pays one DescribeKey, so a key
     // deleted since the check stops it at once. A failed read says nothing
     // and keeps the answer: only a key KMS reports gone is recorded so.
     const state = await keyState(kms, cached.unusedKeyArn);
     if (state === 'gone') {
-      cache[slot] = { checkedAt: now };
+      cache[slot] = { checkedAt: now, settled: true };
       if (cacheDir !== undefined) writeCache(cacheDir, cache);
+      return { settled: true };
     }
-    return state === 'usable' ? noticeFor(cached.unusedKeyArn, bucket, prefix, region) : undefined;
+    const notice =
+      state === 'usable' ? noticeFor(cached.unusedKeyArn, bucket, prefix, region) : undefined;
+    return { ...(notice !== undefined && { notice }), settled: false };
   }
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), CHECK_TIMEOUT_MS);
   timer.unref?.();
   let unusedKeyArn: string | undefined;
+  let settled = false;
   try {
     let keyArn: string | undefined;
     try {
@@ -137,8 +183,11 @@ export async function noEchoMacKeyNotice(args: {
         })
       ).KeyMetadata;
       if (isUsableNoEchoMacKey(meta) && typeof meta?.Arn === 'string') keyArn = meta.Arn;
+      // An alias on a key pending deletion or disabled: nothing billed to name.
+      else settled = true;
     } catch (error) {
       if (errorName(error) !== 'NotFoundException') throw error;
+      settled = true;
     }
     if (keyArn !== undefined) {
       const counted = await Promise.race([
@@ -149,26 +198,36 @@ export async function noEchoMacKeyNotice(args: {
           )
         ),
       ]);
-      // An unreadable state file may be a user: say nothing. Recorded so all
-      // the same (as nothing to say), or a role that cannot read the other
-      // stacks' states would read the whole bucket on every deploy.
-      if (counted.unreadable === 0 && (counted.users.get(keyArn) ?? 0) === 0) {
-        unusedKeyArn = keyArn;
+      // An unreadable state file may be a user: say nothing, settle nothing.
+      // The answer is cached all the same, or a role that cannot read the
+      // other stacks' states would read the whole bucket on every deploy.
+      if (counted.unreadable === 0) {
+        if ((counted.users.get(keyArn) ?? 0) === 0) unusedKeyArn = keyArn;
+        else settled = true;
       }
     }
   } catch (error) {
     debug(`NoEcho value MAC key not checked (${errorName(error)})`);
-    return undefined;
+    return { settled: false };
   } finally {
     clearTimeout(timer);
   }
   // A key this run made MACs with is in use whatever the count read.
-  if (unusedKeyArn !== undefined && wasNoEchoMacKeyUsed(unusedKeyArn)) unusedKeyArn = undefined;
+  if (unusedKeyArn !== undefined && wasNoEchoMacKeyUsed(unusedKeyArn)) {
+    unusedKeyArn = undefined;
+    settled = true;
+  }
   if (cacheDir !== undefined) {
-    cache[slot] = { checkedAt: now, ...(unusedKeyArn !== undefined && { unusedKeyArn }) };
+    cache[slot] = {
+      checkedAt: now,
+      ...(unusedKeyArn !== undefined && { unusedKeyArn }),
+      ...(settled && { settled: true }),
+    };
     writeCache(cacheDir, cache);
   }
-  return unusedKeyArn === undefined ? undefined : noticeFor(unusedKeyArn, bucket, prefix, region);
+  const notice =
+    unusedKeyArn === undefined ? undefined : noticeFor(unusedKeyArn, bucket, prefix, region);
+  return { ...(notice !== undefined && { notice }), settled };
 }
 
 /**

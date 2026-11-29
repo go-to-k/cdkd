@@ -326,11 +326,14 @@ An app with no `NoEcho` parameter never creates one, so it costs nothing.
 | Permissions to create it | `kms:DescribeKey`, `kms:CreateKey`, `kms:PutKeyPolicy`, `kms:CreateAlias` (`kms:UpdateAlias` to replace a key pending deletion) |
 | Without them, or against an AWS Emulator | The deploy logs one line and re-sends such values |
 
-While the region has the key and no stack of the state bucket uses it, every
-`cdkd deploy` ends by naming it with the command below. The full check runs
-at most once a day, its answer kept under `~/.cache/cdkd` (or
-`$XDG_CACHE_HOME/cdkd`); a deploy that prints the notice first confirms the key
-still exists, so deleting it stops the notice at once.
+A deploy that publishes assets to a region's cdkd asset storage also checks
+that region for a key no stack of the state bucket uses:
+
+| Region state | What the deploy does |
+| --- | --- |
+| Unused key | Ends by naming it with the command below. The full check runs at most once a day, cached under `~/.cache/cdkd` (or `$XDG_CACHE_HOME/cdkd`). A deploy that prints the notice first confirms the key still exists, so deleting it stops the notice at once |
+| No key, or a key a stack uses | Records `noEchoMacKeyChecked` on the region's bootstrap marker. Later deploys make no call for the check |
+| No bootstrap marker | Checks nothing |
 
 When the region already has the key, `cdkd bootstrap` reports whether any
 stack of the state bucket uses it. When none does, it prints the command that
