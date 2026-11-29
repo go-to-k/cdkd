@@ -2072,6 +2072,7 @@
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
         "rollback-replay-effective-props",
+        "rollback-skip-delete-first",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -2380,6 +2381,9 @@
         "rollback-replay-effective-props": [
           "l1"
         ],
+        "rollback-skip-delete-first": [
+          "l2"
+        ],
         "sg-circular-dependency": [
           "l2"
         ],
@@ -2510,6 +2514,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
+        "rollback-skip-delete-first",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -2799,6 +2804,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-skip-delete-first": [
+          "l2"
+        ],
         "sg-circular-dependency": [
           "l2"
         ],
@@ -2971,6 +2979,7 @@
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
         "rollback-replay-effective-props",
+        "rollback-skip-delete-first",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -3272,6 +3281,9 @@
         "rollback-replay-effective-props": [
           "l1"
         ],
+        "rollback-skip-delete-first": [
+          "l2"
+        ],
         "sg-circular-dependency": [
           "l2"
         ],
@@ -3403,6 +3415,7 @@
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
         "rollback-replay-effective-props",
+        "rollback-skip-delete-first",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -3707,6 +3720,9 @@
         ],
         "rollback-replay-effective-props": [
           "l1"
+        ],
+        "rollback-skip-delete-first": [
+          "l2"
         ],
         "sg-circular-dependency": [
           "l2"
@@ -4198,6 +4214,7 @@
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
         "rollback-failure-injection",
+        "rollback-skip-delete-first",
         "sagemaker-domain-vpc",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
@@ -4549,6 +4566,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-skip-delete-first": [
+          "l2"
+        ],
         "sagemaker-domain-vpc": [
           "l1",
           "literal"
@@ -4699,6 +4719,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
+        "rollback-skip-delete-first",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -4990,6 +5011,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-skip-delete-first": [
+          "l2"
+        ],
         "sg-circular-dependency": [
           "l2"
         ],
@@ -5140,6 +5164,7 @@
         "replacement-rename-onto-holder",
         "rollback-failure-injection",
         "rollback-replay-effective-props",
+        "rollback-skip-delete-first",
         "sagemaker-domain-vpc",
         "servicediscovery",
         "sg-circular-dependency",
@@ -5525,6 +5550,9 @@
         "rollback-replay-effective-props": [
           "l1"
         ],
+        "rollback-skip-delete-first": [
+          "l2"
+        ],
         "sagemaker-domain-vpc": [
           "l1",
           "literal"
@@ -5694,6 +5722,7 @@
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
         "rollback-replay-effective-props",
+        "rollback-skip-delete-first",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -6004,6 +6033,9 @@
         ],
         "rollback-replay-effective-props": [
           "l1"
+        ],
+        "rollback-skip-delete-first": [
+          "l2"
         ],
         "sg-circular-dependency": [
           "l2"
@@ -6679,7 +6711,8 @@
         "partial-create-handback",
         "remove-protection",
         "remove-protection-journaled-orphan",
-        "replacement-rename-onto-holder"
+        "replacement-rename-onto-holder",
+        "rollback-skip-delete-first"
       ],
       "signals": {
         "alb": [
@@ -6758,6 +6791,10 @@
           "literal"
         ],
         "replacement-rename-onto-holder": [
+          "l1",
+          "literal"
+        ],
+        "rollback-skip-delete-first": [
           "l1",
           "literal"
         ]
