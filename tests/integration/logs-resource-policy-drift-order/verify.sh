@@ -143,7 +143,7 @@ READS=0
 GROUP_ORDERS=""
 GROUP_REORDERED=0
 read_live() { # label
-  local live group_order group_report
+  local live group_order group_report group_doc
   live=$(live_document) || { echo "FAIL: Cloud Control read failed" >&2; exit 1; }
   READS=$((READS + 1))
   [ "${live}" != "${BASELINE}" ] && DIFFERED=$((DIFFERED + 1))
@@ -151,7 +151,8 @@ read_live() { # label
   [ "$(jq -cS . <<<"${live}")" != "$(jq -cS . <<<"${BASELINE}")" ] && REORDERED=$((REORDERED + 1))
   group_order=$(group_services) || { echo "FAIL: Cloud Control log group read failed" >&2; exit 1; }
   GROUP_ORDERS="${GROUP_ORDERS} ${group_order}"
-  [ "$(group_document)" != "${GROUP_BASELINE_DOC}" ] && GROUP_REORDERED=$((GROUP_REORDERED + 1))
+  group_doc=$(group_document) || { echo "FAIL: Cloud Control log group read failed" >&2; exit 1; }
+  [ "${group_doc}" != "${GROUP_BASELINE_DOC}" ] && GROUP_REORDERED=$((GROUP_REORDERED + 1))
   group_report=$(drifted_ids "${GROUP_STACK}")
   [ "${group_report}" = "|0" ] || { echo "FAIL: log group drift read ${READS} not clean (live order ${group_order}): ${group_report}" >&2; exit 1; }
   LIVE_ORDER=$(services_of "${live}" 0)
