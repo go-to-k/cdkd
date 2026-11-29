@@ -521,6 +521,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     note: 'BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240)',
   },
   {
+    type: 'AWS::Glue::DataCatalogEncryptionSettings',
+    probe: 'EncryptionAtRest.CatalogEncryptionMode SSE-KMS -> DISABLED and ConnectionPasswordEncryption.ReturnConnectionPasswordEncrypted true -> false (drift --revert, raw Cloud Control patch) (PutDataCatalogEncryptionSettings)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 7241,
+    measured: '2026-11-29',
+    note: 'read-back SseAwsKmsKeyId beside DISABLED ("EncryptionMode is NONE but KmsKeyId is specified") and ConnectionPasswordEncryption.KmsKeyId beside false (InvalidInputException) are refused',
+  },
+  {
     type: 'AWS::GuardDuty::Detector',
     probe: 'any change of a detector declaring Features (UpdateDetector)',
     result: 'refuses',
@@ -863,7 +872,6 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::GlobalAccelerator::EndpointGroup',
   'AWS::GlobalAccelerator::Listener',
   'AWS::Glue::Catalog',
-  'AWS::Glue::DataCatalogEncryptionSettings',
   'AWS::Glue::DataQualityRuleset',
   'AWS::IAM::OIDCProvider',
   'AWS::IAM::SAMLProvider',
@@ -910,4 +918,4 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
 ];
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 123;
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 122;

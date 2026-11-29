@@ -665,6 +665,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-glue-catalog-encryption",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-nested-create-only-update",
       "annotated": false,
       "scenarios": []
@@ -4441,6 +4446,7 @@
     "cc-api-lookup",
     "cc-ec2-volume-iops",
     "cc-final-snapshot-handlers",
+    "cc-glue-catalog-encryption",
     "cc-nested-create-only-update",
     "cc-required-name-generation",
     "cc-scheduled-action-rhp-revert",
