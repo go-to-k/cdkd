@@ -178,6 +178,47 @@ describe('withCcReadBackEmptyKeyRemovals: DataSync task (go-to-k/cdkd#6676)', ()
   });
 });
 
+describe('withCcReadBackEmptyKeyRemovals: WAFv2 sets and rule groups (go-to-k/cdkd#7262)', () => {
+  // The read models measured for each type created without a Description.
+  const CASES: ReadonlyArray<[string, JsonPatchOp, Record<string, unknown>]> = [
+    [
+      'AWS::WAFv2::IPSet',
+      { op: 'replace', path: '/Addresses', value: ['192.0.2.0/24', '198.51.100.0/24'] },
+      { Name: 'ips', Scope: 'REGIONAL', Description: '', Addresses: ['192.0.2.0/24'] },
+    ],
+    [
+      'AWS::WAFv2::RegexPatternSet',
+      { op: 'replace', path: '/RegularExpressionList', value: ['^/admin', '^/debug'] },
+      { Name: 'rx', Scope: 'REGIONAL', Description: '', RegularExpressionList: ['^/admin'] },
+    ],
+    [
+      'AWS::WAFv2::RuleGroup',
+      { op: 'replace', path: '/Rules/0/Statement/GeoMatchStatement/CountryCodes', value: ['KP', 'IR'] },
+      { Name: 'rg', Scope: 'REGIONAL', Capacity: 10, Description: '' },
+    ],
+  ];
+
+  it.each(CASES)('%s: removes the read-back empty Description', (type, change, live) => {
+    expect(withCcReadBackEmptyKeyRemovals(type, [change], { Name: live['Name'] }, live)).toEqual([
+      change,
+      { op: 'remove', path: '/Description' },
+    ]);
+  });
+
+  it.each(CASES)('%s: removes it on a drift --revert whose desired bag holds the empty value', (type, change, live) => {
+    expect(withCcReadBackEmptyKeyRemovals(type, [change], live, live)).toEqual([
+      change,
+      { op: 'remove', path: '/Description' },
+    ]);
+  });
+
+  it.each(CASES)('%s: keeps a declared Description', (type, change, live) => {
+    const described = { ...live, Description: 'ips v1' };
+    const patch = [change];
+    expect(withCcReadBackEmptyKeyRemovals(type, patch, described, described)).toBe(patch);
+  });
+});
+
 describe('CloudControlProvider.update wiring (go-to-k/cdkd#6569)', () => {
   let sentPatch: JsonPatchOp[] | undefined;
 

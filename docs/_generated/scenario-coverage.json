@@ -3619,6 +3619,11 @@
       "scenarios": []
     },
     {
+      "name": "wafv2-sets-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "wait-condition-ec2-signal",
       "annotated": false,
       "scenarios": []
@@ -4772,6 +4777,7 @@
     "termination-protection",
     "unrecognized-key-autoroute",
     "update-deleted-outside",
+    "wafv2-sets-update",
     "wait-condition-ec2-signal",
     "wide-independent",
     "wide-web-functions"
