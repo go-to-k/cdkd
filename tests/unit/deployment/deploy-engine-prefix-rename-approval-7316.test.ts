@@ -140,6 +140,8 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
         logicalId: 'NamedRole',
         resourceType: 'AWS::IAM::Role',
         impact: 'WILL_REPLACE',
+        // The provider deletes the old role inside the same update.
+        earlyDelete: 'during-deploy',
       },
     ]);
     expect(provider.update).not.toHaveBeenCalled();

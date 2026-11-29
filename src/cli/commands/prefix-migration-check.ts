@@ -61,9 +61,9 @@ const RENAMED_ON_UPDATE: ReadonlyMap<string, PhysicalNameShape> = new Map([
     {
       nameOf: (arn: string) => {
         if (!arn.startsWith('arn:') || !arn.includes(':policy/')) return undefined;
-        return arn.slice(arn.lastIndexOf('/') + 1);
+        return arn.split('/').at(-1);
       },
-      withName: (arn: string, name: string) => arn.slice(0, arn.lastIndexOf('/') + 1) + name,
+      withName: (arn: string, name: string) => [...arn.split('/').slice(0, -1), name].join('/'),
     },
   ],
 ]);

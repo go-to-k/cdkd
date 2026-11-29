@@ -118,7 +118,7 @@ delete_policy() { # usage: delete_policy <name>
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   # Every name this fixture can create, prefixed and bare: deterministic names, no sweep.
   for n in "${POLICY}" "${STACK}-${POLICY}"; do delete_policy "${n}"; done
   for n in "${ROLE}" "${STACK}-${ROLE}" "${IDLE}" "${STACK}-${IDLE}"; do delete_role "${n}"; done
