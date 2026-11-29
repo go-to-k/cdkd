@@ -1,4 +1,8 @@
-import { findDestructiveChanges, orphanedLogicalIds } from '../analyzer/destructive-changes.js';
+import {
+  findDestructiveChanges,
+  orphanedLogicalIds,
+  pendingOldCopyDeletes,
+} from '../analyzer/destructive-changes.js';
 import {
   findRefactorHints,
   hintSidesOf,
@@ -54,6 +58,11 @@ export async function requireDeploymentApproval(args: {
   records: Readonly<Record<string, ResourceState>>;
   /** The record's rollback-orphan entries: their ids get no refactor hint (go-to-k/cdkd#5203). */
   orphans?: StackState['orphans'];
+  /**
+   * go-to-k/cdkd#7235: the record's old copies an earlier deploy left, which
+   * this deploy deletes, so `destructive` and `any-change` ask about them.
+   */
+  supersededResources?: StackState['supersededResources'];
   template: CloudFormationTemplate;
   recreateTargetIds?: Iterable<string> | undefined;
   /** Hides secrets in the `broadening` table (`diffSecurity`); built only at that level. */
@@ -80,13 +89,20 @@ export async function requireDeploymentApproval(args: {
   const changes = [...args.changes].filter(
     (c) => c.changeType !== 'NO_CHANGE' && !isNoEchoPromotionOnly(c)
   );
-  const destructiveChanges = findDestructiveChanges(
-    args.stackName,
-    changes,
-    args.records,
-    args.template,
-    new Set(args.recreateTargetIds ?? [])
-  );
+  const oldCopies = pendingOldCopyDeletes(args.stackName, {
+    supersededResources: args.supersededResources,
+    resources: args.records,
+  });
+  const destructiveChanges = [
+    ...findDestructiveChanges(
+      args.stackName,
+      changes,
+      args.records,
+      args.template,
+      new Set(args.recreateTargetIds ?? [])
+    ),
+    ...oldCopies,
+  ];
   const onlyNestedUpdates = changes.every(
     (c) => c.changeType === 'UPDATE' && c.resourceType === NESTED_STACK_TYPE
   );
@@ -111,7 +127,7 @@ export async function requireDeploymentApproval(args: {
       ? destructiveChanges.length > 0
       : level === 'broadening'
         ? security?.broadening === true
-        : changes.length > 0 && !onlyNestedUpdates;
+        : (changes.length > 0 && !onlyNestedUpdates) || oldCopies.length > 0;
   if (!ask) return false;
 
   // go-to-k/cdkd#5203: a removal `cdkd refactor` would keep as a rename in
@@ -280,6 +296,47 @@ function approvalAfterTimeout(stackName: string): Error {
       'DEPLOY_APPROVAL_AFTER_TIMEOUT'
     )
   );
+}
+
+/**
+ * go-to-k/cdkd#7235: `--require-approval=destructive` / `any-change` for a
+ * deploy with no resource change that still deletes the old copies an earlier
+ * deploy left (`supersededResources`). Asked before the no-change path
+ * retries their deletes; `broadening` never asks, as nothing is granted.
+ * Resolves `true` once approved, so that path asks nothing more.
+ */
+export async function requireOldCopiesApproval(args: {
+  options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
+  stackName: string;
+  state: Pick<StackState, 'supersededResources' | 'resources'>;
+}): Promise<boolean> {
+  const level = args.options.requireApproval;
+  const approve = args.options.approveDeployment;
+  if ((level !== 'destructive' && level !== 'any-change') || approve === undefined) return false;
+  const oldCopies = pendingOldCopyDeletes(args.stackName, args.state);
+  if (oldCopies.length === 0) return false;
+  if (enclosingDeadlineExpired()) throw approvalAfterTimeout(args.stackName);
+  let approved: boolean;
+  try {
+    approved = await whileEnclosingDeadlinesPaused(() =>
+      approve({
+        stackName: args.stackName,
+        level,
+        counts: { create: 0, update: 0, delete: 0 },
+        destructiveChanges: oldCopies,
+      })
+    );
+  } catch (error) {
+    throw error instanceof Error ? markNonRetryable(error) : error;
+  }
+  if (!approved) {
+    throw markNonRetryable(
+      new DeploymentNotApprovedError(
+        safeMsg`Deployment of stack ${args.stackName} was not approved (--require-approval=${level}). Nothing was changed.`
+      )
+    );
+  }
+  return true;
 }
 
 /**

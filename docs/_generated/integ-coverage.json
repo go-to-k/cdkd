@@ -7345,6 +7345,7 @@
         "deep-getatt-chains",
         "destroy-interrupt",
         "diff-intrinsic-target-change",
+        "diff-superseded-old-copy",
         "dlm-lifecycle-policy",
         "docdb-neptune",
         "drift-revert",
@@ -7565,6 +7566,9 @@
           "l2"
         ],
         "diff-intrinsic-target-change": [
+          "l2"
+        ],
+        "diff-superseded-old-copy": [
           "l2"
         ],
         "dlm-lifecycle-policy": [
@@ -10953,6 +10957,7 @@
         "depends-on-flip",
         "deploy-force-quit-rollback",
         "diff-orphan-retained-removal",
+        "diff-superseded-old-copy",
         "drift-revert-arrays",
         "drift-sns-sibling-subscription",
         "drift-verbatim-readback",
@@ -11129,6 +11134,9 @@
         "diff-orphan-retained-removal": [
           "l2",
           "literal"
+        ],
+        "diff-superseded-old-copy": [
+          "l1"
         ],
         "drift-revert-arrays": [
           "l2"

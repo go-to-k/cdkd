@@ -10,6 +10,7 @@ import {
   UNREADABLE_ORPHANS_CONTAINER_ROW,
   UNREADABLE_RESOURCES_MAP_ROW,
 } from '../../../state/malformed-resources-bag.js';
+import { displaySafe } from '../../../utils/display-safe.js';
 import type { DiffTreeNode, UnreadableContainer } from './types.js';
 import { SDK_MIGRATION_TOKEN } from './routes.js';
 import { nodeHasChanges, unreadableCount } from './tree.js';
@@ -535,6 +536,21 @@ export function renderDiffTree(
       logFn(
         `${node.adoptedOrphans.length} resource(s) to adopt from a previous rollback: ` +
           `${node.adoptedOrphans.map((id) => displayLogicalId(id)).join(', ')}`
+      );
+    }
+    // go-to-k/cdkd#7235: the old copies an earlier deploy's replacements left,
+    // which the deploy deletes though no row above carries them. Ids and types
+    // only: an old copy's physical id can spell a secret-derived name.
+    const oldCopies = node.destructiveChanges.filter((change) => change.oldCopy === true);
+    if (oldCopies.length > 0) {
+      logFn(
+        `${oldCopies.length} old resource(s) an earlier deploy replaced, to delete: ` +
+          oldCopies
+            .map(
+              (change) =>
+                `${displayLogicalId(change.logicalId)} (${displaySafe(change.resourceType)})`
+            )
+            .join(', ')
       );
     }
     // A FOURTH line, for the rows the diff could not read (go-to-k/cdkd#3018).

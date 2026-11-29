@@ -305,8 +305,10 @@ level to have cdkd ask.
 
 `destructive` uses the same classification as
 [`cdkd diff --fail-on=destructive`](cli-diff.md), and counts a
-`--recreate-via-*` target as a replacement. It lists the affected resources
-before the question:
+`--recreate-via-*` target as a replacement. It also counts an old resource an
+earlier deploy replaced and kept in state, which the deploy deletes even when
+nothing else changed (`any-change` asks about it too). It lists the affected
+resources before the question:
 
 ```console
 $ cdkd deploy --require-approval=destructive

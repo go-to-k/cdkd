@@ -52,7 +52,7 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
   const saveState = vi.fn();
   const getState = vi.fn();
 
-  function makeEngine(dryRun = false) {
+  function makeEngine(dryRun = false, approval: Record<string, unknown> = {}) {
     const provider = { create: vi.fn(), update: vi.fn(), delete: del, getAttribute: vi.fn() };
     return new DeployEngine(
       {
@@ -99,7 +99,7 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
         validateResourceProperties: vi.fn(),
         ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
       } as never,
-      { dryRun } as never,
+      { dryRun, ...approval } as never,
       'us-east-1',
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -145,6 +145,56 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
     expect(last).toBeDefined();
     expect(last!.supersededResources).toBeUndefined();
     expect(last!.resources['Tg']!.physicalId).toBe(NEW);
+  });
+
+  // go-to-k/cdkd#7235: the delete is destructive, so `--require-approval`
+  // asks before it, though no resource changes.
+  it('asks --require-approval=destructive first, and deletes nothing on a no', async () => {
+    const approveDeployment = vi.fn(async () => false);
+    await expect(
+      makeEngine(false, { requireApproval: 'destructive', approveDeployment }).deploy(
+        STACK_NAME,
+        template
+      )
+    ).rejects.toThrow(/was not approved/);
+    expect(approveDeployment).toHaveBeenCalledTimes(1);
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('deletes it once --require-approval=destructive is answered yes', async () => {
+    const approveDeployment = vi.fn(async () => true);
+    await makeEngine(false, { requireApproval: 'destructive', approveDeployment }).deploy(
+      STACK_NAME,
+      template
+    );
+    expect(approveDeployment).toHaveBeenCalledTimes(1);
+    expect(del.mock.calls.map((c) => c[1])).toEqual([OLD]);
+  });
+
+  it('asks one question under any-change when the Outputs change too', async () => {
+    const approveDeployment = vi.fn(async () => true);
+    const withOutput = {
+      ...template,
+      Outputs: { Out: { Value: 'v' } },
+    } as unknown as CloudFormationTemplate;
+    await makeEngine(false, { requireApproval: 'any-change', approveDeployment }).deploy(
+      STACK_NAME,
+      withOutput
+    );
+    // Premise: the Outputs change alone asks (`requireOutputsOnlyApproval`).
+    expect(saveState.mock.calls.at(-1)?.[2]?.outputs).toEqual({ Out: 'v' });
+    expect(approveDeployment).toHaveBeenCalledTimes(1);
+    expect(del.mock.calls.map((c) => c[1])).toEqual([OLD]);
+  });
+
+  it('--dry-run asks nothing under --require-approval', async () => {
+    const approveDeployment = vi.fn(async () => true);
+    await makeEngine(true, { requireApproval: 'destructive', approveDeployment }).deploy(
+      STACK_NAME,
+      template
+    );
+    expect(approveDeployment).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
   });
 
   it('--dry-run sends nothing', async () => {

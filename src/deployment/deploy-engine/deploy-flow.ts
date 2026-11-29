@@ -714,11 +714,7 @@ export async function doDeployWithPrefetch(
     }
 
     // Log changes summary
-    const planned = plannedChangeCounts(
-      changes.values(),
-      currentState.resources,
-      effectiveTemplate
-    );
+    const planned = plannedChangeCounts(changes.values(), currentState, effectiveTemplate);
     engine.logger.info(plannedChangesLine(planned));
 
     if (engine.options.dryRun) {

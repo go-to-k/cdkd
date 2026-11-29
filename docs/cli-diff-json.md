@@ -150,8 +150,10 @@ withheld rows can then have the same `name`. The reasons are under
 Each entry is one change that `--fail-on=destructive` fails on. It has
 `logicalId`, `resourceType`, `impact`, `constructPath` when state records
 one, `movedTo` on a `WILL_DESTROY` removal [`cdkd refactor`](cli-refactor.md)
-would keep, and `earlyDelete` on a `WILL_REPLACE` whose old resource is deleted
-before the deploy succeeds.
+would keep, `earlyDelete` on a `WILL_REPLACE` whose old resource is deleted
+before the deploy succeeds, and `oldCopy: true` on a `WILL_DESTROY` that is no
+template change but the old resource an earlier deploy replaced and kept in
+state, which the deploy deletes (its `logicalId` is the replaced resource's).
 
 | `earlyDelete` | The old resource is deleted |
 | --- | --- |

@@ -1151,6 +1151,11 @@
       "scenarios": []
     },
     {
+      "name": "diff-superseded-old-copy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "dlm-lifecycle-policy",
       "annotated": true,
       "scenarios": []
@@ -4465,6 +4470,7 @@
     "destroy-nested-cross-region",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
+    "diff-superseded-old-copy",
     "docdb-fix-forward-orphan",
     "docdb-global-cluster",
     "docdb-restore",
