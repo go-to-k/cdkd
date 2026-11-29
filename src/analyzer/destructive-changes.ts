@@ -248,7 +248,7 @@ function plannedEarlyDelete(
     return keepsOld ? undefined : 'before-create';
   }
   if (change.providerReplacement === undefined || oldType !== change.resourceType) return undefined;
-  return providerReplacementOldDeleted(change.resourceType, change.providerReplacement);
+  return providerReplacementOldDeleted(change.resourceType);
 }
 
 /** The template resource's `aws:cdk:path` metadata, if it declares one. */

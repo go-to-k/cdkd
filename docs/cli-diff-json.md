@@ -68,8 +68,8 @@ The sections below describe each one.
 `changes` has one entry for each resource the deploy would create, update or
 delete. Resources that would not change are left out.
 
-Every entry has `logicalId`, `changeType` and `resourceType`. Six more
-fields appear only when they apply:
+Every entry has `logicalId`, `changeType` and `resourceType`. The fields
+below appear only when they apply:
 
 | Field | Present when |
 | --- | --- |
@@ -78,6 +78,7 @@ fields appear only when they apply:
 | `nestedChildHeal` | `true` on a nested stack the deploy updates only so that its own deploy fixes an SSM parameter name an older cdkd recorded with a leading `/`. |
 | `nestedStackTagsChanged` | `true` on a nested stack the deploy updates because its [stack tags](cli-deploy.md#stack-tags) changed, so its resources get the new tags. |
 | `providerReplacement` | An `UPDATE` the deploy carries out by deleting the resource and creating it again; the value says why. |
+| `prefixRename` | An `UPDATE` that renames an IAM role or managed policy because the run's [stack-name prefix setting](cli-deploy-tuning-name-migration.md) derives its declared name in the other form: `drops-prefix` or `adds-prefix`. The deploy replaces it, creating the new one first. |
 | `ccApi` | The resource would go through the Cloud Control API. |
 | `movedTo` | A `DELETE` that [`cdkd refactor`](cli-refactor.md) would keep: `{ "stackName", "logicalId" }` of where the resource reappears. |
 

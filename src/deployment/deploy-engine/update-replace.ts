@@ -26,6 +26,7 @@ import { maskedInputSources } from './resolver-context.js';
 import { refuseUnsafeReplacement } from './update-replace/preflight.js';
 import { recreateDestroyThenCreate } from './update-replace/recreate.js';
 import { TemplateParser } from '../../analyzer/template-parser.js';
+import { prefixRenameReason } from '../../analyzer/diff-calculator/prefix-rename.js';
 import { replaceCreateFirst } from './update-replace/create-first.js';
 import {
   customResourcePayloadLeaves,
@@ -150,6 +151,9 @@ export async function updateByReplacement(
     // go-to-k/cdkd#6437: no immutable property changed; the template's
     // `UpdatePolicy` asked for the replacement.
     replacementReason = 'UpdatePolicy AutoScalingReplacingUpdate (WillReplace: true)';
+  } else if (change.prefixRename !== undefined) {
+    // go-to-k/cdkd#7324: the declared name is unchanged; its derivation moved.
+    replacementReason = prefixRenameReason(change.prefixRename);
   } else {
     replacementReason = `immutable properties changed: ${change.propertyChanges
       ?.filter((pc) => pc.requiresReplacement)

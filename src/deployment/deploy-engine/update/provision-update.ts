@@ -41,6 +41,7 @@ import { setAtCoordinate } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
+import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
 import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
 import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
@@ -782,8 +783,33 @@ export async function provisionUpdate(
   // hand the OLD physical id to the NEW type's `update()`. Read from the
   // record rather than trusted to the diff's synthetic `Type` row, so a
   // change-shape that omits the row cannot route there.
+  //
+  // go-to-k/cdkd#7324: a prefix rename (`prefixRename`) is replaced here too,
+  // create-first like a create-only change, though the declared name is equal:
+  // past the no-change skips above an update is sent, and its provider would
+  // rename the role or policy inside `update()`, deleting the old copy before
+  // the deploy succeeds and whatever its `UpdateReplacePolicy`. A row whose
+  // template changes the skips lowered (a `NoEcho` value AWS holds) still
+  // sends one, so the flag decides, not those changes. A rename the plan did
+  // not mark (a NoEcho value that moved, a Cloud Control record returning to
+  // its SDK provider) is marked here, past its late questions.
+  await routeUnplannedPrefixRename(engine, {
+    stackName,
+    logicalId,
+    change,
+    currentResource,
+    resolvedProps,
+    replacing: typeChanged || change.propertyChanges?.some((pc) => pc.requiresReplacement) === true,
+    approveLate: approveReplacementOf,
+    // A cross-prefix refusal counted the resource kept; the seam fails it instead.
+    uncountCrossPrefixKept: () => {
+      if (lateCrossPrefixRefused && counts?.crossPrefixKept !== undefined) counts.crossPrefixKept--;
+    },
+  });
   const propertyDrivenReplacement =
-    typeChanged || change.propertyChanges?.some((pc) => pc.requiresReplacement);
+    typeChanged ||
+    change.propertyChanges?.some((pc) => pc.requiresReplacement) ||
+    change.prefixRename !== undefined;
   // Issue [#2567] — the recreate targets apply ONLY to the stack the
   // pre-flight validated them against. This engine instance may be a
   // NESTED child (`NestedStackProvider.runChildDeploy` spreads the

@@ -24,6 +24,8 @@ export interface DiffChangeJson {
   nestedStackTagsChanged?: true;
   /** go-to-k/cdkd#6509: why the provider re-creates the resource for this update. */
   providerReplacement?: string;
+  /** go-to-k/cdkd#7324: the run's stack-name prefix naming renames it, so it is replaced. */
+  prefixRename?: ResourceChange['prefixRename'];
   /**
    * SDK-unwired property names that #614's auto-fallback would route via
    * Cloud Control API for this resource. Present only when the resource is
@@ -186,6 +188,7 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
       ...(change.providerReplacement !== undefined && {
         providerReplacement: change.providerReplacement,
       }),
+      ...(change.prefixRename !== undefined && { prefixRename: change.prefixRename }),
       ...(ccApi && ccApi.length > 0 ? { ccApi } : {}),
       ...(movedTo !== undefined && { movedTo }),
     });

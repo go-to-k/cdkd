@@ -28,12 +28,17 @@ new iam.Role(this, 'DeployRole', {
 
 An older cdkd created it as `MyStack-my-role`. On v0.94.0 or later the same
 template means `my-role`. A role cannot be renamed in place, so the next deploy
-that updates the role creates `my-role` and deletes `MyStack-my-role`. An IAM
+that updates the role replaces it: it creates `my-role` and deletes
+`MyStack-my-role`, as CloudFormation replaces a renamed resource. An IAM
 managed policy is renamed the same way.
 
 The other types keep their prefixed name. Their updates never change the name,
 so they are not replaced. A deploy that leaves a prefixed role or policy
 unchanged does not rename it either.
+
+The same holds the other way: a deploy with `--prefix-user-supplied-names` on
+a stack whose role is recorded as `my-role` replaces it with
+`MyStack-my-role` when it updates it, and `cdkd diff` with the flag shows it.
 
 ## Seeing it before you deploy
 
@@ -42,15 +47,22 @@ renames shows as a replacement:
 
 ```text
   [~] DeployRole (AWS::IAM::Role)
-      [requires replacement: its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it, and the provider re-creates it under the new name; created under the new name, then the old one deleted] — a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties
+      [requires replacement: its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it; created under the new name first, the old one deleted once the deploy succeeds, or kept under UpdateReplacePolicy: Retain]
 ```
 
-The new role is created first and the old one is deleted during the deploy,
-so a deploy that fails afterwards gets the old role back from its recorded
-properties only.
+The new role is created first. The old one is deleted only after every other
+change of the deploy succeeded, so a deploy that fails gets the old role back
+as it was. With `UpdateReplacePolicy: Retain` on the role (in CDK,
+`cfnOptions.updateReplacePolicy` on its `CfnRole`), the old role is kept and
+no longer tracked by cdkd.
+
+A role whose only change is a value read from a `NoEcho` parameter is not
+listed: cdkd compares that value with AWS during the deploy. If it moved, the
+deploy prints the warning below and `--require-approval` asks about the
+replacement then, before anything is sent; declined, nothing is sent for it.
 
 It is counted by `cdkd diff --fail-on=destructive`, listed in the `--json`
-output's `destructiveChanges` (and as `providerReplacement` on the change), and
+output's `destructiveChanges` (and as `prefixRename` on the change), and
 asked about by `cdkd deploy --require-approval destructive`. Pass
 `--prefix-user-supplied-names` to `cdkd diff`, or set it as below, to preview
 the deploy that keeps the prefix.

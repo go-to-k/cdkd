@@ -729,12 +729,13 @@ aws iam delete-instance-profile --instance-profile-name "${OOB_PROFILE}"
 # --- Phase 7315: a role an in-place update renames takes its readers along --
 # Issue #7315. Its own stack, since --prefix-user-supplied-names is stack-wide.
 # Deployed with the flag, the role is `${STACK_7315}-${ROLE_7315}`; deployed
-# again without it while its Description changes, the plan is an in-place
-# UPDATE of the role, whose provider renames it (a new physical id) and deletes
-# the old one. The managed policy attached through its own `Roles` must follow
-# it in the same deploy. Before #7315 the deploy exited 0 with the policy
-# attached to nothing (AttachmentCount 0). Since #7316 the plan also names the
-# policy's own rename, so it is replaced rather than promoted.
+# again without it while its Description changes, the role is renamed (a new
+# physical id) and the old one deleted. Since #7324 the engine replaces it
+# create-first (before, its provider's update() did it in place). The managed
+# policy attached through its own `Roles` must follow it in the same deploy.
+# Before #7315 the deploy exited 0 with the policy attached to nothing
+# (AttachmentCount 0). Since #7316 the plan also names the policy's own rename,
+# so it is replaced rather than promoted.
 echo "==> Phase 7315: the managed policy of a role an in-place update renames follows it (issue #7315)"
 env -u CDKD_TEST_7315_V2 node "${LOCAL_DIST}" deploy "${STACK_7315}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --prefix-user-supplied-names --yes
@@ -778,9 +779,10 @@ if [ "${rename_7315_rc}" -ne 0 ]; then
   printf '%s\n' "${RENAME_7315_PLAIN}" | tail -30 >&2
   exit 1
 fi
-# The premise: the role's in-place update replaced it under the new name.
-if ! grep -qE "Resource NamedRole[A-Za-z0-9]* was replaced: " <<<"${RENAME_7315_PLAIN}"; then
-  echo "FAIL: the unprefixed deploy did not report the role replaced by its update (premise)" >&2
+# The premise: the deploy replaced the role under the new name for the prefix
+# rename (go-to-k/cdkd#7324: the engine's replacement, no longer its update()).
+if ! grep -qE "Replacing NamedRole[A-Za-z0-9]* \(AWS::IAM::Role\) - its name drops the stack-name prefix" <<<"${RENAME_7315_PLAIN}"; then
+  echo "FAIL: the unprefixed deploy did not report the role replaced for its prefix rename (premise)" >&2
   printf '%s\n' "${RENAME_7315_PLAIN}" | tail -30 >&2
   exit 1
 fi

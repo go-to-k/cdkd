@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # verify.sh — go-to-k/cdkd#7316: `cdkd diff` and the deploy's plan show the
-# replacements a dropped stack-name prefix makes.
+# replacements a dropped stack-name prefix makes; go-to-k/cdkd#7324: the deploy
+# makes each one create-first, deleting the old copy only once every other
+# change succeeded, and keeping it under `UpdateReplacePolicy: Retain`.
 #
 # A stack deployed with `--prefix-user-supplied-names` holds `<stack>-<name>`
 # for each declared IAM name. A deploy without the flag renames (replaces) an
@@ -11,22 +13,32 @@
 # Phases:
 #   1. Deploy v1 with --prefix-user-supplied-names: every declared name carries
 #      the stack-name prefix.
-#   2. v2 (CDKD_TEST_V2=true) changes the role's description, the policy's
-#      statement and the user's tag; IdleRole is unchanged.
+#   2. v2 (CDKD_TEST_V2=true) changes the two roles' descriptions, the
+#      policy's statement and the user's tag; IdleRole is unchanged.
 #      a. `cdkd diff --fail-on destructive` (default naming) exits 1 and lists
-#         exactly the role and the managed policy as replaced.
-#      b. `--json` lists the same two in `destructiveChanges` (WILL_REPLACE,
-#         earlyDelete during-deploy), each change carrying `providerReplacement`.
-#      c. the text diff prints each one's `[requires replacement: ...]` line.
+#         exactly the two roles and the managed policy as replaced.
+#      b. `--json` lists the same three in `destructiveChanges` (WILL_REPLACE,
+#         no earlyDelete: the old copy waits for the cleanup phase), each change
+#         carrying `prefixRename: drops-prefix`.
+#      c. the text diff prints each one's `[requires replacement: ...]` line,
+#         with no early-delete note.
 #      d. `cdkd diff --prefix-user-supplied-names --fail-on destructive` and the
 #         same with CDKD_PREFIX_USER_SUPPLIED_NAMES=true exit 0.
 #      e. `cdkd deploy` without --yes refuses (no terminal), after warning
-#         about the role and the managed policy (by ARN) and not IdleRole;
+#         about the roles and the managed policy (by ARN) and not IdleRole;
 #         nothing changed.
-#      f. `cdkd deploy --yes` renames the role and the policy (the policy still
-#         attached to the new role), keeps IdleRole and the user prefixed.
+#      e2. (go-to-k/cdkd#7324) `cdkd deploy --yes` with CDKD_TEST_FAIL=true
+#         fails on a queue ordered after the renamed role: the old prefixed
+#         role (same RoleId) and policy are still there, the policy still
+#         attached, NamedRole's new copy gone, and state still names the old
+#         ones. KeptRole's new copy, if made, is kept by the rollback
+#         (UpdateReplacePolicy: Retain, as CloudFormation does) and deleted.
+#      f. `cdkd deploy --yes` renames the roles and the policy (the policy still
+#         attached to the new role), keeps IdleRole and the user prefixed, and
+#         keeps the old KeptRole copy (`UpdateReplacePolicy: Retain`, #7324).
 #      g. `cdkd diff --fail` exits 0: nothing left to change.
-#   3. Destroy + assert every role, policy, user and the state are gone.
+#   3. Destroy + assert every role, policy, user and the state are gone, but
+#      the kept KeptRole copy, which the state no longer tracks.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -74,6 +86,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ROLE="cdkd-integ-dpm-role"
 IDLE="cdkd-integ-dpm-idle"
 POLICY="cdkd-integ-dpm-mp"
+KEPT="cdkd-integ-dpm-kept"
+FAILING_QUEUE="cdkd-integ-dpm-failing"
 USER_NAME="cdkd-integ-dpm-user"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
@@ -116,12 +130,25 @@ delete_policy() { # usage: delete_policy <name>
 }
 
 cleanup() {
+  local rc=$?
+  # A failing run keeps its cdkd logs in the transcript: LOG_DIR is removed below.
+  if [ "${rc}" != "0" ] && [ -d "${LOG_DIR:-}" ]; then
+    for f in "${LOG_DIR}"/*.log; do
+      [ -f "${f}" ] || continue
+      echo "--- ${f##*/} (last 120 lines)" >&2
+      tail -120 "${f}" | sed 's/^/  /' >&2
+    done
+  fi
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   # Every name this fixture can create, prefixed and bare: deterministic names, no sweep.
   for n in "${POLICY}" "${STACK}-${POLICY}"; do delete_policy "${n}"; done
-  for n in "${ROLE}" "${STACK}-${ROLE}" "${IDLE}" "${STACK}-${IDLE}"; do delete_role "${n}"; done
+  for n in "${ROLE}" "${STACK}-${ROLE}" "${IDLE}" "${STACK}-${IDLE}" "${KEPT}" "${STACK}-${KEPT}"; do
+    delete_role "${n}"
+  done
+  q="$(aws sqs get-queue-url --queue-name "${FAILING_QUEUE}" --query QueueUrl --output text 2>/dev/null)"
+  [ -n "${q}" ] && aws sqs delete-queue --queue-url "${q}" >/dev/null 2>&1
   for n in "${USER_NAME}" "${STACK}-${USER_NAME}"; do aws iam delete-user --user-name "${n}" >/dev/null 2>&1; done
   aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
@@ -167,6 +194,7 @@ env -u CDKD_TEST_V2 -u CDKD_PREFIX_USER_SUPPLIED_NAMES node "${LOCAL_DIST}" depl
 
 ROLE_ID_1="$(role_id "${STACK}-${ROLE}")"
 IDLE_ID_1="$(role_id "${STACK}-${IDLE}")"
+KEPT_ID_1="$(role_id "${STACK}-${KEPT}")"
 aws iam get-user --user-name "${STACK}-${USER_NAME}" >/dev/null
 ATTACHED_1="$(aws iam list-attached-role-policies --role-name "${STACK}-${ROLE}" \
   --query "length(AttachedPolicies[?PolicyName=='${STACK}-${POLICY}'])" --output text)"
@@ -174,7 +202,7 @@ if [ "${ATTACHED_1}" != "1" ]; then
   echo "FAIL: ${STACK}-${POLICY} is not attached to ${STACK}-${ROLE} after Phase 1 (premise)" >&2
   exit 1
 fi
-for n in "${ROLE}" "${IDLE}"; do
+for n in "${ROLE}" "${IDLE}" "${KEPT}"; do
   if ! gone_probe aws iam get-role --role-name "${n}"; then
     echo "FAIL: the bare ${n} exists after the prefixed deploy (premise)" >&2
     exit 1
@@ -183,22 +211,27 @@ done
 echo "    prefixed role, idle role, managed policy and user created"
 
 # --- Phase 2a: --fail-on destructive under the default naming ---------------
-echo "==> Phase 2a: cdkd diff --fail-on destructive (default naming) lists the two renames"
+echo "==> Phase 2a: cdkd diff --fail-on destructive (default naming) lists the three renames"
 RC="$(diff_v2 "${LOG_DIR}/fail-on.log" --fail-on destructive)"
 [ "${RC}" = "1" ] || fail_with_log "${LOG_DIR}/fail-on.log" "--fail-on destructive exited ${RC}, expected 1 (go-to-k/cdkd#7316)"
 grep -qE 'AWS::IAM::Role .*NamedRole[0-9A-F]* will be replaced' "${LOG_DIR}/fail-on.log" \
   || fail_with_log "${LOG_DIR}/fail-on.log" "the role's rename is not listed as a replacement"
 grep -qE 'AWS::IAM::ManagedPolicy .*NamedMp[0-9A-F]* will be replaced' "${LOG_DIR}/fail-on.log" \
   || fail_with_log "${LOG_DIR}/fail-on.log" "the managed policy's rename is not listed as a replacement"
+grep -qE 'AWS::IAM::Role .*KeptRole[0-9A-F]* will be replaced' "${LOG_DIR}/fail-on.log" \
+  || fail_with_log "${LOG_DIR}/fail-on.log" "the kept role's rename is not listed as a replacement"
+if grep -qF "a failed deploy's rollback does not restore" "${LOG_DIR}/fail-on.log"; then
+  fail_with_log "${LOG_DIR}/fail-on.log" "a rename carries the early-delete note; the old copy waits for the cleanup phase (go-to-k/cdkd#7324)"
+fi
 LISTED="$(grep -E ' will be (replaced|destroyed|orphaned)' "${LOG_DIR}/fail-on.log" || true)"
 if grep -qE 'IdleRole|AWS::IAM::User ' <<<"${LISTED}"; then
   fail_with_log "${LOG_DIR}/fail-on.log" "the unchanged IdleRole or the user (whose update keeps its name) is listed"
 fi
-grep -qF 'Found 2 destructive change(s)' "${LOG_DIR}/fail-on.log" \
-  || fail_with_log "${LOG_DIR}/fail-on.log" "expected exactly 2 destructive changes"
+grep -qF 'Found 3 destructive change(s)' "${LOG_DIR}/fail-on.log" \
+  || fail_with_log "${LOG_DIR}/fail-on.log" "expected exactly 3 destructive changes"
 
 # --- Phase 2b: --json --------------------------------------------------------
-echo "==> Phase 2b: cdkd diff --json lists the same two"
+echo "==> Phase 2b: cdkd diff --json lists the same three"
 set +e
 env -u CDKD_PREFIX_USER_SUPPLIED_NAMES CDKD_TEST_V2=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${LOG_DIR}/diff.json" 2> "${LOG_DIR}/diff-json.err"
@@ -206,18 +239,21 @@ json_rc=$?
 set -e
 [ "${json_rc}" = "0" ] || fail_with_log "${LOG_DIR}/diff-json.err" "cdkd diff --json exited ${json_rc}"
 DESTRUCTIVE="$(jq -c '[.[0].destructiveChanges[] | [.resourceType, .impact, .earlyDelete]] | sort' "${LOG_DIR}/diff.json")"
-EXPECTED='[["AWS::IAM::ManagedPolicy","WILL_REPLACE","during-deploy"],["AWS::IAM::Role","WILL_REPLACE","during-deploy"]]'
+# go-to-k/cdkd#7324: no earlyDelete (null): create-first, the old copy deleted in the cleanup phase.
+EXPECTED='[["AWS::IAM::ManagedPolicy","WILL_REPLACE",null],["AWS::IAM::Role","WILL_REPLACE",null],["AWS::IAM::Role","WILL_REPLACE",null]]'
 [ "${DESTRUCTIVE}" = "${EXPECTED}" ] || fail_with_log "${LOG_DIR}/diff.json" "destructiveChanges is ${DESTRUCTIVE}, expected ${EXPECTED}"
-MARKED="$(jq -c '[.[0].changes[] | select(.providerReplacement != null) | .resourceType] | sort' "${LOG_DIR}/diff.json")"
-[ "${MARKED}" = '["AWS::IAM::ManagedPolicy","AWS::IAM::Role"]' ] \
-  || fail_with_log "${LOG_DIR}/diff.json" "changes carrying providerReplacement: ${MARKED}"
+MARKED="$(jq -c '[.[0].changes[] | select(.prefixRename == "drops-prefix") | .resourceType] | sort' "${LOG_DIR}/diff.json")"
+[ "${MARKED}" = '["AWS::IAM::ManagedPolicy","AWS::IAM::Role","AWS::IAM::Role"]' ] \
+  || fail_with_log "${LOG_DIR}/diff.json" "changes carrying prefixRename drops-prefix: ${MARKED}"
 
 # --- Phase 2c: the text diff ------------------------------------------------
 echo "==> Phase 2c: the text diff prints each rename's replacement line"
 RC="$(diff_v2 "${LOG_DIR}/text.log")"
 [ "${RC}" = "0" ] || fail_with_log "${LOG_DIR}/text.log" "plain cdkd diff exited ${RC}"
 LINES="$(grep -cF '[requires replacement: its name drops the stack-name prefix' "${LOG_DIR}/text.log" || true)"
-[ "${LINES}" = "2" ] || fail_with_log "${LOG_DIR}/text.log" "expected 2 prefix-rename replacement lines, found ${LINES}"
+[ "${LINES}" = "3" ] || fail_with_log "${LOG_DIR}/text.log" "expected 3 prefix-rename replacement lines, found ${LINES}"
+FIRST="$(grep -cF 'created under the new name first, the old one deleted once the deploy succeeds' "${LOG_DIR}/text.log" || true)"
+[ "${FIRST}" = "3" ] || fail_with_log "${LOG_DIR}/text.log" "expected 3 create-first notes (go-to-k/cdkd#7324), found ${FIRST}"
 
 # --- Phase 2d: the legacy naming previews no replacement ---------------------
 echo "==> Phase 2d: --prefix-user-supplied-names / CDKD_PREFIX_USER_SUPPLIED_NAMES preview no replacement"
@@ -231,15 +267,15 @@ set -e
 [ "${RC}" = "0" ] || fail_with_log "${LOG_DIR}/keep-env.log" "CDKD_PREFIX_USER_SUPPLIED_NAMES=true diff --fail-on destructive exited ${RC}, expected 0"
 
 # --- Phase 2e: the deploy warns at its plan, and refuses without a terminal --
-echo "==> Phase 2e: cdkd deploy without --yes refuses after naming the two renames"
+echo "==> Phase 2e: cdkd deploy without --yes refuses after naming the three renames"
 set +e
 env -u CDKD_PREFIX_USER_SUPPLIED_NAMES CDKD_TEST_V2=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" < /dev/null > "${LOG_DIR}/deploy-no-yes.log" 2>&1
 RC=$?
 set -e
 [ "${RC}" != "0" ] || fail_with_log "${LOG_DIR}/deploy-no-yes.log" "the deploy without --yes succeeded; the migration prompt must refuse without a terminal"
-grep -qF 'WARNING: --no-prefix-user-supplied-names will REPLACE 2 resource(s)' "${LOG_DIR}/deploy-no-yes.log" \
-  || fail_with_log "${LOG_DIR}/deploy-no-yes.log" "the migration warning does not list exactly 2 resources"
+grep -qF 'WARNING: --no-prefix-user-supplied-names will REPLACE 3 resource(s)' "${LOG_DIR}/deploy-no-yes.log" \
+  || fail_with_log "${LOG_DIR}/deploy-no-yes.log" "the migration warning does not list exactly 3 resources"
 grep -qF "from $(policy_arn "${STACK}-${POLICY}") to $(policy_arn "${POLICY}")" "${LOG_DIR}/deploy-no-yes.log" \
   || fail_with_log "${LOG_DIR}/deploy-no-yes.log" "the migration warning does not name the managed policy's rename (go-to-k/cdkd#7316)"
 grep -qF "from ${STACK}-${ROLE} to ${ROLE}" "${LOG_DIR}/deploy-no-yes.log" \
@@ -251,6 +287,71 @@ if ! gone_probe aws iam get-role --role-name "${ROLE}"; then
   echo "FAIL: the refused deploy created ${ROLE}" >&2
   exit 1
 fi
+
+# --- Phase 2e2: a deploy failing after the rename keeps the old copies -------
+# go-to-k/cdkd#7324. Before, the role's update() deleted the old prefixed role
+# right after creating the new one, so the rollback re-created it under a new
+# RoleId from its recorded properties.
+echo "==> Phase 2e2: a deploy failing after the rename keeps the old role and policy"
+set +e
+env -u CDKD_PREFIX_USER_SUPPLIED_NAMES CDKD_TEST_V2=true CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${LOG_DIR}/deploy-fail.log" 2>&1
+RC=$?
+set -e
+[ "${RC}" != "0" ] || fail_with_log "${LOG_DIR}/deploy-fail.log" "the deploy with the refused queue succeeded (premise)"
+grep -qF 'Failed to create SQS queue FailingQueue' "${LOG_DIR}/deploy-fail.log" \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the deploy did not fail on FailingQueue's create (premise)"
+# The premise that the deploy renames the role (planned and warned about, before
+# and after the fix) and that the refused queue, ordered after the role, failed.
+grep -qF "from ${STACK}-${ROLE} to ${ROLE}" "${LOG_DIR}/deploy-fail.log" \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the failing deploy did not plan the role's rename (premise)"
+ROLE_ID_F="$(role_id "${STACK}-${ROLE}")" \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the old ${STACK}-${ROLE} is gone after a deploy that failed (go-to-k/cdkd#7324: its delete must wait for the cleanup phase)"
+[ "${ROLE_ID_F}" = "${ROLE_ID_1}" ] \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "${STACK}-${ROLE} carries RoleId ${ROLE_ID_F}, not ${ROLE_ID_1}: it was deleted and re-created (go-to-k/cdkd#7324)"
+aws iam get-policy --policy-arn "$(policy_arn "${STACK}-${POLICY}")" >/dev/null \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the old policy ${STACK}-${POLICY} is gone after a deploy that failed"
+ATTACHED_F="$(aws iam list-attached-role-policies --role-name "${STACK}-${ROLE}" \
+  --query "length(AttachedPolicies[?PolicyName=='${STACK}-${POLICY}'])" --output text)"
+[ "${ATTACHED_F}" = "1" ] \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "${STACK}-${POLICY} is no longer attached to ${STACK}-${ROLE} after the failed deploy"
+[ "$(role_id "${STACK}-${KEPT}")" = "${KEPT_ID_1}" ] \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the old ${STACK}-${KEPT} was replaced or deleted by the failed deploy"
+assert_gone "the failed deploy's new copy ${ROLE} survived its rollback" aws iam get-role --role-name "${ROLE}"
+# KeptRole's new copy, if the deploy created it before the queue failed, is
+# kept by the rollback and no longer tracked: CloudFormation keeps a
+# replacement's NEW copy on a rollback under UpdateReplacePolicy: Retain
+# (measured; `rollbackRetainsNewResource` in
+# src/deployment/rollback-executor/messages.ts). Phase 2f would collide with
+# it, so it is deleted here, as its remedy says.
+if ! gone_probe aws iam get-role --role-name "${KEPT}"; then
+  # Kept on purpose, not a failed delete: the rollback's Retain warning names it.
+  sed $'s/\x1b\\[[0-9;]*m//g' "${LOG_DIR}/deploy-fail.log" > "${LOG_DIR}/deploy-fail.plain"
+  grep -E "KeptRole[A-Za-z0-9]* \(AWS::IAM::Role\) has UpdateReplacePolicy: Retain — the replacement's new physical resource \(${KEPT}\) is RETAINED by this rollback" \
+    "${LOG_DIR}/deploy-fail.plain" >/dev/null \
+    || fail_with_log "${LOG_DIR}/deploy-fail.log" "${KEPT} survived the rollback without its UpdateReplacePolicy: Retain warning (a failed delete?)"
+  echo "    ${KEPT}: kept by the rollback (UpdateReplacePolicy: Retain, as CloudFormation does); deleting it before phase 2f"
+  delete_role "${KEPT}"
+  # IAM reads lag its writes: give the delete a few tries to show.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do gone_probe aws iam get-role --role-name "${KEPT}" && break; sleep 2; done
+  assert_gone "the kept ${KEPT} survivor was not deleted" aws iam get-role --role-name "${KEPT}"
+fi
+STATE_KEPT="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '.resources | to_entries[] | select(.key | startswith("KeptRole")) | .value.physicalId')"
+[ "${STATE_KEPT}" = "${STACK}-${KEPT}" ] \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "state names ${STATE_KEPT} for KeptRole after the rollback, expected ${STACK}-${KEPT}"
+assert_gone "the failed deploy's new policy ${POLICY} survived its rollback" \
+  aws iam get-policy --policy-arn "$(policy_arn "${POLICY}")"
+STATE_ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '.resources | to_entries[] | select(.key | startswith("NamedRole")) | .value.physicalId')"
+[ "${STATE_ROLE}" = "${STACK}-${ROLE}" ] \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "state names ${STATE_ROLE} for NamedRole after the rollback, expected ${STACK}-${ROLE}"
+# Not vacuous: the role's replacement was made before the queue failed (checked
+# after the assertions above, which are the ones a pre-fix run fails).
+FAIL_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${LOG_DIR}/deploy-fail.log")"
+grep -qE "Replacing NamedRole[A-Za-z0-9]* \(AWS::IAM::Role\) - its name drops the stack-name prefix" <<<"${FAIL_PLAIN}" \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "the failing deploy never replaced NamedRole before the queue failed (the arm proved nothing)"
+echo "    the failed deploy kept ${STACK}-${ROLE} (RoleId ${ROLE_ID_1}), ${STACK}-${POLICY} and ${STACK}-${KEPT}"
 
 # --- Phase 2f: the deploy renames the role and the policy -------------------
 echo "==> Phase 2f: cdkd deploy --yes renames the role and the managed policy"
@@ -274,7 +375,13 @@ TAG_2="$(aws iam list-user-tags --user-name "${STACK}-${USER_NAME}" \
   --query "Tags[?Key=='cdkd-7316-phase'].Value | [0]" --output text)" \
   || fail_with_log "${LOG_DIR}/deploy.log" "the user lost its prefixed name ${STACK}-${USER_NAME}"
 [ "${TAG_2}" = "2" ] || { echo "FAIL: ${STACK}-${USER_NAME}'s tag is '${TAG_2}', expected 2 (updated in place)" >&2; exit 1; }
-echo "    ${ROLE} and ${POLICY} renamed, ${STACK}-${IDLE} and ${STACK}-${USER_NAME} kept"
+# go-to-k/cdkd#7324: UpdateReplacePolicy: Retain keeps the old copy.
+KEPT_ID_2="$(role_id "${KEPT}")" || fail_with_log "${LOG_DIR}/deploy.log" "${KEPT} does not exist after the rename"
+[ "${KEPT_ID_2}" != "${KEPT_ID_1}" ] || { echo "FAIL: ${KEPT} carries the old RoleId" >&2; exit 1; }
+KEPT_OLD="$(role_id "${STACK}-${KEPT}")" \
+  || fail_with_log "${LOG_DIR}/deploy.log" "the old ${STACK}-${KEPT} was deleted despite UpdateReplacePolicy: Retain (go-to-k/cdkd#7324)"
+[ "${KEPT_OLD}" = "${KEPT_ID_1}" ] || { echo "FAIL: ${STACK}-${KEPT} carries RoleId ${KEPT_OLD}, not ${KEPT_ID_1}" >&2; exit 1; }
+echo "    ${ROLE}, ${KEPT} and ${POLICY} renamed, ${STACK}-${KEPT} kept (Retain), ${STACK}-${IDLE} and ${STACK}-${USER_NAME} kept"
 
 # --- Phase 2g: nothing left to change ---------------------------------------
 echo "==> Phase 2g: cdkd diff --fail reports nothing left"
@@ -287,9 +394,13 @@ env CDKD_TEST_V2=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-name "${ROLE}"
 assert_gone "role ${STACK}-${IDLE} still exists after destroy" aws iam get-role --role-name "${STACK}-${IDLE}"
+assert_gone "role ${KEPT} still exists after destroy" aws iam get-role --role-name "${KEPT}"
+# The kept old copy is no longer this stack's: destroy leaves it (the cleanup trap deletes it).
+[ "$(role_id "${STACK}-${KEPT}")" = "${KEPT_ID_1}" ] \
+  || { echo "FAIL: destroy removed the untracked kept copy ${STACK}-${KEPT}" >&2; exit 1; }
 assert_gone "policy ${POLICY} still exists after destroy" aws iam get-policy --policy-arn "$(policy_arn "${POLICY}")"
 assert_gone "user ${STACK}-${USER_NAME} still exists after destroy" aws iam get-user --user-name "${STACK}-${USER_NAME}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
-echo "[verify] PASS — cdkd diff, --fail-on destructive, --json and the deploy's plan show the role and managed policy renames a dropped stack-name prefix makes, and nothing else"
+echo "[verify] PASS — cdkd diff, --fail-on destructive, --json and the deploy's plan show the role and managed policy renames a dropped stack-name prefix makes, and the deploy makes them create-first, keeping the old copies through a failed deploy and under UpdateReplacePolicy: Retain"

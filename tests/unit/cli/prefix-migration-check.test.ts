@@ -688,12 +688,23 @@ describe('prefixRenameIdsForPlan', () => {
 
   it('names every pending rename when the run drops the prefix (the default deploy)', () => {
     expect(withSkipPrefix(true, () => prefixRenameIdsForPlan('MyStack', state()))).toEqual(
-      new Set(['Role', 'Policy'])
+      new Map([
+        ['Role', 'drops-prefix'],
+        ['Policy', 'drops-prefix'],
+      ])
     );
   });
 
-  it('names none when the run keeps the legacy prefix (--prefix-user-supplied-names)', () => {
-    expect(withSkipPrefix(false, () => prefixRenameIdsForPlan('MyStack', state()))).toBeUndefined();
+  // go-to-k/cdkd#7324: the provider derives `<stack>-<name>` for a name
+  // recorded as written, so the run that keeps the prefix renames it.
+  it('names the renames the other way when the run keeps the prefix (--prefix-user-supplied-names)', () => {
+    expect(withSkipPrefix(false, () => prefixRenameIdsForPlan('MyStack', state()))).toEqual(
+      new Map([['Clean', 'adds-prefix']])
+    );
+  });
+
+  it('names none outside a naming scope: no deploy or diff chose one', () => {
+    expect(prefixRenameIdsForPlan('MyStack', state())).toBeUndefined();
   });
 
   it('names none for a stack with nothing to rename', () => {

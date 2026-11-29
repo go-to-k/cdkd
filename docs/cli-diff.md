@@ -244,19 +244,22 @@ diff lists it, until the delete succeeds.
 
 ```text
   [~] NamedRole (AWS::IAM::Role)
-      [requires replacement: its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it, and the provider re-creates it under the new name; created under the new name, then the old one deleted] — a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties
+      [requires replacement: its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it; created under the new name first, the old one deleted once the deploy succeeds, or kept under UpdateReplacePolicy: Retain]
 ```
 
 A stack deployed with `--prefix-user-supplied-names`, or with a cdkd older
 than v0.94.0, holds `MyStack-my-role` for a role you named `my-role`. A deploy
 without the flag renames such an IAM role or managed policy when it updates
-it: it creates `my-role` and deletes `MyStack-my-role`. The diff previews the
-same naming as the deploy, so each such row shows as a replacement, counts for
-`--fail-on=destructive` and is listed in `--json`'s `destructiveChanges`. Its
-readers show as updated, since the name they read changes.
+it: it creates `my-role` first and deletes `MyStack-my-role` once every other
+change succeeded, as CloudFormation replaces a renamed resource. The diff
+previews the same naming as the deploy, so each such row shows as a
+replacement, counts for `--fail-on=destructive` and is listed in `--json`'s
+`destructiveChanges`. Its readers show as updated, since the name they read
+changes.
 
 Pass `--prefix-user-supplied-names` to preview the deploy that keeps the
-prefix. `cdkd diff` reads `CDKD_PREFIX_USER_SUPPLIED_NAMES=true` and
+prefix: it shows the opposite rename for a role or policy recorded under the
+bare name. `cdkd diff` reads `CDKD_PREFIX_USER_SUPPLIED_NAMES=true` and
 `cdk.json` `context.cdkd.prefixUserSuppliedNames` too, as `cdkd deploy` does.
 A prefixed resource the deploy does not change is not renamed, and the other
 types keep their prefixed name. See

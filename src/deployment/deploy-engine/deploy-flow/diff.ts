@@ -260,8 +260,9 @@ export async function calculateDeployDiff(
     forcedNestedChildRuns,
     // go-to-k/cdkd#6437: an `AutoScalingReplacingUpdate` replaces at plan time.
     engine.options.updatePolicy === true,
-    // go-to-k/cdkd#7316: what a dropped stack-name prefix renames, so the plan
-    // and `--require-approval destructive` show the replacement `cdkd diff` does.
+    // go-to-k/cdkd#7316 / #7324: what the run's stack-name prefix naming
+    // renames, which the engine replaces create-first, so the plan and
+    // `--require-approval destructive` show the replacement `cdkd diff` does.
     prefixRenameIdsForPlan(stackName, currentState)
   );
   // go-to-k/cdkd#6871: a row whose child's stack tags changed updates so the

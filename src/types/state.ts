@@ -466,6 +466,7 @@ export type {
   ResourceChange,
   AttributeChange,
   PropertyChange,
+  PrefixRenameDirection,
 } from './state/changes.js';
 export {
   shouldRetainResource,

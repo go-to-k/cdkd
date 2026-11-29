@@ -213,3 +213,13 @@ export function withSkipPrefix<T>(skip: boolean, fn: () => T | Promise<T>): T | 
 export function getCurrentSkipPrefix(): boolean {
   return skipPrefixStore.getStore() ?? false;
 }
+
+/**
+ * go-to-k/cdkd#7324: the skip-prefix flag a `withSkipPrefix` scope set, or
+ * `undefined` outside one. `cdkd deploy` and `cdkd diff` always set it; the
+ * prefix-rename planning reads this so a caller that never chose a naming
+ * scheme is not told its records will be renamed.
+ */
+export function getExplicitSkipPrefix(): boolean | undefined {
+  return skipPrefixStore.getStore();
+}

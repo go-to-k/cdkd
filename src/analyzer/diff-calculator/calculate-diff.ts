@@ -7,7 +7,12 @@ import {
   dropSupersededProviderReplacements,
   providerReplacementReason,
 } from './provider-replacement.js';
-import type { StackState, ResourceChange, PropertyChange } from '../../types/state.js';
+import type {
+  StackState,
+  ResourceChange,
+  PropertyChange,
+  PrefixRenameDirection,
+} from '../../types/state.js';
 import { acceptedCreateOnlyDropsOf } from '../../types/state.js';
 import {
   withoutAcceptedSdkUnwiredProperties,
@@ -175,10 +180,10 @@ export async function calculateDiff(
    */
   updatePolicy?: boolean,
   /**
-   * go-to-k/cdkd#7316: the records a dropped stack-name prefix renames on
-   * their next update (`prefixRenameIdsForPlan`). Absent: none.
+   * go-to-k/cdkd#7316: the records the run's stack-name prefix naming renames
+   * on their next update, and which way (`prefixRenameIdsForPlan`). Absent: none.
    */
-  prefixRenames?: ReadonlySet<string>
+  prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>
 ): Promise<Map<string, ResourceChange>> {
   const changes = new Map<string, ResourceChange>();
 
@@ -706,7 +711,8 @@ export async function calculateDiff(
   )) {
     forcedReplacements.add(logicalId);
   }
-  // go-to-k/cdkd#7316: a row its provider renames, and its readers.
+  // go-to-k/cdkd#7316 / #7324: a row the run's prefix naming renames, which the
+  // engine replaces, and its readers.
   const prefixRenamed = new Set<string>();
   const markRenames = (): boolean => {
     const added = markPrefixRenames(changes, currentResources, prefixRenames, prefixRenamed);
@@ -805,7 +811,7 @@ export async function calculateDiff(
         freshParameters
       )
     );
-    // A promoted reader the provider renames is replaced too (go-to-k/cdkd#7316).
+    // A promoted reader the run's prefix naming renames is replaced too (go-to-k/cdkd#7316).
   } while (markRenames());
   // After the replacement passes: a resource the engine replaces anyway is
   // not marked (go-to-k/cdkd#6509).
