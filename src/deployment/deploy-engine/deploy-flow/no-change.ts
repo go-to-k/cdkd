@@ -26,7 +26,7 @@ import {
   keptWholeReasonText,
   mergeNoChangeOutputs,
 } from '../../no-change-outputs-merge.js';
-import { requireOutputsOnlyApproval } from '../../deployment-approval.js';
+import { requireOldCopiesApproval, requireOutputsOnlyApproval } from '../../deployment-approval.js';
 import {
   conditionVerdictRecordsEqual,
   readRecordedConditionVerdicts,
@@ -100,6 +100,11 @@ export async function deployWithoutChanges(
   // (go-to-k/cdkd#6398).
   // go-to-k/cdkd#7017: a producer held for its consumers marks its entries,
   // and the mark is saved below before they start.
+  // go-to-k/cdkd#7235: deleting them is destructive, so `--require-approval`
+  // asks first. A dry run deletes nothing and asks nothing.
+  if (!engine.options.dryRun) {
+    await requireOldCopiesApproval({ options: engine.options, stackName, state: currentState });
+  }
   const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
   const supersededChanged = engine.options.dryRun
     ? false

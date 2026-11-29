@@ -25,8 +25,13 @@ export function nodeHasChanges(node: DiffTreeNode): boolean {
   // can be diffed, and a dropped row the template no longer declares then has
   // no DELETE row. Without this arm `--fail` exits 0 over a record that used to
   // crash non-zero, which is the one direction this change must not take.
+  // go-to-k/cdkd#7235: an old copy the deploy deletes is a change too, though
+  // no row carries it.
   return (
-    node.outputChanges.length > 0 || node.adoptedOrphans.length > 0 || unreadableCount(node) > 0
+    node.outputChanges.length > 0 ||
+    node.adoptedOrphans.length > 0 ||
+    unreadableCount(node) > 0 ||
+    node.destructiveChanges.some((change) => change.oldCopy === true)
   );
 }
 

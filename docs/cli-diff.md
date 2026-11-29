@@ -213,6 +213,23 @@ resource still exists under the recorded physical ID, and that no other cdkd
 stack claims it. If another stack does claim it, the diff reports the problem
 under `Blocking` and exits `3`.
 
+### An old resource an earlier deploy replaced
+
+```text
+0 to create, 0 to update, 0 to delete
+1 old resource(s) an earlier deploy replaced, to delete: Role1ABCC5F0 (AWS::IAM::Role)
+```
+
+A replacement creates the new resource first and deletes the old one after the
+deploy succeeds. When that deploy fails first (under `--no-rollback`), or the
+delete fails, cdkd keeps the old resource in state, and the next deploy deletes
+it, even when nothing else changed. The diff names each such resource on this
+line. It counts for `--fail` and for `--fail-on=destructive`
+(`will be destroyed`), and `cdkd deploy --require-approval=destructive` or
+`any-change` asks before deleting it. A resource the stack holds again (a
+rollback took it back) is dropped from state without a delete, so it is not
+listed.
+
 ### `(moved to ...)`: a rename `cdkd refactor` would keep
 
 ```text

@@ -154,6 +154,8 @@ export interface DestructiveChangeJson {
   movedTo?: MovedTo;
   /** go-to-k/cdkd#6713: the old copy is deleted before the deploy succeeds. */
   earlyDelete?: PlannedEarlyDelete;
+  /** go-to-k/cdkd#7235: the old copy an earlier deploy's replacement left, which the deploy deletes. */
+  oldCopy?: true;
 }
 
 /**
@@ -218,13 +220,14 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
     unreadableContainers: node.unreadableContainers,
     unreadableOrphans: node.unreadableOrphans,
     destructiveChanges: node.destructiveChanges.map(
-      ({ logicalId, resourceType, constructPath, impact, movedTo, earlyDelete }) => ({
+      ({ logicalId, resourceType, constructPath, impact, movedTo, earlyDelete, oldCopy }) => ({
         logicalId,
         resourceType,
         ...(constructPath !== undefined && { constructPath }),
         impact,
         ...(movedTo !== undefined && { movedTo }),
         ...(earlyDelete !== undefined && { earlyDelete }),
+        ...(oldCopy === true && { oldCopy }),
       })
     ),
     children: node.children.map(diffTreeToJson),

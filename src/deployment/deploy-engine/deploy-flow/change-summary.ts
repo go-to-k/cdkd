@@ -1,9 +1,10 @@
 import {
   shouldRetainResource,
   type ResourceChange,
-  type ResourceState,
+  type StackState,
 } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { pendingOldCopyDeletes } from '../../../analyzer/destructive-changes.js';
 import { green, red, yellow } from '../../../utils/colors.js';
 
 /** The deploy plan's counts (moved from `deploy-flow.ts`). */
@@ -14,6 +15,12 @@ export interface PlannedChangeCounts {
   delete: number;
   /** The removals the deploy keeps in AWS by their `DeletionPolicy`. */
   orphan: number;
+  /**
+   * go-to-k/cdkd#7235: the old copies an earlier deploy's replacements left
+   * in `supersededResources`, which this deploy deletes though no change
+   * counts them.
+   */
+  oldCopies?: number;
 }
 
 /**
@@ -24,10 +31,18 @@ export interface PlannedChangeCounts {
  */
 export function plannedChangeCounts(
   changes: Iterable<ResourceChange>,
-  records: Readonly<Record<string, ResourceState>>,
+  state: Pick<StackState, 'resources'> & Partial<Pick<StackState, 'supersededResources'>>,
   template: CloudFormationTemplate | undefined
 ): PlannedChangeCounts {
-  const counts: PlannedChangeCounts = { create: 0, update: 0, delete: 0, orphan: 0 };
+  const records = state.resources;
+  const oldCopies = pendingOldCopyDeletes('', state).length;
+  const counts: PlannedChangeCounts = {
+    create: 0,
+    update: 0,
+    delete: 0,
+    orphan: 0,
+    ...(oldCopies > 0 && { oldCopies }),
+  };
   for (const change of changes) {
     if (change.changeType === 'CREATE') counts.create++;
     else if (change.changeType === 'UPDATE') counts.update++;
@@ -46,9 +61,13 @@ export function plannedChangeCounts(
 
 /** The `Changes:` line the deploy logs before it starts. */
 export function plannedChangesLine(counts: PlannedChangeCounts): string {
+  const oldCopies = counts.oldCopies ?? 0;
   return (
     `Changes: ${green(counts.create)} to create, ${yellow(counts.update)} to update, ` +
     `${red(counts.delete)} to delete` +
-    (counts.orphan > 0 ? `, ${yellow(counts.orphan)} to orphan` : '')
+    (counts.orphan > 0 ? `, ${yellow(counts.orphan)} to orphan` : '') +
+    (oldCopies > 0
+      ? `, ${red(oldCopies)} old resource(s) an earlier deploy replaced to delete`
+      : '')
   );
 }

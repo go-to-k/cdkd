@@ -261,7 +261,12 @@ export function withMovedTo(
   hints: ReadonlyMap<string, MovedTo> | undefined
 ): DestructiveChange[] {
   return changes.map((change) => {
-    const movedTo = change.impact === 'WILL_DESTROY' ? hints?.get(change.logicalId) : undefined;
+    // go-to-k/cdkd#7235: an old copy shares its id with the live new copy,
+    // which is no removal a refactor keeps.
+    const movedTo =
+      change.impact === 'WILL_DESTROY' && change.oldCopy !== true
+        ? hints?.get(change.logicalId)
+        : undefined;
     return movedTo === undefined ? change : { ...change, movedTo };
   });
 }

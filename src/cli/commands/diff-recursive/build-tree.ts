@@ -43,7 +43,10 @@ import {
   templateResourceTypes,
 } from '../../../provisioning/create-only-properties.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
-import { findDestructiveChanges } from '../../../analyzer/destructive-changes.js';
+import {
+  findDestructiveChanges,
+  pendingOldCopyDeletes,
+} from '../../../analyzer/destructive-changes.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
@@ -543,13 +546,16 @@ export async function buildDiffTree(args: {
     unreadableContainers,
     unreadableOrphans,
     // The adopted records too, as for the routing annotation above: a removal
-    // reads the `DeletionPolicy` the deploy will.
-    destructiveChanges: findDestructiveChanges(
-      stackName,
-      changes.values(),
-      stateAfterAdoption.resources,
-      effectiveTemplate
-    ),
+    // reads the `DeletionPolicy` the deploy will; and the old copies (#7235).
+    destructiveChanges: [
+      ...findDestructiveChanges(
+        stackName,
+        changes.values(),
+        stateAfterAdoption.resources,
+        effectiveTemplate
+      ),
+      ...pendingOldCopyDeletes(stackName, { ...state, resources: stateAfterAdoption.resources }),
+    ],
     children: [],
   };
   if (found && !isNestedChild && node.blocking.length === 0) {
@@ -950,8 +956,12 @@ async function buildDeletedSubtree(
     // a bag with any secret expression in it still exonerates the record.
     outputChanges,
     // Every row is a DELETE: destroying the child removes each of its
-    // resources under its own recorded `DeletionPolicy`.
-    destructiveChanges: findDestructiveChanges(stackName, changes.values(), state.resources),
+    // resources under its own recorded `DeletionPolicy`, and its old copies
+    // (go-to-k/cdkd#7235).
+    destructiveChanges: [
+      ...findDestructiveChanges(stackName, changes.values(), state.resources),
+      ...pendingOldCopyDeletes(stackName, state),
+    ],
     children: [],
   };
   for (const [logicalId, resource] of Object.entries(state.resources ?? {})) {

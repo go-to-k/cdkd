@@ -91,7 +91,7 @@ describe('cdkd diff: a retained removal is an orphan (#7005)', () => {
 
 describe('cdkd deploy plan line: a retained removal is an orphan (#7005)', () => {
   it('counts by the recorded policy', () => {
-    const counts = plannedChangeCounts(CHANGES.values(), RECORDS, undefined);
+    const counts = plannedChangeCounts(CHANGES.values(), { resources: RECORDS }, undefined);
     expect(counts).toEqual({ create: 0, update: 0, delete: 3, orphan: 2 });
     // eslint-disable-next-line no-control-regex
     expect(plannedChangesLine(counts).replace(/\x1b\[[0-9;]*m/g, '')).toBe(
@@ -103,7 +103,7 @@ describe('cdkd deploy plan line: a retained removal is an orphan (#7005)', () =>
     const template: CloudFormationTemplate = {
       Resources: { QNone: { Type: 'AWS::SQS::Queue', DeletionPolicy: 'Retain' } },
     } as CloudFormationTemplate;
-    const counts = plannedChangeCounts([del('QNone')], { QNone: record() }, template);
+    const counts = plannedChangeCounts([del('QNone')], { resources: { QNone: record() } }, template);
     expect(counts).toEqual({ create: 0, update: 0, delete: 0, orphan: 1 });
   });
 

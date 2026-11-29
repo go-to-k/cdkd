@@ -1,9 +1,18 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
-import { shouldRetainResource, type ResourceChange, type ResourceState } from '../types/state.js';
+import {
+  shouldRetainResource,
+  type ResourceChange,
+  type ResourceState,
+  type StackState,
+} from '../types/state.js';
 import { displayIdent, displaySafe } from '../utils/display-safe.js';
 import { movedToHint, type MovedTo } from './refactor-hints.js';
 import { providerReplacementOldDeleted } from './diff-calculator/provider-replacement.js';
-import { isInlinePolicyType } from '../deployment/superseded-resources.js';
+import {
+  isInlinePolicyType,
+  isSupersededHeld,
+  supersededResourcesOf,
+} from '../deployment/superseded-resources.js';
 import { replacesDeleteFirst } from '../deployment/delete-first-replacement-types.js';
 import {
   plannedEarlyDeleteNote,
@@ -37,6 +46,13 @@ export interface DestructiveChange {
    * recorded properties only ({@link plannedEarlyDelete}).
    */
   earlyDelete?: PlannedEarlyDelete;
+  /**
+   * go-to-k/cdkd#7235: not a template change but the old copy an earlier
+   * deploy's replacement left in `supersededResources`, which the next deploy
+   * deletes ({@link pendingOldCopyDeletes}). `logicalId` is the replaced
+   * resource's, so the live record under it is the new copy.
+   */
+  oldCopy?: true;
 }
 
 /** Not a physical resource, so removing or replacing it destroys nothing. */
@@ -107,6 +123,51 @@ export function findDestructiveChanges(
       ...(constructPath !== undefined && { constructPath }),
       impact,
       ...(earlyDelete !== undefined && { earlyDelete }),
+    });
+  }
+  return found;
+}
+
+/**
+ * go-to-k/cdkd#7235: the old copies of replaced resources an earlier deploy
+ * could not delete yet (it failed after the replacement, or the delete did),
+ * kept in `supersededResources`. Every deploy, an unchanged one included,
+ * deletes them, so a preview of that deploy and its destructive gates must
+ * count them, though no template change does. One a record holds again is
+ * dropped by the deploy, not deleted (`isSupersededHeld`), so it is left out.
+ * One held for its consumers (go-to-k/cdkd#7017) is listed: whether the
+ * deploy may delete it is read from other stacks, and a gate errs on the
+ * side of asking. Reads state only, no AWS call.
+ *
+ * `state` is the record the diff or deploy reads, rollback-orphan records it
+ * adopted included in `resources`.
+ */
+export function pendingOldCopyDeletes(
+  stackName: string,
+  state:
+    | {
+        readonly supersededResources?: StackState['supersededResources'] | undefined;
+        readonly resources?: Readonly<Record<string, ResourceState>> | undefined;
+      }
+    | null
+    | undefined
+): DestructiveChange[] {
+  const rows = state?.supersededResources;
+  if (rows === undefined) return [];
+  const resources = state?.resources ?? {};
+  const found: DestructiveChange[] = [];
+  for (const entry of supersededResourcesOf({ supersededResources: rows })) {
+    const { resourceType, constructPath } = entry.state;
+    if (IGNORED_RESOURCE_TYPES.has(resourceType)) continue;
+    if (isSupersededHeld(entry, resources)) continue;
+    found.push({
+      stackName,
+      logicalId: entry.logicalId,
+      resourceType,
+      // state.json is hand-editable: a non-string recorded path is ignored.
+      ...(typeof constructPath === 'string' && { constructPath }),
+      impact: 'WILL_DESTROY',
+      oldCopy: true,
     });
   }
   return found;
@@ -250,7 +311,9 @@ export function formatDestructiveChange(change: DestructiveChange): string {
     change.constructPath !== undefined ? `${displaySafe(displayPath(change.constructPath))} ` : '';
   return (
     `${displayIdent(change.stackName)}: ${displaySafe(change.resourceType)} ${path}` +
-    `${displayIdent(change.logicalId)} ${describeDestructiveImpact(change.impact)}` +
+    `${displayIdent(change.logicalId)}` +
+    (change.oldCopy === true ? ' (the old copy an earlier deploy replaced)' : '') +
+    ` ${describeDestructiveImpact(change.impact)}` +
     (change.earlyDelete !== undefined ? ` — ${plannedEarlyDeleteNote(change.earlyDelete)}` : '') +
     (change.movedTo !== undefined ? movedToHint(change.movedTo) : '')
   );

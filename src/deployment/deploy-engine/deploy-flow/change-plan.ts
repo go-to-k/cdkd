@@ -166,6 +166,7 @@ export async function prepareChangeExecution(
     changes: changes.values(),
     records: currentState.resources,
     orphans: currentState.orphans,
+    supersededResources: currentState.supersededResources,
     template: effectiveTemplate,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
     // go-to-k/cdkd#4601: the `broadening` table prints resolved values;
