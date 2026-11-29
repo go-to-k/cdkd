@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-rollback-skip-delete-first",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd automatic rollback that skips a delete-first replacement past its deadline (go-to-k/cdkd#7343)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

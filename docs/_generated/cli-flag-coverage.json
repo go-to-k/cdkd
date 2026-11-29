@@ -521,6 +521,7 @@
         "rollback-replay-cc-generated-name",
         "rollback-replay-effective-props",
         "rollback-same-id-recreate",
+        "rollback-skip-delete-first",
         "rollback-sqs-cooldown",
         "route53",
         "route53-drift-import",
@@ -1215,6 +1216,7 @@
         "rollback-replay-cc-generated-name",
         "rollback-replay-effective-props",
         "rollback-same-id-recreate",
+        "rollback-skip-delete-first",
         "rollback-sqs-cooldown",
         "route53",
         "route53-drift-import",
@@ -1840,6 +1842,7 @@
         "rollback-replay-cc-generated-name",
         "rollback-replay-effective-props",
         "rollback-same-id-recreate",
+        "rollback-skip-delete-first",
         "rollback-sqs-cooldown",
         "route53",
         "route53-drift-import",
@@ -1985,6 +1988,7 @@
         "nested-stack-replace-guard",
         "replace-squatter-refusal",
         "rollback-same-id-recreate",
+        "rollback-skip-delete-first",
         "schedule-group-rename-rollback",
         "sg-ingress-secret-source"
       ]
@@ -2014,6 +2018,7 @@
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
         "remove-protection",
+        "rollback-skip-delete-first",
         "schema-v14-to-v15-migration",
         "stream-delete-redeploy"
       ]
@@ -2546,6 +2551,7 @@
         "rollback-replay-cc-generated-name",
         "rollback-replay-effective-props",
         "rollback-same-id-recreate",
+        "rollback-skip-delete-first",
         "rollback-sqs-cooldown",
         "route53",
         "route53-drift-import",
@@ -3210,6 +3216,7 @@
         "rollback-replacement-retain",
         "rollback-replay-cc-generated-name",
         "rollback-replay-effective-props",
+        "rollback-skip-delete-first",
         "route53",
         "route53-drift-import",
         "route53resolver-rule",

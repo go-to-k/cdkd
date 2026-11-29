@@ -3075,6 +3075,11 @@
       ]
     },
     {
+      "name": "rollback-skip-delete-first",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-sqs-cooldown",
       "annotated": true,
       "scenarios": [
@@ -4755,6 +4760,7 @@
     "rollback-command",
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
+    "rollback-skip-delete-first",
     "route53resolver-rule",
     "s3-analytics-inventory",
     "s3-bucket-policy-existing",
