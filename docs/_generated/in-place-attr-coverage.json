@@ -9,19 +9,19 @@
     "ccByRule": {
       "no-in-place-update": 974,
       "creation-timestamp": 381,
-      "own-identity": 814,
-      "primary-identifier": 486,
-      "arn-template": 96,
+      "own-identity": 636,
+      "primary-identifier": 568,
+      "arn-template": 124,
       "update-timestamp": 372,
       "creator": 26,
       "owner-account": 30,
-      "identifier-arn-member": 68,
+      "identifier-arn-member": 81,
       "update-marker": 143,
       "parent-fixed": 2,
       "operational-status": 624
     },
     "ccByHand": 94,
-    "ccBaseline": 1433
+    "ccBaseline": 1488
   },
   "sdk": [
     {
@@ -5806,6 +5806,7 @@
       "Persona"
     ],
     "AWS::AppFlow::ConnectorProfile": [
+      "ConnectorProfileArn",
       "CredentialsArn"
     ],
     "AWS::AppMesh::GatewayRoute": [
@@ -5831,6 +5832,8 @@
       "Uid"
     ],
     "AWS::AppRunner::Service": [
+      "ServiceArn",
+      "ServiceId",
       "ServiceUrl"
     ],
     "AWS::AppRunner::VpcIngressConnection": [
@@ -5865,6 +5868,12 @@
     ],
     "AWS::AppTest::TestCase": [
       "TestCaseArn"
+    ],
+    "AWS::ApplicationAutoScaling::ScalableTarget": [
+      "Id"
+    ],
+    "AWS::ApplicationInsights::Application": [
+      "ApplicationARN"
     ],
     "AWS::ApplicationSignals::ServiceLevelObjective": [
       "EvaluationType"
@@ -6093,6 +6102,10 @@
     "AWS::Chime::ChannelFlow": [
       "AppInstanceId"
     ],
+    "AWS::Chime::MediaInsightsPipelineConfiguration": [
+      "MediaInsightsPipelineConfigurationArn",
+      "MediaInsightsPipelineConfigurationId"
+    ],
     "AWS::Chime::SipMediaApplication": [
       "SipMediaApplicationId"
     ],
@@ -6105,7 +6118,11 @@
       "MembershipArn",
       "Schema.ReferencedTables"
     ],
+    "AWS::CleanRooms::ConfiguredTableAssociation": [
+      "Arn"
+    ],
     "AWS::CleanRooms::IdMappingTable": [
+      "Arn",
       "CollaborationArn",
       "CollaborationIdentifier",
       "InputReferenceProperties",
@@ -6119,6 +6136,7 @@
       "MembershipArn"
     ],
     "AWS::CleanRooms::IntermediateTable": [
+      "Arn",
       "CollaborationArn",
       "CollaborationIdentifier",
       "MembershipArn"
@@ -6204,6 +6222,9 @@
       "OrganizationId",
       "Region"
     ],
+    "AWS::CloudWatch::LogAlarm": [
+      "Arn"
+    ],
     "AWS::CloudWatch::Space": [
       "Region"
     ],
@@ -6216,6 +6237,9 @@
     ],
     "AWS::CodeArtifact::Repository": [
       "Name"
+    ],
+    "AWS::CodeBuild::Fleet": [
+      "Arn"
     ],
     "AWS::CodePipeline::Pipeline": [
       "Arn"
@@ -6313,6 +6337,9 @@
     "AWS::Connect::RoutingProfile": [
       "RoutingProfileArn"
     ],
+    "AWS::Connect::SecurityProfile": [
+      "SecurityProfileArn"
+    ],
     "AWS::Connect::TaskTemplate": [
       "Arn"
     ],
@@ -6321,6 +6348,9 @@
     ],
     "AWS::Connect::TrafficDistributionGroup": [
       "IsDefault"
+    ],
+    "AWS::Connect::User": [
+      "UserArn"
     ],
     "AWS::Connect::UserHierarchyGroup": [
       "UserHierarchyGroupArn"
@@ -6656,6 +6686,7 @@
       "CidrEndpointsCustomSubDomainNameServers"
     ],
     "AWS::ECS::Daemon": [
+      "DaemonArn",
       "DeploymentArn"
     ],
     "AWS::ECS::ExpressGatewayService": [
@@ -6674,10 +6705,12 @@
       "ECSManagedResourceArns.LogGroups",
       "ECSManagedResourceArns.MetricAlarms",
       "ECSManagedResourceArns.ServiceSecurityGroups",
-      "Endpoint"
+      "Endpoint",
+      "ServiceArn"
     ],
     "AWS::ECS::Gateway": [
       "AccessType",
+      "Arn",
       "Configuration.HostSharedAlb.CurrentAlbCount"
     ],
     "AWS::EKS::Addon": [
@@ -6704,6 +6737,8 @@
       "Arn"
     ],
     "AWS::EKS::PodIdentityAssociation": [
+      "AssociationArn",
+      "AssociationId",
       "ExternalId"
     ],
     "AWS::EMR::Studio": [
@@ -6777,6 +6812,9 @@
       "AuthParameters.ConnectivityParameters.ResourceParameters.ResourceAssociationArn",
       "InvocationConnectivityParameters.ResourceParameters.ResourceAssociationArn",
       "SecretArn"
+    ],
+    "AWS::Events::Endpoint": [
+      "EndpointId"
     ],
     "AWS::EventsV2::EventSource": [
       "Revoked"
@@ -6937,6 +6975,9 @@
     "AWS::ImageBuilder::ImagePipeline": [
       "DeploymentId"
     ],
+    "AWS::Inspector::AssessmentTarget": [
+      "Arn"
+    ],
     "AWS::InspectorV2::CisScanConfiguration": [
       "Arn"
     ],
@@ -6963,6 +7004,10 @@
     "AWS::IoT::FleetMetric": [
       "MetricArn"
     ],
+    "AWS::IoT::MitigationAction": [
+      "MitigationActionArn",
+      "MitigationActionId"
+    ],
     "AWS::IoT::SoftwarePackageVersion": [
       "PackageVersionArn"
     ],
@@ -6985,6 +7030,9 @@
       "NodeCounts.TotalBranches",
       "NodeCounts.TotalNodes",
       "NodeCounts.TotalSensors"
+    ],
+    "AWS::IoTFleetWise::Vehicle": [
+      "Arn"
     ],
     "AWS::IoTSiteWise::Portal": [
       "PortalClientId",
@@ -7070,6 +7118,9 @@
       "PrivateRegistryAccess.EcrImagePullerRole.PrincipalArn",
       "Url"
     ],
+    "AWS::Lightsail::Database": [
+      "DatabaseArn"
+    ],
     "AWS::Lightsail::Disk": [
       "AttachedTo",
       "Iops",
@@ -7115,6 +7166,12 @@
     "AWS::Logs::ScheduledQuery": [
       "LastTriggeredTime"
     ],
+    "AWS::LookoutEquipment::InferenceScheduler": [
+      "InferenceSchedulerArn"
+    ],
+    "AWS::LookoutMetrics::AnomalyDetector": [
+      "Arn"
+    ],
     "AWS::M2::Deployment": [
       "DeploymentId"
     ],
@@ -7123,6 +7180,9 @@
     ],
     "AWS::MGN::LaunchConfigurationTemplate": [
       "Ec2LaunchTemplateID"
+    ],
+    "AWS::MGN::ReplicationConfigurationTemplate": [
+      "ReplicationConfigurationTemplateID"
     ],
     "AWS::MGN::Wave": [
       "IsArchived"
@@ -7336,6 +7396,7 @@
     ],
     "AWS::NetworkFirewall::Firewall": [
       "EndpointIds",
+      "FirewallId",
       "NumberOfAssociations",
       "TransitGatewayAttachmentId"
     ],
@@ -7351,10 +7412,17 @@
       "ResourceArn",
       "SegmentName"
     ],
+    "AWS::NetworkManager::Connection": [
+      "ConnectionArn",
+      "ConnectionId"
+    ],
     "AWS::NetworkManager::CoreNetwork": [
       "Edges",
       "NetworkFunctionGroups",
       "Segments"
+    ],
+    "AWS::NetworkManager::Device": [
+      "DeviceArn"
     ],
     "AWS::NetworkManager::DirectConnectGatewayAttachment": [
       "AttachmentPolicyRuleNumber",
@@ -7650,7 +7718,8 @@
       "RetrieverArn"
     ],
     "AWS::QBusiness::WebExperience": [
-      "DefaultEndpoint"
+      "DefaultEndpoint",
+      "WebExperienceArn"
     ],
     "AWS::QuickSight::ActionConnector": [
       "EnabledActions"
@@ -7660,6 +7729,9 @@
     ],
     "AWS::QuickSight::Analysis": [
       "DataSetArns"
+    ],
+    "AWS::QuickSight::Assignment": [
+      "AssignmentId"
     ],
     "AWS::QuickSight::Dashboard": [
       "Arn",
@@ -7722,10 +7794,22 @@
       "GlobalEndpoint"
     ],
     "AWS::RTBFabric::InboundExternalLink": [
-      "DomainName"
+      "Arn",
+      "DomainName",
+      "LinkId"
     ],
     "AWS::RTBFabric::Link": [
-      "LinkDirection"
+      "Arn",
+      "LinkDirection",
+      "LinkId"
+    ],
+    "AWS::RTBFabric::LinkRoutingRule": [
+      "Arn",
+      "RuleId"
+    ],
+    "AWS::RTBFabric::OutboundExternalLink": [
+      "Arn",
+      "LinkId"
     ],
     "AWS::RTBFabric::RequesterGateway": [
       "ActiveLinksCount",
@@ -7854,7 +7938,8 @@
       "AssociatedServiceCount"
     ],
     "AWS::ResilienceHubV2::Service": [
-      "EffectivePolicyValues"
+      "EffectivePolicyValues",
+      "ServiceArn"
     ],
     "AWS::ResilienceHubV2::ServiceFunction": [
       "ResourceCount",
@@ -7922,7 +8007,15 @@
       "IpAddressCount"
     ],
     "AWS::S3::AccessGrant": [
+      "AccessGrantArn",
       "GrantScope"
+    ],
+    "AWS::S3::AccessGrantsInstance": [
+      "AccessGrantsInstanceArn",
+      "AccessGrantsInstanceId"
+    ],
+    "AWS::S3::AccessGrantsLocation": [
+      "AccessGrantsLocationArn"
     ],
     "AWS::S3::AccessPoint": [
       "Alias",
@@ -8116,6 +8209,7 @@
       "AssociationType"
     ],
     "AWS::SecurityLake::DataLake": [
+      "Arn",
       "S3BucketArn"
     ],
     "AWS::SecurityLake::Subscriber": [
@@ -8148,6 +8242,9 @@
       "ApplicationTagKey",
       "ApplicationTagValue"
     ],
+    "AWS::StepFunctions::StateMachineAlias": [
+      "Arn"
+    ],
     "AWS::StorageGateway::NFSFileShare": [
       "Path"
     ],
@@ -8158,7 +8255,11 @@
       "Code.SourceLocationArn",
       "Id"
     ],
+    "AWS::SystemsManagerSAP::Application": [
+      "Arn"
+    ],
     "AWS::Timestream::InfluxDBCluster": [
+      "Arn",
       "EffectiveDbParameterGroupIdentifier",
       "Endpoint",
       "EngineType",
@@ -8169,6 +8270,7 @@
       "ReaderEndpoint"
     ],
     "AWS::Timestream::InfluxDBInstance": [
+      "Arn",
       "AvailabilityZone",
       "DbClusterId",
       "Endpoint",
@@ -8178,6 +8280,9 @@
     ],
     "AWS::Timestream::Table": [
       "Name"
+    ],
+    "AWS::Transfer::Agreement": [
+      "Arn"
     ],
     "AWS::Transfer::Certificate": [
       "NotAfterDate",
@@ -8284,6 +8389,7 @@
       "AssistantArn"
     ],
     "AWS::Wisdom::AIPrompt": [
+      "AIPromptArn",
       "AssistantArn"
     ],
     "AWS::Wisdom::Content": [
@@ -8315,6 +8421,9 @@
       "IamRoleId",
       "RegistrationCode",
       "WorkspaceSecurityGroupId"
+    ],
+    "AWS::WorkSpaces::Workspace": [
+      "Id"
     ],
     "AWS::WorkSpacesThinClient::Environment": [
       "ActivationCode",

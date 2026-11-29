@@ -278,7 +278,11 @@ const OWN_IDENTITY = /^(.*?)(Arn|ARN|Id|ID|Uuid|UUID)$/;
  *   in-place `Version...` property): its ARN can carry the version an update
  *   mints (`AWS::GameLift::ContainerGroupDefinition` `.../<name>:<version>`).
  *   A type whose ARN carries a revision no attribute or property names is
- *   listed by hand in {@link REVISIONED_ARN_TYPES}.
+ *   listed by hand in {@link REVISIONED_ARN_TYPES}. Nor is a type with an
+ *   in-place parent or foreign reference (`...Arn` / `...Id` /
+ *   `...Identifier`): its ARN may embed it (`AWS::Connect::User`
+ *   `instance/<instance>/agent/<id>` under an in-place `InstanceArn`), so
+ *   only `primary-identifier` and the ARN-template rules below may settle it.
  * - `primary-identifier`: an identity-shaped (`...Arn` / `...Id` /
  *   `...Identifier` / `...Uuid`) member of the CFn `primaryIdentifier`. The
  *   resource type handler contract: "The primaryIdentifier returned in every
@@ -446,7 +450,13 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
   const prefix = m?.[1]!.toLowerCase();
   const own = prefix !== undefined && (prefix === '' || typeName.toLowerCase().endsWith(prefix));
   if (!own) return isPrimaryIdentifier ? 'primary-identifier' : undefined;
-  if (!versioned && !mutableName) return 'own-identity';
+  // An in-place parent or foreign reference (`InstanceArn`, `VpcId`,
+  // `RoleArn`) may be embedded in the own ARN (`instance/<instance>/agent/...`)
+  // or re-parent the resource under a new id, as for `primary-identifier`
+  // below: such a type's own identity is left to the primary-identifier
+  // contract and the documented ARN template.
+  const foreignReference = writable.some(([name]) => IDENTITY_SHAPED.test(name));
+  if (!versioned && !mutableName && !foreignReference) return 'own-identity';
   if (isPrimaryIdentifier) return 'primary-identifier';
   // The type's own primary-identifier ARN is fixed (the contract above), and
   // its documented template embeds this id: `flow/${FlowId}` holds `Id`.
