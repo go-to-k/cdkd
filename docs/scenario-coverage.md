@@ -234,6 +234,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`drift-ecs-capacity-association`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-ecs-capacity-association/)
 - [`drift-revert-batch-fargate`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-batch-fargate/)
 - [`drift-revert-cloudfront-dependents`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-cloudfront-dependents/)
+- [`drift-revert-events-connection-basic`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-events-connection-basic/)
 - [`drift-revert-firehose`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-firehose/)
 - [`drift-revert-nested-write-only`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-nested-write-only/)
 - [`drift-revert-readback-placeholders`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-readback-placeholders/)
