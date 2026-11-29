@@ -178,6 +178,8 @@ async function deploy(opts: {
   levels?: string[][];
   /** The provider's update throws after sending (a later call of it failed). */
   updateFails?: boolean;
+  /** go-to-k/cdkd#7270: a `--dry-run` plans and provisions nothing. */
+  dryRun?: boolean;
   /** The provider's update refuses as unsupported (the engine replaces). */
   updateUnsupported?: boolean;
   noRollback?: boolean;
@@ -248,7 +250,7 @@ async function deploy(opts: {
       validateResourceProperties: vi.fn(),
     } as never,
     {
-      dryRun: false,
+      dryRun: opts.dryRun === true,
       forceStatefulRecreation: true,
       captureObservedState: false,
       ...(opts.noRollback === true && { noRollback: true }),
@@ -412,6 +414,18 @@ describe('NoEcho value MACs on the UPDATE arm (go-to-k/cdkd#6146)', () => {
     expect(kms.calls).toHaveLength(1);
     expectNoValueOrMacLogged(macOf(OLD));
     expect(logs.some((l) => l.includes('kms said'))).toBe(false);
+  });
+
+  it('a --dry-run finding no key creates none (go-to-k/cdkd#7270)', async () => {
+    kms.fail = { name: 'NotFoundException', message: 'x' };
+    const run = await deploy({
+      state: stateOf({ R: record({ Token: macOf(OLD) }) }),
+      template: template(NEW),
+      dryRun: true,
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.updated).toEqual([]);
+    expect(ensureKey.calls).toBe(0);
   });
 
   it('a key the provider left unsent keeps its previous MAC entry', async () => {

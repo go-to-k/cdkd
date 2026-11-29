@@ -25,6 +25,7 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => {
 });
 
 import { NoEchoValueMacs } from '../../../src/deployment/noecho-value-macs.js';
+import { passedSecretMacEntriesFor } from '../../../src/deployment/deploy-engine/noecho-macs.js';
 import {
   ensureNoEchoMacKeyForDeploy,
   resetNoEchoMacKeyCreations,
@@ -73,6 +74,24 @@ describe('ensureNoEchoMacKeyForDeploy', () => {
     const ops = kmsSend.mock.calls.map((c) => (c[0] as { constructor: { name: string } }).constructor.name);
     expect(ops.filter((op) => op === 'CreateKeyCommand')).toHaveLength(1);
     expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it('another caller identity of the same account asks again; the same one shares', async () => {
+    const callers = ['arn:aws:sts::123456789012:assumed-role/a/s', 'arn:aws:sts::123456789012:assumed-role/b/s'];
+    let n = 0;
+    stsSend.mockImplementation(async () => ({ Account: '123456789012', Arn: callers[n++ % 2] }));
+    kmsSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'DescribeKeyCommand') {
+        throw Object.assign(new Error('x'), { name: 'NotFoundException' });
+      }
+      throw Object.assign(new Error('x'), { name: 'AccessDeniedException' });
+    });
+    await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report: vi.fn() }); // a
+    await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report: vi.fn() }); // b
+    await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report: vi.fn() }); // a again
+    const ops = kmsSend.mock.calls.map((c) => (c[0] as { constructor: { name: string } }).constructor.name);
+    // a's refusal is not served to b, and a's own is not asked twice.
+    expect(ops.filter((op) => op === 'CreateKeyCommand')).toHaveLength(2);
   });
 
   it('another region creates its own', async () => {
@@ -148,6 +167,25 @@ describe('NoEchoValueMacs creates the key through ensureNoEchoMacKeyForDeploy by
     expect(info.mock.calls.map((c) => String(c[0]))).toEqual([
       'Created the NoEcho value MAC key alias/cdkd-noecho-mac in us-east-1',
     ]);
+  });
+});
+
+describe('passedSecretMacEntriesFor (a nested child\'s passed-secret parameters)', () => {
+  it('asks for the MACs as a provisioning caller, so a missing key is created', async () => {
+    const macs = vi.fn(async () => undefined);
+    await passedSecretMacEntriesFor(
+      {
+        noEchoRun: {
+          passedSecretMacEntries: new Map(),
+          passedSecretParameters: new Set(['Pw']),
+          noEchoMacs: { macs },
+        },
+      } as never,
+      'R',
+      { passedSecretBinding: async () => ({ fingerprint: 'f', parameters: ['Pw'] }) } as never,
+      { Value: 'f' }
+    );
+    expect(macs).toHaveBeenCalledWith({ createKey: true });
   });
 });
 
