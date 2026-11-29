@@ -7589,6 +7589,7 @@
         "migrate-from-cfn",
         "multi-resource",
         "multi-stack-deps",
+        "nested-approval-order",
         "nested-old-copy-retry",
         "nested-stack",
         "no-wait-cr-nat-egress",
@@ -7985,6 +7986,9 @@
           "l2"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "nested-approval-order": [
           "l2"
         ],
         "nested-old-copy-retry": [
@@ -11747,6 +11751,7 @@
         "microservices",
         "multi-region-same-stack",
         "neptune-cluster-port",
+        "nested-approval-order",
         "nested-child-first-deploy-failure",
         "nested-stack",
         "nested-stack-3level",
@@ -12090,6 +12095,9 @@
         "neptune-cluster-port": [
           "l2",
           "literal"
+        ],
+        "nested-approval-order": [
+          "l2"
         ],
         "nested-child-first-deploy-failure": [
           "l2"
