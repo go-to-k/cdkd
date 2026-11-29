@@ -267,10 +267,8 @@ iam-propagation-stress	2026-11-29T12:43:29Z	PASS	72	verify.sh	rc ok, orph clean;
 iam-recreate-reattach	2026-11-29T10:45:23Z	PASS	368	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-fix-forward-orphan	2026-11-29T12:39:17Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-policies-drift-clean	2026-11-29T10:08:15Z	PASS	684	verify.sh	rc ok, orph clean; #7208 full sweep
-iam-role-prefixed-name-update	2026-11-29T18:11:30Z	PASS	486	verify.sh	PR7319 d87980269 incl Phase 7315; us-east-1 rc 0, destroy 0 errors, orph clean
-iam-secret-derived-principals	2026-11-29T20:15:47Z	PASS	175	verify.sh	#7330 2e217ae71 rc ok, orph clean
 iam-role-prefixed-name-update	2026-11-29T19:06:20Z	PASS	491	verify.sh	de0606e34 rc ok, orph clean
-iam-secret-derived-principals	2026-11-29T11:39:01Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
+iam-secret-derived-principals	2026-11-29T20:15:47Z	PASS	175	verify.sh	#7330 2e217ae71 rc ok, orph clean
 iam-sibling-managed-policy-drift	2026-11-29T10:02:14Z	PASS	663	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-user-group-fix-forward-orphan	2026-11-29T12:30:18Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
 imagebuilder-infra-update	2026-11-29T11:45:08Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
