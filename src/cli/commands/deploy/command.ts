@@ -73,6 +73,7 @@ import {
   stacksForDependency,
 } from '../../stack-matcher.js';
 import { deployStackRegion } from '../cross-prefix-gate.js';
+import { printNoEchoMacKeyNotices } from './noecho-mac-key-notice.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import type { DeployCommandOptions } from './types.js';
 import { resolveStackTagsOverride } from '../../options/stack-tags.js';
@@ -886,6 +887,22 @@ export async function deployCommand(
       }
     }
     if (heldFailure !== undefined) throw heldFailure;
+    // go-to-k/cdkd#7270: an unused NoEcho value MAC key an older bootstrap
+    // created, named on every deploy until it is gone (AWS asked once a day).
+    if (workGraphCompleted && !options.dryRun) {
+      await printNoEchoMacKeyNotices({
+        regions: new Set(
+          targetStacks
+            .filter((s) => s.account === undefined || s.account === accountId)
+            .map((s) => stackRegions.get(s) ?? deployStackRegion(s, baseRegion))
+        ),
+        bucket: stateBucket,
+        prefix: options.statePrefix,
+        stateBackend: preflightStateBackend,
+        profile: options.profile,
+        logger,
+      });
+    }
 
     // Issue #1960: every stack deployed without a resource FAILING, but at
     // least one resource cdkd was responsible for went unaddressed. Exiting 0

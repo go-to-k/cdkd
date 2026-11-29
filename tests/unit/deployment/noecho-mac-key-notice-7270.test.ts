@@ -1,0 +1,140 @@
+/** go-to-k/cdkd#7270: the deploy's notice about an unused NoEcho value MAC key. */
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it, expect, vi, afterEach } from 'vite-plus/test';
+import {
+  noEchoMacKeyNotice,
+  NOTICE_RECHECK_MS,
+} from '../../../src/deployment/noecho-mac-key-notice.js';
+import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
+
+const ARN = 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555';
+const HMAC = { KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC', KeyState: 'Enabled', Arn: ARN };
+const mac = `kms-hmac-sha256:${ARN}:${Buffer.from('m').toString('base64')}`;
+const user = { resources: { R: { noEchoValueMacs: { Body: { P: mac } } } } };
+
+function setup(opts: { key?: 'usable' | 'missing' | 'denied'; states?: Record<string, unknown> } = {}) {
+  const kmsSend = vi.fn(async () => {
+    if (opts.key === 'missing') throw Object.assign(new Error('x'), { name: 'NotFoundException' });
+    if (opts.key === 'denied') {
+      throw Object.assign(new Error('arn:aws:iam::123456789012:role/secret-role'), { name: 'AccessDeniedException' });
+    }
+    return { KeyMetadata: HMAC };
+  });
+  const states = opts.states ?? { A: { resources: {} } };
+  const source = {
+    list: vi.fn(async () => Object.keys(states).map((stackName) => ({ stackName, region: 'us-east-1' }))),
+    read: vi.fn(async (name: string) => states[name] as never),
+  };
+  const debug = vi.fn();
+  const dir = mkdtempSync(join(tmpdir(), 'notice-'));
+  const run = (now: number, cacheDir: string | null = dir) =>
+    noEchoMacKeyNotice({
+      kms: { send: kmsSend } as never,
+      region: 'us-east-1',
+      bucket: 'cdkd-state-123456789012',
+      prefix: 'cdkd',
+      source,
+      cacheDir: cacheDir ?? undefined,
+      debug,
+      now: () => now,
+    });
+  return { kmsSend, source, debug, dir, run };
+}
+
+afterEach(() => setAwsEndpointOverrideSource(undefined));
+
+describe('noEchoMacKeyNotice', () => {
+  it('an unused key: the notice with its retire command, on every deploy, AWS asked once a day', async () => {
+    const t = setup();
+    const first = await t.run(1_000);
+    expect(first).toContain(`schedule-key-deletion --key-id ${ARN} --pending-window-in-days 7 --region us-east-1`);
+    expect(first).toContain('another state bucket or prefix');
+    // Within the day: no count, one DescribeKey confirming the key, by ARN.
+    expect(await t.run(1_000 + NOTICE_RECHECK_MS - 1)).toBe(first);
+    expect(t.kmsSend).toHaveBeenCalledTimes(2);
+    expect((t.kmsSend.mock.calls[1] as unknown as [{ input: { KeyId: string } }])[0].input.KeyId).toBe(ARN);
+    expect(t.source.list).toHaveBeenCalledTimes(1);
+    // A day later the full check runs again.
+    expect(await t.run(1_000 + NOTICE_RECHECK_MS)).toBe(first);
+    expect(t.source.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('a key a stack uses, or no key: nothing, and that answer is cached too', async () => {
+    const used = setup({ states: { A: user } });
+    expect(await used.run(1)).toBeUndefined();
+    expect(await used.run(2)).toBeUndefined();
+    expect(used.kmsSend).toHaveBeenCalledTimes(1);
+    expect(used.source.list).toHaveBeenCalledTimes(1);
+    const none = setup({ key: 'missing' });
+    expect(await none.run(1)).toBeUndefined();
+    expect(none.source.list).not.toHaveBeenCalled();
+  });
+
+  it('a key deleted since the check stops the notice at the very next deploy', async () => {
+    const t = setup();
+    expect(await t.run(1)).toBeDefined();
+    t.kmsSend.mockImplementation(async () => ({ KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion' } }));
+    expect(await t.run(2)).toBeUndefined();
+    // And the cache says so: no further call within the day.
+    expect(await t.run(3)).toBeUndefined();
+    expect(t.kmsSend).toHaveBeenCalledTimes(2);
+  });
+
+  it('a deploy with nothing to say makes no AWS call within the day', async () => {
+    const t = setup({ key: 'missing' });
+    await t.run(1);
+    await t.run(2);
+    await t.run(3);
+    expect(t.kmsSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed check says nothing, caches nothing, and names the error only', async () => {
+    const t = setup({ key: 'denied' });
+    expect(await t.run(1)).toBeUndefined();
+    expect(await t.run(2)).toBeUndefined();
+    expect(t.kmsSend).toHaveBeenCalledTimes(2);
+    expect(String(t.debug.mock.calls[0]![0])).toContain('AccessDeniedException');
+    expect(String(t.debug.mock.calls[0]![0])).not.toContain('secret-role');
+  });
+
+  it('an unreadable state file withholds the notice and is asked again', async () => {
+    const t = setup();
+    t.source.read.mockRejectedValue(new Error('newer schema'));
+    expect(await t.run(1)).toBeUndefined();
+    expect(await t.run(2)).toBeUndefined();
+    expect(t.kmsSend).toHaveBeenCalledTimes(2);
+  });
+
+  it('a cached key ARN that is not a plain KMS key ARN renders nothing', async () => {
+    const t = setup();
+    writeFileSync(
+      join(t.dir, 'noecho-mac-key-notice.json'),
+      JSON.stringify({ [JSON.stringify(['cdkd-state-123456789012', 'cdkd', 'us-east-1'])]: { checkedAt: 1, unusedKeyArn: 'x; rm -rf ~' } })
+    );
+    expect(await t.run(2)).toBeUndefined();
+    expect(t.kmsSend).not.toHaveBeenCalled();
+  });
+
+  it('a corrupt cache is ignored and rewritten', async () => {
+    const t = setup();
+    writeFileSync(join(t.dir, 'noecho-mac-key-notice.json'), '{not json');
+    expect(await t.run(1)).toBeDefined();
+    expect(JSON.parse(readFileSync(join(t.dir, 'noecho-mac-key-notice.json'), 'utf8'))).toBeTypeOf('object');
+  });
+
+  it('no cache home runs the full check every time', async () => {
+    const t = setup();
+    await t.run(1, null);
+    await t.run(2, null);
+    expect(t.source.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes no call against an AWS Emulator target', async () => {
+    setAwsEndpointOverrideSource(() => ({ endpoint: 'http://localhost:4566' }) as never);
+    const t = setup();
+    expect(await t.run(1)).toBeUndefined();
+    expect(t.kmsSend).not.toHaveBeenCalled();
+  });
+});

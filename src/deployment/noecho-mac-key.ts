@@ -236,7 +236,7 @@ export async function ensureNoEchoMacKeyForDeploy(args: {
   if (account === undefined || !/^\d{12}$/.test(account)) return { status: 'failed' };
   // Per caller: another identity of the same account may hold the
   // permissions this one was refused.
-  const slot = `${caller ?? `${partition}:${account}`}\0${region}`;
+  const slot = JSON.stringify([caller ?? `${partition}:${account}`, region]);
   let pending = inFlight.get(slot);
   if (pending === undefined) {
     const kms = new KMSClient({ ...ambientClientDefaults(), region });

@@ -326,6 +326,12 @@ An app with no `NoEcho` parameter never creates one, so it costs nothing.
 | Permissions to create it | `kms:DescribeKey`, `kms:CreateKey`, `kms:PutKeyPolicy`, `kms:CreateAlias` |
 | Without them, or against an AWS Emulator | The deploy logs one line and re-sends such values |
 
+While the region has the key and no stack of the state bucket uses it, every
+`cdkd deploy` ends by naming it with the command below. The full check runs
+at most once a day, its answer kept under `~/.cache/cdkd` (or
+`$XDG_CACHE_HOME/cdkd`); a deploy that prints the notice first confirms the key
+still exists, so deleting it stops the notice at once.
+
 When the region already has the key, `cdkd bootstrap` reports whether any
 stack of the state bucket uses it. When none does, it prints the command that
 retires it. `cdkd destroy` prints the same when it destroys the last stack of
