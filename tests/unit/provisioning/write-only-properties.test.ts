@@ -27,6 +27,8 @@ import {
   getTopLevelWriteOnlyProperties,
   tryGetTopLevelWriteOnlyProperties,
   clearWriteOnlyPropertiesCache,
+  getSnapshotTopLevelWriteOnlyProperties,
+  WriteOnlyLookupUnresolvedError,
 } from '../../../src/provisioning/write-only-properties.js';
 import {
   LEAK_BODY,
@@ -35,6 +37,11 @@ import {
   expectV8QuotesLeakToken,
   loggedText,
 } from '../_json-parse-leak.js';
+import {
+  getSettledWriteOnlyPropertyPaths,
+  getTopLevelKeysHoldingUnreadableCreateOnly,
+} from '../../../src/provisioning/write-only-properties.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import {
   describeTypeRetryDelays,
   resetAwsEmulatorRegistryMissReportForTests,
@@ -77,13 +84,20 @@ describe('getTopLevelWriteOnlyProperties + throttle retry (issue #1236)', () => 
     expect(mockLoggerWarn).not.toHaveBeenCalled();
   });
 
-  it('falls back to the empty set with a warning when the throttle persists past the budget', async () => {
+  it('answers from the committed snapshot with a warning when the throttle persists past the budget (#7253)', async () => {
     mockCloudFormationSend.mockRejectedValue(throttlingError());
 
     const result = await getTopLevelWriteOnlyProperties('AWS::ECS::Service');
 
-    expect(result.size).toBe(0);
+    // Never "none": that dropped VolumeConfigurations from the patch (#1236).
+    expect(result.has('VolumeConfigurations')).toBe(true);
+    expect([...result]).toEqual([
+      ...getSnapshotTopLevelWriteOnlyProperties('AWS::ECS::Service')!,
+    ]);
     expect(mockLoggerWarn).toHaveBeenCalledTimes(1);
+    expect(String(mockLoggerWarn.mock.calls[0]![0])).toContain(
+      "Using cdkd's committed registry schema snapshot instead"
+    );
     // 1 initial attempt + 4 throttle retries, then the resolver's fallback.
     expect(mockCloudFormationSend).toHaveBeenCalledTimes(5);
   });
@@ -142,11 +156,34 @@ describe('an unparseable DescribeType schema (issue #5254)', () => {
     clearWriteOnlyPropertiesCache();
   });
 
-  it('warns with the size only, never a window of the schema', async () => {
+  it('refuses a type the snapshot lacks with the size only, never a window of the schema', async () => {
     expectV8QuotesLeakToken();
     mockCloudFormationSend.mockResolvedValueOnce({ Schema: LEAK_BODY });
 
-    await getTopLevelWriteOnlyProperties('AWS::NoSnapshot::Type');
+    const refused = await getTopLevelWriteOnlyProperties('AWS::NoSnapshot::Type').then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(refused).toBeInstanceOf(WriteOnlyLookupUnresolvedError);
+    const message = (refused as Error).message;
+    expect(message).toContain(
+      `the DescribeType schema is not valid JSON: invalid JSON; ${Buffer.byteLength(LEAK_BODY, 'utf8')} byte(s) read`
+    );
+    expect(message).not.toContain(LEAK_TOKEN);
+    expectLeakTokenOnlyAtDebug({
+      debug: mockLoggerDebug,
+      info: mockLoggerInfo,
+      warn: mockLoggerWarn,
+      error: mockLoggerError,
+    });
+  });
+
+  it('warns with the size only on a type the snapshot carries', async () => {
+    expectV8QuotesLeakToken();
+    mockCloudFormationSend.mockResolvedValueOnce({ Schema: LEAK_BODY });
+
+    await getTopLevelWriteOnlyProperties('AWS::ECS::Service');
 
     const warned = loggedText(mockLoggerWarn);
     expect(warned).toContain(
@@ -194,5 +231,126 @@ describe('getTopLevelWriteOnlyProperties under --aws-emulator (#6249)', () => {
     await getTopLevelWriteOnlyProperties('AWS::Lambda::Url');
     expect(mockLoggerWarn).toHaveBeenCalledTimes(1);
     expect(String(mockLoggerWarn.mock.calls[0]![0])).toContain('Grant cloudformation:DescribeType');
+  });
+});
+
+// go-to-k/cdkd#7253 (recurrence of #1236): a failed lookup never reads as
+// "none". It answers from cdkd's committed registry snapshot, which is never
+// cached as a live success, or refuses a type the snapshot does not carry.
+describe('getTopLevelWriteOnlyProperties on a failed lookup (#7253)', () => {
+  const denied = (): Error =>
+    Object.assign(new Error('User is not authorized to perform cloudformation:DescribeType'), {
+      name: 'AccessDeniedException',
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCloudFormationSend.mockReset();
+    clearWriteOnlyPropertiesCache();
+    describeTypeRetryDelays.sleep = async () => {};
+  });
+  afterEach(() => {
+    delete describeTypeRetryDelays.sleep;
+  });
+
+  it('live ok: the live schema answers and the snapshot is not read', async () => {
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({ writeOnlyProperties: ['/properties/OnlyLive'] }),
+    });
+    expect([...(await getTopLevelWriteOnlyProperties('AWS::Events::Connection'))]).toEqual([
+      'OnlyLive',
+    ]);
+    expect(mockLoggerWarn).not.toHaveBeenCalled();
+  });
+
+  it('failed + in the snapshot: a denied DescribeType answers the snapshot names', async () => {
+    mockCloudFormationSend.mockRejectedValue(denied());
+    const names = await getTopLevelWriteOnlyProperties('AWS::Events::Connection');
+    expect([...names]).toEqual(['AuthParameters']);
+    const warned = String(mockLoggerWarn.mock.calls[0]![0]);
+    expect(warned).toContain('AWS::Events::Connection');
+    expect(warned).toContain('not authorized');
+    expect(warned).toContain('(AuthParameters)');
+  });
+
+  it('failed + in the snapshot: a wholly write-only key is named (#6498)', async () => {
+    mockCloudFormationSend.mockRejectedValue(throttlingError());
+    const names = await getTopLevelWriteOnlyProperties('AWS::SecretsManager::RotationSchedule');
+    expect(names.has('RotateImmediatelyOnUpdate')).toBe(true);
+    expect(names.has('HostedRotationLambda')).toBe(true);
+  });
+
+  it('failed + in the snapshot with no write-only path: none, still warned', async () => {
+    mockCloudFormationSend.mockRejectedValue(denied());
+    expect((await getTopLevelWriteOnlyProperties('AWS::Lambda::Url')).size).toBe(0);
+    expect(String(mockLoggerWarn.mock.calls[0]![0])).toContain('(none)');
+  });
+
+  it('failed + absent from the snapshot: rejects naming the type and the cause', async () => {
+    mockCloudFormationSend.mockRejectedValue(denied());
+    const lookup = getTopLevelWriteOnlyProperties('AWS::NoSnapshot::Type');
+    await expect(lookup).rejects.toBeInstanceOf(WriteOnlyLookupUnresolvedError);
+    await expect(lookup).rejects.toThrow(
+      /AWS::NoSnapshot::Type: cloudformation:DescribeType failed \(.*not authorized.*\), and cdkd's committed registry schema snapshot does not carry the type/
+    );
+    expect(mockLoggerWarn).not.toHaveBeenCalled();
+  });
+
+  it('the snapshot answer is never cached: the live answer wins once it returns', async () => {
+    mockCloudFormationSend.mockRejectedValueOnce(denied()).mockResolvedValue({
+      Schema: JSON.stringify({ writeOnlyProperties: ['/properties/LiveOnly'] }),
+    });
+    expect([...(await getTopLevelWriteOnlyProperties('AWS::Events::Connection'))]).toEqual([
+      'AuthParameters',
+    ]);
+    // Neither variant reads the snapshot answer as a settled success.
+    expect([...((await tryGetTopLevelWriteOnlyProperties('AWS::Events::Connection')) ?? [])]).toEqual([
+      'LiveOnly',
+    ]);
+    expect([...(await getTopLevelWriteOnlyProperties('AWS::Events::Connection'))]).toEqual([
+      'LiveOnly',
+    ]);
+    expect(mockCloudFormationSend).toHaveBeenCalledTimes(2);
+  });
+
+  it('tryGetTopLevelWriteOnlyProperties still answers undefined on a failure (no snapshot)', async () => {
+    mockCloudFormationSend.mockRejectedValue(denied());
+    expect(await tryGetTopLevelWriteOnlyProperties('AWS::Events::Connection')).toBeUndefined();
+  });
+
+  it('getSettledWriteOnlyPropertyPaths and the unreadable create-only keys read the snapshot until a lookup settles', async () => {
+    mockCloudFormationSend.mockRejectedValue(throttlingError());
+    await getTopLevelWriteOnlyProperties('AWS::Pipes::Pipe');
+    expect(getSettledWriteOnlyPropertyPaths('AWS::Events::Connection')).toContainEqual([
+      'AuthParameters',
+      'BasicAuthParameters',
+      'Password',
+    ]);
+    // A Kinesis-source pipe's SourceParameters holds a create-only path
+    // overlapping a write-only one: the update must not re-add it (#4416).
+    expect([
+      ...getTopLevelKeysHoldingUnreadableCreateOnly('AWS::Pipes::Pipe', {
+        SourceParameters: { KinesisStreamParameters: { StartingPosition: 'LATEST' } },
+      }),
+    ]).toEqual(['SourceParameters']);
+    expect([
+      ...getTopLevelKeysHoldingUnreadableCreateOnly('AWS::Pipes::Pipe', {
+        SourceParameters: { SqsQueueParameters: { BatchSize: 1 } },
+      }),
+    ]).toEqual([]);
+  });
+
+  it('every snapshot type with a write-only path answers a failed lookup with exactly its top-level names', async () => {
+    // The class over the snapshot's whole input space, not two known types.
+    const withWriteOnly = [...WRITE_ONLY_PATHS_SNAPSHOT].filter(([, paths]) => paths.length > 0);
+    expect(withWriteOnly.length).toBeGreaterThan(400);
+    mockCloudFormationSend.mockRejectedValue(denied());
+    const wrong: string[] = [];
+    for (const [type, paths] of withWriteOnly) {
+      const names = await getTopLevelWriteOnlyProperties(type);
+      const want = [...new Set(paths.map((p) => p[0]!))].sort();
+      if (JSON.stringify([...names].sort()) !== JSON.stringify(want)) wrong.push(type);
+    }
+    expect(wrong).toEqual([]);
   });
 });

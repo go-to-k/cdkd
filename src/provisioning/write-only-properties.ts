@@ -26,15 +26,17 @@
  * Only SUCCESSFUL lookups are cached per resource type for the process
  * (deploy) lifetime — `cloudformation:DescribeType` is throttled per-account,
  * and the schema cannot change mid-deploy. A FAILED lookup (missing IAM
- * permission, transient throttle / 5xx) is logged as a warning and resolves
- * to an empty set WITHOUT poisoning the cache, so the caller gracefully falls
- * back to the minimal patch for THIS update while a later update of the same
- * type retries `DescribeType`. Caching failures would let a single transient
- * throttle on the first CC-routed UPDATE silently disable write-only
- * re-inclusion for every CC-routed type for the rest of the deploy —
- * reintroducing the exact hard-fail this module fixes. No regression for
- * callers permanently without the `cloudformation:DescribeType` permission:
- * each update simply re-warns and re-falls-back.
+ * permission, throttle past the retry budget / 5xx) is logged as a warning and
+ * resolves cdkd's committed registry snapshot (`write-only-snapshot.generated.ts`,
+ * go-to-k/cdkd#7253) WITHOUT poisoning the cache, so a later update of the same
+ * type retries `DescribeType` and the live answer wins once it returns. A
+ * failed lookup never reads as "none": that dropped write-only values (#1236,
+ * #7253: an EventBridge connection's update refused for its missing password,
+ * a rotation schedule's `RotateImmediatelyOnUpdate` defaulted). A type the
+ * snapshot does not carry REJECTS with {@link WriteOnlyLookupUnresolvedError},
+ * and the update is refused before any Cloud Control call. A caller without
+ * `cloudformation:DescribeType` therefore keeps updating every type the public
+ * registry holds.
  */
 
 import { isDeepStrictEqual } from 'node:util';
@@ -45,6 +47,10 @@ import {
   reportAwsEmulatorRegistryMiss,
 } from './describe-type.js';
 import { parseCreateOnlyPropertyPointers } from './create-only-paths.js';
+import {
+  UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT,
+  WRITE_ONLY_PATHS_SNAPSHOT,
+} from './write-only-snapshot.generated.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { getLogger } from '../utils/logger.js';
 import { parseJsonNamingNoBody } from '../utils/json-parse-failure.js';
@@ -91,12 +97,50 @@ export function clearWriteOnlyPropertiesCache(): void {
 }
 
 /**
+ * A failed write-only lookup of a type cdkd's committed snapshot does not
+ * carry (go-to-k/cdkd#7253): which properties AWS never reads back is unknown,
+ * so no update can be built that keeps them. `detail` is the lookup's cause.
+ */
+export class WriteOnlyLookupUnresolvedError extends Error {
+  readonly resourceType: string;
+  readonly detail: string;
+
+  constructor(resourceType: string, detail: string) {
+    super(
+      `cdkd could not resolve the write-only properties of ${resourceType}: ` +
+        `cloudformation:DescribeType failed (${detail}), and cdkd's committed registry ` +
+        `schema snapshot does not carry the type`
+    );
+    this.name = 'WriteOnlyLookupUnresolvedError';
+    this.resourceType = resourceType;
+    this.detail = detail;
+    // Compiled to ES5-style classes, `instanceof` needs the prototype restored.
+    Object.setPrototypeOf(this, WriteOnlyLookupUnresolvedError.prototype);
+  }
+}
+
+/**
+ * The TOP-LEVEL write-only names cdkd's committed registry snapshot holds for
+ * `resourceType` (go-to-k/cdkd#7253), or `undefined` when it does not carry
+ * the type. The answer for a FAILED live lookup only: it is never cached as
+ * one, so the live schema wins whenever it can be read.
+ */
+export function getSnapshotTopLevelWriteOnlyProperties(
+  resourceType: string
+): ReadonlySet<string> | undefined {
+  const paths = WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType);
+  return paths === undefined ? undefined : new Set(paths.map((path) => path[0]!));
+}
+
+/**
  * Resolve the TOP-LEVEL write-only property names for a resource type.
  *
- * Never throws: a DescribeType failure logs a warning and resolves to an
- * empty set (graceful fallback to the minimal patch). Only SUCCESSFUL
- * lookups are cached per resource type for the process lifetime; a failed
- * lookup is NOT cached, so a later call for the same type retries
+ * A DescribeType failure logs a warning and resolves the committed snapshot's
+ * answer ({@link getSnapshotTopLevelWriteOnlyProperties}); a type the snapshot
+ * does not carry REJECTS with {@link WriteOnlyLookupUnresolvedError}. An AWS
+ * Emulator registry miss resolves to an empty set (#6249). Only SUCCESSFUL
+ * live lookups are cached per resource type for the process lifetime; a
+ * failed lookup is NOT cached, so a later call for the same type retries
  * DescribeType (a transient throttle must not poison the deploy).
  */
 export function getTopLevelWriteOnlyProperties(resourceType: string): Promise<ReadonlySet<string>> {
@@ -121,7 +165,7 @@ export function getTopLevelWriteOnlyProperties(resourceType: string): Promise<Re
     })
     .catch((error) => {
       // The lookup failed: drop the in-flight entry so a later call retries,
-      // warn (once per failure), and fall back to an empty set for this call.
+      // and answer this call from the committed snapshot (go-to-k/cdkd#7253).
       writeOnlyPropertiesCache.delete(resourceType);
       // Under --aws-emulator a type the emulator's registry lacks is no
       // permission problem: one info line per run, not a warning per type (#6249).
@@ -130,16 +174,18 @@ export function getTopLevelWriteOnlyProperties(resourceType: string): Promise<Re
         return new Set<string>();
       }
       const message = describeAwsFailure(error).detail;
+      const snapshot = getSnapshotTopLevelWriteOnlyProperties(resourceType);
+      if (snapshot === undefined) throw new WriteOnlyLookupUnresolvedError(resourceType, message);
       getLogger()
         .child('WriteOnlyProperties')
         .warn(
           `Failed to resolve write-only properties for ${resourceType} via ` +
-            `cloudformation:DescribeType (${message}). Falling back to a minimal ` +
-            `update patch — write-only properties (if any) may be dropped by the ` +
-            `Cloud Control read-modify-write update. Grant cloudformation:DescribeType ` +
-            `to enable write-only property re-inclusion.`
+            `cloudformation:DescribeType (${message}). Using cdkd's committed registry ` +
+            `schema snapshot instead` +
+            (snapshot.size > 0 ? ` (${[...snapshot].join(', ')})` : ` (none)`) +
+            `. Grant cloudformation:DescribeType to read the live schema.`
         );
-      return new Set<string>();
+      return snapshot;
     });
   writeOnlyPropertiesCache.set(resourceType, entry);
   return entry;
@@ -271,14 +317,19 @@ async function fetchTopLevelWriteOnlyProperties(
  * what keeps it.
  *
  * Read from the schema {@link getTopLevelWriteOnlyProperties} fetched, so call
- * it after that lookup resolved; a failed lookup yields an empty set.
+ * it after that lookup resolved; until one settles, from the committed
+ * snapshot that lookup's failure answered from (go-to-k/cdkd#7253).
  */
 export function getTopLevelKeysHoldingUnreadableCreateOnly(
   resourceType: string,
   properties: Record<string, unknown>
 ): ReadonlySet<string> {
   const result = new Set<string>();
-  for (const path of settledUnreadableCreateOnlyPaths.get(resourceType) ?? []) {
+  const paths =
+    settledUnreadableCreateOnlyPaths.get(resourceType) ??
+    UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType) ??
+    [];
+  for (const path of paths) {
     if (holdsValueAt(properties, path)) result.add(path[0]!);
   }
   return result;
@@ -631,14 +682,18 @@ export function writeOnlyKeysKeptWhenOmittedCandidates(resourceType: string): Re
  * Every write-only path of `resourceType` as segments under `properties` (`*`
  * for an array element), from the schema {@link getTopLevelWriteOnlyProperties}
  * or {@link tryGetTopLevelWriteOnlyProperties} fetched: call it after that
- * lookup resolved. `[]` when none settled. Keyed by type only, like every
- * cache here: a type's registry schema is taken to be the same in every
- * region, so the paths are whichever region's lookup settled first.
+ * lookup resolved. Until one settles, the committed snapshot's paths, which a
+ * failed lookup answers from (go-to-k/cdkd#7253); `[]` when neither has the
+ * type. Keyed by type only, like every cache here: a type's registry schema is
+ * taken to be the same in every region, so the paths are whichever region's
+ * lookup settled first.
  */
 export function getSettledWriteOnlyPropertyPaths(
   resourceType: string
 ): ReadonlyArray<readonly string[]> {
-  return settledWriteOnlyPaths.get(resourceType) ?? [];
+  return (
+    settledWriteOnlyPaths.get(resourceType) ?? WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []
+  );
 }
 
 /** A value is present at `path` under `node`; `*` stands for every array element. */

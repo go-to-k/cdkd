@@ -161,9 +161,10 @@ moving would then replace the resource. The schema is read only for resource
 types a changed resource, a recreate target or a fresh parameter can reach
 through references, so an unchanged stack makes no `DescribeType` call for it.
 
-A type whose write-only list cannot be read (`DescribeType` denied; there is no
-write-only snapshot) raises a schema ceiling only for a property that is a plain
-reference to the replaced resource. Promotion is safe even when speculative: the
+A type whose write-only list cannot be read (`DescribeType` denied; this reader
+does not take the committed write-only snapshot the Cloud Control update falls
+back to) raises a schema ceiling only for a property that is a plain reference to
+the replaced resource. Promotion is safe even when speculative: the
 deploy engine re-resolves the promoted resource's properties against the
 in-flight state map (which by DAG order already carries the dependency's new
 physical ID) and skips the provider call when nothing actually changed.
@@ -478,8 +479,12 @@ leaves nothing to trust and the next deploy sends the password again; so does
 any deploy after a failed one, until a deploy succeeds.
 These are listed per type in `getWriteOnlyKeysKeptWhenOmitted`, each from a
 measurement of that handler. If `DescribeType` is
-unavailable (missing permission, throttling), cdkd warns and falls back to
-the minimal patch.
+unavailable (missing permission, throttling past its retries), cdkd warns and
+takes the write-only paths from its committed snapshot of the public registry
+schemas (`write-only-snapshot.generated.ts`, issue #7253); the live answer wins
+once a later lookup returns. A type the snapshot does not carry is refused
+before any Cloud Control call, since a minimal patch would drop its write-only
+values or let the handler apply defaults there.
 
 ## Asset storage
 

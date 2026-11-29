@@ -270,8 +270,10 @@ worse:
   schema snapshot bundled with the binary, which can lag AWS. For a type with
   no snapshot, a replacement can be misclassified as an in-place update.
 - **Write-only properties in a Cloud Control update.** cdkd uses the schema to
-  re-include them. Without it they may be dropped on update, for example
-  `VolumeConfigurations` on `AWS::ECS::Service`.
+  re-include them, for example `VolumeConfigurations` on `AWS::ECS::Service`.
+  Without it cdkd uses a snapshot of the public registry schemas bundled with
+  the binary. The update of a type the snapshot does not carry is refused, since
+  it could drop those values.
 - **`cdkd export`.** The export takes primary identifiers from the schema and
   uses it to check for types CloudFormation cannot import. Without it the
   export runs off a fallback table, and a type that cannot be imported

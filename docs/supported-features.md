@@ -489,7 +489,9 @@ and [Detect and Fix Drift](drift.md).
 A write-only property is one AWS accepts but never returns, such as a
 password. On a Cloud Control update, cdkd sends such a property again, using
 the type's schema from `cloudformation:DescribeType` to find it. If the
-schema cannot be read, the update still proceeds.
+schema cannot be read, cdkd uses a snapshot of the public registry schemas
+bundled with the binary, and refuses the update of a type the snapshot does
+not carry.
 
 ## Related
 

@@ -16,7 +16,10 @@
  *
  * The names only SELECT which paths the invariant samples. State redaction is
  * driven by value and provenance, never by a property's name, and nothing at
- * runtime reads this list.
+ * runtime reads this list. The `writeOnly` paths alone reach the runtime:
+ * `scripts/gen-property-coverage.ts` renders them into
+ * `src/provisioning/write-only-snapshot.generated.ts`, the answer of a failed
+ * write-only lookup (go-to-k/cdkd#7253).
  *
  * `tests/unit/deployment/schema-redaction-invariant-7061.test.ts` reads the
  * committed snapshot OFFLINE and asserts that a secret placed at each path is
@@ -221,7 +224,8 @@ export function buildSnapshot(
       'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
       `${FALLBACK_REGIONS.join(', ')} for a type it lacks) that has a writeOnlyProperties path, a`,
       'property NAMED as a secret, or a map value (`<key>`), with those paths. Read OFFLINE by',
-      'tests/unit/deployment/schema-redaction-invariant-7061.test.ts (go-to-k/cdkd#7061, #7151).',
+      'tests/unit/deployment/schema-redaction-invariant-7061.test.ts (go-to-k/cdkd#7061, #7151), and',
+      'the writeOnly paths by scripts/gen-property-coverage.ts (go-to-k/cdkd#7253).',
       'Refresh: `vp run gen:cfn-registry-secret-paths` (network).',
     ],
     source: BUNDLE_URL,

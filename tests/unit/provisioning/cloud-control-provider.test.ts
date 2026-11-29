@@ -1022,7 +1022,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     expect(sentPatch()).toEqual([{ op: 'replace', path: '/Name', value: 'new' }]);
   });
 
-  it('falls back to the minimal patch with a warning when DescribeType fails', async () => {
+  it('answers from the committed snapshot with a warning when DescribeType is denied (#7253)', async () => {
     wireUpdateSuccess();
     mockCloudFormationSend.mockRejectedValue(
       Object.assign(new Error('User is not authorized to perform cloudformation:DescribeType'), {
@@ -1038,11 +1038,16 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
       { TaskDefinition: 'arn:task:1', VolumeConfigurations: VOLUME_CONFIGURATIONS }
     );
 
-    // No regression for callers without the new IAM permission: the update
-    // still goes out with the pre-#809 minimal patch.
-    expect(sentPatch()).toEqual([
-      { op: 'replace', path: '/TaskDefinition', value: 'arn:task:2' },
-    ]);
+    // A caller without the IAM permission keeps updating, and the failed
+    // lookup no longer reads as "none" (go-to-k/cdkd#7253): the snapshot names
+    // VolumeConfigurations, so it rides along.
+    const patch = sentPatch();
+    expect(patch).toContainEqual({ op: 'replace', path: '/TaskDefinition', value: 'arn:task:2' });
+    expect(patch).toContainEqual({
+      op: 'add',
+      path: '/VolumeConfigurations',
+      value: VOLUME_CONFIGURATIONS,
+    });
     expect(mockLoggerWarn).toHaveBeenCalledWith(
       expect.stringContaining('cloudformation:DescribeType')
     );
@@ -1093,7 +1098,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
       { TaskDefinition: 'arn:task:8' }
     );
 
-    // Both updates went out (graceful fallback), and each one re-attempted
+    // Both updates went out (the snapshot answered), and each one re-attempted
     // DescribeType + re-warned because the failed lookup was not cached.
     expect(updateResourceCallCount()).toBe(2);
     expect(mockCloudFormationSend).toHaveBeenCalledTimes(2);
@@ -1107,7 +1112,8 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
       .mockRejectedValueOnce(new Error('Rate exceeded'))
       .mockResolvedValue({ Schema: ECS_SERVICE_SCHEMA });
 
-    // First update: DescribeType fails -> minimal patch, no write-only re-add.
+    // First update: DescribeType fails -> the committed snapshot answers
+    // (go-to-k/cdkd#7253), so VolumeConfigurations is re-added already.
     await provider.update(
       'ServiceA',
       'svc-a',
@@ -1115,7 +1121,11 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
       { TaskDefinition: 'arn:task:2', VolumeConfigurations: VOLUME_CONFIGURATIONS },
       { TaskDefinition: 'arn:task:1', VolumeConfigurations: VOLUME_CONFIGURATIONS }
     );
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/TaskDefinition', value: 'arn:task:2' }]);
+    expect(sentPatch()).toContainEqual({
+      op: 'add',
+      path: '/VolumeConfigurations',
+      value: VOLUME_CONFIGURATIONS,
+    });
 
     // Second update of the same type: a REAL second DescribeType call runs
     // (the failure was not cached) and the now-populated write-only set is

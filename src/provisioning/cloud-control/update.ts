@@ -54,6 +54,7 @@ import {
   getTopLevelWriteOnlyProperties,
   getWriteOnlyKeysKeptWhenOmitted,
   isWriteOnlyKeyRefusedOnUpdate,
+  WriteOnlyLookupUnresolvedError,
 } from '../write-only-properties.js';
 import {
   getReadOnlyPropertyPaths,
@@ -234,8 +235,9 @@ export async function updateInIdLogScope(
     // write-only properties are force-included — blanket-upserting ALL
     // desired properties would risk false replacement signals on
     // createOnlyProperties whose read-back form differs from the stored
-    // form. The DescribeType lookup is cached per type and degrades to the
-    // minimal patch (with a warning) when the API is unavailable.
+    // form. The DescribeType lookup is cached per type; when the API is
+    // unavailable it answers from cdkd's committed registry snapshot (with a
+    // warning), and refuses a type the snapshot lacks (go-to-k/cdkd#7253).
     //
     // go-to-k/cdkd#4416: a write-only key whose value holds a create-only
     // path overlapping a write-only one (Cognito ManagedLoginBranding
@@ -259,7 +261,11 @@ export async function updateInIdLogScope(
     // re-added with it: that pairing was never measured apart.
     // See `create()`: started alongside the update, awaited at its end.
     const attributeNamesLookup = getTopLevelDeployAttributeNames(resourceType);
-    const writeOnlyProperties = await getTopLevelWriteOnlyProperties(resourceType);
+    const writeOnlyProperties = await writeOnlyPropertiesOrRefuse(
+      resourceType,
+      logicalId,
+      physicalId
+    );
     if (writeOnlyProperties.size > 0) {
       const keptOnPreviousSide = getTopLevelKeysHoldingUnreadableCreateOnly(
         resourceType,
@@ -679,6 +685,41 @@ export async function updateInIdLogScope(
     return result;
   } catch (error) {
     this.handleError(error, 'UPDATE', resourceType, logicalId, physicalId);
+  }
+}
+
+/**
+ * The type's top-level write-only names, live or, when DescribeType fails,
+ * from cdkd's committed snapshot (go-to-k/cdkd#7253). A failed lookup of a
+ * type the snapshot does not carry is refused here, before any Cloud Control
+ * call: a patch built without the names would leave every write-only value
+ * out of the read-modify-write, which Cloud Control either refuses (an
+ * EventBridge connection's missing password) or fills with the handler's
+ * default (a rotation schedule's `RotateImmediatelyOnUpdate`, #6498). The
+ * rollback replay refuses too: it is a data-safety guard, which
+ * `replayingState` never relaxes, and only a type outside the public registry
+ * can reach it.
+ */
+async function writeOnlyPropertiesOrRefuse(
+  resourceType: string,
+  logicalId: string,
+  physicalId: string
+): Promise<ReadonlySet<string>> {
+  try {
+    return await getTopLevelWriteOnlyProperties(resourceType);
+  } catch (error) {
+    if (!(error instanceof WriteOnlyLookupUnresolvedError)) throw error;
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Refusing to update ${logicalId} (${resourceType}): ${error.message}. An update ` +
+          `without them would drop their values, or apply the type's defaults there. ` +
+          `Grant cloudformation:DescribeType, or re-run once its throttling subsides.`,
+        resourceType,
+        logicalId,
+        physicalId,
+        error
+      )
+    );
   }
 }
 

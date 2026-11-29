@@ -158,7 +158,8 @@ export function isUpdateUnsupportedError(error: unknown, logicalId: string): boo
     //
     // Everything else awaited inside `update()`'s try is non-Cloud-Control and
     // cannot raise this exception at all: `getTopLevelWriteOnlyProperties` is
-    // a CloudFormation `DescribeType` that swallows its own failures, and
+    // a CloudFormation `DescribeType` whose only rejection is cdkd's own
+    // refusal of a type its snapshot lacks (go-to-k/cdkd#7253), and
     // `enrichResourceAttributes` has 21 awaits under 15 try/catch pairs — 15
     // of them RDS x2 / DynamoDB / API Gateway / CloudFront / Lambda /
     // EventBridge x2 / ElastiCache / Redshift / OpenSearch and four
