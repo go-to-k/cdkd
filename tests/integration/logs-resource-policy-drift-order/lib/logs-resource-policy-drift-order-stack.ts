@@ -32,10 +32,20 @@ export class LogsResourcePolicyDriftOrderStack extends cdk.Stack {
       }),
     });
 
-    // A MEASUREMENT of the object-form sibling (go-to-k/cdkd#7264 left it
-    // unmeasured): a log group whose log-group-scoped ResourcePolicyDocument
-    // lists two service principals. verify.sh reports, never fails on, whether
-    // its reads reorder and whether drift reports it.
+    new cdk.CfnOutput(this, 'PolicyName', { value: policy.policyName });
+  }
+}
+
+/**
+ * A MEASUREMENT of the object-form sibling go-to-k/cdkd#7264 left unmeasured,
+ * in its own stack so `cdkd drift --revert` on the policy's stack never writes
+ * it: a log group whose log-group-scoped `ResourcePolicyDocument` lists two
+ * service principals. verify.sh reports, never fails on, whether its reads
+ * reorder and whether drift reports it.
+ */
+export class LogsResourcePolicyDriftOrderGroupStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
     const groupName = `/cdkd-integ/${this.stackName}-lg`;
     const group = new logs.CfnLogGroup(this, 'Lg', {
       logGroupName: groupName,
@@ -55,7 +65,6 @@ export class LogsResourcePolicyDriftOrderStack extends cdk.Stack {
     });
     group.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    new cdk.CfnOutput(this, 'PolicyName', { value: policy.policyName });
     new cdk.CfnOutput(this, 'LogGroupName', { value: groupName });
   }
 }
