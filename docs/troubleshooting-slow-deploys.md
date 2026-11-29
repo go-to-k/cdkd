@@ -206,8 +206,9 @@ described below.
 The reads behind cdkd's safety checks have a retry of their own: whether a
 generated name is already taken, whether an RDS restore source is the
 resource a replacement deletes first, who holds a resource a rollback
-re-adopts or deletes, and whether a resource an earlier failed update left
-changing has settled. Such a read is retried only when it is throttled, up to
+re-adopts or deletes, whether a resource an earlier failed update left
+changing has settled, and which account a destroy of an account-pinned stack
+runs under. Such a read is retried only when it is throttled, up to
 four times, backing off 1s to 8s (15s in all). Any other failure decides the
 check at once.
 
