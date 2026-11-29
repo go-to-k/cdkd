@@ -14,9 +14,9 @@
 #      drift --revert puts both back;
 #   2. deploy v2: A is swapped for B plus the listener's own default ARN, and
 #      group B's tables are added -- both in place (the physical ids are
-#      unchanged);
-#   3. deploy v3: addCertificates is dropped, so the ListenerCertificate is
-#      deleted while the listener stays: its delete removes B AND the default
+#      unchanged; a second ListenerCertificate holds the default ARN);
+#   3. deploy v3: addCertificates is dropped, so both ListenerCertificates are
+#      deleted while the listener stays: their deletes remove B AND the default
 #      ARN, and the listener's DEFAULT certificate is still there; group A's
 #      tables stop propagating;
 #   4. destroy: no load balancer, gateway, VPC or state file left.
@@ -77,6 +77,8 @@ unset CDKD_TEST_UPDATE
 
 # Logical ids of the template (stable: CDK derives them from the construct paths).
 LC_ID="AlbHttpsExtra1AC60DD12"
+# v2 only: addCertificates makes one ListenerCertificate per certificate.
+LC2_ID="AlbHttpsExtra27F425DEE"
 PROP_ID="VpcRoutePropagationD79CF65C"
 RT_A1="VpcASubnet1RouteTable1954D1BD"
 RT_A2="VpcASubnet2RouteTableB36CAB64"
@@ -234,15 +236,18 @@ expect "phase 2: the listener's extra certificates" "$(listener_certs "${LISTENE
 expect "phase 2: the route tables propagating ${VGW}" "$(propagating "${VPC}" "${VGW}")" "${TABLES_AB}"
 expect "phase 2: ${LC_ID} physical id (in place)" "$(state_field ".resources.${LC_ID}.physicalId // \"\"")" "${LC_PID}"
 expect "phase 2: ${PROP_ID} physical id (in place)" "$(state_field ".resources.${PROP_ID}.physicalId // \"\"")" "${PROP_PID}"
-expect "phase 2: recorded Certificates" "$(state_field ".resources.${LC_ID}.properties.Certificates | map(.CertificateArn) | join(\",\")")" "${CERT_B},${CERT_DEFAULT}"
+expect "phase 2: recorded Certificates of ${LC_ID}" "$(state_field ".resources.${LC_ID}.properties.Certificates | map(.CertificateArn) | join(\",\")")" "${CERT_B}"
+expect "phase 2: recorded Certificates of ${LC2_ID}" "$(state_field ".resources.${LC2_ID}.properties.Certificates | map(.CertificateArn) | join(\",\")")" "${CERT_DEFAULT}"
+expect "phase 2: ${LC2_ID} provisionedBy" "$(state_field ".resources.${LC2_ID}.provisionedBy // \"<absent>\"")" "sdk"
 echo "    OK: B and the default ARN replaced A in place; groups A and B propagate the gateway"
 
 echo "==> Phase 3: deploy v3 (the ListenerCertificate removed; propagation into group B only)"
 deploy "phase 3" v3
 expect "phase 3: ${LC_ID} record" "$(state_field ".resources.${LC_ID} // \"<absent>\"")" "<absent>"
+expect "phase 3: ${LC2_ID} record" "$(state_field ".resources.${LC2_ID} // \"<absent>\"")" "<absent>"
 expect "phase 3: the listener's extra certificates" "$(listener_certs "${LISTENER}" false)" ""
-# THE ARM for the delete: the record names the default ARN, so the delete
-# sent a remove for it, and the listener's own default certificate survives.
+# THE ARM for the delete: ${LC2_ID}'s record names the default ARN, so its
+# delete sent a remove for it, and the listener's own default certificate survives.
 expect "phase 3: the listener's default certificate" "$(listener_certs "${LISTENER}" true)" "${CERT_DEFAULT}"
 expect "phase 3: the route tables propagating ${VGW}" "$(propagating "${VPC}" "${VGW}")" "${TABLES_B}"
 expect "phase 3: ${PROP_ID} physical id (in place)" "$(state_field ".resources.${PROP_ID}.physicalId // \"\"")" "${PROP_PID}"

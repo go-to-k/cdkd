@@ -22,10 +22,11 @@ import type { Construct } from 'constructs';
  *   on A's tables).
  * - An internal ALB with an HTTPS listener: its default certificate is the
  *   listener's own, and `listener.addCertificates(...)` synthesizes a
- *   `ListenerCertificate`. v1 adds certificate A, v2 swaps it for B plus the
- *   listener's own default ARN (an in-place update that adds both, then
- *   removes A), v3 drops the call: the ListenerCertificate is deleted, which
- *   sends a remove for the default ARN too, and the default certificate stays.
+ *   `ListenerCertificate` per certificate. v1 adds certificate A; v2 passes B
+ *   and the listener's own default ARN (the first resource updates in place
+ *   from A to B, a second one adds the default ARN); v3 drops the call: both
+ *   are deleted, the second one's delete sends a remove for the default ARN,
+ *   and the default certificate stays.
  *
  * The certificates are IAM server certificates verify.sh uploads (a
  * self-signed pair each), passed in by ARN: the listener accepts an IAM server
