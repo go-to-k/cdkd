@@ -184,7 +184,7 @@ dynamodb-streams	2026-11-28T20:23:02Z	PASS	429	verify.sh	lane B #7208 destroy-da
 dynamodb-table-policy-baseline	2026-11-29T11:17:21Z	PASS	163	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-tableclass-switch	2026-11-29T11:25:22Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-ttl-attr-change	2026-11-29T08:58:39Z	PASS	1901	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-association-replace	2026-11-29T15:59:49Z	PASS	243	verify.sh	rc ok, orph clean; #7208 full sweep
+ec2-association-replace	2026-11-29T19:58:11Z	PASS	265	verify.sh	rc ok, orph clean; #7339 Phase 6b plain cdkd rollback re-creates RtAssoc
 ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance	2026-11-29T17:44:20Z	PASS	897	verify.sh	rc ok, orph clean (#7298)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
