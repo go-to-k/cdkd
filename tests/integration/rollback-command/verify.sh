@@ -1661,6 +1661,11 @@ ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/rollback
 SKIP_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/rollback-cmd-skip.log" || true
+if [ "${SKIP_RC}" -ne 0 ] && [ "${SKIP_RC}" -ne 2 ]; then
+  echo "[verify] FAIL: the pair-removal deploy exited ${SKIP_RC}, expected 2 (output above;"
+  echo "         go-to-k/cdkd#6969: 1 after the bucket's failed delete is the pre-fix rollback of the whole deploy)"
+  exit 1
+fi
 # PREMISE: SkipDoomed's DELETE completed and SkipBucket's really failed.
 # Without both, the arms below assert about a run that never reached the
 # cleanup phase's failed delete.
