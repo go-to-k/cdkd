@@ -385,7 +385,10 @@ describe('waitForRoute53ChangeInsync (#7132)', () => {
       { warnAfterMs: 20, timeoutMs: 40, onTimeout: () => new Error('resource deadline fired') }
     ).catch(() => undefined);
     await wait;
-    expect(send).toHaveBeenCalledTimes(1);
+    // One read, or two when the clamped sleep wakes just before the deadline
+    // and the wait reads once more (real timers, CI load); never a third.
+    expect(send.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(send.mock.calls.length).toBeLessThanOrEqual(2);
     expect(String(warn.mock.calls[0]![0])).toContain('before the resource timeout');
   });
 
