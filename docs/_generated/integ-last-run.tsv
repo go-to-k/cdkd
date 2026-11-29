@@ -585,3 +585,8 @@ wait-condition-ec2-signal	2026-11-26T05:45:44Z	PASS	276	verify.sh	rc ok, orph cl
 wait-condition-handle	2026-11-20T18:28:25Z	PASS	90	verify.sh	rc ok, orph clean; #6704 placeholder untouched (us-east-1)
 wide-independent	2026-11-28T18:09:29Z	PASS	1439	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 wide-web-functions	2026-11-28T18:09:29Z	PASS	408	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+vpc-nat-gateway 2037 verify.sh	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
+destroy-network-gaps 422 verify.sh	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
+destroy-interrupt 417 verify.sh	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
+vpc-lambda-cr-race 1455 standard	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
+basic 112 standard	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
