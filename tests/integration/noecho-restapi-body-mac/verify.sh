@@ -9,8 +9,8 @@
 # Phase 0 records whether the region already has the MAC key. go-to-k/cdkd#7270:
 # bootstrap no longer creates it; Phase 1's deploy does when it is missing
 # (asserted by its log line), and the key is kept afterwards (the account's
-# other stacks may share it). Run in a region without the key to exercise the
-# creation. Phase 1 creates the API with value A and records a MAC. Phase 2 redeploys value A with an ordinary Description
+# other stacks may share it). Run in a region without the key, or whose alias
+# names a key pending deletion (replaced), to exercise the creation. Phase 1 creates the API with value A and records a MAC. Phase 2 redeploys value A with an ordinary Description
 # change: the Body is NOT put (the probe survives, no stop-gap warning).
 # Phase 3 deploys value B: the Body IS put (the probe is gone).
 #
@@ -167,6 +167,10 @@ LOG_DIR="$(mktemp -d)"
 echo "==> Phase 0: does the region have the NoEcho value MAC key yet?"
 if gone_probe aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}"; then
   KEY_CREATED_BY_RUN=true; echo "    no key: Phase 1's deploy must create it"
+elif [ "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query KeyMetadata.KeyState --output text)" = "PendingDeletion" ]; then
+  # A key retired with its alias left in place: the deploy points the alias
+  # at a new key (go-to-k/cdkd#7270).
+  KEY_CREATED_BY_RUN=true; echo "    the alias names a key pending deletion: Phase 1's deploy must replace it"
 else
   KEY_CREATED_BY_RUN=false; echo "    key exists: Phase 1 must not create another"
 fi
