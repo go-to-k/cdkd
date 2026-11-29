@@ -65,14 +65,25 @@ const PARAM_TYPE = 'AWS::SSM::Parameter';
 const OLD_ID = `${STACK}-bh-role`;
 const NEW_ID = 'bh-role';
 const arnOf = (id: string): string => `arn:aws:iam::123456789012:role/${id}`;
-const ROLE_PROPS = { RoleName: 'bh-role', AssumeRolePolicyDocument: {}, Description: 'd1' };
+// Each replaced type's bag at version 'd1' / 'd2': only a MUTABLE property
+// changes, so the plan runs the row in place.
+const replacedProps = (version: string): Record<string, unknown> => {
+  switch (replacedType) {
+    case 'AWS::SQS::Queue':
+      return { VisibilityTimeout: version === 'd1' ? 30 : 60 };
+    case 'AWS::Lambda::Function':
+      return { Runtime: 'nodejs22.x', Description: version };
+    default:
+      return { RoleName: 'bh-role', AssumeRolePolicyDocument: {}, Description: version };
+  }
+};
 const MP_PROPS = { ManagedPolicyName: 'bh-mp', PolicyDocument: { Version: '2012-10-17' } };
 const PERMISSION_PROPS = { Action: 'lambda:InvokeFunction', Principal: 'sns.amazonaws.com' };
 
 function template(description = 'd2'): CloudFormationTemplate {
   return {
     Resources: {
-      Role: { Type: replacedType, Properties: { ...ROLE_PROPS, Description: description } },
+      Role: { Type: replacedType, Properties: replacedProps(description) },
       // The issue's reader: a managed policy attached through a mutable `Roles`.
       Mp: { Type: MP_TYPE, Properties: { ...MP_PROPS, Roles: [{ Ref: 'Role' }] } },
       AttParam: {
@@ -112,7 +123,7 @@ function priorState(): StackState {
     region: REGION,
     stackName: STACK,
     resources: {
-      Role: rec(OLD_ID, replacedType, ROLE_PROPS, [], { Arn: arnOf(OLD_ID) }),
+      Role: rec(OLD_ID, replacedType, replacedProps('d1'), [], { Arn: arnOf(OLD_ID) }),
       Mp: rec('arn:aws:iam::123456789012:policy/bh-mp', MP_TYPE, { ...MP_PROPS, Roles: [OLD_ID] }, [
         'Role',
       ]),
@@ -252,14 +263,23 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
     ({ type, route }) => {
     beforeEach(() => {
       replacedType = type;
+      // Built after the type is set: a record of another type is a Type change.
+      stateBackend['getState']!.mockResolvedValue({ state: priorState(), etag: 'etag-old' });
       roleUpdates(route.roleUpdate);
     });
+
+    // The premise: the plan ran the role row in place (its provider update()
+    // was called: a planned replacement never calls it), and it ended on a
+    // new id.
+    const inPlaceRowEndedOnNewId = (): void => {
+      expect(callsFor(sdk.update, 'Role').length).toBeGreaterThanOrEqual(1);
+      expect(saved('Role')?.physicalId).toBe(NEW_ID);
+    };
 
     it('updates the mutable Ref reader (the managed policy) to the new id', async () => {
       const result = await makeEngine(route.options).deploy(STACK, template());
 
-      // The premise: the role row was an in-place update that ended on a new id.
-      expect(saved('Role')?.physicalId).toBe(NEW_ID);
+      inPlaceRowEndedOnNewId();
       expect(callsFor(sdk.update, 'Mp')).toHaveLength(1);
       expect(sentProps(sdk.update, 'Mp', 3)?.['Roles']).toEqual([NEW_ID]);
       expect(saved('Mp')?.properties?.['Roles']).toEqual([NEW_ID]);
@@ -268,6 +288,7 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
 
     it('updates the mutable Fn::GetAtt reader to the new attribute', async () => {
       await makeEngine(route.options).deploy(STACK, template());
+      inPlaceRowEndedOnNewId();
       expect(callsFor(sdk.update, 'AttParam')).toHaveLength(1);
       expect(sentProps(sdk.update, 'AttParam', 3)?.['Value']).toBe(arnOf(NEW_ID));
       expect(saved('AttParam')?.properties?.['Value']).toBe(arnOf(NEW_ID));
@@ -275,6 +296,7 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
 
     it('replaces the reader whose create-only property holds the reference', async () => {
       await makeEngine(route.options).deploy(STACK, template());
+      inPlaceRowEndedOnNewId();
       expect(callsFor(sdk.update, 'Perm')).toHaveLength(0);
       expect(callsFor(sdk.create, 'Perm')).toHaveLength(1);
       expect(sentProps(sdk.create, 'Perm', 2)?.['FunctionName']).toBe(NEW_ID);
