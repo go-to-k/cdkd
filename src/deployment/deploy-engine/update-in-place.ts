@@ -722,6 +722,7 @@ export async function updateInPlace(
     // go-to-k/cdkd#7315: every in-place UPDATE completes here, so a new id
     // moves its readers whoever replaced it (#7081's fallback, a provider
     // `update()` re-creating it); the same id is `recreatedUnderSameId`'s.
+    // The one marking site: nothing replaced, no promotion, no call.
     if (
       result.physicalId !== currentResource.physicalId &&
       !engine.replacementRun.recreatedUnderSameId.has(logicalId)

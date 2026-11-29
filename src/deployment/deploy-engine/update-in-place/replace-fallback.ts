@@ -897,12 +897,9 @@ export async function replaceFallbackFor(
   if (createResult.effectiveProperties) {
     replacementResult.effectiveProperties = createResult.effectiveProperties;
   }
-  // go-to-k/cdkd#7081: any other replacement is a different resource, so its
-  // readers move to it as a planned replacement's do; the diff, which saw an
-  // in-place row, promoted none of them.
-  if (!engine.replacementRun.recreatedUnderSameId.has(logicalId)) {
-    engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
-  }
+  // go-to-k/cdkd#7081: a replacement under a new id moves its readers; the
+  // caller marks it (`replacedFromInPlaceRow`, #7315), as it does a provider
+  // `update()` that re-created the resource.
   // Issue #2608: same decision, same statement — the two must not
   // be separable by a later edit.
   return {
