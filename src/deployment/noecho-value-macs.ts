@@ -39,7 +39,7 @@ import { declaresNoEcho } from './noecho-declared.js';
 import {
   ensureNoEchoMacKeyForDeploy,
   NOECHO_MAC_KEY_ALIAS,
-  type NoEchoMacKeyOutcome,
+  type NoEchoMacKeyStatus,
 } from './noecho-mac-key.js';
 
 export { NOECHO_MAC_KEY_ALIAS };
@@ -55,6 +55,9 @@ const MAX_MESSAGE_BYTES = 4096;
 
 /** How long the run's MACs may take before the deploy goes on without them. */
 const MAC_TIMEOUT_MS = 10_000;
+
+/** How long to wait before the one retry on a key KMS has just created (go-to-k/cdkd#7270). */
+const NEW_KEY_SETTLE_MS = 2_000;
 
 /** One parameter value's MAC: the key that made it and the 32 MAC bytes. */
 export interface NoEchoMac {
@@ -431,7 +434,7 @@ export interface NoEchoValueMacsOptions {
    * go-to-k/cdkd#7270: creates the key when the first `GenerateMac` finds
    * none (a deploy only); {@link ensureNoEchoMacKeyForDeploy} by default.
    */
-  ensureKey?: () => Promise<{ outcome: NoEchoMacKeyOutcome; keyArn?: string }>;
+  ensureKey?: () => Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>;
   /** `'diff'`: a failure is logged at debug in the preview's words, not the deploy's. */
   purpose?: 'deploy' | 'diff';
 }
@@ -444,21 +447,43 @@ export class NoEchoValueMacs {
   private pending: Promise<ReadonlyMap<string, NoEchoMac> | undefined> | undefined;
   private result: ReadonlyMap<string, NoEchoMac> | undefined;
   private readonly options: NoEchoValueMacsOptions;
+  /** A round found no key and was not allowed to create one. */
+  private keyMissing = false;
+  private createChained = false;
 
   constructor(options: NoEchoValueMacsOptions) {
     this.options = options;
   }
 
-  /** The run's MACs by parameter name, or `undefined` when there are none. Never rejects. */
-  macs(): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
-    this.pending ??= this.compute().then(
+  /**
+   * The run's MACs by parameter name, or `undefined` when there are none.
+   * Never rejects. go-to-k/cdkd#7270: only a caller about to create or update
+   * a resource passes `createKey` (never the plan, a `--dry-run` or `cdkd
+   * diff`), so a missing key is created by a deploy that provisions: a round
+   * that found no key without it is made again once such a caller asks.
+   */
+  macs(options: { createKey?: boolean } = {}): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
+    const createKey = options.createKey === true;
+    this.pending ??= this.track(this.compute(createKey));
+    if (createKey && !this.createChained) {
+      this.createChained = true;
+      this.pending = this.pending.then((macs) =>
+        macs === undefined && this.keyMissing ? this.track(this.compute(true)) : macs
+      );
+    }
+    return this.pending;
+  }
+
+  private track(
+    computed: Promise<ReadonlyMap<string, NoEchoMac> | undefined>
+  ): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
+    return computed.then(
       (macs) => {
         this.result = macs;
         return macs;
       },
       () => undefined
     );
-    return this.pending;
   }
 
   /** The MACs once {@link macs} has settled (the save reads them synchronously). */
@@ -466,7 +491,7 @@ export class NoEchoValueMacs {
     return this.result;
   }
 
-  private async compute(): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
+  private async compute(createKey: boolean): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
     const { values, parameters, logger, region } = this.options;
     const names = [...parameters]
       .filter((name) => Object.hasOwn(values, name) && values[name] !== undefined)
@@ -488,15 +513,30 @@ export class NoEchoValueMacs {
     let failure = await this.attempt(NOECHO_MAC_KEY_ALIAS, messages);
     if (!('error' in failure)) return failure.macs;
     if (this.options.purpose !== 'diff' && failure.error === 'NotFoundException') {
-      // go-to-k/cdkd#7270: no key in this account and region yet. A deploy
-      // creates it (`ensureNoEchoMacKey` reports its own failure) and makes
-      // the MACs with the key it names, not through an alias just created.
+      // go-to-k/cdkd#7270: no key in this account and region yet. Only a
+      // provisioning caller creates it; the plan's round says nothing.
+      if (!createKey) {
+        this.keyMissing = true;
+        return undefined;
+      }
+      // `ensureNoEchoMacKey` reports its own failure. The MACs are made with
+      // the key it names, not through an alias just created.
       const ensured = await (
         this.options.ensureKey ??
         (() => ensureNoEchoMacKeyForDeploy({ region, report: (m) => logger.info(m) }))
       )();
-      if (ensured.outcome !== 'created' && ensured.outcome !== 'exists') return undefined;
-      failure = await this.attempt(ensured.keyArn ?? NOECHO_MAC_KEY_ALIAS, messages);
+      if (ensured.status !== 'created' && ensured.status !== 'exists') return undefined;
+      const keyId = ensured.keyArn ?? NOECHO_MAC_KEY_ALIAS;
+      failure = await this.attempt(keyId, messages);
+      if (
+        'error' in failure &&
+        failure.error === 'NotFoundException' &&
+        ensured.status === 'created'
+      ) {
+        // A key KMS has just created can answer NotFound for a moment.
+        await new Promise((resolve) => setTimeout(resolve, NEW_KEY_SETTLE_MS));
+        failure = await this.attempt(keyId, messages);
+      }
       if (!('error' in failure)) return failure.macs;
     }
     const name = failure.error;

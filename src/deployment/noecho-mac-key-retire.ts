@@ -35,6 +35,8 @@ export function noEchoMacKeyArnsOf(state: StoredRecordHolder): Set<string> {
 export function noEchoMacKeyDeleteCommand(keyArn: string): string | undefined {
   const region = KEY_ARN.exec(keyArn)?.[1];
   if (region === undefined) return undefined;
+  // `withPasteableAwsProfile` is for cdkd-authored text: safe here only
+  // because KEY_ARN admits no whitespace, so the ARN cannot spell `aws `.
   return withPasteableAwsProfile(
     `aws kms schedule-key-deletion --key-id ${keyArn} --pending-window-in-days 7 --region ${region}`
   );

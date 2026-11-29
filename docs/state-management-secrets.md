@@ -192,8 +192,10 @@ missing key, a missing permission, a KMS throttle or an AWS Emulator target
 never fails a deploy: it logs one line naming the error and keeps the
 behaviour without a MAC.
 
-To turn it on for an existing account, re-run `cdkd bootstrap` in each region
-and grant the deploying identity `kms:GenerateMac` on the key. A reader of the
+The first deploy that needs the key in an account and region creates it, when
+the deploying identity may call `kms:DescribeKey`, `kms:CreateKey`,
+`kms:PutKeyPolicy` and `kms:CreateAlias`; every deploy then needs
+`kms:GenerateMac` on the key. A reader of the
 state file cannot test a guess against a MAC: that needs `kms:GenerateMac` on
 the key, which reading the state bucket does not grant. Two things a reader
 does learn, from `state.json` and its older S3 versions: when a value changed

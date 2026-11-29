@@ -17,7 +17,7 @@ import { awsEndpointOverrideActive } from '../utils/aws-client-defaults.js';
 export const NOECHO_MAC_KEY_ALIAS = 'alias/cdkd-noecho-mac';
 
 /** What {@link ensureNoEchoMacKey} reports. */
-export type NoEchoMacKeyOutcome = 'created' | 'exists' | 'skipped' | 'failed';
+export type NoEchoMacKeyStatus = 'created' | 'exists' | 'skipped' | 'failed';
 
 /** An AWS error's `name`, never its message (which can quote account and role). */
 function errorName(error: unknown): string {
@@ -120,30 +120,30 @@ export async function ensureNoEchoMacKey(args: {
   accountId: string;
   partition: string;
   report: (message: string) => void;
-}): Promise<{ outcome: NoEchoMacKeyOutcome; keyArn?: string }> {
+}): Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }> {
   const { kms, region, accountId, partition, report } = args;
-  if (awsEndpointOverrideActive()) return { outcome: 'skipped' };
-  const failed = (step: string, error: unknown): { outcome: NoEchoMacKeyOutcome } => {
+  if (awsEndpointOverrideActive()) return { status: 'skipped' };
+  const failed = (step: string, error: unknown): { status: NoEchoMacKeyStatus } => {
     report(
       `Could not create the NoEcho value MAC key ${NOECHO_MAC_KEY_ALIAS} in ${region} ` +
         `(${errorName(error)} from ${step}): a write-only property a NoEcho parameter feeds ` +
         `is re-sent on this deploy. Grant the deploying identity ${CREATE_PERMISSIONS} once ` +
         'to let a deploy create it.'
     );
-    return { outcome: 'failed' };
+    return { status: 'failed' };
   };
-  const unusable = (): { outcome: NoEchoMacKeyOutcome } => {
+  const unusable = (): { status: NoEchoMacKeyStatus } => {
     report(
       `${NOECHO_MAC_KEY_ALIAS} in ${region} does not name an enabled HMAC_256 key, so deploys ` +
         'make no NoEcho value MACs. Point the alias at an enabled HMAC_256 key, or delete the ' +
         'alias and the next deploy that needs one creates it.'
     );
-    return { outcome: 'failed' };
+    return { status: 'failed' };
   };
   const existing = (
     meta: { Arn?: string | undefined } | undefined
-  ): { outcome: NoEchoMacKeyOutcome; keyArn?: string } => ({
-    outcome: 'exists',
+  ): { status: NoEchoMacKeyStatus; keyArn?: string } => ({
+    status: 'exists',
     ...(typeof meta?.Arn === 'string' && { keyArn: meta.Arn }),
   });
   try {
@@ -197,11 +197,11 @@ export async function ensureNoEchoMacKey(args: {
     }
   }
   report(`Created the NoEcho value MAC key ${NOECHO_MAC_KEY_ALIAS} in ${region}`);
-  return { outcome: 'created', ...(typeof keyArn === 'string' && { keyArn }) };
+  return { status: 'created', ...(typeof keyArn === 'string' && { keyArn }) };
 }
 
-/** One creation per account and region per process (`deploy --all` runs stacks concurrently). */
-const inFlight = new Map<string, Promise<{ outcome: NoEchoMacKeyOutcome; keyArn?: string }>>();
+/** One creation per caller identity and region per process (`deploy --all` runs stacks concurrently). */
+const inFlight = new Map<string, Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>>();
 
 /**
  * go-to-k/cdkd#7270: the deploy's lazy {@link ensureNoEchoMacKey}, called
@@ -212,14 +212,16 @@ const inFlight = new Map<string, Promise<{ outcome: NoEchoMacKeyOutcome; keyArn?
 export async function ensureNoEchoMacKeyForDeploy(args: {
   region: string;
   report: (message: string) => void;
-}): Promise<{ outcome: NoEchoMacKeyOutcome; keyArn?: string }> {
+}): Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }> {
   const { region, report } = args;
   const sts = new STSClient({ ...ambientClientDefaults(), region });
   let account: string | undefined;
+  let caller: string | undefined;
   let partition: string;
   try {
     const identity = await sts.send(new GetCallerIdentityCommand({}));
     account = identity.Account;
+    caller = identity.Arn;
     partition = partitionOfArn(identity.Arn);
   } catch (error) {
     report(
@@ -227,12 +229,14 @@ export async function ensureNoEchoMacKeyForDeploy(args: {
         `(${errorName(error)} from sts:GetCallerIdentity): a write-only property a NoEcho ` +
         'parameter feeds is re-sent on this deploy.'
     );
-    return { outcome: 'failed' };
+    return { status: 'failed' };
   } finally {
     sts.destroy();
   }
-  if (account === undefined || !/^\d{12}$/.test(account)) return { outcome: 'failed' };
-  const slot = `${partition}:${account}:${region}`;
+  if (account === undefined || !/^\d{12}$/.test(account)) return { status: 'failed' };
+  // Per caller: another identity of the same account may hold the
+  // permissions this one was refused.
+  const slot = `${caller ?? `${partition}:${account}`}\0${region}`;
   let pending = inFlight.get(slot);
   if (pending === undefined) {
     const kms = new KMSClient({ ...ambientClientDefaults(), region });

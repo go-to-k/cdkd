@@ -315,7 +315,7 @@ from the marker afterwards. Three things follow from that:
 
 Bootstrap does not create a KMS key. A deploy creates the `NoEcho` value MAC
 key, `alias/cdkd-noecho-mac`, the first time it needs one in an account and
-region: when a `NoEcho` parameter feeds a property AWS does not report
+region: when it creates or updates a resource that reads a `NoEcho` parameter
 ([Comparing a value AWS does not report](state-management-secrets.md#how-a-deploy-compares-a-masked-value)).
 An app with no `NoEcho` parameter never creates one, so it costs nothing.
 
@@ -339,7 +339,7 @@ Neither command deletes the key itself: stacks of other state buckets or
 prefixes in the account may share it. A stack that still used a deleted key
 re-sends the property once, and its next deploy creates a new key.
 
-Changed in v0.373.7: `cdkd bootstrap` no longer creates the key; earlier releases created it in every
+Changed in v0.374.0: `cdkd bootstrap` no longer creates the key; earlier releases created it in every
 region it bootstrapped.
 
 ## Re-running bootstrap

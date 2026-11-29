@@ -267,6 +267,7 @@ async function bootstrapCommand(options: {
         kms: kmsClient,
         region,
         bucketName,
+        prefix: DEFAULT_STATE_PREFIX,
         ...(bucketExists && {
           stacks: {
             list: () => scanBackend.listStacks(),

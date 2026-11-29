@@ -24,6 +24,7 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => {
   };
 });
 
+import { NoEchoValueMacs } from '../../../src/deployment/noecho-value-macs.js';
 import {
   ensureNoEchoMacKeyForDeploy,
   resetNoEchoMacKeyCreations,
@@ -67,7 +68,7 @@ describe('ensureNoEchoMacKeyForDeploy', () => {
       ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report }),
       ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report }),
     ]);
-    expect(a).toEqual({ outcome: 'created', keyArn: ARN });
+    expect(a).toEqual({ status: 'created', keyArn: ARN });
     expect(b).toBe(a);
     const ops = kmsSend.mock.calls.map((c) => (c[0] as { constructor: { name: string } }).constructor.name);
     expect(ops.filter((op) => op === 'CreateKeyCommand')).toHaveLength(1);
@@ -91,8 +92,8 @@ describe('ensureNoEchoMacKeyForDeploy', () => {
       });
     });
     const report = vi.fn();
-    expect((await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report })).outcome).toBe('failed');
-    expect((await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report })).outcome).toBe('failed');
+    expect((await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report })).status).toBe('failed');
+    expect((await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report })).status).toBe('failed');
     expect(report).toHaveBeenCalledTimes(1);
     const line = String(report.mock.calls[0]![0]);
     expect(line).toContain('AccessDeniedException from kms:CreateKey');
@@ -105,10 +106,48 @@ describe('ensureNoEchoMacKeyForDeploy', () => {
       throw Object.assign(new Error('arn:aws:iam::123456789012:role/secret-role'), { name: 'ExpiredToken' });
     });
     const report = vi.fn();
-    expect((await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report })).outcome).toBe('failed');
+    expect((await ensureNoEchoMacKeyForDeploy({ region: 'us-east-1', report })).status).toBe('failed');
     expect(kmsSend).not.toHaveBeenCalled();
     expect(String(report.mock.calls[0]![0])).toContain('ExpiredToken from sts:GetCallerIdentity');
     expect(String(report.mock.calls[0]![0])).not.toContain('secret-role');
+  });
+});
+
+describe('NoEchoValueMacs creates the key through ensureNoEchoMacKeyForDeploy by default', () => {
+  it('a provisioning caller finding no key creates it and logs the creation at info', async () => {
+    let created = false;
+    kmsSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      switch (command.constructor.name) {
+        case 'DescribeKeyCommand':
+          throw Object.assign(new Error('x'), { name: 'NotFoundException' });
+        case 'CreateKeyCommand':
+          created = true;
+          return { KeyMetadata: { KeyId: 'k', Arn: ARN } };
+        case 'CreateAliasCommand':
+          return {};
+        default:
+          throw new Error(`unexpected ${command.constructor.name}`);
+      }
+    });
+    const info = vi.fn();
+    const macs = await new NoEchoValueMacs({
+      region: 'us-east-1',
+      binding: () => 'b',
+      values: { A: 'value-a' },
+      parameters: new Set(['A']),
+      logger: { debug: vi.fn(), info },
+      client: () => ({
+        send: async () => {
+          if (!created) throw Object.assign(new Error('x'), { name: 'NotFoundException' });
+          return { KeyId: ARN, Mac: new Uint8Array([1, 2, 3]) };
+        },
+        destroy: () => undefined,
+      }),
+    }).macs({ createKey: true });
+    expect(macs?.get('A')?.keyArn).toBe(ARN);
+    expect(info.mock.calls.map((c) => String(c[0]))).toEqual([
+      'Created the NoEcho value MAC key alias/cdkd-noecho-mac in us-east-1',
+    ]);
   });
 });
 

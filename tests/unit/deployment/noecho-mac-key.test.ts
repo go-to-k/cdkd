@@ -28,7 +28,7 @@ const fail = (name: string) => () => {
 async function run(answers: Record<string, Answer>) {
   const { kms, calls } = fakeKms(answers);
   const reports: string[] = [];
-  const { outcome, keyArn } = await ensureNoEchoMacKey({
+  const { status, keyArn } = await ensureNoEchoMacKey({
     kms,
     region: 'us-east-1',
     accountId: '123456789012',
@@ -37,7 +37,7 @@ async function run(answers: Record<string, Answer>) {
   });
   // Every line but the creation's is a failure's.
   const warnings = reports.filter((m) => !m.startsWith('Created the NoEcho value MAC key'));
-  return { outcome, keyArn, calls, reports, warnings };
+  return { status, keyArn, calls, reports, warnings };
 }
 
 afterEach(() => setAwsEndpointOverrideSource(undefined));
@@ -51,7 +51,7 @@ describe('ensureNoEchoMacKey', () => {
       }),
       CreateAlias: () => ({}),
     });
-    expect(r.outcome).toBe('created');
+    expect(r.status).toBe('created');
     // go-to-k/cdkd#7270: the deploy makes its MACs with the key it names.
     expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-1');
     expect(r.warnings).toEqual([]);
@@ -87,7 +87,7 @@ describe('ensureNoEchoMacKey', () => {
         },
       }),
     });
-    expect(r.outcome).toBe('exists');
+    expect(r.status).toBe('exists');
     expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-0');
     expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey']);
   });
@@ -96,14 +96,14 @@ describe('ensureNoEchoMacKey', () => {
     const r = await run({
       DescribeKey: () => ({ KeyMetadata: { KeySpec: 'SYMMETRIC_DEFAULT', KeyState: 'Enabled' } }),
     });
-    expect(r.outcome).toBe('failed');
+    expect(r.status).toBe('failed');
     expect(r.warnings).toHaveLength(1);
     expect(r.calls).toHaveLength(1);
   });
 
   it('a missing permission warns with the error name only, and the deploy goes on', async () => {
     const r = await run({ DescribeKey: fail('AccessDeniedException') });
-    expect(r.outcome).toBe('failed');
+    expect(r.status).toBe('failed');
     expect(r.warnings[0]).toContain('AccessDeniedException');
     expect(r.warnings[0]).not.toContain('secret-role');
   });
@@ -122,7 +122,7 @@ describe('ensureNoEchoMacKey', () => {
       CreateAlias: fail('AlreadyExistsException'),
       ScheduleKeyDeletion: () => ({}),
     });
-    expect(r.outcome).toBe('exists');
+    expect(r.status).toBe('exists');
     expect(r.calls.map((c) => c.op)).toEqual([
       'DescribeKey',
       'CreateKey',
@@ -141,7 +141,7 @@ describe('ensureNoEchoMacKey', () => {
       CreateAlias: fail('AlreadyExistsException'),
       ScheduleKeyDeletion: () => ({}),
     });
-    expect(r.outcome).toBe('failed');
+    expect(r.status).toBe('failed');
     expect(r.warnings).toHaveLength(1);
   });
 
@@ -152,7 +152,7 @@ describe('ensureNoEchoMacKey', () => {
       CreateAlias: fail('AlreadyExistsException'),
       ScheduleKeyDeletion: fail('AccessDeniedException'),
     });
-    expect(r.outcome).toBe('exists');
+    expect(r.status).toBe('exists');
     expect(r.warnings).toHaveLength(1);
     expect(r.warnings[0]).toContain('k-4');
     expect(r.warnings[0]).toContain('AccessDeniedException');
@@ -169,7 +169,7 @@ describe('ensureNoEchoMacKey', () => {
     ],
   ])('%s: warns with the step and the error name, and the deploy goes on', async (_l, answers, step) => {
     const r = await run({ DescribeKey: fail('NotFoundException'), ...(answers as Record<string, Answer>) });
-    expect(r.outcome).toBe('failed');
+    expect(r.status).toBe('failed');
     expect(r.warnings).toHaveLength(1);
     expect(r.warnings[0]).toContain(step);
     expect(r.warnings[0]).not.toContain('secret-role');
@@ -185,7 +185,7 @@ describe('ensureNoEchoMacKey', () => {
   it('makes no call against an AWS Emulator target', async () => {
     setAwsEndpointOverrideSource(() => ({ endpoint: 'http://localhost:4566' }) as never);
     const r = await run({});
-    expect(r.outcome).toBe('skipped');
+    expect(r.status).toBe('skipped');
     expect(r.calls).toHaveLength(0);
   });
 });

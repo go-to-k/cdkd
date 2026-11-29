@@ -6,10 +6,11 @@
 # resource added out of band is the probe: it survives a deploy that does not
 # put the Body and is deleted by one that does.
 #
-# Phase 0 makes sure the region's MAC key exists (`cdkd bootstrap --no-assets`
-# on the existing state bucket creates only what is missing; the key is
-# bootstrap infrastructure and is kept). Phase 1 creates the API with value A
-# and records a MAC. Phase 2 redeploys value A with an ordinary Description
+# Phase 0 records whether the region already has the MAC key. go-to-k/cdkd#7270:
+# bootstrap no longer creates it; Phase 1's deploy does when it is missing
+# (asserted by its log line), and the key is kept afterwards (the account's
+# other stacks may share it). Run in a region without the key to exercise the
+# creation. Phase 1 creates the API with value A and records a MAC. Phase 2 redeploys value A with an ordinary Description
 # change: the Body is NOT put (the probe survives, no stop-gap warning).
 # Phase 3 deploys value B: the Body IS put (the probe is gone).
 #
@@ -163,13 +164,24 @@ trap '(exit 143); cleanup; exit 143' TERM
 echo "==> Pre-run cleanup"; cleanup
 LOG_DIR="$(mktemp -d)"
 
-echo "==> Phase 0: the region's NoEcho value MAC key"
-node "${LOCAL_DIST}" bootstrap --no-assets --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG_DIR}/p0.log" 2>&1 \
-  || { tail -40 "${LOG_DIR}/p0.log" >&2; echo "FAIL: bootstrap failed" >&2; exit 1; }
-if grep -qF 'Created the NoEcho value MAC key' "${LOG_DIR}/p0.log"; then echo "    key: created by this run"
-elif grep -qF 'NoEcho value MAC key alias/cdkd-noecho-mac already exists' "${LOG_DIR}/p0.log"; then echo "    key: already existed"
-else tail -20 "${LOG_DIR}/p0.log" >&2; echo "FAIL: bootstrap reported neither a created nor an existing MAC key" >&2; exit 1; fi
+echo "==> Phase 0: does the region have the NoEcho value MAC key yet?"
+if gone_probe aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}"; then
+  KEY_CREATED_BY_RUN=true; echo "    no key: Phase 1's deploy must create it"
+else
+  KEY_CREATED_BY_RUN=false; echo "    key exists: Phase 1 must not create another"
+fi
+
+echo "==> Phase 1: create with value A"
+deploy_with "${VALUE_A}" false "${LOG_DIR}/p1.log"
+if [ "${KEY_CREATED_BY_RUN}" = true ]; then
+  grep -qF "Created the NoEcho value MAC key alias/cdkd-noecho-mac in ${REGION}" "${LOG_DIR}/p1.log" \
+    || { tail -40 "${LOG_DIR}/p1.log" >&2; echo "FAIL: the deploy did not create the missing MAC key" >&2; exit 1; }
+  echo "    OK: the deploy created the MAC key"
+elif grep -qF 'Created the NoEcho value MAC key' "${LOG_DIR}/p1.log"; then
+  echo "FAIL: the deploy created a MAC key though the region had one" >&2; exit 1
+fi
 expect_eq "MAC key spec" "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query 'KeyMetadata.[KeySpec,KeyState]' --output text | tr '\t' ' ')" "HMAC_256 Enabled"
+expect_eq "MAC key tag" "$(aws kms list-resource-tags --key-id "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query KeyMetadata.KeyId --output text)" --region "${REGION}" --query "Tags[?TagKey=='cdkd:purpose'].TagValue | [0]" --output text)" "noecho-value-mac"
 # The key policy, on every run (a key an earlier run created is checked too):
 # the account root, administration plus kms:GenerateMac, never kms:VerifyMac,
 # kms:CreateGrant or a wildcard.
@@ -195,8 +207,6 @@ node -e '
   console.log("    OK: key policy is the account root, administration plus kms:GenerateMac only");
 ' "${LOG_DIR}/key-policy.json" "${ACCOUNT}"
 
-echo "==> Phase 1: create with value A"
-deploy_with "${VALUE_A}" false "${LOG_DIR}/p1.log"
 API_ID="$(one_api_id "${API_NAME}")"
 MAC_A="$(body_mac)"
 case "${MAC_A}" in
@@ -313,7 +323,20 @@ expect_no_plaintext "the phase 4 deploy log" "${LOG_DIR}/p4.log"
 if grep -qF -e "${MAC_B##*:}" "${LOG_DIR}/p4.log"; then echo "FAIL: the phase 4 deploy log holds a MAC" >&2; exit 1; fi
 
 echo "==> Destroy"
-CDKD_TEST_NOECHO_MAC_TOKEN="${VALUE_B}" node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_NOECHO_MAC_TOKEN="${VALUE_B}" node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${LOG_DIR}/destroy.log" 2>&1 \
+  || { tail -40 "${LOG_DIR}/destroy.log" >&2; echo "FAIL: destroy failed" >&2; exit 1; }
+grep -qF "${STACK}" "${LOG_DIR}/destroy.log" || { echo "FAIL: the destroy log does not name the stack" >&2; exit 1; }
+# go-to-k/cdkd#7270: the key outlives the stack. The last stack of the bucket
+# using it is told how to retire it; another session's stack in this region may
+# still use it, so the note is required only for a key this run created.
+KEY_ARN="${MAC_B#kms-hmac-sha256:}"; KEY_ARN="${KEY_ARN%:*}"
+expect_eq "MAC key kept after destroy" "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query KeyMetadata.KeyState --output text)" "Enabled"
+if grep -qF "schedule-key-deletion --key-id ${KEY_ARN} --pending-window-in-days 7 --region ${REGION}" "${LOG_DIR}/destroy.log"; then
+  echo "    OK: destroy named the key's retire command"
+elif [ "${KEY_CREATED_BY_RUN}" = true ]; then
+  tail -20 "${LOG_DIR}/destroy.log" >&2; echo "FAIL: destroy of the key's only user printed no retire command" >&2; exit 1
+fi
+expect_no_plaintext "the destroy log" "${LOG_DIR}/destroy.log"
 assert_gone "REST API ${API_ID} still exists after destroy" aws apigateway get-rest-api --rest-api-id "${API_ID}" --region "${REGION}"
 # DeleteQueue takes up to 60 s to take effect: poll the strict probe.
 queue_gone=false

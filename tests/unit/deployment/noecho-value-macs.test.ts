@@ -182,7 +182,7 @@ describe('NoEchoValueMacs', () => {
   ] as const)('%s on a %s: no MACs, one %s line naming only the error, never the value', async (name, purpose, level) => {
     const client = fakeClient({ fail: { name, message: `kmsmsg-6146 ${SECRET}` } });
     const log = logger();
-    const ensureKey = vi.fn(async () => ({ outcome: 'failed' as const }));
+    const ensureKey = vi.fn(async () => ({ status: 'failed' as const }));
     const service = new NoEchoValueMacs({
       region: 'us-east-1',
       binding: () => 'b',
@@ -231,15 +231,16 @@ describe('NoEchoValueMacs', () => {
         client: client.factory,
         ensureKey,
       });
+    const provisioning = { createKey: true };
 
     it('creates the key once and makes the MACs with the ARN it names, not the new alias', async () => {
       const client = lazyClient();
       const ensureKey = vi.fn(async () => {
         client.state.created = true;
-        return { outcome: 'created' as const, keyArn: ARN };
+        return { status: 'created' as const, keyArn: ARN };
       });
       const log = logger();
-      const macs = await make(client, ensureKey, log).macs();
+      const macs = await make(client, ensureKey, log).macs(provisioning);
       expect(ensureKey).toHaveBeenCalledTimes(1);
       expect(macs?.size).toBe(2);
       expect(client.calls).toEqual(['alias/cdkd-noecho-mac', ARN, ARN]);
@@ -249,18 +250,65 @@ describe('NoEchoValueMacs', () => {
     it('a key that could not be created is no MACs, with no line beyond the creation\'s own', async () => {
       const client = lazyClient();
       const log = logger();
-      const ensureKey = vi.fn(async () => ({ outcome: 'failed' as const }));
-      expect(await make(client, ensureKey, log).macs()).toBeUndefined();
+      const ensureKey = vi.fn(async () => ({ status: 'failed' as const }));
+      expect(await make(client, ensureKey, log).macs(provisioning)).toBeUndefined();
       expect(ensureKey).toHaveBeenCalledTimes(1);
       expect(client.calls).toEqual(['alias/cdkd-noecho-mac']);
       expect([...log.debug.mock.calls, ...log.info.mock.calls]).toEqual([]);
     });
 
+    it('the plan (no createKey) never creates; the first provisioning caller does, and the run shares it', async () => {
+      const client = lazyClient();
+      const ensureKey = vi.fn(async () => {
+        client.state.created = true;
+        return { status: 'created' as const, keyArn: ARN };
+      });
+      const log = logger();
+      const service = make(client, ensureKey, log);
+      expect(await service.macs()).toBeUndefined();
+      expect(ensureKey).not.toHaveBeenCalled();
+      expect([...log.debug.mock.calls, ...log.info.mock.calls]).toEqual([]);
+      const [a, b] = await Promise.all([service.macs(provisioning), service.macs(provisioning)]);
+      expect(ensureKey).toHaveBeenCalledTimes(1);
+      expect(a?.size).toBe(2);
+      expect(b).toBe(a);
+      expect(await service.macs()).toBe(a);
+      expect(service.settled()).toBe(a);
+    });
+
+    it('a key KMS has just created that answers NotFound once is retried after a pause', async () => {
+      vi.useFakeTimers();
+      try {
+        const client = lazyClient();
+        let retries = 0;
+        const ensureKey = vi.fn(async () => ({ status: 'created' as const, keyArn: ARN }));
+        client.factory = () => ({
+          send: async (command) => {
+            const input = (command as unknown as { input: { KeyId: string; Message: Uint8Array } }).input;
+            client.calls.push(input.KeyId);
+            // The alias is not there yet, and the new key answers NotFound once.
+            if (input.KeyId !== ARN || retries++ === 0) {
+              throw Object.assign(new Error('x'), { name: 'NotFoundException' });
+            }
+            return { KeyId: ARN, Mac: new Uint8Array(createHmac('sha256', 'k').update(input.Message).digest()) };
+          },
+          destroy: () => undefined,
+        });
+        const pending = make(client, ensureKey).macs(provisioning);
+        await vi.advanceTimersByTimeAsync(2_001);
+        expect((await pending)?.size).toBe(2);
+        expect(client.calls).toEqual(['alias/cdkd-noecho-mac', ARN, ARN, ARN]);
+        expect(ensureKey).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('a retry that still fails is one info line naming the error only', async () => {
       const client = lazyClient();
       const log = logger();
-      const ensureKey = vi.fn(async () => ({ outcome: 'exists' as const }));
-      expect(await make(client, ensureKey, log).macs()).toBeUndefined();
+      const ensureKey = vi.fn(async () => ({ status: 'exists' as const }));
+      expect(await make(client, ensureKey, log).macs(provisioning)).toBeUndefined();
       // No ARN named: the retry goes through the alias.
       expect(client.calls).toEqual(['alias/cdkd-noecho-mac', 'alias/cdkd-noecho-mac']);
       const lines = log.info.mock.calls.map((c) => String(c[0]));

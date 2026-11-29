@@ -36,6 +36,7 @@ async function run(opts: {
     kms: kms(opts.describe),
     region: 'us-east-1',
     bucketName: 'cdkd-state-123456789012',
+    prefix: 'cdkd',
     ...(opts.states !== undefined && {
       stacks: {
         list: async () =>
@@ -71,7 +72,7 @@ describe('reportNoEchoMacKey', () => {
       states: { A: withMac(ARN), B: plain, C: withMac(OTHER) },
     });
     expect(r.lines).toHaveLength(1);
-    expect(r.lines[0]).toContain('1 stack of cdkd-state-123456789012 in us-east-1');
+    expect(r.lines[0]).toContain('1 stack of cdkd-state-123456789012 (prefix cdkd) in us-east-1');
     expect(r.lines[0]).not.toContain('schedule-key-deletion');
   });
 

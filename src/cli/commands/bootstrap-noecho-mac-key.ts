@@ -22,12 +22,14 @@ export async function reportNoEchoMacKey(args: {
   kms: Pick<KMSClient, 'send'>;
   region: string;
   bucketName: string;
+  /** The state prefix the count reads. */
+  prefix: string;
   /** The bucket's stacks, `undefined` when it does not exist yet. */
   stacks?: NoEchoMacKeyUserSource;
   report: (message: string) => void;
   debug: (message: string) => void;
 }): Promise<void> {
-  const { kms, region, bucketName, stacks, report, debug } = args;
+  const { kms, region, bucketName, prefix, stacks, report, debug } = args;
   if (awsEndpointOverrideActive()) return;
   let keyArn: string;
   try {
@@ -54,22 +56,23 @@ export async function reportNoEchoMacKey(args: {
   if (using > 0) {
     report(
       `NoEcho value MAC key: ${NOECHO_MAC_KEY_ALIAS} (${using} stack${using === 1 ? '' : 's'} ` +
-        `of ${bucketName} in ${region} compare${using === 1 ? 's' : ''} NoEcho parameter values with it)`
+        `of ${bucketName} (prefix ${prefix}) in ${region} compare${using === 1 ? 's' : ''} NoEcho parameter values with it)`
     );
     return;
   }
   if (unreadable > 0) {
     report(
       `NoEcho value MAC key: ${NOECHO_MAC_KEY_ALIAS} (${unreadable} state file${unreadable === 1 ? '' : 's'} ` +
-        `of ${bucketName} in ${region} could not be read to tell whether it is used)`
+        `of ${bucketName} (prefix ${prefix}) in ${region} could not be read to tell whether it is used)`
     );
     return;
   }
   const command = noEchoMacKeyDeleteCommand(keyArn);
   report(
     `NoEcho value MAC key ${NOECHO_MAC_KEY_ALIAS} exists in ${region}, and no stack of ` +
-      `${bucketName} there holds a value MAC made with it. cdkd bootstrap no longer creates ` +
-      'this key: a deploy creates it when a NoEcho parameter feeds a write-only property. ' +
+      `${bucketName} (prefix ${prefix}) there holds a value MAC made with it. cdkd bootstrap no ` +
+      'longer creates this key: a deploy creates it when it creates or updates a resource that ' +
+      'reads a NoEcho parameter. ' +
       'If no stack of another state bucket or prefix uses it either, delete it to stop its ' +
       `monthly charge${command === undefined ? '.' : `: ${command}`} ` +
       'A stack that did use it re-sends that property once, and its next deploy creates a new key.'
