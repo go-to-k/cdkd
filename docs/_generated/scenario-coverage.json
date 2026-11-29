@@ -575,6 +575,11 @@
       "scenarios": []
     },
     {
+      "name": "batch-jobdefinition-ref",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "bedrock-agentcore",
       "annotated": true,
       "scenarios": []
@@ -4468,6 +4473,7 @@
     "athena-workgroup-update",
     "aws-custom-resource",
     "backup",
+    "batch-jobdefinition-ref",
     "bootstrap-free-region",
     "bucket-deployment",
     "cc-abandoned-create-resume",

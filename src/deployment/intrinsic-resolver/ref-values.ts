@@ -12,6 +12,7 @@ import {
   s3TablesNamespaceRefFromPhysicalId,
   vpcGatewayAttachmentRefFromPhysicalId,
   REF_FROM_PHYSICAL_ID_HELPERS,
+  REF_RETURNS_ARN_FROM_STATE,
   isPlaceholderArn,
 } from './ref-values/type-refs.js';
 
@@ -22,6 +23,7 @@ export {
   vpcGatewayAttachmentRefFromPhysicalId,
   lacksRecordedRefArn,
   REF_ARN_ATTRIBUTE_HEALED,
+  REF_RETURNS_ARN_FROM_STATE,
   isPlaceholderArn,
 } from './ref-values/type-refs.js';
 
@@ -324,43 +326,6 @@ export const REF_RETURNS_NAME_FROM_ARN = new Map<string, string>([
 export const REF_RETURNS_SEGMENT_AT_INDEX = new Map<string, { arity: number; index: number }>([
   ['AWS::Route53::RecordSet', { arity: 3, index: 1 }],
   ['AWS::Route53::RecordSetGroup', { arity: 2, index: 1 }],
-]);
-
-/**
- * Types whose CFn `Ref` is the resource ARN, recovered from an ARN
- * ATTRIBUTE the provider recorded at create time (issue #1681).
- *
- * The three `AWS::AppSync::*` child types pack a compound physical id
- * (`<apiId>|<name>`, `<apiId>|<typeName>|<fieldName>`, `<apiId>|<apiKeyId>`)
- * while CloudFormation's `Ref` returns the resource ARN (all three
- * docs-verified 2026-08-12). The ARN is not a SEGMENT of the id, so no
- * `REF_RETURNS_SEGMENT_*` mechanism can produce it — it has to be recovered,
- * and the same `stateLookup` seam the S3Tables / Backup / CodeCommit cases use
- * is preferred over string-building an ARN here: `AppSyncProvider` records the
- * real ARN (from the create response where AWS reports one, else reconstructed
- * from the deploy's own partition / region / account), so the resolver does not
- * have to re-derive account context it may not share with the provider.
- *
- * Value: the attribute keys to try, in order.
- *
- * Degradation is deliberate and matches the sibling recoveries: when the
- * attribute is absent the raw compound id is returned rather than a fabricated
- * ARN. Since issue #1728 an IMPORTED child records the same attribute set
- * `create()` does (`AppSyncProvider.childImportAttributes`), so the miss is no
- * longer the normal case for an adopted resource — it is now reached by a
- * record written before #1681/#1728, or by an import whose ARN build failed and
- * warned.
- */
-export const REF_RETURNS_ARN_FROM_STATE = new Map<string, readonly string[]>([
-  ['AWS::AppSync::ApiKey', ['Arn']],
-  ['AWS::AppSync::DataSource', ['DataSourceArn']],
-  ['AWS::AppSync::Resolver', ['ResolverArn']],
-  // Not compound, but the same recovery (issue #6243, measured against
-  // CloudFormation): the SDK provider's physical id is the API id / the bucket
-  // name, while `Ref` returns the ARN each provider records at create and
-  // import.
-  ['AWS::AppSync::GraphQLApi', ['Arn']],
-  ['AWS::S3Vectors::VectorBucket', ['VectorBucketArn']],
 ]);
 
 /**

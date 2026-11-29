@@ -2964,10 +2964,14 @@ anything; the table is here because the difference is visible when you compare
 
 The three `AWS::AppSync::*` children and an SDK-routed `AWS::S3Tables::Table`
 are the cases where the `Ref` value is not a segment at all: cdkd recovers the
-ARN from the attribute the provider records. Two types with a non-composite id
+ARN from the attribute the provider records. Three types with a non-composite id
 take the same recovery: `AWS::AppSync::GraphQLApi` (stored id: the API id; `Ref`:
-the recorded `Arn`) and `AWS::S3Vectors::VectorBucket` (stored id: the bucket
-name; `Ref`: the recorded `VectorBucketArn`).
+the recorded `Arn`), `AWS::S3Vectors::VectorBucket` (stored id: the bucket
+name; `Ref`: the recorded `VectorBucketArn`) and `AWS::Batch::JobDefinition`
+(stored id: the job definition name; `Ref`: the recorded `JobDefinitionArn`, the
+revision ARN). A job definition update registers a new revision, so a resource
+or output reading its `Ref` or `Fn::GetAtt JobDefinitionArn` is re-resolved
+after the update.
 `cdkd import` records the same attribute a fresh deploy does — it reconstructs
 the ARN from the composite id you supply — so an adopted child's `Ref` and
 `Fn::GetAtt` resolve immediately.
@@ -2976,11 +2980,11 @@ Some records can still lack the attribute. `Ref` on such a record falls back to
 the raw composite id, except for an `AWS::S3Tables::Table` (one created by a
 cdkd older than v0.201.0): its `Ref` is read like `Fn::GetAtt TableARN`, so the
 re-read below applies to it too, and a `Ref` the re-read cannot answer is
-refused rather than served the composite id. A GraphQL API or vector bucket
-imported before `cdkd import` recorded its ARN is resolved through `Fn::GetAtt
-VectorBucketArn` (re-read from AWS as below) / `Fn::GetAtt Arn` (built from the
-API id, account and region), and is refused rather than served its bare id or
-name. For `Fn::GetAtt` on the ARN attribute, `cdkd deploy`
+refused rather than served the composite id. A GraphQL API, vector bucket or
+job definition recorded without its ARN is resolved through `Fn::GetAtt
+VectorBucketArn` / `Fn::GetAtt JobDefinitionArn` (re-read from AWS as below) /
+`Fn::GetAtt Arn` (built from the API id, account and region), and is refused
+rather than served its bare id or name. For `Fn::GetAtt` on the ARN attribute, `cdkd deploy`
 re-reads the resource from AWS once and records the real ARN; when that read
 cannot supply one it FAILS rather than serving a value CloudFormation would not
 return. The records are:

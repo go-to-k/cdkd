@@ -24,7 +24,7 @@ import type { RefStateLookup } from '../ref-values.js';
  *   #739) does not reach here from the deploy-time resolver: `resolveRef`
  *   reads it as `Fn::GetAtt TableARN`, whose healer re-reads it from AWS.
  * - Otherwise a record with no usable `TableARN` falls back to the raw
- *   composite id, as the `ref-values.ts`'s `REF_RETURNS_ARN_FROM_STATE` types do, never to
+ *   composite id, as the {@link REF_RETURNS_ARN_FROM_STATE} types do, never to
  *   the table name: a name is no value CloudFormation's `Ref` returns, and it
  *   would pass every reader that rejects the composite.
  *
@@ -218,14 +218,56 @@ export const REF_FROM_PHYSICAL_ID_HELPERS: ReadonlyMap<
 ]);
 
 /**
+ * Types whose CFn `Ref` is the resource ARN, recovered from an ARN
+ * ATTRIBUTE the provider recorded at create time (issue #1681).
+ *
+ * The three `AWS::AppSync::*` child types pack a compound physical id
+ * (`<apiId>|<name>`, `<apiId>|<typeName>|<fieldName>`, `<apiId>|<apiKeyId>`)
+ * while CloudFormation's `Ref` returns the resource ARN (all three
+ * docs-verified 2026-08-12). The ARN is not a SEGMENT of the id, so no
+ * `REF_RETURNS_SEGMENT_*` mechanism can produce it — it has to be recovered,
+ * and the same `stateLookup` seam the S3Tables / Backup / CodeCommit cases use
+ * is preferred over string-building an ARN here: `AppSyncProvider` records the
+ * real ARN (from the create response where AWS reports one, else reconstructed
+ * from the deploy's own partition / region / account), so the resolver does not
+ * have to re-derive account context it may not share with the provider.
+ *
+ * Value: the attribute keys to try, in order.
+ *
+ * Degradation is deliberate and matches the sibling recoveries: when the
+ * attribute is absent the raw compound id is returned rather than a fabricated
+ * ARN. Since issue #1728 an IMPORTED child records the same attribute set
+ * `create()` does (`AppSyncProvider.childImportAttributes`), so the miss is no
+ * longer the normal case for an adopted resource — it is now reached by a
+ * record written before #1681/#1728, or by an import whose ARN build failed and
+ * warned.
+ */
+export const REF_RETURNS_ARN_FROM_STATE = new Map<string, readonly string[]>([
+  ['AWS::AppSync::ApiKey', ['Arn']],
+  ['AWS::AppSync::DataSource', ['DataSourceArn']],
+  ['AWS::AppSync::Resolver', ['ResolverArn']],
+  // Not compound, but the same recovery (issue #6243, measured against
+  // CloudFormation): the SDK provider's physical id is the API id / the bucket
+  // name, while `Ref` returns the ARN each provider records at create and
+  // import.
+  ['AWS::AppSync::GraphQLApi', ['Arn']],
+  ['AWS::S3Vectors::VectorBucket', ['VectorBucketArn']],
+  // Issue #7285, measured against CloudFormation: Cloud Control's identifier
+  // is `JobDefinitionName`, while `Ref` returns the revision ARN that the
+  // Cloud Control read model records as `JobDefinitionArn`.
+  ['AWS::Batch::JobDefinition', ['JobDefinitionArn']],
+]);
+
+/**
  * Types whose `Ref` is an ARN recovered from a recorded attribute while their
- * SDK physical id is a bare name or id (issue #6243), with that attribute.
- * Both are `ref-values.ts`'s `REF_RETURNS_ARN_FROM_STATE` entries too; this map is the
+ * physical id is a bare name or id (issues #6243, #7285), with that attribute.
+ * Each is a {@link REF_RETURNS_ARN_FROM_STATE} entry too; this map is the
  * subset `resolveRef` heals before serving.
  */
 export const REF_ARN_ATTRIBUTE_HEALED: ReadonlyMap<string, string> = new Map([
   ['AWS::AppSync::GraphQLApi', 'Arn'],
   ['AWS::S3Vectors::VectorBucket', 'VectorBucketArn'],
+  ['AWS::Batch::JobDefinition', 'JobDefinitionArn'],
 ]);
 
 /**

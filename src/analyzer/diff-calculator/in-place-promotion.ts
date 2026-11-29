@@ -9,6 +9,7 @@ import {
   attributeMovedByChangedProperty,
   REF_READ,
   markNewValueKnownAfterDeploy,
+  refMovedByInPlaceUpdate,
   siblingsOf,
 } from './shared.js';
 
@@ -38,7 +39,10 @@ import {
  *      id — its handler may also change on an Update by returning a new
  *      `PhysicalResourceId` (go-to-k/cdkd#3722); or
  *   5. `Up` is a template PARAMETER in `freshParameters`, read by `Ref` or
- *      `${Param}` (go-to-k/cdkd#3717).
+ *      `${Param}` (go-to-k/cdkd#3717); or
+ *   6. `Up`'s type keeps a revision ARN an update can move, and its `Ref` is
+ *      that ARN ({@link refMovedByInPlaceUpdate}, go-to-k/cdkd#7285: a Batch
+ *      job definition).
  * (Any other `Ref` resolves to a value an in-place update keeps, so
  * Ref-only dependents of other types are left NO_CHANGE — an S3 Tables
  * Table renamed in place among them, whose `Ref` is its unchanged TableARN
@@ -196,6 +200,17 @@ export function promoteInPlaceAttributeDependents(
           upstreamType !== undefined &&
           (upstreamType.startsWith('Custom::') ||
             upstreamType === 'AWS::CloudFormation::CustomResource')
+        ) {
+          matched = true;
+          break;
+        }
+        // Arm 6 (go-to-k/cdkd#7285): a `Ref` whose value is a revision ARN an
+        // in-place update can move. Speculative like arm 4: the engine
+        // re-resolves the reader and skips it when the update minted none.
+        if (
+          upstreamType !== undefined &&
+          attrs.has(REF_READ) &&
+          refMovedByInPlaceUpdate(upstreamType)
         ) {
           matched = true;
           break;

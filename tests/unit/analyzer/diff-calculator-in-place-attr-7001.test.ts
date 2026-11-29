@@ -30,7 +30,10 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
-import { HAND_IN_PLACE_UPDATE_STATUS_ATTRS } from '../../../src/analyzer/diff-calculator/shared.js';
+import {
+  HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
+  HAND_IN_PLACE_UPDATE_STATUS_ATTRS,
+} from '../../../src/analyzer/diff-calculator/shared.js';
 import {
   findAffectedExports,
   findChangedDeferredExports,
@@ -76,9 +79,13 @@ const SAMPLES: Readonly<Record<string, readonly [unknown, unknown]>> = {
 // go-to-k/cdkd#7007: a Cloud Control pair classified by hand drives it too.
 const movedBy = [...REPORT.sdk, ...REPORT.ccHand].filter((r) => r.verdict === 'moved-by');
 const anyUpdate = [...REPORT.sdk, ...REPORT.ccHand].filter((r) => r.verdict === 'any-update');
-/** go-to-k/cdkd#7007: SDK operational statuses, judged after the update like a generated row. */
+/**
+ * go-to-k/cdkd#7007: SDK operational statuses, judged after the update like a
+ * generated row; so is a revision ARN (go-to-k/cdkd#7285).
+ */
 const isStatusRow = (r: SdkRow): boolean =>
-  HAND_IN_PLACE_UPDATE_STATUS_ATTRS[r.type]?.has(r.attribute) === true;
+  HAND_IN_PLACE_UPDATE_STATUS_ATTRS[r.type]?.has(r.attribute) === true ||
+  HAND_IN_PLACE_UPDATE_REVISION_ATTRS[r.type]?.has(r.attribute) === true;
 const statusRows = anyUpdate.filter(isStatusRow);
 /** go-to-k/cdkd#7007: the Cloud Control pairs a moving rule settles. */
 const ccAnyUpdate: SdkRow[] = Object.entries(REPORT.ccMoving).flatMap(([type, attrs]) =>
@@ -455,11 +462,12 @@ describe('an export of a Cloud Control update time is judged after the update (#
       Promise.resolve(value)
     );
 
-  it('every SDK operational status row is a hand any-update verdict (#7007 part 5)', () => {
-    const rows = Object.entries(HAND_IN_PLACE_UPDATE_STATUS_ATTRS).flatMap(([type, attrs]) =>
-      [...attrs].map((attribute) => `${type}.${attribute}`)
-    );
-    expect(rows.length).toBeGreaterThanOrEqual(20);
+  it('every SDK operational status row and revision ARN row is a hand any-update verdict (#7007 part 5, #7285)', () => {
+    const rows = [
+      ...Object.entries(HAND_IN_PLACE_UPDATE_STATUS_ATTRS),
+      ...Object.entries(HAND_IN_PLACE_UPDATE_REVISION_ATTRS),
+    ].flatMap(([type, attrs]) => [...attrs].map((attribute) => `${type}.${attribute}`));
+    expect(rows.length).toBeGreaterThanOrEqual(21);
     // An RDS instance's point-in-time status is recorded only from a settled
     // `available` read: it stays never (a re-resolve would be refused).
     expect(HAND_IN_PLACE_UPDATE_STATUS_ATTRS['AWS::RDS::DBInstance']?.has('DBInstanceStatus')).toBe(false);

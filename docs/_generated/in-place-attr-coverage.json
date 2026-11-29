@@ -20,8 +20,8 @@
       "parent-fixed": 2,
       "operational-status": 624
     },
-    "ccByHand": 94,
-    "ccBaseline": 1488
+    "ccByHand": 95,
+    "ccBaseline": 1487
   },
   "sdk": [
     {
@@ -2672,6 +2672,12 @@
       "attribute": "AppSyncDomainName",
       "verdict": "never",
       "reason": "the CloudFront host for the create-only DomainName"
+    },
+    {
+      "type": "AWS::Batch::JobDefinition",
+      "attribute": "JobDefinitionArn",
+      "verdict": "any-update",
+      "reason": "measured (hunt r230121477): a Cloud Control update registered `:4` over `:3`, and CloudFormation moved a twin `:1` -> `:3`"
     },
     {
       "type": "AWS::Chatbot::MicrosoftTeamsChannelConfiguration",
@@ -5927,9 +5933,6 @@
     "AWS::Batch::ConsumableResource": [
       "AvailableQuantity",
       "InUseQuantity"
-    ],
-    "AWS::Batch::JobDefinition": [
-      "JobDefinitionArn"
     ],
     "AWS::BcmPricingCalculator::BillEstimate": [
       "BillInterval",

@@ -184,6 +184,13 @@ export function mergeDisjoint(a: Classification, b: Classification): Classificat
  * rewrites moves with the property it takes.
  */
 const REASONED: Classification = {
+  // go-to-k/cdkd#7285: an update registers a new revision; shared.ts
+  // `HAND_IN_PLACE_UPDATE_REVISION_ATTRS`.
+  'AWS::Batch::JobDefinition': {
+    JobDefinitionArn: anyUpdate(
+      'measured (hunt r230121477): a Cloud Control update registered `:4` over `:3`, and CloudFormation moved a twin `:1` -> `:3`'
+    ),
+  },
   // An in-place name property of these types names ANOTHER resource (a key
   // pair, a certificate, a parameter group); the ARN is `<Type>/<uuid>` or
   // carries only the create-only name.
