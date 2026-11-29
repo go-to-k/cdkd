@@ -147,6 +147,7 @@ destroy-network-gaps	2026-11-29T16:06:45Z	PASS	414	verify.sh	rc ok, orph clean; 
 diff-fail-on-destructive	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
+diff-prefix-migration	2026-11-29T18:56:20Z	PASS	145	verify.sh	PR7326 de840d42b; us-east-1 rc 0, destroy 0 errors, orph clean
 diff-superseded-old-copy	2026-11-29T12:47:49Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 dlm-lifecycle-policy	2026-11-29T11:32:02Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -268,6 +269,8 @@ iam-role-fix-forward-orphan	2026-11-29T12:39:17Z	PASS	110	verify.sh	rc ok, orph 
 iam-role-policies-drift-clean	2026-11-29T10:08:15Z	PASS	684	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-prefixed-name-update	2026-11-29T18:11:30Z	PASS	486	verify.sh	PR7319 d87980269 incl Phase 7315; us-east-1 rc 0, destroy 0 errors, orph clean
 iam-secret-derived-principals	2026-11-29T20:15:47Z	PASS	175	verify.sh	#7330 2e217ae71 rc ok, orph clean
+iam-role-prefixed-name-update	2026-11-29T19:06:20Z	PASS	491	verify.sh	de0606e34 rc ok, orph clean
+iam-secret-derived-principals	2026-11-29T11:39:01Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-sibling-managed-policy-drift	2026-11-29T10:02:14Z	PASS	663	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-user-group-fix-forward-orphan	2026-11-29T12:30:18Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
 imagebuilder-infra-update	2026-11-29T11:45:08Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -476,7 +479,7 @@ rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orp
 rollback-command	2026-11-29T17:44:20Z	FAIL	702	verify.sh	S2a = #7310 (pre-existing on main); all other steps passed; orph clean
 rollback-cross-region-secret	2026-11-29T14:43:30Z	PASS	310	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
-rollback-explicit-name-rewrite	2026-11-29T11:30:01Z	PASS	202	verify.sh	rc ok, orph clean; #7208 full sweep
+rollback-explicit-name-rewrite	2026-11-29T18:56:20Z	PASS	201	verify.sh	PR7326 de840d42b; own state bucket, rc 0, orph clean
 rollback-failure-injection	2026-11-29T17:44:20Z	PASS	361	verify.sh	rc ok, orph clean (#7298)
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-11-29T17:44:20Z	PASS	111	verify.sh	rc ok, orph clean (#7298)
