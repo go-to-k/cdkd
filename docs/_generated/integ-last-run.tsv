@@ -310,7 +310,7 @@ lambda-destinations	2026-11-29T12:44:13Z	PASS	72	verify.sh	rc ok, orph clean; #7
 lambda-durable-replacement	2026-11-29T12:36:12Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-env-removal	2026-11-29T12:55:43Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-documentdb	2026-11-29T09:42:10Z	PASS	1011	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-esm-self-managed-kafka	2026-11-29T14:33:25Z	FAIL	121	verify.sh	ESM update InvalidParameterValueException; also fails before #7214 (#7301)
+lambda-esm-self-managed-kafka	2026-11-29T19:27:35Z	PASS	183	verify.sh	rc ok, orph clean, own state bucket, ESM none left
 lambda-event-invoke-config-update	2026-11-29T11:43:23Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-layer-version-update	2026-11-29T11:19:14Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
