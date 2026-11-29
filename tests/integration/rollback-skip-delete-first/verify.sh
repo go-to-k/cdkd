@@ -182,9 +182,14 @@ cleanup() {
     || echo "WARN: ${LB_NAME}'s network interfaces are still in the subnets; the state destroy may fail on them" >&2
   destroy_rc=0
   if [ -f "${LOCAL_DIST}" ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
-      --region "${REGION}" --yes >/dev/null 2>&1
+    destroy_out=$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+      --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
+    # No record left (the pre-run sweep, or after the phase 4 destroy) is
+    # the clean outcome, not a failed destroy.
+    if [ "${destroy_rc}" -ne 0 ] && grep -q 'No state found' <<<"${destroy_out}"; then
+      destroy_rc=0
+    fi
   fi
   # A failed state destroy leaves resources the record is the only route to:
   # keep the prefix so a re-run (or the command below) can still reach them.
