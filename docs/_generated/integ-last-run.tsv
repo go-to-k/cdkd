@@ -144,7 +144,7 @@ destroy-interrupt	2026-11-29T05:09:30Z	PASS	417	verify.sh	c8878fd02 #7208 EIP-or
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-11-29T14:29:31Z	PASS	206	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-network-gaps	2026-11-29T16:06:45Z	PASS	414	verify.sh	rc ok, orph clean; #7208 full sweep
-diff-fail-on-destructive	2026-11-29T17:51:58Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; regression run for #7312, final sha
+diff-fail-on-destructive	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-superseded-old-copy	2026-11-29T12:47:49Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -303,6 +303,7 @@ lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph cl
 lambda	2026-11-29T18:11:30Z	PASS	146	verify.sh	PR7319 d87980269 us-east-1 rc 0, destroy 0 errors, orph clean
 lambda	2026-11-29T17:44:20Z	PASS	145	verify.sh	rc ok, orph clean (#7298)
 lambda	2026-11-29T17:51:58Z	PASS	140	verify.sh	rc ok, destroy 0 errors, orph clean; regression run for #7312 (DAG dispatch hold), final sha
+lambda	2026-11-29T18:17:10Z	PASS	145	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -393,7 +394,7 @@ multi-stack-deps	2026-11-29T17:44:20Z	PASS	140	standard	deploy+destroy 0 errors,
 neptune-cluster-port	2026-11-29T11:32:12Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-restore	2026-11-29T09:01:26Z	PASS	1991	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-approval-order	2026-11-29T17:51:58Z	PASS	100	verify.sh	rc ok, destroy 0 errors, orph clean (state keys + IAM role + SSM params); new fixture (#7312), final sha after review rounds
+nested-approval-order	2026-11-29T18:17:10Z	PASS	100	verify.sh	rc ok, destroy 0 errors, orph clean (state keys + IAM role + SSM params); new fixture (#7312) at 3c75f353e (rebased on #7298)
 nested-child-first-deploy-failure	2026-11-29T12:26:56Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-cleanup-at-root	2026-11-29T11:31:19Z	PASS	197	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-old-copy-retry	2026-11-29T11:36:57Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -403,7 +404,7 @@ nested-stack-3level	2026-11-29T16:01:54Z	PASS	526	verify.sh	us-east-1 PR #7294 (
 nested-stack-deep	2026-11-29T12:55:03Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-stack-rollback	2026-11-29T12:35:34Z	PASS	104	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack-secret	2026-11-29T17:51:58Z	PASS	366	verify.sh	rc ok, destroy 0 errors, orph clean; regression run for #7312 (nested child option boundary), final sha
+nested-stack-secret	2026-11-29T18:17:10Z	PASS	375	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-11-28T19:04:50Z	PASS	331	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
@@ -471,7 +472,7 @@ replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, 
 replacement-fanout	2026-11-29T12:43:09Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-immutable-name	2026-11-29T12:30:05Z	PASS	174	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-rename-onto-holder	2026-11-29T10:08:34Z	PASS	604	verify.sh	rc ok, orph clean; #7208 full sweep
-require-approval-broadening	2026-11-29T17:51:58Z	PASS	100	verify.sh	rc ok, destroy 0 errors, orph clean; regression run for #7312, final sha
+require-approval-broadening	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 retain-orphan-redeploy	2026-11-29T11:27:30Z	PASS	208	verify.sh	rc ok, orph clean; #7208 full sweep
 retain-orphan-secret	2026-11-29T12:33:09Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
