@@ -60,6 +60,7 @@
     "AWS::EC2::VPC",
     "AWS::EC2::VPCEndpoint",
     "AWS::EC2::VPCGatewayAttachment",
+    "AWS::EC2::VPNGatewayRoutePropagation",
     "AWS::ECR::Repository",
     "AWS::ECS::Cluster",
     "AWS::ECS::Service",
@@ -73,6 +74,7 @@
     "AWS::ElastiCache::CacheCluster",
     "AWS::ElastiCache::SubnetGroup",
     "AWS::ElasticLoadBalancingV2::Listener",
+    "AWS::ElasticLoadBalancingV2::ListenerCertificate",
     "AWS::ElasticLoadBalancingV2::LoadBalancer",
     "AWS::ElasticLoadBalancingV2::TargetGroup",
     "AWS::Events::Archive",
@@ -2041,6 +2043,7 @@
         "lambda-esm-documentdb",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
+        "listener-cert-vgw-propagation",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -2288,6 +2291,9 @@
         "launchtemplate-asg-inplace": [
           "l2"
         ],
+        "listener-cert-vgw-propagation": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -2473,6 +2479,7 @@
         "lambda-esm-documentdb",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
+        "listener-cert-vgw-propagation",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -2705,6 +2712,9 @@
         "launchtemplate-asg-inplace": [
           "l2"
         ],
+        "listener-cert-vgw-propagation": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2"
         ],
@@ -2925,6 +2935,7 @@
         "lambda-esm-documentdb",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
+        "listener-cert-vgw-propagation",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -3167,6 +3178,9 @@
         "launchtemplate-asg-inplace": [
           "l2"
         ],
+        "listener-cert-vgw-propagation": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -3349,6 +3363,7 @@
         "lambda-esm-documentdb",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
+        "listener-cert-vgw-propagation",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -3593,6 +3608,9 @@
           "l2"
         ],
         "launchtemplate-asg-inplace": [
+          "l2"
+        ],
+        "listener-cert-vgw-propagation": [
           "l2"
         ],
         "local-start-alb-from-state": [
@@ -4132,6 +4150,7 @@
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "list-parameters",
+        "listener-cert-vgw-propagation",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -4412,6 +4431,9 @@
           "l1",
           "literal"
         ],
+        "listener-cert-vgw-propagation": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -4630,6 +4652,7 @@
         "lambda-esm-documentdb",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
+        "listener-cert-vgw-propagation",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -4864,6 +4887,9 @@
         "launchtemplate-asg-inplace": [
           "l2"
         ],
+        "listener-cert-vgw-propagation": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -5056,6 +5082,7 @@
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "list-parameters",
+        "listener-cert-vgw-propagation",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -5366,6 +5393,9 @@
           "l1",
           "literal"
         ],
+        "listener-cert-vgw-propagation": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -5607,6 +5637,7 @@
         "lambda-esm-documentdb",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
+        "listener-cert-vgw-propagation",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -5855,6 +5886,10 @@
         "launchtemplate-asg-inplace": [
           "l2"
         ],
+        "listener-cert-vgw-propagation": [
+          "l2",
+          "literal"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -5967,6 +6002,17 @@
         ],
         "wait-condition-ec2-signal": [
           "l2"
+        ]
+      }
+    },
+    {
+      "resourceType": "AWS::EC2::VPNGatewayRoutePropagation",
+      "integs": [
+        "listener-cert-vgw-propagation"
+      ],
+      "signals": {
+        "listener-cert-vgw-propagation": [
+          "literal"
         ]
       }
     },
@@ -6516,6 +6562,7 @@
         "alb",
         "deletion-ordering-complex",
         "generated-name-lifecycle",
+        "listener-cert-vgw-propagation",
         "local-engine-role-identity",
         "local-start-alb",
         "local-start-alb-cognito-from-state",
@@ -6530,6 +6577,9 @@
           "literal"
         ],
         "generated-name-lifecycle": [
+          "literal"
+        ],
+        "listener-cert-vgw-propagation": [
           "literal"
         ],
         "local-engine-role-identity": [
@@ -6552,6 +6602,17 @@
       }
     },
     {
+      "resourceType": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+      "integs": [
+        "listener-cert-vgw-propagation"
+      ],
+      "signals": {
+        "listener-cert-vgw-propagation": [
+          "literal"
+        ]
+      }
+    },
+    {
       "resourceType": "AWS::ElasticLoadBalancingV2::LoadBalancer",
       "integs": [
         "alb",
@@ -6564,6 +6625,7 @@
         "ecs-bluegreen",
         "generated-name-lifecycle",
         "import-attribute-readback-network",
+        "listener-cert-vgw-propagation",
         "local-engine-role-identity",
         "local-start-alb",
         "local-start-alb-cognito-from-state",
@@ -6611,6 +6673,10 @@
         ],
         "import-attribute-readback-network": [
           "l1"
+        ],
+        "listener-cert-vgw-propagation": [
+          "l2",
+          "literal"
         ],
         "local-engine-role-identity": [
           "l1",

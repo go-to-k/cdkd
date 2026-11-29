@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **100**
-- Wrapped: **92**
+- Provider classes with `update()`: **102**
+- Wrapped: **94**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -57,10 +57,12 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `DynamoDBTableProvider` | `dynamodb-table-provider.ts` | wrapped |
 | `EC2Provider` | `ec2-provider.ts` | wrapped |
 | `EC2VPCEndpointProvider` | `ec2-vpc-endpoint-provider.ts` | wrapped |
+| `EC2VPNGatewayRoutePropagationProvider` | `ec2-vpn-gateway-route-propagation-provider.ts` | wrapped |
 | `ECRProvider` | `ecr-provider.ts` | wrapped |
 | `ECSProvider` | `ecs-provider.ts` | wrapped |
 | `EFSProvider` | `efs-provider.ts` | wrapped |
 | `ElastiCacheProvider` | `elasticache-provider.ts` | wrapped |
+| `ELBv2ListenerCertificateProvider` | `elbv2-listener-certificate-provider.ts` | wrapped |
 | `ELBv2Provider` | `elbv2-provider.ts` | wrapped |
 | `EMRClusterProvider` | `emr-cluster-provider.ts` | wrapped |
 | `EMRInstanceFleetConfigProvider` | `emr-instance-fleet-config-provider.ts` | wrapped |

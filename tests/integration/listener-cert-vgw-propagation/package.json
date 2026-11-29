@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-listener-cert-vgw-propagation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ELBv2 ListenerCertificate (listener.addCertificates) + EC2 VPNGatewayRoutePropagation (Vpc vpnGateway: true), both NON_PROVISIONABLE in Cloud Control (issue #7236)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

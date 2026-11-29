@@ -54,6 +54,8 @@ export const SDK_PROVIDER_NON_PROVISIONABLE_TYPES: ReadonlySet<string> = new Set
   'AWS::CloudWatch::AnomalyDetector',
   'AWS::DocDB::DBCluster',
   'AWS::EC2::NetworkAclEntry',
+  'AWS::EC2::VPNGatewayRoutePropagation',
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate',
   'AWS::FSx::FileSystem',
   'AWS::IAM::AccessKey',
   'AWS::IAM::Policy',

@@ -564,6 +564,10 @@ export const DELETE_BLOCKER_INVENTORY: readonly DeleteBlockerRow[] = [
     perms('ec2:DisassociateRouteTable (the delete itself)')
   ),
   none(
+    'AWS::EC2::VPNGatewayRoutePropagation',
+    perms('ec2:DisableVgwRoutePropagation (the delete itself), ec2:DescribeRouteTables')
+  ),
+  none(
     'AWS::EC2::SecurityGroupIngress',
     perms('ec2:RevokeSecurityGroupIngress (the delete itself)')
   ),
@@ -743,6 +747,10 @@ export const DELETE_BLOCKER_INVENTORY: readonly DeleteBlockerRow[] = [
   ),
   none('AWS::ElasticLoadBalancingV2::TargetGroup', perms('elasticloadbalancing:DeleteTargetGroup')),
   none('AWS::ElasticLoadBalancingV2::Listener', perms('elasticloadbalancing:DeleteListener')),
+  none(
+    'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+    'https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_RemoveListenerCertificates.html (no registry delete handler; the delete is RemoveListenerCertificates, which never removes the default certificate)'
+  ),
   none('AWS::WAFv2::WebACL', perms('wafv2:DeleteWebACL, wafv2:GetWebACL (no DisassociateWebACL)')),
   none(
     'AWS::CertificateManager::Certificate',

@@ -9,9 +9,9 @@
     }
   ],
   "summary": {
-    "classifiedCount": 149,
+    "classifiedCount": 151,
     "covered": 78,
-    "noArnAttr": 71,
+    "noArnAttr": 73,
     "gap": 0,
     "knownGap": 0,
     "refused": 1
@@ -506,6 +506,12 @@
       "gaps": []
     },
     {
+      "resourceType": "AWS::EC2::VPNGatewayRoutePropagation",
+      "bucket": "no-arn-attr",
+      "arnAttributes": [],
+      "gaps": []
+    },
+    {
       "resourceType": "AWS::ECR::Repository",
       "bucket": "covered",
       "arnAttributes": [
@@ -598,6 +604,12 @@
           "status": "cached"
         }
       ],
+      "gaps": []
+    },
+    {
+      "resourceType": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+      "bucket": "no-arn-attr",
+      "arnAttributes": [],
       "gaps": []
     },
     {

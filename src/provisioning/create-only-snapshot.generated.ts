@@ -198,6 +198,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     ],
   ],
   ['AWS::EC2::VPCGatewayAttachment', [['VpcId']]],
+  ['AWS::EC2::VPNGatewayRoutePropagation', []],
   [
     'AWS::ECR::Repository',
     [
@@ -271,6 +272,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ],
   ['AWS::ElastiCache::SubnetGroup', [['CacheSubnetGroupName']]],
   ['AWS::ElasticLoadBalancingV2::Listener', [['LoadBalancerArn']]],
+  ['AWS::ElasticLoadBalancingV2::ListenerCertificate', [['ListenerArn']]],
   ['AWS::ElasticLoadBalancingV2::LoadBalancer', [['Name'], ['Scheme'], ['Type']]],
   [
     'AWS::ElasticLoadBalancingV2::TargetGroup',

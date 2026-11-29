@@ -630,6 +630,7 @@ const HAND_CLASSIFICATION: Classification = {
       'internet or VPN gateway, whichever is attached'
     ),
   },
+  'AWS::EC2::VPNGatewayRoutePropagation': { Id: OWN_REF },
   'AWS::ECR::Repository': { Arn: ARN, RepositoryUri: never('derived from the create-only name') },
   'AWS::ECS::Cluster': { Arn: ARN },
   'AWS::ECS::Service': { ServiceArn: ARN, Name: never('the create-only ServiceName') },
@@ -649,6 +650,7 @@ const HAND_CLASSIFICATION: Classification = {
     'RedisEndpoint.*': FIXED_ENDPOINT,
   },
   'AWS::ElasticLoadBalancingV2::Listener': { ListenerArn: ID },
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate': { Id: OWN_REF },
   'AWS::ElasticLoadBalancingV2::LoadBalancer': {
     LoadBalancerArn: ID,
     LoadBalancerFullName: never('derived from the ARN'),

@@ -17,8 +17,9 @@
 #      non-zero, the state object unchanged (same ETag), no marker for B, no
 #      Update / Delete marker for A.
 #   4. `cdkd deploy` with HandlerA renamed (replaced, so its ARN moves): refused
-#      once Cr's token resolves, the deploy rolls back. HandlerA exists under its
-#      old name again, the renamed function is gone, Cr still records A's ARN,
+#      once Cr's token resolves, the deploy rolls back. HandlerA is untouched
+#      (same RevisionId; its delete waits for a successful deploy, #6397), the
+#      renamed function is gone, Cr still records A's ARN, state was rewritten,
 #      and no handler got an Update or Delete.
 #   5. Deploy the baseline again: nothing to change, exit 0.
 #   6. Clean destroy: Cr's Delete reaches HandlerA (the recorded handler), never
@@ -330,9 +331,10 @@ if ! grep -qF "${CR_ID}: ServiceToken changes to arn:" <<<"${RENAME_TXT}"; then
   exit 1
 fi
 echo "    OK: refused once the token resolved"
-# cdkd's replacement creates the renamed function and deletes the OLD one
-# before Cr is reached; the rollback then RE-CREATES the old one under its
-# name. So "HandlerA exists" below means "was re-created", not "survived".
+# cdkd's replacement creates the renamed function before Cr is reached; the
+# OLD one is deleted only after the deploy succeeds (go-to-k/cdkd#6397), so on
+# this refused deploy it is never touched and the rollback deletes the renamed
+# one. So "HandlerA exists" below means "survived untouched".
 if gone_probe aws lambda get-function --function-name "${FN_A}" --region "${REGION}"; then
   echo "FAIL: HandlerA (${FN_A}) is gone after the rollback" >&2
   exit 1
@@ -344,21 +346,23 @@ if [ "${TOKEN_AFTER_RENAME}" != "${TOKEN_A}" ]; then
   echo "FAIL: Cr records '${TOKEN_AFTER_RENAME}' after the refused deploy, expected ${TOKEN_A}" >&2
   exit 1
 fi
-echo "    OK: HandlerA restored, the renamed function gone, Cr still records HandlerA"
-# The two facts only the PROVISIONING-time refusal produces: a plan-time one
-# touches nothing (phase 3), while this one replaced HandlerA and rolled it back.
+echo "    OK: HandlerA kept, the renamed function gone, Cr still records HandlerA"
+# The old HandlerA is kept as it was: the deferred delete never ran.
 REVISION_A4=$(revision_a)
-if [ "${REVISION_A4}" = "${REVISION_A1}" ]; then
-  echo "FAIL: HandlerA's RevisionId did not change (${REVISION_A1}): the replacement never ran," >&2
-  echo "    so this refusal was not the provisioning-time one" >&2
+if [ "${REVISION_A4}" != "${REVISION_A1}" ]; then
+  echo "FAIL: HandlerA's RevisionId changed (${REVISION_A1} -> ${REVISION_A4}): the refused" >&2
+  echo "    deploy touched the old copy it should only delete after success (#6397)" >&2
   exit 1
 fi
+# The fact only the PROVISIONING-time refusal produces: a plan-time one touches
+# nothing (phase 3), while this one created the renamed HandlerA and rolled it
+# back, rewriting state.
 ETAG_AFTER4=$(state_etag)
 if [ "${ETAG_BEFORE4}" = "${ETAG_AFTER4}" ]; then
   echo "FAIL: state was not rewritten by the replacement and its rollback (ETag ${ETAG_AFTER4})" >&2
   exit 1
 fi
-echo "    OK: HandlerA was re-created (RevisionId moved) and state was rewritten"
+echo "    OK: HandlerA untouched (RevisionId kept) and state was rewritten"
 assert_no_handler_traffic "phase 4"
 
 # --- Phase 5: the baseline again ---------------------------------------------

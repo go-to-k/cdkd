@@ -16,12 +16,12 @@ Gap severity depends on the tier. A gap on an **SDK-backed** type (`sdk-fallback
 
 ## Summary
 
-- Classified types (cached schema): **149**
-- Fully enriched: **50**
+- Classified types (cached schema): **151**
+- Fully enriched: **52**
 - No computed attribute (Ref == physicalId is correct): **18**
 - **Pure-CC latent gaps (unenriched-computed, blocks CI): 0**
 - SDK-fallback gaps (informational, #614 path only): **81**
-- Types with allow-listed (not-a-gap) attributes: **91**
+- Types with allow-listed (not-a-gap) attributes: **93**
 
 ## Pure-CC latent gaps
 
@@ -179,6 +179,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::EC2::VPC` | yes | sdk-fallback-gap | `CidrBlockAssociations` (GAP), `DefaultNetworkAcl` (GAP), `DefaultSecurityGroup` (GAP), `Ipv6CidrBlocks` (GAP), `VpcId` (allow) |
 | `AWS::EC2::VPCEndpoint` | yes | sdk-fallback-gap | `CreationTimestamp` (GAP), `DnsEntries` (GAP), `Id` (allow), `NetworkInterfaceIds` (GAP) |
 | `AWS::EC2::VPCGatewayAttachment` | yes | enriched | `AttachmentType` (allow) |
+| `AWS::EC2::VPNGatewayRoutePropagation` | yes | enriched | `Id` (allow) |
 | `AWS::ECR::Repository` | yes | enriched | `Arn` (OK), `RepositoryUri` (OK) |
 | `AWS::ECS::Cluster` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::ECS::Service` | yes | sdk-fallback-gap | `Name` (GAP), `ServiceArn` (allow) |
@@ -189,6 +190,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::ElastiCache::CacheCluster` | yes | sdk-fallback-gap | `ConfigurationEndpoint` (GAP), `RedisEndpoint` (GAP) |
 | `AWS::ElastiCache::SubnetGroup` | yes | no-computed-attr | _(none)_ |
 | `AWS::ElasticLoadBalancingV2::Listener` | yes | enriched | `ListenerArn` (allow) |
+| `AWS::ElasticLoadBalancingV2::ListenerCertificate` | yes | enriched | `Id` (allow) |
 | `AWS::ElasticLoadBalancingV2::LoadBalancer` | yes | sdk-fallback-gap | `CanonicalHostedZoneID` (GAP), `DNSName` (GAP), `LoadBalancerArn` (allow), `LoadBalancerFullName` (GAP), `LoadBalancerName` (GAP) |
 | `AWS::ElasticLoadBalancingV2::TargetGroup` | yes | sdk-fallback-gap | `LoadBalancerArns` (GAP), `TargetGroupArn` (allow), `TargetGroupFullName` (GAP), `TargetGroupName` (GAP) |
 | `AWS::EMR::Cluster` | yes | sdk-fallback-gap | `Id` (allow), `MasterPublicDNS` (GAP) |

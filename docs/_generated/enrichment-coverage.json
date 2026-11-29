@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "classifiedCount": 149,
-    "enriched": 50,
+    "classifiedCount": 151,
+    "enriched": 52,
     "noComputedAttr": 18,
     "unenrichedGap": 0,
     "sdkFallbackGap": 81,
-    "allowListedTypes": 91
+    "allowListedTypes": 93
   },
   "types": [
     {
@@ -1523,6 +1523,23 @@
       "gaps": []
     },
     {
+      "resourceType": "AWS::EC2::VPNGatewayRoutePropagation",
+      "bucket": "enriched",
+      "sdkBacked": true,
+      "readOnlyProperties": [
+        "Id"
+      ],
+      "enrichedKeys": [],
+      "attributes": [
+        {
+          "name": "Id",
+          "status": "allow-listed",
+          "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
+        }
+      ],
+      "gaps": []
+    },
+    {
       "resourceType": "AWS::ECR::Repository",
       "bucket": "enriched",
       "sdkBacked": true,
@@ -1714,6 +1731,23 @@
       "attributes": [
         {
           "name": "ListenerArn",
+          "status": "allow-listed",
+          "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "resourceType": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+      "bucket": "enriched",
+      "sdkBacked": true,
+      "readOnlyProperties": [
+        "Id"
+      ],
+      "enrichedKeys": [],
+      "attributes": [
+        {
+          "name": "Id",
           "status": "allow-listed",
           "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
         }

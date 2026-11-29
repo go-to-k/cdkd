@@ -1,9 +1,9 @@
 {
   "summary": {
-    "types": 149,
+    "types": 151,
     "noReadback": 2,
-    "properties": 1588,
-    "read": 1445,
+    "properties": 1592,
+    "read": 1449,
     "unknown": 119,
     "baseline": 24,
     "gap": 0,
@@ -3038,6 +3038,23 @@
       "unresolved": []
     },
     {
+      "resourceType": "AWS::EC2::VPNGatewayRoutePropagation",
+      "file": "src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts",
+      "className": "EC2VPNGatewayRoutePropagationProvider",
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "RouteTableIds",
+          "status": "read"
+        },
+        {
+          "property": "VpnGatewayId",
+          "status": "read"
+        }
+      ],
+      "unresolved": []
+    },
+    {
       "resourceType": "AWS::ECR::Repository",
       "file": "src/provisioning/providers/ecr-provider.ts",
       "className": "ECRProvider",
@@ -3616,6 +3633,23 @@
         },
         {
           "property": "Tags",
+          "status": "read"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+      "file": "src/provisioning/providers/elbv2-listener-certificate-provider.ts",
+      "className": "ELBv2ListenerCertificateProvider",
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "Certificates",
+          "status": "read"
+        },
+        {
+          "property": "ListenerArn",
           "status": "read"
         }
       ],
