@@ -193,9 +193,11 @@ describe('DeployEngine DELETE — an interrupt is never "already deleted" (#2053
     expect(interrupt.message).toContain('NotFoundException');
     deleteError = interrupt;
 
-    await expect(buildEngine().deploy(STACK, template)).rejects.toThrow(
-      new RegExp(`Failed to delete resource ${NEEDLE}`)
-    );
+    // go-to-k/cdkd#7209: a removal is deleted in the post-success cleanup,
+    // which an interrupt never rolls back: kept, counted (exit 2).
+    const result = await buildEngine().deploy(STACK, template);
+    expect(result.deleteSkipped).toBe(1);
+    expect(result.deleted).toBe(0);
 
     // Pre-fix the substring arm swallowed this as "already deleted", removed
     // the record, and reported success — for a table that is still live.
@@ -211,9 +213,9 @@ describe('DeployEngine DELETE — an interrupt is never "already deleted" (#2053
       new InterruptedWaitError(`DynamoDB Table ${NEEDLE} delete`)
     );
 
-    await expect(buildEngine().deploy(STACK, template)).rejects.toThrow(
-      new RegExp(`Failed to delete resource ${NEEDLE}`)
-    );
+    const result = await buildEngine().deploy(STACK, template);
+    expect(result.deleteSkipped).toBe(1);
+    expect(result.deleted).toBe(0);
 
     expect(persistedResources()[NEEDLE]).toMatchObject({ physicalId: `phys-${NEEDLE}` });
   });

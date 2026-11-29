@@ -103,7 +103,11 @@ A rollback restores the stack's resources and their configuration. Three
 things are outside its reach:
 
 - **A deleted resource.** Once the deploy has deleted a resource, the
-  rollback cannot restore it. It prints a warning and continues.
+  rollback cannot restore it. It prints a warning and continues. A resource
+  you removed from the template is deleted only after the deploy succeeded,
+  as CloudFormation deletes it, so a failed or interrupted deploy has not
+  deleted it yet: the rollback leaves it in AWS and in state, and the next
+  deploy deletes it.
 - **Data in a replaced resource.** The rollback adopts the old resource again
   when its delete had not been sent, and its data is kept. When the deploy had
   already deleted it, the rollback re-creates it from its recorded

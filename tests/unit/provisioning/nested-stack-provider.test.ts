@@ -50,7 +50,7 @@ const AMBIENT_ID = (): string => credentialFingerprint(ambientCredentialConfig()
  * it left unaddressed (and a retry report it again).
  */
 const childDeployCounts = vi.hoisted(() => ({
-  queue: [] as Array<{ deleteSkipped?: number; updatePartial?: number }>,
+  queue: [] as Array<{ deleteSkipped?: number; updatePartial?: number; queuedRemovals?: number }>,
 }));
 const deployCalls: Array<{
   ctor: unknown[];
@@ -2154,6 +2154,22 @@ describe('NestedStackProvider', () => {
       // Only skipped DELETEs: an orphaned predecessor is untracked, and no
       // re-run can retire it.
       expect(updated.effectiveProperties).toEqual({ ...PROPS, [PENDING_CHILD_DELETES_KEY]: 1 });
+    });
+
+    it("counts the child's removals queued for the root's cleanup as pending, and hands them up (go-to-k/cdkd#7209)", async () => {
+      const provider = new NestedStackProvider();
+      const slot: { last?: { deleteSkipped: number; updatePartial: number; queuedRemovals?: number } } = {};
+      const ctx = { ...makeContext({ nestedTemplates: { Child: childTemplate() } }), childUnaddressed: slot };
+
+      childDeployCounts.queue = [{ deleteSkipped: 1, queuedRemovals: 2 }];
+      const updated = await withNestedStackContext(ctx, () =>
+        provider.update('Child', ARN, 'AWS::CloudFormation::Stack', { ...PROPS }, {})
+      );
+
+      // A removal the root's cleanup keeps is retried by the next deploy.
+      expect(updated.effectiveProperties).toEqual({ ...PROPS, [PENDING_CHILD_DELETES_KEY]: 3 });
+      // Pending, not unaddressed: the exit code counts only the skipped DELETE.
+      expect(slot.last).toEqual({ deleteSkipped: 1, updatePartial: 0, queuedRemovals: 2 });
     });
 
     it("drops the SDK route's unwired properties BEFORE marking, so the engine's own narrowing keeps the mark", async () => {

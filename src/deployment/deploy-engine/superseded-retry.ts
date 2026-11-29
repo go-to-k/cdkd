@@ -54,8 +54,6 @@ export async function retryCarriedSupersededResources(
 
 export interface CarriedRetryOptions {
   waitInUse?: boolean;
-  /** go-to-k/cdkd#7076: what a failure's warning names as next, when not the default. */
-  keptRemedy?: string;
 }
 
 /**
@@ -154,7 +152,7 @@ export function carriedSupersededRetrier(
           }
           const detail = maskSecretsInText(describeAwsFailure(outcome.error).detail, bag);
           engine.logger.warn(
-            safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(resourceType, physicalId)}): ${detail}. ${options.keptRemedy ?? SUPERSEDED_KEPT_REMEDY}.`
+            safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(resourceType, physicalId)}): ${detail}. ${SUPERSEDED_KEPT_REMEDY}.`
           );
           return;
         }

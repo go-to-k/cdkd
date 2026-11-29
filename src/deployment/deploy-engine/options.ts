@@ -170,18 +170,13 @@ export interface DeployEngineOptions {
   /**
    * go-to-k/cdkd#7012: set by `cdkd deploy` for a stack whose outputs a later
    * stack of the same run imports. The engine queues its cleanup phase (the
-   * replaced resources' old copies, and the superseded entries carried in
-   * state) here instead of running it, and the CLI runs the queue once every
+   * replaced resources' old copies, the superseded entries carried in state,
+   * and the resources removed from the template, go-to-k/cdkd#7209) here
+   * instead of running it, and the CLI runs the queue once every
    * such stack deployed, or abandons it, keeping the old copies, when one
    * did not. Read by a ROOT engine only (no `parentStackInfo`).
    */
   consumerCleanupQueue?: NestedCleanupQueue;
-  /**
-   * go-to-k/cdkd#7204: the stacks of the run importing this stack's outputs,
-   * set with `consumerCleanupQueue`. An early delete of an old copy reads only
-   * their records; a nested child inherits both.
-   */
-  consumerStacks?: ReadonlyArray<{ stackName: string; region: string }>;
   /**
    * When set, every state save during this deploy stamps the supplied
    * parent-stack identity onto `StackState.parentStack` /
@@ -715,6 +710,8 @@ export interface DeployResult {
    * check. Absent means 0.
    */
   crossPrefixKept?: number;
+  /** go-to-k/cdkd#7209: `ProvisionCounts.queuedRemovals`. Absent means 0. */
+  queuedRemovals?: number;
   /** Number of resources unchanged */
   unchanged: number;
   /** Total deployment time in milliseconds */

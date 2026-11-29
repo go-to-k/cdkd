@@ -140,7 +140,10 @@ when a job is cancelled) makes `cdkd deploy` exit `130` without waiting for the
 operations in progress, and a closed terminal makes it exit `129`. Either way
 the deploy first records what it changed so far in the stack's rollback
 journal, so [`cdkd rollback`](cli-rollback.md) can revert it, and leaves the
-stack lock for [`cdkd force-unlock`](cli-force-unlock.md). A deploy killed
+stack lock for [`cdkd force-unlock`](cli-force-unlock.md). A force-quit
+during the cleanup phase, after every change and output landed, records no
+journal: the deploy already succeeded. What the cleanup had not deleted stays
+in state, and the next deploy deletes it. A deploy killed
 outright records nothing: see
 [A deploy that was killed](cli-rollback-limitations.md#a-deploy-that-was-killed).
 

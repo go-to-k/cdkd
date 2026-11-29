@@ -7,14 +7,14 @@ import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { EMPTY_SECRETS } from '../../deploy-engine.js';
 import { secretNameBagFor } from '../masking.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { red } from '../../../utils/colors.js';
 import { type ReportedDeleteGuard, collectDeleteGuards } from '../../delete-guard-scope.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { withStackRecords } from '../../stack-records-scope.js';
 import { maskSecretsInText } from '../../secret-redaction.js';
 import { DagExecutor } from '../../dag-executor.js';
-import type { CleanupDeleteSlots } from '../../nested-cleanup-scope.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
-import { type CleanupOrderNode, cleanupDeleteOrder } from './cleanup-order.js';
+import { type CleanupOrderNode, cleanupDeleteOrder, removalNodeId } from './cleanup-order.js';
 
 /**
  * A replaced resource's delete that failed inside the DAG, kept for one retry
@@ -72,17 +72,44 @@ export interface CarriedOldCopy {
 }
 
 /**
- * Retries every deferred delete once the deploy's creates, updates and
- * deletes have all completed (go-to-k/cdkd#4900). Each retry runs under the
+ * go-to-k/cdkd#7209: the resources a deploy removed from the template, deleted
+ * in its cleanup pass beside the old copies, as CloudFormation's cleanup phase
+ * deletes them: only once the deploy succeeded.
+ */
+export interface CleanupRemovals {
+  readonly removals: readonly CleanupRemoval[];
+  /** Per removed logical id, the removed logical ids deleted before it (`buildDeletionDependencies`). */
+  readonly order: ReadonlyMap<string, ReadonlySet<string>>;
+  /** After the pass: the removals whose delete never started (an interrupt). Never meant to throw. */
+  readonly unsent: (logicalIds: readonly string[]) => void;
+}
+
+export interface CleanupRemoval {
+  readonly logicalId: string;
+  readonly resourceType: string;
+  /** The removed record's own `dependencies`, physical id and properties, for the order. */
+  readonly dependencies: readonly string[];
+  readonly physicalId?: string;
+  readonly properties?: Record<string, unknown>;
+  /**
+   * Deletes it. `waitedFor`: the removed logical ids deleted before it, so a
+   * kept one keeps what it uses (go-to-k/cdkd#6969). Never meant to throw.
+   */
+  readonly remove: (waitedFor: readonly string[]) => Promise<void>;
+}
+
+/**
+ * Retries every deferred delete once the deploy's creates and updates have
+ * all completed (go-to-k/cdkd#4900). Each retry runs under the
  * scopes its row's inline delete had: the row's printing registry, the
  * stack's records, and a delete-guard sink emitted as the row's. A retry that
  * fails warns exactly as the inline delete did; a skip makes the row a
  * partial update, as it would have inline.
  *
  * go-to-k/cdkd#7209: one event-driven `DagExecutor` pass over these and the
- * `carried` old copies, at most `--concurrency` at once, and within `slots`
- * when passes run side by side (`NestedCleanupQueue.runAll`). Ordered by
- * each old copy's own record (`cleanupDeleteOrder`).
+ * `carried` old copies (and the removals), at most `--concurrency` at once
+ * per pass, as each stack's creates and updates are bounded. Ordered by each
+ * node's own record (`cleanupDeleteOrder`).
  */
 export async function retryDeferredReplacedDeletes(
   run: ReplacementRunState,
@@ -90,11 +117,18 @@ export async function retryDeferredReplacedDeletes(
   stackName: string,
   counts: { updated: number; updatePartial: number },
   carried: readonly CarriedOldCopy[] = [],
-  slots?: CleanupDeleteSlots
+  removals?: CleanupRemovals
 ): Promise<void> {
   const deferred = run.deferredReplacedDeletes;
   run.deferredReplacedDeletes = undefined;
-  if ((deferred === undefined || deferred.size === 0) && carried.length === 0) return;
+  const removed = removals?.removals ?? [];
+  if (
+    (deferred === undefined || deferred.size === 0) &&
+    carried.length === 0 &&
+    removed.length === 0
+  ) {
+    return;
+  }
   const entries = [...(deferred?.values() ?? [])];
   const retried = entries.filter((entry) => entry.failureMessage !== undefined).length;
   const cleanup = entries.filter((entry) => entry.cleanupPhase === true).length;
@@ -110,8 +144,17 @@ export async function retryDeferredReplacedDeletes(
       safeMsg`Deleting the old physical id of ${movedIds} replaced custom resource(s)`
     );
   }
+  if (removed.length > 0) {
+    deps.logger.info(safeMsg`${red('Deleting')} ${red(removed.length)} resource(s)`);
+  }
   const pending = new Map(deferred ?? []);
-  await runCleanupDag(run, deps, stackName, counts, pending, carried, slots);
+  const unsentRemovals = new Set(removed.map((removal) => removal.logicalId));
+  try {
+    await runCleanupDag(run, deps, stackName, counts, pending, carried, removals, unsentRemovals);
+  } finally {
+    // A removal never sent stays in state; its caller says so and counts it.
+    if (unsentRemovals.size > 0) removals?.unsent([...unsentRemovals]);
+  }
   // A Ctrl-C sends nothing more: what is left and recorded as superseded
   // stays for the next deploy or `cdkd destroy`; what was deferred in memory
   // only (go-to-k/cdkd#6445) is named, as no state tracks it.
@@ -120,15 +163,17 @@ export async function retryDeferredReplacedDeletes(
 
 type CleanupJob =
   | { kind: 'deferred'; logicalId: string; entry: DeferredReplacedDelete }
-  | { kind: 'carried'; copy: CarriedOldCopy };
+  | { kind: 'carried'; copy: CarriedOldCopy }
+  | { kind: 'removal'; removal: CleanupRemoval; waitedFor: readonly string[] };
 
 /**
  * go-to-k/cdkd#7209: the cleanup pass as one `DagExecutor` run. Node ids are
- * namespaced (`deferred#<id>`, `carried#<n>#<id>`; a logical id holds no
- * `#`), so a deferred old copy and a carried one of the same logical id are
- * two nodes. A deferred entry leaves `pending` only once its delete is sent;
- * a node that finds the deploy interrupted (waiting for a slot included)
- * sends nothing, and nothing new starts.
+ * namespaced (`deferred#<id>`, `carried#<n>#<id>`, `removal#<id>`; a logical
+ * id holds no `#`), so a deferred old copy, a carried one and a removal of the
+ * same logical id are three nodes. A deferred entry leaves `pending`, and a
+ * removal `unsentRemovals`, only once its delete is sent; a node that finds
+ * the deploy interrupted (waiting for a slot included) sends nothing, and
+ * nothing new starts.
  */
 async function runCleanupDag(
   run: ReplacementRunState,
@@ -137,7 +182,8 @@ async function runCleanupDag(
   counts: { updated: number; updatePartial: number },
   pending: Map<string, DeferredReplacedDelete>,
   carried: readonly CarriedOldCopy[],
-  slots: CleanupDeleteSlots | undefined
+  removals: CleanupRemovals | undefined,
+  unsentRemovals: Set<string>
 ): Promise<void> {
   const jobs = new Map<string, CleanupJob>();
   const order: CleanupOrderNode[] = [];
@@ -167,127 +213,39 @@ async function runCleanupDag(
       properties: copy.properties,
     });
   });
+  for (const removal of removals?.removals ?? []) {
+    const id = removalNodeId(removal.logicalId);
+    const waitedFor = [...(removals?.order.get(removal.logicalId) ?? [])];
+    jobs.set(id, { kind: 'removal', removal, waitedFor });
+    order.push({
+      id,
+      kind: 'removal',
+      logicalId: removal.logicalId,
+      resourceType: removal.resourceType,
+      dependencies: removal.dependencies,
+      ...(removal.physicalId !== undefined && { physicalId: removal.physicalId }),
+      ...(removal.properties !== undefined && { properties: removal.properties }),
+    });
+  }
   const dag = new DagExecutor<CleanupJob>();
-  for (const [id, waitsFor] of cleanupDeleteOrder(order)) {
+  for (const [id, waitsFor] of cleanupDeleteOrder(order, removals?.order)) {
     dag.add({ id, dependencies: waitsFor, state: 'pending', data: jobs.get(id)! });
   }
   const send = async (job: CleanupJob): Promise<void> => {
     if (deps.interrupted()) return;
     if (job.kind === 'carried') return job.copy.remove();
+    if (job.kind === 'removal') {
+      unsentRemovals.delete(job.removal.logicalId);
+      return job.removal.remove(job.waitedFor);
+    }
     pending.delete(job.logicalId);
     return retryOne(run, deps, stackName, counts, job.logicalId, job.entry);
   };
   await dag.execute(
     Math.max(1, deps.options.concurrency ?? 1),
-    (node) => (slots === undefined ? send(node.data) : slots.run(() => send(node.data))),
+    (node) => send(node.data),
     () => deps.interrupted()
   );
-}
-
-/**
- * go-to-k/cdkd#6977: deletes, before the deploy's removal deletes, every
- * deferred old copy that still uses a resource removed from the template
- * (an old alias pointing at a removed old version), and the deferred old
- * copies using those. CloudFormation's cleanup phase deletes both kinds in
- * one dependency order; deleting the removed resource first is refused by
- * AWS while the old copy still uses it. The deploy's creates and updates are
- * done by then, so nothing left in it still needs these old copies.
- *
- * `removedDependencies` answers a removed record's own dependencies. When a
- * removed resource uses one of the old copies taken here, no order deletes
- * both correctly in two passes, so nothing is taken and the cleanup phase
- * deletes them as before.
- *
- * `heldElsewhere` answers whether something outside this stack still needs
- * one of the old copies taken (go-to-k/cdkd#7204); `true` takes nothing and
- * answers each removed resource those old copies use, to the old copy using
- * it, so its delete is not sent while the old copy waits. Otherwise empty.
- */
-export async function deleteDeferredUsersOfRemovals(
-  run: ReplacementRunState,
-  deps: ReplacementDeps,
-  stackName: string,
-  counts: { updated: number; updatePartial: number },
-  removedIds: ReadonlySet<string>,
-  removedDependencies: (logicalId: string) => readonly string[],
-  heldElsewhere?: (taken: ReadonlySet<string>) => Promise<boolean>
-): Promise<ReadonlyMap<string, string>> {
-  const none = new Map<string, string>();
-  const deferred = run.deferredReplacedDeletes;
-  if (deferred === undefined || deferred.size === 0 || removedIds.size === 0) return none;
-  const users = (entry: DeferredReplacedDelete, ids: { has(id: string): boolean }): boolean =>
-    (entry.dependencies ?? []).some((dep) => ids.has(dep));
-  const taken = new Map<string, DeferredReplacedDelete>();
-  for (const [logicalId, entry] of deferred) {
-    if (!removedIds.has(logicalId) && users(entry, removedIds)) taken.set(logicalId, entry);
-  }
-  if (taken.size === 0) return none;
-  // The old copies using a taken one go before it, as in the cleanup phase.
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const [logicalId, entry] of deferred) {
-      if (taken.has(logicalId) || !users(entry, taken)) continue;
-      taken.set(logicalId, entry);
-      grew = true;
-    }
-  }
-  for (const removed of removedIds) {
-    if (removedDependencies(removed).some((dep) => dep !== removed && taken.has(dep))) return none;
-  }
-  if (heldElsewhere !== undefined && (await heldElsewhere(new Set(taken.keys())))) {
-    // Each removed resource a held old copy uses, to the old copy using it.
-    const held = new Map<string, string>();
-    for (const [logicalId, entry] of taken) {
-      for (const dep of entry.dependencies ?? []) {
-        if (removedIds.has(dep) && !held.has(dep)) held.set(dep, logicalId);
-      }
-    }
-    return held;
-  }
-  for (const logicalId of taken.keys()) deferred.delete(logicalId);
-  deps.logger.info(
-    safeMsg`Deleting the old resource of ${taken.size} replaced resource(s) first: they use a resource removed from the template`
-  );
-  await runInWaves(run, deps, stackName, counts, taken);
-  // Interrupted between waves: what is left goes back to the cleanup pass,
-  // whose interrupted and failed arms report it.
-  for (const [logicalId, entry] of taken) deferred.set(logicalId, entry);
-  return none;
-}
-
-/**
- * go-to-k/cdkd#6374: in waves, dependents first: an entry runs once no other
- * pending entry depends on it (an old subnet before its old VPC). A cycle runs
- * whatever is left at once. Each entry run is removed from `pending`; on a
- * Ctrl-C between waves the rest stays in it.
- */
-async function runInWaves(
-  run: ReplacementRunState,
-  deps: ReplacementDeps,
-  stackName: string,
-  counts: { updated: number; updatePartial: number },
-  pending: Map<string, DeferredReplacedDelete>
-): Promise<void> {
-  while (pending.size > 0) {
-    if (deps.interrupted()) return;
-    const dependedOn = new Set<string>();
-    for (const [logicalId, entry] of pending) {
-      for (const dep of entry.dependencies ?? []) {
-        if (dep !== logicalId && pending.has(dep)) dependedOn.add(dep);
-      }
-    }
-    const wave = [...pending].filter(([logicalId]) => !dependedOn.has(logicalId));
-    const queue = wave.length > 0 ? wave : [...pending];
-    for (const [logicalId] of queue) pending.delete(logicalId);
-    const workers = Math.max(1, Math.min(deps.options.concurrency ?? 1, queue.length));
-    await Promise.all(
-      Array.from({ length: workers }, async () => {
-        for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-          await retryOne(run, deps, stackName, counts, ...next);
-        }
-      })
-    );
-  }
 }
 
 /**

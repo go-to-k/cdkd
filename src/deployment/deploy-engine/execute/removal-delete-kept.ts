@@ -10,9 +10,10 @@
  * on is kept with it rather than deleted from under it, as `cdkd destroy` keeps
  * a failed delete's dependencies (go-to-k/cdkd#5670).
  *
- * An interrupt still fails the deploy: the user stopped it, and the rollback or
- * journal is how an interrupted deploy is resumed. So does a fired
- * `--resource-timeout`, whose delete is still running.
+ * go-to-k/cdkd#7209: the removal deletes run in the cleanup pass, once the
+ * deploy succeeded, and CloudFormation neither cancels a cleanup nor rolls a
+ * failed one back. So an interrupt or a fired `--resource-timeout` keeps the
+ * removal too: nothing is rolled back, and the next deploy retries it.
  */
 import type { DeployEngine, ProvisionCounts } from '../../deploy-engine.js';
 import type { ResourceChange, ResourceState } from '../../../types/state.js';
@@ -28,7 +29,7 @@ export class RemovalDeletesKept {
 
   /**
    * @param heldForOldCopies go-to-k/cdkd#7204: each removed resource an old
-   *   copy uses that waits for the run's consumers, to that old copy. Its
+   *   copy kept for a consumer (go-to-k/cdkd#7017) uses, to that old copy. Its
    *   delete is not sent: AWS would refuse it while the old copy uses it.
    */
   constructor(heldForOldCopies: ReadonlyMap<string, string> = new Map()) {
@@ -55,7 +56,7 @@ export class RemovalDeletesKept {
     progress: { current: number; total: number } | undefined
   ): boolean {
     const { logicalId, change, record } = node;
-    const oldCopy = this.heldOldCopyOf(logicalId);
+    const oldCopy = this.heldForOldCopies.get(logicalId);
     if (oldCopy !== undefined) {
       this.keepHeld(engine, logicalId, change, oldCopy, record, stackName, counts, progress);
       return true;
@@ -66,18 +67,13 @@ export class RemovalDeletesKept {
     return true;
   }
 
-  /** The held old copy that uses this removed resource, if any. */
-  heldOldCopyOf(logicalId: string): string | undefined {
-    return this.heldForOldCopies.get(logicalId);
-  }
-
   /**
    * Keep `logicalId`, a removed resource `oldCopy` uses, without sending its
-   * delete: the old copy waits for the stacks importing this stack's outputs
+   * delete: a stack importing this stack's outputs still names the old copy
    * (go-to-k/cdkd#7204). Counted and warned like a failed delete, so what it
    * uses is kept with it.
    */
-  keepHeld(
+  private keepHeld(
     engine: DeployEngine,
     logicalId: string,
     change: ResourceChange,
@@ -108,10 +104,10 @@ export class RemovalDeletesKept {
   }
 
   /**
-   * Whether `error`, the failure of `logicalId`'s template-removal delete, is
-   * kept. `provisionResource` already printed it and recorded
-   * `RESOURCE_FAILED`; this adds the warning and the count. The state record
-   * is still in `resources`: the delete threw before it dropped it.
+   * Keep `logicalId` after its template-removal delete threw `error`.
+   * `provisionResource` already printed it and recorded `RESOURCE_FAILED`;
+   * this adds the warning and the count. The state record is still in
+   * `resources`: the delete threw before it dropped it.
    */
   keepFailure(
     engine: DeployEngine,
@@ -120,26 +116,26 @@ export class RemovalDeletesKept {
     error: unknown,
     counts: ProvisionCounts,
     progress: { current: number; total: number } | undefined
-  ): boolean {
-    // A fired deadline is not kept either: the delete keeps running after it
-    // and may still succeed, and the failure path's rollback waits for it.
-    if (engine.interrupted || isInterruptedWaitError(error) || deadlineFiredFor(error, logicalId)) {
-      return false;
-    }
+  ): void {
     this.keptBy.set(logicalId, logicalId);
     if (progress) progress.current++;
     counts.deleteSkipped++;
+    const why =
+      engine.interrupted || isInterruptedWaitError(error)
+        ? 'its delete was interrupted, so it may still be in AWS'
+        : deadlineFiredFor(error, logicalId)
+          ? 'its delete did not finish within --resource-timeout (AWS may still complete it)'
+          : 'its delete failed, so it stays in AWS';
     engine.logger.warn(
-      safeMsg`${logicalId} (${change.resourceType}) was removed from the template, but its delete failed, so it stays in AWS and its cdkd state record was KEPT: the next 'cdkd deploy' retries the delete. The deploy's other changes stay applied, as CloudFormation's cleanup phase leaves them.`
+      safeMsg`${logicalId} (${change.resourceType}) was removed from the template, but ${why}, and its cdkd state record was KEPT: the next 'cdkd deploy' retries the delete. The deploy's other changes stay applied, as CloudFormation's cleanup phase leaves them.`
     );
-    return true;
   }
 
   /**
    * The failed delete keeping this resource, when one of the resources whose
    * delete had to come first (`dependencies`, its dependents) was kept.
    */
-  blockerOf(dependencies: Iterable<string>): string | undefined {
+  private blockerOf(dependencies: Iterable<string>): string | undefined {
     for (const dependency of dependencies) {
       const blocker = this.keptBy.get(dependency);
       if (blocker !== undefined) return blocker;
@@ -148,7 +144,7 @@ export class RemovalDeletesKept {
   }
 
   /** Keep `logicalId` untouched because `blocker`'s delete failed. */
-  keepBlocked(
+  private keepBlocked(
     engine: DeployEngine,
     logicalId: string,
     change: ResourceChange,
@@ -178,4 +174,47 @@ export class RemovalDeletesKept {
       reason,
     });
   }
+}
+
+/**
+ * go-to-k/cdkd#7209: keep removed resources whose delete was never sent, for
+ * `why`: each is warned about, recorded as `RESOURCE_SKIPPED` and answered in
+ * the count (`deleteSkipped`, exit 2). Their records stay, and the next deploy
+ * deletes them.
+ */
+export function keepRemovalsUnsent(
+  engine: DeployEngine,
+  stackName: string,
+  removals: ReadonlyArray<{
+    logicalId: string;
+    change: ResourceChange;
+    record: ResourceState | undefined;
+  }>,
+  why: 'failed' | 'interrupted' | 'consumer-failed' | 'cleanup-failed'
+): number {
+  const reason =
+    why === 'failed'
+      ? 'the deploy failed before its cleanup deleted it'
+      : why === 'interrupted'
+        ? 'the deploy was interrupted before its cleanup deleted it'
+        : why === 'consumer-failed'
+          ? "a stack of this run that imports this stack's outputs did not deploy, and may still use it"
+          : "its nested stack's cleanup could not run";
+  for (const { logicalId, change, record } of removals) {
+    getLiveRenderer().removeTask(logicalId);
+    engine.logger.warn(
+      safeMsg`${logicalId} (${change.resourceType}) was removed from the template, but ${reason}, so it stays in AWS and its cdkd state record was KEPT: the next 'cdkd deploy' deletes it.`
+    );
+    engine.recordEvent({
+      eventType: 'RESOURCE_SKIPPED',
+      stackName,
+      operation: 'DELETE',
+      logicalId,
+      resourceType: change.resourceType,
+      ...(record?.provisionedBy && { provisionedBy: record.provisionedBy }),
+      ...(record?.physicalId && { physicalId: record.physicalId }),
+      reason,
+    });
+  }
+  return removals.length;
 }

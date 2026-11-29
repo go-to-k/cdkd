@@ -452,7 +452,13 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
     expect(listed(PRODUCER)).toEqual([]);
     // Under the producer's lock, taken again for the pass.
     expect(locks).toEqual([`lock ${PRODUCER}`, `release ${PRODUCER}`]);
-    expect(outcome).toEqual({ updatePartial: 0, nestedUpdatePartial: 0, updatedToPartial: 0 });
+    expect(outcome).toEqual({
+      updatePartial: 0,
+      nestedUpdatePartial: 0,
+      updatedToPartial: 0,
+      deleted: 0,
+      deleteSkipped: 0,
+    });
     expect(silent.info).toHaveBeenCalledWith(
       expect.stringContaining(`Deleting the replaced resources of stack ${PRODUCER}`)
     );
@@ -471,7 +477,13 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
     const heldCounts = held.actualCounts as unknown as { updated: number; updatePartial: number };
     const outcome = await queue.runAll({ interrupted: () => false }, silent);
 
-    expect(outcome).toEqual({ updatePartial: 1, nestedUpdatePartial: 0, updatedToPartial: 1 });
+    expect(outcome).toEqual({
+      updatePartial: 1,
+      nestedUpdatePartial: 0,
+      updatedToPartial: 1,
+      deleted: 0,
+      deleteSkipped: 0,
+    });
     // Folded back as the CLI does, the two routes report the same summary.
     expect(heldCounts.updated - outcome.updatedToPartial).toBe(inlineCounts.updated);
     expect(heldCounts.updatePartial + outcome.updatePartial).toBe(inlineCounts.updatePartial);
@@ -586,7 +598,13 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
 
     expect(order.indexOf('delete CRev-old')).toBeGreaterThanOrEqual(0);
     expect(order.indexOf('delete CRev-old')).toBeLessThan(order.indexOf('delete RRev-old'));
-    expect(outcome).toEqual({ updatePartial: 0, nestedUpdatePartial: 0, updatedToPartial: 0 });
+    expect(outcome).toEqual({
+      updatePartial: 0,
+      nestedUpdatePartial: 0,
+      updatedToPartial: 0,
+      deleted: 0,
+      deleteSkipped: 0,
+    });
   });
 
   it("a child's own engine ignores an inherited consumer queue and still queues at its root", async () => {

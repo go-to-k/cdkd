@@ -172,6 +172,14 @@ export interface ProvisionCounts {
    * Optional so the many count literals need not carry it: read as 0.
    */
   crossPrefixKept?: number;
+  /**
+   * go-to-k/cdkd#7209: removed resources of this nested stack and its
+   * descendants whose deletes wait in the root's cleanup queue. Not a count of
+   * anything done: the parent's row records it as pending
+   * (`PENDING_CHILD_DELETES_KEY`), so a removal the root's cleanup keeps is
+   * retried. Absent means 0.
+   */
+  queuedRemovals?: number;
 }
 
 /**

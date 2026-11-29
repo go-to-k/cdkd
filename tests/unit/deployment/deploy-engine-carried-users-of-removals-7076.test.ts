@@ -5,12 +5,14 @@
  * BEFORE the removal deletes, as CloudFormation's cleanup orders both. Before,
  * the kept row was retried only at the cleanup, after the VPC delete had
  * already failed on it.
+ *
+ * go-to-k/cdkd#7209: both are nodes of one cleanup pass, ordered by the kept
+ * row's own record (or, for a record naming nothing, by type).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
-import { carriedUsersOfRemovals } from '../../../src/deployment/deploy-engine/carried-users-of-removals.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
@@ -130,7 +132,8 @@ describe('a deploy deletes a kept old copy before the removed resource it uses (
         order.push(`delete ${physicalId}`);
         if (physicalId === 'sg-old' && oldGroupRefusals > 0) {
           oldGroupRefusals--;
-          throw awsError('DependencyViolation', 'sg-old has a dependent object');
+          // Not an "in use" refusal: the pass sends it once (go-to-k/cdkd#7209).
+          throw awsError('AccessDenied', 'not authorized to delete sg-old');
         }
         const user = (usedBy.get(physicalId) ?? []).find((id) => live.has(id));
         if (user !== undefined) {
@@ -232,20 +235,25 @@ describe('a deploy deletes a kept old copy before the removed resource it uses (
     expect(result.state.resources).toEqual({});
     expect(supersededResourcesOf(result.state)).toEqual([]);
     expect(printed.warn).toEqual([]);
-    expect(printed.info.join('\n')).toContain(
-      'Deleting 1 old resource(s) an earlier deploy kept first: they use a resource removed from the template'
-    );
   });
 
-  it('keeps a kept old group whose early delete fails, and sends it again at the cleanup', async () => {
+  it('orders by type a kept old group whose record names no dependency', async () => {
+    usedBy.set('vpc-1', ['sg-new', 'sg-old']);
+
+    await deploy([kept('Group', record('sg-old', SG))]);
+
+    expect(at('delete sg-old')).toBeLessThan(at('delete vpc-1'));
+  });
+
+  it('keeps a kept old group whose delete fails, and the VPC it uses, for the next deploy', async () => {
     usedBy.set('vpc-1', ['sg-new', 'sg-old']);
     oldGroupRefusals = 1;
 
     const result = await deploy([kept('Group', record('sg-old', SG, ['Vpc']))]);
 
-    expect(order.filter((entry) => entry === 'delete sg-old')).toHaveLength(2);
+    expect(order.filter((entry) => entry === 'delete sg-old')).toHaveLength(1);
     expect(at('delete sg-old')).toBeLessThan(at('delete vpc-1'));
-    expect(supersededResourcesOf(result.state)).toEqual([]);
+    expect(supersededResourcesOf(result.state).map((row) => row.state.physicalId)).toEqual(['sg-old']);
     // The VPC could not go while the old group lived: kept, as before.
     expect(result.state.resources['Vpc']?.physicalId).toBe('vpc-1');
   });
@@ -255,99 +263,5 @@ describe('a deploy deletes a kept old copy before the removed resource it uses (
 
     expect(at('delete vpc-1')).toBeLessThan(at('delete old-other'));
     expect(supersededResourcesOf(result.state)).toEqual([]);
-    expect(printed.info.join('\n')).not.toContain('an earlier deploy kept first');
-  });
-});
-
-describe('carriedUsersOfRemovals (go-to-k/cdkd#7076)', () => {
-  const resources = {
-    Vpc: record('vpc-1', VPC),
-    Group: record('sg-new', SG, ['Vpc']),
-    Role: record('role', 'AWS::IAM::Role'),
-  };
-  const ids = (rows: SupersededResourceRecord[]): string[] => rows.map((r) => r.state.physicalId);
-
-  it('takes a row whose record names a removed resource', () => {
-    const rows = [
-      kept('Role', record('r-old', 'AWS::IAM::Role', ['Vpc'])),
-      kept('Other', record('o-old', 'AWS::IAM::Role')),
-    ];
-    expect(ids(carriedUsersOfRemovals(rows, resources, new Set(['Vpc'])))).toEqual(['r-old']);
-  });
-
-  it('takes a row by type when its record names nothing (a group before a removed VPC)', () => {
-    const rows = [kept('Group', record('sg-old', SG))];
-    expect(ids(carriedUsersOfRemovals(rows, resources, new Set(['Vpc'])))).toEqual(['sg-old']);
-  });
-
-  it('takes the kept rows using a taken one', () => {
-    const rows = [
-      kept('Eni', record('eni-old', 'AWS::EC2::NetworkInterface', ['Role'])),
-      kept('Role', record('r-old', 'AWS::IAM::Role', ['Vpc'])),
-    ];
-    expect(ids(carriedUsersOfRemovals(rows, resources, new Set(['Vpc'])))).toEqual([
-      'eni-old',
-      'r-old',
-    ]);
-  });
-
-  it('takes nothing when a removed resource names a taken row no current record holds', () => {
-    const withUser = { ...resources, User: record('user', 'AWS::EC2::Instance', ['Gone']) };
-    const rows = [kept('Gone', record('gone-old', SG, ['Vpc']))];
-    expect(carriedUsersOfRemovals(rows, withUser, new Set(['Vpc', 'User']))).toEqual([]);
-  });
-
-  it('still takes a row whose logical id a removed resource names through its current record', () => {
-    const withUser = {
-      ...resources,
-      Instance: record('i-1', 'AWS::EC2::Instance', ['Group']),
-    };
-    const rows = [kept('Group', record('sg-old', SG, ['Vpc']))];
-    expect(
-      ids(carriedUsersOfRemovals(rows, withUser, new Set(['Vpc', 'Group', 'Instance'])))
-    ).toEqual(['sg-old']);
-  });
-
-  it('leaves a row a removed resource must precede, and the taken rows it uses, to the cleanup', () => {
-    // A removed Lambda goes before any group (the type rule): the old group
-    // stays for the cleanup, and so does the old role it names.
-    const withLambda = { ...resources, Fn: record('fn', 'AWS::Lambda::Function') };
-    const rows = [
-      kept('Group', record('sg-old', SG, ['Vpc', 'Role'])),
-      kept('Role', record('r-old', 'AWS::IAM::Role', ['Vpc'])),
-      kept('Other', record('o-old', 'AWS::IAM::Role', ['Vpc'])),
-    ];
-    expect(ids(carriedUsersOfRemovals(rows, withLambda, new Set(['Vpc', 'Fn'])))).toEqual([
-      'o-old',
-    ]);
-  });
-
-  it('takes no row by type when its record names other dependencies', () => {
-    const rows = [kept('Group', record('sg-old', SG, ['OtherVpc']))];
-    expect(carriedUsersOfRemovals(rows, resources, new Set(['Vpc']))).toEqual([]);
-  });
-
-  it('reads a removed record by own key, so an inherited name is no current record', () => {
-    // `__proto__` reads Object.prototype (an object) through a plain lookup.
-    const withUser = { ...resources, User: record('user', 'AWS::EC2::Instance', ['__proto__']) };
-    const rows = [kept('__proto__', record('p-old', SG, ['Vpc']))];
-    expect(carriedUsersOfRemovals(rows, withUser, new Set(['Vpc', 'User']))).toEqual([]);
-  });
-
-  it('leaves a row held for consumers to the cleanup', () => {
-    const rows = [kept('Group', record('sg-old', SG, ['Vpc']), { heldForConsumers: true })];
-    expect(carriedUsersOfRemovals(rows, resources, new Set(['Vpc']))).toEqual([]);
-  });
-
-  it('ignores a malformed dependencies list and reads types by own key', () => {
-    const odd = { ...resources, Odd: record('odd', 'constructor') };
-    const rows = [
-      kept('A', { ...record('a-old', 'toString'), dependencies: [5, null] as unknown as string[] }),
-      kept('B', {
-        ...record('b-old', 'AWS::IAM::Role'),
-        dependencies: 'Vpc' as unknown as string[],
-      }),
-    ];
-    expect(carriedUsersOfRemovals(rows, odd, new Set(['Odd', 'Vpc']))).toEqual([]);
   });
 });

@@ -248,7 +248,13 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     expect(String(h.logger.warn.mock.calls[0]![0])).toContain(
       'The cleanup of nested stack R~A~G failed: boom'
     );
-    expect(outcome).toEqual({ updatePartial: 3, nestedUpdatePartial: 3, updatedToPartial: 0 });
+    expect(outcome).toEqual({
+      updatePartial: 3,
+      nestedUpdatePartial: 3,
+      updatedToPartial: 0,
+      deleted: 0,
+      deleteSkipped: 0,
+    });
   });
 
   it('an interrupt starts no further pass and abandons the waiting ones', async () => {
@@ -286,7 +292,13 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     await h.open('P~X');
     await h.open('P');
 
-    expect(await done).toEqual({ updatePartial: 3, nestedUpdatePartial: 2, updatedToPartial: 1 });
+    expect(await done).toEqual({
+      updatePartial: 3,
+      nestedUpdatePartial: 2,
+      updatedToPartial: 1,
+      deleted: 0,
+      deleteSkipped: 0,
+    });
   });
 
   it('a throw outside a pass surfaces only after every pass in flight settled, and starts no other', async () => {
@@ -327,6 +339,8 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
       updatePartial: 0,
       nestedUpdatePartial: 0,
       updatedToPartial: 0,
+      deleted: 0,
+      deleteSkipped: 0,
     });
     expect(h.logger.info).not.toHaveBeenCalled();
   });

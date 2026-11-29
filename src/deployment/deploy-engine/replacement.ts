@@ -17,8 +17,12 @@ export { typeChangeNameQuestion, checkedReplacementNameChange } from './replacem
 export { createFirstThenDeleteOld } from './replacement/create-first.js';
 export { deleteReplacedAfterCreate } from './replacement/delete-replaced.js';
 export {
-  deleteDeferredUsersOfRemovals,
   retryDeferredReplacedDeletes,
   warnUnretriedReplacedDeletes,
 } from './replacement/deferred-deletes.js';
-export type { CarriedOldCopy, DeferredReplacedDelete } from './replacement/deferred-deletes.js';
+export type {
+  CarriedOldCopy,
+  CleanupRemoval,
+  CleanupRemovals,
+  DeferredReplacedDelete,
+} from './replacement/deferred-deletes.js';

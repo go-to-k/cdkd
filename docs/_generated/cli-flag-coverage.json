@@ -2605,6 +2605,7 @@
         "cloudwatch-anomaly-detector",
         "emr-instance-fleets",
         "getatt-fallback-guard",
+        "removal-delete-failure-kept",
         "sns-subscription-update"
       ]
     },
