@@ -53,7 +53,9 @@ import {
  * DEFAULTS phase (the above plus CDKD_TEST_ESM_DEFAULTS=true, issue #1160)
  * drops `batchSize`, the poller config and the `LoggingConfig` the UPDATE phase
  * added. CloudFormation resets them (BatchSize 100, `LoggingConfig: {}`,
- * `ProvisionedPollerConfig: {}`); cdkd used to leave all three live.
+ * `ProvisionedPollerConfig: {}`); cdkd used to leave all three live. It also
+ * declares `MaximumRetryAttempts` / `MaximumRecordAgeInSeconds` as -1: AWS
+ * refuses leaving provisioned mode while the kept 3 / 3600 are held (#7301).
  *
  * Issue #5356, in every phase: a declared `MaximumBatchingWindowInSeconds: 0`
  * (cdkd dropped it on create, leaving AWS's 500 ms default, which reads back
@@ -147,6 +149,16 @@ export class LambdaEsmSelfManagedKafkaStack extends cdk.Stack {
     if (isUpdate && !isRemoval) {
       cfnEsm.addPropertyOverride('MaximumRetryAttempts', 3);
       cfnEsm.addPropertyOverride('MaximumRecordAgeInSeconds', 3600);
+    }
+    // Issue #7301: the DEFAULTS phase leaves provisioned mode, and AWS now
+    // refuses that while the mapping holds the 3 / 3600 the REMOVAL phase kept
+    // ("MaximumRetryAttempts is only available for provisioned mode"; a
+    // CloudFormation stack fails the same update the same way, measured
+    // 2026-11-30). Declaring -1 / -1 in the same deploy, what the REMOVAL
+    // phase's kept line advises, is the shape both CloudFormation and AWS accept.
+    if (isDefaults) {
+      cfnEsm.addPropertyOverride('MaximumRetryAttempts', -1);
+      cfnEsm.addPropertyOverride('MaximumRecordAgeInSeconds', -1);
     }
 
     // Issue #3850: the L1 interface may not know the member, so an override.

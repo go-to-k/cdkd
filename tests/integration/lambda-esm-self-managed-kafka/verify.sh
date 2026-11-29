@@ -31,7 +31,8 @@
 #   2c. Re-deploy with CDKD_TEST_ESM_DEFAULTS=true too: batchSize, the poller
 #      config and the LoggingConfig leave the template. Assert AWS reset them
 #      as CloudFormation does: BatchSize 100, no poller config, no LoggingConfig
-#      (issue #1160).
+#      (issue #1160). It declares MaximumRetryAttempts / MaximumRecordAgeInSeconds
+#      as -1 too, which AWS requires when leaving provisioned mode (issue #7301).
 #   2d. Re-deploy with CDKD_TEST_ESM_TOPIC=true too: the topic changes, which
 #      UpdateEventSourceMapping cannot carry and CloudFormation refuses. Assert
 #      the deploy FAILS naming Topics, and AWS keeps the mapping and its topic
@@ -420,8 +421,11 @@ echo "    OK: the schema registry was removed; provisioned mode, batchSize 20 an
 
 # --- Phase 2c: remove batchSize, the poller config and the LoggingConfig -----
 # The mapping still holds the MaximumRetryAttempts / MaximumRecordAgeInSeconds
-# Phase 2b kept. A direct UpdateEventSourceMapping probe (#1160) showed AWS
-# accepts clearing the poller config with `{}` while they are set.
+# Phase 2b kept. AWS accepted clearing the poller config with `{}` while they
+# were set when #1160 probed it, but by 2026-11-30 it refused that
+# ("MaximumRetryAttempts is only available for provisioned mode"), for a
+# CloudFormation stack too (#7301). So this phase declares both as -1, the shape
+# both accept, and asserts AWS reads them back as -1.
 echo "==> Phase 2c: re-deploy with CDKD_TEST_ESM_DEFAULTS=true (batchSize, poller config and LoggingConfig leave the template)"
 env -u CDKD_TEST_ESM_TOPIC -u CDKD_TEST_ESM_MODE CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ESM_DEFAULTS=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -438,7 +442,12 @@ if [ "${BATCH_P4}" != "100" ] || [ "${PPC_P4}" != '"ABSENT"' ] || [ "${LOG_P4}" 
   echo "FAIL: after removing them from the template, AWS holds BatchSize='${BATCH_P4}' ProvisionedPollerConfig=${PPC_P4} LoggingConfig=${LOG_P4}; CloudFormation resets them to 100 / absent / absent (issue #1160)" >&2
   exit 1
 fi
-echo "    OK: BatchSize reset to 100; the poller config and the LoggingConfig were cleared"
+RETRY_P4="$(printf '%s' "${ESM_P4}" | jq -r '"\(.MaximumRetryAttempts) \(.MaximumRecordAgeInSeconds)"')"
+if [ "${RETRY_P4}" != "-1 -1" ]; then
+  echo "FAIL: after declaring them -1 while leaving provisioned mode, MaximumRetryAttempts / MaximumRecordAgeInSeconds read '${RETRY_P4}', expected '-1 -1' (issue #7301)" >&2
+  exit 1
+fi
+echo "    OK: BatchSize reset to 100; the poller config and the LoggingConfig were cleared; the retry settings read -1 / -1"
 
 # --- Phase 2d: a Topics change is refused (issue #5356) ----------------------
 # UpdateEventSourceMapping takes no Topics and CloudFormation refuses the change
