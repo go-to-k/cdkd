@@ -130,6 +130,19 @@ describe('cleanupDeleteOrder (go-to-k/cdkd#7209)', () => {
     expect([...order.get('deferred#Child')!]).toEqual(['carried#0#Parent']);
   });
 
+  it('releases an unclaimed old EIP after an old NAT, unless the EIP already goes first (#7208)', () => {
+    const order = cleanupDeleteOrder([
+      node('deferred#Nat', 'Nat', [], 'AWS::EC2::NatGateway'),
+      node('deferred#LateEip', 'LateEip', ['Nat'], 'AWS::EC2::EIP'),
+      node('carried#0#FreeEip', 'FreeEip', [], 'AWS::EC2::EIP'),
+    ]);
+    // The cycle guard reads the recorded dependency: no NAT-before-EIP edge
+    // against it, so the recorded order survives instead of a broken cycle.
+    expect([...order.get('deferred#Nat')!]).toEqual(['deferred#LateEip']);
+    expect(order.get('deferred#LateEip')!.size).toBe(0);
+    expect([...order.get('carried#0#FreeEip')!]).toEqual(['deferred#Nat']);
+  });
+
   it('a carried old copy no edge touches goes after every deferred one', () => {
     const order = cleanupDeleteOrder([
       node('deferred#A', 'A'),

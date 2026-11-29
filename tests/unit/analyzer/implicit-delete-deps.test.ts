@@ -51,11 +51,9 @@ describe('IMPLICIT_DELETE_DEPENDENCIES', () => {
     ).toContain('AWS::EC2::NatGateway');
   });
 
-  it('does not register a NatGateway implicit-delete key (EIP handled by Ref edge)', () => {
-    // The NAT Ref's its EIP via `AllocationId`, so the reversed delete
-    // traversal already deletes the NAT before the EIP is released. NatGateway
-    // is only ever a dependee here, never a KEY, so no EIP type-based rule is
-    // needed (and there is no need to add one for AWS::EC2::EIP either).
+  it('registers no NatGateway or EIP type pair (the EIP order is a per-resource edge, #7208)', () => {
+    // A type pair is added unconditionally and can close a cycle (an instance's
+    // EIP behind a route through the NAT); computeImplicitDeleteEdges guards it.
     expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::NatGateway']).toBeUndefined();
     expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::EIP']).toBeUndefined();
   });

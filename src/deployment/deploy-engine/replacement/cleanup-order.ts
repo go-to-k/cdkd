@@ -97,7 +97,9 @@ export function cleanupDeleteOrder(
       }
     }
   }
-  // Keyed by node id, so the edges come back in node ids.
+  // Keyed by node id, so the edges come back in node ids. Each dependency maps
+  // to every node of that logical id, so the edges' cycle guard sees the
+  // strong edges above (over-approximated: it only skips more).
   const records = Object.fromEntries(
     nodes.map((node) => [
       node.id,
@@ -105,6 +107,9 @@ export function cleanupDeleteOrder(
         resourceType: node.resourceType,
         ...(node.physicalId !== undefined && { physicalId: node.physicalId }),
         ...(node.properties !== undefined && { properties: node.properties }),
+        dependencies: node.dependencies.flatMap((dep) =>
+          dep === node.logicalId ? [] : (byLogicalId.get(dep) ?? []).map((used) => used.id)
+        ),
       },
     ])
   );
