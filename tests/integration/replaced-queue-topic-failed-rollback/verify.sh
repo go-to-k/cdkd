@@ -92,15 +92,42 @@ wait_queue_gone() { # usage: wait_queue_gone "<leak description>" <queue-name>
   exit 1
 }
 
-# Receive one message whose body is $2 from queue $1, waiting up to ~60 s.
+# Receive one message whose body is $2 from queue $1, polling until a 90 s
+# deadline; RECEIVED_HANDLE holds a receipt handle of the match (the last
+# copy in the response, best effort: SQS does not promise it is the newest,
+# and a stale handle's delete can succeed without deleting). A receive ERROR
+# (throttle, auth, network) FAILs here with its stderr tail, so a caller's
+# "not found" FAIL means only that the deadline passed without the body.
+# Issue #7306: this used to poll 3 times with --visibility-timeout 0. A
+# message left visible answers every long poll at once, and SQS can return it
+# up to 10 times in one response, so the 3 polls ended in ~3 s showing only
+# the kept message. Measured 2026-11-30 in us-east-1: the old receive missed a
+# message published right after the kept one in 6 of 40 trials (4/20 via SNS
+# raw delivery), each time within 3 s, and 34 of 68 single polls returned only
+# the kept message. Each received message now stays hidden for 30 s, so one
+# returned body cannot crowd out the next poll, and the loop runs on a
+# deadline, not a count.
+RECEIVED_HANDLE=""
 receive_body() {
-  local url="$1" want="$2" body i
-  for i in 1 2 3; do
-    body=$(aws sqs receive-message --queue-url "${url}" --region "${REGION}" \
-      --wait-time-seconds 20 --max-number-of-messages 10 --visibility-timeout 0 \
-      --query "Messages[?Body=='${want}'] | [0].Body" --output text) || return 1
-    [ "${body}" = "${want}" ] && return 0
+  local url="$1" want="$2" handle deadline err
+  deadline=$(( $(date +%s) + 90 ))
+  RECEIVED_HANDLE=""
+  err=$(mktemp)
+  while [ "$(date +%s)" -lt "${deadline}" ]; do
+    if ! handle=$(aws sqs receive-message --queue-url "${url}" --region "${REGION}" \
+      --wait-time-seconds 20 --max-number-of-messages 10 --visibility-timeout 30 \
+      --query "Messages[?Body=='${want}'] | [-1].ReceiptHandle" --output text 2>"${err}"); then
+      echo "FAIL: receive-message failed on ${url} while waiting for '${want}': $(tail -n 3 "${err}")" >&2
+      rm -f "${err}"
+      exit 1
+    fi
+    if [ -n "${handle}" ] && [ "${handle}" != "None" ]; then
+      RECEIVED_HANDLE="${handle}"
+      rm -f "${err}"
+      return 0
+    fi
   done
+  rm -f "${err}"
   return 1
 }
 
@@ -181,6 +208,11 @@ echo "==> Phase 3: THE ARM -- the old queue and topic survived whole"
 CREATED1=$(queue_created "${QUEUE_A_URL}")
 [ "${CREATED1}" = "${CREATED0}" ] || { echo "FAIL: queue ${QUEUE_A_URL} was re-created (CreatedTimestamp ${CREATED0} -> ${CREATED1}); its messages are gone (issue #6712)" >&2; exit 1; }
 receive_body "${QUEUE_A_URL}" "kept-before-6712" || { echo "FAIL: the message queued before the failed deploy is gone (issue #6712)" >&2; exit 1; }
+# Issue #7306: delete it with the handle just received so it stops answering
+# the delivery poll below. Best effort: if the delete misses, the message
+# reappears after its 30 s hide, and the poll's body filter still ignores it.
+aws sqs delete-message --queue-url "${QUEUE_A_URL}" --region "${REGION}" --receipt-handle "${RECEIVED_HANDLE}" ||
+  { echo "FAIL: could not delete the kept message from ${QUEUE_A_URL}" >&2; exit 1; }
 [ "$(topic_lists_queue "${TOPIC_A_ARN}" "${QUEUE_A_ARN}")" = "1" ] || { echo "FAIL: topic ${TOPIC_A_ARN} lost the queue's subscription across the failed deploy (issue #6712)" >&2; exit 1; }
 aws sns publish --topic-arn "${TOPIC_A_ARN}" --region "${REGION}" --message "delivered-after-6712" >/dev/null
 receive_body "${QUEUE_A_URL}" "delivered-after-6712" || { echo "FAIL: a message published after the rollback did not reach the queue (issue #6712)" >&2; exit 1; }

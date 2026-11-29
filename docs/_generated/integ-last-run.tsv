@@ -465,7 +465,7 @@ replace-resource-flag	2026-11-29T12:41:26Z	PASS	83	verify.sh	rc ok, orph clean; 
 replace-snapshot-failed-rollback	2026-11-29T09:09:34Z	PASS	1601	verify.sh	rc ok, orph clean; #7208 full sweep
 replace-squatter-refusal	2026-11-29T12:45:47Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 replaced-delete-failed-rollback	2026-11-29T11:27:59Z	PASS	212	verify.sh	rc ok, orph clean; #7208 full sweep
-replaced-queue-topic-failed-rollback	2026-11-29T14:36:14Z	FAIL	67	verify.sh	message after rollback not delivered; also fails before #7214 (#7306)
+replaced-queue-topic-failed-rollback	2026-11-29T21:13:46Z	PASS	70	verify.sh	rc ok, orph clean; re-run on merged head cbfc54a9d after #7341
 replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-fanout	2026-11-29T12:43:09Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-immutable-name	2026-11-29T12:30:05Z	PASS	174	verify.sh	rc ok, orph clean; #7208 full sweep
