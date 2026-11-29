@@ -39,3 +39,33 @@ describe('buildDeletionDependencies: custom resource before its handler policy (
     expect([...deps.get('Cr')!]).toEqual([]);
   });
 });
+
+describe('buildDeletionDependencies: an unclaimed EIP after the NAT gateways (#7208)', () => {
+  const rec = (resourceType: string, dependencies: string[] = [], properties = {}) => ({
+    physicalId: resourceType,
+    resourceType,
+    properties,
+    dependencies,
+  });
+  it('orders a free EIP after a removed NAT, and closes no cycle through a route', () => {
+    const state = {
+      resources: {
+        NatEip: rec('AWS::EC2::EIP'),
+        Nat: rec('AWS::EC2::NatGateway', ['NatEip']),
+        Route: rec('AWS::EC2::Route', ['Nat']),
+        Inst: rec('AWS::EC2::Instance', ['Route']),
+        InstEip: rec('AWS::EC2::EIP', ['Inst'], { InstanceId: 'i-1' }),
+        LateEip: rec('AWS::EC2::EIP', ['Nat']),
+        FreeEip: rec('AWS::EC2::EIP'),
+      },
+    } as unknown as StackState;
+    const ids = new Set(Object.keys(state.resources));
+    const deps = buildDeletionDependencies(ids, state, { debug: () => {} });
+    // `deps.get(x)` = what is deleted before x.
+    expect(deps.get('FreeEip')!.has('Nat')).toBe(true);
+    expect(deps.get('NatEip')!.has('Nat')).toBe(true);
+    expect(deps.get('Nat')!.has('LateEip')).toBe(true);
+    expect(deps.get('LateEip')!.has('Nat')).toBe(false);
+    expect(deps.get('InstEip')!.has('Nat')).toBe(false);
+  });
+});
