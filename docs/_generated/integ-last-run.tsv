@@ -435,7 +435,7 @@ rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, 
 rds-dbinstance-processor-features	2026-11-29T08:45:27Z	PASS	2108	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-snapshot-restore	2026-11-29T14:38:17Z	PASS	3340	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-express-cluster	2026-11-29T08:55:49Z	PASS	1216	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-fix-forward-orphan	2026-11-29T14:11:26Z	FAIL	729	verify.sh	cleanup warning quotes AWS text w/ account (#2319); also fails before #7214 (#7309)
+rds-fix-forward-orphan	2026-11-29T19:34:16Z	PASS	1214	verify.sh	rc ok, orph clean, own state bucket for #7309
 rds-full-stack	2026-11-29T09:38:13Z	PASS	1012	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-multiaz-cluster	2026-11-28T22:21:21Z	PASS	4171	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 rds-option-group-revert	2026-11-29T11:31:37Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
