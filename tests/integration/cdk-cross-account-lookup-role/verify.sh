@@ -195,7 +195,7 @@ aws iam get-role --role-name "cdk-${QUALIFIER}-lookup-role-${ACCOUNT}-${REGION}"
 aws iam get-role --role-name "cdk-${QUALIFIER}-cfn-exec-role-${ACCOUNT}-${REGION}" --query 'Role.Arn' --output text >/dev/null \
   || fail "cfn-exec role cdk-${QUALIFIER}-cfn-exec-role-${ACCOUNT}-${REGION} is missing — run 'cdk bootstrap' first"
 aws s3api head-bucket --bucket "${PRODUCER_STATE_BUCKET}" >/dev/null \
-  || fail "the producer's state bucket ${PRODUCER_STATE_BUCKET} is missing — run 'cdkd bootstrap' first"
+  || fail "the producer's state bucket ${PRODUCER_STATE_BUCKET} is missing or not accessible — run 'cdkd bootstrap' first"
 
 # Run cdkd, keep its whole output (stdout AND stderr) in a log, and record the
 # exit code in RC without tripping errexit. Usage: run_cdkd <log> <mode> <args...>
