@@ -359,12 +359,15 @@ export async function updateInIdLogScope(
     }
     // go-to-k/cdkd#6676: the same for a read-back DEFAULT the template never
     // declared (an OpenSearch domain's `AIMLOptions`); same shared read.
+    // go-to-k/cdkd#7237: a revert's desired bag is the read-back, so the
+    // helper is told (an EBS volume's Iops beside the gp2 type it restores).
     if (hasCcReadBackDefaultPaths(resourceType)) {
       patch = withCcReadBackDefaultRemovals(
         resourceType,
         patch,
         cleanProperties,
-        await readLiveModel()
+        await readLiveModel(),
+        context?.desiredFromAwsReadback === true
       );
     }
 

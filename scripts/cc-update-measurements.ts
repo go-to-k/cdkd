@@ -444,6 +444,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::EC2::Volume',
+    probe: 'Size / AutoEnableIO / VolumeType gp2<->gp3 / io1 Iops (deploy); AutoEnableIO and an out-of-band gp2->gp3 (drift --revert) (ModifyVolume, ModifyVolumeAttribute)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 7237,
+    measured: '2026-11-29',
+    note: 'read-back Iops (gp2 baseline, gp3 3000) and gp3 Throughput (125) the template omits; ModifyVolume refuses them beside gp2 ("The parameter iops is not supported for gp2 volumes")',
+  },
+  {
     type: 'AWS::ECS::Gateway',
     probe: 'Configuration.HostSharedAlb.HttpDesync (UpdateGateway)',
     result: 'clean',
@@ -820,7 +829,6 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::EC2::VPCEndpointServicePermissions',
   'AWS::EC2::VPNConnection',
   'AWS::EC2::VPNConnectionRoute',
-  'AWS::EC2::Volume',
   'AWS::ECS::CapacityProvider',
   'AWS::ECS::ClusterCapacityProviderAssociations',
   'AWS::EKS::AccessEntry',
@@ -885,4 +893,4 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
 ];
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 126;
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 125;

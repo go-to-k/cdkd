@@ -650,6 +650,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-ec2-volume-iops",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-final-snapshot-handlers",
       "annotated": false,
       "scenarios": []
@@ -4419,6 +4424,7 @@
     "cc-api-fallback",
     "cc-api-fallback-transitions",
     "cc-api-lookup",
+    "cc-ec2-volume-iops",
     "cc-final-snapshot-handlers",
     "cc-nested-create-only-update",
     "cc-required-name-generation",

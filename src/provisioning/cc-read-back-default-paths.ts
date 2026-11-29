@@ -21,6 +21,19 @@ export interface CcReadBackDefault {
    * template is changing TO, which a prune would silently drop.
    */
   readonly pruneWhateverLive?: true;
+  /**
+   * For `cdkd drift --revert`, whose desired bag is the AWS read-back and so
+   * always holds the path: the path is removed, and any op on it dropped, when
+   * desired's value at `path` (`absent` where desired lacks it) is not one of
+   * `supporting`, because the update refuses the path beside such a value
+   * whatever it holds. A deploy's desired bag is the template, and a value it
+   * declares is sent as before.
+   */
+  readonly revertRefusedUnless?: {
+    readonly path: readonly string[];
+    readonly supporting: readonly unknown[];
+    readonly absent: unknown;
+  };
 }
 
 /**
@@ -46,6 +59,18 @@ export interface CcReadBackDefault {
  *   Control's model validation refuses every update ("#/VoiceEnhancementConfigs/0:
  *   required key [VoiceEnhancementMode] not found", go-to-k/cdkd#6820). The same
  *   update with it removed succeeds, and AWS still reports the same value.
+ * - `AWS::EC2::Volume`: a volume created without `Iops` reads back the IOPS
+ *   AWS computed (a gp2 volume's baseline, 3 per GiB and at least 100; a gp3
+ *   volume's 3000), and a gp3 volume its default `Throughput` (125).
+ *   `ModifyVolume` refuses `Iops` beside gp2, standard, st1 or sc1 and
+ *   `Throughput` beside gp2, io1 or standard (each measured; AWS documents
+ *   `Throughput` as gp3-only) ("The parameter iops is not supported
+ *   for gp2 volumes", go-to-k/cdkd#7237), so every update of a gp2 volume
+ *   failed, and so did a type change. The values follow the size and type, so
+ *   any undeclared one is removed; AWS then keeps or recomputes it, as after
+ *   CloudFormation's update. `drift --revert`'s desired bag always holds both
+ *   (they are in the read-back baseline), so there they are removed by the
+ *   type the revert restores (an out-of-band gp2 -> gp3 change reverted).
  * - `AWS::AutoScaling::ScheduledAction` (CDK `scaleOnSchedule`): an action
  *   created without an end time reads back `EndTime: "null"` (a STRING), and
  *   the handler refuses every update carrying it ("Text 'null' could not be
@@ -85,6 +110,22 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
     pruneWhateverLive: true as const,
   })),
   'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
+  'AWS::EC2::Volume': [
+    {
+      path: ['Iops'],
+      anyValueWhenUndeclared: true,
+      revertRefusedUnless: {
+        path: ['VolumeType'],
+        supporting: ['gp3', 'io1', 'io2'],
+        absent: 'gp2',
+      },
+    },
+    {
+      path: ['Throughput'],
+      anyValueWhenUndeclared: true,
+      revertRefusedUnless: { path: ['VolumeType'], supporting: ['gp3'], absent: 'gp2' },
+    },
+  ],
   'AWS::OpenSearchService::Domain': [
     { path: ['AdvancedOptions', 'override_main_response_version'], value: 'false' },
     {
@@ -137,6 +178,10 @@ function valueAt(bag: unknown, path: readonly string[]): unknown {
  * `pruneWhateverLive` entry (a header enabled out of band must still be
  * reverted).
  *
+ * With `desiredFromAwsReadback` (`cdkd drift --revert`), a
+ * `revertRefusedUnless` entry whose desired sibling value is outside its
+ * supporting set drops every op on the path and removes the live value.
+ *
  * Every other type, an empty patch, or nothing to change returns the same
  * array.
  */
@@ -144,7 +189,8 @@ export function withCcReadBackDefaultRemovals(
   resourceType: string,
   patch: JsonPatchOp[],
   desired: Record<string, unknown>,
-  liveModel: Record<string, unknown> | undefined
+  liveModel: Record<string, unknown> | undefined,
+  desiredFromAwsReadback = false
 ): JsonPatchOp[] {
   const defaults = hasCcReadBackDefaultPaths(resourceType)
     ? CC_READ_BACK_DEFAULT_PATHS[resourceType]!
@@ -156,6 +202,12 @@ export function withCcReadBackDefaultRemovals(
     const { path } = entry;
     const pointer = `/${path.map(escapeJsonPointer).join('/')}`;
     const ancestor = out.findIndex((op) => pointer.startsWith(`${op.path}/`));
+    if (ancestor === -1 && desiredFromAwsReadback && refusedBeside(entry, desired)) {
+      const kept = out.filter((op) => op.path !== pointer && !op.path.startsWith(`${pointer}/`));
+      if (kept.length !== out.length) out = kept;
+      if (valueAt(liveModel, path) !== ABSENT) extra.push({ op: 'remove', path: pointer });
+      continue;
+    }
     if (ancestor !== -1) {
       if (entry.anyValueWhenUndeclared) continue;
       const op = out[ancestor]!;
@@ -182,6 +234,15 @@ export function withCcReadBackDefaultRemovals(
     extra.push({ op: 'remove', path: pointer });
   }
   return extra.length === 0 && out === patch ? patch : [...out, ...extra];
+}
+
+/** Whether `entry.revertRefusedUnless` refuses its path beside `desired`'s sibling value. */
+function refusedBeside(entry: CcReadBackDefault, desired: Record<string, unknown>): boolean {
+  const rule = entry.revertRefusedUnless;
+  if (rule === undefined) return false;
+  const sibling = valueAt(desired, rule.path);
+  const value = sibling === ABSENT ? rule.absent : sibling;
+  return !rule.supporting.some((s) => isDeepStrictEqual(s, value));
 }
 
 /** A JSON pointer's unescaped segments (RFC 6901). */
