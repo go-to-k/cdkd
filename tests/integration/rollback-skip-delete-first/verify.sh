@@ -94,6 +94,9 @@ cd "$(dirname "$0")"
 
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
+# The arm needs the provider's active-state wait: under CDKD_NO_WAIT=true the
+# create returns at once and the deadline never fires.
+unset CDKD_NO_WAIT
 
 STACK="CdkdRollbackSkipDeleteFirstExample"
 REGION="${AWS_REGION:-us-east-1}"
@@ -177,11 +180,17 @@ cleanup() {
   reap_lb
   wait_lb_enis_released 600 >/dev/null 2>&1 \
     || echo "WARN: ${LB_NAME}'s network interfaces are still in the subnets; the state destroy may fail on them" >&2
+  destroy_rc=0
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
+    destroy_rc=$?
   fi
-  if [ -n "${STATE_BUCKET:-}" ]; then
+  # A failed state destroy leaves resources the record is the only route to:
+  # keep the prefix so a re-run (or the command below) can still reach them.
+  if [ "${destroy_rc}" -ne 0 ]; then
+    echo "WARN: the state destroy failed (rc=${destroy_rc}); state kept. Finish it with: cdkd state destroy ${STACK} --state-bucket <bucket> --region ${REGION} --yes" >&2
+  elif [ -n "${STATE_BUCKET:-}" ]; then
     case "${STACK}" in
       CdkdRollbackSkip?*)
         # state.json, lock.json, rollback-journal.json and deployments/**.
