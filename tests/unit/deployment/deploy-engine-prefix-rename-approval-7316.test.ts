@@ -50,6 +50,8 @@ vi.mock('node:readline/promises', () => ({ createInterface: vi.fn() }));
 import * as readline from 'node:readline/promises';
 import { createPrefixMigrationGate } from '../../../src/cli/commands/prefix-migration-check.js';
 import { DeployCancelledError } from '../../../src/utils/error-handler.js';
+import { composeDestructivePlanHooks } from '../../../src/cli/commands/cross-prefix-gate.js';
+import { GeneratedNameGuard } from '../../../src/deployment/generated-name-guard.js';
 
 const STACK_NAME = 'MyStack';
 const TRUST = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole' }] };
@@ -179,6 +181,39 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
         ).rejects.toBeInstanceOf(DeployCancelledError);
       });
       expect(provider.update).not.toHaveBeenCalled();
+    });
+
+    it('after a yes, reads the generated-name lookups again, as after --require-approval', async () => {
+      vi.mocked(readline.createInterface).mockReturnValue({
+        question: vi.fn().mockResolvedValue('y'),
+        close: vi.fn(),
+      } as unknown as ReturnType<typeof readline.createInterface>);
+      // The stack plans no generated-name create, so no real guard exists:
+      // stand one in, every member a no-op, to see the engine's call.
+      const noted = vi.fn();
+      const stub = new Proxy(
+        { noteApprovalPrompted: noted },
+        { get: (target, key) => (key in target ? target[key as 'noteApprovalPrompted'] : vi.fn()) }
+      );
+      const start = vi
+        .spyOn(GeneratedNameGuard, 'start')
+        .mockReturnValue(stub as unknown as ReturnType<typeof GeneratedNameGuard.start>);
+      try {
+        const gate = createPrefixMigrationGate({ stackName: STACK_NAME, skipPrefix: true })!;
+        await withTty(async () => {
+          await withSkipPrefix(true, () =>
+            makeEngine({
+              requireApproval: undefined,
+              onCurrentStateLoaded: gate.stateLoaded,
+              onDestructivePlan: composeDestructivePlanHooks(async () => undefined, gate),
+            }).deploy(STACK_NAME, template())
+          );
+        });
+        expect(vi.mocked(readline.createInterface)).toHaveBeenCalledTimes(1);
+        expect(noted).toHaveBeenCalled();
+      } finally {
+        start.mockRestore();
+      }
     });
 
     it('is not asked when the plan leaves the prefixed role unchanged, so a non-interactive deploy goes on', async () => {

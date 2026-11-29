@@ -104,6 +104,11 @@ refuses a run that has no terminal.
 
 The stack lock is held while the prompt is open, and declining releases it.
 
+A rename that only shows up while the deploy runs (a replacement AWS proves
+mid-deploy) is printed with the same warning but not asked about: the deploy
+is already under way. `--require-approval` asks its own question about that
+replacement.
+
 ## Which resources are listed
 
 A resource is listed only when the deploy replaces it and its physical name is

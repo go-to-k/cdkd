@@ -605,14 +605,17 @@ describe('createPrefixMigrationGate', () => {
     );
   });
 
-  it('lists a rename once: a later stage does not ask about it again', async () => {
-    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true, yes: true })!;
-    await run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'));
-    declining();
-    await withTty(async () => {
-      await expect(gate.destructivePlan('MyStack', plan('MyStack', 'Role'))).resolves.toBeUndefined();
-    });
-    expect(vi.mocked(readline.createInterface)).not.toHaveBeenCalled();
+  it('lists a rename once: a later stage does not warn about it again', async () => {
+    const warn = vi.spyOn(getLogger(), 'warn');
+    try {
+      const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true, yes: true })!;
+      await run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'));
+      await gate.destructivePlan('MyStack', plan('MyStack', 'Role'), 'late');
+      const listed = warn.mock.calls.filter((c) => String(c[0]).includes('will REPLACE'));
+      expect(listed).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('asks about a rename the plan MAY replace (a ceiling still hands the row to its provider)', async () => {
