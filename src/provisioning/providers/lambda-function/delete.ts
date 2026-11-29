@@ -19,7 +19,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import {
   lambdaLogGroupName,
-  mayCarryWindow,
+  wasInvoked,
   noteLambdaFunctionDeleted,
 } from '../../lambda-late-log-delivery.js';
 import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
@@ -160,9 +160,10 @@ export async function deleteImpl(
 
 /**
  * go-to-k/cdkd#7272: a function cdkd invoked moments ago (a custom resource's
- * Delete) and that writes to its `LoggingConfig.LogGroup` carries the invoke's
- * late-log window to that group. The account is resolved only for such a
- * function. The function is gone either way, so a failure only skips it.
+ * Delete) carries the invoke's late-log window to its `LoggingConfig.LogGroup`
+ * and to the functions its environment names (`noteLambdaFunctionDeleted`).
+ * The account is resolved only for such a function. The function is gone
+ * either way, so a failure only skips it.
  */
 async function carryLateLogWindow(
   provider: LambdaFunctionProvider,
@@ -171,10 +172,22 @@ async function carryLateLogWindow(
 ): Promise<void> {
   try {
     const region = await provider.lambdaClient.config.region();
-    const group = lambdaLogGroupName(functionName, properties);
-    if (!mayCarryWindow(region, functionName, group)) return;
+    if (!wasInvoked(region, functionName)) return;
     const { accountId } = await getAccountInfo(region);
-    noteLambdaFunctionDeleted(accountId, region, functionName, group);
+    const environment = properties?.['Environment'];
+    const variables =
+      environment !== null && typeof environment === 'object' && !Array.isArray(environment)
+        ? (environment as Record<string, unknown>)['Variables']
+        : undefined;
+    noteLambdaFunctionDeleted(
+      accountId,
+      region,
+      functionName,
+      lambdaLogGroupName(functionName, properties),
+      variables !== null && typeof variables === 'object' && !Array.isArray(variables)
+        ? (variables as Record<string, unknown>)
+        : undefined
+    );
   } catch {
     // no window
   }

@@ -10,7 +10,8 @@
  * `/aws/lambda/<name>`, so a log group deleted before or after the function
  * is covered and a function nothing invoked opens none (no added wait). A
  * function writing to `LoggingConfig.LogGroup` instead carries the window to
- * that group when it is deleted. The log-group delete inside a window watches
+ * that group when it is deleted, and one calling other functions (a CDK
+ * `cr.Provider` framework) carries it to them. The log-group delete inside a window watches
  * for the group to come back. Process-wide, keyed by account, region and
  * name. A LEAF.
  */
@@ -86,29 +87,36 @@ export function noteLambdaInvoked(functionArn: string, now: number = Date.now())
   openWindow(groupWindows, key(fn.account, fn.region, defaultGroup(fn.name)), end);
 }
 
-/** Whether a deleted function needs its account resolved: it was invoked and writes elsewhere. */
-export function mayCarryWindow(
-  region: string,
-  functionName: string,
-  logGroupName: string,
-  now: number = Date.now()
-): boolean {
-  return (
-    logGroupName !== defaultGroup(functionName) &&
-    anyOpen(invokedFunctions, region, functionName, now)
-  );
+/** Whether cdkd invoked this function within the window, in any account (a cheap pre-check). */
+export function wasInvoked(region: string, functionName: string, now: number = Date.now()): boolean {
+  return anyOpen(invokedFunctions, region, functionName, now);
 }
 
-/** Called once a function is gone: its invoke's window moves to its `LoggingConfig` group. */
+/**
+ * Called once a function cdkd invoked is gone. Its invoke's window moves to
+ * its `LoggingConfig` group, and to every function its environment names by
+ * ARN: a CDK `cr.Provider` framework function calls the user's handler
+ * (`USER_ON_EVENT_FUNCTION_ARN`) inside the invoke cdkd made, so that
+ * handler's logs are late the same way.
+ */
 export function noteLambdaFunctionDeleted(
   account: string,
   region: string,
   functionName: string,
   logGroupName: string,
+  environment: Record<string, unknown> | undefined,
   now: number = Date.now()
 ): void {
   const end = openEnd(invokedFunctions, key(account, region, functionName), now);
-  if (end !== undefined) openWindow(groupWindows, key(account, region, logGroupName), end);
+  if (end === undefined) return;
+  openWindow(groupWindows, key(account, region, logGroupName), end);
+  for (const value of Object.values(environment ?? {})) {
+    if (typeof value !== 'string') continue;
+    const fn = parseLambdaFunctionArn(value);
+    if (fn === undefined) continue;
+    openWindow(invokedFunctions, key(fn.account, fn.region, fn.name), end);
+    openWindow(groupWindows, key(fn.account, fn.region, defaultGroup(fn.name)), end);
+  }
 }
 
 /** Whether a log-group delete needs its account resolved (a cheap pre-check). */

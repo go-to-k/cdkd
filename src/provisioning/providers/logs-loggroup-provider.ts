@@ -63,7 +63,7 @@ export class LogsLogGroupProvider implements ResourceProvider {
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
   /** `--remove-protection` flips, keyed so a re-entered delete keeps them (#2204). */
   readonly protectionFlips = new ProtectionFlipRegistry();
-  /** Poll interval of the late-Lambda-log watch after a delete (#7272); tests set it to 0. */
+  /** Poll interval of the late-Lambda-log watch after a delete (#7272); tests replace `sleep`. */
   lateLogPollMs = 2000;
   sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 

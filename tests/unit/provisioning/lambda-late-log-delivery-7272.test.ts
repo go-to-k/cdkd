@@ -134,6 +134,25 @@ describe('go-to-k/cdkd#7272 late Lambda log delivery', () => {
     );
   });
 
+  it("a cr.Provider framework carries its invoke's window to the user handler it calls", async () => {
+    const framework = `arn:aws:lambda:us-east-1:${ACCOUNT}:function:framework-onEvent`;
+    const user = `arn:aws:lambda:us-east-1:${ACCOUNT}:function:user-onEvent`;
+    noteLambdaInvoked(framework);
+    clock.now += 2000;
+    lambdaSend.mockResolvedValue({});
+    // The framework goes first (its environment references the user handler).
+    await new LambdaFunctionProvider().delete('Framework', 'framework-onEvent', 'AWS::Lambda::Function', {
+      Environment: { Variables: { USER_ON_EVENT_FUNCTION_ARN: user, OTHER: 'not-an-arn', N: 3 } },
+    });
+    const end = 1_000_000 + LATE_LOG_DELIVERY_WINDOW_MS;
+    expect(lateLogDeliveryWindowEnd(ACCOUNT, 'us-east-1', '/aws/lambda/user-onEvent')).toBe(end);
+    // Then the user handler, writing to its declared group, carries it on.
+    await new LambdaFunctionProvider().delete('User', 'user-onEvent', 'AWS::Lambda::Function', {
+      LoggingConfig: { LogGroup: 'user-group' },
+    });
+    expect(lateLogDeliveryWindowEnd(ACCOUNT, 'us-east-1', 'user-group')).toBe(end);
+  });
+
   it('a retried delete finding the function gone carries the window too', async () => {
     noteLambdaInvoked(ARN);
     lambdaSend.mockRejectedValue(new LambdaNotFound({ message: 'gone', $metadata: {} }));
