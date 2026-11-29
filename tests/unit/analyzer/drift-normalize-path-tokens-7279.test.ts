@@ -46,6 +46,12 @@ describe('<item>: the inner lists of an array of arrays (go-to-k/cdkd#7279)', ()
     expect(sortAt(bag, ['G.<item>.Values[]'])).toEqual({ G: [[{ Values: ['a', 'b'] }]] });
   });
 
+  it('is not reached by a token subtree entry either', () => {
+    expect(sortAt({ F: { k: [['b', 'a'], ['d', 'c']] } }, ['F.<key>'])).toEqual({
+      F: { k: [['b', 'a'], ['d', 'c']] },
+    });
+  });
+
   it('is not matched by <key>', () => {
     expect(sortAt({ P: [['b', 'a']] }, ['P.<key>[]'])).toEqual({ P: [['b', 'a']] });
   });

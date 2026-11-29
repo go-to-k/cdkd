@@ -329,7 +329,7 @@ export function matchesPathPrefix(path: string, entries: readonly string[]): boo
  * is strictly more permissive; nothing that matches for ignore-paths fails to
  * match here.
  *
- * THREE element shapes are sorted, each only when the array is HOMOGENEOUS in it:
+ * FOUR element shapes are sorted, each only when the array is HOMOGENEOUS in it:
  *
  * 1. every element a plain string — sorted lexically;
  * 2. every element a finite number — sorted numerically (a registry schema's
@@ -421,7 +421,7 @@ function unorderedMatcher(paths: readonly string[]): UnorderedMatcher {
     const base = leafOnly ? entry.slice(0, -LEAF_ONLY_PATH_SUFFIX.length) : entry;
     const segments = base.split('.');
     if (segments.includes(MAP_KEY_SEGMENT) || segments.includes(NESTED_ARRAY_SEGMENT)) {
-      if (base !== '') tokened.push({ segments, leafOnly });
+      tokened.push({ segments, leafOnly });
     } else plain.push(entry);
   }
   return { plain, tokened };
@@ -441,6 +441,8 @@ function matchesUnordered(
   for (const entry of m.tokened) {
     const n = entry.segments.length;
     if (entry.leafOnly ? segments.length !== n : segments.length < n) continue;
+    // A subtree entry, like a plain one, never reaches an inner list below it.
+    if (!entry.leafOnly && segments.slice(n).includes(NESTED_ARRAY_SEGMENT)) continue;
     let ok = true;
     for (let i = 0; i < n && ok; i++) {
       const want = entry.segments[i]!;
