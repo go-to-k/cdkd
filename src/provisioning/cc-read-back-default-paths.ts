@@ -63,7 +63,8 @@ export interface CcReadBackDefault {
  *   AWS computed (a gp2 volume's baseline, 3 per GiB and at least 100; a gp3
  *   volume's 3000), and a gp3 volume its default `Throughput` (125).
  *   `ModifyVolume` refuses `Iops` beside gp2, standard, st1 or sc1 and
- *   `Throughput` beside any type but gp3 ("The parameter iops is not supported
+ *   `Throughput` beside gp2, io1 or standard (each measured; AWS documents
+ *   `Throughput` as gp3-only) ("The parameter iops is not supported
  *   for gp2 volumes", go-to-k/cdkd#7237), so every update of a gp2 volume
  *   failed, and so did a type change. The values follow the size and type, so
  *   any undeclared one is removed; AWS then keeps or recomputes it, as after

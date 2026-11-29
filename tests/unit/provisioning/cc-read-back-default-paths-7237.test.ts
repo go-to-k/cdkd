@@ -139,6 +139,12 @@ describe('withCcReadBackDefaultRemovals: AWS::EC2::Volume drift --revert (go-to-
     ]);
   });
 
+  it('returns the same patch when the refused paths are neither in it nor live', () => {
+    const { Iops: _i, ...live } = GP2_LIVE;
+    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/AutoEnableIO', value: false }];
+    expect(withCcReadBackDefaultRemovals(VOL, patch, BASELINE, live, true)).toBe(patch);
+  });
+
   it('sends a gp3 Iops revert (gp3 supports it)', () => {
     const live = { ...OOB_GP3_LIVE, Size: 8, Iops: 4000 };
     const baseline = { ...live, Iops: 3000 };
