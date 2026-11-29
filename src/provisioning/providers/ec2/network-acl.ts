@@ -493,6 +493,101 @@ export async function createSubnetNetworkAclAssociation(
   }
 }
 
+/**
+ * Delete an association the way CloudFormation does: the subnet goes back to
+ * its VPC's default network ACL (go-to-k/cdkd#7293). A no-op here left the
+ * subnet on the custom ACL until the subnet itself was deleted, so the ACL's
+ * own delete failed with `DependencyViolation` whenever it ran first.
+ *
+ * An association already gone (its subnet deleted, or replaced since) is a
+ * success, and so is one already on the default ACL.
+ */
+export async function deleteSubnetNetworkAclAssociation(
+  this: EC2Provider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  context?: DeleteContext
+): Promise<void> {
+  this.logger.debug(`Deleting SubnetNetworkAclAssociation ${logicalId}: ${physicalId}`);
+
+  const gone = async (): Promise<void> => {
+    const clientRegion = await this.ec2Client.config.region();
+    assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
+    this.logger.debug(
+      `SubnetNetworkAclAssociation ${physicalId} does not exist, skipping deletion`
+    );
+  };
+
+  try {
+    const current = await this.ec2Client.send(
+      new DescribeNetworkAclsCommand({
+        Filters: [{ Name: 'association.association-id', Values: [physicalId] }],
+      })
+    );
+    const acl = (current.NetworkAcls ?? []).find((nacl) =>
+      (nacl.Associations ?? []).some((assoc) => assoc.NetworkAclAssociationId === physicalId)
+    );
+    if (!acl) {
+      await gone();
+      return;
+    }
+    if (acl.IsDefault) {
+      this.logger.debug(
+        `SubnetNetworkAclAssociation ${logicalId} is already on the default network ACL`
+      );
+      return;
+    }
+
+    const defaults = await this.ec2Client.send(
+      new DescribeNetworkAclsCommand({
+        Filters: [
+          { Name: 'vpc-id', Values: [acl.VpcId ?? ''] },
+          { Name: 'default', Values: ['true'] },
+        ],
+      })
+    );
+    const defaultAclId = defaults.NetworkAcls?.[0]?.NetworkAclId;
+    if (!defaultAclId) {
+      throw new ProvisioningError(
+        `Failed to delete SubnetNetworkAclAssociation ${logicalId}: VPC ${acl.VpcId ?? '(unknown)'} has no default network ACL to return the subnet to`,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
+
+    await this.ec2Client.send(
+      new ReplaceNetworkAclAssociationCommand({
+        AssociationId: physicalId,
+        NetworkAclId: defaultAclId,
+      })
+    );
+    this.logger.debug(
+      `Successfully deleted SubnetNetworkAclAssociation ${logicalId} (subnet back on ${defaultAclId})`
+    );
+  } catch (error) {
+    if (error instanceof ProvisioningError) throw error;
+    if (this.isNotFoundError(error)) {
+      await gone();
+      return;
+    }
+    const cause = error instanceof Error ? error : undefined;
+    throw this.wrapDeleteError(
+      maskerOrIdentity(context?.maskSecrets),
+      error,
+      (text) =>
+        new ProvisioningError(
+          `Failed to delete SubnetNetworkAclAssociation ${logicalId}: ${text}`,
+          resourceType,
+          logicalId,
+          physicalId,
+          cause
+        )
+    );
+  }
+}
+
 /** The {@link EC2Provider} methods this module defines. */
 export const networkAclMethods = {
   createNetworkAcl,
@@ -501,4 +596,5 @@ export const networkAclMethods = {
   deleteNetworkAclEntry,
   updateNetworkAclEntry,
   createSubnetNetworkAclAssociation,
+  deleteSubnetNetworkAclAssociation,
 };
