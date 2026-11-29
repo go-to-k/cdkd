@@ -81,7 +81,7 @@ cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph c
 cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-write-only-create-only	2026-11-29T11:43:56Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-write-only-secret-version	2026-11-29T17:23:05Z	PASS	4287	verify.sh	rc ok, orph clean; #7208 full sweep (earlier FAILs: a Redshift throttle and a flaky deploy p3)
-cdk-cross-account-lookup-role	2026-11-29T14:35:03Z	FAIL	122	verify.sh	consumer ConsumerParam create failed; also fails before #7214 (#7308)
+cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, dedicated STATE_BUCKET, orph clean (#7308)
 ci-cd	2026-11-29T12:59:59Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
 cloudtrail-trail	2026-11-29T10:41:03Z	PASS	318	verify.sh	rc ok, orph clean; #7208 full sweep
