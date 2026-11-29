@@ -57,6 +57,18 @@ export async function describeNonModifiableOptionSettings(
   return out;
 }
 
+/**
+ * The drift comparison's unordered arrays for an option group
+ * (go-to-k/cdkd#7238): RDS answers `OptionConfigurations`, each option's
+ * `OptionSettings` and its security group memberships in its own order, and
+ * reorders the settings after any `ModifyOptionGroup`, so a positional compare
+ * reported every modified group drifted, and `drift --revert` reported its
+ * revert "not applied by AWS". Every other type: none.
+ */
+export function rdsOptionGroupDriftUnorderedPaths(resourceType: string): string[] {
+  return resourceType === OPTION_GROUP_TYPE ? ['OptionConfigurations'] : [];
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }

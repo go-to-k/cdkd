@@ -27,6 +27,7 @@ const texts: HelperTexts = {
     "export const CC_READ_BACK_EXCLUSIVE_KEYS: Readonly<\n  Record<string, readonly X[]>\n> = {\n  'AWS::StepFunctions::StateMachineAlias': [\n    { readBack: 'RoutingConfiguration', writtenAs: ['DeploymentPreference'] },\n  ],\n};\n",
   'guardduty-detector-patch': "const DETECTOR_TYPE = 'AWS::GuardDuty::Detector';\n",
   'elbv2-listener-rule-patch': "const LISTENER_RULE_TYPE = 'AWS::ELBv2::ListenerRule';\n",
+  'rds-option-group-patch': "const OPTION_GROUP_TYPE = 'AWS::RDS::OptionGroup';\n",
 };
 const good: CcUpdateMeasurement[] = [
   row({ type: 'AWS::OpenSearchService::Domain', result: 'refuses', fix: 'cc-read-back-default-paths' }),
@@ -38,6 +39,7 @@ const good: CcUpdateMeasurement[] = [
   }),
   row({ type: 'AWS::GuardDuty::Detector', result: 'refuses', fix: 'guardduty-detector-patch' }),
   row({ type: 'AWS::ELBv2::ListenerRule', result: 'refuses', fix: 'elbv2-listener-rule-patch' }),
+  row({ type: 'AWS::RDS::OptionGroup', result: 'refuses', fix: 'rds-option-group-patch' }),
 ];
 
 describe('gen-cc-update-measurements findProblems', () => {

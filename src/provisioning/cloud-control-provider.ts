@@ -78,6 +78,7 @@ import {
   readCurrentState,
   maskDeployedNonAttributeKeys,
 } from './cloud-control/read.js';
+import { rdsOptionGroupDriftUnorderedPaths } from './rds-option-group-patch.js';
 import { enrichResourceAttributes } from './cloud-control/enrich.js';
 import {
   buildCodeDeployAliasClients,
@@ -568,6 +569,15 @@ export class CloudControlProvider implements ResourceProvider {
 
   isSparseAttributeMap(attributes: Record<string, unknown>, physicalId: string): boolean {
     return isSparseAttributeMap.call(this, attributes, physicalId);
+  }
+
+  /**
+   * Unordered drift arrays of a Cloud Control-routed record. Only
+   * `AWS::RDS::OptionGroup` declares any (go-to-k/cdkd#7238): RDS lists an
+   * option's settings in its own order, which changes after a modify.
+   */
+  getDriftUnorderedPaths(resourceType: string): string[] {
+    return rdsOptionGroupDriftUnorderedPaths(resourceType);
   }
 
   readCcResourceModel(

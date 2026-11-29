@@ -46,6 +46,7 @@ import {
   type NonModifiableOptionSettings,
 } from '../../../src/provisioning/rds-option-group-patch.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
+import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 
 const OG = 'AWS::RDS::OptionGroup';
 const PLUGIN = 'MARIADB_AUDIT_PLUGIN';
@@ -339,5 +340,34 @@ describe('CloudControlProvider.update wiring: AWS::RDS::OptionGroup (go-to-k/cdk
     expect(rdsConfigs).toHaveLength(0);
     const sent = (sentPatch![0]!.value as Record<string, unknown>[])[0]!['OptionSettings'];
     expect(sent).toContainEqual({ Value: 'ON', Name: 'SERVER_AUDIT_LOGGING' });
+  });
+});
+
+describe('drift compare: AWS::RDS::OptionGroup settings are unordered (go-to-k/cdkd#7238)', () => {
+  // The order RDS answered after a ModifyOptionGroup (measured): the same
+  // settings as the deploy-time snapshot, reordered.
+  const ORDER = [0, 2, 3, 5, 6, 7, 8, 4, 1];
+  function reordered(events: string): Record<string, unknown> {
+    const s = settings(events);
+    return { ...model(events), OptionConfigurations: [option(ORDER.map((i) => s[i]!))] };
+  }
+  const drift = (state: Record<string, unknown>, aws: Record<string, unknown>) =>
+    calculateResourceDrift(state, aws, {
+      unorderedPaths: new CloudControlProvider().getDriftUnorderedPaths(OG),
+      resourceType: OG,
+    });
+
+  it('reads a reordered OptionSettings list as no drift', () => {
+    expect(drift(model('CONNECT'), reordered('CONNECT'))).toEqual([]);
+  });
+
+  it('still reports a changed setting value', () => {
+    expect(drift(model('CONNECT'), reordered('CONNECT,QUERY')).map((d) => d.path)).toEqual([
+      'OptionConfigurations',
+    ]);
+  });
+
+  it('declares no unordered path for any other Cloud Control-routed type', () => {
+    expect(new CloudControlProvider().getDriftUnorderedPaths('AWS::RDS::DBParameterGroup')).toEqual([]);
   });
 });
