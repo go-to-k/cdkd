@@ -580,7 +580,8 @@ vpc-lambda	2026-11-29T01:27:38Z	PASS	823	verify.sh	rc ok, orph clean; at f8cf77d
 vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 vpc-lookup	2026-11-05T10:15:28Z	PASS	25	standard	deploy+destroy rc 0, AlwaysMissingLookup=latest, orph clean (#5811 round 3)
 vpc-nat-gateway	2026-11-29T05:09:30Z	PASS	2037	verify.sh	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
-wafv2	2026-11-28T19:52:02Z	PASS	287	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+wafv2	2026-11-29T07:03:29Z	PASS	283	verify.sh	#7262 sha a5210559c; rc ok, orph clean (verify.sh asserts)
+wafv2-sets-update	2026-11-29T07:03:29Z	PASS	135	verify.sh	#7262 sha a5210559c; rc ok, orph clean (verify.sh asserts)
 wait-condition-ec2-signal	2026-11-26T05:45:44Z	PASS	276	verify.sh	rc ok, orph clean
 wait-condition-handle	2026-11-20T18:28:25Z	PASS	90	verify.sh	rc ok, orph clean; #6704 placeholder untouched (us-east-1)
 wide-independent	2026-11-28T18:09:29Z	PASS	1439	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
