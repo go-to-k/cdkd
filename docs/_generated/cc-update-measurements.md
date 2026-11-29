@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **95**
+- Types: **96**
 - clean: **65**
-- refuses: **12**
+- refuses: **13**
 - no-mutable-property: **18**
 - not-measured: **0**
 
@@ -23,8 +23,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one in neither the table nor the frozen not-yet-measured list below, which only shrinks.
 
 - Population: **181**
-- Measured: **56**
-- Not yet measured (frozen): **125**
+- Measured: **57**
+- Not yet measured (frozen): **124**
 
 <details><summary>Not yet measured</summary>
 
@@ -123,7 +123,6 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::Logs::QueryDefinition
 - AWS::Logs::ResourcePolicy
 - AWS::Logs::Transformer
-- AWS::RDS::OptionGroup
 - AWS::Route53::DNSSEC
 - AWS::Route53::HealthCheck
 - AWS::Route53::KeySigningKey
@@ -239,6 +238,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::OpenSearchService::Domain | refuses | AccessPolicies (UpdateDomainConfig) | `cc-read-back-default-paths` | #6676 | 2026-11-20 | read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults |
 | AWS::RDS::DBClusterParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::RDS::DBParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |
+| AWS::RDS::OptionGroup | refuses | OptionConfigurations SERVER_AUDIT_EVENTS (ModifyOptionGroup) | `rds-option-group-patch` | #7238 | 2026-11-29 | drift --revert sent read-back settings RDS refuses: non-modifiable (SERVER_AUDIT_LOGGING) and valueless ones |
 | AWS::Redshift::Cluster | clean | AutomatedSnapshotRetentionPeriod (ModifyCluster) |  | #6676 | 2026-11-20 |  |
 | AWS::ResourceGroups::Group | clean | Description (UpdateGroup); ResourceQuery tag value (UpdateGroupQuery) |  | #6676 | 2026-11-20 |  |
 | AWS::S3::AccessPoint | clean | Policy action list (PutAccessPointPolicy) |  | #6676 | 2026-11-20 |  |

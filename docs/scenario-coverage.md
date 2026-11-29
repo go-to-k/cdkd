@@ -397,6 +397,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`rds-express-cluster`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-express-cluster/)
 - [`rds-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-fix-forward-orphan/)
 - [`rds-multiaz-cluster`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-multiaz-cluster/)
+- [`rds-option-group-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-option-group-revert/)
 - [`recreate-mixed-direction`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/recreate-mixed-direction/)
 - [`recreate-nested-logical-id-collision`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/recreate-nested-logical-id-collision/)
 - [`recreate-parent-child-permission`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/recreate-parent-child-permission/)
