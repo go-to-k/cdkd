@@ -513,6 +513,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::Events::Connection',
+    probe: 'Description (UpdateConnection)',
+    result: 'clean',
+    issue: 7240,
+    measured: '2026-11-29',
+    note: 'BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240)',
+  },
+  {
     type: 'AWS::GuardDuty::Detector',
     probe: 'any change of a detector declaring Features (UpdateDetector)',
     result: 'refuses',
@@ -850,7 +858,6 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::ElasticLoadBalancing::LoadBalancer',
   'AWS::ElasticLoadBalancingV2::TrustStore',
   'AWS::ElasticLoadBalancingV2::TrustStoreRevocation',
-  'AWS::Events::Connection',
   'AWS::Events::EventBusPolicy',
   'AWS::GlobalAccelerator::Accelerator',
   'AWS::GlobalAccelerator::EndpointGroup',
@@ -903,4 +910,4 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
 ];
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 124;
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 123;

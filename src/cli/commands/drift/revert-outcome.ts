@@ -31,7 +31,7 @@ import {
   preserveLiveValuesAtMaskedLeaves,
 } from './revert-live-values.js';
 import { buildRevertNewProperties, driftAbsentMeansDefaultKeys } from './revert-payload.js';
-import { withDeclaredWriteOnlyValues } from './revert-write-only.js';
+import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
@@ -146,6 +146,14 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           refusedBaselineRemedy(stateResource) ??
           'Deploy a change to this resource to restore a baseline first.'
         }`
+    );
+    return;
+  }
+  // go-to-k/cdkd#7240: the plan printed the same refusal. Nothing was sent.
+  if (args.writeOnlyLookupFailed) {
+    tally.totalUnresolvable++;
+    logger.warn(
+      safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ${writeOnlyLookupFailedReason(outcome.resourceType)}`
     );
     return;
   }

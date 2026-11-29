@@ -1,7 +1,7 @@
 {
   "summary": {
-    "types": 96,
-    "clean": 65,
+    "types": 97,
+    "clean": 66,
     "refuses": 13,
     "no-mutable-property": 18,
     "not-measured": 0
@@ -460,6 +460,14 @@
       "measured": "2026-11-20"
     },
     {
+      "type": "AWS::Events::Connection",
+      "probe": "Description (UpdateConnection)",
+      "result": "clean",
+      "issue": 7240,
+      "measured": "2026-11-29",
+      "note": "BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240)"
+    },
+    {
       "type": "AWS::GuardDuty::Detector",
       "probe": "any change of a detector declaring Features (UpdateDetector)",
       "result": "refuses",
@@ -711,7 +719,7 @@
   ],
   "population": {
     "types": 181,
-    "measured": 57,
+    "measured": 58,
     "notYetMeasured": [
       "AWS::ApiGateway::BasePathMapping",
       "AWS::ApiGateway::DomainName",
@@ -787,7 +795,6 @@
       "AWS::ElasticLoadBalancing::LoadBalancer",
       "AWS::ElasticLoadBalancingV2::TrustStore",
       "AWS::ElasticLoadBalancingV2::TrustStoreRevocation",
-      "AWS::Events::Connection",
       "AWS::Events::EventBusPolicy",
       "AWS::GlobalAccelerator::Accelerator",
       "AWS::GlobalAccelerator::EndpointGroup",

@@ -12,8 +12,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **96**
-- clean: **65**
+- Types: **97**
+- clean: **66**
 - refuses: **13**
 - no-mutable-property: **18**
 - not-measured: **0**
@@ -23,8 +23,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one in neither the table nor the frozen not-yet-measured list below, which only shrinks.
 
 - Population: **181**
-- Measured: **57**
-- Not yet measured (frozen): **124**
+- Measured: **58**
+- Not yet measured (frozen): **123**
 
 <details><summary>Not yet measured</summary>
 
@@ -102,7 +102,6 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::ElasticLoadBalancing::LoadBalancer
 - AWS::ElasticLoadBalancingV2::TrustStore
 - AWS::ElasticLoadBalancingV2::TrustStoreRevocation
-- AWS::Events::Connection
 - AWS::Events::EventBusPolicy
 - AWS::GlobalAccelerator::Accelerator
 - AWS::GlobalAccelerator::EndpointGroup
@@ -221,6 +220,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::ElasticLoadBalancingV2::ListenerRule | refuses | Actions with path / host Conditions untouched (ModifyRule) | `elbv2-listener-rule-patch` | #6663 | 2026-11-20 | Read model carries Values and PathPatternConfig for the same condition |
 | AWS::EventSchemas::Discoverer | clean | Description (UpdateDiscoverer) |  | #6676 | 2026-11-20 |  |
 | AWS::Events::ApiDestination | clean | Description (UpdateApiDestination) |  | #6676 | 2026-11-20 |  |
+| AWS::Events::Connection | clean | Description (UpdateConnection) |  | #7240 | 2026-11-29 | BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240) |
 | AWS::GuardDuty::Detector | refuses | any change of a detector declaring Features (UpdateDetector) | `guardduty-detector-patch` | #4910 | 2026-10-14 |  |
 | AWS::HealthImaging::Datastore | no-mutable-property | none: DatastoreName, KmsKeyArn and Tags createOnly, the rest read-only, no update handler (not deployed) |  | #6676 | 2026-11-20 |  |
 | AWS::ImageBuilder::InfrastructureConfiguration | refuses | Description (UpdateInfrastructureConfiguration) | `cc-read-back-empty-keys` | #6569 | 2026-11-18 | Read-back empty ResourceTags |

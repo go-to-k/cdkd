@@ -135,6 +135,11 @@ as `AuthParameters` is reverted to the recorded state, including a value you
 took with `--accept`. The plan lists those properties on a line starting
 `+ also sends the template's write-only fields of`.
 
+To know which fields are write-only, cdkd reads the type's schema
+(`cloudformation:DescribeType`). When that read fails twice, for example under
+heavy throttling or without the permission, the resource is not reverted: the
+plan and the run say so, and the run exits `2`. Re-run the revert.
+
 A value that holds a dynamic reference (`{{resolve:...}}`) is sent resolved and
 stays masked in the output. When cdkd cannot resolve it, it warns and sends
 nothing for that property. When the field sits in a list whose items cannot be
