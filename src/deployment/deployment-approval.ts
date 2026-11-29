@@ -40,7 +40,10 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
  *   nested row's CREATE or DELETE is still asked here — a deleted child runs no
  *   engine to ask.
  *
- * A nested child asks from inside its parent row's provider call, so the row's
+ * A nested child asks from inside its parent row's provider call; until it has,
+ * the parent starts none of the rows that row does not wait on
+ * (`execute/nested-approval-hold.ts`, go-to-k/cdkd#7312), so a declined child
+ * leaves them untouched. The row's
  * deadline (and every one enclosing it) is paused while the question is open.
  * One that already expired before the question (the child's own load and diff
  * outlived it) refuses without asking: the parent has failed, so a "yes"

@@ -71,6 +71,7 @@ const AUDITED_MEMBERS = [
   'onFirstDeployLeftNoRecord', // self-scoped: the registry release returns early on a mismatch (#4705)
   'parentStackInfo', // overwritten by the spread site, must describe THIS child
   'onDestructivePlan', // overwritten to undefined by the spread site: the top-level check covers children (#4705)
+  'onApprovalSettled', // overwritten by the spread site with THIS row's release, so a grandchild never releases its grandparent's hold (#7312)
   'crossPrefixHolder', // inherited: called with the CHILD's own stack name by its automatic rollback; a child never settles (#4705 R6-2)
   'eventRecorder', // carries the top-level run's stack name, by design
   'consumerCleanupQueue', // inherited: its cleanup is read only by a ROOT engine (#7012); a child's pass waits in the root's queue (#7209)

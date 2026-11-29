@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# verify.sh — `cdkd deploy --require-approval` with a nested stack against real
+# AWS (issue #7312).
+#
+# A parent with two SSM parameters and a nested stack (see
+# lib/nested-approval-order-stack.ts): `Input` feeds the nested stack's
+# parameter, `Marker` is a sibling the nested stack does not wait on. In v2
+# every value changes and the nested stack's role policy gains a statement,
+# which broadens. Every command runs with stdin closed (no terminal):
+#   1. deploy v1;
+#   2. v2 under --require-approval=broadening --no-rollback: the nested stack
+#      refuses, `Marker` is untouched (before the fix it was updated while the
+#      nested stack asked, and kept), `Input` ran first (the nested stack's
+#      plan reads it) and the role policy is unchanged;
+#   3. the same with the automatic rollback: `Marker` is still untouched;
+#   4. `--yes` deploys v2: `Marker`, `Input` and the policy all move;
+#   5. destroy.
+set -euo pipefail
+
+# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
+# gone_probe returns 0 when the probe fails with a not-found error (resource
+# confirmed gone), 1 when the probe succeeds (resource still exists), and
+# hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+# ---------------------------------------------------------------------------
+
+cd "$(dirname "$0")"
+
+STACK="CdkdNestedApprovalOrderExample"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+ROLE="cdkd-integ-7312-child"
+INPUT="/cdkd-integ-7312/input"
+MARKER="/cdkd-integ-7312/marker"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+LOG="${TMPDIR:-/tmp}/cdkd-7312-nested-approval.$$.log"
+
+if [ -z "${STATE_BUCKET:-}" ]; then
+  echo "FAIL: STATE_BUCKET must be set" >&2
+  exit 1
+fi
+if [ ! -f "${LOCAL_DIST}" ]; then
+  echo "FAIL: ${LOCAL_DIST} not found; run 'vp run build' first" >&2
+  exit 1
+fi
+
+cleanup() {
+  if [ "${CLEANED_UP:-0}" = "1" ]; then
+    return 0
+  fi
+  CLEANED_UP=1
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  rm -f "${LOG}"
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  # By name, for what a failed run left outside any state record.
+  for p in $(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text 2>/dev/null); do
+    aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${p}" >/dev/null 2>&1
+  done
+  aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${INPUT}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${MARKER}" >/dev/null 2>&1 || true
+  aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
+  aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+  set -eu
+}
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+cleanup
+CLEANED_UP=0
+
+# Runs a cdkd command with stdin closed (no terminal), capturing its exit code
+# into RC and its combined output into ${LOG}.
+run_cdkd() {
+  RC=0
+  node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    </dev/null >"${LOG}" 2>&1 || RC=$?
+}
+
+expect_rc() { # usage: expect_rc <code> <what>
+  if [ "${RC}" != "$1" ]; then
+    echo "FAIL: $2: expected exit $1, got ${RC}" >&2
+    cat "${LOG}" >&2
+    exit 1
+  fi
+}
+
+expect_log() { # usage: expect_log <fixed string>
+  if ! grep -qF -- "$1" "${LOG}"; then
+    echo "FAIL: output lacks: $1" >&2
+    cat "${LOG}" >&2
+    exit 1
+  fi
+}
+
+expect_param() { # usage: expect_param <name> <value>
+  local got
+  got="$(aws ssm get-parameter --name "$1" --query 'Parameter.Value' --output text)" || return 1
+  if [ "${got}" != "$2" ]; then
+    echo "FAIL: parameter $1 is '${got}', expected '$2'" >&2
+    cat "${LOG}" >&2
+    exit 1
+  fi
+}
+
+# Every inline policy document on the nested stack's role, as AWS holds it.
+role_policies() {
+  local names
+  names="$(aws iam list-role-policies --role-name "${ROLE}" --query 'PolicyNames' --output text)" || return 1
+  for p in ${names}; do
+    aws iam get-role-policy --role-name "${ROLE}" --policy-name "${p}" \
+      --query 'PolicyDocument' --output json || return 1
+  done
+}
+
+expect_policy() { # usage: expect_policy present|absent <action>
+  local docs
+  docs="$(role_policies)" || return 1
+  if [ -z "${docs}" ]; then
+    echo "FAIL: no inline policy found on ${ROLE}" >&2
+    exit 1
+  fi
+  if grep -qF -- "$2" <<<"${docs}"; then
+    [ "$1" = present ] && return 0
+  else
+    [ "$1" = absent ] && return 0
+  fi
+  echo "FAIL: ${ROLE}'s policy: $2 expected $1" >&2
+  printf '%s\n' "${docs}" >&2
+  exit 1
+}
+
+unset CDKD_TEST_UPDATE
+REFUSAL="requires approval (--require-approval=broadening), but stdin is not interactive"
+
+echo "==> Phase 1: deploy v1"
+run_cdkd deploy "${STACK}"
+expect_rc 0 "first deploy"
+expect_param "${INPUT}" input-v1
+expect_param "${MARKER}" marker-v1
+expect_policy present sqs:GetQueueUrl
+expect_policy absent s3:GetObject
+
+echo "==> Phase 2: the nested stack refuses under --no-rollback; Marker is untouched"
+CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening --no-rollback
+expect_rc 1 "v2 deploy refused by the nested stack"
+expect_log "${STACK}~Child"
+expect_log "${REFUSAL}"
+expect_param "${MARKER}" marker-v1
+# The nested stack's parameter is read before it asks.
+expect_param "${INPUT}" input-v2
+expect_policy absent s3:GetObject
+
+echo "==> Phase 3: the same with the automatic rollback"
+CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening
+expect_rc 1 "v2 deploy refused by the nested stack, rolled back"
+expect_log "${REFUSAL}"
+expect_param "${MARKER}" marker-v1
+expect_policy absent s3:GetObject
+
+echo "==> Phase 4: --yes deploys v2"
+CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening --yes
+expect_rc 0 "v2 deploy with --yes"
+expect_param "${INPUT}" input-v2
+expect_param "${MARKER}" marker-v2
+expect_policy present s3:GetObject
+
+echo "==> Phase 5: destroy"
+CDKD_TEST_UPDATE=v2 node "${LOCAL_DIST}" destroy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "role ${ROLE} still exists after destroy" \
+  aws iam get-role --role-name "${ROLE}"
+assert_gone "parameter ${INPUT} still exists after destroy" \
+  aws ssm get-parameter --name "${INPUT}"
+assert_gone "parameter ${MARKER} still exists after destroy" \
+  aws ssm get-parameter --name "${MARKER}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+
+trap - EXIT INT TERM
+rm -f "${LOG}"
+echo "[verify] PASS — deploy --require-approval holds a parent's rows until its nested stack has asked"

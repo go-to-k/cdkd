@@ -1,0 +1,42 @@
+import * as cdk from 'aws-cdk-lib';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
+import type { Construct } from 'constructs';
+
+// CDKD_TEST_UPDATE=v2: every value moves to v2 and the nested stack's role
+// policy gains an `s3:GetObject` statement, which broadens.
+const V2 = process.env['CDKD_TEST_UPDATE'] === 'v2';
+const VERSION = V2 ? 'v2' : 'v1';
+
+/** The nested stack: a role whose policy broadens in v2, fed a parameter from its parent. */
+class Child extends cdk.NestedStack {
+  constructor(scope: Construct, id: string, props: cdk.NestedStackProps & { input: string }) {
+    super(scope, id, props);
+    const role = new iam.Role(this, 'ChildRole', {
+      roleName: 'cdkd-integ-7312-child',
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+      description: props.input,
+    });
+    role.addToPolicy(new iam.PolicyStatement({ actions: ['sqs:GetQueueUrl'], resources: ['*'] }));
+    if (V2) role.addToPolicy(new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: ['*'] }));
+  }
+}
+
+/**
+ * go-to-k/cdkd#7312: `Input` is what the nested stack reads (its parameter),
+ * `Marker` is a sibling the nested stack does not wait on.
+ */
+export class NestedApprovalOrderStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const input = new ssm.StringParameter(this, 'Input', {
+      parameterName: '/cdkd-integ-7312/input',
+      stringValue: `input-${VERSION}`,
+    });
+    new ssm.StringParameter(this, 'Marker', {
+      parameterName: '/cdkd-integ-7312/marker',
+      stringValue: `marker-${VERSION}`,
+    });
+    new Child(this, 'Child', { input: input.stringValue });
+  }
+}

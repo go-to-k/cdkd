@@ -570,8 +570,18 @@ export interface DeployEngineOptions {
    * return, so a dry run never asks. A nested child engine inherits both
    * members through the options spread and asks for its own changes when the
    * parent reaches its row; declining fails that row like any other failure.
+   * While a question can be asked, the parent starts no row its nested rows
+   * do not wait on until each child has asked (go-to-k/cdkd#7312), so a
+   * declined child leaves those rows untouched.
    */
   requireApproval?: RequireApprovalLevel;
+
+  /**
+   * go-to-k/cdkd#7312: a nested child's signal to its parent's deploy that its
+   * approval question, and every one its own nested rows ask, is behind it.
+   * Set per row by `NestedStackProvider` (never inherited); called once.
+   */
+  onApprovalSettled?: (() => void) | undefined;
 
   /**
    * Asks the operator whether to deploy. Resolves `false` to abort the stack's

@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { getLogger } from '../utils/logger.js';
 import { phaseTimingsEnabled, recordPhase } from '../utils/phase-timings.js';
+import { safeMsg } from '../utils/display-safe.js';
 
 export type DagNodeState = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 
@@ -61,12 +63,99 @@ export class DagExecutor<T = unknown> {
    */
   private readonly timingScope: string | undefined;
 
+  /**
+   * go-to-k/cdkd#7312: a HOLD. While it is closed, a pending node that is
+   * neither a gate node (`isGate`) nor a transitive dependency of one is not
+   * dispatched. Gates and their dependencies are read from the registered
+   * nodes at each dispatch, so a node added during the run (a lost child, a
+   * promoted reader) is held too unless a gate waits on it. The hold opens
+   * once every gate node is released ({@link releaseGate}) or completed, and
+   * stays open; a gate node that fails or is skipped unreleased skips the held
+   * nodes instead. Unset, nothing is held.
+   */
+  private hold:
+    | {
+        isGate: (node: DagNode<T>) => boolean;
+        released: Set<string>;
+        opened: Promise<void>;
+        open: () => void;
+        isOpen: boolean;
+      }
+    | undefined;
+
+  /**
+   * Re-runs the dispatch loop of the `execute` in progress, in that
+   * `execute`'s own async context: a release arrives from inside a nested
+   * child's engine, whose stack scope a dispatched node must not inherit.
+   */
+  private redispatch: (() => void) | undefined;
+
   constructor(timingScope?: string) {
     this.timingScope = timingScope;
   }
 
   add(node: DagNode<T>): void {
     this.nodes.set(node.id, node);
+  }
+
+  /** go-to-k/cdkd#7312: install the hold (see {@link hold}). Set before {@link execute}. */
+  holdUntilReleased(isGate: (node: DagNode<T>) => boolean): void {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    this.hold = { isGate, released: new Set(), opened, open, isOpen: false };
+  }
+
+  /** go-to-k/cdkd#7312: the gate node `id` no longer holds anything back. */
+  releaseGate(id: string): void {
+    const hold = this.hold;
+    if (hold === undefined || hold.isOpen) return;
+    const node = this.nodes.get(id);
+    if (node === undefined || !hold.isGate(node)) return;
+    hold.released.add(id);
+    this.redispatch?.();
+  }
+
+  /**
+   * go-to-k/cdkd#7312: resolves once the hold opens (every gate node released,
+   * or settled without failing); at once when nothing is held. Never resolves
+   * when a gate node fails first.
+   */
+  holdOpened(): Promise<void> {
+    return this.hold?.opened ?? Promise.resolve();
+  }
+
+  /**
+   * The hold's verdict, plus the ids it lets through while closed (the gate
+   * nodes and everything they transitively depend on).
+   */
+  private holdVerdict(): { verdict: 'open' | 'closed' | 'failed'; passes: Set<string> } {
+    const hold = this.hold;
+    const passes = new Set<string>();
+    if (hold === undefined || hold.isOpen) return { verdict: 'open', passes };
+    let verdict: 'open' | 'closed' | 'failed' = 'open';
+    const walk = (id: string): void => {
+      if (passes.has(id)) return;
+      passes.add(id);
+      for (const dep of this.nodes.get(id)?.dependencies ?? []) {
+        if (this.nodes.has(dep)) walk(dep);
+      }
+    };
+    for (const node of this.nodes.values()) {
+      if (!hold.isGate(node)) continue;
+      walk(node.id);
+      if (hold.released.has(node.id)) continue;
+      // Finish the walk first: `passes` must hold every gate's dependencies.
+      if (node.state === 'failed' || node.state === 'skipped') verdict = 'failed';
+      else if (node.state !== 'completed' && verdict === 'open') verdict = 'closed';
+    }
+    if (verdict === 'failed') return { verdict, passes };
+    if (verdict === 'open') {
+      hold.isOpen = true;
+      hold.open();
+    }
+    return { verdict, passes };
   }
 
   /**
@@ -146,11 +235,22 @@ export class DagExecutor<T = unknown> {
         // fixed point, so transitive dependents propagate within a single
         // dispatch (e.g., A→B→C where A failed must mark BOTH B and C as
         // skipped, regardless of node insertion order).
+        // go-to-k/cdkd#7312: held nodes wait for the gate, and are skipped
+        // (with what depends on them) when a gate node failed before
+        // releasing them.
+        let hold!: ReturnType<DagExecutor<T>['holdVerdict']>;
         let changed = true;
         while (changed) {
           changed = false;
+          hold = this.holdVerdict();
           for (const node of this.nodes.values()) {
             if (node.state !== 'pending') continue;
+            if (hold.verdict === 'failed' && !hold.passes.has(node.id)) {
+              node.state = 'skipped';
+              changed = true;
+              this.logger.debug(safeMsg`Skipped ${node.id}: a nested stack it waited on failed`);
+              continue;
+            }
             const hasFailedDep = [...node.dependencies].some((depId) => {
               const dep = this.nodes.get(depId);
               return dep && (dep.state === 'failed' || dep.state === 'skipped');
@@ -167,6 +267,7 @@ export class DagExecutor<T = unknown> {
         const ready: DagNode<T>[] = [];
         for (const node of this.nodes.values()) {
           if (node.state !== 'pending') continue;
+          if (hold.verdict === 'closed' && !hold.passes.has(node.id)) continue;
           const depsReady = [...node.dependencies].every((depId) => {
             const dep = this.nodes.get(depId);
             return !dep || dep.state === 'completed';
@@ -223,6 +324,7 @@ export class DagExecutor<T = unknown> {
           // execute() rejects. Don't change to "reject as soon as errors[] is
           // non-empty" without revisiting the deploy-engine catch path.
           if (errors.length > 0) {
+            this.redispatch = undefined;
             reject(errors[0]!.error);
             return;
           }
@@ -231,6 +333,7 @@ export class DagExecutor<T = unknown> {
             const pending = [...this.nodes.values()]
               .filter((n) => n.state === 'pending')
               .map((n) => n.id);
+            this.redispatch = undefined;
             reject(
               new Error(
                 `Deadlock detected: ${pending.length} node(s) stuck with unresolvable dependencies (${pending.join(', ')})`
@@ -238,10 +341,14 @@ export class DagExecutor<T = unknown> {
             );
             return;
           }
+          this.redispatch = undefined;
           resolve();
         }
       };
 
+      // go-to-k/cdkd#7312: a release re-dispatches in THIS context.
+      const ownContext = AsyncLocalStorage.snapshot();
+      this.redispatch = () => ownContext(dispatch);
       dispatch();
     });
   }

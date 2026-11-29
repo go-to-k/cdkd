@@ -2559,6 +2559,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-approval-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-child-first-deploy-failure",
       "annotated": false,
       "scenarios": []
@@ -4681,6 +4686,7 @@
     "neptune-cluster-port",
     "neptune-fix-forward-orphan",
     "neptune-restore",
+    "nested-approval-order",
     "nested-child-first-deploy-failure",
     "nested-cleanup-at-root",
     "nested-old-copy-retry",

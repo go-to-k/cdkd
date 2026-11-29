@@ -46,6 +46,7 @@ import { withTemplateDependencies } from './record-shape.js';
 import { type ReportedCreateToSettle, recordUnsettledMarks } from './execute/helpers.js';
 import { enqueueLostChildren } from './execute/lost-children.js';
 import { provisionCreateUpdateNode } from './execute/provision-node.js';
+import { holdForNestedApprovals } from './execute/nested-approval-hold.js';
 import {
   type QueuedRemovalMode,
   cleanupPassFlusher,
@@ -325,6 +326,8 @@ async function executeDeploymentBody(
       createUpdateIds.push(id);
     }
 
+    // A nested child with nothing to provision has no nested row to wait on.
+    if (createUpdateIds.length === 0) engine.options.onApprovalSettled?.();
     if (createUpdateIds.length > 0) {
       engine.logger.info(
         safeMsg`${cyan('Deploying')} ${cyan(createUpdateIds.length)} resource(s) (DAG: ${executionLevels.length} levels, max parallel: ${concurrency})`
@@ -371,12 +374,22 @@ async function executeDeploymentBody(
         });
       }
 
+      // go-to-k/cdkd#7312: nothing a nested row does not wait on starts
+      // before that row's child has asked for its approval.
+      const approvalHold = holdForNestedApprovals(
+        engine.options,
+        createUpdates,
+        createUpdateIds,
+        changes
+      );
       const provisionNode = (node: { id: string; data: ResourceChange }): Promise<void> =>
-        provisionCreateUpdateNode(
-          run,
-          createUpdates,
-          (executor) => enqueueLostChildren(run, executor),
-          node
+        approvalHold(node, () =>
+          provisionCreateUpdateNode(
+            run,
+            createUpdates,
+            (executor) => enqueueLostChildren(run, executor),
+            node
+          )
         );
 
       try {
