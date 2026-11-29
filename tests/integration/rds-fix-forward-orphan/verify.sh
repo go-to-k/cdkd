@@ -88,6 +88,12 @@ CLI="node ${REPO_ROOT}/dist/cli.js"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 CALLER_USERID="$(aws sts get-caller-identity --query UserId --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
+# The #2319 account-id checks blank this name first (#7309); one inside the
+# account id would blank AWS's `arn:aws:sts::<account>:` with it.
+case "${ACCOUNT_ID}" in *"${STATE_BUCKET}"*)
+  echo "[verify] FAIL: precondition -- STATE_BUCKET is part of the account id, so the #2319 account-id checks cannot tell AWS's text from it" >&2
+  exit 1 ;;
+esac
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
