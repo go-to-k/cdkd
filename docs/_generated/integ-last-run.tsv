@@ -401,7 +401,7 @@ nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc o
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-stack-rollback	2026-11-29T12:35:34Z	PASS	104	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack-secret	2026-11-29T20:15:47Z	PASS	305	verify.sh	#7330 2e217ae71 rc ok, orph clean
+nested-stack-secret	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-11-28T19:04:50Z	PASS	331	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
@@ -520,14 +520,14 @@ schema-v6-to-v7-migration	2026-11-29T12:49:16Z	PASS	57	verify.sh	rc ok, orph cle
 schema-v7-to-v8-migration	2026-11-29T11:38:43Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v8-to-v9-migration	2026-11-29T10:56:07Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v9-to-v10-migration	2026-11-29T11:27:07Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
-scrub-nested-child	2026-11-29T20:15:47Z	PASS	155	verify.sh	#7330 2e217ae71 rc ok, orph clean
+scrub-nested-child	2026-11-29T20:24:38Z	PASS	150	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 sdk-ccapi-crossref	2026-11-29T12:31:56Z	PASS	128	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-to-cc-autoroute	2026-11-29T11:15:28Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-11-29T09:33:01Z	PASS	1042	verify.sh	rc ok, orph clean; #7208 full sweep
-secret-substring-literal	2026-11-29T20:15:47Z	PASS	136	verify.sh	#7330 2e217ae71 rc ok, orph clean
-secrets-array-nested	2026-11-29T20:15:47Z	PASS	316	verify.sh	#7330 2e217ae71 rc ok, orph clean
+secret-substring-literal	2026-11-29T20:24:38Z	PASS	90	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
+secrets-array-nested	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 secrets-dynamic-ref	2026-11-29T20:15:47Z	PASS	751	verify.sh	#7330 2e217ae71 rc ok, orph clean
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 secretsmanager-replica-rekey	2026-11-29T12:42:04Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
