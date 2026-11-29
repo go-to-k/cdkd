@@ -93,7 +93,8 @@ wait_queue_gone() { # usage: wait_queue_gone "<leak description>" <queue-name>
 }
 
 # Receive one message whose body is $2 from queue $1, polling until a 90 s
-# deadline; RECEIVED_HANDLE holds the match's receipt handle.
+# deadline; RECEIVED_HANDLE holds the match's receipt handle (the last copy
+# in the response: only the newest handle of a message deletes it).
 # Issue #7306: this used to poll 3 times with --visibility-timeout 0. A
 # message left visible answers every long poll at once, and SQS can return it
 # up to 10 times in one response, so the 3 polls ended in ~3 s showing only
@@ -111,7 +112,7 @@ receive_body() {
   while [ "$(date +%s)" -lt "${deadline}" ]; do
     handle=$(aws sqs receive-message --queue-url "${url}" --region "${REGION}" \
       --wait-time-seconds 20 --max-number-of-messages 10 --visibility-timeout 30 \
-      --query "Messages[?Body=='${want}'] | [0].ReceiptHandle" --output text) || return 1
+      --query "Messages[?Body=='${want}'] | [-1].ReceiptHandle" --output text) || return 1
     if [ -n "${handle}" ] && [ "${handle}" != "None" ]; then
       RECEIVED_HANDLE="${handle}"
       return 0
@@ -199,7 +200,8 @@ CREATED1=$(queue_created "${QUEUE_A_URL}")
 receive_body "${QUEUE_A_URL}" "kept-before-6712" || { echo "FAIL: the message queued before the failed deploy is gone (issue #6712)" >&2; exit 1; }
 # Issue #7306: delete it with the handle just received, so the delivery check
 # below reads a queue holding only what the topic delivers.
-aws sqs delete-message --queue-url "${QUEUE_A_URL}" --region "${REGION}" --receipt-handle "${RECEIVED_HANDLE}"
+aws sqs delete-message --queue-url "${QUEUE_A_URL}" --region "${REGION}" --receipt-handle "${RECEIVED_HANDLE}" ||
+  { echo "FAIL: could not delete the kept message from ${QUEUE_A_URL}" >&2; exit 1; }
 [ "$(topic_lists_queue "${TOPIC_A_ARN}" "${QUEUE_A_ARN}")" = "1" ] || { echo "FAIL: topic ${TOPIC_A_ARN} lost the queue's subscription across the failed deploy (issue #6712)" >&2; exit 1; }
 aws sns publish --topic-arn "${TOPIC_A_ARN}" --region "${REGION}" --message "delivered-after-6712" >/dev/null
 receive_body "${QUEUE_A_URL}" "delivered-after-6712" || { echo "FAIL: a message published after the rollback did not reach the queue (issue #6712)" >&2; exit 1; }
