@@ -503,7 +503,6 @@ export function redactByPath(
             bagIsSameGeneration
           );
         }
-        if (keep?.(item) === true) return item;
         return unpaired !== undefined
           ? unpaired(item)
           : redactForState(item, { provenance: 'value-scan', secrets });
