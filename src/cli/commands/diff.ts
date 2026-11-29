@@ -224,7 +224,7 @@ class DeployRefusalPreviewError extends CdkdError {
 /**
  * go-to-k/cdkd#7316: the diff runs in the naming scope `cdkd deploy` sets
  * (`withSkipPrefix`, resolved from the same flag / env / cdk.json chain), so
- * each record the deploy's provider renames shows as its replacement
+ * each record the deploy renames shows as its replacement
  * (`prefixRenameIdsForPlan`). Quiet: the deprecated spellings' nag is the
  * deploy's.
  */

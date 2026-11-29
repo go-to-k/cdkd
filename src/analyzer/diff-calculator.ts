@@ -6,6 +6,7 @@ import type {
   PropertyChange,
   AttributeChange,
   ResourceState,
+  PrefixRenameDirection,
 } from '../types/state.js';
 import { getLogger, type ConsoleLogger } from '../utils/logger.js';
 import { ReplacementRulesRegistry, type ReplacementSiblings } from './replacement-rules.js';
@@ -101,7 +102,7 @@ export class DiffCalculator {
     readProvenance?: ReadProvenanceSources,
     forcedNestedChildRuns?: ReadonlySet<string>,
     updatePolicy?: boolean,
-    prefixRenames?: ReadonlySet<string>
+    prefixRenames?: ReadonlyMap<string, PrefixRenameDirection>
   ): Promise<Map<string, ResourceChange>> {
     return calculateDiff.call(
       this,

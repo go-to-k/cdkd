@@ -185,23 +185,28 @@ describe('cdkd diff previews the prefix migration renames (go-to-k/cdkd#7316)', 
     await runDiff([]);
     const text = logged.mock.calls.map((c) => String(c[0])).join('\n');
     expect(text.match(/\[requires replacement: its name drops the stack-name prefix/g)).toHaveLength(2);
-    // The provider deletes the old copy inside the same update.
+    // go-to-k/cdkd#7324: the engine creates first and deletes the old copy in
+    // the cleanup phase, so no early-delete note.
     expect(
-      text.match(/created under the new name, then the old one deleted\] — a failed deploy's rollback does not restore/g)
+      text.match(/created under the new name first, the old one deleted once the deploy succeeds, or kept under UpdateReplacePolicy: Retain\]\n/g)
     ).toHaveLength(2);
+    expect(text).not.toContain("a failed deploy's rollback does not restore");
   });
 
   it('lists both in the JSON destructiveChanges, each change carrying the reason', async () => {
     await runDiff(['--json']);
     const [node] = JSON.parse(stdout) as Array<{
-      changes: Array<{ logicalId: string; providerReplacement?: string }>;
+      changes: Array<{ logicalId: string; prefixRename?: string; providerReplacement?: string }>;
       destructiveChanges: Array<{ logicalId: string; impact: string; earlyDelete?: string }>;
     }>;
     expect(node!.destructiveChanges.map((c) => [c.logicalId, c.impact, c.earlyDelete])).toEqual([
-      ['NamedRole', 'WILL_REPLACE', 'during-deploy'],
-      ['NamedMp', 'WILL_REPLACE', 'during-deploy'],
+      ['NamedRole', 'WILL_REPLACE', undefined],
+      ['NamedMp', 'WILL_REPLACE', undefined],
     ]);
-    expect(node!.changes.every((c) => c.providerReplacement !== undefined)).toBe(true);
+    expect(node!.changes.map((c) => [c.prefixRename, c.providerReplacement])).toEqual([
+      ['drops-prefix', undefined],
+      ['drops-prefix', undefined],
+    ]);
   });
 
   it('--prefix-user-supplied-names previews the deploy that keeps the prefix: nothing destructive', async () => {

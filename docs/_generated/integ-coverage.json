@@ -11203,6 +11203,7 @@
         "depends-on-flip",
         "deploy-force-quit-rollback",
         "diff-orphan-retained-removal",
+        "diff-prefix-migration",
         "diff-superseded-old-copy",
         "drift-revert-arrays",
         "drift-sns-sibling-subscription",
@@ -11383,6 +11384,10 @@
         ],
         "diff-orphan-retained-removal": [
           "l2",
+          "literal"
+        ],
+        "diff-prefix-migration": [
+          "l1",
           "literal"
         ],
         "diff-superseded-old-copy": [

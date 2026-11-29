@@ -61,7 +61,26 @@ export interface ResourceChange {
    * `requiresReplacement`. Set by `markProviderReplacements`.
    */
   providerReplacement?: string;
+
+  /**
+   * go-to-k/cdkd#7324: the run's naming re-derives this IAM role's or managed
+   * policy's declared name in the other stack-name prefix form than the one it
+   * is recorded under (`markPrefixRenames`), so updating it renames it. The
+   * engine replaces the row create-first, as for a create-only change: the new
+   * copy first, the old one deleted in the cleanup phase, or kept under
+   * `UpdateReplacePolicy: Retain`. Its template changes carry
+   * `requiresReplacement`; a row whose only change is a `NoEcho` promotion
+   * carries none and is replaced only if the deploy sends an update.
+   */
+  prefixRename?: PrefixRenameDirection;
 }
+
+/**
+ * go-to-k/cdkd#7324: how a pending prefix rename moves the name. By default a
+ * name an earlier `--prefix-user-supplied-names` run prefixed drops the
+ * prefix; a run that keeps the prefix adds it to a name recorded as written.
+ */
+export type PrefixRenameDirection = 'drops-prefix' | 'adds-prefix';
 
 /**
  * Template-level resource attribute change (schema v5+).

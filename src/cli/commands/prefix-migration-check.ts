@@ -11,7 +11,7 @@ import {
   withSkipPrefix,
   withStackScope,
 } from '../../provisioning/resource-name.js';
-import type { StackState } from '../../types/state.js';
+import type { PrefixRenameDirection, StackState } from '../../types/state.js';
 import type { DestructiveChange } from '../../analyzer/destructive-changes.js';
 
 /**
@@ -132,7 +132,13 @@ const RENAMED_ON_UPDATE: ReadonlyMap<string, PhysicalNameShape> = new Map([
  */
 export function findPendingPrefixRenames(
   stackName: string,
-  state: StackState | undefined
+  state: StackState | undefined,
+  /**
+   * go-to-k/cdkd#7324: the other direction, for a run that keeps the prefix
+   * (`--prefix-user-supplied-names`): a declared name recorded as written,
+   * which this run's provider re-derives as `<stack>-<name>`.
+   */
+  { toPrefixed = false }: { toPrefixed?: boolean } = {}
 ): PendingRename[] {
   if (!state) return [];
 
@@ -197,18 +203,21 @@ export function findPendingPrefixRenames(
     // equals `newName`. The old code blindly stripped the prefix, mis-predicted
     // `MyStack-role` -> `role`, and forced a spurious REPLACEMENT prompt that
     // hard-failed every in-place update in non-interactive runs.
-    if (recordedName === newName) continue;
+    // `toPrefixed` swaps the two forms: the recorded name is the unprefixed one
+    // and the run derives the prefixed one.
+    const [fromName, toName] = toPrefixed ? [newName, legacyName] : [legacyName, newName];
+    if (recordedName === toName) continue;
 
     // A REPLACE pends only when the recorded name is the genuine legacy
     // auto-prefixed form AND that differs from the new (unprefixed) form.
-    if (recordedName !== legacyName) continue;
+    if (recordedName !== fromName) continue;
     if (legacyName === newName) continue; // prefix made no difference — nothing to migrate
 
     out.push({
       logicalId,
       resourceType: resource.resourceType,
       oldPhysicalId: resource.physicalId,
-      newPhysicalId: shape.withName(resource.physicalId, newName),
+      newPhysicalId: shape.withName(resource.physicalId, toName),
     });
   }
 
@@ -216,12 +225,15 @@ export function findPendingPrefixRenames(
 }
 
 /**
- * go-to-k/cdkd#7316: the logical ids of `stackName`'s pending renames, for
- * the diff calculator to mark each one it plans as an UPDATE a replacement
- * (`markPrefixRenames`), or `undefined` when the run keeps the legacy prefix
- * (`withSkipPrefix(false)`, the scope `cdkd deploy` and `cdkd diff` set from
- * `--prefix-user-supplied-names` and its env / cdk.json spellings): then a
- * provider derives the recorded name and nothing is renamed.
+ * go-to-k/cdkd#7316: the logical ids of `stackName`'s pending renames, with
+ * the way each one's name moves, for the diff calculator to mark each one it
+ * plans as an UPDATE a replacement the engine makes create-first
+ * (`markPrefixRenames`, go-to-k/cdkd#7324), or `undefined` when none pends.
+ * The run's scope (`withSkipPrefix`, which `cdkd deploy` and `cdkd diff` set
+ * from `--prefix-user-supplied-names` and its env / cdk.json spellings) picks
+ * the direction: by default a name an earlier run prefixed drops the prefix;
+ * a run that keeps the prefix adds it to a name recorded as written, as its
+ * provider derives it (go-to-k/cdkd#7324).
  *
  * Every stack, a nested child included: its engine derives names in the same
  * scope. From records alone, no AWS call.
@@ -229,10 +241,11 @@ export function findPendingPrefixRenames(
 export function prefixRenameIdsForPlan(
   stackName: string,
   state: StackState | undefined
-): ReadonlySet<string> | undefined {
-  if (!getCurrentSkipPrefix()) return undefined;
-  const ids = findPendingPrefixRenames(stackName, state).map((r) => r.logicalId);
-  return ids.length > 0 ? new Set(ids) : undefined;
+): ReadonlyMap<string, PrefixRenameDirection> | undefined {
+  const toPrefixed = !getCurrentSkipPrefix();
+  const direction: PrefixRenameDirection = toPrefixed ? 'adds-prefix' : 'drops-prefix';
+  const ids = findPendingPrefixRenames(stackName, state, { toPrefixed }).map((r) => r.logicalId);
+  return ids.length > 0 ? new Map(ids.map((id) => [id, direction])) : undefined;
 }
 
 /**
@@ -367,7 +380,7 @@ export function createPrefixMigrationGate(opts: {
     prompted: (gateStackName) => gateStackName === opts.stackName && asked,
     destructivePlan: async (gateStackName, destructive, stage) => {
       if (gateStackName !== opts.stackName) return;
-      // A ceiling (`MAY_REPLACE`) still hands the row to its provider, which renames it.
+      // A ceiling (`MAY_REPLACE`) is replaced, so renamed, if the deploy updates it.
       const replaced = new Set(
         destructive
           .filter(

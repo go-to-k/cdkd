@@ -550,7 +550,7 @@ export async function computeStackDiff(
       options.forcedNestedChildRuns,
       // go-to-k/cdkd#6437: the deploy's diff takes the same flag.
       options.updatePolicy === true,
-      // go-to-k/cdkd#7316: the renames the deploy's provider makes, in the
+      // go-to-k/cdkd#7316: the renames the deploy's prefix naming makes, in the
       // `--prefix-user-supplied-names` scope `diff.ts` sets as the deploy does.
       prefixRenameIdsForPlan(stackName, stateForDiff)
     );

@@ -75,7 +75,8 @@ const PATH_METADATA_KEY = 'aws:cdk:path';
  *   could not resolve yet, marked `inPlacePropagated` / `replacementPropagated`)
  *   is "may be replaced": only the deploy learns whether the value moves. It
  *   counts as destructive, as upstream counts `MAY_REPLACE`, since a false
- *   positive is the safe side for a gate.
+ *   positive is the safe side for a gate. So is a prefix rename
+ *   (`prefixRename`) whose only changes are `NoEcho` promotions.
  *
  * `records` is the state the diff was computed against, adopted rollback-orphan
  * records included, so a removal reads the `DeletionPolicy` the deploy will.
@@ -197,7 +198,9 @@ function destructiveImpactOf(
           return 'WILL_REPLACE';
         }
       }
-      return mayReplace ? 'MAY_REPLACE' : undefined;
+      // go-to-k/cdkd#7324: a prefix rename whose only changes are `NoEcho`
+      // promotions is replaced if the deploy sends an update at all.
+      return mayReplace || change.prefixRename !== undefined ? 'MAY_REPLACE' : undefined;
     }
     default:
       return undefined;
@@ -248,7 +251,7 @@ function plannedEarlyDelete(
     return keepsOld ? undefined : 'before-create';
   }
   if (change.providerReplacement === undefined || oldType !== change.resourceType) return undefined;
-  return providerReplacementOldDeleted(change.resourceType, change.providerReplacement);
+  return providerReplacementOldDeleted(change.resourceType);
 }
 
 /** The template resource's `aws:cdk:path` metadata, if it declares one. */

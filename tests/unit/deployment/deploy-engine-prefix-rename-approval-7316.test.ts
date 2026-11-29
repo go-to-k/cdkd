@@ -83,7 +83,8 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
     getState = vi.fn().mockResolvedValue({ state, etag: 'etag-old' });
     approve = vi.fn().mockResolvedValue(false);
     provider = {
-      create: vi.fn(),
+      // go-to-k/cdkd#7324: the engine replaces the rename create-first.
+      create: vi.fn().mockResolvedValue({ physicalId: 'my-role', attributes: {} }),
       update: vi.fn().mockResolvedValue({ physicalId: 'my-role' }),
       delete: vi.fn(),
       getAttribute: vi.fn(),
@@ -142,8 +143,8 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
         logicalId: 'NamedRole',
         resourceType: 'AWS::IAM::Role',
         impact: 'WILL_REPLACE',
-        // The provider deletes the old role inside the same update.
-        earlyDelete: 'during-deploy',
+        // go-to-k/cdkd#7324: replaced create-first, the old role deleted in
+        // the cleanup phase, so no early-delete note.
       },
     ]);
     expect(provider.update).not.toHaveBeenCalled();

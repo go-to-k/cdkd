@@ -413,11 +413,8 @@ export const EXCEPTIONS: readonly Exception[] = [
     reason:
       'the AWS::CertificateManager::Certificate replace branch runs only for a change the diff answers as a replacement (provider-replace-branches), which the engine carries out create-first with the delete deferred; only a rollback or revert replay reaches it',
   },
-  // go-to-k/cdkd#7316: a role or managed policy an earlier
-  // `--prefix-user-supplied-names` deploy named `<stack>-<name>` is renamed by
-  // its `update()` on the next update without the flag. The diff marks the row
-  // (`markPrefixRenames`, its plan note says the old copy goes during the
-  // deploy); the engine hands it to `update()` as an in-place change.
+  // go-to-k/cdkd#7316 / #7324: the rename `update()` makes when the run's
+  // stack-name prefix naming derives the declared name in the other form.
   ...(
     [
       ['iam-managed-policy/update.ts', 'AWS::IAM::ManagedPolicy'],
@@ -428,9 +425,8 @@ export const EXCEPTIONS: readonly Exception[] = [
       shape: 'provider-own-delete',
       key: `src/provisioning/providers/${path}:update`,
       count: 1,
-      kind: 'early-delete',
-      cannotDefer: `the ${type} rename a dropped stack-name prefix makes runs inside update(), which creates the new copy and deletes the old one, rather than through the engine's create-first arm: the declared name did not change, so no replacement rule marks it (a create-only change of the name itself is the engine's replacement, which defers the delete)`,
-      rollbackReports: ROLLBACK_LOSS_DURING_DEPLOY,
+      kind: 'outside-a-deploy',
+      reason: `the ${type} replace branch runs for a name change. A template change of the name is the engine's create-first replacement; a name the run's prefix naming moves is too, wherever the deploy updates the row: the diff marks it (\`markPrefixRenames\`, also on the readers an in-place replacement promotes mid-deploy), and \`routeUnplannedPrefixRename\` replaces any other update that would reach this branch on the SDK route (go-to-k/cdkd#7324); only a rollback or revert replay reaches it`,
     })
   ),
   {
