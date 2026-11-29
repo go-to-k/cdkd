@@ -29,6 +29,7 @@ import { passedSecretMacEntriesFor } from '../../../src/deployment/deploy-engine
 import {
   ensureNoEchoMacKeyForDeploy,
   resetNoEchoMacKeyCreations,
+  wasNoEchoMacKeyUsed,
 } from '../../../src/deployment/noecho-mac-key.js';
 import {
   noEchoMacKeyArnsOf,
@@ -164,9 +165,29 @@ describe('NoEchoValueMacs creates the key through ensureNoEchoMacKeyForDeploy by
       }),
     }).macs({ createKey: true });
     expect(macs?.get('A')?.keyArn).toBe(ARN);
+    // The key the run made MACs with is recorded as in use (the deploy-end notice's guard).
+    expect(wasNoEchoMacKeyUsed(ARN)).toBe(true);
     expect(info.mock.calls.map((c) => String(c[0]))).toEqual([
       'Created the NoEcho value MAC key alias/cdkd-noecho-mac in us-east-1',
     ]);
+  });
+});
+
+describe('a run that makes MACs records the key as in use', () => {
+  it('the first round, with the key already there', async () => {
+    expect(wasNoEchoMacKeyUsed(ARN)).toBe(false);
+    await new NoEchoValueMacs({
+      region: 'us-east-1',
+      binding: () => 'b',
+      values: { A: 'value-a' },
+      parameters: new Set(['A']),
+      logger: { debug: vi.fn(), info: vi.fn() },
+      client: () => ({
+        send: async () => ({ KeyId: ARN, Mac: new Uint8Array([1]) }),
+        destroy: () => undefined,
+      }),
+    }).macs();
+    expect(wasNoEchoMacKeyUsed(ARN)).toBe(true);
   });
 });
 

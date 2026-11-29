@@ -98,6 +98,9 @@ export function isUsableNoEchoMacKey(
   );
 }
 
+/** How long a replacement waits before reading the alias it pointed (a racing process's UpdateAlias). */
+export const REPLACEMENT_SETTLE_MS = 3_000;
+
 /** The permissions creating the key takes, named by every failure. */
 const CREATE_PERMISSIONS =
   'kms:DescribeKey, kms:CreateKey, kms:PutKeyPolicy and kms:CreateAlias (kms:UpdateAlias to replace a key pending deletion)';
@@ -199,8 +202,11 @@ export async function ensureNoEchoMacKey(args: {
       await retireOurs();
       return failed('kms:UpdateAlias', error);
     }
-    // A concurrent deploy may have pointed it at its own key after ours: the
-    // alias names the one deploys use, and ours is retired if it lost.
+    // A concurrent deploy (another process) may point it at its own key after
+    // ours; UpdateAlias reports no conflict, so read the alias again after a
+    // pause long enough for a racing replacement to land. Whichever key it
+    // names is the one deploys use, and ours is retired if it lost.
+    await new Promise((resolve) => setTimeout(resolve, REPLACEMENT_SETTLE_MS));
     try {
       const now = (await kms.send(new DescribeKeyCommand({ KeyId: NOECHO_MAC_KEY_ALIAS })))
         .KeyMetadata;

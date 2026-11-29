@@ -1,5 +1,5 @@
 /** go-to-k/cdkd#6146, go-to-k/cdkd#7270: the HMAC key for NoEcho value MACs, created by a deploy. */
-import { describe, it, expect, afterEach } from 'vite-plus/test';
+import { describe, it, expect, afterEach, vi } from 'vite-plus/test';
 import { ensureNoEchoMacKey, partitionOfArn } from '../../../src/deployment/noecho-mac-key.js';
 import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
 
@@ -177,7 +177,8 @@ describe('ensureNoEchoMacKey', () => {
 
   it('go-to-k/cdkd#7270: an alias naming a key pending deletion is pointed at a new key', async () => {
     let describes = 0;
-    const r = await run({
+    vi.useFakeTimers();
+    const pending = run({
       DescribeKey: () =>
         describes++ === 0
           ? { KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion', KeyId: 'old' } }
@@ -185,6 +186,9 @@ describe('ensureNoEchoMacKey', () => {
       CreateKey: () => ({ KeyMetadata: { KeyId: 'k-new', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-new' } }),
       UpdateAlias: () => ({}),
     });
+    await vi.advanceTimersByTimeAsync(3_001);
+    const r = await pending;
+    vi.useRealTimers();
     expect(r.status).toBe('created');
     expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-new');
     expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey', 'CreateKey', 'UpdateAlias', 'DescribeKey']);
@@ -193,7 +197,8 @@ describe('ensureNoEchoMacKey', () => {
 
   it('a concurrent replacement that won the alias keeps its key and retires ours', async () => {
     let describes = 0;
-    const r = await run({
+    vi.useFakeTimers();
+    const pending = run({
       DescribeKey: () =>
         describes++ === 0
           ? { KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion', KeyId: 'old' } }
@@ -202,6 +207,9 @@ describe('ensureNoEchoMacKey', () => {
       UpdateAlias: () => ({}),
       ScheduleKeyDeletion: () => ({}),
     });
+    await vi.advanceTimersByTimeAsync(3_001);
+    const r = await pending;
+    vi.useRealTimers();
     expect(r.status).toBe('exists');
     expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-theirs');
     expect(r.calls.find((c) => c.op === 'ScheduleKeyDeletion')?.input).toEqual({ KeyId: 'k-ours', PendingWindowInDays: 7 });
