@@ -45,6 +45,12 @@ vi.mock('p-limit', () => ({
   default: vi.fn(() => <T>(fn: () => T) => fn()),
 }));
 
+vi.mock('node:readline/promises', () => ({ createInterface: vi.fn() }));
+
+import * as readline from 'node:readline/promises';
+import { createPrefixMigrationGate } from '../../../src/cli/commands/prefix-migration-check.js';
+import { DeployCancelledError } from '../../../src/utils/error-handler.js';
+
 const STACK_NAME = 'MyStack';
 const TRUST = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 'sts:AssumeRole' }] };
 
@@ -82,7 +88,7 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
     };
   });
 
-  function makeEngine() {
+  function makeEngine(extra: Record<string, unknown> = {}) {
     return new DeployEngine(
       { getState, listStacks: vi.fn().mockResolvedValue([]), saveState: vi.fn().mockResolvedValue('etag-new') } as never,
       {
@@ -102,7 +108,7 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
         validateResourceTypes: vi.fn(),
         validateResourceProperties: vi.fn(),
       } as never,
-      { dryRun: false, approveDeployment: approve, requireApproval: 'destructive' } as never,
+      { dryRun: false, approveDeployment: approve, requireApproval: 'destructive', ...extra } as never,
       'us-east-1',
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -142,5 +148,42 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
   it('does not ask when the run keeps the prefix (--prefix-user-supplied-names): an in-place update', async () => {
     await withSkipPrefix(false, () => makeEngine().deploy(STACK_NAME, template()));
     expect(approve).not.toHaveBeenCalled();
+  });
+
+  // The deploy CLI's prefix-migration check, on the engine's two hooks.
+  describe('the migration question at the plan', () => {
+    const gateOptions = () => {
+      const gate = createPrefixMigrationGate({ stackName: STACK_NAME, skipPrefix: true })!;
+      return { onCurrentStateLoaded: gate.stateLoaded, onDestructivePlan: gate.destructivePlan };
+    };
+    const withTty = async (fn: () => Promise<void>) => {
+      const original = process.stdin.isTTY;
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+      try {
+        await fn();
+      } finally {
+        Object.defineProperty(process.stdin, 'isTTY', { value: original, configurable: true });
+      }
+    };
+
+    it('a decline unwinds as DeployCancelledError before any provider call', async () => {
+      vi.mocked(readline.createInterface).mockReturnValue({
+        question: vi.fn().mockResolvedValue('n'),
+        close: vi.fn(),
+      } as unknown as ReturnType<typeof readline.createInterface>);
+      await withTty(async () => {
+        await expect(
+          withSkipPrefix(true, () => makeEngine(gateOptions()).deploy(STACK_NAME, template()))
+        ).rejects.toBeInstanceOf(DeployCancelledError);
+      });
+      expect(provider.update).not.toHaveBeenCalled();
+    });
+
+    it('is not asked when the plan leaves the prefixed role unchanged, so a non-interactive deploy goes on', async () => {
+      const unchanged = template();
+      unchanged.Resources['NamedRole']!.Properties!['Description'] = 'v1';
+      await withSkipPrefix(true, () => makeEngine(gateOptions()).deploy(STACK_NAME, unchanged));
+      expect(vi.mocked(readline.createInterface)).not.toHaveBeenCalled();
+    });
   });
 });

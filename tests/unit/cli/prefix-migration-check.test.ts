@@ -518,45 +518,100 @@ describe('createPrefixMigrationGate', () => {
     expect(createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: false })).toBeUndefined();
   });
 
+  /** A plan replacing `logicalIds` of `stackName`. */
+  const plan = (stackName: string, ...logicalIds: string[]) =>
+    logicalIds.map((logicalId) => ({
+      stackName,
+      logicalId,
+      resourceType: 'AWS::IAM::Role',
+      impact: 'WILL_REPLACE' as const,
+    }));
+  /** The engine's two calls: the state read, then the destructive plan. */
+  const run = async (
+    gate: NonNullable<ReturnType<typeof createPrefixMigrationGate>>,
+    stackName: string,
+    state: StackState | undefined,
+    destructive: ReturnType<typeof plan>,
+    stage?: 'late'
+  ) => {
+    await gate.stateLoaded(stackName, state);
+    await gate.destructivePlan(stackName, destructive, stage);
+  };
+  const declining = () => {
+    vi.mocked(readline.createInterface).mockReturnValue({
+      question: vi.fn().mockResolvedValue('n'),
+      close: vi.fn(),
+    } as unknown as ReturnType<typeof readline.createInterface>);
+  };
+  const withTty = async (fn: () => Promise<void>) => {
+    const originalIsTTY = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    try {
+      await fn();
+    } finally {
+      Object.defineProperty(process.stdin, 'isTTY', { value: originalIsTTY, configurable: true });
+    }
+  };
+
   it('is a no-op when the stack has no state at all (first deploy)', async () => {
-    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true, yes: true })!;
-    await expect(gate('MyStack', undefined)).resolves.toBeUndefined();
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
+    await expect(run(gate, 'MyStack', undefined, plan('MyStack', 'Role'))).resolves.toBeUndefined();
   });
 
   it('is a no-op when no Pattern B resource is still prefixed', async () => {
-    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true, yes: true })!;
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
     const clean = makeState({ Role: makeResource('my-role', 'AWS::IAM::Role') });
-    await expect(gate('MyStack', clean)).resolves.toBeUndefined();
+    await expect(run(gate, 'MyStack', clean, plan('MyStack', 'Role'))).resolves.toBeUndefined();
   });
 
   it('ignores state belonging to a different stack (nested-stack children inherit the option object)', async () => {
     const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
     // A pending-rename-shaped state for a DIFFERENT stack must not prompt.
-    await expect(gate('MyStack~Child', prefixedState())).resolves.toBeUndefined();
+    await expect(
+      run(gate, 'MyStack~Child', prefixedState(), plan('MyStack~Child', 'Role'))
+    ).resolves.toBeUndefined();
+  });
+
+  // go-to-k/cdkd#7316: only a rename this deploy makes is asked about.
+  it('does not ask about a pending rename the plan does not replace (an unchanged role is not renamed)', async () => {
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
+    // Without a terminal and without --yes, asking would refuse the deploy.
+    await expect(run(gate, 'MyStack', prefixedState(), [])).resolves.toBeUndefined();
+    await expect(run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Other'))).resolves.toBeUndefined();
+    expect(vi.mocked(readline.createInterface)).not.toHaveBeenCalled();
+  });
+
+  it('asks about a pending rename the plan replaces, and refuses without a terminal or --yes', async () => {
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
+    await expect(run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'))).rejects.toThrow(
+      'migration confirm prompt cannot run in a non-interactive environment'
+    );
+  });
+
+  it("leaves the late stage alone: the plan already showed each rename", async () => {
+    declining();
+    await withTty(async () => {
+      const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
+      await expect(
+        run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'), 'late')
+      ).resolves.toBeUndefined();
+    });
   });
 
   it('passes through when the user confirms (--yes short-circuits the prompt)', async () => {
     const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true, yes: true })!;
-    await expect(gate('MyStack', prefixedState())).resolves.toBeUndefined();
+    await expect(run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'))).resolves.toBeUndefined();
     expect(vi.mocked(readline.createInterface)).not.toHaveBeenCalled();
   });
 
   it('raises DeployCancelledError when the user declines', async () => {
-    vi.mocked(readline.createInterface).mockReturnValue({
-      question: vi.fn().mockResolvedValue('n'),
-      close: vi.fn(),
-    } as unknown as ReturnType<typeof readline.createInterface>);
-    const originalIsTTY = process.stdin.isTTY;
-    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
-    try {
+    declining();
+    await withTty(async () => {
       const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
-      await expect(gate('MyStack', prefixedState())).rejects.toBeInstanceOf(DeployCancelledError);
-    } finally {
-      Object.defineProperty(process.stdin, 'isTTY', {
-        value: originalIsTTY,
-        configurable: true,
-      });
-    }
+      await expect(run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'))).rejects.toBeInstanceOf(
+        DeployCancelledError
+      );
+    });
   });
 });
 

@@ -12,6 +12,7 @@ import {
   withStackScope,
 } from '../../provisioning/resource-name.js';
 import type { StackState } from '../../types/state.js';
+import type { DestructiveChange } from '../../analyzer/destructive-changes.js';
 
 /**
  * A pending REPLACEMENT predicted by the `--no-prefix-user-supplied-names`
@@ -299,25 +300,42 @@ export async function promptMigrationConfirm(
   });
 }
 
+/** The engine hooks {@link createPrefixMigrationGate} builds. */
+export interface PrefixMigrationGate {
+  /** `DeployEngineOptions.onCurrentStateLoaded`: finds the pending renames. */
+  stateLoaded: (stackName: string, state: StackState | undefined) => Promise<void>;
+  /** `DeployEngineOptions.onDestructivePlan`: warns and asks about the ones the plan replaces. */
+  destructivePlan: (
+    stackName: string,
+    destructive: readonly DestructiveChange[],
+    stage?: 'late'
+  ) => Promise<void>;
+}
+
 /**
- * Build the `DeployEngineOptions.onCurrentStateLoaded` gate that runs the
- * prefix-migration check, or `undefined` when the check is inactive
- * (`skipPrefix === false`, i.e. the user opted back in to legacy prefixing).
+ * Build the engine hooks that run the prefix-migration check, or `undefined`
+ * when the check is inactive (`skipPrefix === false`, i.e. the user opted
+ * back in to legacy prefixing).
  *
  * Why a gate rather than a pre-lock `getState`: prefix-skipping has been the
  * default since v0.94.0, so the previous shape issued an S3 GET on EVERY
  * deploy of EVERY stack — including brand-new stacks with no state at all —
  * and the deploy engine then read the very same object again immediately
- * after taking the lock. Running as the engine's post-lock gate reuses that
- * read. The contract the check actually depends on ("surface this before any
- * provider call runs") is preserved: the engine invokes the gate immediately
- * after loading state and before parsing, diffing, or provisioning anything.
- * Reading under the lock is also strictly more authoritative — no concurrent
- * deploy can mutate the state between the check and the diff it predicts.
+ * after taking the lock. Running on the engine's post-lock state read reuses
+ * that read, and no concurrent deploy can mutate the state between the check
+ * and the diff it predicts.
+ *
+ * go-to-k/cdkd#7316: the warning and the question come at the PLAN
+ * (`onDestructivePlan`, after the diff, before any provider call), for the
+ * pending renames the plan replaces: the diff marks each one it updates
+ * (`markPrefixRenames`). A pending rename the plan leaves unchanged is not
+ * renamed by this deploy, so it is not asked about; before, every one was,
+ * and a non-interactive deploy that changed none of them was refused. The
+ * `late` stage (a replacement only AWS proved, mid-deploy) is not this
+ * check's: the plan already showed each rename.
  *
  * Declining the prompt raises {@link DeployCancelledError}, which the deploy
- * CLI unwinds quietly (no error output, no FAILED run event) — matching the
- * plain early `return` the pre-lock version used.
+ * CLI unwinds quietly (no error output, no FAILED run event).
  *
  * The gate is scoped to `stackName`: nested-stack children inherit the parent
  * engine's option object, and the check is deliberately top-level-only (it was
@@ -327,17 +345,34 @@ export function createPrefixMigrationGate(opts: {
   stackName: string;
   skipPrefix: boolean;
   yes?: boolean;
-}): ((stackName: string, state: StackState | undefined) => Promise<void>) | undefined {
+}): PrefixMigrationGate | undefined {
   if (!opts.skipPrefix) return undefined;
-  return async (gateStackName: string, state: StackState | undefined): Promise<void> => {
-    if (gateStackName !== opts.stackName) return;
-    const pending = findPendingPrefixRenames(opts.stackName, state);
-    if (pending.length === 0) return;
-    const proceed = await promptMigrationConfirm(pending, {
-      ...(opts.yes !== undefined && { yes: opts.yes }),
-    });
-    if (!proceed) {
-      throw new DeployCancelledError();
-    }
+  let pending: PendingRename[] = [];
+  return {
+    stateLoaded: async (gateStackName, state) => {
+      if (gateStackName !== opts.stackName) return;
+      pending = findPendingPrefixRenames(opts.stackName, state);
+    },
+    destructivePlan: async (gateStackName, destructive, stage) => {
+      if (gateStackName !== opts.stackName || stage === 'late') return;
+      // A ceiling (`MAY_REPLACE`) still hands the row to its provider, which renames it.
+      const replaced = new Set(
+        destructive
+          .filter(
+            (c) =>
+              c.stackName === opts.stackName &&
+              (c.impact === 'WILL_REPLACE' || c.impact === 'MAY_REPLACE')
+          )
+          .map((c) => c.logicalId)
+      );
+      const renames = pending.filter((r) => replaced.has(r.logicalId));
+      if (renames.length === 0) return;
+      const proceed = await promptMigrationConfirm(renames, {
+        ...(opts.yes !== undefined && { yes: opts.yes }),
+      });
+      if (!proceed) {
+        throw new DeployCancelledError();
+      }
+    },
   };
 }

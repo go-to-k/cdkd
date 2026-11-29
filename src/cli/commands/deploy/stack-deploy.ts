@@ -27,7 +27,11 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { resolveCaptureObservedState, resolveUpdatePolicy } from '../../config-loader.js';
 import { createPrefixMigrationGate } from '../prefix-migration-check.js';
-import { composeStateLoadedGates, crossPrefixEngineOptions } from '../cross-prefix-gate.js';
+import {
+  composeDestructivePlanHooks,
+  composeStateLoadedGates,
+  crossPrefixEngineOptions,
+} from '../cross-prefix-gate.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../types/state.js';
 import { splitUpdatePartial } from './helpers.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
@@ -173,21 +177,21 @@ export async function deployStackInScope(
   const consumerCleanupQueue = ctx.consumerHold?.queueFor(stackInfo);
 
   try {
-    // Pre-flight migration check for --prefix-user-supplied-names.
-    // When prefix-skipping is active AND the stack has existing state
-    // with Pattern B resources whose physical id is still prefixed with
-    // the stack name, cdkd's diff path will silently propose
-    // REPLACEMENT on each of them. Surface this up front so the user
-    // sees the side effect before any provider call runs. Honors
-    // --yes / --force (the CLI is single-flagged via `options.yes`).
+    // Migration check for --prefix-user-supplied-names. When
+    // prefix-skipping is active AND the stack has existing state with an
+    // IAM role or managed policy whose name is still prefixed with the
+    // stack name, its provider renames (replaces) it when this deploy
+    // updates it. The plan shows each such row as a replacement, and the
+    // check warns and asks about them before any provider call runs.
+    // Honors --yes / --force (the CLI is single-flagged via `options.yes`).
     // No-op when:
     //   - skipPrefix is false (legacy prefixing is opted back in)
     //   - state is empty (first-time deploy — nothing to migrate)
-    //   - no Pattern B resource is still prefixed
+    //   - the plan replaces no prefixed resource
     //
-    // Runs as the engine's `onCurrentStateLoaded` gate (fired right
-    // after the post-lock state read, before any provider call) rather
-    // than as its own pre-lock `getState` of the same object — see
+    // Reads the engine's post-lock state (`onCurrentStateLoaded`) and asks
+    // at its `onDestructivePlan` (go-to-k/cdkd#7316) rather than doing its
+    // own pre-lock `getState` of the same object — see
     // `createPrefixMigrationGate` for the full rationale.
     const migrationGate = createPrefixMigrationGate({
       stackName: stackInfo.stackName,
@@ -399,11 +403,18 @@ export async function deployStackInScope(
       refusalRecovery,
       ...(assetRedirect && { assetRedirect }),
       ...(eventRecorder && { eventRecorder }),
-      onCurrentStateLoaded: composeStateLoadedGates(crossPrefix.firstDeployGate, migrationGate),
+      onCurrentStateLoaded: composeStateLoadedGates(
+        crossPrefix.firstDeployGate,
+        migrationGate?.stateLoaded
+      ),
       ...(crossPrefix.onFirstDeployLeftNoRecord && {
         onFirstDeployLeftNoRecord: crossPrefix.onFirstDeployLeftNoRecord,
       }),
-      onDestructivePlan: crossPrefix.onDestructivePlan,
+      // go-to-k/cdkd#7316: the prefix-migration question, for the renames the plan replaces.
+      onDestructivePlan: composeDestructivePlanHooks(
+        crossPrefix.onDestructivePlan,
+        migrationGate?.destructivePlan
+      ),
       crossPrefixHolder: crossPrefix.crossPrefixHolder,
       // Issue #2719. Unconditional, unlike `recreateTargets` above: an
       // empty Set is the same as absent to every reader, and gating on

@@ -27,7 +27,10 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { findDestructiveChanges } from '../../../src/analyzer/destructive-changes.js';
-import { PREFIX_RENAME_REASON } from '../../../src/analyzer/diff-calculator/prefix-rename.js';
+import {
+  PREFIX_RENAME_REASON,
+  markPrefixRenames,
+} from '../../../src/analyzer/diff-calculator/prefix-rename.js';
 import { prefixRenameIdsForPlan } from '../../../src/cli/commands/prefix-migration-check.js';
 import { withSkipPrefix } from '../../../src/provisioning/resource-name.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -190,6 +193,31 @@ describe('prefix-migration renames through DiffCalculator (#7316)', () => {
     const changes = await diff(state, desired, true);
     expect(changes.get('Policy')!.providerReplacement).toBe(PREFIX_RENAME_REASON);
     expect(changes.get('Role')!.changeType).toBe('NO_CHANGE');
+  });
+
+  it('leaves a row the engine may not hand to the provider: a NoEcho promotion only, or a type change', () => {
+    const state = prefixedState();
+    const row = (extra: Partial<ResourceChange>): ResourceChange => ({
+      logicalId: 'Role',
+      changeType: 'UPDATE',
+      resourceType: ROLE,
+      propertyChanges: [
+        { path: 'Description', oldValue: 'd1', newValue: 'd1', requiresReplacement: false, noEchoPromoted: true },
+      ],
+      ...extra,
+    });
+    const noEchoOnly = new Map([['Role', row({})]]);
+    expect(markPrefixRenames(noEchoOnly, state.resources, new Set(['Role']), new Set())).toEqual([]);
+    expect(noEchoOnly.get('Role')!.providerReplacement).toBeUndefined();
+    const retyped = new Map([['Role', row({ resourceType: 'AWS::IAM::User', propertyChanges: [] })]]);
+    expect(markPrefixRenames(retyped, state.resources, new Set(['Role']), new Set())).toEqual([]);
+    // A row already marked is not returned again.
+    const marked = new Set<string>();
+    const update = new Map([
+      ['Role', row({ propertyChanges: [{ path: 'Description', oldValue: 'd1', newValue: 'd2', requiresReplacement: false }] })],
+    ]);
+    expect(markPrefixRenames(update, state.resources, new Set(['Role']), marked)).toEqual(['Role']);
+    expect(markPrefixRenames(update, state.resources, new Set(['Role']), marked)).toEqual([]);
   });
 
   it('leaves a record on Cloud Control as diffed: its update never renames', async () => {

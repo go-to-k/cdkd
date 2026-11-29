@@ -245,6 +245,24 @@ export function crossPrefixEngineOptions(opts: {
   };
 }
 
+type DestructivePlanHook = (
+  stackName: string,
+  destructive: readonly DestructiveChange[],
+  stage?: 'late'
+) => Promise<void>;
+
+/** The engine's `onDestructivePlan`: the cross-prefix check first, then the prefix-migration question. */
+export function composeDestructivePlanHooks(
+  crossPrefix: DestructivePlanHook,
+  migration: DestructivePlanHook | undefined
+): DestructivePlanHook {
+  if (migration === undefined) return crossPrefix;
+  return async (stackName, destructive, stage) => {
+    await crossPrefix(stackName, destructive, stage);
+    await migration(stackName, destructive, stage);
+  };
+}
+
 /** The engine's `onCurrentStateLoaded`: the cross-prefix gate first, then the prefix-migration gate. */
 export function composeStateLoadedGates(
   crossPrefix: (stackName: string, state: StackState | undefined) => Promise<void>,
