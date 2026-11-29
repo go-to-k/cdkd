@@ -53,6 +53,11 @@
 #      a user created out of band, then deploy with CDKD_TEST_DROP_HELD=true:
 #      the template removal refuses both deletes naming the holders and leaves
 #      them held; once the holders are removed, the same deploy deletes both.
+#   7315. (issue #7315; its own stack, CdkdIamRoleRenameReaders7315Example)
+#      Deploy a named role and a managed policy attached through its `Roles`
+#      with --prefix-user-supplied-names, then without it while the role's
+#      Description changes: the role's in-place update renames it, and the
+#      policy the plan calls unchanged must end attached to the new name.
 #   6. Destroy + assert the roles, the function and cdkd state are gone.
 #
 # Required env vars:
@@ -119,6 +124,14 @@ RE_PROFILE="${STACK}-re-profile"
 RE_MEMBER="${STACK}-re-member"
 OOB_PROFILE_5D="${STACK}-oob-6808"
 OOB_USER_5D="${STACK}-oob-6808-user"
+# Issue #7315: Phase 7315's own stack, its role's names under and without
+# `--prefix-user-supplied-names`, and its managed policy's.
+unset CDKD_TEST_7315_V2
+STACK_7315="CdkdIamRoleRenameReaders7315Example"
+STATE_KEY_7315="cdkd/${STACK_7315}/${REGION}/state.json"
+ROLE_7315="cdkd-integ-7315-role"
+ROLE_7315_PFX="${STACK_7315}-${ROLE_7315}"
+MP_7315="cdkd-integ-7315-mp"
 FN_NAME="${STACK}-path-fn"
 # cdkd's generated name for the unnamed PathRole: `${STACK}-<logicalId>` (CDK
 # suffixes the logical id with a hash) cut to 64 - 13 characters, then `-` and
@@ -214,6 +227,35 @@ delete_path_managed_policy() {
     || echo "WARN: could not delete leftover policy ${PATH_MANAGED_NAME}; delete it by hand" >&2
 }
 
+# Phase 7315's stack, state and resources, under every name they can hold: the
+# role prefixed and not, the managed policy under its own name or prefixed.
+cleanup_7315() {
+  (
+    set +eu
+    if [ -x "${LOCAL_DIST}" ]; then
+      node "${LOCAL_DIST}" state destroy "${STACK_7315}" --state-bucket "${STATE_BUCKET:-}" \
+        --region "${REGION}" --yes >/dev/null 2>&1
+    fi
+    account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
+    for mp in "${MP_7315}" "${STACK_7315}-${MP_7315}"; do
+      [ -n "${account}" ] || break
+      arn="arn:aws:iam::${account}:policy/${mp}"
+      for r in "${ROLE_7315}" "${ROLE_7315_PFX}"; do
+        aws iam detach-role-policy --role-name "${r}" --policy-arn "${arn}" >/dev/null 2>&1
+      done
+      aws iam delete-policy --policy-arn "${arn}" >/dev/null 2>&1
+    done
+    for r in "${ROLE_7315}" "${ROLE_7315_PFX}"; do
+      aws iam delete-role --role-name "${r}" >/dev/null 2>&1
+    done
+    if [ -n "${STATE_BUCKET:-}" ]; then
+      aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY_7315}" >/dev/null 2>&1
+      aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK_7315}/${REGION}/lock.json" >/dev/null 2>&1
+    fi
+    true
+  )
+}
+
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
@@ -254,6 +296,7 @@ cleanup() {
   aws iam delete-group --group-name "${RE_GROUP}" >/dev/null 2>&1
   aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   delete_path_managed_policy
+  cleanup_7315
   delete_path_roles
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -682,6 +725,93 @@ fi
 echo "    OK: destroy refused, naming ${OOB_PROFILE}, which still holds the role"
 aws iam remove-role-from-instance-profile --instance-profile-name "${OOB_PROFILE}" --role-name "${ROLE_NAME}"
 aws iam delete-instance-profile --instance-profile-name "${OOB_PROFILE}"
+
+# --- Phase 7315: a role an in-place update renames takes its readers along --
+# Issue #7315. Its own stack, since --prefix-user-supplied-names is stack-wide.
+# Deployed with the flag, the role is `${STACK_7315}-${ROLE_7315}`; deployed
+# again without it while its Description changes, the plan is an in-place
+# UPDATE of the role, whose provider renames it (a new physical id) and deletes
+# the old one. The managed policy attached through its own `Roles`, which the
+# diff calls unchanged, must follow it in the same deploy. Before #7315 the
+# deploy exited 0 with the policy attached to nothing (AttachmentCount 0).
+echo "==> Phase 7315: the managed policy of a role an in-place update renames follows it (issue #7315)"
+env -u CDKD_TEST_7315_V2 node "${LOCAL_DIST}" deploy "${STACK_7315}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --prefix-user-supplied-names --yes
+# The ONE record of a type in Phase 7315's state, by logical id: `<field>`, or
+# `none` when absent.
+record_7315() { # usage: record_7315 <resourceType> <jq path below the record>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY_7315}" - | jq -c --arg t "$1" \
+    "[.resources | to_entries[] | select(.value.resourceType == \$t) | .value]
+     | if length == 1 then (.[0]$2 // \"none\") else error(\"expected one \(\$t) record, found \(length)\") end"
+}
+# The count of roles <role> the policy <arn> is attached to, read until it is 1
+# (IAM's reads lag its writes) or 15 tries pass.
+attached_7315() { # usage: attached_7315 <role> <policy arn>
+  local n=""
+  for _ in $(seq 1 15); do
+    n="$(aws iam list-attached-role-policies --role-name "$1" \
+      --query "length(AttachedPolicies[?PolicyArn=='$2'])" --output text)" || return 1
+    [ "${n}" = "1" ] && break
+    sleep 2
+  done
+  printf '%s' "${n}"
+}
+MP_ARN_7315="$(record_7315 AWS::IAM::ManagedPolicy .physicalId | jq -r .)" || exit 1
+case "${MP_ARN_7315}" in
+  arn:aws:iam::*:policy/*) ;;
+  *) echo "FAIL: Phase 7315's managed policy record is '${MP_ARN_7315}', expected a policy ARN (premise)" >&2; exit 1 ;;
+esac
+if [ "$(record_7315 AWS::IAM::Role .physicalId | jq -r .)" != "${ROLE_7315_PFX}" ] \
+  || [ "$(attached_7315 "${ROLE_7315_PFX}" "${MP_ARN_7315}")" != "1" ]; then
+  echo "FAIL: after the prefixed deploy, expected ${ROLE_7315_PFX} with ${MP_ARN_7315} attached (premise)" >&2
+  exit 1
+fi
+set +e
+RENAME_7315_LOG="$(CDKD_TEST_7315_V2=true node "${LOCAL_DIST}" deploy "${STACK_7315}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
+rename_7315_rc=$?
+set -e
+RENAME_7315_PLAIN="$(printf '%s' "${RENAME_7315_LOG}" | sed $'s/\x1b\\[[0-9;]*m//g')"
+if [ "${rename_7315_rc}" -ne 0 ]; then
+  echo "FAIL: the unprefixed deploy of ${STACK_7315} failed (rc ${rename_7315_rc})" >&2
+  printf '%s\n' "${RENAME_7315_PLAIN}" | tail -30 >&2
+  exit 1
+fi
+# The premise: the role's in-place update replaced it under the new name.
+if ! grep -qE "Resource NamedRole[A-Za-z0-9]* was replaced: " <<<"${RENAME_7315_PLAIN}"; then
+  echo "FAIL: the unprefixed deploy did not report the role replaced by its update (premise)" >&2
+  printf '%s\n' "${RENAME_7315_PLAIN}" | tail -30 >&2
+  exit 1
+fi
+assert_gone "the prefixed role ${ROLE_7315_PFX} still exists after the rename" \
+  aws iam get-role --role-name "${ROLE_7315_PFX}"
+if [ "$(record_7315 AWS::IAM::Role .physicalId | jq -r .)" != "${ROLE_7315}" ]; then
+  echo "FAIL: state records Phase 7315's role as '$(record_7315 AWS::IAM::Role .physicalId)', expected ${ROLE_7315} (premise)" >&2
+  exit 1
+fi
+# The subject: the policy (re-read: a rename of its own would move its ARN)
+# is attached to the renamed role, in AWS and in state.
+MP_ARN_7315="$(record_7315 AWS::IAM::ManagedPolicy .physicalId | jq -r .)" || exit 1
+ATTACHED_7315="$(attached_7315 "${ROLE_7315}" "${MP_ARN_7315}")" || exit 1
+COUNT_7315="$(aws iam get-policy --policy-arn "${MP_ARN_7315}" --query 'Policy.AttachmentCount' --output text)" || exit 1
+ROLES_7315="$(record_7315 AWS::IAM::ManagedPolicy .properties.Roles)" || exit 1
+if [ "${ATTACHED_7315}" != "1" ] || [ "${COUNT_7315}" != "1" ] || [ "${ROLES_7315}" != "[\"${ROLE_7315}\"]" ]; then
+  echo "FAIL: after the rename, ${MP_ARN_7315} is attached to ${ROLE_7315} ${ATTACHED_7315} time(s), AttachmentCount ${COUNT_7315}, state Roles ${ROLES_7315}; expected 1 / 1 / [\"${ROLE_7315}\"] (issue #7315)" >&2
+  exit 1
+fi
+# And cdkd says why it updated a row its plan called unchanged.
+if ! grep -qE "NamedMp[A-Za-z0-9]* reads NamedRole[A-Za-z0-9]*, which its in-place update replaced: updating it" \
+  <<<"${RENAME_7315_PLAIN}"; then
+  echo "FAIL: the deploy did not name the managed policy's promotion (issue #7315)" >&2
+  printf '%s\n' "${RENAME_7315_PLAIN}" | tail -30 >&2
+  exit 1
+fi
+echo "    OK: ${ROLE_7315_PFX} renamed to ${ROLE_7315} by its update; ${MP_ARN_7315} followed it (AttachmentCount 1)"
+node "${LOCAL_DIST}" destroy "${STACK_7315}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "role ${ROLE_7315} still exists after its destroy" aws iam get-role --role-name "${ROLE_7315}"
+assert_gone "policy ${MP_ARN_7315} still exists after its destroy" aws iam get-policy --policy-arn "${MP_ARN_7315}"
+assert_gone "state file ${STATE_KEY_7315} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY_7315}"
 
 # --- Phase 6: destroy --------------------------------------------------
 echo "==> Phase 6: destroy"
