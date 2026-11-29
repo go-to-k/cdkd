@@ -123,7 +123,7 @@ async function runDelete(type: string, c: DeleteCase, until?: string): Promise<O
   return { sent: run.sent, settled, error };
 }
 
-/** Whether `text` holds an `it(...)` titled `title` (not `it.skip`, not a comment). */
+/** Whether `text` holds an `it(...)` titled `title` (not `it.skip`, not a `describe`). */
 function hasTest(text: string, title: string): boolean {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`\\bit\\(\\s*(['"\`])${escaped}\\1`).test(text);
