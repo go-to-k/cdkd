@@ -459,6 +459,14 @@ describe('the #7007 rules, on real spec inputs', () => {
     });
     expect(classifyByRule(synthetic('AWS::X::ThingAssociation'), 'AssociationId')).toBeUndefined();
     expect(classifyByRule(synthetic('AWS::X::Association'), 'AssociationId')).toBeUndefined();
+    // As the primary identifier, only the association guard holds it out:
+    // `primary-identifier` would otherwise settle it.
+    const identified = (type: string): TypeInput => ({
+      ...synthetic(type),
+      primaryIdentifier: ['AssociationId'],
+    });
+    expect(classifyByRule(identified('AWS::X::ThingAssociation'), 'AssociationId')).toBeUndefined();
+    expect(classifyByRule(identified('AWS::X::Thing'), 'AssociationId')).toBe('primary-identifier');
     // Off an association, the in-place reference still holds it out (part 6).
     expect(classifyByRule(synthetic('AWS::X::Thing'), 'Id')).toBeUndefined();
     expect(
