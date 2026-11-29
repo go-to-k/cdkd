@@ -34,7 +34,8 @@ fixture targets exactly those shapes.
    `Resource[]` (ARN arrays) + six tags, a VPC (no NAT) +
    SecurityGroup with four CIDR ingress rules + six tags, and a standalone
    ELBv2 TargetGroup (`targetType: 'ip'`, no load balancer) with three
-   registered IP targets.
+   registered IP targets, and a disabled EventBridge schedule Rule with two
+   targets (the queue and the topic).
 2. **No-false-positive on a clean deploy** — `cdkd drift` immediately
    after deploy must report **exit 0** even though AWS reorders the tag
    lists / ARN arrays / target lists on readback.
@@ -82,6 +83,12 @@ fixture targets exactly those shapes.
    follow-up `cdkd drift` is clean (**exit 0**) and the target group is
    back to exactly its three templated targets (the untemplated one
    deregistered, the other three RETAINED).
+   Then the recorded EventBridge Rule `Targets` are reversed in state
+   ([#7274](https://github.com/go-to-k/cdkd/issues/7274)). The script checks
+   that the recorded and live lists are the same targets in two orders, and
+   that `cdkd drift` stays clean: the registry schema marks the list
+   `insertionOrder: false`, and the Rule's SDK provider declares no unordered
+   path.
 7. `cdkd destroy --force` — clean up.
 
 ## Run
