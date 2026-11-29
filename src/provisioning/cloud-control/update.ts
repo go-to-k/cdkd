@@ -22,7 +22,7 @@ import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
 import { quietS3Logger } from '../../utils/sdk-call-log.js';
-import { displaySafe } from '../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
 import {
@@ -397,7 +397,7 @@ export async function updateInIdLogScope(
           }
           if (region === undefined || region === '') {
             this.logger.warn(
-              `${logicalId}: cdkd could not resolve the Cloud Control client's region, so it ` +
+              safeMsg`${logicalId}: cdkd could not resolve the Cloud Control client's region, so it ` +
                 `sends the option settings RDS reports non-modifiable as recorded. Re-run with ` +
                 `--region set to the stack's region.`
             );
@@ -411,10 +411,9 @@ export async function updateInIdLogScope(
             );
           } catch (error) {
             this.logger.warn(
-              `${logicalId}: RDS DescribeOptionGroupOptions failed, so cdkd sends the option ` +
+              safeMsg`${logicalId}: RDS DescribeOptionGroupOptions failed, so cdkd sends the option ` +
                 `settings RDS reports non-modifiable as recorded and RDS may refuse them. Grant ` +
-                `rds:DescribeOptionGroupOptions and re-run: ` +
-                displaySafe(error instanceof Error ? error.message : String(error))
+                safeMsg`rds:DescribeOptionGroupOptions and re-run: ${describeAwsFailure(error).detail}`
             );
             return undefined;
           }
