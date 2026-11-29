@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-logs-resource-policy-drift-order",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CloudWatch Logs resource policies (string and object form) whose lists Logs returns in a varying order read as clean in cdkd drift, and drift --revert restores a real change (#7264)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}
