@@ -143,11 +143,7 @@ expect_rule "${RULE_A}" "10 rule-a-v2 /a*,X-Fixture,yes" "RuleA after drift --re
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after --revert: $(drifted_ids)" >&2; exit 1; }
 echo "    OK: drift is clean after --revert"
 
-echo "==> Change RuleC's priority out of band, drift --revert, then drift is clean (#7271)"
-# RuleC gained its second condition on the update. After the revert's Cloud
-# Control update AWS reads the two conditions back in the other order, which
-# the registry schema marks `insertionOrder: false`. Before the fix the drift
-# below reported RuleC's Conditions for good.
+echo "==> Change RuleC's priority out of band, then drift --revert (#7271)"
 RULE_C_ID=$(state_json | jq -r --arg p "${STACK}/RuleC/Resource" '.resources | to_entries[] | select(.value.constructPath == $p) | .key') || exit 1
 [ -n "${RULE_C_ID}" ] || { echo "FAIL: no RuleC record in state" >&2; exit 1; }
 aws elbv2 set-rule-priorities --region "${REGION}" \
@@ -156,20 +152,67 @@ aws elbv2 set-rule-priorities --region "${REGION}" \
 echo "    OK: drift reports RuleC"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 expect_rule "${RULE_C}" "32 rule-c /c2*,X-Rule-C,yes" "RuleC after drift --revert"
-# The premise: the recorded baseline and AWS hold the conditions in different
-# orders. Equal orders would leave the drift check below proving nothing.
-RECORDED_FIELDS=$(state_json | jq -r --arg id "${RULE_C_ID}" '[.resources[$id].observedProperties.Conditions[].Field] | join(",")')
-LIVE_FIELDS=$(aws cloudcontrol get-resource --region "${REGION}" \
-  --type-name AWS::ElasticLoadBalancingV2::ListenerRule --identifier "${RULE_C}" \
-  --query 'ResourceDescription.Properties' --output text | jq -r '[.Conditions[].Field] | join(",")')
+
+echo "==> RuleC's two conditions in another order than the recorded baseline: drift is clean (#7271)"
+# AWS reads a rule's conditions back in an order of its own (the #7271 hunt
+# saw it flip after a drift --revert), and the registry schema marks
+# Conditions `insertionOrder: false`. The flip is not reproducible on demand,
+# so the arm MAKES the two orders differ: first by re-sending the conditions
+# reversed out of band (no content change), and when AWS keeps its own order
+# regardless, by reversing the recorded baseline's list in state, which is the
+# flip #7271 measured, seen from the other side. Either way the comparison
+# below holds the same conditions in two orders; before the fix drift
+# compared them positionally and reported RuleC's Conditions.
+recorded_fields() {
+  state_json | jq -r --arg id "${RULE_C_ID}" '[.resources[$id].observedProperties.Conditions[]?.Field] | join(",")'
+}
+live_fields() {
+  aws cloudcontrol get-resource --region "${REGION}" \
+    --type-name AWS::ElasticLoadBalancingV2::ListenerRule --identifier "${RULE_C}" \
+    --query 'ResourceDescription.Properties' --output text | jq -r '[.Conditions[].Field] | join(",")'
+}
+RECORDED_FIELDS=$(recorded_fields) || exit 1
+LIVE_FIELDS=$(live_fields) || exit 1
 echo "    recorded condition order: ${RECORDED_FIELDS}; Cloud Control order: ${LIVE_FIELDS}"
-[ -n "${RECORDED_FIELDS}" ] && [ -n "${LIVE_FIELDS}" ] || { echo "FAIL: unreadable condition order" >&2; exit 1; }
+case "${RECORDED_FIELDS}" in *,*) ;; *) echo "FAIL: RuleC's baseline does not hold two conditions: '${RECORDED_FIELDS}'" >&2; exit 1 ;; esac
+[ -n "${LIVE_FIELDS}" ] || { echo "FAIL: unreadable live condition order" >&2; exit 1; }
+if [ "${RECORDED_FIELDS}" = "${LIVE_FIELDS}" ]; then
+  # Re-send the live conditions reversed, each in its *Config form only
+  # (ModifyRule refuses the legacy `Values` beside it, #6663).
+  REVERSED=$(aws elbv2 describe-rules --region "${REGION}" --rule-arns "${RULE_C}" --output json |
+    jq -c '.Rules[0].Conditions | map({Field} + (with_entries(select(.key | endswith("Config"))))) | reverse') || exit 1
+  aws elbv2 modify-rule --region "${REGION}" --rule-arn "${RULE_C}" --conditions "${REVERSED}" >/dev/null
+  LIVE_FIELDS=$(live_fields) || exit 1
+  echo "    after re-sending the conditions reversed, Cloud Control order: ${LIVE_FIELDS}"
+fi
+if [ "${RECORDED_FIELDS}" = "${LIVE_FIELDS}" ]; then
+  # AWS keeps its own order whatever was sent: reverse the recorded list.
+  state_json | jq --arg id "${RULE_C_ID}" '.resources[$id].observedProperties.Conditions |= reverse' |
+    aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+  RECORDED_FIELDS=$(recorded_fields) || exit 1
+  echo "    reversed the recorded baseline: ${RECORDED_FIELDS}"
+fi
+# The premise, on every run: the same conditions in two orders.
 [ "${RECORDED_FIELDS}" != "${LIVE_FIELDS}" ] || {
-  echo "FAIL: premise (#7271): AWS kept the recorded condition order, so this arm cannot show the reorder is no drift" >&2
+  echo "FAIL: premise (#7271): the recorded and live condition orders are still equal, so this arm proves nothing" >&2
   exit 1
 }
+[ "$(tr ',' '\n' <<<"${RECORDED_FIELDS}" | sort | paste -sd, -)" = "$(tr ',' '\n' <<<"${LIVE_FIELDS}" | sort | paste -sd, -)" ] || {
+  echo "FAIL: premise (#7271): recorded and live hold different conditions, not a reorder" >&2
+  exit 1
+}
+expect_rule "${RULE_C}" "32 rule-c /c2*,X-Rule-C,yes" "RuleC with its conditions reordered"
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift reports the reordered conditions (#7271): $(drifted_ids)" >&2; exit 1; }
-echo "    OK: drift is clean after --revert with the conditions reordered"
+echo "    OK: drift is clean with the conditions in another order"
+REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
+  echo "FAIL: drift --revert failed on the reordered conditions (#7271): ${REVERT_LOG}" >&2
+  exit 1
+}
+grep -q 'No drift detected — nothing to revert.' <<<"${REVERT_LOG}" || {
+  echo "FAIL: drift --revert found something to revert on the reordered conditions (#7271): ${REVERT_LOG}" >&2
+  exit 1
+}
+echo "    OK: drift --revert has nothing to do"
 
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
