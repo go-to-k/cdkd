@@ -9,6 +9,7 @@ export {
   getCurrentStackInstanceId,
   withSkipPrefix,
   getCurrentSkipPrefix,
+  getExplicitSkipPrefix,
 } from './resource-name/stack-scope.js';
 export type { StackScope } from './resource-name/stack-scope.js';
 export {

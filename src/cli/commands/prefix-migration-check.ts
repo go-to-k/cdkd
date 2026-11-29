@@ -7,7 +7,7 @@ import {
   PATTERN_B_NAME_OPTIONS,
   PATTERN_B_NAME_PROPERTIES,
   generateResourceName,
-  getCurrentSkipPrefix,
+  getExplicitSkipPrefix,
   withSkipPrefix,
   withStackScope,
 } from '../../provisioning/resource-name.js';
@@ -242,7 +242,10 @@ export function prefixRenameIdsForPlan(
   stackName: string,
   state: StackState | undefined
 ): ReadonlyMap<string, PrefixRenameDirection> | undefined {
-  const toPrefixed = !getCurrentSkipPrefix();
+  // Outside a naming scope (no deploy or diff chose one) nothing is planned.
+  const skipPrefix = getExplicitSkipPrefix();
+  if (skipPrefix === undefined) return undefined;
+  const toPrefixed = !skipPrefix;
   const direction: PrefixRenameDirection = toPrefixed ? 'adds-prefix' : 'drops-prefix';
   const ids = findPendingPrefixRenames(stackName, state, { toPrefixed }).map((r) => r.logicalId);
   return ids.length > 0 ? new Map(ids.map((id) => [id, direction])) : undefined;

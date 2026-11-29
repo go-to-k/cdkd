@@ -703,6 +703,10 @@ describe('prefixRenameIdsForPlan', () => {
     );
   });
 
+  it('names none outside a naming scope: no deploy or diff chose one', () => {
+    expect(prefixRenameIdsForPlan('MyStack', state())).toBeUndefined();
+  });
+
   it('names none for a stack with nothing to rename', () => {
     const clean = makeState({ Role: makeResource('r', 'AWS::IAM::Role', { userSuppliedName: 'r' }) });
     expect(withSkipPrefix(true, () => prefixRenameIdsForPlan('MyStack', clean))).toBeUndefined();

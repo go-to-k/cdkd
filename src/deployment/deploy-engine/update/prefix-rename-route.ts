@@ -2,7 +2,7 @@ import { prefixRenameReason } from '../../../analyzer/diff-calculator/prefix-ren
 import { findPendingPrefixRenames } from '../../../cli/commands/prefix-migration-check.js';
 import {
   PATTERN_B_NAME_PROPERTIES,
-  getCurrentSkipPrefix,
+  getExplicitSkipPrefix,
 } from '../../../provisioning/resource-name.js';
 import type {
   PrefixRenameDirection,
@@ -54,7 +54,9 @@ export async function routeUnplannedPrefixRename(
   if (change.prefixRename !== undefined || input.replacing) return;
   const nameProperty = PATTERN_B_NAME_PROPERTIES[currentResource.resourceType];
   if (nameProperty === undefined || currentResource.resourceType !== change.resourceType) return;
-  const toPrefixed = !getCurrentSkipPrefix();
+  const skipPrefix = getExplicitSkipPrefix();
+  if (skipPrefix === undefined) return;
+  const toPrefixed = !skipPrefix;
   const [pending] = findPendingPrefixRenames(
     stackName,
     { resources: { [logicalId]: currentResource } } as unknown as StackState,
