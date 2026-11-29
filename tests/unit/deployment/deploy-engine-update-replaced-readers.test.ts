@@ -341,7 +341,10 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
 
   it('hands the mark the old record and the RESOLVED new properties (its equal-id arm compares them)', async () => {
     roleUpdates(() => replacedResult());
-    await makeEngine().deploy(STACK, template('d2'));
+    // An intrinsic, so the raw template bag and the resolved one differ.
+    const t = template('d2');
+    t.Resources['Role']!.Properties!['Description'] = { 'Fn::Join': ['', ['d', '2']] };
+    await makeEngine().deploy(STACK, t);
 
     const calls = vi.mocked(markReplacedFromInPlaceRow).mock.calls.filter((c) => c[1].logicalId === 'Role');
     expect(calls).toHaveLength(1);
