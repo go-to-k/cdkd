@@ -3,7 +3,6 @@ import { UpdateAccountCommand } from '@aws-sdk/client-api-gateway';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { DeleteContext } from '../../region-check.js';
-import { markNotGone } from '../../not-gone.js';
 import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
@@ -95,58 +94,28 @@ export async function updateAccount(
 }
 
 /**
- * Delete API Gateway Account settings
+ * Delete API Gateway Account settings: sends nothing (go-to-k/cdkd#7322).
  *
- * Clears the CloudWatch role ARN by setting it to empty string.
+ * The account's CloudWatch role is one setting per account and region, which
+ * other stacks' REST APIs log through. CloudFormation's delete leaves it set
+ * ("When you delete a stack containing this resource, API Gateway can still
+ * assume the provided IAM role to write API logs to CloudWatch Logs", the
+ * AWS::ApiGateway::Account template reference; the handler's only delete
+ * permission is apigateway:GET), so this delete drops only cdkd's record.
+ * Removing `CloudWatchRoleArn` from the template still clears it, as
+ * CloudFormation's update does (`removalDefaults`).
  */
-export async function deleteAccount(
+export function deleteAccount(
   this: ApiGatewayProvider,
   logicalId: string,
-  physicalId: string,
-  resourceType: string,
-  context?: DeleteContext
+  _physicalId: string,
+  _resourceType: string,
+  _context?: DeleteContext
 ): Promise<void> {
-  this.logger.debug(`Deleting API Gateway Account ${logicalId}`);
-
-  try {
-    await this.apiGatewayClient.send(
-      new UpdateAccountCommand({
-        patchOperations: [
-          {
-            op: 'replace',
-            path: '/cloudwatchRoleArn',
-            value: '',
-          },
-        ],
-      })
-    );
-
-    this.logger.debug(`Successfully deleted API Gateway Account ${logicalId}`);
-  } catch (error) {
-    const cause = error instanceof Error ? error : undefined;
-    const failure = this.wrapMaskedError(
-      context?.maskSecrets ?? ((text) => text),
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to delete API Gateway Account ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          physicalId,
-          cause
-        )
-    );
-    // The Account is a per-region singleton that cannot be absent, so a
-    // `NotFoundException` from `UpdateAccount` names something else and the
-    // CloudWatch role ARN is still set. The wrap carries that class, which
-    // satisfies the "already deleted" classifiers' `NotFoundException`
-    // needle and would drop the record, so mark it not gone: they check the
-    // marker first (go-to-k/cdkd#5222, #5228). Retryability stays the retry
-    // classifiers'.
-    throw error instanceof Error && error.name.includes('NotFound')
-      ? markNotGone(failure)
-      : failure;
-  }
+  this.logger.debug(
+    `API Gateway Account ${logicalId}: leaving the account's CloudWatch role as it is, as CloudFormation's delete does`
+  );
+  return Promise.resolve();
 }
 
 /**
@@ -167,8 +136,8 @@ export async function updateAccountWithRetry(
 ): Promise<void> {
   // Use `!== undefined` rather than a truthy gate so that an explicit
   // empty string `''` (the cdkd-state representation of "no
-  // CloudWatchRole configured", produced by readCurrentStateAccount,
-  // by deleteAccount, and by `removalDefaults` for a removed property) reaches AWS as a legitimate
+  // CloudWatchRole configured", produced by readCurrentStateAccount
+  // and by `removalDefaults` for a removed property) reaches AWS as a legitimate
   // `replace /cloudwatchRoleArn ''` patch operation. A truthy gate
   // would silently drop `''` and produce an empty patchOperations
   // list, so `cdkd drift --revert` would succeed with no actual

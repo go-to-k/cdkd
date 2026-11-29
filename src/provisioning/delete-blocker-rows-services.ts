@@ -431,9 +431,10 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
   ),
 
   // --- API Gateway, AppSync ---
-  none('AWS::ApiGateway::Account', 'UpdateAccountCommand', perms('apigateway:GET'), [
-    'clears the account\'s CloudWatchRoleArn with UpdateAccount, where CloudFormation\'s delete leaves the role set (https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-apigateway-account.html: after a stack delete "API Gateway can still assume the provided IAM role")',
-  ]),
+  noop(
+    'AWS::ApiGateway::Account',
+    'https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-apigateway-account.html ("When you delete a stack containing this resource, API Gateway can still assume the provided IAM role to write API logs to CloudWatch Logs"; the handler\'s only delete permission is apigateway:GET, so the account\'s CloudWatchRoleArn stays set, #7322)'
+  ),
   none('AWS::ApiGateway::Authorizer', 'DeleteAuthorizerCommand', perms('apigateway:DELETE')),
   none('AWS::ApiGateway::Resource', 'DeleteResourceCommand', perms('apigateway:DELETE')),
   none(
