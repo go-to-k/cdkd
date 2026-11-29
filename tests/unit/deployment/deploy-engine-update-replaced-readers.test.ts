@@ -296,6 +296,24 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('loads nothing more when every reader of the replaced resource is a CREATE', async () => {
+    roleUpdates(() => replacedResult());
+    const t = template();
+    t.Resources = { Role: t.Resources['Role']!, Mp: t.Resources['Mp']! };
+    const state = priorState();
+    state.resources = { Role: state.resources['Role']! };
+    stateBackend['getState']!.mockResolvedValue({ state, etag: 'etag-old' });
+    const diff = new DiffCalculator();
+    const load = vi.spyOn(diff, 'loadSyntheticCreateOnlyPaths');
+
+    await makeEngine({}, diff).deploy(STACK, t);
+
+    expect(saved('Role')?.physicalId).toBe(NEW_ID);
+    expect(callsFor(sdk.create, 'Mp')).toHaveLength(1);
+    expect(sentProps(sdk.create, 'Mp', 2)?.['Roles']).toEqual([NEW_ID]);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it('promotes nothing when the provider answers wasReplaced under the same id', async () => {
     roleUpdates((physicalId) =>
       Promise.resolve({ physicalId, wasReplaced: true, attributes: { Arn: arnOf(physicalId) } })

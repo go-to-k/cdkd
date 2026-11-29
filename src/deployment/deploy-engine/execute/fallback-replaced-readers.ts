@@ -86,6 +86,12 @@ export async function enqueueReadersOfInPlaceReplacement(
     const change = changes.get(id);
     if (change !== undefined) readers.set(id, change);
   }
+  // Only an unchanged or in-place row can be promoted: a reader the plan
+  // creates (or deletes) already resolves against the new id, so a reach of
+  // only such rows loads nothing.
+  const promotable = (change: ResourceChange): boolean =>
+    change.changeType === 'NO_CHANGE' || change.changeType === 'UPDATE';
+  if (![...readers.values()].some(promotable)) return;
   const scope = new Map<string, ResourceChange>([[replacedId, replaced], ...readers]);
   const forced: ReadonlySet<string> = new Set([replacedId]);
 
