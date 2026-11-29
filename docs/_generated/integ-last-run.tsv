@@ -12,7 +12,7 @@ alb	2026-11-29T10:20:04Z	PASS	687	verify.sh	rc ok, orph clean; #7208 full sweep
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
 alb-listener-rule-update	2026-11-29T10:09:39Z	PASS	421	verify.sh	rc ok, orph clean, reorder premise via state reversal (#7271)
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
-apigateway	2026-11-28T19:52:02Z	PASS	167	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+apigateway	2026-11-29T18:42:57Z	PASS	165	verify.sh	PR7327 8f39c2b53 #7322 arm, rc ok, orph clean
 apigatewayv2-update-removal	2026-11-29T14:43:49Z	FAIL	17	verify.sh	env: account API Gateway cloudwatchRoleArn unset (precondition)
 apigw-cloudwatch-role-redeploy	2026-11-29T10:44:20Z	PASS	267	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
