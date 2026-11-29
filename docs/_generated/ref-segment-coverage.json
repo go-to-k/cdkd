@@ -777,7 +777,7 @@
         "Name"
       ],
       "status": "physical-id",
-      "detail": "measured, CdkdBughuntr230121477RefB / RefBCfn (us-east-1, 2026-11-29): Ref is the webhook name, and Cloud Control names a webhook by its Id (an unnamed one by the generated Id; a named probe returned Id = Name)"
+      "detail": "measured, CdkdBughuntr230121477RefB / RefBCfn (us-east-1, 2026-11-29): CloudFormation's Ref is the webhook name, and a Cloud Control webhook's Id IS its name (an unnamed one is named by the generated Id; a named probe returned Id = Name), so the physical id is the name"
     },
     {
       "resourceType": "AWS::CodeStarConnections::SyncConfiguration",

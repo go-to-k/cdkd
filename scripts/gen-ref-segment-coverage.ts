@@ -444,7 +444,7 @@ export const REF_IDENTIFIER_DISPOSITIONS: ReadonlyMap<string, Disposition> = new
   ['AWS::EventSchemas::RegistryPolicy', physicalId(`${PROBE_7286} were the registry name`)],
   ['AWS::IoT::Policy', physicalId(`${PROBE_7286} were the policy name`)],
   ['AWS::SecretsManager::ResourcePolicy', physicalId(`${PROBE_7286} were the secret ARN`)],
-  ['AWS::CodePipeline::Webhook', physicalId('measured, CdkdBughuntr230121477RefB / RefBCfn (us-east-1, 2026-11-29): Ref is the webhook name, and Cloud Control names a webhook by its Id (an unnamed one by the generated Id; a named probe returned Id = Name)')],
+  ['AWS::CodePipeline::Webhook', physicalId('measured, CdkdBughuntr230121477RefB / RefBCfn (us-east-1, 2026-11-29): CloudFormation\'s Ref is the webhook name, and a Cloud Control webhook\'s Id IS its name (an unnamed one is named by the generated Id; a named probe returned Id = Name), so the physical id is the name')],
   ['AWS::SecretsManager::SecretTargetAttachment', physicalId('measured, CdkdBughuntr230121477RefB / RefBCfn (us-east-1, 2026-11-29): both Refs were the secret ARN')],
   ['AWS::SageMaker::Device', unverified('SageMaker Edge Manager is discontinued: ListDeviceFleets and CreateDeviceFleet answered ThrottlingException on every call (probed 2026-11-29)')],
 ]);
@@ -547,8 +547,7 @@ export interface BuildInput {
 }
 
 export function buildReport(input: BuildInput): RefSegmentCoverageReport {
-  const dispositions =
-    input.dispositions ?? new Map([...REF_SEGMENT_DISPOSITIONS, ...REF_IDENTIFIER_DISPOSITIONS]);
+  const dispositions = input.dispositions ?? mergedDispositions();
   const sdkTypes = new Set(input.sdkCompoundIdTypes ?? SDK_COMPOUND_ID_TYPES);
   const divergent = input.refDivergentTypes ?? new Map<string, readonly string[]>();
   const tierOf = new Map<string, 1 | 2>();
@@ -562,7 +561,9 @@ export function buildReport(input: BuildInput): RefSegmentCoverageReport {
   const rows: TypeRow[] = [];
   for (const [resourceType, tier] of [...tierOf].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const pi = input.snapshot.primaryIdentifiers[resourceType] ?? [];
-    const specRef = pi.length === 1 ? divergent.get(resourceType) : undefined;
+    // Compared with the registry identifier cdkd records, not the spec's own.
+    const spec = pi.length === 1 ? divergent.get(resourceType) : undefined;
+    const specRef = spec !== undefined && JSON.stringify(spec) !== JSON.stringify(pi) ? spec : undefined;
     if (pi.length < 2 && !sdkTypes.has(resourceType) && specRef === undefined) continue;
     const mechanism = input.mapped.get(resourceType);
     const disposition = dispositions.get(resourceType);
@@ -578,8 +579,15 @@ export function buildReport(input: BuildInput): RefSegmentCoverageReport {
     });
   }
   const universe = new Set(rows.map((r) => r.resourceType));
-  const staleDispositions = [...dispositions.keys()]
-    .filter((t) => !universe.has(t) || input.mapped.has(t))
+  // A `physical-id` disposition is a single-identifier claim (#7286): on a
+  // compound row it would overwrite a measured segment verdict.
+  const singleRows = new Set(rows.filter((r) => r.specRefIdentifier !== undefined).map((r) => r.resourceType));
+  const staleDispositions = [...dispositions]
+    .filter(
+      ([t, disposition]) =>
+        !universe.has(t) || input.mapped.has(t) || (disposition.kind === 'physical-id' && !singleRows.has(t))
+    )
+    .map(([t]) => t)
     .sort();
   const count = (s: Status): number => rows.filter((r) => r.status === s).length;
   return {
@@ -626,20 +634,38 @@ interface SpecResource {
 }
 
 /**
- * go-to-k/cdkd#7286: every spec resource whose `cfnRefIdentifier` differs from
- * its `primaryIdentifier`. Throws below {@link MIN_REF_DIVERGENT_TYPES}, so a
- * spec bump that renames the field cannot empty the universe silently.
+ * The two disposition maps as one; a type in both is refused, since the later
+ * would silently override the earlier's verdict.
+ */
+export function mergedDispositions(
+  segment: ReadonlyMap<string, Disposition> = REF_SEGMENT_DISPOSITIONS,
+  identifier: ReadonlyMap<string, Disposition> = REF_IDENTIFIER_DISPOSITIONS
+): Map<string, Disposition> {
+  const both = [...identifier.keys()].filter((t) => segment.has(t));
+  if (both.length > 0) {
+    throw new Error(`a type has both a segment and an identifier disposition: ${both.join(', ')}`);
+  }
+  return new Map([...segment, ...identifier]);
+}
+
+/**
+ * go-to-k/cdkd#7286: every spec resource's `cfnRefIdentifier`, for the types
+ * whose `Ref` the spec gives as something other than its `primaryIdentifier`
+ * (`buildReport` compares it with the registry identifier). Throws below
+ * {@link MIN_REF_DIVERGENT_TYPES} such types, so a spec bump that renames the
+ * field cannot empty the universe silently.
  */
 export function refDivergentTypesOf(entities: readonly SpecResource[]): Map<string, readonly string[]> {
   const out = new Map<string, readonly string[]>();
+  let differing = 0;
   for (const e of entities) {
     if (typeof e.cloudFormationType !== 'string' || !Array.isArray(e.cfnRefIdentifier)) continue;
-    if (JSON.stringify(e.cfnRefIdentifier) === JSON.stringify(e.primaryIdentifier)) continue;
     out.set(e.cloudFormationType, e.cfnRefIdentifier as string[]);
+    if (JSON.stringify(e.cfnRefIdentifier) !== JSON.stringify(e.primaryIdentifier)) differing++;
   }
-  if (out.size < MIN_REF_DIVERGENT_TYPES) {
+  if (differing < MIN_REF_DIVERGENT_TYPES) {
     throw new Error(
-      `${SPEC_PACKAGE}: found ${out.size} type(s) whose cfnRefIdentifier differs from the primaryIdentifier, ` +
+      `${SPEC_PACKAGE}: found ${differing} type(s) whose cfnRefIdentifier differs from the primaryIdentifier, ` +
         `fewer than ${MIN_REF_DIVERGENT_TYPES}; the spec format changed`
     );
   }
@@ -733,7 +759,7 @@ function renderMarkdown(report: RefSegmentCoverageReport): string {
     'unlisted: true',
     '---',
     '',
-    '# Compound-id `Ref` coverage matrix',
+    '# `Ref` identifier coverage matrix',
     '',
     '<!-- AUTO-GENERATED by scripts/gen-ref-segment-coverage.ts — DO NOT EDIT BY HAND. -->',
     '<!-- Regenerate: `vp run gen:ref-segment-coverage`. -->',
@@ -747,7 +773,7 @@ function renderMarkdown(report: RefSegmentCoverageReport): string {
     '',
     '## Summary',
     '',
-    `- Compound-id types: **${s.types}**`,
+    `- Types: **${s.types}**`,
     `- Mapped by \`cfnRefValueFromPhysicalId\`: **${s.mapped}**`,
     `- \`Ref\` is the joined id too: **${s.compound}**`,
     `- No \`Ref\` documented: **${s['no-ref']}**`,
@@ -795,7 +821,8 @@ async function main(): Promise<void> {
               gaps.map((g) => `  gap: ${g}\n`).join('')
             : '') +
           (stale.length > 0
-            ? 'REF_SEGMENT_DISPOSITIONS entries for a mapped type or one outside the universe — delete them:\n' +
+            ? 'REF_SEGMENT_DISPOSITIONS / REF_IDENTIFIER_DISPOSITIONS entries for a mapped type, one outside\n' +
+              'the universe, or a physical-id one on a compound row — delete or move them:\n' +
               stale.map((t) => `  stale: ${t}\n`).join('')
             : '') +
           (missing.length > 0

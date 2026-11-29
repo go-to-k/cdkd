@@ -13,6 +13,7 @@ import {
   findGaps,
   loadRefDivergentTypes,
   loadReport,
+  mergedDispositions,
   orderedPrimaryIdentifier,
   parseMappedTypes,
   refDivergentTypesOf,
@@ -135,9 +136,41 @@ describe('gen-ref-segment-coverage: single-identifier types whose Ref differs (i
     const equal = { cloudFormationType: 'AWS::C::Equal', primaryIdentifier: ['Id'], cfnRefIdentifier: ['Id'] };
     const none = { cloudFormationType: 'AWS::C::None', primaryIdentifier: ['Id'] };
     const read = refDivergentTypesOf([...entities, equal, none]);
-    expect(read.size).toBe(MIN_REF_DIVERGENT_TYPES);
-    expect(read.has('AWS::C::Equal')).toBe(false);
-    expect(() => refDivergentTypesOf(entities.slice(1))).toThrow(/fewer than/);
+    // Every cfnRefIdentifier is read (buildReport compares it with the
+    // registry identifier); only the differing ones count toward the floor.
+    expect(read.size).toBe(MIN_REF_DIVERGENT_TYPES + 1);
+    expect(read.has('AWS::C::None')).toBe(false);
+    expect(() => refDivergentTypesOf([...entities.slice(1), equal])).toThrow(/fewer than/);
+  });
+
+  it('compares with the registry identifier, not the spec one', () => {
+    const report = buildReport({
+      tiers: { tier1: [], tier2: ['AWS::D::RegistryName', 'AWS::D::SameAsRegistry'] },
+      snapshot: snapshotOf({ 'AWS::D::RegistryName': ['Name'], 'AWS::D::SameAsRegistry': ['Id'] }),
+      mapped: new Map(),
+      dispositions: new Map(),
+      sdkCompoundIdTypes: [],
+      refDivergentTypes: new Map([
+        ['AWS::D::RegistryName', ['Id']],
+        ['AWS::D::SameAsRegistry', ['Id']],
+      ]),
+    });
+    expect(findGaps(report)).toEqual(['AWS::D::RegistryName [Name]']);
+  });
+
+  it('refuses a type in both disposition maps, and a physical-id disposition on a compound row', () => {
+    const disposition = { kind: 'physical-id' as const, source: 'x' };
+    expect(() =>
+      mergedDispositions(new Map([['AWS::E::T', disposition]]), new Map([['AWS::E::T', disposition]]))
+    ).toThrow(/both a segment and an identifier disposition: AWS::E::T/);
+    const report = buildReport({
+      tiers: { tier1: [], tier2: ['AWS::E::Pair'] },
+      snapshot: snapshotOf({ 'AWS::E::Pair': ['P', 'C'] }),
+      mapped: new Map(),
+      dispositions: new Map([['AWS::E::Pair', disposition]]),
+      sdkCompoundIdTypes: [],
+    });
+    expect(report.staleDispositions).toEqual(['AWS::E::Pair']);
   });
 
   it('on the real tree: the spec yields its population, and removing the job definition mapping is a gap', () => {
