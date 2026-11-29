@@ -859,15 +859,23 @@ the plain delete call fails there, or leaves the resource, while the AWS CDK
 CLI succeeds ([#6715](https://github.com/go-to-k/cdkd/issues/6715)).
 
 [`src/provisioning/delete-blocker-inventory.ts`](https://github.com/go-to-k/cdkd/blob/main/src/provisioning/delete-blocker-inventory.ts)
-lists, per SDK-provider type, what the handler removes, its source, and how
-`delete()` meets each one:
+(its rows in the `delete-blocker-rows-*.ts` modules beside it) lists, per
+SDK-provider type, what the handler removes, its source, and how `delete()`
+meets each one:
 
 | Disposition | Meaning | Checked by the unit test |
 | --- | --- | --- |
 | `handled` | `delete()` removes it first | the site holds the named call; the named unit test exists |
 | `refused` | `delete()` refuses, naming the blocker and the next step | the site holds the refusal text |
 | `open` | not met yet | an issue number |
-| no blockers | the handler removes nothing first | a cited source |
+| no blockers | the handler removes nothing first | a cited source, and the SDK command `delete()` sends ([#7318](https://github.com/go-to-k/cdkd/issues/7318)) |
+
+A row with no blockers names the command its `delete()` sends, and
+`delete-blocker-delete-call-7318.test.ts` runs the registered provider's
+`delete()` against a stubbed SDK to check it is sent. A `delete()` that sends
+nothing is a `noop` row, allowed only where CloudFormation's handler removes
+nothing either; one that delegates (a nested stack destroys its child's
+resources) is a `tested` row naming a unit test. Both lists are shrink-only.
 
 Every registered type is a row or on the shrink-only unaudited list, so a new
 provider fails `delete-blocker-inventory.test.ts` until its type's handler is
