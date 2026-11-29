@@ -724,6 +724,7 @@
         "dynamodb-globaltable",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-gsi-update",
+        "ec2-association-replace",
         "ecs-service-circuit-breaker-rollback",
         "emr-cluster",
         "emr-instance-configs",

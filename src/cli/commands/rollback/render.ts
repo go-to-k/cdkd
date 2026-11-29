@@ -38,6 +38,7 @@ import {
   earlyDeleteWhen,
   earlyDeletedOld,
 } from '../../../deployment/rollback-executor/early-deleted-old.js';
+import { recreatesDeletedOld } from '../../../deployment/rollback-executor/plan.js';
 
 /**
  * The `Re-run with: cdkd rollback` line that a warning and two refusals here
@@ -438,7 +439,10 @@ export function displacedOpLabel(
  * UPDATE of a replacement whose orphan is among them (go-to-k/cdkd#4604): it
  * settles with the orphan, and left alone in a kept segment a later
  * `--revert-failed` would force-revert the resource the replacement never
- * wrote to.
+ * wrote to. go-to-k/cdkd#7339: and the failed delete-first replacement whose
+ * old resource it deleted, which the automatic rollback re-creates (#6958):
+ * popped unreplayed, the record names a deleted resource and nothing
+ * re-creates it.
  */
 export function failedOpsToReplay(
   ops: FailedOperation[],
@@ -448,7 +452,9 @@ export function failedOpsToReplay(
     ? ops
     : ops.filter(
         (op) =>
-          isJournaledOrphan(op) || (op.changeType === 'UPDATE' && replacementNeverSwapped(op, ops))
+          isJournaledOrphan(op) ||
+          (op.changeType === 'UPDATE' && replacementNeverSwapped(op, ops)) ||
+          recreatesDeletedOld(op)
       );
 }
 
