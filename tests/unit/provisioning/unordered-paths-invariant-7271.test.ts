@@ -2,9 +2,11 @@
  * Generated invariant over EVERY unordered array path of the committed
  * registry snapshot (go-to-k/cdkd#7271, recurrence of #7238): for each path a
  * Cloud Control-routed record can carry, an AWS-side reorder of a two-element
- * list there is no drift, and a changed element is drift — through the same
- * `CloudControlProvider.getDriftUnorderedPaths` answer `cdkd drift`, the
- * `drift --revert` re-read and the deploy convergence check consume.
+ * list there is no drift, and a changed element is drift — through
+ * `CloudControlProvider.getDriftUnorderedPaths` and `calculateResourceDrift`,
+ * the pair `cdkd drift`, the `drift --revert` re-read and the deploy
+ * convergence check all call (the re-read's own wiring is covered in
+ * `cloud-control-unordered-drift-7271.test.ts`).
  *
  * Each case also runs with NO unordered path, where the same reorder must be
  * drift: the comparator is positional unless the provider declares the list,

@@ -148,7 +148,8 @@ echo "==> Change RuleC's priority out of band, drift --revert, then drift is cle
 # Control update AWS reads the two conditions back in the other order, which
 # the registry schema marks `insertionOrder: false`. Before the fix the drift
 # below reported RuleC's Conditions for good.
-RULE_C_ID=$(state_json | jq -r --arg p "${STACK}/RuleC/Resource" '.resources | to_entries[] | select(.value.constructPath == $p) | .key')
+RULE_C_ID=$(state_json | jq -r --arg p "${STACK}/RuleC/Resource" '.resources | to_entries[] | select(.value.constructPath == $p) | .key') || exit 1
+[ -n "${RULE_C_ID}" ] || { echo "FAIL: no RuleC record in state" >&2; exit 1; }
 aws elbv2 set-rule-priorities --region "${REGION}" \
   --rule-priorities "RuleArn=${RULE_C},Priority=35" >/dev/null
 [ "$(drifted_ids)" = "${RULE_C_ID}|0" ] || { echo "FAIL: drift did not report exactly RuleC: $(drifted_ids)" >&2; exit 1; }

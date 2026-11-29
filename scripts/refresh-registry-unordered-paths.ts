@@ -21,12 +21,13 @@
  *
  * A path is captured only where the drift normalizer
  * (`canonicalizeUnorderedArraysAtPaths`, `src/analyzer/drift-normalize.ts`)
- * can name it: dotted property names, array elements transparent. Two shapes
+ * can name it: dotted property names, array elements transparent. Three shapes
  * it cannot name are left positional and only counted:
  * - an array whose element is itself an array (the walk passes a nested array
  *   through untouched, and the inner list shares the outer list's path);
  * - an array under a map value (`patternProperties` / an object
- *   `additionalProperties`): the path would carry the user's map key.
+ *   `additionalProperties`): the path would carry the user's map key;
+ * - a property name outside `[A-Za-z0-9_]`, which a dotted path cannot carry.
  *
  * The download and unzip reuse `refresh-cfn-schemas.mjs` (origin pinned, no
  * redirect, size caps).
@@ -47,6 +48,9 @@ export const FALLBACK_REGIONS = ['us-west-2', 'eu-west-1', 'eu-central-1', 'ap-n
 const MIN_TYPES = 1500;
 /** Deeper than any registry schema nests a property; a cyclic `$ref` stops here. */
 const MAX_DEPTH = 10;
+
+/** A plain property name: the only segment the drift path spelling can carry. */
+const NAMEABLE_SEGMENT = /^[A-Za-z0-9_]+$/;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -114,6 +118,12 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
   };
   const isArrayNode = (node: Json): boolean => node['type'] === 'array' || 'items' in node;
   const record = (path: string[], unordered: boolean): void => {
+    // A segment the dotted spelling cannot carry (not a plain property name)
+    // leaves the list positional, counted, rather than failing the render.
+    if (!path.every((segment) => NAMEABLE_SEGMENT.test(segment))) {
+      if (unordered) inexpressible++;
+      return;
+    }
     const id = JSON.stringify(path);
     const prior = declared.get(id);
     // Unordered only when EVERY declaration says so.

@@ -16,6 +16,7 @@ import { driftPathOf, renderUnorderedPathsSnapshot } from '../../../scripts/gen-
 import { UNORDERED_PATHS_SNAPSHOT } from '../../../src/provisioning/unordered-paths-snapshot.generated.js';
 
 const capture = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8')) as {
+  inexpressible: number;
   types: Record<string, string[][]>;
 };
 const paths = (schema: Record<string, unknown>): string[] =>
@@ -107,6 +108,33 @@ describe('unorderedArrayPaths (go-to-k/cdkd#7271)', () => {
     expect(result.inexpressible).toBe(3);
   });
 
+  it('reads an array declared by `items` alone, and a property inside an allOf branch', () => {
+    expect(
+      paths({
+        properties: {
+          Untyped: { insertionOrder: false, items: { type: 'string' } },
+          Merged: {
+            allOf: [
+              { type: 'object', properties: { L: { type: 'array', insertionOrder: false } } },
+              { type: 'object', properties: { M: { type: 'string' } } },
+            ],
+          },
+        },
+      })
+    ).toEqual(['Merged.L', 'Untyped']);
+  });
+
+  it('counts, and never captures, a list under a property name a dotted path cannot carry', () => {
+    const result = unorderedArrayPaths({
+      properties: {
+        'Odd-Name': { type: 'array', insertionOrder: false, items: { type: 'string' } },
+        Ok: { type: 'array', insertionOrder: false, items: { type: 'string' } },
+      },
+    });
+    expect(result.unordered).toEqual([['Ok']]);
+    expect(result.inexpressible).toBe(1);
+  });
+
   it('stops at a cyclic $ref', () => {
     expect(
       paths({
@@ -130,10 +158,14 @@ describe('unorderedArrayPaths (go-to-k/cdkd#7271)', () => {
 
 describe('the committed capture and snapshot (go-to-k/cdkd#7271)', () => {
   it('holds the real corpus, ListenerRule Conditions included', () => {
-    // Literal floors (measured 1114 types / 3411 paths): an emptied capture
-    // must fail here, not pass every per-path case vacuously.
-    expect(Object.keys(capture.types).length).toBeGreaterThan(1000);
-    expect(Object.values(capture.types).flat().length).toBeGreaterThan(3000);
+    // Literal bounds near the measured 1114 types / 3411 paths / 41 unnameable
+    // lists: a walker regression that drops paths (or a refresh that leaves
+    // many more lists positional) fails here instead of shrinking the capture
+    // silently. A refresh that moves past a bound re-measures and edits it.
+    expect(Object.keys(capture.types).length).toBeGreaterThan(1080);
+    expect(Object.values(capture.types).flat().length).toBeGreaterThan(3300);
+    expect(capture.inexpressible).toBeGreaterThan(0);
+    expect(capture.inexpressible).toBeLessThanOrEqual(60);
     expect(capture.types['AWS::ElasticLoadBalancingV2::ListenerRule']).toContainEqual(['Conditions']);
   });
 
