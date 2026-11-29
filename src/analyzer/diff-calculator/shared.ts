@@ -153,6 +153,27 @@ export const HAND_IN_PLACE_UPDATE_STATUS_ATTRS: Readonly<Record<string, Readonly
     'AWS::RDS::DBInstance': new Set(['StatusInfos']),
   });
 
+/**
+ * go-to-k/cdkd#7285: Cloud Control types whose update can register a new
+ * revision, moving the revision ARN in place. The type's `Ref` is that ARN too
+ * (`REF_RETURNS_ARN_FROM_STATE`), so a `Ref` reader is promoted as well
+ * (`refMovedByInPlaceUpdate`). Whether an update mints a revision is the
+ * handler's choice (a tag edit may not), so an export of one is judged against
+ * the value the update recorded (`export-change-guard.ts`), as a generated
+ * Cloud Control row is.
+ */
+export const HAND_IN_PLACE_UPDATE_REVISION_ATTRS: Readonly<Record<string, ReadonlySet<string>>> =
+  Object.freeze({
+    // Measured: a Cloud Control update registered `:4` over `:3`, and
+    // CloudFormation's update of a twin moved its physical id `:1` -> `:3`.
+    'AWS::Batch::JobDefinition': new Set(['JobDefinitionArn']),
+  });
+
+/** Does an in-place update of `type` move its `Ref` value (go-to-k/cdkd#7285)? */
+export function refMovedByInPlaceUpdate(type: string): boolean {
+  return Object.hasOwn(HAND_IN_PLACE_UPDATE_REVISION_ATTRS, type);
+}
+
 export const IN_PLACE_UPDATE_DERIVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> =
   Object.freeze(
     Object.fromEntries(
@@ -160,6 +181,7 @@ export const IN_PLACE_UPDATE_DERIVED_ATTRS: Readonly<Record<string, ReadonlySet<
         ...new Set([
           ...Object.keys(HAND_IN_PLACE_UPDATE_DERIVED_ATTRS),
           ...Object.keys(HAND_IN_PLACE_UPDATE_STATUS_ATTRS),
+          ...Object.keys(HAND_IN_PLACE_UPDATE_REVISION_ATTRS),
           ...Object.keys(CC_IN_PLACE_UPDATE_DERIVED_ATTRS),
         ]),
       ].map((type) => [
@@ -167,6 +189,7 @@ export const IN_PLACE_UPDATE_DERIVED_ATTRS: Readonly<Record<string, ReadonlySet<
         new Set([
           ...(HAND_IN_PLACE_UPDATE_DERIVED_ATTRS[type] ?? []),
           ...(HAND_IN_PLACE_UPDATE_STATUS_ATTRS[type] ?? []),
+          ...(HAND_IN_PLACE_UPDATE_REVISION_ATTRS[type] ?? []),
           ...(CC_IN_PLACE_UPDATE_DERIVED_ATTRS[type] ?? []),
         ]),
       ])
@@ -611,8 +634,9 @@ export const IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES: Readonly<Record<string, read
  * `Ref` read (go-to-k/cdkd#3717 / #3722). Not a name any attribute can have, so
  * the property-name, derived-attribute and prefix arms of the in-place pass
  * never match it; only the custom-resource arm (whose physical id the handler
- * may change) and the fresh-parameter arm (a parameter carrying a `NoEcho`
- * value supplied in this deploy) read it.
+ * may change), the fresh-parameter arm (a parameter carrying a `NoEcho`
+ * value supplied in this deploy) and the revision arm
+ * ({@link refMovedByInPlaceUpdate}, go-to-k/cdkd#7285) read it.
  */
 export const REF_READ = '<Ref>';
 

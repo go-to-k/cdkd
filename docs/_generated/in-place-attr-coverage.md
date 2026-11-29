@@ -13,7 +13,7 @@ Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#
 Source: `@aws-cdk/aws-service-spec` 0.1.235; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 - SDK-provider types: **133**, pairs classified by hand: **392** (moving: **86**)
-- Cloud Control types: **1582**, pairs: **5543** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 636, `primary-identifier` 568, `arn-template` 124, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 81, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **94**; in the baseline: **1488**
+- Cloud Control types: **1582**, pairs: **5543** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 636, `primary-identifier` 568, `arn-template` 124, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 81, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **95**; in the baseline: **1487**
 
 ## SDK-provider types (hand classification)
 
@@ -817,6 +817,7 @@ Source: `@aws-cdk/aws-service-spec` 0.1.235; create-only properties from the liv
 - `AWS::ApiGateway::DomainNameV2` `DomainNameArn`: never — `/domainnames/<create-only DomainName>+<id>`; CertificateArn and Policy are fields
 - `AWS::AppSync::Api` `Dns`: never — the api id hosts, fixed for the api life
 - `AWS::AppSync::DomainName` `AppSyncDomainName`: never — the CloudFront host for the create-only DomainName
+- `AWS::Batch::JobDefinition` `JobDefinitionArn`: any-update — measured (hunt r230121477): a Cloud Control update registered `:4` over `:3`, and CloudFormation moved a twin `:1` -> `:3`
 - `AWS::Chatbot::MicrosoftTeamsChannelConfiguration` `Arn`: never — built from the create-only ConfigurationName; TeamsChannelName labels the channel
 - `AWS::Chime::ChannelFlow` `ChannelFlowId`: never — measured (cdkd-probe-7007-s4b): Name in place left it 1109d9cb...
 - `AWS::Chime::VoiceConnector` `VoiceConnectorId`: never — measured (cdkd-probe-7007-s4b): Name in place left it dv56tpxjyzqla7zpqp6swq
@@ -1640,7 +1641,6 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Backup::LogicallyAirGappedBackupVault` | 1 |
 | `AWS::Backup::TieringConfiguration` | 1 |
 | `AWS::Batch::ConsumableResource` | 2 |
-| `AWS::Batch::JobDefinition` | 1 |
 | `AWS::BcmPricingCalculator::BillEstimate` | 4 |
 | `AWS::BcmPricingCalculator::BillScenario` | 1 |
 | `AWS::BcmPricingCalculator::WorkloadEstimate` | 3 |

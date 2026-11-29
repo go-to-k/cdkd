@@ -7484,6 +7484,7 @@
         "apigw-stage-props",
         "appsync",
         "batch",
+        "batch-jobdefinition-ref",
         "budgets-action",
         "cc-api-fallback",
         "cc-getatt-readback",
@@ -7650,6 +7651,9 @@
           "l2"
         ],
         "batch": [
+          "l2"
+        ],
+        "batch-jobdefinition-ref": [
           "l2"
         ],
         "budgets-action": [
@@ -11658,6 +11662,7 @@
       "resourceType": "AWS::SSM::Parameter",
       "integs": [
         "appconfig",
+        "batch-jobdefinition-ref",
         "bench-sdk",
         "cc-api-lookup",
         "cc-to-sdk-reroute-common-types",
@@ -11810,6 +11815,9 @@
         "appconfig": [
           "l1",
           "literal"
+        ],
+        "batch-jobdefinition-ref": [
+          "l2"
         ],
         "bench-sdk": [
           "l2"
@@ -12703,6 +12711,7 @@
     "AWS::Backup::BackupSelection",
     "AWS::Backup::BackupVault",
     "AWS::Batch::ComputeEnvironment",
+    "AWS::Batch::JobDefinition",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",
     "AWS::CloudFormation::CustomResource",

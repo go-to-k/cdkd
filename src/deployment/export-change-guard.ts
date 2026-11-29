@@ -9,6 +9,7 @@ import {
   recordedAndDesiredOf,
 } from '../analyzer/diff-calculator/in-place-promotion.js';
 import {
+  HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
   HAND_IN_PLACE_UPDATE_STATUS_ATTRS,
   IN_PLACE_UPDATE_DERIVED_ATTRS,
   IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES,
@@ -16,6 +17,7 @@ import {
   attributeMovedByChangedProperty,
 } from '../analyzer/diff-calculator/shared.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from '../analyzer/diff-calculator/in-place-cc-derived-attrs.generated.js';
+import { REF_ARN_ATTRIBUTE_HEALED } from './intrinsic-resolver/ref-values/type-refs.js';
 import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
@@ -81,6 +83,12 @@ export interface AffectedExport {
   reason: 'removed' | 'changed' | 'deferred';
   /** `deferred` only: the output's `Value`, resolved again after provisioning. */
   value?: unknown;
+  /**
+   * `deferred` only (go-to-k/cdkd#7285): the plan-time `[arn, physicalId]`
+   * respellings of the `Ref`s the value reads, so the post-update check passes
+   * a value that moved only its spelling.
+   */
+  respelledRefs?: ReadonlyArray<readonly [string, string]>;
 }
 
 export async function findAffectedExports({
@@ -95,7 +103,8 @@ export async function findAffectedExports({
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
   changes: ReadonlyMap<string, ResourceChange>;
-  currentState: Pick<StackState, 'outputs' | 'exportNames'>;
+  currentState: Pick<StackState, 'outputs' | 'exportNames'> &
+    Partial<Pick<StackState, 'resources'>>;
   resolve: (value: unknown) => Promise<unknown>;
   /** Whether the plan replaces `logicalId` (a `NO_CHANGE` row included). */
   replaces: (logicalId: string) => boolean;
@@ -141,17 +150,25 @@ export async function findAffectedExports({
       affected.push({ exportName, reason: 'removed' });
       continue;
     }
+    const respelledRefs: Array<readonly [string, string]> = [];
     const verdict = await valueMayChange(
       output,
       currentState.outputs[exportName],
       changes,
       resolve,
       replaces,
-      legacyMaskedReads
+      legacyMaskedReads,
+      currentState.resources,
+      respelledRefs
     );
     if (verdict === 'changed') affected.push({ exportName, reason: 'changed' });
     else if (verdict === 'deferred') {
-      affected.push({ exportName, reason: 'deferred', value: output.Value });
+      affected.push({
+        exportName,
+        reason: 'deferred',
+        value: output.Value,
+        ...(respelledRefs.length > 0 ? { respelledRefs } : {}),
+      });
     }
   }
   return affected;
@@ -163,7 +180,9 @@ async function valueMayChange(
   changes: ReadonlyMap<string, ResourceChange>,
   resolve: (value: unknown) => Promise<unknown>,
   replaces: (logicalId: string) => boolean,
-  legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined
+  legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
+  resources: StackState['resources'] | undefined,
+  respelledRefs: Array<readonly [string, string]>
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   // A value known only after the update: a custom resource's (#6865), or a
@@ -174,7 +193,13 @@ async function valueMayChange(
   // go-to-k/cdkd#7097: the legacy plaintexts of the row outputs this deploy
   // masked that the value reads.
   const legacyPlaintexts: string[] = [];
+  // go-to-k/cdkd#7285: `respelledRefs` collects the `Ref` spellings that moved
+  // from a physical id to the ARN recorded beside it, `[arn, physicalId]`.
   for (const [logicalId, reads] of extractGetAttRefs(output.Value)) {
+    if (reads.has(REF_READ)) {
+      const respelled = respelledRefOf(resources?.[logicalId]);
+      if (respelled !== undefined) respelledRefs.push(respelled);
+    }
     const masked = legacyMaskedReads?.get(logicalId);
     for (const read of reads) {
       const plaintext = masked?.get(read);
@@ -222,6 +247,13 @@ async function valueMayChange(
   // have shown the move; after it the published side holds the mask and the
   // rule above applies as always.
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
+  // go-to-k/cdkd#7285: a value published by a cdkd whose `Ref` served the
+  // physical id where CloudFormation's is the recorded ARN moves only its
+  // spelling; a consumer still reads the old one until its own deploy, as it
+  // did. A value moving for any other reason is judged below.
+  if (onlyTheRefRespelled(desired, publishedValue, respelledRefs)) {
+    return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
+  }
   if (!isDeepStrictEqual(desired, publishedValue)) return 'changed';
   return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
 }
@@ -251,6 +283,48 @@ function onlyTheMaskMoved(
   return respelled === desiredText;
 }
 
+/**
+ * `[arn, physicalId]` when `record` is a {@link REF_ARN_ATTRIBUTE_HEALED} type
+ * whose physical id is not the ARN its `Ref` now resolves to, recorded as that
+ * attribute (go-to-k/cdkd#6243, #7285); `undefined` otherwise.
+ */
+function respelledRefOf(
+  record: StackState['resources'][string] | undefined
+): readonly [string, string] | undefined {
+  if (record === undefined || !REF_ARN_ATTRIBUTE_HEALED.has(record.resourceType)) {
+    return undefined;
+  }
+  const attribute = REF_ARN_ATTRIBUTE_HEALED.get(record.resourceType)!;
+  const arn = record.attributes?.[attribute] ?? record.properties?.[attribute];
+  if (typeof arn !== 'string' || !arn.startsWith('arn:') || arn === record.physicalId) {
+    return undefined;
+  }
+  return [arn, record.physicalId];
+}
+
+/**
+ * Is `desired` exactly the published value once each respelled `Ref` ARN is
+ * spelled as the physical id a cdkd before go-to-k/cdkd#6243 / #7285 served?
+ * An exact compare, as {@link onlyTheMaskMoved}.
+ */
+function onlyTheRefRespelled(
+  desired: unknown,
+  published: unknown,
+  respelled: ReadonlyArray<readonly [string, string]>
+): boolean {
+  if (respelled.length === 0) return false;
+  const publishedText = JSON.stringify(published);
+  let desiredText = JSON.stringify(desired);
+  if (publishedText === undefined || desiredText === undefined) return false;
+  if (publishedText === desiredText) return false;
+  for (const [arn, physicalId] of respelled) {
+    desiredText = desiredText
+      .split(JSON.stringify(arn).slice(1, -1))
+      .join(JSON.stringify(physicalId).slice(1, -1));
+  }
+  return desiredText === publishedText;
+}
+
 export function isCustomResourceType(type: string): boolean {
   return type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource';
 }
@@ -276,7 +350,14 @@ export async function findChangedDeferredExports(
     } catch {
       value = undefined;
     }
-    if (value === undefined || !isDeepStrictEqual(value, currentState.outputs[entry.exportName])) {
+    const publishedValue = currentState.outputs[entry.exportName];
+    if (
+      value === undefined ||
+      (!isDeepStrictEqual(value, publishedValue) &&
+        // go-to-k/cdkd#7285: the plan-time ARN, so a revision the update
+        // minted still counts as a move.
+        !onlyTheRefRespelled(value, publishedValue, entry.respelledRefs ?? []))
+    ) {
       changed.push({ exportName: entry.exportName, reason: 'changed' });
     }
   }
@@ -286,7 +367,7 @@ export async function findChangedDeferredExports(
 /**
  * Whether an in-place `change` of a resource that is not a custom resource
  * may move one of `reads` (attribute names, or `REF_READ`):
- * `promoteInPlaceAttributeDependents`'s arms 1-3. Arm 4, any read of a custom
+ * `promoteInPlaceAttributeDependents`'s arms 1-3 and 6. Arm 4, any read of a custom
  * resource, is deferred by the caller (go-to-k/cdkd#6865).
  */
 function inPlaceUpdateMayMove(
@@ -303,6 +384,10 @@ function inPlaceUpdateMayMove(
     ...(Object.hasOwn(HAND_IN_PLACE_UPDATE_STATUS_ATTRS, type)
       ? HAND_IN_PLACE_UPDATE_STATUS_ATTRS[type]!
       : []),
+    // go-to-k/cdkd#7285: a revision ARN, which the type's `Ref` is too.
+    ...(Object.hasOwn(HAND_IN_PLACE_UPDATE_REVISION_ATTRS, type)
+      ? [...HAND_IN_PLACE_UPDATE_REVISION_ATTRS[type]!, REF_READ]
+      : []),
   ];
   let deferred = false;
   const changed = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
@@ -313,7 +398,7 @@ function inPlaceUpdateMayMove(
     ? IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[type]
     : undefined;
   for (const attr of reads) {
-    if (attr === REF_READ) continue;
+    if (attr === REF_READ && !afterUpdate.includes(attr)) continue;
     if (changed.has(attr)) return 'changed';
     if (derived?.has(attr) === true && !afterUpdate.includes(attr)) return 'changed';
     if (
