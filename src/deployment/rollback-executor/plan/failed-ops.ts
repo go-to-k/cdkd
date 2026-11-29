@@ -522,7 +522,8 @@ export async function recheckMismatchedFailedCreate(
             { expectedRegion: ctx.region }
           ),
         op.resourceType,
-        { signal: done.signal }
+        // The class-only rule of this site's own line (#3869): no retry line.
+        { signal: done.signal, silent: true }
       );
     } catch (error) {
       ctx.logger?.debug(

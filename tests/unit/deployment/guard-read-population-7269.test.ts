@@ -174,6 +174,22 @@ function passesOn(node: ts.Node): boolean {
   );
 }
 
+/** A reference that only tests the name: `typeof`, a comparison, `!x`, or a type query. */
+function inspectedOnly(node: ts.Node): boolean {
+  const p = node.parent;
+  if (ts.isTypeOfExpression(p) || ts.isTypeQueryNode(p)) return true;
+  if (ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken) return true;
+  return (
+    ts.isBinaryExpression(p) &&
+    [
+      ts.SyntaxKind.EqualsEqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsEqualsToken,
+      ts.SyntaxKind.EqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsToken,
+    ].includes(p.operatorToken.kind)
+  );
+}
+
 function nearestFunction(node: ts.Node): ts.Node {
   for (let n: ts.Node | undefined = node.parent; n !== undefined; n = n.parent) {
     if (ts.isFunctionLike(n)) return n;
@@ -240,15 +256,28 @@ function scan(file: string): Site[] {
         // call of `read` in the same function must be guarded, and there
         // must be one.
         const bound = boundName;
+        // A reference that is not the callee of a call (`helper(read)`,
+        // `const r2 = read`) hands the method on out of sight: fail closed.
         const calls: ts.CallExpression[] = [];
+        let handedOn = false;
         const find = (n: ts.Node): void => {
-          if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === bound) {
-            calls.push(n);
+          // `x.read` / `{ read: ... }` spell a property, not the variable.
+          const member =
+            (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) ||
+            ((ts.isPropertyAssignment(n.parent) || ts.isMethodDeclaration(n.parent)) &&
+              n.parent.name === n);
+          if (ts.isIdentifier(n) && n.text === bound && !member) {
+            const p = n.parent;
+            const declared =
+              (ts.isVariableDeclaration(p) && p.name === n) ||
+              (ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+            if (ts.isCallExpression(p) && p.expression === n) calls.push(p);
+            else if (!declared && !inspectedOnly(n)) handedOn = true;
           }
           ts.forEachChild(n, find);
         };
         find(nearestFunction(holder));
-        add(node, read, calls.length > 0 && calls.every((c) => guarded(c)));
+        add(node, read, !handedOn && calls.length > 0 && calls.every((c) => guarded(c)));
       } else if (
         ts.isPropertyAccessExpression(parent) &&
         parent.name.text === 'bind'

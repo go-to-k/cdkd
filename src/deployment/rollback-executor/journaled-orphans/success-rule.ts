@@ -190,7 +190,9 @@ async function recordIdentity(
           op.resourceType,
           { expectedRegion: ctx.region }
         ),
-      op.resourceType
+      op.resourceType,
+      // The class-only rule of this site's own line (#3869): no retry line.
+      { silent: true }
     );
   } catch (err) {
     // The error CLASS only: AWS's text may quote the account and role, or a

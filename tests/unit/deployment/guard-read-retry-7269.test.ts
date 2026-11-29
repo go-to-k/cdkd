@@ -25,6 +25,8 @@ import {
   withGuardReadRetry,
 } from '../../../src/deployment/guard-read-retry.js';
 import { substituteMarkedNoEchoLeaves } from '../../../src/deployment/rollback-executor/replay-noecho.js';
+import { recheckMismatchedFailedCreate } from '../../../src/deployment/rollback-executor/plan.js';
+import { applySuccessRule } from '../../../src/deployment/rollback-executor/journaled-orphans/success-rule.js';
 import {
   disarmInterruptWatchForTests,
   interruptWatchTestSeam,
@@ -156,6 +158,54 @@ describe('withGuardReadRetry (#7269)', () => {
     });
     expect(out.desired?.['MasterUserPassword']).toBe('live-value');
     expect(readCurrentState).toHaveBeenCalledTimes(2);
+    expect(printed.lines.filter((l) => l.includes('Retrying'))).toEqual([]);
+  });
+
+  // #3869: these sites name a failed read by its class only, so their retry
+  // prints no line either.
+  it('the kept-orphan identity re-checks retry silently', async () => {
+    const orphan = () =>
+      ({
+        logicalId: 'Orphan',
+        changeType: 'CREATE',
+        resourceType: 'AWS::Kinesis::Stream',
+        physicalId: 'orphan-stream',
+        provisionedBy: 'sdk',
+        physicalIdRecoveredFromError: true,
+        deletionPolicy: 'Delete',
+        createdResourceIdentity: 'created-token',
+      }) as never;
+    const record = {
+      physicalId: 'orphan-stream-b',
+      resourceType: 'AWS::Kinesis::Stream',
+      provisionedBy: 'sdk',
+      properties: {},
+    } as never;
+    const ctx = (isSameResource: unknown) =>
+      ({
+        region: 'us-east-1',
+        providerRegistry: {
+          getProviderFor: () => ({ provider: { isSameResource }, provisionedBy: 'sdk' }),
+          getProvider: () => ({ isSameResource }),
+        },
+      }) as never;
+    const once = (answer: string) =>
+      vi.fn().mockRejectedValueOnce(throttle()).mockResolvedValueOnce(answer);
+    const recheck = once('different');
+    await recheckMismatchedFailedCreate(orphan(), 'skip-failed-mismatch', { Orphan: record }, [], ctx(recheck));
+    const settle = once('same');
+    await applySuccessRule(
+      { segments: [{ ops: [orphan()] }] } as never,
+      { Orphan: record },
+      new Set(),
+      async () => undefined,
+      'App',
+      { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      undefined,
+      ctx(settle)
+    );
+    expect(recheck).toHaveBeenCalledTimes(2);
+    expect(settle).toHaveBeenCalledTimes(2);
     expect(printed.lines.filter((l) => l.includes('Retrying'))).toEqual([]);
   });
 
