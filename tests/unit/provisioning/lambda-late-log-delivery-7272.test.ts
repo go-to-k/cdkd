@@ -156,6 +156,7 @@ describe('go-to-k/cdkd#7272 late Lambda log delivery', () => {
 
   it('an expired window is no window', async () => {
     noteLambdaFunctionDeleted('us-east-1', GROUP, clock.now - LATE_LOG_DELIVERY_WINDOW_MS);
+    expect(lateLogDeliveryWindowEnd('us-east-1', GROUP)).toBeUndefined();
     logsSend.mockResolvedValue({});
     const provider = logGroupProvider(clock);
     await provider.delete('Logs', GROUP, 'AWS::Logs::LogGroup', {});
