@@ -26,6 +26,7 @@ import {
   localCustomResourceRuntimeActive,
   noteSentToEmulatorRuntime,
 } from '../../../local/custom-resource-runtime-gate.js';
+import { noteLambdaInvoked } from '../../lambda-late-log-delivery.js';
 
 /**
  * Send custom resource request via the appropriate service (Lambda or SNS)
@@ -356,12 +357,19 @@ export async function invokeLambda(
       noteSentToEmulatorRuntime(request['LogicalResourceId']);
     }
   }
-  return await this.lambdaClient.send(
-    new InvokeCommand({
-      FunctionName: serviceToken,
-      InvocationType: 'RequestResponse',
-      LogType: 'Tail',
-      Payload: Buffer.from(JSON.stringify(request)),
-    })
-  );
+  try {
+    return await this.lambdaClient.send(
+      new InvokeCommand({
+        FunctionName: serviceToken,
+        InvocationType: 'RequestResponse',
+        LogType: 'Tail',
+        Payload: Buffer.from(JSON.stringify(request)),
+      })
+    );
+  } finally {
+    // go-to-k/cdkd#7272: its late log delivery can re-create the function's
+    // log group should a delete reach it within seconds. Also on a throw: the
+    // function may have run.
+    noteLambdaInvoked(serviceToken);
+  }
 }

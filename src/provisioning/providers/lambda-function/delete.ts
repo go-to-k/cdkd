@@ -17,6 +17,12 @@ import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadl
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
+import {
+  lambdaLogGroupName,
+  wasInvoked,
+  noteLambdaFunctionDeleted,
+} from '../../lambda-late-log-delivery.js';
+import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 
 /**
  * Delete a Lambda function
@@ -106,6 +112,8 @@ export async function deleteImpl(
       const clientRegion = await this.lambdaClient.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logFunctionGone(logicalId, physicalId, context);
+      // A retried delete whose first attempt landed: gone all the same.
+      await carryLateLogWindow(this, physicalId, properties);
       return;
     }
     const cause = error instanceof Error ? error : undefined;
@@ -129,6 +137,8 @@ export async function deleteImpl(
     throw stripped ? markDeleteStarted(failure) : failure;
   }
 
+  await carryLateLogWindow(this, physicalId, properties);
+
   if (hasVpcConfig) {
     // The engine's own clock, read here rather than recomputed: it started
     // before this delete (a create-first replacement's create, an earlier
@@ -145,6 +155,41 @@ export async function deleteImpl(
       { logicalId, resourceType, functionName: physicalId },
       createMaskedLogSinks(this.logger, context?.maskSecrets)
     );
+  }
+}
+
+/**
+ * go-to-k/cdkd#7272: a function cdkd invoked moments ago (a custom resource's
+ * Delete) carries the invoke's late-log window to its `LoggingConfig.LogGroup`
+ * and to the functions its environment names (`noteLambdaFunctionDeleted`).
+ * The account is resolved only for such a function. The function is gone
+ * either way, so a failure only skips it.
+ */
+async function carryLateLogWindow(
+  provider: LambdaFunctionProvider,
+  functionName: string,
+  properties: Record<string, unknown> | undefined
+): Promise<void> {
+  try {
+    const region = await provider.lambdaClient.config.region();
+    if (!wasInvoked(region, functionName)) return;
+    const { accountId } = await getAccountInfo(region);
+    const environment = properties?.['Environment'];
+    const variables =
+      environment !== null && typeof environment === 'object' && !Array.isArray(environment)
+        ? (environment as Record<string, unknown>)['Variables']
+        : undefined;
+    noteLambdaFunctionDeleted(
+      accountId,
+      region,
+      functionName,
+      lambdaLogGroupName(functionName, properties),
+      variables !== null && typeof variables === 'object' && !Array.isArray(variables)
+        ? (variables as Record<string, unknown>)
+        : undefined
+    );
+  } catch {
+    // no window
   }
 }
 

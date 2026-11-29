@@ -1113,6 +1113,11 @@
       ]
     },
     {
+      "name": "destroy-cr-provider-log-group",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "destroy-data-guard",
       "annotated": true,
       "scenarios": [
@@ -4518,6 +4523,7 @@
     "datasync-location-role",
     "depends-on-flip",
     "deploy-force-quit-rollback",
+    "destroy-cr-provider-log-group",
     "destroy-failed-delete-keeps-dependencies",
     "destroy-nested-cross-region",
     "destroy-network-gaps",

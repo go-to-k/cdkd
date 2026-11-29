@@ -136,6 +136,7 @@ deletion-policy-snapshot-heavy	2026-11-28T19:04:50Z	PASS	816	verify.sh	us-west-2
 depends-on-flip	2026-11-14T18:31:46Z	PASS	95	verify.sh	rc ok, orph clean; nested arm
 deploy-force-quit-rollback	2026-11-29T01:27:50Z	PASS	205	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 deployment-events	2026-11-04T18:01:46Z	PASS	36	verify.sh	rc ok, orph clean (state keys + live resources, us-east-1/us-west-2/us-east-2; no Lambda log groups), own temp state bucket deleted; sweep batch 19 on test/integ-sweep-1104e
+destroy-cr-provider-log-group	2026-11-29T09:35:46Z	PASS	188	verify.sh	#7272 at 0042ac1f9; main 23c704a9b FAILs 3/3 (group back 5 s after destroy); rc ok, orph clean
 destroy-data-guard	2026-11-21T01:28:31Z	PASS	92	verify.sh	PR6710 run at bf25fb0b3, same PR delta except the log-group message; rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-11-07T16:28:42Z	PASS	66	verify.sh	#6026 destroy-runner split head; rc ok, orph clean
 destroy-interrupt	2026-11-29T05:09:30Z	PASS	417	verify.sh	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
@@ -242,7 +243,7 @@ getatt-cache-kinesis-lambda-ec2	2026-11-24T16:35:43Z	PASS	842	verify.sh	rc ok, o
 getatt-cloudtrail-appsync	2026-11-14T06:03:17Z	PASS	99	verify.sh	rc ok, orph clean incl. CR log group; CFn A/B measured all three (#6242)
 getatt-fallback-guard	2026-11-04T21:15:18Z	PASS	140	verify.sh	rc 0, orphans clean (state+AWS, us-east-1)
 getatt-iam-waf-s3vectors-evaluator	2026-11-21T20:42:30Z	PASS	135	verify.sh	final PASS line, destroy clean, orph clean, shared state bucket
-getatt-rds-docdb-attributes	2026-11-24T07:59:25Z	PASS	1965	verify.sh	rc ok, orph clean; MasterUserSecret Db/Cl OK, StorageThroughput not reported (#6914)
+getatt-rds-docdb-attributes	2026-11-29T09:35:46Z	PASS	1336	verify.sh	#7272 at 9e7bdc625 (main failed: echo log group re-created); rc ok, orph clean
 getatt-vpc-managed-policy	2026-11-20T11:06:50Z	PASS	100	verify.sh	rc ok, orph clean; #6679 d7cb3dddb
 getstackoutput-crossregion	2026-11-21T11:36:21Z	PASS	341	verify.sh	rc 0, own bucket, 0 orphans (PR #6763)
 globaltable-delete-protection-preflight	2026-11-15T21:16:54Z	PASS	547	verify.sh	rc ok, orph clean (#6367); us-east-1 + us-west-2

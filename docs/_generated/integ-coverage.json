@@ -8558,6 +8558,7 @@
         "data-pipeline",
         "deep-getatt-chains",
         "deploy-force-quit-rollback",
+        "destroy-cr-provider-log-group",
         "destroy-interrupt",
         "docker-image-asset",
         "drift-revert-firehose",
@@ -8794,6 +8795,10 @@
         ],
         "deploy-force-quit-rollback": [
           "l2"
+        ],
+        "destroy-cr-provider-log-group": [
+          "l2",
+          "literal"
         ],
         "destroy-interrupt": [
           "l2"
@@ -9493,6 +9498,7 @@
         "cross-backend-same-stack-migration",
         "cross-region-concurrent-stacks",
         "custom-resource-payload-types",
+        "destroy-cr-provider-log-group",
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
@@ -9577,6 +9583,10 @@
         ],
         "custom-resource-payload-types": [
           "l2"
+        ],
+        "destroy-cr-provider-log-group": [
+          "l2",
+          "literal"
         ],
         "drift-revert": [
           "l1"
