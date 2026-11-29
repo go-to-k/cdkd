@@ -43,12 +43,16 @@ interface Candidate {
  * rotation since: the equality would say nothing about what AWS holds), and
  * anything that does not render to the text exactly. A stack with no such
  * leaf makes no call.
+ *
+ * Returns how many leaves it rewrote. The rewrite lives only in `state`, so a
+ * deploy whose plan is then no-change must save on a non-zero count, or the
+ * record keeps the legacy spelling (go-to-k/cdkd#7303).
  */
 export async function healLegacyLiteralSpellings(
   engine: DeployEngine,
   state: StackState,
   template: CloudFormationTemplate
-): Promise<void> {
+): Promise<number> {
   const evidence = (() => {
     try {
       return producerRegionEvidence(engine.rollbackDeps(), state);
@@ -56,6 +60,7 @@ export async function healLegacyLiteralSpellings(
       return undefined;
     }
   })();
+  let total = 0;
   for (const [logicalId, record] of Object.entries(state.resources ?? {})) {
     const declared = template.Resources?.[logicalId];
     if (declared === undefined || declared.Type !== record?.resourceType) continue;
@@ -97,12 +102,14 @@ export async function healLegacyLiteralSpellings(
       (candidate.container as Record<string | number, unknown>)[candidate.key] = candidate.text;
       healed++;
     }
+    total += healed;
     if (healed > 0) {
       engine.logger.debug(
         safeMsg`${logicalId}: ${String(healed)} stored value(s) an older cdkd spelled as a secret reference read as the template's text; compared as that text`
       );
     }
   }
+  return total;
 }
 
 const MAX_DEPTH = 32;

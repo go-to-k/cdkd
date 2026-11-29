@@ -85,13 +85,23 @@ export function splitOutsideDynamicReferences(
 /**
  * Does `token` stand for a plaintext the parent resolved, so the child's real
  * pass holds that plaintext where its comparison pass holds the token? A pair
- * recorded on the parent's bag ({@link resolvedPlaintextOf}) is the evidence.
+ * recorded on the parent's bag ({@link resolvedPlaintextOf}) is the evidence,
+ * and so is an entry of the bag spelling a plaintext as exactly that token
+ * (go-to-k/cdkd#7291): a row that only hands an ANCESTOR's secret on
+ * (`{Ref}`, or a re-wrap of it) resolves no token itself, so it records no
+ * pair, yet its bag maps the plaintext to the token, and the comparison side
+ * binds the child's parameter from that same entry
+ * (`redactInheritedParameterValue`). Without it a grandchild's `Fn::Split`
+ * cut the token and planned an UPDATE on every deploy.
  */
 export function standsForInheritedSecret(
   parentSecrets: RecordedSecretValues | undefined,
   token: string
 ): boolean {
-  return parentSecrets !== undefined && resolvedPlaintextOf(parentSecrets, token) !== undefined;
+  if (parentSecrets === undefined) return false;
+  if (resolvedPlaintextOf(parentSecrets, token) !== undefined) return true;
+  for (const expression of parentSecrets.values()) if (expression === token) return true;
+  return false;
 }
 
 /** `Fn::Split` as a pass holding REAL values evaluates it. */

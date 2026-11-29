@@ -117,10 +117,10 @@ cross-stack-early-delete-consumer	2026-11-29T11:42:12Z	PASS	177	verify.sh	rc ok,
 cross-stack-export-in-use	2026-11-29T10:18:47Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-references	2026-11-29T16:01:17Z	PASS	75	standard	cda356d51 #7285 PR #7290 us-east-1; rc 0, destroy 0 errors, orph clean
 cross-stack-replace-consumer-rollback	2026-11-29T11:45:32Z	PASS	192	verify.sh	rc ok, orph clean; #7208 full sweep
-cross-stack-secret-import	2026-11-29T10:15:01Z	PASS	583	verify.sh	rc ok, orph clean; #7208 full sweep
+cross-stack-secret-import	2026-11-29T20:15:47Z	PASS	591	verify.sh	#7330 2e217ae71 rc ok, orph clean
 custom-resource-getatt-data	2026-11-29T10:34:07Z	PASS	305	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-masked-service-token	2026-11-29T11:22:26Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
-custom-resource-noecho-nested	2026-11-29T13:36:27Z	PASS	1485	verify.sh	rc ok, orph clean; #7208 full sweep
+custom-resource-noecho-nested	2026-11-29T20:15:47Z	PASS	1257	verify.sh	#7330 2e217ae71 rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-11-29T11:33:46Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-provider	2026-11-29T01:27:38Z	PASS	205	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
@@ -267,7 +267,7 @@ iam-recreate-reattach	2026-11-29T10:45:23Z	PASS	368	verify.sh	rc ok, orph clean;
 iam-role-fix-forward-orphan	2026-11-29T12:39:17Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-policies-drift-clean	2026-11-29T10:08:15Z	PASS	684	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-prefixed-name-update	2026-11-29T18:11:30Z	PASS	486	verify.sh	PR7319 d87980269 incl Phase 7315; us-east-1 rc 0, destroy 0 errors, orph clean
-iam-secret-derived-principals	2026-11-29T11:39:01Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
+iam-secret-derived-principals	2026-11-29T20:15:47Z	PASS	175	verify.sh	#7330 2e217ae71 rc ok, orph clean
 iam-sibling-managed-policy-drift	2026-11-29T10:02:14Z	PASS	663	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-user-group-fix-forward-orphan	2026-11-29T12:30:18Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
 imagebuilder-infra-update	2026-11-29T11:45:08Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -287,7 +287,7 @@ import-nested-stack	2026-11-29T13:49:11Z	PASS	147	verify.sh	rc ok, orph clean; #
 import-noecho-parameter	2026-11-29T11:40:35Z	PASS	132	verify.sh	rc ok, orph clean; #7208 full sweep
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 import-retain-destroy	2026-11-29T12:30:19Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
-import-secret-observed	2026-11-29T12:32:07Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
+import-secret-observed	2026-11-29T20:15:47Z	PASS	160	verify.sh	#7330 2e217ae71 rc ok, orph clean
 import-value-strong-ref	2026-11-29T11:04:42Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
 importvalue-chain	2026-11-29T12:26:40Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
 infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -300,7 +300,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-11-29T11:07:54Z	PASS	228	verify.sh	rc ok, orph clean; #7208 full sweep
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-11-29T18:17:10Z	PASS	145	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
+lambda	2026-11-29T20:15:47Z	PASS	140	verify.sh	#7330 2e217ae71 rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -386,7 +386,7 @@ migrate-from-cfn	2026-11-29T19:32:18Z	PASS	437	verify.sh	rc ok, orph clean, disp
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
-multi-resource	2026-11-29T17:44:20Z	PASS	105	standard	deploy+destroy 0 errors, orph clean (#7298)
+multi-resource	2026-11-29T20:15:47Z	PASS	95	standard	#7330 2e217ae71 rc ok, orph clean
 multi-stack-deps	2026-11-29T17:44:20Z	PASS	140	standard	deploy+destroy 0 errors, orph clean (#7298)
 neptune-cluster-port	2026-11-29T11:32:12Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -397,11 +397,11 @@ nested-cleanup-at-root	2026-11-29T11:31:19Z	PASS	197	verify.sh	rc ok, orph clean
 nested-old-copy-retry	2026-11-29T11:36:57Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-required-preflight	2026-11-29T13:00:04Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-stack	2026-11-29T12:58:44Z	PASS	74	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack-3level	2026-11-29T16:01:54Z	PASS	526	verify.sh	us-east-1 PR #7294 (#7288) e8def79d0; rc ok, orph clean, 0 surviving state versions
-nested-stack-deep	2026-11-29T12:55:03Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
+nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc ok, orph clean
+nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-stack-rollback	2026-11-29T12:35:34Z	PASS	104	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack-secret	2026-11-29T18:17:10Z	PASS	375	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
+nested-stack-secret	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-11-28T19:04:50Z	PASS	331	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
@@ -410,8 +410,8 @@ no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean;
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-11-29T12:42:58Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
-noecho-parameter-masking	2026-11-29T09:22:18Z	PASS	1586	verify.sh	rc ok, orph clean; #7208 full sweep
-noecho-restapi-body-mac	2026-11-29T12:37:36Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
+noecho-parameter-masking	2026-11-29T20:15:47Z	PASS	1317	verify.sh	#7330 2e217ae71 rc ok, orph clean
+noecho-restapi-body-mac	2026-11-29T20:15:47Z	PASS	160	verify.sh	#7330 2e217ae71 rc ok, orph clean
 opensearch-domain-getatt	2026-11-28T21:12:32Z	PASS	2010	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 orphan-getatt-takeover	2026-11-29T11:20:49Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
 orphan-resource	2026-11-29T12:45:19Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
@@ -480,7 +480,7 @@ rollback-explicit-name-rewrite	2026-11-29T11:30:01Z	PASS	202	verify.sh	rc ok, or
 rollback-failure-injection	2026-11-29T17:44:20Z	PASS	361	verify.sh	rc ok, orph clean (#7298)
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-11-29T17:44:20Z	PASS	111	verify.sh	rc ok, orph clean (#7298)
-rollback-regenerated-secret	2026-11-29T17:44:20Z	PASS	120	verify.sh	rc ok, orph clean (#7298)
+rollback-regenerated-secret	2026-11-29T20:15:47Z	PASS	120	verify.sh	#7330 2e217ae71 rc ok, orph clean
 rollback-replacement-retain	2026-11-29T12:52:17Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-replay-cc-generated-name	2026-11-29T11:39:57Z	PASS	153	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -520,15 +520,15 @@ schema-v6-to-v7-migration	2026-11-29T12:49:16Z	PASS	57	verify.sh	rc ok, orph cle
 schema-v7-to-v8-migration	2026-11-29T11:38:43Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v8-to-v9-migration	2026-11-29T10:56:07Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v9-to-v10-migration	2026-11-29T11:27:07Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
-scrub-nested-child	2026-11-29T11:07:14Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep
+scrub-nested-child	2026-11-29T20:24:38Z	PASS	150	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 sdk-ccapi-crossref	2026-11-29T12:31:56Z	PASS	128	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-to-cc-autoroute	2026-11-29T11:15:28Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-11-29T09:33:01Z	PASS	1042	verify.sh	rc ok, orph clean; #7208 full sweep
-secret-substring-literal	2026-11-29T14:36:23Z	FAIL	78	verify.sh	Description holds the {{resolve:}} splice; also fails before #7214 (#7303)
-secrets-array-nested	2026-11-29T10:58:18Z	PASS	338	verify.sh	rc ok, orph clean; #7208 full sweep
-secrets-dynamic-ref	2026-11-29T09:22:00Z	PASS	744	verify.sh	rc ok, orph clean; #7208 full sweep
+secret-substring-literal	2026-11-29T20:24:38Z	PASS	90	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
+secrets-array-nested	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
+secrets-dynamic-ref	2026-11-29T20:15:47Z	PASS	751	verify.sh	#7330 2e217ae71 rc ok, orph clean
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 secretsmanager-replica-rekey	2026-11-29T12:42:04Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 secretsmanager-update-value-source	2026-11-29T13:49:37Z	PASS	123	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -539,7 +539,7 @@ servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	r
 servicediscovery-namespaces	2026-11-28T19:28:43Z	PASS	163	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 sg-circular-dependency	2026-11-28T18:15:03Z	PASS	321	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
-sg-ingress-secret-source	2026-11-29T12:40:18Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
+sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71 rc ok, orph clean
 sg-ingress-source-replacement	2026-11-28T18:15:03Z	PASS	80	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 sg-rule-description-update	2026-11-29T11:14:36Z	PASS	143	verify.sh	rc ok, orph clean; #7208 full sweep
 shared-stackname-multi-region	2026-11-29T12:43:19Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -555,7 +555,7 @@ sqs-esm-max-concurrency	2026-11-29T12:48:48Z	PASS	77	verify.sh	rc ok, orph clean
 sqs-fifo-unnamed	2026-11-29T12:56:49Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 ssm-document-replace	2026-11-29T11:24:00Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 ssm-generated-name-grant	2026-11-29T14:35:17Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
-ssm-secure-dynamic-ref	2026-11-29T11:16:29Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
+ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
 ssm-typed-parameter-not-found	2026-11-29T12:59:21Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-copy-create-tokens	2026-11-29T08:51:03Z	PASS	1872	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep

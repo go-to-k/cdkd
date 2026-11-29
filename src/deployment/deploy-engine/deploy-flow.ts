@@ -578,7 +578,8 @@ export async function doDeployWithPrefetch(
       effectiveTemplate,
       currentState
     );
-    const { diffResolverContext, maskedInputs, changes, expectedChildTags, zonelessRecordsHealed } =
+    // `healed`: the in-memory record heals a no-change plan must still save.
+    const { diffResolverContext, maskedInputs, changes, expectedChildTags, ...healed } =
       await calculateDeployDiff(engine, {
         stackName,
         currentState,
@@ -704,7 +705,7 @@ export async function doDeployWithPrefetch(
         orphansChanged,
         terminationProtectionChanged: terminationProtectionChanged || signalReceiverChanged,
         ssmNamesHealed: ssmNameHeals.length > 0,
-        zonelessRecordsHealed,
+        ...healed,
         nestedSsmNamesMarked: marksNestedCheck,
         resolveStackInstanceId,
         startProvenanceCapture,

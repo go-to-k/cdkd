@@ -30,7 +30,11 @@ import {
   nameDefinitionSecrets,
 } from './redact-path/definition.js';
 import { hasPlainPrototype } from './redact-path/json-equality.js';
-import { isSourcePlainLiteral, rerenderedSourceLiteral } from './redact-path/template-literal.js';
+import {
+  isSourcePlainLiteral,
+  rerenderedSourceLiteral,
+  templateLiteralElementKeeper,
+} from './redact-path/template-literal.js';
 import { positionByLiteralRendering } from './redact-path/literal-rendering.js';
 import {
   TAINTED_WITHOUT_SPAN,
@@ -416,6 +420,9 @@ export function redactByPath(
     // rule of its own (`unkeyedArrayPairsByAnchors`) rather than inheriting
     // this one's guarantee. Reading that guarantee as covering both is exactly
     // the mistake the #2012 review measured.
+    // A readback element equal to an all-text template element is that
+    // element (go-to-k/cdkd#7291), wherever AWS put it.
+    const keep = templateLiteralElementKeeper(source, rules, secrets);
     const key = identityKeyFor(bag, source);
     if (key !== undefined) {
       const sourceIndexById = new Map<string, number>();
@@ -535,6 +542,10 @@ export function redactByPath(
     // placed by its recorded spans or masked, never left to the value scan,
     // which cannot see a 1-3 character secret (go-to-k/cdkd#7050).
     const unpaired = placeUnpairedListElements(source, secrets, rules, listValueScan(secrets));
+    if (keep !== undefined) {
+      const rest = unpaired ?? listValueScan(secrets);
+      return bag.map((item) => (keep(item) ? item : rest(item)));
+    }
     if (unpaired !== undefined) return bag.map(unpaired);
   }
   // `hasPlainPrototype` for issue

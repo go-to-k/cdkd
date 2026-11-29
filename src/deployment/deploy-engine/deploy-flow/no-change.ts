@@ -61,6 +61,7 @@ export async function deployWithoutChanges(
     terminationProtectionChanged,
     ssmNamesHealed,
     zonelessRecordsHealed = false,
+    legacyLiteralsHealed = false,
     nestedSsmNamesMarked,
     resolveStackInstanceId,
     startProvenanceCapture,
@@ -84,6 +85,11 @@ export async function deployWithoutChanges(
     ssmNamesHealed: boolean;
     /** go-to-k/cdkd#7057: a DBInstance record took its live zone in memory. */
     zonelessRecordsHealed?: boolean;
+    /**
+     * go-to-k/cdkd#7303: a record leaf an older cdkd spelled as a secret's
+     * reference took the template's text in memory (`healLegacyLiteralSpellings`).
+     */
+    legacyLiteralsHealed?: boolean;
     /** go-to-k/cdkd#6282: the record newly carries `nestedSsmNamesChecked`. */
     nestedSsmNamesMarked: boolean;
     resolveStackInstanceId: () => Promise<void>;
@@ -455,6 +461,7 @@ export async function deployWithoutChanges(
       terminationProtectionChanged ||
       ssmNamesHealed ||
       zonelessRecordsHealed ||
+      legacyLiteralsHealed ||
       nestedSsmNamesMarked ||
       healedAttributesPending ||
       readsAdded
