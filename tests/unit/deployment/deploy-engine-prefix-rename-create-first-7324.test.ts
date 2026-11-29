@@ -382,10 +382,11 @@ describe('DeployEngine - a prefix rename is replaced create-first by the engine 
     it('is not in the plan (Cloud Control never renames), and is replaced create-first after the late question', async () => {
       await deploy(true, template(), { approveDeployment: approve, requireApproval: 'destructive' });
 
-      expect(approve).toHaveBeenCalledTimes(1);
+      // One late question per replacement the plan could not show: the role,
+      // then the policy, promoted once the role was replaced.
       expect(
-        approve.mock.calls[0]![0].destructiveChanges.map((c) => [c.logicalId, c.impact])
-      ).toEqual([['Role', 'WILL_REPLACE']]);
+        approve.mock.calls.map((c) => c[0].destructiveChanges.map((d) => [d.logicalId, d.impact]))
+      ).toEqual([[['Role', 'WILL_REPLACE']], [['Mp', 'WILL_REPLACE']]]);
       expect(callsFor(sdk.update, 'Role')).toHaveLength(0);
       expect(callsFor(sdk.create, 'Role')).toHaveLength(1);
       expect(deleteOrderOf(PREFIXED_ROLE)!).toBeGreaterThan(lastOrder(sdk.update, 'Other'));
@@ -452,7 +453,7 @@ describe('DeployEngine - a prefix rename is replaced create-first by the engine 
         Role: { Type: ROLE_TYPE, Properties: roleProps({ 'Fn::GetAtt': ['Queue', 'Arn'] }) },
       },
     } as unknown as CloudFormationTemplate;
-    await deploy(true, tpl, { replace: true });
+    await deploy(true, tpl, { replace: true, approveDeployment: approve, requireApproval: 'destructive' });
 
     // The premise: the plan left the role unchanged, the queue's update was
     // replaced by the fallback.
@@ -461,5 +462,9 @@ describe('DeployEngine - a prefix rename is replaced create-first by the engine 
     expect(callsFor(sdk.create, 'Role')).toHaveLength(1);
     expect(saved('Role')?.physicalId).toBe(BARE_ROLE);
     expect(saved('Role')?.properties?.['Description']).toBe(newQueueArn);
+    // The plan could not show it, so the late question asks about it.
+    expect(
+      approve.mock.calls.flatMap((c) => c[0].destructiveChanges.map((d) => [d.logicalId, d.impact]))
+    ).toContainEqual(['Role', 'WILL_REPLACE']);
   });
 });

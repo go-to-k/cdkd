@@ -23,12 +23,12 @@ import { isPinnedToCcApi } from '../routing.js';
  * an IAM role or managed policy inside the provider's `update()` (which
  * deletes the old copy before the deploy succeeds, whatever its
  * `UpdateReplacePolicy`). The plan marks the renames it can see
- * (`markPrefixRenames`, also on the readers an in-place replacement promotes
- * mid-deploy); this catches an update the plan did not mark: a record on Cloud
- * Control (whose update never renames, so the diff leaves it) that this update
- * returns to its SDK provider (both types are `sdk-coverage` sticky
- * exemptions), or a row the engine updates on its own (a lost child of a
- * re-created parent). Found where the update's route is known (the decision
+ * (`markPrefixRenames`); this catches an update the plan did not mark: a
+ * record on Cloud Control (whose update never renames, so the diff leaves it)
+ * that this update returns to its SDK provider (both types are `sdk-coverage`
+ * sticky exemptions), or a row the engine updates on its own (a reader an
+ * in-place replacement promotes mid-deploy, a lost child of a re-created
+ * parent). Found where the update's route is known (the decision
  * `updateInPlace` takes, with no AWS call), it is replaced create-first like a
  * planned one, after the late questions a replacement only the deploy could
  * see gets (`approveLate`: the cross-prefix check and `--require-approval`).

@@ -426,7 +426,7 @@ export const EXCEPTIONS: readonly Exception[] = [
       key: `src/provisioning/providers/${path}:update`,
       count: 1,
       kind: 'outside-a-deploy',
-      reason: `the ${type} replace branch runs for a name change. A template change of the name is the engine's create-first replacement; a name the run's prefix naming moves is too, wherever the deploy updates the row: the diff marks it (\`markPrefixRenames\`, also on the readers an in-place replacement promotes mid-deploy), and \`routeUnplannedPrefixRename\` replaces any other update that would reach this branch on the SDK route (go-to-k/cdkd#7324); only a rollback or revert replay reaches it`,
+      reason: `the ${type} replace branch runs for a name change. A template change of the name is the engine's create-first replacement; a name the run's prefix naming moves is too, wherever the deploy updates the row: the diff marks it (\`markPrefixRenames\`), and \`routeUnplannedPrefixRename\` replaces any other update that would reach this branch on the SDK route, a reader promoted mid-deploy or a Cloud Control record returning to its SDK provider (go-to-k/cdkd#7324); only a rollback or revert replay reaches it`,
     })
   ),
   {

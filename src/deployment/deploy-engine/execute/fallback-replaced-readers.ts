@@ -1,11 +1,6 @@
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { dropSupersededProviderReplacements } from '../../../analyzer/diff-calculator/provider-replacement.js';
 import { TemplateParser } from '../../../analyzer/template-parser.js';
-import {
-  markPrefixRenames,
-  prefixRenameReason,
-} from '../../../analyzer/diff-calculator/prefix-rename.js';
-import { prefixRenameIdsForPlan } from '../../../cli/commands/prefix-migration-check.js';
 import type { ResourceChange } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DagExecutor } from '../../dag-executor.js';
@@ -98,16 +93,7 @@ export async function enqueueReadersOfInPlaceReplacement(
     change.changeType === 'NO_CHANGE' || change.changeType === 'UPDATE';
   if (![...readers.values()].some(promotable)) return;
   const scope = new Map<string, ResourceChange>([[replacedId, replaced], ...readers]);
-  const forced = new Set([replacedId]);
-  // go-to-k/cdkd#7324: a promoted reader the run's prefix naming renames is
-  // replaced by the engine, as the diff marks one (`markPrefixRenames`).
-  const renames = prefixRenameIdsForPlan(run.stackName, run.currentState);
-  const renamed = new Set<string>();
-  const markRenames = (): boolean => {
-    const added = markPrefixRenames(readers, run.currentState.resources, renames, renamed);
-    for (const id of added) forced.add(id);
-    return added.length > 0;
-  };
+  const forced: ReadonlySet<string> = new Set([replacedId]);
 
   const syntheticCreateOnlyPaths = await diff.loadSyntheticCreateOnlyPaths(
     scope,
@@ -131,17 +117,15 @@ export async function enqueueReadersOfInPlaceReplacement(
   // property changes as an in-place upstream; the replacement pass already
   // promoted every reader of it, so the pass sees only its readers.
   do {
-    do {
-      diff.promoteReplacementDependents(scope, template, syntheticCreateOnlyPaths, forced);
-    } while (
-      diff.promoteInPlaceAttributeDependents(
-        readers,
-        template,
-        rawGetAttRefs,
-        syntheticCreateOnlyPaths
-      )
-    );
-  } while (markRenames());
+    diff.promoteReplacementDependents(scope, template, syntheticCreateOnlyPaths, forced);
+  } while (
+    diff.promoteInPlaceAttributeDependents(
+      readers,
+      template,
+      rawGetAttRefs,
+      syntheticCreateOnlyPaths
+    )
+  );
   // As the diff does after its passes: a resource replaced anyway carries no
   // provider-replacement mark.
   dropSupersededProviderReplacements(readers);
@@ -160,11 +144,9 @@ export async function enqueueReadersOfInPlaceReplacement(
     }
     promoted.push(id);
     engine.logger.info(
-      change.prefixRename !== undefined
-        ? safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it too (${prefixRenameReason(change.prefixRename)})`
-        : replacing
-          ? safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it too (a create-only property holds the reference)`
-          : safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: updating it`
+      replacing
+        ? safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it too (a create-only property holds the reference)`
+        : safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: updating it`
     );
   }
   if (promoted.length === 0) return;
