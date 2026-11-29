@@ -13,6 +13,7 @@ import { RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import { isTypeChangeOp } from './classify.js';
 import { replacesDeleteFirst } from '../../delete-first-replacement-types.js';
+import { withGuardReadRetry } from '../../guard-read-retry.js';
 
 /**
  * A failed CREATE that recorded no physical id: `classifyFailedOp` plans it
@@ -498,6 +499,8 @@ export async function recheckMismatchedFailedCreate(
   }
   if (undecidedAtPreview.has(op)) return action;
   const journaledId = op.physicalId;
+  // go-to-k/cdkd#7269: ends the read's throttle retry once this stops waiting.
+  const done = new AbortController();
   const ask = async (): Promise<ResourceIdentityVerdict> => {
     try {
       const { provider } = ctx.providerRegistry.getProviderFor({
@@ -505,14 +508,21 @@ export async function recheckMismatchedFailedCreate(
         provisionedBy: op.provisionedBy,
       });
       if (typeof provider.isSameResource !== 'function') return 'unknown';
-      return await provider.isSameResource(
-        journaledId,
-        {
-          physicalId: record.physicalId,
-          ...(record.provisionedBy !== undefined && { provisionedBy: record.provisionedBy }),
-        },
+      const same = provider.isSameResource.bind(provider);
+      // go-to-k/cdkd#7269: a throttle is re-asked, never `'unknown'` at once.
+      return await withGuardReadRetry(
+        () =>
+          same(
+            journaledId,
+            {
+              physicalId: record.physicalId,
+              ...(record.provisionedBy !== undefined && { provisionedBy: record.provisionedBy }),
+            },
+            op.resourceType,
+            { expectedRegion: ctx.region }
+          ),
         op.resourceType,
-        { expectedRegion: ctx.region }
+        { signal: done.signal }
       );
     } catch (error) {
       ctx.logger?.debug(
@@ -529,6 +539,7 @@ export async function recheckMismatchedFailedCreate(
   try {
     verdict = await Promise.race([ask(), timedOut]);
   } finally {
+    done.abort();
     clearTimeout(timer);
   }
   if (verdict !== 'different') {

@@ -13,6 +13,7 @@ import {
   plainOrDescribed,
   withheldTargetClause,
 } from '../../../utils/pasteable-command.js';
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 
 /** How many custom resources the refusal names before summarizing the rest. */
 const NAMED_MAX = 5;
@@ -130,7 +131,13 @@ export async function callerAccountOf(
 ): Promise<string | undefined> {
   try {
     const { GetCallerIdentityCommand } = await import('@aws-sdk/client-sts');
-    return (await clients.sts.send(new GetCallerIdentityCommand({}))).Account;
+    // go-to-k/cdkd#7269: a throttle is asked again before every ARN counts as local.
+    return (
+      await withGuardReadRetry(
+        () => clients.sts.send(new GetCallerIdentityCommand({})),
+        'GetCallerIdentity'
+      )
+    ).Account;
   } catch {
     return undefined;
   }

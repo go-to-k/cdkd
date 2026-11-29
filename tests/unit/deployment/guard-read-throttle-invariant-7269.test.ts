@@ -47,6 +47,9 @@ import {
 } from '../../../src/deployment/unsettled-convergence.js';
 import { settleUnsettled } from '../../../src/cli/commands/drift/report-json.js';
 import { substituteMarkedNoEchoLeaves } from '../../../src/deployment/rollback-executor/replay-noecho.js';
+import { recheckMismatchedFailedCreate } from '../../../src/deployment/rollback-executor/plan.js';
+import { applySuccessRule } from '../../../src/deployment/rollback-executor/journaled-orphans/success-rule.js';
+import { callerAccountOf } from '../../../src/cli/commands/destroy-runner/emulator-custom-resources.js';
 import { unsettledInTransition as kinesisHook } from '../../../src/provisioning/providers/kinesis/read-state.js';
 import { unsettledInTransition as neptuneHook } from '../../../src/provisioning/providers/neptune/read-state.js';
 import { unsettledInTransition as lambdaHook } from '../../../src/provisioning/providers/lambda-function/read-state.js';
@@ -266,6 +269,36 @@ const converged = (pending: Promise<unknown>): Promise<string> =>
         ? 'raw throttle'
         : 'refused'
   );
+
+// ---- a journaled failed-CREATE orphan beside a record under its id (#4606 / #4754)
+
+const keptOrphan = () =>
+  ({
+    logicalId: 'Orphan',
+    changeType: 'CREATE',
+    resourceType: 'AWS::Kinesis::Stream',
+    physicalId: 'orphan-stream',
+    provisionedBy: 'sdk',
+    physicalIdRecoveredFromError: true,
+    deletionPolicy: 'Delete',
+    createdResourceIdentity: 'created-token',
+    attemptedProperties: { Name: 'orphan-stream' },
+  }) as never;
+const fixForwardRecord = {
+  physicalId: 'orphan-stream-b',
+  resourceType: 'AWS::Kinesis::Stream',
+  provisionedBy: 'sdk',
+  properties: { Name: 'orphan-stream-b' },
+} as never;
+const identityCtx = (provider: Record<string, unknown>) =>
+  ({
+    region: 'us-east-1',
+    logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    providerRegistry: {
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      getProvider: () => provider,
+    },
+  }) as never;
 
 const ENTRY_POINTS: EntryPoint[] = [
   entry(
@@ -521,6 +554,53 @@ const ENTRY_POINTS: EntryPoint[] = [
     () => ({ MasterUserPassword: 'live-value' })
   ),
   entry(
+    'rollback re-check of a kept orphan (isSameResource)',
+    'reclassified',
+    'skip',
+    async (read) =>
+      (await recheckMismatchedFailedCreate(
+        keptOrphan(),
+        'skip-failed-mismatch',
+        { Orphan: fixForwardRecord },
+        [],
+        identityCtx({ isSameResource: read })
+      )) === 'skip-failed-mismatch'
+        ? 'skip'
+        : 'reclassified',
+    () => 'different'
+  ),
+  entry(
+    "a successful deploy's settle of a journaled orphan (isSameResource)",
+    'tracked',
+    'demoted',
+    async (read) => {
+      const op = keptOrphan() as { physicalIdRecoveredFromError?: boolean };
+      const { tracked } = await applySuccessRule(
+        { segments: [{ ops: [op] }] } as never,
+        { Orphan: fixForwardRecord },
+        new Set(),
+        async () => undefined,
+        'App',
+        { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+        undefined,
+        identityCtx({ isSameResource: read })
+      );
+      if (tracked.has(op as never)) return 'tracked';
+      return op.physicalIdRecoveredFromError === false ? 'demoted' : 'other';
+    },
+    () => 'same'
+  ),
+  entry(
+    "an emulator destroy's caller account (GetCallerIdentity)",
+    'read',
+    'unread',
+    async (read) =>
+      (await callerAccountOf({ sts: { send: read } } as never)) === '111111111111'
+        ? 'read'
+        : 'unread',
+    () => ({ Account: '111111111111' })
+  ),
+  entry(
     'S3 bucket region probe (GetBucketLocation)',
     'region',
     'indeterminate',
@@ -553,7 +633,7 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
   });
 
   it('covers every entry point the class names', () => {
-    expect(ENTRY_POINTS).toHaveLength(19);
+    expect(ENTRY_POINTS).toHaveLength(22);
   });
 
   // The reads raced against a deadline stop retrying when it passes. Under
@@ -656,6 +736,21 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
         10_000,
         'refused',
         3,
+      ],
+      [
+        'rollback re-check of a kept orphan (isSameResource)',
+        (read: ReturnType<typeof slowThrottle>) =>
+          recheckMismatchedFailedCreate(
+            keptOrphan(),
+            'skip-failed-mismatch',
+            { Orphan: fixForwardRecord },
+            [],
+            identityCtx({ isSameResource: read }),
+            2_500
+          ),
+        0,
+        'skip-failed-mismatch',
+        2,
       ],
     ] as const)('%s', async (_label, drive, readMs, verdict, sent) => {
       const read = slowThrottle(readMs);

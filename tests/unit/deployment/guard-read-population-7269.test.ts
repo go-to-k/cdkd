@@ -38,6 +38,7 @@ const READ_METHODS = new Set([
   'readUnsettled',
   'unsettledInTransition',
   'replacedSurvivorIdentity',
+  'isSameResource',
 ]);
 
 /**
@@ -106,8 +107,6 @@ const NOT_A_GUARD_READ: Readonly<Record<string, string>> = {
     "the deploy's account, read before anything is written; a failure is the command's own error naming STS, not a guard verdict",
   "src/cli/commands/local-start-api/state.ts#resolvePseudoParametersForStartApi#GetCallerIdentity":
     "a local server's account; a failure is the command's own error naming STS, not a guard verdict",
-  "src/cli/commands/destroy-runner/emulator-custom-resources.ts#callerAccountOf#GetCallerIdentity":
-    "the emulator's account; a failure is the command's own error naming STS, not a guard verdict",
   "src/cli/commands/gc/command.ts#gcCommand#GetCallerIdentity":
     "the account of the asset storage gc sweeps; a failure is the command's own error naming STS, not a guard verdict",
   "src/cli/commands/import/command.ts#importCommand#GetCallerIdentity":
@@ -157,6 +156,22 @@ function guarded(node: ts.Node): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Whether the method reference `node` is handed on as a value (an argument, a
+ * property value, a variable initializer, a return, a ternary branch) rather
+ * than called, `typeof`-tested or compared.
+ */
+function passesOn(node: ts.Node): boolean {
+  const parent = node.parent;
+  return (
+    (ts.isCallExpression(parent) && parent.arguments.includes(node as ts.Expression)) ||
+    (ts.isPropertyAssignment(parent) && parent.initializer === node) ||
+    (ts.isVariableDeclaration(parent) && parent.initializer === node) ||
+    ts.isReturnStatement(parent) ||
+    (ts.isConditionalExpression(parent) && parent.condition !== node)
+  );
 }
 
 function nearestFunction(node: ts.Node): ts.Node {
@@ -234,7 +249,32 @@ function scan(file: string): Site[] {
         };
         find(nearestFunction(holder));
         add(node, read, calls.length > 0 && calls.every((c) => guarded(c)));
+      } else if (
+        ts.isPropertyAccessExpression(parent) &&
+        parent.name.text === 'bind'
+      ) {
+        // Bound into anything but a named variable (a ternary, an object
+        // property, a return, an argument): the scan cannot follow the
+        // calls, so it FAILS CLOSED.
+        add(node, read, false);
+      } else if (passesOn(callee)) {
+        // The unbound method handed on as a value: its calls are out of sight.
+        add(node, read, false);
       }
+    }
+    // `provider['import'](...)` and `const { readCurrentState } = provider`:
+    // shapes the property-access arm above cannot see, so they fail closed.
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      READ_METHODS.has(node.argumentExpression.text) &&
+      !ts.isTypeOfExpression(node.parent)
+    ) {
+      add(node, node.argumentExpression.text, false);
+    }
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const key = node.propertyName ?? node.name;
+      if (ts.isIdentifier(key) && READ_METHODS.has(key.text)) add(node, key.text, false);
     }
     ts.forEachChild(node, visit);
   };
@@ -244,7 +284,32 @@ function scan(file: string): Site[] {
 
 const SITES = ROOTS.flatMap((root) => sourceFiles(join(REPO, root))).flatMap(scan);
 
+/**
+ * Files under `src/provisioning/providers/**` that implement `name`: a
+ * method, or a function the provider binds under it.
+ */
+function implementers(name: string): string[] {
+  const out = new Set<string>();
+  for (const file of sourceFiles(join(REPO, 'src/provisioning/providers'))) {
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    const visit = (node: ts.Node): void => {
+      if (ts.isMethodDeclaration(node) && node.name.getText() === name) out.add(relative(REPO, file));
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return [...out].sort();
+}
+
 describe('every guard read goes through withGuardReadRetry (#7269)', () => {
+  it('replacedSurvivorIdentity is S3 only, the premise of its NOT_A_GUARD_READ reasons', () => {
+    // A second implementer would need its own throttle retry (S3's sits in
+    // `s3-bucket/adopt.ts`) or the callers wrapped: revisit those entries.
+    expect(implementers('replacedSurvivorIdentity')).toEqual([
+      'src/provisioning/providers/s3-bucket-provider.ts',
+    ]);
+  });
+
   it('sees the guarded sites (the scan reads its input)', () => {
     // A literal floor, not derived from the scan: the wrapped sites this PR
     // lists (direct calls and bound reads alike).

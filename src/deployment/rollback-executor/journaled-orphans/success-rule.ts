@@ -18,6 +18,7 @@ import {
 } from '../../rollback-executor.js';
 import type { JournaledOrphans } from '../journaled-orphans.js';
 import type { ForeignHolding } from './foreign-holder-scan.js';
+import { withGuardReadRetry } from '../../guard-read-retry.js';
 
 /**
  * The success-path rule (see `settleJournaledOrphansOnSuccess`): demote
@@ -175,14 +176,21 @@ async function recordIdentity(
       provisionedBy: op.provisionedBy,
     });
     if (typeof provider.isSameResource !== 'function') return 'unknown';
-    return await provider.isSameResource(
-      op.physicalId,
-      {
-        physicalId: record.physicalId,
-        ...(record.provisionedBy !== undefined && { provisionedBy: record.provisionedBy }),
-      },
-      op.resourceType,
-      { expectedRegion: ctx.region }
+    const same = provider.isSameResource.bind(provider);
+    const journaledId = op.physicalId;
+    // go-to-k/cdkd#7269: a throttle is re-asked, never `'unknown'` at once.
+    return await withGuardReadRetry(
+      () =>
+        same(
+          journaledId,
+          {
+            physicalId: record.physicalId,
+            ...(record.provisionedBy !== undefined && { provisionedBy: record.provisionedBy }),
+          },
+          op.resourceType,
+          { expectedRegion: ctx.region }
+        ),
+      op.resourceType
     );
   } catch (err) {
     // The error CLASS only: AWS's text may quote the account and role, or a
