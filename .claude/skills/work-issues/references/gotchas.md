@@ -9,13 +9,14 @@
   the claim (go-to-k/cdkd#1791).
 - **Never merge a PR whose destroy path is unverified, and never bypass
   `/run-integ`** (§8-c owns what COUNTS as one).
-- **A Bash cwd silently drifts back to the main tree between calls**: prefix every
-  verification command with `cd <worktree> &&` and use `git -C <lane tree>`
-  (addressing rules: `references/launch-mode.md`).
+- **A Bash cwd silently drifts back to the main tree between calls, and PARALLEL
+  calls share one shell** (one call's `cd` can win the other's): prefix every
+  verification command with `cd <worktree> &&`, use `git -C <lane tree>`, and send
+  a `git switch` ALONE (addressing rules: `references/launch-mode.md`).
   - **A KILLED or REFUSED call is a reset trigger that also lies about the
-    filesystem**: a refusal aborts the WHOLE call, so the `mkdir` a later `cd`
-    needs never ran — run `pwd` and re-verify. A BACKGROUNDED call starts
-    from the session cwd too, and the drift runs FORWARD: EDIT by absolute path.
+    filesystem**: a refusal aborts the WHOLE call, so a later `cd`'s `mkdir`
+    never ran — run `pwd`. A BACKGROUNDED call starts from the session cwd
+    too: EDIT by absolute path.
   - **Its worst form is a FALSE GREEN**: a check run from the main tree verifies
     unmodified `main` and passes, so an unexpectedly clean or short result (the
     tell is the test COUNT) calls for a `pwd`, not a pass.
