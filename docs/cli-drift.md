@@ -98,6 +98,13 @@ snapshot without redeploying:
 cdkd state refresh-observed MyStack
 ```
 
+`PolicyDocument` on `AWS::Logs::ResourcePolicy` is a JSON string, and
+CloudWatch Logs returns its lists in a different order from one read to the
+next. Drift compares it as a parsed document in which the values of `Action`,
+`NotAction`, `Resource`, `NotResource`, each principal key and each `Condition`
+key are sets, so a reorder is not reported. An added or removed value, a
+duplicated one and a changed statement order are still reported.
+
 Drift compares only the properties that state records. Fields AWS manages and
 cdkd never stored, such as timestamps and generated identifiers, are ignored.
 For a resource read through Cloud Control, the snapshot does record the
