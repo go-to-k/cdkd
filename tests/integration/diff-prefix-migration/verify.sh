@@ -30,7 +30,9 @@
 #      e2. (go-to-k/cdkd#7324) `cdkd deploy --yes` with CDKD_TEST_FAIL=true
 #         fails on a queue ordered after the renamed role: the old prefixed
 #         role (same RoleId) and policy are still there, the policy still
-#         attached, the new copies gone, and state still names the old ones.
+#         attached, NamedRole's new copy gone, and state still names the old
+#         ones. KeptRole's new copy, if made, is kept by the rollback
+#         (UpdateReplacePolicy: Retain, as CloudFormation does) and deleted.
 #      f. `cdkd deploy --yes` renames the roles and the policy (the policy still
 #         attached to the new role), keeps IdleRole and the user prefixed, and
 #         keeps the old KeptRole copy (`UpdateReplacePolicy: Retain`, #7324).
@@ -128,6 +130,15 @@ delete_policy() { # usage: delete_policy <name>
 }
 
 cleanup() {
+  local rc=$?
+  # A failing run keeps its cdkd logs in the transcript: LOG_DIR is removed below.
+  if [ "${rc}" != "0" ] && [ -d "${LOG_DIR:-}" ]; then
+    for f in "${LOG_DIR}"/*.log; do
+      [ -f "${f}" ] || continue
+      echo "--- ${f##*/} (last 120 lines)" >&2
+      tail -120 "${f}" | sed 's/^/  /' >&2
+    done
+  fi
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
@@ -306,9 +317,21 @@ ATTACHED_F="$(aws iam list-attached-role-policies --role-name "${STACK}-${ROLE}"
   || fail_with_log "${LOG_DIR}/deploy-fail.log" "${STACK}-${POLICY} is no longer attached to ${STACK}-${ROLE} after the failed deploy"
 [ "$(role_id "${STACK}-${KEPT}")" = "${KEPT_ID_1}" ] \
   || fail_with_log "${LOG_DIR}/deploy-fail.log" "the old ${STACK}-${KEPT} was replaced or deleted by the failed deploy"
-for n in "${ROLE}" "${KEPT}"; do
-  assert_gone "the failed deploy's new copy ${n} survived its rollback" aws iam get-role --role-name "${n}"
-done
+assert_gone "the failed deploy's new copy ${ROLE} survived its rollback" aws iam get-role --role-name "${ROLE}"
+# KeptRole's new copy, if the deploy created it before the queue failed, is
+# kept by the rollback and no longer tracked: CloudFormation keeps a
+# replacement's NEW copy on a rollback under UpdateReplacePolicy: Retain
+# (measured; `rollbackRetainsNewResource` in
+# src/deployment/rollback-executor/messages.ts). Phase 2f would collide with
+# it, so it is deleted here, as its remedy says.
+if ! gone_probe aws iam get-role --role-name "${KEPT}"; then
+  echo "    ${KEPT}: kept by the rollback (UpdateReplacePolicy: Retain, as CloudFormation does); deleting it before phase 2f"
+  delete_role "${KEPT}"
+fi
+STATE_KEPT="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '.resources | to_entries[] | select(.key | startswith("KeptRole")) | .value.physicalId')"
+[ "${STATE_KEPT}" = "${STACK}-${KEPT}" ] \
+  || fail_with_log "${LOG_DIR}/deploy-fail.log" "state names ${STATE_KEPT} for KeptRole after the rollback, expected ${STACK}-${KEPT}"
 assert_gone "the failed deploy's new policy ${POLICY} survived its rollback" \
   aws iam get-policy --policy-arn "$(policy_arn "${POLICY}")"
 STATE_ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
