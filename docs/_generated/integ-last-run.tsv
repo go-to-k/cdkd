@@ -382,7 +382,7 @@ logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 s
 lost-child-after-failed-deploy	2026-11-28T18:52:45Z	PASS	127	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 macro-expansion	2026-11-29T12:54:32Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 microservices	2026-11-29T17:44:20Z	PASS	85	standard	deploy+destroy 0 errors, orph clean (#7298)
-migrate-from-cfn	2026-11-29T14:37:03Z	FAIL	37	standard	TopicDisplayName parameter required; also fails before #7214 (#7305)
+migrate-from-cfn	2026-11-29T19:32:18Z	PASS	437	verify.sh	rc ok, orph clean, dispatched via verify.sh
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep

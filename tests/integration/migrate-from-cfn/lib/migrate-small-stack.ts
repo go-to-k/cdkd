@@ -47,7 +47,7 @@ import { Construct } from 'constructs';
  * `Fn::Split(':', physicalId)` produced a 1-element array that triggered
  * `Fn::Select(N, ...)` out-of-bounds warnings. Post-#331 the resolver
  * returns `arn:${partition}:ecr:${region}:${accountId}:repository/${id}`.
- * The integ's `run.sh` adds a `cdkd diff` step that asserts neither
+ * The integ's `verify.sh` adds a `cdkd diff` step that asserts neither
  * warning appears in the output.
  *
  * Also extended (issue #359, regression guard for PRs #354 + #358) with
@@ -79,7 +79,7 @@ export class MigrateSmallStack extends cdk.Stack {
     // AppConfig Application + Environment (issue #6848). CloudFormation's
     // PhysicalResourceId for `AWS::AppConfig::Environment` is the bare
     // EnvironmentId, while cdkd records `<ApplicationId>|<EnvironmentId>`;
-    // `run.sh` asserts the migrate adopts it and records the composite id.
+    // `verify.sh` asserts the migrate adopts it and records the composite id.
     // AppConfig names need not be unique; the Environment refs the
     // Application, so cdkd's destroy deletes the Environment first.
     const appConfigApp = new appconfig.CfnApplication(this, 'AppConfigApp', {
@@ -107,7 +107,7 @@ export class MigrateSmallStack extends cdk.Stack {
     // internally and detects the round-trip as a Content change — and a
     // custom-named Document can't be replaced (the name would collide
     // with itself). Auto-named, the same quirk makes the retirement's
-    // Retain update REPLACE this Document, which is what run.sh's
+    // Retain update REPLACE this Document, which is what verify.sh's
     // post-destroy leak check holds cdkd to (issue #4873): state must
     // record the replacement CloudFormation left live, not the copy it
     // superseded.
@@ -163,7 +163,7 @@ export class MigrateSmallStack extends cdk.Stack {
     // producing `Unknown attribute Arn for resource type AWS::ECR::Repository`
     // and downstream `Fn::Select` out-of-bounds errors on any CDK
     // pattern that parses the ARN. Post-#331 the resolver returns the
-    // real ARN. The integ's `run.sh` runs `cdkd diff` against the
+    // real ARN. The integ's `verify.sh` runs `cdkd diff` against the
     // imported state and asserts neither warning appears.
     const ecrRepo = new ecr.Repository(this, 'EcrRepo', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,

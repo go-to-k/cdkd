@@ -245,11 +245,10 @@ function libSources(dir: string): string[] {
   });
 }
 
-/** The real-AWS runner a fixture carries: `verify.sh`, or `run.sh` (migrate-from-cfn). */
+/** The real-AWS runner a fixture carries: its `verify.sh`. */
 function runnerOf(name: string): string | undefined {
-  return ['verify.sh', 'run.sh']
-    .map((f) => join(INTEG_ROOT, name, f))
-    .find((f) => existsSync(f));
+  const f = join(INTEG_ROOT, name, 'verify.sh');
+  return existsSync(f) ? f : undefined;
 }
 
 /** A call passing one of the fixtures' stack variables, not any argument. */

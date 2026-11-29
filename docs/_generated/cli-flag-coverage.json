@@ -2450,6 +2450,7 @@
         "logs-resource-policy-drift-order",
         "lost-child-after-failed-deploy",
         "macro-expansion",
+        "migrate-from-cfn",
         "multi-asset",
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end integ for `cdkd import --migrate-from-cloudformation`.
 #
-# Usage: ./run.sh [small|large|both]   (default: both)
+# Usage: [STATE_BUCKET=<bucket>] bash verify.sh [small|large|both]   (default: both)
 #
 # Per-stack flow:
 #   1. Pre-flight orphan scan — abort if a previous run left state behind.
@@ -14,8 +14,11 @@
 #   6. Assert: cdkd state empty, AWS resources gone — for the small stack, the
 #      replacement SSM Document the Retain update created is gone (issue #4873).
 #
-# This intentionally lives outside `/run-integ` because that skill's flow is
-# `cdkd deploy → cdkd destroy`, which doesn't model the migration path.
+# Named `verify.sh` so `/run-integ` dispatches it instead of its standard
+# `cdkd deploy → cdkd destroy` flow (issue #7305): as `run.sh` the dispatcher
+# did not see it, ran a plain `cdkd deploy` of CdkdMigrateSmall without the
+# `TopicDisplayName` value below, and failed in cdkd's parameter resolution —
+# a failure of the harness, not of the migration path this fixture covers.
 
 set -euo pipefail
 
@@ -25,10 +28,19 @@ REPO_ROOT="$(cd "${TEST_DIR}/../../.." && pwd)"
 CDKD="node ${REPO_ROOT}/dist/cli.js"
 WHICH="${1:-both}"
 
+# The harness's bucket when it exports one (`/run-integ` passes a per-run
+# bucket); otherwise the account default, then the legacy region-suffixed one.
+# Every cdkd call below passes it as `--state-bucket`, so the S3 assertions and
+# cdkd read the same bucket.
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET_NEW="cdkd-state-${ACCOUNT_ID}"
 STATE_BUCKET_LEGACY="cdkd-state-${ACCOUNT_ID}-${REGION}"
-if aws s3api head-bucket --bucket "${STATE_BUCKET_NEW}" --region us-east-1 >/dev/null 2>&1; then
+if [[ -n "${STATE_BUCKET:-}" ]]; then
+  if ! aws s3api head-bucket --bucket "${STATE_BUCKET}" --region us-east-1 >/dev/null 2>&1; then
+    echo "ERROR: STATE_BUCKET '${STATE_BUCKET}' does not exist. Run 'cdkd bootstrap --state-bucket ${STATE_BUCKET}' first." >&2
+    exit 1
+  fi
+elif aws s3api head-bucket --bucket "${STATE_BUCKET_NEW}" --region us-east-1 >/dev/null 2>&1; then
   STATE_BUCKET="${STATE_BUCKET_NEW}"
 elif aws s3api head-bucket --bucket "${STATE_BUCKET_LEGACY}" --region us-east-1 >/dev/null 2>&1; then
   STATE_BUCKET="${STATE_BUCKET_LEGACY}"
@@ -39,6 +51,38 @@ fi
 
 log() { printf '\n=== %s ===\n' "$*"; }
 
+# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
+# gone_probe returns 0 when the probe fails with a not-found error (resource
+# confirmed gone), 1 when the probe succeeds (resource still exists), and
+# hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+# ---------------------------------------------------------------------------
+
 # True (rc 0) iff the cdkd state.json key exists for a stack. Probes the exact
 # key via head-object, NOT `aws s3 ls` on the prefix: the deployment-events
 # layer at cdkd/<stack>/<region>/deployments/ (issue #808) is intentionally
@@ -47,17 +91,12 @@ log() { printf '\n=== %s ===\n' "$*"; }
 # any other error (throttle, auth, network) hard-fails rather than being read
 # as "clean" (per .claude/rules/testing.md gone-probe rule).
 state_json_exists() {
-  local stack="$1" err
-  err="$(aws s3api head-object --bucket "${STATE_BUCKET}" \
-    --key "cdkd/${stack}/${REGION}/state.json" --region us-east-1 2>&1 >/dev/null || true)"
-  if [ -z "${err}" ]; then
-    return 0
-  fi
-  if grep -qiE 'not ?found|no ?such|does ?not ?exist|404' <<<"${err}"; then
+  local stack="$1"
+  if gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" \
+    --key "cdkd/${stack}/${REGION}/state.json" --region us-east-1; then
     return 1
   fi
-  echo "ERROR: unexpected error probing state.json for ${stack}: ${err}" >&2
-  exit 1
+  return 0
 }
 
 # Hard-fail early if a previous run left cdkd state OR a CFn stack with the
@@ -100,10 +139,8 @@ assert_state_absent() {
 
 assert_cfn_gone() {
   local stack="$1"
-  if aws cloudformation describe-stacks --stack-name "${stack}" --region "${REGION}" >/dev/null 2>&1; then
-    echo "ASSERTION FAILED: CloudFormation stack ${stack} should be retired but still exists" >&2
-    exit 1
-  fi
+  assert_gone "CloudFormation stack ${stack} should be retired but still exists" \
+    aws cloudformation describe-stacks --stack-name "${stack}" --region "${REGION}"
   echo "  ok: CloudFormation stack retired"
 }
 
@@ -285,8 +322,10 @@ assert_state_history_survives() {
   # grant, which is only one of the three things that reach this arm.
   local probe_err
   probe_err="$(mktemp)"
-  versioning="$(aws s3api get-bucket-versioning --bucket "${STATE_BUCKET}" \
-    --region "${REGION}" --query 'Status' --output text 2>"${probe_err}" || echo 'ERROR')"
+  if ! versioning="$(aws s3api get-bucket-versioning --bucket "${STATE_BUCKET}" \
+    --region us-east-1 --query 'Status' --output text 2>"${probe_err}")"; then
+    versioning="ERROR"
+  fi
   # ERROR and Suspended are NOT the same answer, and collapsing them is how a
   # control deletes itself quietly. 'None'/'Suspended' is a real answer that
   # makes this assertion meaningless, so skipping is right. 'ERROR' means the
@@ -393,6 +432,10 @@ sweep_new_test_documents_on_failure() {
   return 0
 }
 trap 'rc=$?; sweep_new_test_documents_on_failure "${rc}"; exit "${rc}"' EXIT
+# Signals in the exiting, seeded form (docs/integ-fixture-conventions.md): the
+# sweep runs with the signal's code, then the script exits instead of resuming.
+trap '(exit 130); sweep_new_test_documents_on_failure 130; exit 130' INT
+trap '(exit 143); sweep_new_test_documents_on_failure 143; exit 143' TERM
 
 # assert_no_test_document_left <before> <after-deploy> <after-import> <after-destroy>
 assert_no_test_document_left() {
@@ -446,9 +489,9 @@ assert_no_test_document_left() {
 assert_appconfig_environment_migrated() {
   local stack="$1" cfn_id="$2" recorded env_lid app_id report rc
   log "[${stack}] AppConfig Environment id (issue #6848)"
-  recorded="$(AWS_REGION="${REGION}" ${CDKD} state show "${stack}" --json \
+  recorded="$(AWS_REGION="${REGION}" ${CDKD} state show "${stack}" --state-bucket "${STATE_BUCKET}" --json \
     | jq -r '[.state.resources | to_entries[] | select(.value.resourceType == "AWS::AppConfig::Environment")] | map(.value.physicalId) | join(",")')"
-  app_id="$(AWS_REGION="${REGION}" ${CDKD} state show "${stack}" --json \
+  app_id="$(AWS_REGION="${REGION}" ${CDKD} state show "${stack}" --state-bucket "${STATE_BUCKET}" --json \
     | jq -r '[.state.resources | to_entries[] | select(.value.resourceType == "AWS::AppConfig::Application")] | map(.value.physicalId) | join(",")')"
   if [[ -z "${app_id}" || "${app_id}" == *","* || "${recorded}" != "${app_id}|${cfn_id}" ]]; then
     echo "ASSERTION FAILED: [${stack}] recorded AppConfig Environment id is '${recorded}'," >&2
@@ -456,12 +499,12 @@ assert_appconfig_environment_migrated() {
     exit 1
   fi
   echo "  ok: recorded ${recorded}"
-  env_lid="$(AWS_REGION="${REGION}" ${CDKD} state show "${stack}" --json \
+  env_lid="$(AWS_REGION="${REGION}" ${CDKD} state show "${stack}" --state-bucket "${STATE_BUCKET}" --json \
     | jq -r '[.state.resources | to_entries[] | select(.value.resourceType == "AWS::AppConfig::Environment") | .key] | .[0]')"
   local drift_err
   drift_err="$(mktemp)"
   set +e
-  report="$(AWS_REGION="${REGION}" ${CDKD} drift "${stack}" --json 2>"${drift_err}")"
+  report="$(AWS_REGION="${REGION}" ${CDKD} drift "${stack}" --state-bucket "${STATE_BUCKET}" --json 2>"${drift_err}")"
   rc=$?
   set -e
   if [[ "${rc}" -ge 2 ]]; then
@@ -546,7 +589,7 @@ run_one() {
     appconfig_env_cfn_id="$(aws cloudformation describe-stack-resources --stack-name "${stack}" \
       --region "${REGION}" \
       --query "StackResources[?ResourceType=='AWS::AppConfig::Environment'].PhysicalResourceId | [0]" \
-      --output text)"
+      --output text)" || return 1
     if [[ -z "${appconfig_env_cfn_id}" || "${appconfig_env_cfn_id}" == "None" || "${appconfig_env_cfn_id}" == *"|"* ]]; then
       echo "ASSERTION FAILED: [${stack}] expected a bare EnvironmentId from CloudFormation, got '${appconfig_env_cfn_id}'" >&2
       exit 1
@@ -557,7 +600,7 @@ run_one() {
   log "[${stack}] cdkd import --migrate-from-cloudformation"
   # A non-zero exit here (set -e) is assertion (a): before #6848 the import of
   # the AppConfig Environment refused CloudFormation's bare id.
-  AWS_REGION="${REGION}" ${CDKD} import "${stack}" --migrate-from-cloudformation --yes
+  AWS_REGION="${REGION}" ${CDKD} import "${stack}" --state-bucket "${STATE_BUCKET}" --migrate-from-cloudformation --yes
   if [[ "${stack}" == "CdkdMigrateSmall" ]]; then
     if ! docs_after_import="$(list_test_documents_settled has-new "${docs_after_deploy}")"; then
       echo "ASSERTION FAILED: [${stack}] could not list SSM Documents after the import." >&2
@@ -588,7 +631,7 @@ run_one() {
   # `repo.repositoryArn` is the load-bearing input here.
   if [[ "${stack}" == "CdkdMigrateSmall" ]]; then
     log "[${stack}] cdkd diff (PR #331 regression guard for AWS::ECR::Repository.Arn)"
-    diff_output=$(AWS_REGION="${REGION}" ${CDKD} diff "${stack}" 2>&1 || true)
+    diff_output=$(AWS_REGION="${REGION}" ${CDKD} diff "${stack}" --state-bucket "${STATE_BUCKET}" 2>&1 || true)
     echo "${diff_output}"
     if grep -q "Unknown attribute Arn for resource type AWS::ECR::Repository" <<<"${diff_output}"; then
       echo "ASSERTION FAILED: PR #331 regression — ECR Repository.Arn handler missing from intrinsic resolver" >&2
@@ -606,7 +649,7 @@ run_one() {
   fi
 
   log "[${stack}] cdkd destroy"
-  AWS_REGION="${REGION}" ${CDKD} destroy "${stack}" --force
+  AWS_REGION="${REGION}" ${CDKD} destroy "${stack}" --state-bucket "${STATE_BUCKET}" --force
 
   # Lambda creates `/aws/lambda/<stack>-CustomS3AutoDeleteObjects...` when the
   # S3 auto-delete custom resource runs, and nothing in the stack owns it, so
@@ -632,11 +675,13 @@ run_one() {
 log "build cdkd"
 (cd "${REPO_ROOT}" && vp run build >/dev/null)
 
-# Ensure CDK app deps are installed (idempotent).
-if [[ ! -d "${TEST_DIR}/node_modules" ]]; then
+# Ensure CDK app deps are installed (idempotent), guarded on the pinned cdk
+# binary rather than the directory, and resolve that cdk for every `npx cdk`.
+if [[ ! -x "${TEST_DIR}/node_modules/.bin/cdk" ]]; then
   log "install integ deps"
   (cd "${TEST_DIR}" && vp install --silent)
 fi
+export PATH="${TEST_DIR}/node_modules/.bin:${PATH}"
 
 case "${WHICH}" in
   small) run_one CdkdMigrateSmall ;;
