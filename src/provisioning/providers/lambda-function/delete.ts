@@ -17,6 +17,7 @@ import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadl
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
+import { lambdaLogGroupName, noteLambdaFunctionDeleted } from '../../lambda-late-log-delivery.js';
 
 /**
  * Delete a Lambda function
@@ -127,6 +128,18 @@ export async function deleteImpl(
     const failure =
       error instanceof Error && error.name.includes('NotFound') ? markNotGone(wrapped) : wrapped;
     throw stripped ? markDeleteStarted(failure) : failure;
+  }
+
+  // go-to-k/cdkd#7272: the deleted function's late log delivery can re-create
+  // its log group; the log group's delete watches for it in this window. The
+  // function is gone either way, so an unreadable region only skips the note.
+  try {
+    noteLambdaFunctionDeleted(
+      await this.lambdaClient.config.region(),
+      lambdaLogGroupName(physicalId, properties)
+    );
+  } catch {
+    // no window
   }
 
   if (hasVpcConfig) {

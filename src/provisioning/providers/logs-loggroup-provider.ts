@@ -33,6 +33,7 @@ import { update, applyUpdate } from './logs-loggroup/update.js';
 import {
   deleteImpl,
   deleteOnce,
+  deleteAgainIfLateLambdaLogsReturn,
   logGoneOnDelete,
   wrapDeleteError,
 } from './logs-loggroup/delete.js';
@@ -62,6 +63,9 @@ export class LogsLogGroupProvider implements ResourceProvider {
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
   /** `--remove-protection` flips, keyed so a re-entered delete keeps them (#2204). */
   readonly protectionFlips = new ProtectionFlipRegistry();
+  /** Poll interval of the late-Lambda-log watch after a delete (#7272); tests set it to 0. */
+  lateLogPollMs = 2000;
+  sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
   handledProperties = new Map<string, ReadonlySet<string>>([
     [
@@ -227,6 +231,14 @@ export class LogsLogGroupProvider implements ResourceProvider {
 
   logGoneOnDelete(logicalId: string, physicalId: string, context: DeleteContext | undefined): void {
     return logGoneOnDelete.call(this, logicalId, physicalId, context);
+  }
+
+  deleteAgainIfLateLambdaLogsReturn(
+    logicalId: string,
+    physicalId: string,
+    context: DeleteContext | undefined
+  ): Promise<void> {
+    return deleteAgainIfLateLambdaLogsReturn.call(this, logicalId, physicalId, context);
   }
 
   wrapDeleteError(

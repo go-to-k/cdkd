@@ -25,6 +25,7 @@ import {
 } from '../../recorded-identity.js';
 import { logGroupIdentityToken, type LogGroupIdentityRead } from './shared.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
+import { lateLogDeliveryWindowEnd } from '../../lambda-late-log-delivery.js';
 
 /**
  * Delete a CloudWatch Logs log group.
@@ -180,9 +181,59 @@ export async function deleteOnce(
       const clientRegion = await this.logsClient.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logGoneOnDelete(logicalId, physicalId, context);
+      await this.deleteAgainIfLateLambdaLogsReturn(logicalId, physicalId, context);
       return;
     }
     throw this.wrapDeleteError(logicalId, physicalId, resourceType, context, error);
+  }
+  await this.deleteAgainIfLateLambdaLogsReturn(logicalId, physicalId, context);
+}
+
+/**
+ * go-to-k/cdkd#7272: a function this run deleted moments ago may still deliver
+ * the logs of its last invocation, and Lambda creates this group again to
+ * hold them. Inside that window, watch for the group to come back and delete
+ * it again; outside it (every other log group), return at once. The group was
+ * already deleted, so a failing watch only warns. A group back under the name
+ * within seconds of the function that writes to it being deleted is that
+ * function's delivery, not another owner's.
+ */
+export async function deleteAgainIfLateLambdaLogsReturn(
+  this: LogsLogGroupProvider,
+  logicalId: string,
+  physicalId: string,
+  context: DeleteContext | undefined
+): Promise<void> {
+  let end: number | undefined;
+  try {
+    end = lateLogDeliveryWindowEnd(await this.logsClient.config.region(), physicalId);
+  } catch {
+    return;
+  }
+  if (end === undefined) return;
+  const mask = maskerOrIdentity(context?.maskSecrets);
+  for (let now = Date.now(); now < end; now = Date.now()) {
+    await this.sleep(Math.min(this.lateLogPollMs, end - now));
+    try {
+      const resp = await this.logsClient.send(
+        new DescribeLogGroupsCommand({ logGroupNamePrefix: physicalId })
+      );
+      if (!resp.logGroups?.some((g) => g.logGroupName === physicalId)) continue;
+      await this.logsClient.send(new DeleteLogGroupCommand({ logGroupName: physicalId }));
+      this.logger.debug(
+        `Log group ${logicalId} came back with its Lambda function's late logs; deleted it again`
+      );
+    } catch (error) {
+      if (error instanceof ResourceNotFoundException) continue;
+      this.logger.warn(
+        mask(
+          `Log group ${physicalId} may have come back with its Lambda function's late logs: ${
+            describeAwsFailure(error).detail
+          }`
+        )
+      );
+      return;
+    }
   }
 }
 

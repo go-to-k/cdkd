@@ -73,6 +73,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['delete', 'delete', 'deleteImpl', 5],
   ['delete', 'deleteOnce', 'deleteOnce', 5],
   ['delete', 'logGoneOnDelete', 'logGoneOnDelete', 3],
+  ['delete', 'deleteAgainIfLateLambdaLogsReturn', 'deleteAgainIfLateLambdaLogsReturn', 3],
   ['delete', 'wrapDeleteError', 'wrapDeleteError', 5],
   ['identity', 'buildArn', 'buildArn', 1],
   ['identity', 'createdAttributes', 'createdAttributes', 1],
