@@ -111,7 +111,8 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1
   fi
-  restore_settings
+  restore_settings ||
+    echo "WARN: the account's Glue Data Catalog encryption settings were NOT restored; put them back: ${SAVED}" >&2
   set -eu
 }
 
