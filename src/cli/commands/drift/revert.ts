@@ -46,7 +46,11 @@ import {
   type RevertedResource,
   verifyRevertedStack,
 } from './revert-verify.js';
-import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-only-properties.js';
+import {
+  isWriteOnlyEmulatorRegistryMissType,
+  tryGetTopLevelWriteOnlyProperties,
+} from '../../../provisioning/write-only-properties.js';
+import { reportAwsEmulatorRegistryMiss } from '../../../provisioning/describe-type.js';
 import {
   humanTextSink,
   printRevertPlan,
@@ -149,7 +153,14 @@ export async function runRevert(
           // throttle-retry budget), then refuses the resource below.
           lookup = runWithStackAwsClients(scope.clients, async () => {
             const first = await tryGetTopLevelWriteOnlyProperties(o.resourceType);
-            return first ?? (await tryGetTopLevelWriteOnlyProperties(o.resourceType));
+            const names = first ?? (await tryGetTopLevelWriteOnlyProperties(o.resourceType));
+            // An emulator registry miss is no failure: the update reads it as
+            // "none" too, and no permission would help (#6249).
+            if (names === undefined && isWriteOnlyEmulatorRegistryMissType(o.resourceType)) {
+              reportAwsEmulatorRegistryMiss(o.resourceType, 'the revert sends no write-only value');
+              return new Set<string>();
+            }
+            return names;
           });
           byType.set(o.resourceType, lookup);
         }
@@ -294,7 +305,9 @@ export async function runRevert(
         try {
           await writeAheadRevertAttestations(
             report,
-            driftedOutcomes.map((o) => o.logicalId),
+            // A resource refused for its failed write-only lookup is sent
+            // nothing, so its attestation stays (#7240).
+            driftedOutcomes.filter((o) => !writeOnlyUnknown.has(o)).map((o) => o.logicalId),
             stateBackend
           );
         } catch (err) {

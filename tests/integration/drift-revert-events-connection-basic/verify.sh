@@ -161,20 +161,19 @@ expect_description() { # usage: expect_description <want> <phase label>
   echo "    ok: $2: description '$1'"
 }
 # The secret's value and the connection's stored password are compared inside
-# jq, never printed or held in a shell variable.
+# jq, never printed or held in a shell variable; any failure reads as a mismatch.
 expect_stored_password() { # usage: expect_stored_password <phase label>
   local arn same
   if ! arn="$(aws events describe-connection --name "${CONN_NAME}" --query SecretArn --output text)"; then
     echo "FAIL: $1: describe-connection failed" >&2
     return 1
   fi
-  if ! same="$(jq -n -r \
-    --argjson stored "$(aws secretsmanager get-secret-value --secret-id "${arn}" --query SecretString --output json)" \
-    --argjson want "$(aws secretsmanager get-secret-value --secret-id "${PW_SECRET_ARN}" --query SecretString --output json)" \
-    '($stored | fromjson | .password) == $want and ($want | length) > 0')"; then
-    echo "FAIL: $1: reading the stored password failed" >&2
-    return 1
-  fi
+  # Read from stdin, never argv (visible to `ps`); jq's stderr, which can quote
+  # its input, is dropped.
+  same="$({
+    aws secretsmanager get-secret-value --secret-id "${arn}" --query SecretString --output json
+    aws secretsmanager get-secret-value --secret-id "${PW_SECRET_ARN}" --query SecretString --output json
+  } 2>/dev/null | jq -s -r '(.[0] | fromjson | .password) == .[1] and (.[1] | length) > 0' 2>/dev/null)" || true
   if [ "${same}" != "true" ]; then
     echo "FAIL: $1: the connection does not store the template's password" >&2
     exit 1
@@ -249,8 +248,8 @@ if ! grep -qF "also sends the template's write-only fields of AuthParameters" "$
   echo "FAIL: Phase 6: the plan does not name AuthParameters — the plan wording drifted" >&2
   exit 1
 fi
-if [ "$(aws secretsmanager get-secret-value --secret-id "${PW_SECRET_ARN}" --query SecretString --output json |
-  jq -r --rawfile log "${DRIFT_LOG}" '. as $pw | $log | contains($pw)')" != "false" ]; then
+if [ "$(aws secretsmanager get-secret-value --secret-id "${PW_SECRET_ARN}" --query SecretString --output json 2>/dev/null |
+  jq -r --rawfile log "${DRIFT_LOG}" '. as $pw | $log | contains($pw)' 2>/dev/null)" != "false" ]; then
   echo "FAIL: Phase 6: the revert output prints the password" >&2
   exit 1
 fi

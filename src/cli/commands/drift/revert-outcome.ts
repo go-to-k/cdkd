@@ -152,8 +152,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   // go-to-k/cdkd#7240: the plan printed the same refusal. Nothing was sent.
   if (args.writeOnlyLookupFailed) {
     tally.totalUnresolvable++;
-    logger.error(
-      `  ✗ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+    logger.warn(
+      `  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
         writeOnlyLookupFailedReason(outcome.resourceType)
     );
     return;

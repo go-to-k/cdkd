@@ -84,6 +84,7 @@ const settledWriteOnlyPaths = new Map<string, ReadonlyArray<readonly string[]>>(
  */
 export function clearWriteOnlyPropertiesCache(): void {
   writeOnlyPropertiesCache.clear();
+  emulatorRegistryMissTypes.clear();
   settledWriteOnlyProperties.clear();
   settledUnreadableCreateOnlyPaths.clear();
   settledWriteOnlyPaths.clear();
@@ -166,9 +167,23 @@ export async function tryGetTopLevelWriteOnlyProperties(
       writeOnlyPropertiesCache.set(resourceType, Promise.resolve(result));
     }
     return result;
-  } catch {
+  } catch (error) {
+    if (isAwsEmulatorRegistryMiss(error)) emulatorRegistryMissTypes.add(resourceType);
     return undefined;
   }
+}
+
+/**
+ * Types whose {@link tryGetTopLevelWriteOnlyProperties} lookup failed because
+ * the AWS Emulator's registry lacks them (go-to-k/cdkd#6249): no permission
+ * remedy applies, and the Cloud Control update reads that miss as "none".
+ * Never set against real AWS.
+ */
+const emulatorRegistryMissTypes = new Set<string>();
+
+/** Whether a failed write-only lookup of `resourceType` was an emulator registry miss. */
+export function isWriteOnlyEmulatorRegistryMissType(resourceType: string): boolean {
+  return emulatorRegistryMissTypes.has(resourceType);
 }
 
 /**

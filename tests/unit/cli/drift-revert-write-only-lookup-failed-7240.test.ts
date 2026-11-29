@@ -95,11 +95,13 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
   getReadOnlyPropertyPaths: vi.fn(async () => ['Arn', 'SecretArn']),
 }));
+const mockEmulatorMiss = vi.hoisted(() => vi.fn((_type: string) => false));
 const mockTryWriteOnly = vi.hoisted(() =>
   vi.fn<(type: string) => Promise<ReadonlySet<string> | undefined>>()
 );
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: mockTryWriteOnly,
+  isWriteOnlyEmulatorRegistryMissType: mockEmulatorMiss,
   getTopLevelKeysHoldingUnreadableCreateOnly: vi.fn(() => new Set()),
   getWriteOnlyKeysKeptWhenOmittedOnRevert: vi.fn(() => new Set()),
   getSettledWriteOnlyPropertyPaths: () => [['AuthParameters', 'BasicAuthParameters', 'Password']],
@@ -172,6 +174,8 @@ describe('cdkd drift --revert refuses a resource whose write-only lookup failed 
     mockGetState.mockReset();
     mockGetState.mockResolvedValue(stack());
     mockTryWriteOnly.mockReset();
+    mockEmulatorMiss.mockReset();
+    mockEmulatorMiss.mockReturnValue(false);
     provider.readCurrentState.mockReset();
     provider.readCurrentState.mockResolvedValue({
       AuthorizationType: 'BASIC',
@@ -197,7 +201,7 @@ describe('cdkd drift --revert refuses a resource whose write-only lookup failed 
     await runDrift(['--revert', '--yes']);
     expect(provider.update).not.toHaveBeenCalled();
     expect(mockTryWriteOnly).toHaveBeenCalledTimes(2);
-    expect(logLines.some((l) => l.startsWith('error') && l.includes(REFUSAL))).toBe(true);
+    expect(logLines.some((l) => l.startsWith('warn') && l.includes(REFUSAL))).toBe(true);
     expect(stdout).toContain(`  ! Conn (${TYPE}): ${REFUSAL}`);
     expect(stdout).not.toContain('→ provider.update on Conn');
     expect(logLines.some((l) => l.includes('0 reverted') || l.includes('Revert summary'))).toBe(true);
@@ -229,5 +233,13 @@ describe('cdkd drift --revert refuses a resource whose write-only lookup failed 
     await runDrift(['--revert', '--yes']);
     expect(mockTryWriteOnly).toHaveBeenCalledTimes(1);
     expect(provider.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads an --aws-emulator registry miss as none, as the update does (#6249)', async () => {
+    mockTryWriteOnly.mockResolvedValue(undefined);
+    mockEmulatorMiss.mockReturnValue(true);
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(stdout).not.toContain(REFUSAL);
   });
 });
