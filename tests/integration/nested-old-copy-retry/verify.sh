@@ -6,7 +6,7 @@
 #      grand-role-a); each old role is then added to an instance profile
 #      created outside the stack, so IAM refuses its delete;
 #   2. rename both roles (create-first replacements): the deploy succeeds with
-#      exit 2, both old roles stay live and in their stacks'
+#      exit 0 and a warning per role, both old roles stay live and in their stacks'
 #      `supersededResources`, and each nested-stack row records them pending
 #      (`cdkd:PendingChildDeletes`: 2 on the root's Child row, the child's own
 #      plus the grandchild's; 1 on the child's Grand row);
@@ -197,10 +197,11 @@ aws iam add-role-to-instance-profile --instance-profile-name "${GRAND_PROFILE}" 
 
 echo "==> Phase 2: rename both roles; the old copies' deletes are refused"
 CDKD_TEST_UPDATE=rename run_cdkd deploy "${STACK}" --yes
-expect_rc 2 "deploy whose old-copy deletes IAM refuses"
-expect_log_count 2 "was not deleted:"
+# A kept old copy warns and the deploy still succeeds (superseded-retry.ts).
+expect_rc 0 "deploy whose old-copy deletes IAM refuses"
+expect_log_count 2 "Failed to delete old resource Role"
 # Sentinel: the same line's tail, so a reworded line fails here.
-expect_log "cdkd keeps it in state, and the next deploy deletes it"
+expect_log_count 2 "of this stack retries the delete, and"
 role_exists "${CHILD_B}"
 role_exists "${GRAND_B}"
 role_exists "${CHILD_A}"

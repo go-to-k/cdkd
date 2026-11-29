@@ -42,7 +42,10 @@ import {
  * queues its parent stack's pass too, one locked read and write per nested
  * level below the root (the root's own rows settle in memory): the price
  * #7209 already pays for a removal, so the count is right should the root's
- * cleanup keep one.
+ * cleanup keep one. An entry `heldForConsumers` (#7017) is counted too: only
+ * a top-level producer's entries carry that mark (`markHeldForConsumers`), so
+ * no nested child's count holds one. State written before #7243 (an owed
+ * copy, no count on the row) is picked up once the row next changes.
  *
  * No CloudFormation property name contains `:`, so the key cannot shadow a
  * real one, and no template can declare it.

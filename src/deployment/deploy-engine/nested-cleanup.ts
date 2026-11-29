@@ -507,9 +507,10 @@ async function runQueuedNestedCleanup(
               rowsSettled
             )
           : { superseded: 0, removals: 0 };
-      // go-to-k/cdkd#7243: of the old copies the child counted as owed when it
-      // queued this pass (`owedOldCopies`, against the records it saved), the
-      // ones no longer owed: deleted and unlisted, or no longer listed.
+      // go-to-k/cdkd#7243: of the old copies owed when this pass started
+      // (`owedOldCopies` against the fresh read, which holds the records the
+      // child saved when it counted them), the ones no longer owed: deleted
+      // and unlisted, or no longer listed.
       // A drop that could not be written leaves every dropped entry listed.
       const listedAfter = unrecorded.superseded > 0 ? before : after;
       const copiesOwed = owedOldCopies({ supersededResources: before }, read.state.resources);

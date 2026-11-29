@@ -172,7 +172,12 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
   });
 
   function makeEngine(
-    opts: { nested?: true; strictGetAtt?: true; wait?: { timeoutMs: number; pollMs: number } } = {}
+    opts: {
+      nested?: true;
+      strictGetAtt?: true;
+      wait?: { timeoutMs: number; pollMs: number };
+      consumerCleanupQueue?: NestedCleanupQueue;
+    } = {}
   ): DeployEngine {
     const registry = {
       getProvider: vi.fn().mockReturnValue(provider),
@@ -233,6 +238,9 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
         noRollback: true,
         ...(opts.strictGetAtt === true && { strictGetAtt: true }),
         ...(opts.wait !== undefined && { unsettledRevertWait: opts.wait }),
+        ...(opts.consumerCleanupQueue !== undefined && {
+          consumerCleanupQueue: opts.consumerCleanupQueue,
+        }),
         ...(opts.nested === true && {
           parentStackInfo: { parentStack: 'Root', parentLogicalId: 'Child', parentRegion: 'us-east-1' },
         }),
@@ -878,6 +886,61 @@ describe('removed resources are deleted only once the deploy succeeded (go-to-k/
     await runOrQueueCleanups(engine, 'MyStack', {}, queue, counts, vi.fn(), undefined, rootRecords);
 
     expect(rootRecords['Child']!.properties).toEqual({ TemplateURL: 'u', [PENDING_CHILD_DELETES_KEY]: 1 });
+  });
+
+  // go-to-k/cdkd#7243 (and #7209): a producer root held for its consumers
+  // (#7012) runs the queue from the CLI with no `removalsSettled`, after its
+  // state was saved: its own queued pass takes the child's settled count off
+  // the persisted row instead.
+  it("a held producer root's own pass takes its child's settled count off the saved row", async () => {
+    const held = new NestedCleanupQueue();
+    const engine = makeEngine({ consumerCleanupQueue: held });
+    store.set('MyStack', {
+      state: {
+        version: 13,
+        stackName: 'MyStack',
+        region: 'us-east-1',
+        resources: {
+          Child: {
+            ...record('arn:child', [], 'AWS::CloudFormation::Stack'),
+            properties: { TemplateURL: 'u', [PENDING_CHILD_DELETES_KEY]: 1 },
+          },
+        },
+        outputs: {},
+        lastModified: 0,
+      } as unknown as StackState,
+      etag: 'root-final',
+    });
+    const nestedQueue = new NestedCleanupQueue();
+    nestedQueue.enqueue({
+      stackName: 'MyStack~Child',
+      run: async (context) => {
+        context.removalsSettled?.('MyStack~Child', 1);
+        return { updatePartial: 0 };
+      },
+      abandon: vi.fn(),
+      fail: () => ({ updatePartial: 0 }),
+    });
+    const counts = { updatePartial: 0, nestedUpdatePartial: 0, deleteSkipped: 0 };
+
+    const queued = await runOrQueueCleanups(
+      engine,
+      'MyStack',
+      {},
+      nestedQueue,
+      counts,
+      vi.fn(async () => undefined),
+      undefined,
+      {},
+      1
+    );
+    expect(queued).toBe(true);
+
+    await held.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, 4);
+
+    expect(saves).toHaveLength(1);
+    expect(saves[0]!.stack).toBe('MyStack');
+    expect(saves[0]!.state.resources['Child']!.properties).toEqual({ TemplateURL: 'u' });
   });
 
   it("a force-quit during the deploy's own cleanup stops new deletes, waits for the saves, and journals nothing", async () => {
