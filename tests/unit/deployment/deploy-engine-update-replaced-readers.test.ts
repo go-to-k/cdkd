@@ -55,6 +55,10 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 const STACK = 'update-replaced-readers-stack';
 const REGION = 'us-east-1';
 const ROLE_TYPE = 'AWS::IAM::Role';
+// The replaced resource's type, an axis of the matrix below: the mechanism
+// must not key on the IAM role the issue found it on.
+const REPLACED_TYPES = [ROLE_TYPE, 'AWS::SQS::Queue', 'AWS::Lambda::Function'] as const;
+let replacedType: string = ROLE_TYPE;
 const MP_TYPE = 'AWS::IAM::ManagedPolicy';
 const PERMISSION_TYPE = 'AWS::Lambda::Permission';
 const PARAM_TYPE = 'AWS::SSM::Parameter';
@@ -68,7 +72,7 @@ const PERMISSION_PROPS = { Action: 'lambda:InvokeFunction', Principal: 'sns.amaz
 function template(description = 'd2'): CloudFormationTemplate {
   return {
     Resources: {
-      Role: { Type: ROLE_TYPE, Properties: { ...ROLE_PROPS, Description: description } },
+      Role: { Type: replacedType, Properties: { ...ROLE_PROPS, Description: description } },
       // The issue's reader: a managed policy attached through a mutable `Roles`.
       Mp: { Type: MP_TYPE, Properties: { ...MP_PROPS, Roles: [{ Ref: 'Role' }] } },
       AttParam: {
@@ -108,7 +112,7 @@ function priorState(): StackState {
     region: REGION,
     stackName: STACK,
     resources: {
-      Role: rec(OLD_ID, ROLE_TYPE, ROLE_PROPS, [], { Arn: arnOf(OLD_ID) }),
+      Role: rec(OLD_ID, replacedType, ROLE_PROPS, [], { Arn: arnOf(OLD_ID) }),
       Mp: rec('arn:aws:iam::123456789012:policy/bh-mp', MP_TYPE, { ...MP_PROPS, Roles: [OLD_ID] }, [
         'Role',
       ]),
@@ -151,12 +155,12 @@ const ROUTES: readonly Route[] = [
     name: "the --replace fallback after a provider's update refusal (#7081)",
     options: { replace: true },
     roleUpdate: () =>
-      Promise.reject(new ResourceUpdateNotSupportedError(ROLE_TYPE, 'Role', 'cannot change')),
+      Promise.reject(new ResourceUpdateNotSupportedError(replacedType, 'Role', 'cannot change')),
   },
   {
     name: "Cloud Control's no-flag UnsupportedActionException fallback (#7081)",
     options: {},
-    roleUpdate: (physicalId) => Promise.reject(ccUpdateUnsupportedRejection(ROLE_TYPE, 'Role', physicalId)),
+    roleUpdate: (physicalId) => Promise.reject(ccUpdateUnsupportedRejection(replacedType, 'Role', physicalId)),
   },
 ];
 
@@ -166,6 +170,7 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
 
   beforeEach(() => {
     vi.clearAllMocks();
+    replacedType = ROLE_TYPE;
     sdk = {
       create: vi.fn((logicalId: string) =>
         Promise.resolve(
@@ -242,8 +247,13 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
   const sentProps = (fn: ReturnType<typeof vi.fn>, id: string, at: number) =>
     callsFor(fn, id)[0]?.[at] as Record<string, unknown> | undefined;
 
-  describe.each(ROUTES)('$name', (route) => {
-    beforeEach(() => roleUpdates(route.roleUpdate));
+  describe.each(REPLACED_TYPES.flatMap((type) => ROUTES.map((route) => ({ type, route }))))(
+    '$type via $route.name',
+    ({ type, route }) => {
+    beforeEach(() => {
+      replacedType = type;
+      roleUpdates(route.roleUpdate);
+    });
 
     it('updates the mutable Ref reader (the managed policy) to the new id', async () => {
       const result = await makeEngine(route.options).deploy(STACK, template());
@@ -271,7 +281,8 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
       expect(saved('Perm')?.physicalId).toBe('stack-Perm-NEW');
       expect(saved('Perm')?.properties?.['FunctionName']).toBe(NEW_ID);
     });
-  });
+    }
+  );
 
   it("names the update, not only the fallback, in the reader's line", async () => {
     roleUpdates(() => replacedResult());

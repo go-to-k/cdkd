@@ -898,7 +898,7 @@ export async function replaceFallbackFor(
     replacementResult.effectiveProperties = createResult.effectiveProperties;
   }
   // go-to-k/cdkd#7081: a replacement under a new id moves its readers; the
-  // caller marks it (`replacedFromInPlaceRow`, #7315), as it does a provider
+  // caller marks it (`markReplacedFromInPlaceRow`, #7315), as it does a provider
   // `update()` that re-created the resource.
   // Issue #2608: same decision, same statement — the two must not
   // be separable by a later edit.

@@ -70,6 +70,7 @@ import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from '.
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { replaceFallbackFor } from './update-in-place/replace-fallback.js';
+import { markReplacedFromInPlaceRow } from './update-in-place/replaced-readers-mark.js';
 import {
   isNotUpdatableError,
   notUpdatableRemedy,
@@ -719,16 +720,14 @@ export async function updateInPlace(
     engine.logger.info(
       safeMsg`Resource ${logicalId} was replaced: ${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)} -> ${displayPhysicalId(resourceType, result.physicalId)}`
     );
-    // go-to-k/cdkd#7315: every in-place UPDATE completes here, so a new id
-    // moves its readers whoever replaced it (#7081's fallback, a provider
-    // `update()` re-creating it); the same id is `recreatedUnderSameId`'s.
-    // The one marking site: nothing replaced, no promotion, no call.
-    if (
-      result.physicalId !== currentResource.physicalId &&
-      !engine.replacementRun.recreatedUnderSameId.has(logicalId)
-    ) {
-      engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
-    }
+    // go-to-k/cdkd#7315: every in-place UPDATE completes here (the one site).
+    markReplacedFromInPlaceRow(engine.replacementRun, {
+      logicalId,
+      resourceType,
+      newPhysicalId: result.physicalId,
+      oldRecord: currentResource,
+      resolvedProperties: resolvedProps,
+    });
     // go-to-k/cdkd#6117: a custom resource's handler still owns the old id;
     // CloudFormation's cleanup phase sends it a Delete with the old properties.
     if (
