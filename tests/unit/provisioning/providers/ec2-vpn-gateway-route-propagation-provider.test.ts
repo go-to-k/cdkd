@@ -72,8 +72,10 @@ const named = (name: string): Error => Object.assign(new Error(name), { name });
 
 class TestProvider extends EC2VPNGatewayRoutePropagationProvider {
   sleeps: number[] = [];
+  onSleep?: () => void;
   protected override sleep(ms: number): Promise<void> {
     this.sleeps.push(ms);
+    this.onSleep?.();
     if (vi.isFakeTimers()) vi.setSystemTime(Date.now() + ms);
     return Promise.resolve();
   }
@@ -136,7 +138,7 @@ describe('EC2VPNGatewayRoutePropagationProvider (#7236)', () => {
     };
     const enables = (): string[] => calls().filter((c) => c.startsWith('Enable'));
 
-    it.each([[['attaching']], [[]], [['detached', 'attaching']]])(
+    it.each([[['attaching']], [['attached']], [[]], [['detached', 'attaching']]])(
       'waits out Gateway.NotAttached while an attachment can arrive (%j), then enables',
       async (states) => {
         answer([named('Gateway.NotAttached'), named('Gateway.NotAttached'), {}], states);
@@ -177,6 +179,16 @@ describe('EC2VPNGatewayRoutePropagationProvider (#7236)', () => {
       await expect(provider.create('Prop', TYPE, props('rtb-1'))).rejects.toThrow(/interrupt/i);
       expect(enables()).toHaveLength(1);
       expect(provider.sleeps).toEqual([]);
+    });
+
+    it('ends the wait on a Ctrl-C that lands during the sleep, before the next Enable', async () => {
+      answer([named('Gateway.NotAttached')], ['attaching']);
+      provider.onSleep = () => {
+        interrupt.on = true;
+      };
+      await expect(provider.create('Prop', TYPE, props('rtb-1'))).rejects.toThrow(/interrupt/i);
+      expect(enables()).toHaveLength(1);
+      expect(provider.sleeps).toEqual([2000]);
     });
 
     it('gives up on Gateway.NotAttached once the wait budget is spent', async () => {
