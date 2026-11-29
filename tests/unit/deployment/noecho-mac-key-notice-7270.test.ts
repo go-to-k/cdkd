@@ -208,6 +208,15 @@ describe('noEchoMacKeyCheck', () => {
     expect(none.kmsSend).toHaveBeenCalledTimes(1);
   });
 
+  it('an alias on a key pending deletion settles; a disabled key (still billed) does not', async () => {
+    const pending = setup();
+    pending.kmsSend.mockImplementation(async () => ({ KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion' } }));
+    expect(await pending.check(1)).toEqual({ settled: true });
+    const disabled = setup();
+    disabled.kmsSend.mockImplementation(async () => ({ KeyMetadata: { ...HMAC, KeyState: 'Disabled' } }));
+    expect(await disabled.check(1)).toEqual({ settled: false });
+  });
+
   it('one check per bucket, prefix and region per process, its notice printed once', async () => {
     const t = setup();
     resetNoEchoMacKeyChecks();

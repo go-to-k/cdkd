@@ -3,9 +3,9 @@
  * value MAC key no stack of the state bucket uses — typically one an older
  * `cdkd bootstrap` created for an account that never used a `NoEcho`
  * parameter, billed monthly. Printed on every deploy until the key is deleted
- * or a stack uses it. A stack whose check found nothing to name (no key, or a
- * used one) is marked in its record (`noEchoMacKeyChecked`) and never asks
- * again, so once the key is gone a deploy makes no call for it at all. Until
+ * or a stack uses it. A region whose check found nothing to name (no key, or a
+ * used one) is marked on its bootstrap marker (`noEchoMacKeyChecked`) and never
+ * asked again, so once the key is gone a deploy makes no call for it. Until
  * then the full check (the key, then a count of the bucket's states) runs at
  * most once a day per state bucket, prefix and region, its answer kept in the
  * user's cache home, and a deploy about to print the notice first confirms the
@@ -85,8 +85,8 @@ function noticeFor(
 export interface NoEchoMacKeyCheck {
   notice?: string;
   /**
-   * The region has no unused key to name (none, or one a stack uses): the
-   * stack's record is marked and its later deploys ask nothing. A key a stack
+   * The region has no unused key to name (none, or one a stack uses): its
+   * bootstrap marker is marked and later deploys ask nothing. A key a stack
    * stops using later is named by the destroy that removes its last user.
    */
   settled: boolean;
@@ -183,8 +183,9 @@ async function checkOnce(
         })
       ).KeyMetadata;
       if (isUsableNoEchoMacKey(meta) && typeof meta?.Arn === 'string') keyArn = meta.Arn;
-      // An alias on a key pending deletion or disabled: nothing billed to name.
-      else settled = true;
+      // An alias on a key pending deletion: nothing billed to name. A disabled
+      // key is still billed and may be enabled again: not settled.
+      else if (meta?.KeyState === 'PendingDeletion') settled = true;
     } catch (error) {
       if (errorName(error) !== 'NotFoundException') throw error;
       settled = true;

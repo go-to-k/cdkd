@@ -61,12 +61,31 @@ export async function printNoEchoMacKeyNotices(args: {
       });
       if (found.notice !== undefined) logger.info(found.notice);
       if (found.settled) {
-        const { noEchoMacKeyChecked: _checked, ...marker } = mode.marker;
+        // Conditional on the marker still naming the storage this deploy
+        // used, as read again with its ETag: a `cdkd bootstrap` rewriting or
+        // deleting it meanwhile is never undone. Every field it holds is kept.
+        const used = mode.marker;
         await stateBackend
-          .putRawObject(
-            mode.markerKey ?? getBootstrapMarkerKey(region),
-            JSON.stringify({ ...marker, noEchoMacKeyChecked: true }, null, 2)
-          )
+          .rewriteRawObjectIfUnchanged(mode.markerKey ?? getBootstrapMarkerKey(region), (body) => {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(body);
+            } catch {
+              return undefined;
+            }
+            if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+              return undefined;
+            const now = parsed as Record<string, unknown>;
+            if (
+              now['assetBucket'] !== used.assetBucket ||
+              now['containerRepo'] !== used.containerRepo ||
+              now['assetSupportVersion'] !== used.assetSupportVersion ||
+              now['noEchoMacKeyChecked'] === true
+            ) {
+              return undefined;
+            }
+            return JSON.stringify({ ...now, noEchoMacKeyChecked: true }, null, 2);
+          })
           .catch((error: unknown) =>
             logger.debug(
               safeMsg`NoEcho value MAC key check not recorded on the bootstrap marker (${errorName(error)})`

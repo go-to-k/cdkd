@@ -68,6 +68,7 @@ import {
   listStacks,
   listTopLevelPrefixes,
   putRawObject,
+  rewriteRawObjectIfUnchanged,
   earlierStateResources,
   lockUnderPrefix,
   getRawObject,
@@ -524,6 +525,13 @@ export class S3StateBackend {
 
   putRawObject(key: string, body: string, contentType = 'application/json'): Promise<void> {
     return putRawObject.call(this, key, body, contentType);
+  }
+
+  rewriteRawObjectIfUnchanged(
+    key: string,
+    rewrite: (body: string) => string | undefined
+  ): Promise<'written' | 'unchanged'> {
+    return rewriteRawObjectIfUnchanged.call(this, key, rewrite);
   }
 
   earlierStateResources(

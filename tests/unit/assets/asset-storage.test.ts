@@ -205,6 +205,39 @@ describe('parseBootstrapMarker', () => {
   });
 });
 
+describe('parseBootstrapMarker: noEchoMacKeyChecked (go-to-k/cdkd#7270)', () => {
+  it('keeps true, drops anything else, and leaves a marker without it alone', () => {
+    const parse = (extra: Record<string, unknown>) =>
+      parseBootstrapMarker(JSON.stringify({ ...validMarker(), ...extra }), 'k');
+    expect(parse({ noEchoMacKeyChecked: true }).noEchoMacKeyChecked).toBe(true);
+    for (const value of ['true', 1, false, null]) {
+      expect(parse({ noEchoMacKeyChecked: value })).not.toHaveProperty('noEchoMacKeyChecked');
+    }
+    expect(parse({})).toEqual(validMarker());
+  });
+});
+
+describe('AssetModeResolver.resolved (go-to-k/cdkd#7270)', () => {
+  it('answers only what this run resolved: no read before, the same promise after, under any spelling', async () => {
+    const getRawObject = vi.fn().mockResolvedValue(null);
+    const resolver = new AssetModeResolver({ getRawObject } as unknown as S3StateBackend, ACCOUNT);
+    expect(resolver.resolved('us-east-1')).toBeUndefined();
+    expect(getRawObject).not.toHaveBeenCalled();
+    const resolving = resolver.resolve('us-east-1');
+    expect(resolver.resolved('US-EAST-1')).toBe(resolving);
+    expect(getRawObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('a legacy pin answers nothing', async () => {
+    const getRawObject = vi.fn();
+    const resolver = new AssetModeResolver({ getRawObject } as unknown as S3StateBackend, ACCOUNT, {
+      useCdkBootstrapAssets: true,
+    });
+    await resolver.resolve('us-east-1');
+    expect(resolver.resolved('us-east-1')).toBeUndefined();
+  });
+});
+
 describe('verifyAssetStorageExists', () => {
   it('resolves when both bucket and repo exist', async () => {
     await expect(verifyAssetStorageExists(validMarker(), ACCOUNT, REGION)).resolves.toBeUndefined();
@@ -308,6 +341,8 @@ describe('AssetModeResolver', () => {
     expect(mode.mode).toBe('cdkd-assets');
     if (mode.mode === 'cdkd-assets') {
       expect(mode.marker.assetBucket).toBe('cdkd-assets-123456789012-us-east-1');
+      // go-to-k/cdkd#7270: the key it was read from travels with it.
+      expect(mode.markerKey).toBe(`cdkd-bootstrap/${REGION}.json`);
     }
     // Verification ran.
     expect(mockS3Send).toHaveBeenCalled();

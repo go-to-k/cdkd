@@ -135,6 +135,8 @@ vi.mock('../../../src/assets/asset-publisher.js', () => ({
 vi.mock('../../../src/assets/asset-storage.js', () => ({
   AssetModeResolver: vi.fn(() => ({
     resolve: vi.fn(async () => ({ mode: 'legacy' })),
+    // go-to-k/cdkd#7270: nothing was resolved (no stack here publishes assets).
+    resolved: vi.fn(() => undefined),
   })),
 }));
 
@@ -342,6 +344,9 @@ describe('cross-region stacks deployed concurrently keep their own region (#1981
       const print = await notices();
       expect(print).toHaveBeenCalledTimes(1);
       expect([...print.mock.calls[0]![0].regions].sort()).toEqual(['eu-west-1', 'us-east-1']);
+      // The deploy's own resolutions only: these stacks published no assets,
+      // so no region was resolved and nothing would be read or created.
+      expect(print.mock.calls[0]![0].assetMode('us-east-1')).toBeUndefined();
     });
 
     it('a --dry-run prints none', async () => {
