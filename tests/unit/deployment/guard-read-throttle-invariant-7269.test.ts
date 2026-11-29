@@ -46,6 +46,7 @@ import {
   unsettledAfterUpdate,
 } from '../../../src/deployment/unsettled-convergence.js';
 import { settleUnsettled } from '../../../src/cli/commands/drift/report-json.js';
+import { substituteMarkedNoEchoLeaves } from '../../../src/deployment/rollback-executor/replay-noecho.js';
 import { unsettledInTransition as kinesisHook } from '../../../src/provisioning/providers/kinesis/read-state.js';
 import { unsettledInTransition as neptuneHook } from '../../../src/provisioning/providers/neptune/read-state.js';
 import { unsettledInTransition as lambdaHook } from '../../../src/provisioning/providers/lambda-function/read-state.js';
@@ -479,6 +480,39 @@ const ENTRY_POINTS: EntryPoint[] = [
     () => new Set()
   ),
   entry(
+    'rollback revert of a NoEcho leaf (readCurrentState)',
+    'substituted',
+    'refused',
+    (read) => {
+      const record = {
+        physicalId: 'db',
+        resourceType: 'AWS::RDS::DBCluster',
+        properties: { MasterUserPassword: '***' },
+        attributes: {},
+        dependencies: [],
+        provisionedBy: 'sdk',
+        noEchoLeaves: [['MasterUserPassword']],
+      } as never;
+      return substituteMarkedNoEchoLeaves({
+        desired: { MasterUserPassword: '***' },
+        baseline: record,
+        live: record,
+        logicalId: 'Db',
+        ctx: {
+          region: 'us-east-1',
+          providerRegistry: { getProviderFor: () => ({ provider: { readCurrentState: read } }) },
+        } as never,
+        secrets: new Map(),
+        routedVia: ['sdk'],
+        stackName: 'App',
+      }).then(
+        (out) => (out.desired?.['MasterUserPassword'] === 'live-value' ? 'substituted' : 'unchanged'),
+        () => 'refused'
+      );
+    },
+    () => ({ MasterUserPassword: 'live-value' })
+  ),
+  entry(
     'S3 bucket region probe (GetBucketLocation)',
     'region',
     'indeterminate',
@@ -511,7 +545,7 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
   });
 
   it('covers every entry point the class names', () => {
-    expect(ENTRY_POINTS).toHaveLength(18);
+    expect(ENTRY_POINTS).toHaveLength(19);
   });
 
   // The two reads raced against a deadline stop retrying when it passes:

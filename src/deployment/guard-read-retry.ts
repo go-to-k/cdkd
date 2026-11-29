@@ -85,7 +85,14 @@ function backoffSleep(ms: number, signal: AbortSignal | undefined): Promise<void
 export async function withGuardReadRetry<T>(
   read: () => Promise<T>,
   label: string,
-  options: { signal?: AbortSignal } = {}
+  options: {
+    signal?: AbortSignal;
+    /**
+     * No retry line at all: for a read whose error text must never print (a
+     * NoEcho readback, whose failure could echo the value).
+     */
+    silent?: boolean;
+  } = {}
 ): Promise<T> {
   const { signal } = options;
   const watch = startInterruptWatch(`guard read ${label}`);
@@ -106,7 +113,7 @@ export async function withGuardReadRetry<T>(
       maxRetries: GUARD_READ_MAX_THROTTLE_RETRIES,
       // `(classificationText, error)` — the ERROR is the second argument.
       isRetryable: (_message, error) => signal?.aborted !== true && isThrottlingError(error),
-      logger: getLogger().child('guard-read'),
+      ...(options.silent !== true && { logger: getLogger().child('guard-read') }),
       isInterrupted: watch.isInterrupted,
       onInterrupted: watch.onInterrupted,
       sleep: guardReadRetryDelays.sleep ?? ((ms: number) => backoffSleep(ms, signal)),
