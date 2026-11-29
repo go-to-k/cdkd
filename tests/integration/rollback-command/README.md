@@ -85,9 +85,11 @@ Run it with `/run-integ rollback-command` (never invoke `cdkd deploy` /
   completed DELETE ([#3338](https://github.com/go-to-k/cdkd/issues/3338)); a
   deploy now deletes removals only after it succeeded. The skip a deploy can
   still reach, a delete-first replacement whose new create left an orphan
-  under another id, has no known fixture vehicle (a name-keyed id equals the
-  old one, and the minted-id providers checked delete their partial create),
-  so the unit suite pins that the journal keeps the segment
+  under another id, has no known vehicle through a provider's error-path mark
+  (a name-keyed id equals the old one, and the minted-id providers checked
+  delete their partial create). A fired `--resource-timeout` during a minted-id
+  create's wait (e.g. an ALB `Scheme` flip under `--replace`) is an unprobed
+  candidate. The unit suite pins that the journal keeps the segment
   (`deploy-engine-rollback-journal.test.ts`).
 - **Phase 2 (initialDeploy path)**: first-ever failing `--no-rollback` deploy
   of a second stack → `cdkd rollback --force` deletes the created parameter AND

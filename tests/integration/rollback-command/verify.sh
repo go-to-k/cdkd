@@ -111,11 +111,14 @@
 #         now deletes removals only after it succeeded (go-to-k/cdkd#7209), so
 #         no automatic rollback meets a completed DELETE. The skip a deploy
 #         can still reach is a delete-first replacement whose new create left
-#         an orphan under another id (skip-failed-replaced-deleted). No fixture
-#         vehicle for it is known: a name-keyed id equals the old one, and the
-#         minted-id providers checked (SecurityGroup, TargetGroup,
-#         ServiceDiscovery Service) delete their partial create. So the unit
-#         suite pins that the segment is kept
+#         an orphan under another id (skip-failed-replaced-deleted). Through a
+#         provider's error-path mark it has no known vehicle: a name-keyed id
+#         equals the old one, and the minted-id providers checked
+#         (SecurityGroup, TargetGroup, ServiceDiscovery Service) delete their
+#         partial create. A fired --resource-timeout during a minted-id
+#         create's wait (the created-resource sink, e.g. an ALB Scheme flip
+#         under --replace) is an UNPROBED candidate (go-to-k/cdkd#7310). The
+#         unit suite pins that the segment is kept
 #         (deploy-engine-rollback-journal.test.ts).
 #     S4. Empty SkipBucket and deploy plainly: SkipBucket deleted, state back to
 #         3 resources, journal gone.
