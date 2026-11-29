@@ -3,6 +3,7 @@ import { type RecordedSecretValues, resolvedPlaintextOf, SECRET_MASK } from '../
 import { redactForState } from '../context.js';
 import { provenPublicValue } from '../mask-only.js';
 import { dynamicReferenceSpans } from '../redact-path.js';
+import { inheritedSubFloorPlaintexts } from '../nested-stack/parameter-tables.js';
 
 /**
  * The ONE-span frame shared by {@link positionByEmbeddedSpan},
@@ -325,6 +326,11 @@ export function literalTextHoldsSubFloorSecret(
   for (const [plaintext, expression] of secrets) {
     if (plaintext === '' || plaintext.length >= MIN_NEEDLE_LENGTH) continue;
     if (expression === SECRET_MASK) continue;
+    if (pieces.some((piece) => piece.includes(plaintext))) return true;
+  }
+  // ...and one an ancestor pass held, which no bag at this depth carries
+  // (go-to-k/cdkd#7284).
+  for (const plaintext of inheritedSubFloorPlaintexts.get(secrets) ?? []) {
     if (pieces.some((piece) => piece.includes(plaintext))) return true;
   }
   return false;

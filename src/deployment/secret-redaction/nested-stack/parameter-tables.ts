@@ -103,6 +103,20 @@ export const attributionRefusedParameters = new WeakMap<
   Map<string, 'masked' | 'sub-floor'>
 >();
 
+/**
+ * The sub-floor (1-3 character) secret plaintexts every ANCESTOR pass of a
+ * nested child held, keyed by the child pass's bag (go-to-k/cdkd#7284). The
+ * `sub-floor` mark above travels down every level, but the plaintext that
+ * caused it does not: the carry hands a child only the whole values above the
+ * scan's floor, so two levels below the row that resolved it no bag holds it,
+ * and a check of the parent's bag alone passed `xq7`. Written by
+ * `inheritNestedStackParameterAssociations`; read by
+ * `literalTextHoldsSubFloorSecret`, by that writer for the next level down and
+ * by the hand-down gate (`carriesInheritedRedaction`). Never enumerated for a
+ * log or a record.
+ */
+export const inheritedSubFloorPlaintexts = new WeakMap<RecordedSecretValues, ReadonlySet<string>>();
+
 /** Mark `name` on `secrets`; `masked` outranks `sub-floor`. */
 export function markAttributionRefusedParameter(
   secrets: RecordedSecretValues,
@@ -115,4 +129,17 @@ export function markAttributionRefusedParameter(
     attributionRefusedParameters.set(secrets, table);
   }
   if (table.get(name) !== 'masked') table.set(name, kind);
+}
+
+/**
+ * Does `secrets` carry the `sub-floor` evidence beside its entries -- a mark,
+ * or a short secret an ancestor held (go-to-k/cdkd#7284)? A bag holding no
+ * entry may still hold them, so every "nothing to redact" test on a nested
+ * bag's SIZE asks this too.
+ */
+export function carriesSubFloorEvidence(secrets: RecordedSecretValues): boolean {
+  return (
+    (attributionRefusedParameters.get(secrets)?.size ?? 0) > 0 ||
+    (inheritedSubFloorPlaintexts.get(secrets)?.size ?? 0) > 0
+  );
 }

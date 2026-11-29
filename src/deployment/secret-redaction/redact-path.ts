@@ -16,7 +16,12 @@ import {
 import { positionByCrossStackSource } from './certified-positions.js';
 import { positionByParameterPlaceholders } from './placeholder-positions.js';
 import { positionListByCrossStackSource, identityKeyFor } from './identity-keys.js';
-import { positionByInheritedParameter, positionByParameterReread } from './nested-stack.js';
+import {
+  positionByInheritedParameter,
+  positionByParameterReread,
+  keepsInheritedSubFloorText,
+  scannedSubFloorRead,
+} from './nested-stack.js';
 import { isKnownSecretExpression } from './mask-only.js';
 import { sourceElementsKeptFor, keptLiteralsCorroborate } from './redact-path/array-drop.js';
 import {
@@ -239,7 +244,8 @@ export function redactByPath(
     // last, while the diff side scans the parent's.
     // go-to-k/cdkd#7050 / #7059: a parameter the parent could not let the
     // child attribute by search. A masked one masks every read; a sub-floor
-    // one is read only as the parent's certified spelling, or masked.
+    // one is read only as the parent's certified spelling, or as a value scan
+    // that leaves none of its text (#7230), or masked.
     const refused = attributionRefusedReadsOf(source, secrets);
     if (refused === 'masked') return SECRET_MASK;
     const inherited = positionByInheritedParameter(bag, source, secrets);
@@ -301,7 +307,15 @@ export function redactByPath(
     // structure may answer it, never the template-text rendering arm, and if
     // none does the leaf is masked, never searched for by the value scan.
     const tainted = substituted === TAINTED_WITHOUT_SPAN;
-    if (!tainted && substituted !== undefined) return substituted;
+    // go-to-k/cdkd#7284: an arm's answer for a read of a sub-floor parameter
+    // is checked against the secret text the ancestors held, which the
+    // child's bag (and so every arm's own gap check) cannot see.
+    const subFloorRead = attributionRefusedReadsOf(source, secrets) !== undefined;
+    const checked = (answer: string): string =>
+      subFloorRead && keepsInheritedSubFloorText(answer, secrets) ? SECRET_MASK : answer;
+    if (substituted !== TAINTED_WITHOUT_SPAN && substituted !== undefined) {
+      return checked(substituted);
+    }
     try {
       const answered = positionByCertifiedArms(
         bag,
@@ -313,16 +327,18 @@ export function redactByPath(
           ? undefined
           : () => positionByLiteralRendering(bag, source, secrets, rules, valueScan)
       );
-      if (answered !== undefined) return answered;
+      if (answered !== undefined) return checked(answered);
     } catch (error) {
       if (tainted) return SECRET_MASK;
       throw error;
     }
     if (tainted) return SECRET_MASK;
     // go-to-k/cdkd#7059: a read of a parameter holding a sub-floor secret's
-    // text that no certified arm above placed is masked: the value scan
-    // below cannot see that text.
-    if (attributionRefusedReadsOf(source, secrets) !== undefined) return SECRET_MASK;
+    // text that no certified arm above placed is never left to the value
+    // scan below, which cannot see that text. The scan's answer is kept only
+    // where the short secrets carried down with the mark show it holds none
+    // (go-to-k/cdkd#7230, the `{Ref}` arm's rule), else masked.
+    if (subFloorRead) return scannedSubFloorRead(bag, source, secrets);
     // Fall through to the value scan below on any refusal.
   }
   // go-to-k/cdkd#7050 review: a LIST leaf (an `Fn::Split` / `Fn::GetAZs`

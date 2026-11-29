@@ -1,17 +1,21 @@
 import { SECRET_MASK, type RecordedSecretValues } from '../pairs.js';
 import { storeAssociation, crossStackAssociations, crossStackSourceKey } from '../cross-stack.js';
-import { isSingleDynamicReferenceToken } from '../rules.js';
+import { isSingleDynamicReferenceToken, MIN_NEEDLE_LENGTH } from '../rules.js';
 import { redactForState } from '../context.js';
 import { certifiedListForLeaf, certifiedExpressionForLeaf } from '../certified-positions.js';
 import { literalTextHoldsSubFloorSecret, rendersLiteralTo, renderedTokenOf } from '../positions.js';
 import { deepEqualJsonValue } from '../redact-path.js';
 import {
   attributionRefusedParameters,
+  carriesSubFloorEvidence,
+  inheritedSubFloorPlaintexts,
   markAttributionRefusedParameter,
   nestedStackParameterExpressions,
   renderedParameterSpellings,
 } from './parameter-tables.js';
 import { carriesChildOnlyPlaintext } from './child-only-plaintext.js';
+import { hasMaskableValues } from '../log-only.js';
+import { isMaskLeaf } from '../recorded-secrecy.js';
 
 /**
  * Copy a parent pass's per-PARAMETER associations onto a nested-stack CHILD
@@ -38,6 +42,7 @@ export function inheritNestedStackParameterAssociations(
   for (const [name, kind] of attributionRefusedParameters.get(parentSecrets) ?? []) {
     markAttributionRefusedParameter(childSecrets, name, kind);
   }
+  inheritSubFloorPlaintexts(childSecrets, parentSecrets);
   const table = nestedStackParameterExpressions.get(parentSecrets);
   if (table === undefined || table.size === 0) return;
   let associations = crossStackAssociations.get(childSecrets);
@@ -416,8 +421,8 @@ export function redactInheritedParameterValue(
  * and the re-read's bindings (`reread.ts`). A parameter the parent marked
  * `sub-floor` holds a secret's text the value scan cannot see, so with no
  * certified spelling the scan's answer is masked wherever its text still
- * holds one, never persisted ("a sub-floor one is read only as the parent's
- * certified spelling, or masked", `redact-path.ts`). A value the scan leaves
+ * holds one, never persisted (the sub-floor rule `redact-path.ts` states for
+ * every read, {@link scannedSubFloorRead}). A value the scan leaves
  * free of such text stands: the save's second walk meets the certified
  * spelling the first persisted (#4913). A list keeps its shape.
  *
@@ -441,6 +446,53 @@ export function persistedInheritedParameterValue(
     typeof text === 'string' && literalTextHoldsSubFloorSecret(text, parentSecrets)
       ? SECRET_MASK
       : text;
+  return Array.isArray(scanned) ? scanned.map(masked) : masked(scanned);
+}
+
+/**
+ * Would persisting `answer` for a child leaf that reads a parameter the parent
+ * marked `sub-floor` keep that secret's text? {@link
+ * persistedInheritedParameterValue}'s test for the `{Ref}` arm, for every
+ * other arm's answer: its text outside `{{resolve:...}}` spans is checked
+ * against the short secrets every ancestor held, carried onto this bag with
+ * the mark ({@link inheritedSubFloorPlaintexts}). The bag's own entries are
+ * only the whole values above the scan's floor, so an arm checking its gaps
+ * there passed a `Fn::Select` piece equal to the secret (go-to-k/cdkd#7284).
+ * Fail closed: an answer that is not a string or a list of them says yes.
+ */
+export function keepsInheritedSubFloorText(
+  answer: unknown,
+  secrets: RecordedSecretValues
+): boolean {
+  const holds = (text: unknown): boolean =>
+    typeof text !== 'string' || literalTextHoldsSubFloorSecret(text, secrets);
+  return Array.isArray(answer) ? answer.some(holds) : holds(answer);
+}
+
+/**
+ * The value scan's answer for an intrinsic child leaf that reads a parameter
+ * the parent marked `sub-floor` and that no certified arm placed
+ * (go-to-k/cdkd#7230), under the `{Ref}` arm's rule: it stands where it keeps
+ * none of that secret's text ({@link keepsInheritedSubFloorText}), masked
+ * otherwise. A grandchild's `gc-` + `{Ref}` over a middle's pass-through of
+ * a framed secret is the shape: the middle records no spelling for it, but
+ * the carried whole value is above the scan's floor, so the scan places it.
+ *
+ * A read through an `Fn::Split` stays masked whole, as before: the diff side
+ * splits the parameter's BOUND spelling, whose tokens hold the separator
+ * (`:`), so a piece the scan placed by its token never compares equal there
+ * and the leaf would plan an UPDATE on every deploy; a masked one is compared
+ * by its fingerprints.
+ */
+export function scannedSubFloorRead(
+  bag: unknown,
+  source: unknown,
+  secrets: RecordedSecretValues
+): unknown {
+  if (readsThroughSplit(source, 0)) return SECRET_MASK;
+  const scanned = redactForState(bag, { provenance: 'value-scan', secrets });
+  const masked = (text: unknown): unknown =>
+    keepsInheritedSubFloorText(text, secrets) ? SECRET_MASK : text;
   return Array.isArray(scanned) ? scanned.map(masked) : masked(scanned);
 }
 
@@ -498,4 +550,49 @@ export function positionByInheritedParameter(
   if (!deepEqualJsonValue(redactForState(answer, { provenance: 'value-scan', secrets }), answer))
     return undefined;
   return answer;
+}
+
+/**
+ * Hand `childSecrets` every sub-floor secret plaintext `parentSecrets` holds
+ * or inherited ({@link inheritedSubFloorPlaintexts}, go-to-k/cdkd#7284), so a
+ * reader any number of levels down still sees the text its `sub-floor` mark
+ * stands for. Mask-only pairs are skipped, as `literalTextHoldsSubFloorSecret`
+ * skips them in a bag: a short one (`1`) would mask every read spelling it.
+ */
+function inheritSubFloorPlaintexts(
+  childSecrets: RecordedSecretValues,
+  parentSecrets: RecordedSecretValues
+): void {
+  const carried = new Set(inheritedSubFloorPlaintexts.get(childSecrets));
+  for (const plaintext of inheritedSubFloorPlaintexts.get(parentSecrets) ?? [])
+    carried.add(plaintext);
+  for (const [plaintext, expression] of parentSecrets) {
+    if (plaintext === '' || plaintext.length >= MIN_NEEDLE_LENGTH) continue;
+    if (!isMaskLeaf(expression)) carried.add(plaintext);
+  }
+  if (carried.size > 0) inheritedSubFloorPlaintexts.set(childSecrets, carried);
+}
+
+/**
+ * Must a nested-stack row's bag be handed to its child as `inheritedSecrets`
+ * (go-to-k/cdkd#7284)? Yes when it masks anything ({@link hasMaskableValues},
+ * #1998), and also when it carries only the evidence beside it: a parameter
+ * the row could not let the child attribute by search, or a short secret an
+ * ancestor held. A row reading a pass-through of `q7` holds no value above
+ * the scan's floor, so a gate on the bag's values alone handed its child
+ * nothing, and the child stored `zq7` in plaintext.
+ */
+export function carriesInheritedRedaction(secrets: RecordedSecretValues | undefined): boolean {
+  if (secrets === undefined) return false;
+  return hasMaskableValues(secrets) || carriesSubFloorEvidence(secrets);
+}
+
+/** Does `node` hold an `Fn::Split` anywhere ({@link scannedSubFloorRead})? */
+function readsThroughSplit(node: unknown, depth: number): boolean {
+  if (depth > 64) return true;
+  if (Array.isArray(node)) return node.some((item) => readsThroughSplit(item, depth + 1));
+  if (node === null || typeof node !== 'object') return false;
+  return Object.entries(node).some(
+    ([key, inner]) => key === 'Fn::Split' || readsThroughSplit(inner, depth + 1)
+  );
 }

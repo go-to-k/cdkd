@@ -2,6 +2,7 @@ import type { DeployEngine } from '../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
+  carriesInheritedRedaction,
   hasMaskableValues,
   inheritNestedStackParameterAssociations,
   redactForState,
@@ -123,7 +124,8 @@ export function buildResolverContext(
   // THIS bag, i.e. only for a resource whose own resolution consumed the
   // parameter. They decide WHICH expression such a leaf takes, never WHETHER
   // a leaf is rewritten.
-  if (deps.options.inheritedSecrets && deps.options.inheritedSecrets.size > 0) {
+  // go-to-k/cdkd#7284: a bag holding only the marks beside it hands them on.
+  if (deps.options.inheritedSecrets && carriesInheritedRedaction(deps.options.inheritedSecrets)) {
     inheritNestedStackParameterAssociations(recordedSecretValues, deps.options.inheritedSecrets);
   }
   return {
@@ -191,10 +193,12 @@ export function buildResolverContext(
     // `hasMaskableValues`, not `size` (go-to-k/cdkd#1998): a parent bag
     // holding only LOG-ONLY needles (a `NoEcho` parameter's value) must still
     // reach the child's resolver, which masks with it and carries it into the
-    // bag of the child resource consuming the parameter. Every reader of
-    // this field that PERSISTS or positions still asks `size` itself.
+    // bag of the child resource consuming the parameter. A reader that
+    // PERSISTS or positions asks its own question: the copy above, and the
+    // recorder, take a bag holding only sub-floor marks too (#7284), and so
+    // does this field, whose `--verbose` lines read the marks.
     ...(deps.options.inheritedSecrets &&
-      hasMaskableValues(deps.options.inheritedSecrets) && {
+      carriesInheritedRedaction(deps.options.inheritedSecrets) && {
         inheritedSecrets: deps.options.inheritedSecrets,
       }),
     // go-to-k/cdkd#4819: the parent row's physical-id copies, ungated.

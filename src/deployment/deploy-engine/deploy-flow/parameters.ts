@@ -5,7 +5,7 @@ import { parameterInputsFor } from '../../masked-property-fingerprints.js';
 import { childTemplateLoader } from '../../nested-output-templates.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
-import { hasMaskableValues } from '../../secret-redaction.js';
+import { carriesInheritedRedaction } from '../../secret-redaction.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -35,9 +35,10 @@ export async function resolveDeployParameters(
     {
       // `hasMaskableValues` (go-to-k/cdkd#1998): only the `--verbose`
       // lines read a bag holding log-only needles alone here; the
-      // coercion refusal asks `size` itself.
+      // coercion refusal asks `size` itself. A bag holding only sub-floor
+      // marks too (go-to-k/cdkd#7284): they taint those lines' operands.
       ...(engine.options.inheritedSecrets &&
-        hasMaskableValues(engine.options.inheritedSecrets) && {
+        carriesInheritedRedaction(engine.options.inheritedSecrets) && {
           inheritedSecrets: engine.options.inheritedSecrets,
         }),
     }

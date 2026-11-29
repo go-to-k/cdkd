@@ -34,6 +34,7 @@ import { recordDerivedMaskOnlyValue, wholeStringLeavesOf } from '../mask-only.js
 import {
   NESTED_STACK_RESOURCE_TYPE,
   UNFRAMED_SPELLING,
+  carriesSubFloorEvidence,
   markAttributionRefusedParameter,
   nestedStackParameterExpressions,
   renderedParameterSpellings,
@@ -364,7 +365,10 @@ export function recordNestedStackParameterExpressions(
   if (provenance === 'template-derived') {
     recordNestedStackRowTagSpellings(secrets, resourceType, resolvedProperties, sourceProperties);
   }
-  if (secrets.size === 0) return;
+  // go-to-k/cdkd#7284: a bag holding no entry may still hold the marks and
+  // short secrets beside it, which the walk below passes on to this row's
+  // own parameters.
+  if (secrets.size === 0 && !carriesSubFloorEvidence(secrets)) return;
   if (!isPlainObject(resolvedProperties) || !isPlainObject(sourceProperties)) return;
   // `Object.hasOwn` for the reason the walks in this module use it: without it
   // the prototype chain can answer for a key a caller-constructed bag lacks.

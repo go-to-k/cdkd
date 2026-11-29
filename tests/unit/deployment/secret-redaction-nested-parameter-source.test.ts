@@ -1252,10 +1252,11 @@ describe('recordNestedStackParameterExpressions — the SUB-FLOOR CARRY (#2745)'
     expect(parent.get(tiny)).toBe(`p${PIN_TOKEN_A}`);
     const persisted = childPersist(parent, { Value: tiny }, { Value: { Ref: 'Pin' } });
     expect(persisted['Value']).toBe(`p${PIN_TOKEN_A}`);
-    // ...and an EMBEDDING child leaf is left alone at this length: no
-    // substring needle exists for it.
+    // ...and an EMBEDDING child leaf, which no substring needle places at
+    // this length, is masked rather than stored with the pin in it
+    // (go-to-k/cdkd#7284; it used to be left alone).
     const embedding = childPersist(parent, { Dsn: `x-${tiny}-y` }, { Dsn: { 'Fn::Sub': 'x-${Pin}-y' } });
-    expect(embedding['Dsn']).toBe(`x-${tiny}-y`);
+    expect(embedding['Dsn']).toBe('***');
 
     // For the same reason (v) lets a sibling merely CONTAINING a tiny frame
     // through -- nothing can splice it -- while a sibling EQUAL to it outside

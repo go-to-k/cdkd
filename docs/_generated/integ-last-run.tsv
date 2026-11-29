@@ -299,7 +299,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-11-24T15:50:36Z	PASS	259	verify.sh	rc ok, orph clean, sha a285cb7f0 (#6933 open shard count, Phase 1b)
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-27T17:58:10Z	PASS	141	verify.sh	rc ok, orph clean; 9a5b2be13 incl phase 4 fresh (#7121)
-lambda	2026-11-29T01:27:38Z	PASS	95	standard	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
+lambda	2026-11-29T15:18:21Z	PASS	131	verify.sh	us-east-1 PR #7289 4754c37c4 (broad fixture for resolver-context); rc ok, orph clean
 lambda-accelerator-config	2026-11-21T17:25:48Z	PASS	923	verify.sh	SDK route create/update/removal-refused/destroy; rc ok, orph clean (us-east-1, 1 subnet, 4-vCPU GPU)
 lambda-alias-provisioned-concurrency	2026-11-17T09:08:06Z	PASS	265	verify.sh	rc ok, orph clean (#6437 PR #6483)
 lambda-arch-switch	2026-11-06T18:48:58Z	PASS	66	verify.sh	#5901 lambda-function split head; rc ok, orph clean
@@ -395,7 +395,7 @@ nested-cleanup-at-root	2026-11-29T01:27:50Z	PASS	191	verify.sh	#7209 part 3 (PR 
 nested-old-copy-retry	2026-11-29T06:38:16Z	PASS	176	verify.sh	rc ok, orph clean
 nested-required-preflight	2026-11-07T00:09:01Z	PASS	55	verify.sh	#5939 nested-stack split head; rc ok, orph clean
 nested-stack	2026-11-29T01:27:50Z	PASS	65	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
-nested-stack-3level	2026-11-28T19:59:16Z	FAIL	215	verify.sh	us-east-2 #7209 part1; Step 3c FramedSsmPass (#3156) assertion before cleanup; main 9423769e2 fails identically
+nested-stack-3level	2026-11-29T15:15:12Z	PASS	547	verify.sh	us-east-1 PR #7289 (#7230, #7284) 4754c37c4; rc ok, orph clean, 0 surviving state versions
 nested-stack-deep	2026-11-29T01:27:50Z	PASS	80	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 nested-stack-replace-guard	2026-11-16T12:51:14Z	PASS	85	verify.sh	rc ok, orph clean (#6398)
 nested-stack-rollback	2026-11-28T19:59:16Z	PASS	125	verify.sh	us-east-2 #7209 part1 rc 0, orphans clean

@@ -13,7 +13,7 @@ import { childStackTags } from '../../stack-tags.js';
 import { childRowTags } from './row-tags.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import {
-  hasMaskableValues,
+  carriesInheritedRedaction,
   passedNoEchoParametersOf,
   physicalNameCopiesOf,
 } from '../../../deployment/secret-redaction.js';
@@ -170,7 +170,8 @@ export async function runChildDeploy(
       // `hasMaskableValues`, not `size` (go-to-k/cdkd#1998): a bag holding
       // only LOG-ONLY needles (a `NoEcho` parameter's value) still masks the
       // child's lines and is carried into its consuming resources' bags.
-      ...(inheritedSecrets && hasMaskableValues(inheritedSecrets) && { inheritedSecrets }),
+      // go-to-k/cdkd#7284: or only the marks and short secrets beside it.
+      ...(inheritedSecrets && carriesInheritedRedaction(inheritedSecrets) && { inheritedSecrets }),
       // go-to-k/cdkd#4819: the physical ids the row read, ungated: a row
       // passing only `Ref Queue` records a copy and no maskable value, and
       // a child resource spelling the secret itself must still keep it.

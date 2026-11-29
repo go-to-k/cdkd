@@ -10,7 +10,11 @@ export {
   recordInheritedParameterRead,
   redactInheritedParameterValue,
   positionByInheritedParameter,
+  keepsInheritedSubFloorText,
+  scannedSubFloorRead,
+  carriesInheritedRedaction,
 } from './nested-stack/inherited-parameters.js';
+export { carriesSubFloorEvidence } from './nested-stack/parameter-tables.js';
 export {
   templateRereadsAccountId,
   recordInheritedPseudoParameters,

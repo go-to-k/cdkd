@@ -36,6 +36,7 @@ import {
   redactInheritedParameterValue,
   redactForState,
   unionOfSecretBags,
+  carriesSubFloorEvidence,
   recordedNoEchoValuesOf,
 } from '../secret-redaction.js';
 import {
@@ -504,7 +505,9 @@ function redactOutputsBag(
   // go-to-k/cdkd#4043: the positional `NoEcho` arm runs on every call, after
   // the dynamic-reference redaction, so an output a `NoEcho` parameter served
   // persists `***` whatever its type or length.
-  if (deps.outputsRun().outputSecrets.size === 0) {
+  // go-to-k/cdkd#7284: nor the sub-floor marks beside an otherwise empty bag.
+  const outputSecrets = deps.outputsRun().outputSecrets;
+  if (outputSecrets.size === 0 && !carriesSubFloorEvidence(outputSecrets)) {
     return maskOutputsByPosition(deps.noEchoRun(), deps.noEchoDeps(), outputs);
   }
   // TEMPLATE_SOURCED and not the DEFAULT template-DERIVED rules (issue

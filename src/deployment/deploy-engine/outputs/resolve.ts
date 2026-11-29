@@ -20,6 +20,7 @@ import {
 import { markNonRetryable } from '../../retryable-errors.js';
 import { mirrorInheritedParameterReads } from '../../intrinsic-resolver/parameter-secrets.js';
 import {
+  carriesInheritedRedaction,
   inheritNestedStackParameterAssociations,
   markSameGenerationBag,
   openRecordingScope,
@@ -237,7 +238,7 @@ export async function resolveOutputs(
     // onto this bag, which the placeholder arm reads for an `Fn::Sub` /
     // `Fn::Join` part: copied onto `outputSecrets` the same way.
     mirrorInheritedParameterReads(context.recordedSecretValues, run.outputSecrets);
-    if (deps.options.inheritedSecrets && deps.options.inheritedSecrets.size > 0) {
+    if (deps.options.inheritedSecrets && carriesInheritedRedaction(deps.options.inheritedSecrets)) {
       inheritNestedStackParameterAssociations(run.outputSecrets, deps.options.inheritedSecrets);
     }
   }
