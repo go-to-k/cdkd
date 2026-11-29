@@ -226,3 +226,46 @@ describe('keepTemplateLiteralLeaves (#6303)', () => {
     ).toEqual({ A: 'aurora-postgresql', B: USERNAME, C: ['aurora-postgresql'] });
   });
 });
+
+// go-to-k/cdkd#7291: a readback list is never paired by position (AWS may
+// reorder it), so a template literal inside one took the value scan.
+describe('a readback list element equal to an all-text template element', () => {
+  const walk = (bag: unknown, source: unknown, secrets = pass()) =>
+    redactForState(
+      { L: bag },
+      { provenance: 'template-sourced', secrets, source: { L: source }, generation: 'unproven' }
+    ) as Record<string, unknown>;
+
+  it('is kept as the literal wherever AWS put it, its sibling still redacted', () => {
+    expect(walk(['postgres', 'aurora-postgresql'], ['aurora-postgresql', USERNAME])['L']).toEqual([
+      USERNAME,
+      'aurora-postgresql',
+    ]);
+    expect(walk([{ Engine: 'aurora-postgresql' }], [{ Engine: 'aurora-postgresql' }])['L']).toEqual([
+      { Engine: 'aurora-postgresql' },
+    ]);
+  });
+
+  it('answers one bag element per template element: a secret equal to the literal is not kept twice', () => {
+    expect(walk(['postgres', 'postgres'], ['postgres', USERNAME])['L']).toEqual(['postgres', USERNAME]);
+  });
+
+  it('is kept only against an element it equals, whatever the key order', () => {
+    expect(
+      walk(['aurora-postgresql'], [{ 'Fn::Join': ['', ['aurora-', USERNAME, 'ql']] }])['L']
+    ).toEqual([MANGLED_ENGINE]);
+    expect(walk(['owner=postgres'], [`owner=${USERNAME}`])['L']).toEqual([`owner=${USERNAME}`]);
+    // Key order is not equality: a readback's object keys come back in any order.
+    expect(walk([{ B: 'x', A: 'aurora-postgresql' }], [{ A: 'aurora-postgresql', B: 'x' }])['L']).toEqual([
+      { B: 'x', A: 'aurora-postgresql' },
+    ]);
+  });
+
+  it('a STATE source keeps the scan', () => {
+    const out = redactForState(
+      { L: ['aurora-postgresql'] },
+      { provenance: 'state-readback', secrets: pass(), source: { L: ['aurora-postgresql'] } }
+    ) as Record<string, unknown>;
+    expect(out['L']).toEqual([MANGLED_ENGINE]);
+  });
+});

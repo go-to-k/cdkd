@@ -160,6 +160,78 @@ export function keepTemplateLiteralLeaves(
   return out ?? redacted;
 }
 
+/**
+ * The list half of {@link isSourcePlainLiteral} (go-to-k/cdkd#7291), for a
+ * walk that may not pair a list by position (`descendArrays` unset: an AWS
+ * readback may reorder it) against a TEMPLATE source. A bag element EQUAL to
+ * an element of the source list is that template text, so it is kept as
+ * written rather than value-scanned, which spliced a coinciding secret's
+ * reference into it (`head-<username>-tail` beside a sibling reading the
+ * username).
+ *
+ * Each source element answers ONE bag element, first come: a secret EQUAL to
+ * a literal of its list (`['admin', <ref>]` with the secret `admin`) is kept
+ * once and its second copy scanned, so the record spells no more literal than
+ * the template does and says nothing about which copy the secret was. What it
+ * keeps is the template's own text, so it discloses nothing; the containment
+ * post-pass still masks a kept element holding a fresh `NoEcho` value. A
+ * source element holding an intrinsic or a reference never equals what a
+ * readback holds, and if it did, the kept text would still be the template's.
+ * `undefined` when the walk pairs positionally or its source is not the
+ * template: nothing to keep.
+ */
+export function templateLiteralElementKeeper(
+  source: readonly unknown[],
+  rules: PathSourceRules
+): ((item: unknown) => boolean) | undefined {
+  if (rules.descendArrays || rules.sourceIsTemplate !== true) return undefined;
+  const available = new Map<string, number>();
+  for (const element of source) {
+    const key = canonicalJsonKey(element, 0);
+    if (key !== undefined) available.set(key, (available.get(key) ?? 0) + 1);
+  }
+  if (available.size === 0) return undefined;
+  return (item) => {
+    const key = canonicalJsonKey(item, 0);
+    const left = key === undefined ? 0 : (available.get(key) ?? 0);
+    if (left === 0) return false;
+    available.set(key!, left - 1);
+    return true;
+  };
+}
+
+const MAX_CANONICAL_DEPTH = 32;
+
+/**
+ * A canonical spelling of a JSON value (strings, finite numbers, booleans,
+ * `null`, lists and plain objects of them), keys sorted so a readback's key
+ * order does not matter; `undefined` for anything else.
+ */
+function canonicalJsonKey(value: unknown, depth: number): string | undefined {
+  if (depth > MAX_CANONICAL_DEPTH) return undefined;
+  if (typeof value === 'string' || value === null || typeof value === 'boolean') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? JSON.stringify(value) : undefined;
+  if (Array.isArray(value)) {
+    const parts: string[] = [];
+    for (const element of value) {
+      const part = canonicalJsonKey(element, depth + 1);
+      if (part === undefined) return undefined;
+      parts.push(part);
+    }
+    return `[${parts.join(',')}]`;
+  }
+  if (!isPlainRecord(value)) return undefined;
+  const parts: string[] = [];
+  for (const key of Object.keys(value).sort()) {
+    const part = canonicalJsonKey(value[key], depth + 1);
+    if (part === undefined) return undefined;
+    parts.push(`${JSON.stringify(key)}:${part}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
 /** What {@link keepTemplateLiteralLeaves} tells {@link rerenderedSourceLiteral}: its source is the template. */
 const TEMPLATE_SOURCE: PathSourceRules = {
   descendArrays: false,
