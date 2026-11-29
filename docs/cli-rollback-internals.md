@@ -191,7 +191,7 @@ who holds each such name (`ListBuckets` and `GetBucketLocation`). Then:
   re-adopting would delete the new bucket for nothing. In us-east-1 that read's
   date must still match too.
 - **Who holds the name could not be read** (no `s3:ListAllMyBuckets`, or a
-  throttle): re-adopted with a warning when AWS reports the bucket, and
+  throttle that outlasted cdkd's retries): re-adopted with a warning when AWS reports the bucket, and
   refused when the existence read did not answer either.
 - **A date that could not be read** takes the rule for a read that cannot
   answer: re-adopted only while state still lists the bucket as awaiting its
