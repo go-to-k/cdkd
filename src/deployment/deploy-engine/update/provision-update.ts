@@ -799,11 +799,7 @@ export async function provisionUpdate(
     change,
     currentResource,
     resolvedProps,
-    replacing:
-      typeChanged ||
-      lostWithParent !== undefined ||
-      recreateDirectionFor(engine.options, stackName, logicalId) !== undefined ||
-      change.propertyChanges?.some((pc) => pc.requiresReplacement) === true,
+    replacing: typeChanged || change.propertyChanges?.some((pc) => pc.requiresReplacement) === true,
     approveLate: approveReplacementOf,
     // A cross-prefix refusal counted the resource kept; the seam fails it instead.
     uncountCrossPrefixKept: () => {
