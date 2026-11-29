@@ -12,8 +12,8 @@ Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#
 
 Source: `@aws-cdk/aws-service-spec` 0.1.235; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
-- SDK-provider types: **131**, pairs classified by hand: **390** (moving: **86**)
-- Cloud Control types: **1584**, pairs: **5545** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 816, `primary-identifier` 485, `arn-template` 96, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 68, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **94**; in the baseline: **1434**
+- SDK-provider types: **133**, pairs classified by hand: **392** (moving: **86**)
+- Cloud Control types: **1582**, pairs: **5543** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 814, `primary-identifier` 485, `arn-template` 96, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 68, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **94**; in the baseline: **1434**
 
 ## SDK-provider types (hand classification)
 
@@ -353,6 +353,10 @@ Source: `@aws-cdk/aws-service-spec` 0.1.235; create-only properties from the liv
 
 - `AttachmentType`: moved by `InternetGatewayId`, `VpnGatewayId` — internet or VPN gateway, whichever is attached
 
+### `AWS::EC2::VPNGatewayRoutePropagation`
+
+- `Id`: never — the physical id, which an in-place update keeps
+
 ### `AWS::ECR::Repository`
 
 - `Arn`: never — the ARN is built from create-only inputs
@@ -410,6 +414,10 @@ Source: `@aws-cdk/aws-service-spec` 0.1.235; create-only properties from the liv
 ### `AWS::ElasticLoadBalancingV2::Listener`
 
 - `ListenerArn`: never — an id AWS mints at create, fixed for the resource life
+
+### `AWS::ElasticLoadBalancingV2::ListenerCertificate`
+
+- `Id`: never — the physical id, which an in-place update keeps
 
 ### `AWS::ElasticLoadBalancingV2::LoadBalancer`
 

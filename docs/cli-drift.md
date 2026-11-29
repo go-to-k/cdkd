@@ -604,12 +604,12 @@ A type that neither route can read is reported as drift unknown.
 | `AWS::DLM` | `LifecyclePolicy` |
 | `AWS::DocDB` | `DBCluster`, `DBInstance`, `DBSubnetGroup` |
 | `AWS::DynamoDB` | `GlobalTable`, `Table` |
-| `AWS::EC2` | `EIP`, `Instance`, `InternetGateway`, `NatGateway`, `NetworkAcl`, `NetworkAclEntry`, `Route`, `RouteTable`, `SecurityGroup`, `SecurityGroupIngress`, `Subnet`, `SubnetNetworkAclAssociation`, `SubnetRouteTableAssociation`, `VPC`, `VPCEndpoint`, `VPCGatewayAttachment` |
+| `AWS::EC2` | `EIP`, `Instance`, `InternetGateway`, `NatGateway`, `NetworkAcl`, `NetworkAclEntry`, `Route`, `RouteTable`, `SecurityGroup`, `SecurityGroupIngress`, `Subnet`, `SubnetNetworkAclAssociation`, `SubnetRouteTableAssociation`, `VPC`, `VPCEndpoint`, `VPCGatewayAttachment`, `VPNGatewayRoutePropagation` |
 | `AWS::ECR` | `Repository` |
 | `AWS::ECS` | `Cluster`, `Service`, `TaskDefinition` |
 | `AWS::EFS` | `AccessPoint`, `FileSystem`, `MountTarget` |
 | `AWS::ElastiCache` | `CacheCluster`, `SubnetGroup` |
-| `AWS::ElasticLoadBalancingV2` | `Listener`, `LoadBalancer`, `TargetGroup` |
+| `AWS::ElasticLoadBalancingV2` | `Listener`, `ListenerCertificate`, `LoadBalancer`, `TargetGroup` |
 | `AWS::EMR` | `Cluster`, `InstanceFleetConfig`, `InstanceGroupConfig` |
 | `AWS::Events` | `Archive`, `EventBus`, `Rule` |
 | `AWS::FSx` | `FileSystem` |

@@ -12,10 +12,10 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **149**
-- Handled properties classified: **1585**
-- Read on the update path: **1154**
-- Replacement: **410**
+- SDK provider types: **151**
+- Handled properties classified: **1589**
+- Read on the update path: **1157**
+- Replacement: **411**
 - Allow-listed (does NOT block CI): **21**
 - Handled names outside the schema's writable properties (not classified): **13**
 - **Gaps (blocks CI): 0**
@@ -110,6 +110,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::VPC` | `EC2Provider` | EnableDnsHostnames, EnableDnsSupport, InstanceTenancy, Tags | CidrBlock, Ipv4IpamPoolId, Ipv4NetmaskLength, VpcEncryptionControl |
 | `AWS::EC2::VPCEndpoint` | `EC2VPCEndpointProvider` | DnsOptions, IpAddressType, PolicyDocument, PrivateDnsEnabled, RouteTableIds, SecurityGroupIds, SubnetIds, Tags | ResourceConfigurationArn, ServiceName, ServiceNetworkArn, ServiceRegion, VpcEndpointType, VpcId |
 | `AWS::EC2::VPCGatewayAttachment` | `EC2Provider` | InternetGatewayId, VpnGatewayId | VpcId |
+| `AWS::EC2::VPNGatewayRoutePropagation` | `EC2VPNGatewayRoutePropagationProvider` | RouteTableIds, VpnGatewayId |  |
 | `AWS::ECR::Repository` | `ECRProvider` | ImageScanningConfiguration, ImageTagMutability, ImageTagMutabilityExclusionFilters, LifecyclePolicy, RepositoryPolicyText, Tags | EncryptionConfiguration, RepositoryName |
 | `AWS::ECS::Cluster` | `ECSProvider` | CapacityProviders, ClusterSettings, Configuration, DefaultCapacityProviderStrategy, ServiceConnectDefaults, Tags | ClusterName |
 | `AWS::ECS::Service` | `ECSProvider` | AvailabilityZoneRebalancing, CapacityProviderStrategy, DeploymentConfiguration, DeploymentController, DesiredCount, EnableECSManagedTags, EnableExecuteCommand, ForceNewDeployment, GatewayConnectors, HealthCheckGracePeriodSeconds, LaunchType, LoadBalancers, Monitoring, NetworkConfiguration, PlacementConstraints, PlacementStrategies, PlatformVersion, PropagateTags, ServiceConnectConfiguration, ServiceRegistries, Tags, TaskDefinition, VolumeConfigurations, VpcLatticeConfigurations | Cluster, Role, SchedulingStrategy, ServiceName |
@@ -120,6 +121,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::ElastiCache::CacheCluster` | `ElastiCacheProvider` | AutoMinorVersionUpgrade, AZMode, CacheNodeType, CacheParameterGroupName, EngineVersion, IpDiscovery, LogDeliveryConfigurations, NotificationTopicArn, NumCacheNodes, PreferredAvailabilityZone, PreferredAvailabilityZones, PreferredMaintenanceWindow, SnapshotRetentionLimit, SnapshotWindow, Tags, TransitEncryptionEnabled, VpcSecurityGroupIds | CacheSubnetGroupName, ClusterName, Engine, NetworkType, Port, SnapshotArns, SnapshotName |
 | `AWS::ElastiCache::SubnetGroup` | `ElastiCacheProvider` | Description, SubnetIds, Tags | CacheSubnetGroupName |
 | `AWS::ElasticLoadBalancingV2::Listener` | `ELBv2Provider` | AlpnPolicy, Certificates, DefaultActions, ListenerAttributes, MutualAuthentication, Port, Protocol, SslPolicy, Tags | LoadBalancerArn |
+| `AWS::ElasticLoadBalancingV2::ListenerCertificate` | `ELBv2ListenerCertificateProvider` | Certificates | ListenerArn |
 | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `ELBv2Provider` | EnableCapacityReservationProvisionStabilize, EnablePrefixForIpv6SourceNat, EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic, IpAddressType, Ipv4IpamPoolId, LoadBalancerAttributes, MinimumLoadBalancerCapacity, SecurityGroups, SubnetMappings, Subnets, Tags | Name, Scheme, Type |
 | `AWS::ElasticLoadBalancingV2::TargetGroup` | `ELBv2Provider` | HealthCheckEnabled, HealthCheckIntervalSeconds, HealthCheckPath, HealthCheckPort, HealthCheckProtocol, HealthCheckTimeoutSeconds, HealthyThresholdCount, Matcher, Tags, TargetControlPort, TargetGroupAttributes, Targets, UnhealthyThresholdCount | IpAddressType, Name, Port, Protocol, ProtocolVersion, TargetType, VpcId |
 | `AWS::EMR::Cluster` | `EMRClusterProvider` | AutoTerminationPolicy, Instances, ManagedScalingPolicy, StepConcurrencyLevel, Tags, VisibleToAllUsers | AdditionalInfo, Applications, AutoScalingRole, BootstrapActions, Configurations, CustomAmiId, EbsRootVolumeIops, EbsRootVolumeSize, EbsRootVolumeThroughput, JobFlowRole, KerberosAttributes, LogEncryptionKmsKeyId, LogUri, MonitoringConfiguration, Name, OSReleaseLabel, PlacementGroupConfigs, ReleaseLabel, ScaleDownBehavior, SecurityConfiguration, ServiceRole, SessionEnabled, Steps |

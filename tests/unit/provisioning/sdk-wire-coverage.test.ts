@@ -48,6 +48,7 @@ import { CASES_LOGS_DELIVERY } from './sdk-wire-cases-logs-delivery.js';
 import { CASES_LIGHTSAIL } from './sdk-wire-cases-lightsail.js';
 import { CASES_CONNECT } from './sdk-wire-cases-connect.js';
 import { CASES_VPC_ENDPOINT } from './sdk-wire-cases-vpc-endpoint.js';
+import { CASES_7236 } from './sdk-wire-cases-7236.js';
 import { CASES_NO_PROPERTIES } from './sdk-wire-cases-no-properties.js';
 import {
   REVERT_DECLARED_SKIPPED,
@@ -930,6 +931,11 @@ const CASE_LISTS: { cases: TypeCase[]; name: string; file: string }[] = [
     file: 'sdk-wire-coverage-vpc-endpoint.test.ts',
   },
   {
+    cases: CASES_7236,
+    name: 'CASES_7236',
+    file: 'sdk-wire-coverage-7236.test.ts',
+  },
+  {
     cases: CASES_NO_PROPERTIES,
     name: 'CASES_NO_PROPERTIES',
     file: 'sdk-wire-coverage-no-properties.test.ts',
@@ -976,7 +982,7 @@ describe('SDK wire coverage ledger', () => {
 describe('the read-back revert check ledger (#7025)', () => {
   // Every cased type runs the check inside `describeWireCases` unless it is
   // exempt or handles no properties; a new exemption lowers this by hand.
-  const CHECKED_TYPES = 133;
+  const CHECKED_TYPES = 135;
   const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
 
   it('exempts only cased types, and checks the rest', () => {

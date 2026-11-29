@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-11-29",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -693,6 +693,7 @@
     "AWS::EC2::VPNConnection": ["VpnConnectionId"],
     "AWS::EC2::VPNConnectionRoute": ["DestinationCidrBlock","VpnConnectionId"],
     "AWS::EC2::VPNGateway": ["VPNGatewayId"],
+    "AWS::EC2::VPNGatewayRoutePropagation": ["Id"],
     "AWS::EC2::VerifiedAccessEndpoint": ["VerifiedAccessEndpointId"],
     "AWS::EC2::VerifiedAccessGroup": ["VerifiedAccessGroupId"],
     "AWS::EC2::VerifiedAccessInstance": ["VerifiedAccessInstanceId"],
@@ -764,6 +765,7 @@
     "AWS::ElasticLoadBalancingProxy::CertificateAssociation": ["Arn"],
     "AWS::ElasticLoadBalancingProxy::Proxy": ["Arn"],
     "AWS::ElasticLoadBalancingV2::Listener": ["ListenerArn"],
+    "AWS::ElasticLoadBalancingV2::ListenerCertificate": ["Id"],
     "AWS::ElasticLoadBalancingV2::ListenerRule": ["RuleArn"],
     "AWS::ElasticLoadBalancingV2::LoadBalancer": ["LoadBalancerArn"],
     "AWS::ElasticLoadBalancingV2::TargetGroup": ["TargetGroupArn"],

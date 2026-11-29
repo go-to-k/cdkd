@@ -59,6 +59,7 @@ export const REVERT_NO_PLACEHOLDERS: Record<string, string> = {
   'AWS::EC2::EIP': ONLY_REPORTED,
   'AWS::EC2::NetworkAcl': ONLY_REPORTED,
   'AWS::EC2::NetworkAclEntry': ONLY_REPORTED,
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate': ONLY_REPORTED,
   'AWS::EC2::Route': ONLY_REPORTED,
   'AWS::EC2::RouteTable': ONLY_REPORTED,
   'AWS::EC2::SecurityGroupIngress': ONLY_REPORTED,

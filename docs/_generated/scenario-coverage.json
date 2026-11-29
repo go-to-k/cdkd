@@ -2163,6 +2163,11 @@
       "scenarios": []
     },
     {
+      "name": "listener-cert-vgw-propagation",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "local-aws-emulator",
       "annotated": false,
       "scenarios": []
@@ -4623,6 +4628,7 @@
     "legacy-synthesizer-assets",
     "lightsail-alarm-throttle",
     "list-parameters",
+    "listener-cert-vgw-propagation",
     "local-aws-emulator",
     "local-engine-role-identity",
     "local-start-agentcore",

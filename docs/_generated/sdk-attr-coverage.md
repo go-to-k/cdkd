@@ -12,9 +12,9 @@ For every SDK-backed resource type (whose CFn schema is cached under `tests/fixt
 
 ## Summary
 
-- SDK-backed types classified: **149**
+- SDK-backed types classified: **151**
 - Covered (every Arn/ARN/Url/URL readOnly resolvable): **78**
-- No Arn/ARN/Url/URL readOnly attribute: **71**
+- No Arn/ARN/Url/URL readOnly attribute: **73**
 - **Latent gaps (blocks CI): 0**
 - Allow-listed KNOWN GAPs (real debt, tracked, does not block CI): **0**
 

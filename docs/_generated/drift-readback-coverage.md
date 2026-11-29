@@ -12,9 +12,9 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **149** (without a readback, reported as `drift unknown`: **2**)
-- Handled properties classified: **1588**
-- Named on the readback path: **1445**
+- SDK provider types: **151** (without a readback, reported as `drift unknown`: **2**)
+- Handled properties classified: **1592**
+- Named on the readback path: **1449**
 - Declared unreadable by `getDriftUnknownPaths`: **119**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
@@ -118,6 +118,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::VPC` | `EC2Provider` | CidrBlock, EnableDnsHostnames, EnableDnsSupport, InstanceTenancy, Ipv4NetmaskLength, Tags, VpcEncryptionControl | Ipv4IpamPoolId |
 | `AWS::EC2::VPCEndpoint` | `EC2VPCEndpointProvider` | DnsOptions, IpAddressType, PolicyDocument, PrivateDnsEnabled, ResourceConfigurationArn, RouteTableIds, SecurityGroupIds, ServiceName, ServiceNetworkArn, ServiceRegion, SubnetIds, Tags, VpcEndpointType, VpcId |  |
 | `AWS::EC2::VPCGatewayAttachment` | `EC2Provider` | InternetGatewayId, VpcId, VpnGatewayId |  |
+| `AWS::EC2::VPNGatewayRoutePropagation` | `EC2VPNGatewayRoutePropagationProvider` | RouteTableIds, VpnGatewayId |  |
 | `AWS::ECR::Repository` | `ECRProvider` | EncryptionConfiguration, ImageScanningConfiguration, ImageTagMutability, ImageTagMutabilityExclusionFilters, LifecyclePolicy, RepositoryName, RepositoryPolicyText, Tags | EmptyOnDelete |
 | `AWS::ECS::Cluster` | `ECSProvider` | CapacityProviders, ClusterName, ClusterSettings, Configuration, DefaultCapacityProviderStrategy, ServiceConnectDefaults, Tags |  |
 | `AWS::ECS::Service` | `ECSProvider` | AvailabilityZoneRebalancing, CapacityProviderStrategy, Cluster, DeploymentConfiguration, DeploymentController, DesiredCount, EnableECSManagedTags, EnableExecuteCommand, HealthCheckGracePeriodSeconds, LaunchType, LoadBalancers, NetworkConfiguration, PlacementConstraints, PlacementStrategies, PlatformVersion, PropagateTags, SchedulingStrategy, ServiceName, ServiceRegistries, Tags, TaskDefinition | ForceNewDeployment, GatewayConnectors, Monitoring, Role, ServiceConnectConfiguration, VolumeConfigurations, VpcLatticeConfigurations |
@@ -128,6 +129,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::ElastiCache::CacheCluster` | `ElastiCacheProvider` | AutoMinorVersionUpgrade, CacheNodeType, CacheParameterGroupName, CacheSubnetGroupName, ClusterName, Engine, EngineVersion, IpDiscovery, LogDeliveryConfigurations, NetworkType, NotificationTopicArn, NumCacheNodes, Port, PreferredAvailabilityZone, PreferredAvailabilityZones, PreferredMaintenanceWindow, SnapshotRetentionLimit, SnapshotWindow, Tags, TransitEncryptionEnabled, VpcSecurityGroupIds | AZMode, SnapshotArns, SnapshotName |
 | `AWS::ElastiCache::SubnetGroup` | `ElastiCacheProvider` | CacheSubnetGroupDescription, CacheSubnetGroupName, Description, SubnetIds, Tags |  |
 | `AWS::ElasticLoadBalancingV2::Listener` | `ELBv2Provider` | AlpnPolicy, Certificates, DefaultActions, ListenerAttributes, LoadBalancerArn, MutualAuthentication, Port, Protocol, SslPolicy, Tags |  |
+| `AWS::ElasticLoadBalancingV2::ListenerCertificate` | `ELBv2ListenerCertificateProvider` | Certificates, ListenerArn |  |
 | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `ELBv2Provider` | EnablePrefixForIpv6SourceNat, EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic, IpAddressType, Ipv4IpamPoolId, LoadBalancerAttributes, MinimumLoadBalancerCapacity, Name, Scheme, SecurityGroups, SubnetMappings, Subnets, Tags, Type | EnableCapacityReservationProvisionStabilize |
 | `AWS::ElasticLoadBalancingV2::TargetGroup` | `ELBv2Provider` | HealthCheckEnabled, HealthCheckIntervalSeconds, HealthCheckPath, HealthCheckPort, HealthCheckProtocol, HealthCheckTimeoutSeconds, HealthyThresholdCount, IpAddressType, Matcher, Name, Port, Protocol, ProtocolVersion, Tags, TargetControlPort, TargetGroupAttributes, Targets, TargetType, UnhealthyThresholdCount, VpcId |  |
 | `AWS::EMR::Cluster` | `EMRClusterProvider` | Applications, AutoScalingRole, AutoTerminationPolicy, CustomAmiId, EbsRootVolumeIops, EbsRootVolumeSize, EbsRootVolumeThroughput, Instances, JobFlowRole, LogEncryptionKmsKeyId, LogUri, ManagedScalingPolicy, MonitoringConfiguration, Name, OSReleaseLabel, ReleaseLabel, ScaleDownBehavior, SecurityConfiguration, ServiceRole, SessionEnabled, StepConcurrencyLevel, Tags, VisibleToAllUsers | AdditionalInfo, BootstrapActions, Configurations, KerberosAttributes, PlacementGroupConfigs, Steps |

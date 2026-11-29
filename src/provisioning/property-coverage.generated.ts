@@ -1583,6 +1583,17 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     },
   ],
   [
+    'AWS::EC2::VPNGatewayRoutePropagation',
+    {
+      handled: new Set<string>(['RouteTableIds', 'VpnGatewayId']),
+      sdkUnwired: new Map<string, string>(),
+      createOnlyDrops: new Set<string>(),
+      readOnly: new Set<string>(['Id']),
+      primaryIdentifier: new Set<string>(['Id']),
+      ccRouteUnavailable: true,
+    },
+  ],
+  [
     'AWS::ECR::Repository',
     {
       handled: new Set<string>([
@@ -1838,6 +1849,17 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
       readOnly: new Set<string>(['ListenerArn']),
       primaryIdentifier: new Set<string>(['ListenerArn']),
       ccRouteUnavailable: false,
+    },
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+    {
+      handled: new Set<string>(['Certificates', 'ListenerArn']),
+      sdkUnwired: new Map<string, string>(),
+      createOnlyDrops: new Set<string>(),
+      readOnly: new Set<string>(['Id']),
+      primaryIdentifier: new Set<string>(['Id']),
+      ccRouteUnavailable: true,
     },
   ],
   [
