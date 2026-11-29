@@ -136,7 +136,6 @@ export function findPendingPrefixRenames(
 ): PendingRename[] {
   if (!state) return [];
 
-  const prefix = `${stackName}-`;
   const out: PendingRename[] = [];
 
   for (const [logicalId, resource] of Object.entries(state.resources)) {
@@ -145,7 +144,10 @@ export function findPendingPrefixRenames(
     if (shape === undefined) continue;
     if (typeof resource.physicalId !== 'string') continue;
     const recordedName = shape.nameOf(resource.physicalId);
-    if (recordedName === undefined || !recordedName.startsWith(prefix)) continue;
+    // No raw `${stackName}-` pre-filter: a nested child's scope name
+    // `Parent~Child` is sanitized to `Parent-Child-` in the name it generated,
+    // so only the exact `legacyName` comparison below decides.
+    if (recordedName === undefined) continue;
 
     // Gate on user-supplied. The deploy engine only drops the prefix
     // for resources whose name property was explicitly set in CDK
@@ -310,6 +312,12 @@ export interface PrefixMigrationGate {
     destructive: readonly DestructiveChange[],
     stage?: 'late'
   ) => Promise<void>;
+  /**
+   * `DeployEngineOptions.destructivePlanPrompted`: whether the plan-time
+   * question was asked (it may have waited on the user), so the engine reads
+   * its generated-name lookups again, as after `--require-approval`'s.
+   */
+  prompted: (stackName: string) => boolean;
 }
 
 /**
@@ -330,9 +338,11 @@ export interface PrefixMigrationGate {
  * pending renames the plan replaces: the diff marks each one it updates
  * (`markPrefixRenames`). A pending rename the plan leaves unchanged is not
  * renamed by this deploy, so it is not asked about; before, every one was,
- * and a non-interactive deploy that changed none of them was refused. The
- * `late` stage (a replacement only AWS proved, mid-deploy) is not this
- * check's: the plan already showed each rename.
+ * and a non-interactive deploy that changed none of them was refused. At
+ * the `late` stage (a replacement only AWS proved, mid-deploy, such as a
+ * `NoEcho` value the plan could not read) a rename not yet listed is warned
+ * about without the question: the deploy is already under way, and
+ * `--require-approval` asks its own late question.
  *
  * Declining the prompt raises {@link DeployCancelledError}, which the deploy
  * CLI unwinds quietly (no error output, no FAILED run event).
@@ -348,13 +358,15 @@ export function createPrefixMigrationGate(opts: {
 }): PrefixMigrationGate | undefined {
   if (!opts.skipPrefix) return undefined;
   let pending: PendingRename[] = [];
+  let asked = false;
   return {
     stateLoaded: async (gateStackName, state) => {
       if (gateStackName !== opts.stackName) return;
       pending = findPendingPrefixRenames(opts.stackName, state);
     },
+    prompted: (gateStackName) => gateStackName === opts.stackName && asked,
     destructivePlan: async (gateStackName, destructive, stage) => {
-      if (gateStackName !== opts.stackName || stage === 'late') return;
+      if (gateStackName !== opts.stackName) return;
       // A ceiling (`MAY_REPLACE`) still hands the row to its provider, which renames it.
       const replaced = new Set(
         destructive
@@ -367,6 +379,13 @@ export function createPrefixMigrationGate(opts: {
       );
       const renames = pending.filter((r) => replaced.has(r.logicalId));
       if (renames.length === 0) return;
+      // Each rename is listed once.
+      pending = pending.filter((r) => !replaced.has(r.logicalId));
+      if (stage === 'late') {
+        await promptMigrationConfirm(renames, { yes: true });
+        return;
+      }
+      asked = opts.yes !== true;
       const proceed = await promptMigrationConfirm(renames, {
         ...(opts.yes !== undefined && { yes: opts.yes }),
       });

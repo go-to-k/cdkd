@@ -411,10 +411,7 @@ export async function deployStackInScope(
         onFirstDeployLeftNoRecord: crossPrefix.onFirstDeployLeftNoRecord,
       }),
       // go-to-k/cdkd#7316: the prefix-migration question, for the renames the plan replaces.
-      onDestructivePlan: composeDestructivePlanHooks(
-        crossPrefix.onDestructivePlan,
-        migrationGate?.destructivePlan
-      ),
+      onDestructivePlan: composeDestructivePlanHooks(crossPrefix.onDestructivePlan, migrationGate),
       crossPrefixHolder: crossPrefix.crossPrefixHolder,
       // Issue #2719. Unconditional, unlike `recreateTargets` above: an
       // empty Set is the same as absent to every reader, and gating on

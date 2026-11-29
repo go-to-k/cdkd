@@ -186,7 +186,9 @@ describe('cdkd diff previews the prefix migration renames (go-to-k/cdkd#7316)', 
     const text = logged.mock.calls.map((c) => String(c[0])).join('\n');
     expect(text.match(/\[requires replacement: its name drops the stack-name prefix/g)).toHaveLength(2);
     // The provider deletes the old copy inside the same update.
-    expect(text.match(/deleted, then created again\] — a failed deploy's rollback does not restore/g)).toHaveLength(2);
+    expect(
+      text.match(/created under the new name, then the old one deleted\] — a failed deploy's rollback does not restore/g)
+    ).toHaveLength(2);
   });
 
   it('lists both in the JSON destructiveChanges, each change carrying the reason', async () => {

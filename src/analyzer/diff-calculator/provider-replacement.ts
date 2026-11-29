@@ -147,7 +147,13 @@ export function providerReplacementReason(
 export function dropSupersededProviderReplacements(changes: Map<string, ResourceChange>): void {
   for (const change of changes.values()) {
     if (change.providerReplacement === undefined) continue;
-    if ((change.propertyChanges ?? []).some((pc) => pc.requiresReplacement)) {
+    // A `NoEcho` promotion's ceiling is never replaced on (`destructiveImpactOf`
+    // skips it), so it supersedes nothing (go-to-k/cdkd#7316 review).
+    if (
+      (change.propertyChanges ?? []).some(
+        (pc) => pc.requiresReplacement && pc.noEchoPromoted !== true
+      )
+    ) {
       delete change.providerReplacement;
     }
   }

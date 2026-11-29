@@ -209,7 +209,16 @@ describe('prefix-migration renames through DiffCalculator (#7316)', () => {
     const noEchoOnly = new Map([['Role', row({})]]);
     expect(markPrefixRenames(noEchoOnly, state.resources, new Set(['Role']), new Set())).toEqual([]);
     expect(noEchoOnly.get('Role')!.providerReplacement).toBeUndefined();
-    const retyped = new Map([['Role', row({ resourceType: 'AWS::IAM::User', propertyChanges: [] })]]);
+    // A real property change, so only the type check can leave it.
+    const retyped = new Map([
+      [
+        'Role',
+        row({
+          resourceType: 'AWS::IAM::User',
+          propertyChanges: [{ path: 'Path', oldValue: '/', newValue: '/a/', requiresReplacement: false }],
+        }),
+      ],
+    ]);
     expect(markPrefixRenames(retyped, state.resources, new Set(['Role']), new Set())).toEqual([]);
     // A row already marked is not returned again.
     const marked = new Set<string>();
@@ -218,6 +227,25 @@ describe('prefix-migration renames through DiffCalculator (#7316)', () => {
     ]);
     expect(markPrefixRenames(update, state.resources, new Set(['Role']), marked)).toEqual(['Role']);
     expect(markPrefixRenames(update, state.resources, new Set(['Role']), marked)).toEqual([]);
+  });
+
+  it("keeps the mark over a NoEcho promotion's ceiling, which is never replaced on", async () => {
+    const { dropSupersededProviderReplacements } = await import(
+      '../../../src/analyzer/diff-calculator/provider-replacement.js'
+    );
+    const change: ResourceChange = {
+      logicalId: 'Role',
+      changeType: 'UPDATE',
+      resourceType: ROLE,
+      providerReplacement: PREFIX_RENAME_REASON,
+      propertyChanges: [
+        { path: 'Description', oldValue: 'd1', newValue: 'd2', requiresReplacement: false },
+        { path: 'Path', oldValue: '/', newValue: '/', requiresReplacement: true, noEchoPromoted: true },
+      ],
+    };
+    const changes = new Map([['Role', change]]);
+    dropSupersededProviderReplacements(changes);
+    expect(change.providerReplacement).toBe(PREFIX_RENAME_REASON);
   });
 
   it('leaves a record on Cloud Control as diffed: its update never renames', async () => {

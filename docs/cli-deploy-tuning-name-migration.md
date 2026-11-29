@@ -42,7 +42,7 @@ renames shows as a replacement:
 
 ```text
   [~] DeployRole (AWS::IAM::Role)
-      [requires replacement: its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it, and the provider re-creates it under the new name; deleted, then created again] — a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties
+      [requires replacement: its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it, and the provider re-creates it under the new name; created under the new name, then the old one deleted] — a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties
 ```
 
 The new role is created first and the old one is deleted during the deploy,

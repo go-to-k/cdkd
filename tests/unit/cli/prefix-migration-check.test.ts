@@ -8,6 +8,7 @@ import {
 } from '../../../src/cli/commands/prefix-migration-check.js';
 import { DeployCancelledError } from '../../../src/utils/error-handler.js';
 import { withSkipPrefix } from '../../../src/provisioning/resource-name.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import type { StackState, ResourceState } from '../../../src/types/state.js';
 
 // Mock readline so promptMigrationConfirm doesn't actually open stdin.
@@ -211,6 +212,22 @@ describe('findPendingPrefixRenames', () => {
         resourceType: 'AWS::IAM::ManagedPolicy',
         oldPhysicalId: 'arn:aws:iam::123456789012:policy/team/a/MyStack-pp',
         newPhysicalId: 'arn:aws:iam::123456789012:policy/team/a/pp',
+      },
+    ]);
+  });
+
+  // go-to-k/cdkd#7316 review: a nested child's scope name `Parent~Child` is
+  // sanitized in the name it generated, so no raw `${stackName}-` test applies.
+  it("flags a nested child's prefixed role, whose generated prefix sanitizes the `~`", () => {
+    const state = makeState({
+      Role: makeResource('Parent-Child-my-role', 'AWS::IAM::Role', { userSuppliedName: 'my-role' }),
+    });
+    expect(findPendingPrefixRenames('Parent~Child', state)).toEqual([
+      {
+        logicalId: 'Role',
+        resourceType: 'AWS::IAM::Role',
+        oldPhysicalId: 'Parent-Child-my-role',
+        newPhysicalId: 'my-role',
       },
     ]);
   });
@@ -524,7 +541,7 @@ describe('createPrefixMigrationGate', () => {
       stackName,
       logicalId,
       resourceType: 'AWS::IAM::Role',
-      impact: 'WILL_REPLACE' as const,
+      impact: 'WILL_REPLACE' as 'WILL_REPLACE' | 'MAY_REPLACE',
     }));
   /** The engine's two calls: the state read, then the destructive plan. */
   const run = async (
@@ -588,14 +605,52 @@ describe('createPrefixMigrationGate', () => {
     );
   });
 
-  it("leaves the late stage alone: the plan already showed each rename", async () => {
+  it('lists a rename once: a later stage does not ask about it again', async () => {
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true, yes: true })!;
+    await run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'));
     declining();
     await withTty(async () => {
-      const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
-      await expect(
-        run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'), 'late')
-      ).resolves.toBeUndefined();
+      await expect(gate.destructivePlan('MyStack', plan('MyStack', 'Role'))).resolves.toBeUndefined();
     });
+    expect(vi.mocked(readline.createInterface)).not.toHaveBeenCalled();
+  });
+
+  it('asks about a rename the plan MAY replace (a ceiling still hands the row to its provider)', async () => {
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
+    const ceiling = plan('MyStack', 'Role').map((c) => ({ ...c, impact: 'MAY_REPLACE' as const }));
+    await expect(run(gate, 'MyStack', prefixedState(), ceiling)).rejects.toThrow(
+      'migration confirm prompt cannot run in a non-interactive environment'
+    );
+  });
+
+  it("ignores a destructive row of another stack (a nested child's), named like the pending rename", async () => {
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
+    await expect(
+      run(gate, 'MyStack', prefixedState(), plan('MyStack~Child', 'Role'))
+    ).resolves.toBeUndefined();
+  });
+
+  it('says whether it asked, so the engine reads its generated-name lookups again', async () => {
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
+    await run(gate, 'MyStack', prefixedState(), []);
+    expect(gate.prompted('MyStack')).toBe(false);
+    await expect(run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'))).rejects.toThrow();
+    expect(gate.prompted('MyStack')).toBe(true);
+    expect(gate.prompted('Other')).toBe(false);
+    const yes = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true, yes: true })!;
+    await run(yes, 'MyStack', prefixedState(), plan('MyStack', 'Role'));
+    expect(yes.prompted('MyStack')).toBe(false);
+  });
+
+  it('warns without asking at the late stage, about a rename the plan did not list', async () => {
+    const warn = vi.spyOn(getLogger(), 'warn');
+    const gate = createPrefixMigrationGate({ stackName: 'MyStack', skipPrefix: true })!;
+    await expect(
+      run(gate, 'MyStack', prefixedState(), plan('MyStack', 'Role'), 'late')
+    ).resolves.toBeUndefined();
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).toContain('will REPLACE 1 resource(s)');
+    expect(vi.mocked(readline.createInterface)).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('passes through when the user confirms (--yes short-circuits the prompt)', async () => {
@@ -642,5 +697,25 @@ describe('prefixRenameIdsForPlan', () => {
     const clean = makeState({ Role: makeResource('r', 'AWS::IAM::Role', { userSuppliedName: 'r' }) });
     expect(withSkipPrefix(true, () => prefixRenameIdsForPlan('MyStack', clean))).toBeUndefined();
     expect(withSkipPrefix(true, () => prefixRenameIdsForPlan('MyStack', undefined))).toBeUndefined();
+  });
+});
+
+// go-to-k/cdkd#7316 review: the engine reads `asked` off its `onDestructivePlan`.
+describe('composeDestructivePlanHooks', () => {
+  it('runs the cross-prefix check, then the migration question, and carries `asked`', async () => {
+    const { composeDestructivePlanHooks } = await import('../../../src/cli/commands/cross-prefix-gate.js');
+    const order: string[] = [];
+    const crossPrefix = vi.fn(async () => void order.push('cross-prefix'));
+    const hook = composeDestructivePlanHooks(crossPrefix, {
+      destructivePlan: async () => void order.push('migration'),
+      prompted: (name) => name === 'MyStack',
+    });
+    await hook('MyStack', []);
+    expect(order).toEqual(['cross-prefix', 'migration']);
+    const asked = (hook as unknown as { asked: (n: string) => boolean }).asked;
+    expect(asked('MyStack')).toBe(true);
+    expect(asked('Other')).toBe(false);
+    // No migration gate (legacy prefix kept): the cross-prefix hook itself.
+    expect(composeDestructivePlanHooks(crossPrefix, undefined)).toBe(crossPrefix);
   });
 });

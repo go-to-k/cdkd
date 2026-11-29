@@ -251,16 +251,25 @@ type DestructivePlanHook = (
   stage?: 'late'
 ) => Promise<void>;
 
-/** The engine's `onDestructivePlan`: the cross-prefix check first, then the prefix-migration question. */
+/**
+ * The engine's `onDestructivePlan`: the cross-prefix check first, then the
+ * prefix-migration question. The hook carries `asked` (`planHookAsked` in
+ * `change-plan.ts`), so the engine re-reads its generated-name lookups after
+ * a question that may have waited, as after `--require-approval`'s
+ * (go-to-k/cdkd#7316).
+ */
 export function composeDestructivePlanHooks(
   crossPrefix: DestructivePlanHook,
-  migration: DestructivePlanHook | undefined
+  migration:
+    | { destructivePlan: DestructivePlanHook; prompted: (stackName: string) => boolean }
+    | undefined
 ): DestructivePlanHook {
   if (migration === undefined) return crossPrefix;
-  return async (stackName, destructive, stage) => {
+  const hook: DestructivePlanHook = async (stackName, destructive, stage) => {
     await crossPrefix(stackName, destructive, stage);
-    await migration(stackName, destructive, stage);
+    await migration.destructivePlan(stackName, destructive, stage);
   };
+  return Object.assign(hook, { asked: migration.prompted });
 }
 
 /** The engine's `onCurrentStateLoaded`: the cross-prefix gate first, then the prefix-migration gate. */

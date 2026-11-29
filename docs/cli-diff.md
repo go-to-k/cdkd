@@ -119,7 +119,9 @@ deploy will treat that property.
   change uses the same batch but is shown as an update, as CloudFormation
   shows it, since the name keeps resolving throughout. An IAM role or managed
   policy is replaced this way when an earlier deploy named it with the
-  stack-name prefix and this one does not: see
+  stack-name prefix and this one does not; there the line reads `created
+  under the new name, then the old one deleted`, since the new copy is created
+  first. See
   [Names prefixed with the stack name](#names-prefixed-with-the-stack-name).
   Since the old resource is gone before the deploy succeeds, the line ends
   `— a failed deploy's rollback does not restore what AWS held for it beyond
@@ -242,7 +244,7 @@ diff lists it, until the delete succeeds.
 
 ```text
   [~] NamedRole (AWS::IAM::Role)
-      [requires replacement: its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it, and the provider re-creates it under the new name; deleted, then created again] — a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties
+      [requires replacement: its name drops the stack-name prefix an earlier --prefix-user-supplied-names deploy gave it, and the provider re-creates it under the new name; created under the new name, then the old one deleted] — a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties
 ```
 
 A stack deployed with `--prefix-user-supplied-names`, or with a cdkd older
