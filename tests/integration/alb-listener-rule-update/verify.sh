@@ -71,7 +71,7 @@ deploy_phase() { # CDKD_TEST_UPDATE
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
 # A rule's ARN (its physical id), by construct path, asserted unique.
-rule_arn() { # RuleA|RuleB
+rule_arn() { # RuleA|RuleB|RuleC
   local arns
   arns=$(state_json | jq -r --arg p "${STACK}/$1/Resource" \
     '[.resources[] | select(.constructPath == $p) | .physicalId]') || return 1
@@ -114,6 +114,8 @@ RULE_A=$(rule_arn RuleA) || exit 1
 RULE_B=$(rule_arn RuleB) || exit 1
 expect_rule "${RULE_A}" "10 rule-a-v1 /a*,X-Fixture,yes" "RuleA after the create"
 expect_rule "${RULE_B}" "20 rule-b /b*,b.example.com" "RuleB after the create"
+RULE_C=$(rule_arn RuleC) || exit 1
+expect_rule "${RULE_C}" "30 rule-c /c*" "RuleC after the create"
 
 echo "==> Change RuleA's action and RuleB's priority, conditions unchanged (#6663)"
 # Before the fix both updates failed: "You cannot provide both Values and
@@ -123,6 +125,8 @@ deploy_phase true
 [ "$(rule_arn RuleB)" = "${RULE_B}" ] || { echo "FAIL: RuleB was replaced" >&2; exit 1; }
 expect_rule "${RULE_A}" "10 rule-a-v2 /a*,X-Fixture,yes" "RuleA after the update"
 expect_rule "${RULE_B}" "25 rule-b /b*,b.example.com" "RuleB after the update"
+[ "$(rule_arn RuleC)" = "${RULE_C}" ] || { echo "FAIL: RuleC was replaced" >&2; exit 1; }
+expect_rule "${RULE_C}" "32 rule-c /c2*,X-Rule-C,yes" "RuleC after the update"
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the update: $(drifted_ids)" >&2; exit 1; }
 echo "    OK: drift is clean after the update"
 
@@ -139,6 +143,33 @@ expect_rule "${RULE_A}" "10 rule-a-v2 /a*,X-Fixture,yes" "RuleA after drift --re
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after --revert: $(drifted_ids)" >&2; exit 1; }
 echo "    OK: drift is clean after --revert"
 
+echo "==> Change RuleC's priority out of band, drift --revert, then drift is clean (#7271)"
+# RuleC gained its second condition on the update. After the revert's Cloud
+# Control update AWS reads the two conditions back in the other order, which
+# the registry schema marks `insertionOrder: false`. Before the fix the drift
+# below reported RuleC's Conditions for good.
+RULE_C_ID=$(state_json | jq -r --arg p "${STACK}/RuleC/Resource" '.resources | to_entries[] | select(.value.constructPath == $p) | .key')
+aws elbv2 set-rule-priorities --region "${REGION}" \
+  --rule-priorities "RuleArn=${RULE_C},Priority=35" >/dev/null
+[ "$(drifted_ids)" = "${RULE_C_ID}|0" ] || { echo "FAIL: drift did not report exactly RuleC: $(drifted_ids)" >&2; exit 1; }
+echo "    OK: drift reports RuleC"
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+expect_rule "${RULE_C}" "32 rule-c /c2*,X-Rule-C,yes" "RuleC after drift --revert"
+# The premise: the recorded baseline and AWS hold the conditions in different
+# orders. Equal orders would leave the drift check below proving nothing.
+RECORDED_FIELDS=$(state_json | jq -r --arg id "${RULE_C_ID}" '[.resources[$id].observedProperties.Conditions[].Field] | join(",")')
+LIVE_FIELDS=$(aws cloudcontrol get-resource --region "${REGION}" \
+  --type-name AWS::ElasticLoadBalancingV2::ListenerRule --identifier "${RULE_C}" \
+  --query 'ResourceDescription.Properties' --output text | jq -r '[.Conditions[].Field] | join(",")')
+echo "    recorded condition order: ${RECORDED_FIELDS}; Cloud Control order: ${LIVE_FIELDS}"
+[ -n "${RECORDED_FIELDS}" ] && [ -n "${LIVE_FIELDS}" ] || { echo "FAIL: unreadable condition order" >&2; exit 1; }
+[ "${RECORDED_FIELDS}" != "${LIVE_FIELDS}" ] || {
+  echo "FAIL: premise (#7271): AWS kept the recorded condition order, so this arm cannot show the reorder is no drift" >&2
+  exit 1
+}
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift reports the reordered conditions (#7271): $(drifted_ids)" >&2; exit 1; }
+echo "    OK: drift is clean after --revert with the conditions reordered"
+
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
@@ -147,4 +178,4 @@ assert_gone "VPC still exists" aws ec2 describe-vpcs --region "${REGION}" --vpc-
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 CLEANED_UP=1
 trap - EXIT INT TERM
-echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, clean destroy (#6663)"
+echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), clean destroy (#6663)"

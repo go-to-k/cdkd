@@ -9,7 +9,9 @@ import type { Construct } from 'constructs';
  * (go-to-k/cdkd#6663).
  * `CDKD_TEST_UPDATE=true` changes RuleA's action and RuleB's priority while
  * the conditions stay the same: the update the Cloud Control read model's
- * duplicate `Values` used to make `ModifyRule` refuse.
+ * duplicate `Values` used to make `ModifyRule` refuse. It also gives RuleC a
+ * second condition (go-to-k/cdkd#7271): after a later `drift --revert` AWS
+ * reads that rule's two conditions back in the other order.
  */
 export class AlbListenerRuleUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -53,6 +55,23 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
       action: elbv2.ListenerAction.fixedResponse(200, {
         contentType: 'text/plain',
         messageBody: 'rule-b',
+      }),
+    });
+
+    // go-to-k/cdkd#7271: one condition at create; a changed path, an HTTP header
+    // condition and a new priority on the update, the shape AWS later reorders.
+    new elbv2.ApplicationListenerRule(this, 'RuleC', {
+      listener,
+      priority: isUpdate ? 32 : 30,
+      conditions: isUpdate
+        ? [
+            elbv2.ListenerCondition.pathPatterns(['/c2*']),
+            elbv2.ListenerCondition.httpHeader('X-Rule-C', ['yes']),
+          ]
+        : [elbv2.ListenerCondition.pathPatterns(['/c*'])],
+      action: elbv2.ListenerAction.fixedResponse(200, {
+        contentType: 'text/plain',
+        messageBody: 'rule-c',
       }),
     });
 

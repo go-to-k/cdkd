@@ -386,7 +386,14 @@ describe('drift compare: AWS::RDS::OptionGroup settings are unordered (go-to-k/c
     ]);
   });
 
-  it('declares no unordered path for any other Cloud Control-routed type', () => {
-    expect(new CloudControlProvider().getDriftUnorderedPaths('AWS::RDS::DBParameterGroup')).toEqual([]);
+  it("declares the option, setting and membership lists unordered, from the type's schema (go-to-k/cdkd#7271)", () => {
+    expect(new CloudControlProvider().getDriftUnorderedPaths(OG)).toEqual(
+      expect.arrayContaining([
+        'OptionConfigurations[]',
+        'OptionConfigurations.OptionSettings[]',
+        'OptionConfigurations.DBSecurityGroupMemberships[]',
+        'OptionConfigurations.VpcSecurityGroupMemberships[]',
+      ])
+    );
   });
 });

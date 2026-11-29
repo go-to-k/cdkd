@@ -16,7 +16,10 @@ message body and RuleB's priority change, the conditions do not) and checks
 both reached AWS with the conditions intact. It then changes RuleA's action
 and priority out of band, runs `cdkd drift` (both reported) and
 `cdkd drift --revert`, and checks the live rule is back and `cdkd drift` is
-clean. It then destroys the stack and checks that the load balancer, VPC and state
+clean. RuleC gains a second condition on the update (Refs #7271); the script
+changes its priority out of band, runs `cdkd drift --revert`, checks that AWS
+now reads the two conditions back in another order than the recorded baseline,
+and that `cdkd drift` is clean. It then destroys the stack and checks that the load balancer, VPC and state
 are gone.
 
 Build the repository first. The maintainer runs this fixture via `/run-integ

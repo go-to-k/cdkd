@@ -503,6 +503,12 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-property-shape.ts',
         cache: false,
       },
+      // go-to-k/cdkd#7271: every registry type's `insertionOrder: false` array
+      // paths, the Cloud Control provider's unordered drift answer.
+      'gen:unordered-paths': {
+        command: 'node --experimental-strip-types scripts/gen-unordered-paths.ts',
+        cache: false,
+      },
       'gen:enrichment-coverage': {
         command: 'node --experimental-strip-types scripts/gen-enrichment-coverage.ts',
         cache: false,
@@ -602,6 +608,13 @@ export default defineConfig({
       // Network-only, refreshed weekly beside the create-only snapshot.
       'gen:cfn-registry-secret-paths': {
         command: 'node --experimental-strip-types scripts/refresh-registry-secret-paths.ts',
+        cache: false,
+      },
+      // go-to-k/cdkd#7271: every type's `insertionOrder: false` array paths,
+      // rendered by `gen:unordered-paths`. Network-only, refreshed weekly
+      // beside the create-only snapshot.
+      'gen:cfn-registry-unordered-paths': {
+        command: 'node --experimental-strip-types scripts/refresh-registry-unordered-paths.ts',
         cache: false,
       },
       // Issue #6676: the measured table of Cloud Control update paths; every type
@@ -787,6 +800,7 @@ export default defineConfig({
           'vp run gen:property-coverage',
           'vp run gen:nested-required',
           'vp run gen:property-shape',
+          'vp run gen:unordered-paths',
           // The property-coverage codegen writes a raw multi-line shape while
           // the committed module is Prettier-formatted, so CI's guard runs
           // `format` before diffing. Regenerating WITHOUT it produces a
