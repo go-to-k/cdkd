@@ -517,6 +517,56 @@ export function getWriteOnlyKeysKeptWhenOmitted(
   previousProperties: Record<string, unknown>,
   writeOnly: ReadonlySet<string> = new Set()
 ): ReadonlySet<string> {
+  return keptWhenOmitted(
+    resourceType,
+    properties,
+    previousProperties,
+    (k) => !isDeepStrictEqual(properties[k], previousProperties[k]),
+    writeOnly
+  );
+}
+
+/**
+ * {@link getWriteOnlyKeysKeptWhenOmitted} for `cdkd drift --revert`
+ * (go-to-k/cdkd#7239), whose update goes from the readback, which holds no
+ * write-only key, so `CloudControlProvider.update` cannot see such a key as
+ * unchanged: the revert leaves these keys out of what it re-sends instead.
+ * `declared` is the record's template side, `awsProperties` the readback, and
+ * `changedKeys` the top-level keys the revert writes (its drifted ones): only
+ * those count as changed, as the revert sends the readback elsewhere, and a
+ * changed key is never in the result (that is the update, as on a deploy).
+ * A Fargate Batch compute environment refused `ReplaceComputeEnvironment`
+ * beside a `ComputeResources` revert and alone (measured, us-east-1).
+ */
+export function getWriteOnlyKeysKeptWhenOmittedOnRevert(
+  resourceType: string,
+  declared: Record<string, unknown>,
+  awsProperties: Record<string, unknown>,
+  changedKeys: ReadonlySet<string>,
+  writeOnly: ReadonlySet<string>
+): ReadonlySet<string> {
+  const kept = keptWhenOmitted(
+    resourceType,
+    declared,
+    awsProperties,
+    (k) => changedKeys.has(k),
+    writeOnly
+  );
+  return new Set([...kept].filter((key) => !changedKeys.has(key)));
+}
+
+/**
+ * The one rule behind both callers. `properties` is the side the update sends
+ * (its declared write-only siblings are re-added), and both sides go through a
+ * {@link KEPT_WHATEVER_SIBLING_CHANGED} check.
+ */
+function keptWhenOmitted(
+  resourceType: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  siblingChanged: (key: string) => boolean,
+  writeOnly: ReadonlySet<string>
+): ReadonlySet<string> {
   const row = WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED.get(resourceType);
   if (row === undefined) return new Set();
   const keptWhateverChanged = KEPT_WHATEVER_SIBLING_CHANGED.get(resourceType);
@@ -525,7 +575,7 @@ export function getWriteOnlyKeysKeptWhenOmitted(
   }
   const result = new Set<string>();
   for (const [key, travelsWith] of row) {
-    if (travelsWith.every((k) => isDeepStrictEqual(properties[k], previousProperties[k]))) {
+    if (!travelsWith.some(siblingChanged)) {
       result.add(key);
     }
   }

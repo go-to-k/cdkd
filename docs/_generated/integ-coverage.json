@@ -2000,6 +2000,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -2160,6 +2161,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-batch-fargate": [
           "l2"
         ],
         "drift-revert-vpc": [
@@ -2430,6 +2434,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -2581,6 +2586,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-batch-fargate": [
           "l2"
         ],
         "drift-revert-vpc": [
@@ -2876,6 +2884,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -3030,6 +3039,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-batch-fargate": [
           "l2"
         ],
         "drift-revert-vpc": [
@@ -3296,6 +3308,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -3455,6 +3468,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-batch-fargate": [
           "l2"
         ],
         "drift-revert-vpc": [
@@ -4068,6 +4084,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -4241,6 +4258,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-batch-fargate": [
           "l2"
         ],
         "drift-revert-vpc": [
@@ -4567,6 +4587,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -4718,6 +4739,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-batch-fargate": [
           "l2"
         ],
         "drift-revert-vpc": [
@@ -4978,6 +5002,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -5166,6 +5191,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-batch-fargate": [
           "l2"
         ],
         "drift-revert-vpc": [
@@ -5528,6 +5556,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -5683,6 +5712,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-batch-fargate": [
           "l2"
         ],
         "drift-revert-vpc": [
@@ -12516,6 +12548,7 @@
     "AWS::Backup::BackupPlan",
     "AWS::Backup::BackupSelection",
     "AWS::Backup::BackupVault",
+    "AWS::Batch::ComputeEnvironment",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",
     "AWS::CloudFormation::CustomResource",

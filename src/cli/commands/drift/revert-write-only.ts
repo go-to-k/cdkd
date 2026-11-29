@@ -28,7 +28,11 @@
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { hasOwnKey, defineOwnKey } from '../../../utils/own-keys.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
-import { getTopLevelKeysHoldingUnreadableCreateOnly } from '../../../provisioning/write-only-properties.js';
+import {
+  getTopLevelKeysHoldingUnreadableCreateOnly,
+  getWriteOnlyKeysKeptWhenOmittedOnRevert,
+} from '../../../provisioning/write-only-properties.js';
+import type { DriftedOutcome } from './outcome.js';
 import { isPlainRecord } from './revert-merge.js';
 import { deepEqualUnordered } from './revert-payload.js';
 
@@ -45,7 +49,13 @@ import { deepEqualUnordered } from './revert-payload.js';
  *   (`getTopLevelKeysHoldingUnreadableCreateOnly`, #4416: an IoT certificate's
  *   `CertificateSigningRequest`): Cloud Control refuses any patch adding one,
  *   and a deploy's update skips it only because its previous side is the
- *   template, where a revert's is the readback.
+ *   template, where a revert's is the readback;
+ * - a key the type's handler keeps when a patch omits it, unless a sibling it
+ *   travels with is drifted (`getWriteOnlyKeysKeptWhenOmittedOnRevert`, the
+ *   rule a deploy's update follows, #6709 / #6822): the readback holds no
+ *   write-only key, so the update cannot see it as unchanged. A Fargate Batch
+ *   compute environment refused every revert carrying
+ *   `ReplaceComputeEnvironment` (#7239).
  *
  * Pure: `runRevert` looks the type's write-only names up ONCE, on a Cloud
  * Control route only, and the plan and the update both read the result, so
@@ -54,13 +64,24 @@ import { deepEqualUnordered } from './revert-payload.js';
 export function revertWriteOnlyResendNames(
   resourceType: string,
   properties: Record<string, unknown> | undefined,
-  writeOnlyNames: ReadonlySet<string> | undefined
+  writeOnlyNames: ReadonlySet<string> | undefined,
+  outcome: Pick<DriftedOutcome, 'awsProperties' | 'changes'>
 ): string[] {
   if (!writeOnlyNames || writeOnlyNames.size === 0 || !isPlainRecord(properties)) return [];
   const unreadableCreateOnly = getTopLevelKeysHoldingUnreadableCreateOnly(resourceType, properties);
+  // The top-level keys the revert writes, as `buildRevertNewProperties` splits them.
+  const changedKeys = new Set(outcome.changes.map((d) => d.path.split('.', 1)[0]!));
+  const keptWhenOmitted = getWriteOnlyKeysKeptWhenOmittedOnRevert(
+    resourceType,
+    properties,
+    outcome.awsProperties,
+    changedKeys,
+    writeOnlyNames
+  );
   const names: string[] = [];
   for (const name of writeOnlyNames) {
     if (!hasOwnKey(properties, name) || unreadableCreateOnly.has(name)) continue;
+    if (keptWhenOmitted.has(name)) continue;
     const value = properties[name];
     if (value === undefined || value === null) continue;
     if (holdsMaskLeaf(value) || carriesIntrinsicObject(value)) continue;

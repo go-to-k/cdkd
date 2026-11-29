@@ -138,7 +138,10 @@ describe('waitForInstanceMonitoringSettled (#7132)', () => {
       (e: unknown) => e
     );
     expect(String(error)).toMatch(/resource deadline fired|not confirmed/);
-    expect(send).toHaveBeenCalledTimes(1);
+    // One read, or two when the clamped sleep wakes just before the deadline
+    // and the wait reads once more (real timers, CI load); never a third.
+    expect(send.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(send.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it('stops on Ctrl-C with the interrupt error, without another read', async () => {

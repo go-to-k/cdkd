@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **93**
+- Types: **94**
 - clean: **65**
-- refuses: **10**
+- refuses: **11**
 - no-mutable-property: **18**
 - not-measured: **0**
 
@@ -23,8 +23,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one in neither the table nor the frozen not-yet-measured list below, which only shrinks.
 
 - Population: **181**
-- Measured: **54**
-- Not yet measured (frozen): **127**
+- Measured: **55**
+- Not yet measured (frozen): **126**
 
 <details><summary>Not yet measured</summary>
 
@@ -48,7 +48,6 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 - AWS::AutoScaling::LaunchConfiguration
 - AWS::AutoScaling::LifecycleHook
 - AWS::AutoScaling::WarmPool
-- AWS::Batch::ComputeEnvironment
 - AWS::Batch::ConsumableResource
 - AWS::Batch::JobDefinition
 - AWS::Batch::JobQueue
@@ -181,6 +180,7 @@ Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes (`scri
 | AWS::Backup::BackupPlan | clean | Rule Lifecycle.DeleteAfterDays (UpdateBackupPlan) |  | #6676 | 2026-11-20 |  |
 | AWS::Backup::BackupSelection | no-mutable-property | none: BackupSelection and BackupPlanId createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::Backup::BackupVault | clean | AccessPolicy statement Action (PutBackupVaultAccessPolicy) |  | #6676 | 2026-11-20 |  |
+| AWS::Batch::ComputeEnvironment | refuses | ComputeResources.MaxvCpus on the FARGATE shape only, EC2 not measured (deploy and drift --revert) (UpdateComputeEnvironment) | not a read-model value: drift --revert re-sent the write-only ReplaceComputeEnvironment, which a Fargate environment refuses; the revert now omits it by the rule a deploy follows (write-only-properties.ts, getWriteOnlyKeysKeptWhenOmittedOnRevert; #6822) | #7239 | 2026-11-29 | update-resource bisection: read-back InstanceTypes [] / Ec2Configuration [] and UpdatePolicy {} were accepted |
 | AWS::Bedrock::Flow | refuses | DefinitionString / DefinitionSubstitutions / DefinitionS3Location (UpdateFlow) | `cc-read-back-exclusive-keys` | #6819 | 2026-11-22 | read-back Definition sent beside the declared DefinitionString or DefinitionS3Location |
 | AWS::CloudFront::CachePolicy | clean | Comment (deploy) and DefaultTTL / HeadersConfig (drift --revert) (UpdateCachePolicy) |  | #7212 | 2026-11-28 |  |
 | AWS::CloudFront::Function | clean | FunctionConfig.Comment (UpdateFunction + PublishFunction) |  | #6676 | 2026-11-20 |  |
