@@ -310,7 +310,11 @@ describe('every cross-stack-read writer in the engine is accounted for (#2057)',
     const lines = stripComments(readEngineFamily()).split('\n');
     const carriedBags = lines
       .map((raw, i) => ({ line: i + 1, text: raw.trim(), next: (lines[i + 1] ?? '').trim() }))
-      .filter((l) => l.text === 'outputs: currentState.outputs,');
+      // go-to-k/cdkd#7292: the post-rollback saves carry the same bag with a
+      // rollback's moved revisions substituted (`rollbackOutputs`).
+      .filter((l) =>
+        ['outputs: currentState.outputs,', 'outputs: rollbackOutputs(currentState),'].includes(l.text)
+      );
     expect(carriedBags.length, 'the carried-bag save sites moved — re-derive').toBe(5);
     for (const bag of carriedBags) {
       expect(

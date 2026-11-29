@@ -6,7 +6,11 @@ import {
 } from '../../analyzer/diff-calculator/shared.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
 import { isReplacementOp } from './plan/classify.js';
-import { SECRET_MASK } from '../secret-redaction/pairs.js';
+import {
+  mentionsMask,
+  recordedSecrecyOf,
+  type RecordedSecrecySource,
+} from '../secret-redaction/recorded-secrecy.js';
 import { importableOutputKeys } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
@@ -51,20 +55,23 @@ export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
 
 function revisionValues(
   resourceType: string,
-  attributes: Record<string, unknown> | undefined
+  record: RecordedSecrecySource | undefined
 ): Map<string, string> {
   const out = new Map<string, string>();
   if (!Object.hasOwn(ROLLBACK_MOVED_ATTRS, resourceType)) return out;
+  const attributes = record?.attributes;
+  if (attributes === null || typeof attributes !== 'object') return out;
   for (const attr of ROLLBACK_MOVED_ATTRS[resourceType]!) {
-    const value =
-      attributes !== undefined && Object.hasOwn(attributes, attr) ? attributes[attr] : undefined;
-    // A masked or unresolved value is no token to match: it would rewrite
-    // every masked leaf of a reader (a NoEcho value's `***`).
+    const value = Object.hasOwn(attributes, attr)
+      ? (attributes as Record<string, unknown>)[attr]
+      : undefined;
+    // Only a value the record holds in the clear: a masked or unresolved one
+    // (or a NoEcho attribute) is no token to match, and would rewrite every
+    // masked leaf of a reader (a NoEcho value's `***`).
     if (
       typeof value === 'string' &&
       value !== '' &&
-      !value.includes(SECRET_MASK) &&
-      !value.includes('{{resolve:')
+      recordedSecrecyOf(record, { field: 'attributes', key: attr }) === 'clear'
     ) {
       out.set(attr, value);
     }
@@ -75,7 +82,7 @@ function revisionValues(
 /** The values `op`'s revert may move: its old record's, for such a type's UPDATE. */
 function oldRevisionValues(op: CompletedOperation): string[] {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return [];
-  return [...revisionValues(op.resourceType, op.previousState.attributes).values()];
+  return [...revisionValues(op.resourceType, op.previousState).values()];
 }
 
 /** Can `op`'s revert move a value its readers hold (such a type's UPDATE)? */
@@ -260,7 +267,7 @@ export function forwardRevisionValues(
   const record = Object.hasOwn(stateResources, op.logicalId)
     ? stateResources[op.logicalId]
     : undefined;
-  return revisionValues(op.resourceType, record?.attributes);
+  return revisionValues(op.resourceType, record);
 }
 
 /**
@@ -277,7 +284,7 @@ export function noteRevisionMove(
   forward?: ReadonlyMap<string, string>
 ): void {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return;
-  const before = revisionValues(op.resourceType, op.previousState.attributes);
+  const before = revisionValues(op.resourceType, op.previousState);
   if (before.size === 0) return;
   const after = forwardRevisionValues(op, stateResources);
   const pairs = new Map<string, string>();
@@ -303,8 +310,11 @@ export function revisionMovesOfReRecords(
   for (const [logicalId, identity] of reRecorded) {
     const record = Object.hasOwn(before, logicalId) ? before[logicalId] : undefined;
     if (record === undefined) continue;
-    const from = revisionValues(record.resourceType, record.attributes);
-    const to = revisionValues(record.resourceType, identity.attributes);
+    const from = revisionValues(record.resourceType, record);
+    const to = revisionValues(record.resourceType, {
+      attributes: identity.attributes,
+      noEchoAttributeNames: record.noEchoAttributeNames,
+    });
     const pairs = new Map<string, string>();
     for (const [attr, old] of from) {
       const next = to.get(attr);
@@ -432,7 +442,7 @@ export function movedOutputs(
   for (const name of importableOutputKeys(state)) {
     if (warned.has(name) || after[name] === state.outputs[name]) continue;
     warned.add(name);
-    if (name.includes(SECRET_MASK)) continue;
+    if (mentionsMask(name)) continue;
     logger.warn(
       safeMsg`${stackName}: the ${by} moved export ${name} to the current revision or address; stacks importing it keep the previous one until they are redeployed.`
     );

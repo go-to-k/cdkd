@@ -271,6 +271,15 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'unscrubbed; the redaction is `tests/unit/deployment/' +
       "rollback-revert-observed-refresh-6526.test.ts`'s to pin.",
   },
+  'src/deployment/rollback-executor/revision-readers.ts': {
+    sites: 1,
+    why:
+      '`withRevisionReaderProperties` (go-to-k/cdkd#7292): an in-memory copy of a ' +
+      "journaled op's STORED `previousState.observedProperties` (a state bag, redacted " +
+      'when it was written), with only a moved revision ARN or public address leaf ' +
+      'rewritten. No pair is built from a masked or `{{resolve:` value, so no mask or ' +
+      'reference is replaced, and the replay records it through `redactRollbackRecord`.',
+  },
   'src/deployment/deploy-engine/noecho.ts': {
     sites: 1,
     why:
@@ -387,9 +396,10 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#7158's off-template echo mask added one: 23 across 16.
     // go-to-k/cdkd#7154's observed twin positioning added one: 24 across 17.
     // go-to-k/cdkd#7167's stored reference put-back added one: 25 across 18.
+    // go-to-k/cdkd#7292's revision-reader copy of a stored bag added one: 27 across 20.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(26);
-    expect(Object.keys(EXPECTED)).toHaveLength(19);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(27);
+    expect(Object.keys(EXPECTED)).toHaveLength(20);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

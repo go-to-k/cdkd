@@ -116,6 +116,9 @@ export async function rollbackFailedDeploy(
   // go-to-k/cdkd#7292: the revisions the rollback's reverts moved, which the
   // recorded outputs follow.
   let rollbackRevisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
+  // The recorded outputs following those moves; it warns once per moved export.
+  const rollbackOutputs = (state: StackState): StackState['outputs'] =>
+    movedOutputs(state, rollbackRevisionMoves, stackName, engine.logger, 'rollback');
 
   // On SIGINT, skip rollback — just save partial state, record a rollback
   // journal segment so the interrupted deploy is REVERTIBLE (not just
@@ -318,13 +321,7 @@ export async function rollbackFailedDeploy(
       region: engine.stackRegion,
       stackName: currentState.stackName,
       resources: newResources,
-      outputs: movedOutputs(
-        currentState,
-        rollbackRevisionMoves,
-        stackName,
-        engine.logger,
-        'rollback'
-      ),
+      outputs: rollbackOutputs(currentState),
       ...exportNamesCarriedFrom(currentState),
       ...skippedOutputsCarriedFrom(currentState),
       ...orphansAfterRollback(currentState, rollbackOrphans),
@@ -393,13 +390,7 @@ export async function rollbackFailedDeploy(
         region: engine.stackRegion,
         stackName: currentState.stackName,
         resources: newResources,
-        outputs: movedOutputs(
-          currentState,
-          rollbackRevisionMoves,
-          stackName,
-          engine.logger,
-          'rollback'
-        ),
+        outputs: rollbackOutputs(currentState),
         ...exportNamesCarriedFrom(currentState),
         ...skippedOutputsCarriedFrom(currentState),
         ...orphansAfterRollback(currentState, rollbackOrphans),
