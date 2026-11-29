@@ -34,6 +34,10 @@
 #   6. Deploy CDKD_TEST_UPDATE=move,cidr,eip,failassoc (RtAssoc -> RtC, a route
 #      table of another VPC): the same, for the association: the subnet is
 #      associated with RtB again and state's RtAssoc names that association.
+#   6b. The same failassoc deploy under --no-rollback, then a plain
+#      `cdkd rollback` (go-to-k/cdkd#7339): its plan re-creates RtAssoc
+#      instead of leaving it as-is, the subnet is associated with RtB again,
+#      and state's RtAssoc names that association.
 #   7. `cdkd diff --fail` of move,cidr,eip reports no changes, and `cdkd drift`
 #      reports none of Att, RtAssoc and EipAssoc drifted.
 #   8. Destroy: every VPC, every gateway, the Elastic IP and the state file are
@@ -398,6 +402,47 @@ if [ "${ASSOC_ID_3}" = "${ASSOC_ID_2}" ]; then
   exit 1
 fi
 echo "    the refused association was rolled back: the subnet is on ${RT_B} again (${ASSOC_ID_3})"
+
+# --- Phase 6b: a plain `cdkd rollback` re-creates it too ---------------------
+echo "==> Phase 6b: deploy failassoc --no-rollback, then cdkd rollback (go-to-k/cdkd#7339)"
+set +e
+fail_out=$(CDKD_TEST_UPDATE=move,cidr,eip,failassoc node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback </dev/null 2>&1)
+fail_rc=$?
+set -e
+if [ "${fail_rc}" -eq 0 ]; then
+  echo "FAIL: the failassoc --no-rollback deploy succeeded" >&2
+  echo "${fail_out}" >&2
+  exit 1
+fi
+if ! grep -q "allows one link at a time — deleting old RtAssoc" <<<"${fail_out}"; then
+  echo "FAIL: the failassoc --no-rollback deploy did not replace RtAssoc delete-first" >&2
+  echo "${fail_out}" >&2
+  exit 1
+fi
+# The premise: with no rollback, the old association is gone.
+expect_eq "the subnet's route table after the --no-rollback deploy" "$(subnet_route_table "${SUBNET}")" ""
+set +e
+rb_out=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force </dev/null 2>&1)
+rb_rc=$?
+set -e
+rb_plain="$(printf '%s' "${rb_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+if [ "${rb_rc}" -ne 0 ]; then
+  echo "FAIL: cdkd rollback exited ${rb_rc}" >&2
+  echo "${rb_out}" >&2
+  exit 1
+fi
+# Two markers: the plan's recreate line, and no `(left as-is)` line for it.
+if ! grep -q -- "- recreate RtAssoc" <<<"${rb_plain}" || grep -q -- "(left as-is) RtAssoc" <<<"${rb_plain}"; then
+  echo "FAIL: cdkd rollback did not plan to re-create RtAssoc (go-to-k/cdkd#7339)" >&2
+  echo "${rb_out}" >&2
+  exit 1
+fi
+expect_eq "the subnet's route table after cdkd rollback" "$(subnet_route_table "${SUBNET}")" "${RT_B}"
+ASSOC_ID_4="$(physical_id RtAssoc)"
+expect_eq "state's RtAssoc record after cdkd rollback" "${ASSOC_ID_4}" "$(subnet_association_id "${SUBNET}")"
+echo "    cdkd rollback re-created the association: the subnet is on ${RT_B} again (${ASSOC_ID_4})"
 
 # --- Phase 7: state matches the last good version ------------------------------
 echo "==> Phase 7: cdkd diff --fail and cdkd drift after the rollbacks"

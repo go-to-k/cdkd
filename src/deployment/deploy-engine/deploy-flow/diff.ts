@@ -50,7 +50,12 @@ export async function calculateDeployDiff(
   // go-to-k/cdkd#7037: a record leaf an older cdkd spelled as a secret's
   // reference where the template spells plain text is compared as that text
   // when the secret proves it, so no plan reader acts on a change that is not.
-  await healLegacyLiteralSpellings(engine, currentState, effectiveTemplate);
+  // The heal is in memory: a no-change plan must still save it (go-to-k/cdkd#7303).
+  const legacyLiteralsHealed = await healLegacyLiteralSpellings(
+    engine,
+    currentState,
+    effectiveTemplate
+  );
   const diffParameters = redactParametersForDiff(engine.maskingDeps(), parameterValues);
   // Pass a best-effort resolver so that changes hidden inside intrinsics (e.g.
   // `Fn::Join` literal args like "-value" -> "-value2") are detected against
@@ -271,6 +276,7 @@ export async function calculateDeployDiff(
     changes,
     expectedChildTags,
     zonelessRecordsHealed: zonelessRecordsHealed.length > 0,
+    legacyLiteralsHealed: legacyLiteralsHealed > 0,
   };
 }
 

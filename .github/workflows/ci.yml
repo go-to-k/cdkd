@@ -223,6 +223,11 @@ jobs:
       # change the diff shows as an update hides a replacement from the approval.
       - run: vp run audit:provider-replace-branches:check
 
+      # go-to-k/cdkd#7313 — every rollback action and replay result field has a
+      # row in scripts/rollback-outcomes.ts saying what the replay leaves in the
+      # record and the journal; the invariant test runs each row.
+      - run: vp run audit:rollback-outcomes:check
+
       # go-to-k/cdkd#6713 — a replaced resource's old copy is deleted only in the
       # deploy's cleanup phase (`deferToCleanupPhase`), or at a site on the
       # reviewed exception list naming why it cannot defer and how the rollback
