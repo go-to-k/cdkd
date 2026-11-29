@@ -409,7 +409,14 @@ if ! grep -qE "partially-created DBCluster OrphanCluster \(${CLUSTER_A}\): [A-Za
   echo "[verify] FAIL: the refused self-cleanup warning is not '${CLEANUP_HEAD}<ErrorClass>. Re-run with --verbose for AWS's own message. THE CLUSTER ...' (#2319); ${#CLEANUP_LINE} chars" >&2
   exit 1
 fi
-if grep -F "partially-created DBCluster" <<<"${INJECT_PLAIN}" | grep -F "${ACCOUNT_ID}" >/dev/null; then
+# The warning's `cdkd rollback --revert-failed` remedy repeats the typed
+# `--state-bucket` as typed (go-to-k/cdkd#4194), and the default bucket name
+# `cdkd-state-<account>` holds the account id: that is the operator's own
+# spelling, not AWS's text, so it is blanked before the account-id check
+# (go-to-k/cdkd#7309). AWS's deny text names the caller as
+# `arn:aws:sts::<account>:assumed-role/...`, which no bucket name contains.
+if grep -F "partially-created DBCluster" <<<"${INJECT_PLAIN//"${STATE_BUCKET}"/<state-bucket>}" \
+  | grep -F "${ACCOUNT_ID}" >/dev/null; then
   echo "[verify] FAIL: a partially-created DBCluster cleanup warning quotes AWS's text, with this account's id (#2319)" >&2
   exit 1
 fi
@@ -442,7 +449,9 @@ assert_failed_event_redacted() { # usage: assert_failed_event_redacted <logicalI
     echo "[verify] FAIL: $1's RESOURCE_FAILED message is not '$2: <ErrorClass>. Re-run with --verbose for AWS's own message.' (#2319); observed prefix: '$(msg_prefix "${msg}")', ${#msg} chars" >&2
     exit 1
   fi
-  if jq -r --arg l "$1" 'select(.logicalId == $l) | .error.message // empty' "${FAILED_2}" \
+  # The typed state bucket blanked first, as for the warning above (#7309).
+  if jq -r --arg l "$1" --arg b "${STATE_BUCKET}" \
+    'select(.logicalId == $l) | .error.message // empty | split($b) | join("<state-bucket>")' "${FAILED_2}" \
     | grep -F "${ACCOUNT_ID}" >/dev/null; then
     echo "[verify] FAIL: $1's RESOURCE_FAILED message quotes AWS's text, with this account's id (#2319); observed prefix: '$(msg_prefix "${msg}")', ${#msg} chars" >&2
     exit 1
