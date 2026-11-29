@@ -25,10 +25,16 @@ export const IMPLICIT_DELETE_DEPENDENCIES: Record<string, readonly string[]> = {
   // address space; until the NAT is gone (which releases/decouples the EIP),
   // EC2 rejects the IGW detach with `Network vpc-xxx has some mapped public
   // address(es)` and the IGW delete then hangs. CloudFormation enforces this
-  // same NAT-before-IGW ordering. (The EIP itself does not need a type-based
-  // rule: the NAT Ref's the EIP via `AllocationId`, so the reversed delete
-  // traversal already deletes the NAT before the EIP is released.)
+  // same NAT-before-IGW ordering.
   'AWS::EC2::InternetGateway': ['AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::NatGateway'],
+
+  // An EIP must be released AFTER every NAT Gateway. The NAT's `AllocationId`
+  // Ref covers the address it declares today, but an update that drops an
+  // address from a regional NAT's declaration leaves no recorded edge while
+  // the gateway may still hold it, and `ReleaseAddress` then refuses with
+  // `InvalidIPAddress.InUse` (#7208: the level-by-level destroy hid this by
+  // releasing every dependency-free EIP last).
+  'AWS::EC2::EIP': ['AWS::EC2::NatGateway'],
 
   // VPCGatewayAttachment (the IGW<->VPC attachment) must be detached AFTER the
   // NAT Gateway is gone — same `mapped public address(es)` rejection as the IGW

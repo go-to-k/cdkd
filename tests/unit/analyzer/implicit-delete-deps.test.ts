@@ -51,13 +51,12 @@ describe('IMPLICIT_DELETE_DEPENDENCIES', () => {
     ).toContain('AWS::EC2::NatGateway');
   });
 
-  it('does not register a NatGateway implicit-delete key (EIP handled by Ref edge)', () => {
-    // The NAT Ref's its EIP via `AllocationId`, so the reversed delete
-    // traversal already deletes the NAT before the EIP is released. NatGateway
-    // is only ever a dependee here, never a KEY, so no EIP type-based rule is
-    // needed (and there is no need to add one for AWS::EC2::EIP either).
+  it('EIP must be released after every NatGateway, Ref or not (#7208)', () => {
+    // A regional NAT whose declaration dropped an address leaves no recorded
+    // edge to it while the gateway may still hold it (InvalidIPAddress.InUse).
+    expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::EIP']).toEqual(['AWS::EC2::NatGateway']);
+    // NatGateway stays a dependee only: a key would close a cycle with this rule.
     expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::NatGateway']).toBeUndefined();
-    expect(IMPLICIT_DELETE_DEPENDENCIES['AWS::EC2::EIP']).toBeUndefined();
   });
 
   it('CloudFront OAC must be deleted after Distribution', () => {

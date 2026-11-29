@@ -152,6 +152,20 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
     expect(r.before('CrProbe', 'HandlerFn')).toBe(true);
   });
 
+  it('releases an EIP the NAT no longer declares only after the NAT is gone (vpc-nat-gateway shape)', async () => {
+    // A regional NAT swapped to EIP2 records no edge to EIP1 while AWS may
+    // still hold it: the level walk released dependency-free EIPs last.
+    const state = makeState({
+      Vpc: { type: 'AWS::EC2::VPC' },
+      Eip1: { type: 'AWS::EC2::EIP' },
+      Eip2: { type: 'AWS::EC2::EIP' },
+      Nat: { type: 'AWS::EC2::NatGateway', deps: ['Vpc', 'Eip2'] },
+    });
+    const r = await run(state, { delayMs: { Nat: 30 } });
+    expect(r.before('Nat', 'Eip1')).toBe(true);
+    expect(r.before('Nat', 'Eip2')).toBe(true);
+  });
+
   it('starts no new delete once interrupted, and finishes the ones in flight', async () => {
     const state = makeState({
       C: { type: 'AWS::SQS::Queue' },
