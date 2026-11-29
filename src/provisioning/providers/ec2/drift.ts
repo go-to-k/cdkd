@@ -233,10 +233,11 @@ export function canonicalizeUnsettledProperties(
  *    `properties` arg) to disambiguate among multiple AWS rules
  *    sharing the same `(group, protocol, ports)` tuple.
  *
- * Returns `RESOURCE_NOT_FOUND` when the resource is gone (any `*NotFound` /
- * `Invalid*` error from the EC2 SDK matches `isNotFoundError`, or the
- * describe / parent walk no longer carries it); `undefined` for an
- * unsupported type or an unparseable physicalId. Right after cdkd's own
+ * Returns `RESOURCE_NOT_FOUND` when the resource is gone (an EC2 `*.NotFound`
+ * error code, or the describe / parent walk no longer carries it);
+ * `undefined` for an unsupported type, an unparseable physicalId, or a
+ * failure that only reads like a not-found (`isNotFoundError`'s message
+ * match, an `InvalidParameterValue`), which cannot tell. Right after cdkd's own
  * write (`afterOwnWrite`) a gone answer is first re-read a few times
  * (`OWN_WRITE_READ_ATTEMPTS`, go-to-k/cdkd#4971).
  */

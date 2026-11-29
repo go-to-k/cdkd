@@ -60,6 +60,14 @@ describe('EC2Provider - InvalidParameterValue is not "already deleted" (#7299)',
     expect(provider.isNotFoundError(refused)).toBe(false);
   });
 
+  it('does not read the SDK shape of InvalidParameterValue (code in the name only) as not found', () => {
+    const refused = awsError(
+      'InvalidParameterValue',
+      "Invalid value 'garbage' for PublicIp. Not a valid IPv4 address."
+    );
+    expect(provider.isNotFoundError(refused)).toBe(false);
+  });
+
   it('still reads a NotFound error as not found', () => {
     const gone = awsError('InvalidNetworkAclID.NotFound', "The networkAcl ID 'acl-1' does not exist");
     expect(provider.isNotFoundError(gone)).toBe(true);
