@@ -109,9 +109,14 @@
 #         Until go-to-k/cdkd#6969 this phase drove an automatic rollback that
 #         skipped SkipDoomed's completed DELETE (go-to-k/cdkd#3338). A deploy
 #         now deletes removals only after it succeeded (go-to-k/cdkd#7209), so
-#         no automatic rollback meets a completed DELETE; the unit suite pins
-#         that a skipped op keeps its journal segment
-#         (deploy-engine-rollback-journal.test.ts, a skipped UPDATE revert).
+#         no automatic rollback meets a completed DELETE. The skip a deploy
+#         can still reach is a delete-first replacement whose new create left
+#         an orphan under another id (skip-failed-replaced-deleted). No fixture
+#         vehicle for it is known: a name-keyed id equals the old one, and the
+#         minted-id providers checked (SecurityGroup, TargetGroup,
+#         ServiceDiscovery Service) delete their partial create. So the unit
+#         suite pins that the segment is kept
+#         (deploy-engine-rollback-journal.test.ts).
 #     S4. Empty SkipBucket and deploy plainly: SkipBucket deleted, state back to
 #         3 resources, journal gone.
 #   PHASE 2 (initialDeploy rollback):
@@ -1689,10 +1694,8 @@ if [ "${SKIP_RC}" -ne 2 ]; then
   echo "         go-to-k/cdkd#6969: 1 is the pre-fix rollback of the whole deploy)"
   exit 1
 fi
-if grep -q 'Rolling back' <<<"${SKIP_PLAIN}"; then
-  echo "[verify] FAIL: S2 ran a rollback for a failed delete of the cleanup phase (output above)"
-  exit 1
-fi
+# No rollback: S2b's zero-ROLLBACK_* event check is the guard. A "Rolling back"
+# grep is not, since the replay prints it only over completed operations.
 if ! SKIP_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" \
   || ! SKIP_KEPT="$(printf '%s' "${SKIP_STATE}" | jq '[(.resources // {}) | keys[] | select(startswith("SkipBucket"))] | length')" \
   || ! SKIP_DROPPED="$(printf '%s' "${SKIP_STATE}" | jq '[(.resources // {}) | keys[] | select(startswith("SkipDoomed"))] | length')"; then

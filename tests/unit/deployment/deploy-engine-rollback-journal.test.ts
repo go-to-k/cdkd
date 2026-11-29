@@ -3535,6 +3535,33 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       expect(lines.some((l) => l.includes('--revert-failed'))).toBe(false);
     });
 
+    // go-to-k/cdkd#3338 / #7310: the replay skips the delete-first UPDATE
+    // (`skip-failed-replaced-deleted`: the old resource is gone), so the
+    // automatic rollback keeps the segment naming it, as for a failure. This
+    // is the skip the template's own deploy can reach; a removal's completed
+    // DELETE no longer precedes a failure (go-to-k/cdkd#7209).
+    it('keeps the auto-rollback-started segment after skipping a delete-first replacement', async () => {
+      const { engine, provider } = replacingEngine(
+        markCreatedBeforeFailure(new Error('x'), 'B', 'AWS::SQS::Queue', 'b-new'),
+        { inPlace: true, noRollback: false }
+      );
+      (provider as unknown as { update: ReturnType<typeof vi.fn> }).update.mockRejectedValue(
+        Object.assign(new Error('update not supported'), { name: 'UnsupportedActionException' })
+      );
+      await expect(engine.deploy(stackName, replaceTemplate())).rejects.toThrow();
+      // The orphan's delete ran (the new copy is gone) ...
+      expect(provider.delete.mock.calls.map((c: unknown[]) => c[1])).toEqual(['b-old', 'b-new']);
+      // ... and the segment naming the skipped UPDATE was kept, not settled.
+      expect(journal.appendRollbackJournalSegment).toHaveBeenCalledOnce();
+      const started = journal.appendRollbackJournalSegment.mock.calls[0]![2];
+      expect(started.reason).toBe('auto-rollback-started');
+      expect(
+        (started.failedOperations as Array<Record<string, unknown>>).find((o) => o['changeType'] === 'UPDATE')
+      ).toMatchObject({ logicalId: 'B', replacementOrphaned: 'delete-first' });
+      expect(journal.popRollbackJournalSegment).not.toHaveBeenCalled();
+      expect(journal.deleteRollbackJournal).not.toHaveBeenCalled();
+    });
+
     // A reused engine: the previous deploy's delete-first must not mark this
     // deploy's create-first orphan.
     it("does not carry a previous deploy's delete-first onto a reused engine", async () => {

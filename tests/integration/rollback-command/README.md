@@ -83,8 +83,12 @@ Run it with `/run-integ rollback-command` (never invoke `cdkd deploy` /
   `ROLLBACK_*` event → empty the bucket and deploy plainly to converge. This
   phase used to drive an automatic rollback that skipped `SkipDoomed`'s
   completed DELETE ([#3338](https://github.com/go-to-k/cdkd/issues/3338)); a
-  deploy now deletes removals only after it succeeded, so that path is pinned
-  by the unit suite instead (`deploy-engine-rollback-journal.test.ts`).
+  deploy now deletes removals only after it succeeded. The skip a deploy can
+  still reach, a delete-first replacement whose new create left an orphan
+  under another id, has no known fixture vehicle (a name-keyed id equals the
+  old one, and the minted-id providers checked delete their partial create),
+  so the unit suite pins that the journal keeps the segment
+  (`deploy-engine-rollback-journal.test.ts`).
 - **Phase 2 (initialDeploy path)**: first-ever failing `--no-rollback` deploy
   of a second stack → `cdkd rollback --force` deletes the created parameter AND
   removes `state.json` entirely.
