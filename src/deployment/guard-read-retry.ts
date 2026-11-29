@@ -23,7 +23,14 @@
  *   already reads as a failed read.
  * - A caller racing the read against its own deadline passes `signal`: once it
  *   aborts, no further attempt is made and the backoff sleep ends, so a read
- *   the caller stopped waiting for does not keep retrying behind it.
+ *   the caller stopped waiting for does not keep retrying behind it. A read
+ *   wrapped inside the provider (S3's `GetBucketLocation` / `ListBuckets`) sees
+ *   no caller signal: it stays bounded by the schedule and runs on after the
+ *   caller's deadline on unref'd timers, while the caller keeps the deadline's
+ *   verdict.
+ * - The error is `withRetry`'s: a non-throttle 5xx or socket failure carries
+ *   its auxiliary / replay-may-collide marks (#3972 / #3978), which only the
+ *   name-collision classifiers read and no guard does.
  *
  * The retry's per-attempt line goes to the debug logger under `label` only
  * (pass a logical id or a type, never a physical id: it can be
@@ -42,6 +49,16 @@ export const GUARD_READ_MAX_THROTTLE_RETRIES = 4;
  * without real waits (mirrors `describeTypeRetryDelays`).
  */
 export const guardReadRetryDelays: { sleep?: (ms: number) => Promise<void> } = {};
+
+/**
+ * For a provider read that answers its own failure with a value (an
+ * `unsettledInTransition` hook answering every name): a throttle is thrown
+ * instead, so the caller's {@link withGuardReadRetry} can ask again. Every
+ * other failure keeps the provider's answer.
+ */
+export function rethrowIfThrottled(error: unknown): void {
+  if (isThrottlingError(error)) throw error;
+}
 
 /** An unref'd sleep ended early by `signal`: never holds the process open. */
 function backoffSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {

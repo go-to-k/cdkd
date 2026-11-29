@@ -13,6 +13,7 @@ import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import type { ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { LATEST_PUBLISHED, SEPARATELY_APPLIED_KEYS } from './shared.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * go-to-k/cdkd#6759: whether a secondary setting read's failure says the
@@ -125,7 +126,9 @@ export async function unsettledInTransition(
     const cfg = resp.Configuration;
     if (cfg?.State !== 'Pending' && cfg?.LastUpdateStatus !== 'InProgress') return new Set();
     return new Set([...names].filter((name) => !SEPARATELY_APPLIED_KEYS.has(name)));
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return names;
   }
 }

@@ -54,6 +54,7 @@ import {
 import { readCurrentState, importImpl } from './codecommit-repository/read-state.js';
 import { canonicalizeTriggers } from './codecommit-repository/shared.js';
 import type { CfnCode, RepoListKind } from './codecommit-repository/shared.js';
+import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
 
 export { RECORDED_IDENTITY_DELETE_GUARD } from './codecommit-repository/shared.js';
 
@@ -438,6 +439,8 @@ export class CodeCommitRepositoryProvider implements ResourceProvider {
       await this.getClient().send(new GetRepositoryTriggersCommand({ repositoryName: physicalId }));
       return new Set();
     } catch (err) {
+      // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+      rethrowIfThrottled(err);
       if (err instanceof RepositoryDoesNotExistException) return new Set();
       return new Set(['Triggers']);
     }

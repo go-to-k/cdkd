@@ -60,6 +60,7 @@ import {
   markRedactedCause,
   relayedNameCollision,
 } from '../../deployment/retryable-errors.js';
+import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
 
 /**
  * Default polling budget for an instance group reaching RUNNING. Adding a
@@ -965,7 +966,9 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
       return state !== undefined && MOVING_GROUP_STATES.has(state)
         ? new Set(['InstanceCount'])
         : new Set();
-    } catch {
+    } catch (error) {
+      // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+      rethrowIfThrottled(error);
       return new Set(['InstanceCount']);
     }
   }

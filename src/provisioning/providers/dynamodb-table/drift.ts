@@ -24,6 +24,7 @@ import {
   sentWarmThroughputMembers,
   trimUnsentWarmMembers,
 } from './warm-throughput.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * `AttributeDefinitions` is a SET, keyed by `AttributeName`: CFn accepts the
@@ -483,7 +484,9 @@ export async function unsettledInTransition(
       }
     }
     return moving;
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return names;
   }
 }

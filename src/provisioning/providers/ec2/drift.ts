@@ -28,6 +28,7 @@ import {
   isInstanceSubReadFailure,
   userDataUnreadable,
 } from './read-instance-state.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /** Recovery must not mistake an in-flight IPv6 association for absence. */
 export function subnetIpv6InTransition(this: EC2Provider, subnet: Subnet): boolean {
@@ -56,7 +57,9 @@ export async function unsettledInTransition(
     );
     const subnet = response.Subnets?.[0];
     return !subnet || this.subnetIpv6InTransition(subnet) ? new Set(['Ipv6CidrBlock']) : new Set();
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return new Set(['Ipv6CidrBlock']);
   }
 }

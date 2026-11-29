@@ -10,6 +10,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { MOVING_STATES } from './shared.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * Live `Fn::GetAtt`. The attributes are recorded at create / update time,
@@ -125,7 +126,9 @@ export async function unsettledInTransition(
     // (`readUnsettled` makes it re-send).
     if (state === undefined || !MOVING_STATES.has(state)) return new Set();
     return new Set([...names].filter((name) => name !== 'Tags'));
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return names;
   }
 }

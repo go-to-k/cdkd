@@ -11,6 +11,7 @@ import {
   canonicalAssociatedRoles,
 } from '../db-associated-roles.js';
 import { holdsPendingValue, isUnmovingDbStatus, stringList } from './shared.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * What no read answers for drift. `DBInstanceParameterGroupName` and
@@ -155,7 +156,9 @@ export async function unsettledInTransition(
       return settled ? new Set() : names;
     }
     return new Set();
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return names;
   }
 }

@@ -11,6 +11,7 @@ import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import type { ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { isUsableMetricsList, expandShardLevelMetrics } from './shared.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * Narrow the desired bag the same way the provisioning path does, so the
@@ -119,7 +120,9 @@ export async function unsettledInTransition(
     const status = resp.StreamDescriptionSummary?.StreamStatus;
     if (status !== 'UPDATING' && status !== 'CREATING') return new Set();
     return new Set([...names].filter((name) => name !== 'Tags'));
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return names;
   }
 }

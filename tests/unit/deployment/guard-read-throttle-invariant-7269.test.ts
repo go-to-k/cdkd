@@ -41,6 +41,24 @@ import { readResourceIdentity } from '../../../src/deployment/rollback-executor/
 import { planOrphanAdoption } from '../../../src/deployment/orphan-adoption.js';
 import { listOwnedBucket, probeBucketRegion } from '../../../src/provisioning/providers/s3-bucket/adopt.js';
 import { explicitNamePropertyFor } from '../../../src/provisioning/resource-name.js';
+import {
+  settleUnsettledPrevious,
+  unsettledAfterUpdate,
+} from '../../../src/deployment/unsettled-convergence.js';
+import { settleUnsettled } from '../../../src/cli/commands/drift/report-json.js';
+import { unsettledInTransition as kinesisHook } from '../../../src/provisioning/providers/kinesis/read-state.js';
+import { unsettledInTransition as neptuneHook } from '../../../src/provisioning/providers/neptune/read-state.js';
+import { unsettledInTransition as lambdaHook } from '../../../src/provisioning/providers/lambda-function/read-state.js';
+import { unsettledInTransition as pipesHook } from '../../../src/provisioning/providers/pipes/read-state.js';
+import { unsettledInTransition as docdbHook } from '../../../src/provisioning/providers/docdb/read-state.js';
+import { unsettledInTransition as firehoseHook } from '../../../src/provisioning/providers/firehose/read-state.js';
+import { ENCRYPTION_KEY } from '../../../src/provisioning/providers/firehose/shared.js';
+import { unsettledInTransition as ec2Hook } from '../../../src/provisioning/providers/ec2/drift.js';
+import { unsettledInTransition as globalTableHook } from '../../../src/provisioning/providers/dynamodb-globaltable/read.js';
+import { unsettledInTransition as tableHook } from '../../../src/provisioning/providers/dynamodb-table/drift.js';
+import { triggerUnsettledInTransition as glueTriggerHook } from '../../../src/provisioning/providers/glue/trigger.js';
+import { EMRInstanceGroupConfigProvider } from '../../../src/provisioning/providers/emr-instance-group-config-provider.js';
+import { CodeCommitRepositoryProvider } from '../../../src/provisioning/providers/codecommit-repository-provider.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceChange, StackOrphanRecord } from '../../../src/types/state.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
@@ -223,6 +241,23 @@ function entry(
   };
 }
 
+// ---- an update converging what an earlier failed update left unsettled (#5498)
+
+const unsettledArgs = (provider: Record<string, unknown>) => ({
+  provider: provider as unknown as ResourceProvider,
+  logicalId: 'Fn',
+  physicalId: 'fn',
+  resourceType: 'AWS::Lambda::Function',
+  recordedProperties: { Timeout: 3 },
+  names: new Set(['Timeout']),
+});
+
+const converged = (pending: Promise<unknown>): Promise<string> =>
+  pending.then(
+    () => 'converged',
+    () => 'refused'
+  );
+
 const ENTRY_POINTS: EntryPoint[] = [
   entry(
     'generated-name lookup, batch (lookupNames)',
@@ -365,6 +400,85 @@ const ENTRY_POINTS: EntryPoint[] = [
     () => RECORDED_ROLE_ID
   ),
   entry(
+    'unsettled update, in-transition hook (unsettledInTransition)',
+    'converged',
+    'refused',
+    (read) =>
+      converged(
+        settleUnsettledPrevious({
+          ...unsettledArgs({
+            unsettledInTransition: read,
+            readCurrentState: async () => ({ Timeout: 5 }),
+          }),
+          previous: { Timeout: 3 },
+        })
+      ),
+    () => new Set()
+  ),
+  entry(
+    'unsettled update, live read (readCurrentState)',
+    'converged',
+    'refused',
+    (read) =>
+      converged(
+        settleUnsettledPrevious({
+          ...unsettledArgs({ readCurrentState: read }),
+          previous: { Timeout: 3 },
+        })
+      ),
+    () => ({ Timeout: 5 })
+  ),
+  entry(
+    'unsettled update, live read (readUnsettled)',
+    'converged',
+    'refused',
+    (read) =>
+      converged(
+        settleUnsettledPrevious({
+          ...unsettledArgs({ readUnsettled: read }),
+          previous: { Timeout: 3 },
+        })
+      ),
+    () => ({ Timeout: 5 })
+  ),
+  entry(
+    'cdkd drift clearing a settled name (unsettledInTransition)',
+    'cleared',
+    'kept',
+    async (read) => {
+      const record = await settleUnsettled(
+        {
+          physicalId: 'fn',
+          resourceType: 'AWS::Lambda::Function',
+          properties: { Timeout: 3 },
+          unsettledProperties: ['Timeout'],
+        } as never,
+        'Fn',
+        () => ({ unsettledInTransition: read }) as unknown as ResourceProvider
+      );
+      return (record as { unsettledProperties?: unknown }).unsettledProperties === undefined
+        ? 'cleared'
+        : 'kept';
+    },
+    () => new Set()
+  ),
+  entry(
+    'unsettled proof after the update (unsettledInTransition)',
+    'settled',
+    'kept',
+    async (read) => {
+      const kept = await unsettledAfterUpdate({
+        ...unsettledArgs({
+          unsettledInTransition: read,
+          readCurrentState: async () => ({ Timeout: 5 }),
+        }),
+        desired: { Timeout: 5 },
+      });
+      return kept.length === 0 ? 'settled' : 'kept';
+    },
+    () => new Set()
+  ),
+  entry(
     'S3 bucket region probe (GetBucketLocation)',
     'region',
     'indeterminate',
@@ -397,7 +511,7 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
   });
 
   it('covers every entry point the class names', () => {
-    expect(ENTRY_POINTS).toHaveLength(13);
+    expect(ENTRY_POINTS).toHaveLength(18);
   });
 
   // The two reads raced against a deadline stop retrying when it passes:
@@ -442,6 +556,84 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
           expect(calls).toBe(expectedCalls[mode]);
         });
       }
+    });
+  }
+});
+
+/**
+ * The `unsettledInTransition` hooks answer their own failed read with every
+ * name (a refusal upstream). A throttle must reach the deployment layer's
+ * retry instead, so each hook rethrows it; any other failure keeps the hook's
+ * answer.
+ */
+describe('every unsettledInTransition hook rethrows a throttle, and only a throttle (#7269)', () => {
+  type Hook = (
+    this: unknown,
+    physicalId: string,
+    logicalId: string,
+    resourceType: string,
+    names: ReadonlySet<string>,
+    recordedProperties?: Record<string, unknown>
+  ) => Promise<ReadonlySet<string>>;
+  const asHook = (fn: unknown): Hook => fn as Hook;
+  const HOOKS: Array<[string, Hook, string, string]> = [
+    ['Kinesis', asHook(kinesisHook), 'AWS::Kinesis::Stream', 'ShardCount'],
+    ['Neptune', asHook(neptuneHook), 'AWS::Neptune::DBCluster', 'EngineVersion'],
+    ['Lambda', asHook(lambdaHook), 'AWS::Lambda::Function', 'Timeout'],
+    ['Pipes', asHook(pipesHook), 'AWS::Pipes::Pipe', 'Target'],
+    ['DocDB', asHook(docdbHook), 'AWS::DocDB::DBCluster', 'EngineVersion'],
+    ['Firehose', asHook(firehoseHook), 'AWS::KinesisFirehose::DeliveryStream', ENCRYPTION_KEY],
+    ['EC2 subnet', asHook(ec2Hook), 'AWS::EC2::Subnet', 'Ipv6CidrBlock'],
+    ['DynamoDB global table', asHook(globalTableHook), 'AWS::DynamoDB::GlobalTable', 'BillingMode'],
+    ['DynamoDB table', asHook(tableHook), 'AWS::DynamoDB::Table', 'BillingMode'],
+    ['Glue trigger', asHook(glueTriggerHook), 'AWS::Glue::Trigger', 'Actions'],
+    [
+      'EMR instance group',
+      asHook(EMRInstanceGroupConfigProvider.prototype.unsettledInTransition),
+      'AWS::EMR::InstanceGroupConfig',
+      'InstanceCount',
+    ],
+    [
+      'CodeCommit',
+      asHook(CodeCommitRepositoryProvider.prototype.unsettledInTransition),
+      'AWS::CodeCommit::Repository',
+      'Triggers',
+    ],
+  ];
+
+  /** A `this` whose every client and read helper sends through `send`. */
+  const providerThis = (send: (...args: unknown[]) => Promise<unknown>) =>
+    new Proxy(
+      {},
+      {
+        get: (_target, prop) => {
+          if (typeof prop !== 'string') return undefined;
+          if (prop === 'getClient') return () => ({ send });
+          if (prop.endsWith('Client')) return { send };
+          return (...args: unknown[]) => send(...args);
+        },
+      }
+    );
+
+  it('covers every hook that answers its own failed read', () => {
+    expect(HOOKS).toHaveLength(12);
+  });
+
+  for (const [label, hook, resourceType, name] of HOOKS) {
+    it(`${label}: a throttle propagates; another failure still answers the name`, async () => {
+      const throttled = programmed('forever', () => undefined);
+      await expect(
+        hook.call(providerThis(throttled), 'id', 'Id', resourceType, new Set([name]), {
+          JobFlowId: 'j-1',
+        })
+      ).rejects.toMatchObject({ name: 'ThrottlingException' });
+      expect(throttled).toHaveBeenCalled();
+      const failed = programmed('other', () => undefined);
+      const answer = await hook.call(providerThis(failed), 'id', 'Id', resourceType, new Set([name]), {
+        JobFlowId: 'j-1',
+      });
+      expect(failed).toHaveBeenCalled();
+      expect([...answer]).toEqual([name]);
     });
   }
 });
