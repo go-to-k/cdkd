@@ -168,14 +168,30 @@ describe('every order-suspect schema-unordered list carries a decision (go-to-k/
   });
 });
 
+describe('a kept list is leaf-only (go-to-k/cdkd#7274)', () => {
+  it("keeps an SSM plan's Stages ordered while the Targets inside a stage stay a set", () => {
+    const type = 'AWS::SSMContacts::Plan';
+    expect(registryDriftUnorderedPaths(type)).toContain('Stages.Targets[]');
+    expect(registryDriftUnorderedPaths(type)).not.toContain('Stages[]');
+    const t1 = { ContactTargetInfo: { ContactId: 'c-1', IsEssential: true } };
+    const t2 = { ContactTargetInfo: { ContactId: 'c-2', IsEssential: false } };
+    const plan = (stages: unknown[]) => ({ Stages: stages });
+    const s1 = { DurationInMinutes: 5, Targets: [t1, t2] };
+    const s2 = { DurationInMinutes: 10, Targets: [t2] };
+    const opts = { resourceType: type };
+    expect(calculateResourceDrift(plan([s1, s2]), plan([{ ...s1, Targets: [t2, t1] }, s2]), opts)).toEqual([]);
+    expect(calculateResourceDrift(plan([s1, s2]), plan([s2, s1]), opts)).not.toEqual([]);
+  });
+});
+
 describe('withoutOrderSignificant (go-to-k/cdkd#7274)', () => {
   it('drops a schema path an order-significant entry matches, keeping its container', () => {
     expect(
       withoutOrderSignificant(
-        ['Layers[]', 'ContainerDefinitions[]', 'ContainerDefinitions.Command[]', 'Other[]'],
-        ['Layers', 'ContainerDefinitions.Command']
+        ['Layers[]', 'ContainerDefinitions[]', 'ContainerDefinitions.Command[]', 'Stages[]', 'Stages.Targets[]', 'Other[]'],
+        ['Layers', 'ContainerDefinitions.Command', 'Stages[]']
       )
-    ).toEqual(['ContainerDefinitions[]', 'Other[]']);
+    ).toEqual(['ContainerDefinitions[]', 'Stages.Targets[]', 'Other[]']);
   });
 
   it('returns the list unchanged when nothing is order-significant', () => {
