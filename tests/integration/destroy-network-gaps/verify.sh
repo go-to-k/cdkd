@@ -155,13 +155,13 @@ node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_JSON}" --region "${REGION}" >/dev/null
-VPC_IDS="$(jq -r '[.resources[] | select(.resourceType == "AWS::EC2::VPC") | .physicalId] | join(" ")' "${STATE_JSON}")"
-if [ "$(wc -w <<<"${VPC_IDS}" | tr -d ' ')" -ne 2 ]; then
-  echo "FAIL: expected two AWS::EC2::VPC in state.json, got '${VPC_IDS}'" >&2
+# By logical id: the record order follows create completion, which varies.
+VPC_A="$(jq -r '.resources.VpcA.physicalId // empty' "${STATE_JSON}")"
+VPC_B="$(jq -r '.resources.VpcB.physicalId // empty' "${STATE_JSON}")"
+if [ -z "${VPC_A}" ] || [ -z "${VPC_B}" ]; then
+  echo "FAIL: expected VpcA and VpcB in state.json, got '${VPC_A}' / '${VPC_B}'" >&2
   exit 1
 fi
-VPC_A="${VPC_IDS%% *}"
-VPC_B="${VPC_IDS##* }"
 EIGW="$(physical_id AWS::EC2::EgressOnlyInternetGateway)"
 PEERING="$(physical_id AWS::EC2::VPCPeeringConnection)"
 TGW="$(physical_id AWS::EC2::TransitGateway)"
