@@ -514,14 +514,11 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::Events::Connection',
-    probe:
-      'Description on BASIC (literal and Secrets Manager password) and API_KEY connections, OAuth not measured (deploy and drift --revert) (UpdateConnection)',
-    result: 'refuses',
-    exemption:
-      'the read model holds no write-only Password / ApiKeyValue, so Cloud Control refuses any patch that does not re-send AuthParameters, a Description-only update-resource included; deploy and drift --revert re-send the template AuthParameters (cloud-control/update.ts #809, revert-write-only.ts #6499), and a revert whose write-only lookup failed is refused before the update (#7240)',
+    probe: 'Description (UpdateConnection)',
+    result: 'clean',
     issue: 7240,
     measured: '2026-11-29',
-    note: 'the measured refusal was a revert whose DescribeType lookup was throttled out (CloudTrail), so it sent no password',
+    note: 'BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240)',
   },
   {
     type: 'AWS::GuardDuty::Detector',
