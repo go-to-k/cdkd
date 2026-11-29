@@ -1,8 +1,8 @@
 {
   "summary": {
-    "types": 97,
+    "types": 98,
     "clean": 66,
-    "refuses": 13,
+    "refuses": 14,
     "no-mutable-property": 18,
     "not-measured": 0
   },
@@ -468,6 +468,15 @@
       "note": "BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240)"
     },
     {
+      "type": "AWS::Glue::DataCatalogEncryptionSettings",
+      "probe": "EncryptionAtRest.CatalogEncryptionMode SSE-KMS -> DISABLED and ConnectionPasswordEncryption.ReturnConnectionPasswordEncrypted true -> false (drift --revert, raw Cloud Control patch) (PutDataCatalogEncryptionSettings)",
+      "result": "refuses",
+      "fix": "cc-read-back-default-paths",
+      "issue": 7241,
+      "measured": "2026-11-29",
+      "note": "read-back SseAwsKmsKeyId beside DISABLED (\"EncryptionMode is NONE but KmsKeyId is specified\") and ConnectionPasswordEncryption.KmsKeyId beside false (InvalidInputException) are refused"
+    },
+    {
       "type": "AWS::GuardDuty::Detector",
       "probe": "any change of a detector declaring Features (UpdateDetector)",
       "result": "refuses",
@@ -719,7 +728,7 @@
   ],
   "population": {
     "types": 181,
-    "measured": 58,
+    "measured": 59,
     "notYetMeasured": [
       "AWS::ApiGateway::BasePathMapping",
       "AWS::ApiGateway::DomainName",
@@ -800,7 +809,6 @@
       "AWS::GlobalAccelerator::EndpointGroup",
       "AWS::GlobalAccelerator::Listener",
       "AWS::Glue::Catalog",
-      "AWS::Glue::DataCatalogEncryptionSettings",
       "AWS::Glue::DataQualityRuleset",
       "AWS::IAM::OIDCProvider",
       "AWS::IAM::SAMLProvider",

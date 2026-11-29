@@ -54,6 +54,7 @@ cc-api-lookup	2026-11-23T16:05:08Z	PASS	81	verify.sh	rc ok, orph clean; at 7a790
 cc-ec2-volume-iops	2026-11-29T02:44:16Z	PASS	232	verify.sh	PR7245 run at fb0081748; rc ok, orph clean
 cc-final-snapshot-handlers	2026-11-06T12:35:19Z	PASS	867	verify.sh	rc ok, destroy 0 errors, orph clean (#5846 a87a46584)
 cc-getatt-readback	2026-11-04T21:32:32Z	PASS	90	verify.sh	us-east-1; own temp state bucket; rc ok, orph clean
+cc-glue-catalog-encryption	2026-11-29T04:53:28Z	PASS	201	verify.sh	PR7255 run at 5915b2bff; rc ok, orph clean
 cc-nested-create-only-update	2026-11-18T12:47:19Z	PASS	85	verify.sh	rc ok, orph clean (#6553 PR #6554 r2)
 cc-protection-flip	2026-11-02T01:39:49Z	PASS	551	verify.sh	#5611 final @77ac0cf: rc ok, 0 orphans, watchdog 0
 cc-protection-flip-eks	2026-11-04T07:36:26Z	PASS	807	verify.sh	rc ok, orph clean (own state bucket, wrasse)

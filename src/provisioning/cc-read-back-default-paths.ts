@@ -26,8 +26,11 @@ export interface CcReadBackDefault {
    * always holds the path: the path is removed, and any op on it dropped, when
    * desired's value at `path` (`absent` where desired lacks it) is not one of
    * `supporting`, because the update refuses the path beside such a value
-   * whatever it holds. A deploy's desired bag is the template, and a value it
-   * declares is sent as before.
+   * whatever it holds. Where an `add` / `replace` op on an ANCESTOR carries
+   * the path (a nested path: the patch generator replaces a top-level
+   * property whole), the path is pruned from a copy of the op's value
+   * instead. A deploy's desired bag is the template, and a value it declares
+   * is sent as before.
    */
   readonly revertRefusedUnless?: {
     readonly path: readonly string[];
@@ -71,6 +74,19 @@ export interface CcReadBackDefault {
  *   CloudFormation's update. `drift --revert`'s desired bag always holds both
  *   (they are in the read-back baseline), so there they are removed by the
  *   type the revert restores (an out-of-band gp2 -> gp3 change reverted).
+ * - `AWS::Glue::DataCatalogEncryptionSettings`: the read model keeps
+ *   `EncryptionAtRest.SseAwsKmsKeyId` beside `SSE-KMS`, and
+ *   `ConnectionPasswordEncryption.KmsKeyId` beside
+ *   `ReturnConnectionPasswordEncrypted: true`. `PutDataCatalogEncryptionSettings`
+ *   refuses the first beside `DISABLED` ("EncryptionMode is NONE but KmsKeyId
+ *   is specified") and the second beside `false` (an `InvalidInputException`
+ *   with no message; both measured, go-to-k/cdkd#7241). `drift --revert` of an
+ *   out-of-band SSE-KMS (or password encryption) replaces the whole
+ *   `DataCatalogEncryptionSettings` with the read-back snapshot, the key
+ *   included, beside the `DISABLED` (`false`) it restores, so it failed; with
+ *   the key pruned it succeeds. A deploy replaces the property with the
+ *   template's, which omits the key. `CatalogEncryptionServiceRole` beside
+ *   `DISABLED` is not measured: a service role needs a customer-managed key.
  * - `AWS::AutoScaling::ScheduledAction` (CDK `scaleOnSchedule`): an action
  *   created without an end time reads back `EndTime: "null"` (a STRING), and
  *   the handler refuses every update carrying it ("Text 'null' could not be
@@ -124,6 +140,28 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
       path: ['Throughput'],
       anyValueWhenUndeclared: true,
       revertRefusedUnless: { path: ['VolumeType'], supporting: ['gp3'], absent: 'gp2' },
+    },
+  ],
+  'AWS::Glue::DataCatalogEncryptionSettings': [
+    {
+      path: ['DataCatalogEncryptionSettings', 'EncryptionAtRest', 'SseAwsKmsKeyId'],
+      revertRefusedUnless: {
+        path: ['DataCatalogEncryptionSettings', 'EncryptionAtRest', 'CatalogEncryptionMode'],
+        supporting: ['SSE-KMS', 'SSE-KMS-WITH-SERVICE-ROLE'],
+        absent: 'DISABLED',
+      },
+    },
+    {
+      path: ['DataCatalogEncryptionSettings', 'ConnectionPasswordEncryption', 'KmsKeyId'],
+      revertRefusedUnless: {
+        path: [
+          'DataCatalogEncryptionSettings',
+          'ConnectionPasswordEncryption',
+          'ReturnConnectionPasswordEncrypted',
+        ],
+        supporting: [true],
+        absent: false,
+      },
     },
   ],
   'AWS::OpenSearchService::Domain': [
@@ -180,7 +218,8 @@ function valueAt(bag: unknown, path: readonly string[]): unknown {
  *
  * With `desiredFromAwsReadback` (`cdkd drift --revert`), a
  * `revertRefusedUnless` entry whose desired sibling value is outside its
- * supporting set drops every op on the path and removes the live value.
+ * supporting set drops every op on the path and removes the live value, or,
+ * under an ancestor `add` / `replace` op, is pruned from that op's value.
  *
  * Every other type, an empty patch, or nothing to change returns the same
  * array.
@@ -209,10 +248,16 @@ export function withCcReadBackDefaultRemovals(
       continue;
     }
     if (ancestor !== -1) {
-      if (entry.anyValueWhenUndeclared) continue;
       const op = out[ancestor]!;
       if (op.op !== 'add' && op.op !== 'replace') continue;
       const rest = path.slice(pointerSegments(op.path).length);
+      if (desiredFromAwsReadback && refusedBeside(entry, desired)) {
+        if (valueAt(op.value, rest) === ABSENT) continue;
+        const pruned: JsonPatchOp = { ...op, value: withoutPath(op.value, rest) };
+        out = out.map((o, i) => (i === ancestor ? pruned : o));
+        continue;
+      }
+      if (entry.anyValueWhenUndeclared) continue;
       if (!isDeepStrictEqual(valueAt(op.value, rest), entry.value)) continue;
       if (!entry.pruneWhateverLive && !isDeepStrictEqual(valueAt(liveModel, path), entry.value)) {
         continue;
