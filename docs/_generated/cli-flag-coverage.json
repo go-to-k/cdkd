@@ -2651,6 +2651,7 @@
     {
       "flag": "--state-prefix",
       "integs": [
+        "cdk-cross-account-lookup-role",
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
         "destroy-interrupt",
