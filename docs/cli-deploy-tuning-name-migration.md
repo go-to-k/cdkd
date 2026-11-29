@@ -29,6 +29,11 @@ An older cdkd created it as `MyStack-my-role`. On v0.94.0 or later the same
 template means `my-role`. A name cannot change in place, so cdkd proposes to
 replace the role. The same applies to every affected resource in the stack.
 
+Resources in the same stack that read a replaced resource follow it in the
+same deploy, even when the plan lists them as unchanged: a managed policy
+attached through its `roles` is attached to the renamed role, and one whose
+reference is create-only is replaced too.
+
 ## Three ways to handle it
 
 The options are listed from the most conservative to the least.

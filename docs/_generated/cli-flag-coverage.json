@@ -1347,6 +1347,7 @@
     {
       "flag": "--prefix-user-supplied-names",
       "integs": [
+        "iam-role-prefixed-name-update",
         "replacement-rename-onto-holder",
         "rollback-explicit-name-rewrite"
       ]

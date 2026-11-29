@@ -8,9 +8,11 @@ import { addPromotedNodes } from './lost-children.js';
 import type { DeployRun } from './run.js';
 
 /**
- * go-to-k/cdkd#7081: the update-failure fallback replaced `replacedId` with a
- * resource that is not the old one under its id. The diff saw an in-place
- * UPDATE row, so it promoted none of its readers: a `NO_CHANGE` reader would
+ * go-to-k/cdkd#7081 / #7315: an in-place UPDATE row replaced `replacedId`
+ * with a resource that is not the old one under its id -- the update-failure
+ * fallback's replacement, or a provider `update()` that re-created it under a
+ * new physical id (an IAM role renamed by the prefix migration). The diff saw
+ * an in-place UPDATE row, so it promoted none of its readers: a `NO_CHANGE` reader would
  * keep the deleted id, in AWS and in state. Run the diff's own replacement
  * passes now, seeded with `replacedId` as a forced replacement and scoped to
  * the rows that transitively read it, exactly as a planned replacement's
@@ -27,7 +29,7 @@ import type { DeployRun } from './run.js';
  * reason it is in the diff: the engine re-resolves a promoted row and sends
  * nothing (or lowers a create-only ceiling) when its value did not move.
  */
-export async function enqueueReadersOfFallbackReplacement(
+export async function enqueueReadersOfInPlaceReplacement(
   run: DeployRun,
   executor: DagExecutor<ResourceChange>,
   replacedId: string
@@ -84,6 +86,12 @@ export async function enqueueReadersOfFallbackReplacement(
     const change = changes.get(id);
     if (change !== undefined) readers.set(id, change);
   }
+  // Only an unchanged or in-place row can be promoted: a reader the plan
+  // creates (or deletes) already resolves against the new id, so a reach of
+  // only such rows loads nothing.
+  const promotable = (change: ResourceChange): boolean =>
+    change.changeType === 'NO_CHANGE' || change.changeType === 'UPDATE';
+  if (![...readers.values()].some(promotable)) return;
   const scope = new Map<string, ResourceChange>([[replacedId, replaced], ...readers]);
   const forced: ReadonlySet<string> = new Set([replacedId]);
 
@@ -129,7 +137,7 @@ export async function enqueueReadersOfFallbackReplacement(
     if (before.get(id) !== 'NO_CHANGE') {
       if (replacing && !replacingBefore.has(id)) {
         engine.logger.info(
-          safeMsg`  ${id} reads ${replacedId}, which the update-failure fallback replaced: replacing it instead of updating it in place (a create-only property holds the reference)`
+          safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it instead of updating it in place (a create-only property holds the reference)`
         );
       }
       continue;
@@ -137,8 +145,8 @@ export async function enqueueReadersOfFallbackReplacement(
     promoted.push(id);
     engine.logger.info(
       replacing
-        ? safeMsg`  ${id} reads ${replacedId}, which the update-failure fallback replaced: replacing it too (a create-only property holds the reference)`
-        : safeMsg`  ${id} reads ${replacedId}, which the update-failure fallback replaced: updating it`
+        ? safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: replacing it too (a create-only property holds the reference)`
+        : safeMsg`  ${id} reads ${replacedId}, which its in-place update replaced: updating it`
     );
   }
   if (promoted.length === 0) return;

@@ -7323,6 +7323,7 @@
         "iam-profile-policy-fix-forward-orphan",
         "iam-recreate-reattach",
         "iam-role-policies-drift-clean",
+        "iam-role-prefixed-name-update",
         "iam-secret-derived-principals",
         "iam-sibling-managed-policy-drift",
         "import-attributes",
@@ -7363,6 +7364,9 @@
         ],
         "iam-role-policies-drift-clean": [
           "l1"
+        ],
+        "iam-role-prefixed-name-update": [
+          "literal"
         ],
         "iam-secret-derived-principals": [
           "l1",
