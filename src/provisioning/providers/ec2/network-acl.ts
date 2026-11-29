@@ -493,6 +493,113 @@ export async function createSubnetNetworkAclAssociation(
   }
 }
 
+/**
+ * Delete an association the way CloudFormation does: the subnet goes back to
+ * its VPC's default network ACL (go-to-k/cdkd#7293). A no-op here left the
+ * subnet on the custom ACL until the subnet itself was deleted, so the ACL's
+ * own delete failed with `DependencyViolation` whenever it ran first.
+ *
+ * Only AWS refusing the replace as not found proves the association gone: a
+ * describe is eventually consistent, so an association created moments ago
+ * (a rollback, a destroy right after the deploy) can be missing from it. When
+ * the describe does not show it, the VPC comes from the recorded
+ * `NetworkAclId`; with neither, nothing is left to return the subnet from.
+ * An association already on the default ACL is left as it is.
+ */
+export async function deleteSubnetNetworkAclAssociation(
+  this: EC2Provider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  properties?: Record<string, unknown>,
+  context?: DeleteContext
+): Promise<void> {
+  this.logger.debug(safeMsg`Deleting SubnetNetworkAclAssociation ${logicalId}: ${physicalId}`);
+
+  const gone = async (): Promise<void> => {
+    const clientRegion = await this.ec2Client.config.region();
+    assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
+    this.logger.debug(
+      safeMsg`SubnetNetworkAclAssociation ${physicalId} does not exist, skipping deletion`
+    );
+  };
+
+  try {
+    const current = await this.ec2Client.send(
+      new DescribeNetworkAclsCommand({
+        Filters: [{ Name: 'association.association-id', Values: [physicalId] }],
+      })
+    );
+    let acl = (current.NetworkAcls ?? []).find((nacl) =>
+      (nacl.Associations ?? []).some((assoc) => assoc.NetworkAclAssociationId === physicalId)
+    );
+    if (acl?.IsDefault) {
+      this.logger.debug(
+        safeMsg`SubnetNetworkAclAssociation ${logicalId} is already on the default network ACL`
+      );
+      return;
+    }
+    const recordedAclId = properties?.['NetworkAclId'];
+    if (!acl && typeof recordedAclId === 'string' && recordedAclId !== '') {
+      const recorded = await this.ec2Client.send(
+        new DescribeNetworkAclsCommand({ NetworkAclIds: [recordedAclId] })
+      );
+      acl = recorded.NetworkAcls?.[0];
+    }
+    if (!acl?.VpcId) {
+      await gone();
+      return;
+    }
+
+    const defaults = await this.ec2Client.send(
+      new DescribeNetworkAclsCommand({
+        Filters: [
+          { Name: 'vpc-id', Values: [acl.VpcId] },
+          { Name: 'default', Values: ['true'] },
+        ],
+      })
+    );
+    const defaultAclId = defaults.NetworkAcls?.[0]?.NetworkAclId;
+    if (!defaultAclId) {
+      throw new ProvisioningError(
+        `Failed to delete SubnetNetworkAclAssociation ${logicalId}: VPC ${acl.VpcId} has no default network ACL to return the subnet to`,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
+
+    await this.ec2Client.send(
+      new ReplaceNetworkAclAssociationCommand({
+        AssociationId: physicalId,
+        NetworkAclId: defaultAclId,
+      })
+    );
+    this.logger.debug(
+      safeMsg`Successfully deleted SubnetNetworkAclAssociation ${logicalId} (subnet back on ${defaultAclId})`
+    );
+  } catch (error) {
+    if (error instanceof ProvisioningError) throw error;
+    if (this.isNotFoundError(error)) {
+      await gone();
+      return;
+    }
+    const cause = error instanceof Error ? error : undefined;
+    throw this.wrapDeleteError(
+      maskerOrIdentity(context?.maskSecrets),
+      error,
+      (text) =>
+        new ProvisioningError(
+          `Failed to delete SubnetNetworkAclAssociation ${logicalId}: ${text}`,
+          resourceType,
+          logicalId,
+          physicalId,
+          cause
+        )
+    );
+  }
+}
+
 /** The {@link EC2Provider} methods this module defines. */
 export const networkAclMethods = {
   createNetworkAcl,
@@ -501,4 +608,5 @@ export const networkAclMethods = {
   deleteNetworkAclEntry,
   updateNetworkAclEntry,
   createSubnetNetworkAclAssociation,
+  deleteSubnetNetworkAclAssociation,
 };

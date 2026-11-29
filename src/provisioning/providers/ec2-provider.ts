@@ -631,9 +631,13 @@ export class EC2Provider implements ResourceProvider {
       case 'AWS::EC2::NetworkAclEntry':
         return this.deleteNetworkAclEntry(logicalId, physicalId, resourceType, context);
       case 'AWS::EC2::SubnetNetworkAclAssociation':
-        // Association replacement is atomic; no explicit delete needed
-        this.logger.debug(`SubnetNetworkAclAssociation ${logicalId} delete is a no-op`);
-        return;
+        return this.deleteSubnetNetworkAclAssociation(
+          logicalId,
+          physicalId,
+          resourceType,
+          properties,
+          context
+        );
       default:
         throw new ProvisioningError(
           `Unsupported resource type: ${resourceType}`,
