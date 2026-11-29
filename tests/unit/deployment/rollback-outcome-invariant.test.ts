@@ -578,14 +578,12 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
       const s = SCENARIOS[key]();
       // The scenario reaches the arm its row names, so a classifier change
       // cannot move a row's case onto another arm unseen.
-      const op = s.failed?.[0] ?? s.completed![0]!;
-      const kind = s.failed
-        ? classifyFailedOp(s.failed[0]!, s.state, s.failed)
-        : classifyRollbackOp(s.completed![0]!, s.state, s.orphanLogicalIds ?? new Set());
-      expect({ op: op.logicalId, kind }).toEqual({
-        op: op.logicalId,
-        kind: row.pipeline === 'any' ? kind : key,
-      });
+      if (row.pipeline !== 'any') {
+        const kind = s.failed
+          ? classifyFailedOp(s.failed[0]!, s.state, s.failed)
+          : classifyRollbackOp(s.completed![0]!, s.state, s.orphanLogicalIds ?? new Set());
+        expect(kind).toBe(key);
+      }
 
       const r = await run(s);
       const diff = disagreements(r, s);

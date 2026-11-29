@@ -33,7 +33,7 @@ export interface FailedOpReplayResult extends RollbackReplayResult { remainingFa
 const COMPLETED = `switch (a) { case 'delete': break; case 'revert': break; }`;
 const FAILED = `switch (a) { case 'skip-failed-noop': break; }`;
 
-function host(over: Partial<Record<string, string>> = {}): SourceHost {
+function host(over: Record<string, string> = {}): SourceHost {
   const files: Record<string, string> = {
     [TYPES_FILE]: TYPES,
     [DISPATCH.completed.file]: COMPLETED,
@@ -99,8 +99,7 @@ describe('gen-rollback-outcomes analyze', () => {
 
   it('a new result field with no line, and a line naming no field, both fail', () => {
     const types = TYPES.replace('skipped: number', 'skipped: number; deferred: number');
-    const { failures: _f, ...withoutFailures } = FIELDS;
-    const f = analyze(host({ [TYPES_FILE]: types }), ROWS, { ...withoutFailures, failures: 'x', gone: 'x' });
+    const f = analyze(host({ [TYPES_FILE]: types }), ROWS, { ...FIELDS, gone: 'x' });
     expect({ gaps: f.resultFieldGaps, stale: f.resultFieldStale }).toEqual({ gaps: ['deferred'], stale: ['gone'] });
   });
 
