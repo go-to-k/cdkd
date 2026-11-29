@@ -453,6 +453,64 @@ describe('cdkd scrub - nested-stack child records (go-to-k/cdkd#2252)', () => {
     expect(lockCalls).toEqual([PARENT, CHILD, GRANDCHILD]);
   });
 
+  // go-to-k/cdkd#7284: a child row whose own value holds nothing above the
+  // scan's floor has an EMPTY bag, and only the sub-floor marks beside it say
+  // the grandchild's reads hold the pin. A gate on the bag's values alone
+  // handed the grandchild nothing, so scrub left an older binary's plaintext.
+  it('repairs a grandchild reading the pin through a child row whose bag is empty', async () => {
+    const grandPath = writeTemplate('GrandStack.nested.template.json', {
+      Parameters: { Z: { Type: 'String' } },
+      Resources: { Grand: { Type: 'AWS::SSM::Parameter', Properties: { Value: { Ref: 'Z' } } } },
+      Outputs: { O: { Value: { 'Fn::Join': ['', ['gc-', { Ref: 'Z' }]] } } },
+    } as CloudFormationTemplate);
+    const childPath = writeTemplate('ChildStack.nested.template.json', {
+      Parameters: { X: { Type: 'String' }, Y: { Type: 'String' } },
+      Resources: { GrandStack: nestedRow(path.basename(grandPath), { Z: { Ref: 'X' } }) },
+    } as unknown as CloudFormationTemplate);
+    const leaked = `x${PIN}:plain`;
+    synthStacks.push(
+      parentStack(
+        { ChildStack: nestedRow(path.basename(childPath), { X: leaked, Y: PIN_EXPR }) },
+        { ChildStack: childPath }
+      )
+    );
+    seed(PARENT, parentRecord({ X: leaked, Y: PIN_EXPR }));
+    seed(
+      CHILD,
+      record(CHILD, {
+        GrandStack: {
+          physicalId: `arn:cdkd-local:${REGION}:111122223333:nested-stack/${CHILD}/GrandStack`,
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: { TemplateURL: 'https://example.invalid/child.json', Parameters: { Z: '***' } },
+          attributes: {},
+        },
+      })
+    );
+    seed(
+      GRANDCHILD,
+      record(
+        GRANDCHILD,
+        {
+          Grand: {
+            physicalId: 'grand-param',
+            resourceType: 'AWS::SSM::Parameter',
+            properties: { Value: leaked },
+            attributes: {},
+          },
+        },
+        { O: `gc-${leaked}` }
+      )
+    );
+
+    const err = await run([PARENT]);
+
+    expect(err).toBeUndefined();
+    const grand = stored(GRANDCHILD)!;
+    expect(grand.resources['Grand']!.properties['Value']).toBe('***');
+    expect(grand.outputs['O']).toBe('***');
+    expect(JSON.stringify(grand)).not.toContain(leaked);
+  });
+
   it('repairs an OBJECT-spelled parameter the frame carry covers (the #3062 residual)', async () => {
     const framed = { 'Fn::Join': ['', ['port:', PIN_EXPR]] };
     const childPath = writeTemplate('ChildStack.nested.template.json', {

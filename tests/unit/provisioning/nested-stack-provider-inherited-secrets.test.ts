@@ -66,6 +66,10 @@ import {
   recordPhysicalNameCopy,
 } from '../../../src/deployment/secret-redaction.js';
 import { recordPassedParameterClasses } from '../../../src/deployment/masked-property-fingerprints.js';
+import {
+  inheritedSubFloorPlaintexts,
+  markAttributionRefusedParameter,
+} from '../../../src/deployment/secret-redaction/nested-stack/parameter-tables.js';
 import type { DeployEngineOptions } from '../../../src/deployment/deploy-engine.js';
 import type { StackState } from '../../../src/types/state.js';
 
@@ -179,6 +183,26 @@ describe('NestedStackProvider — inherited secrets + child-region provenance', 
     );
 
     expect(childOptions().inheritedSecrets).toBe(parentSecrets);
+  });
+
+  it('forwards a bag holding ONLY a sub-floor mark or carried short secrets (go-to-k/cdkd#7284)', async () => {
+    // A row reading a pass-through of a 1-3 character secret holds no value
+    // above the scan's floor: the evidence lives beside the bag, and a child
+    // handed nothing stored the secret in plaintext.
+    const provider = new NestedStackProvider();
+    const marked = new Map<string, string>();
+    markAttributionRefusedParameter(marked, 'Five', 'sub-floor');
+    const carried = new Map<string, string>();
+    inheritedSubFloorPlaintexts.set(carried, new Set(['q7']));
+    for (const parentSecrets of [marked, carried]) {
+      ctorCalls.length = 0;
+      await withCurrentResourceSecrets(parentSecrets, () =>
+        withNestedStackContext(makeContext(), () =>
+          provider.create('Child', NESTED, { Parameters: { Five: 'zq7' } })
+        )
+      );
+      expect(childOptions().inheritedSecrets).toBe(parentSecrets);
+    }
   });
 
   it('omits the option entirely when the store is unbound or empty', async () => {

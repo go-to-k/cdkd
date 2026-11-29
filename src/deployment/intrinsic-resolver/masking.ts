@@ -656,10 +656,12 @@ export function logTwinBag(
  * registers a twin in that bag, so the grandchild prints the value whether or
  * not the bag holds pairs. Where the middle RE-WRAPS it (an `Fn::Join` around
  * the `Ref`) the middle registers its own twin, and the hand-off still drops
- * a bag holding no pairs (it passes `inheritedSecrets` only when `size` is
- * nonzero). What reaches a grandchild instead is the parent's WHOLE-VALUE
- * entry: the middle's `{ Ref }` copies it into the middle's bag, which is then
- * non-empty and handed down. Issue #3156 made the carry record that entry for
+ * a bag holding no pairs (it passes `inheritedSecrets` only when the bag has
+ * a maskable value or carries sub-floor marks, `carriesInheritedRedaction`).
+ * What reaches a grandchild instead is the parent's WHOLE-VALUE entry (the
+ * middle's `{ Ref }` copies it into the middle's bag, which is then non-empty
+ * and handed down) and, with no such entry, the sub-floor marks and short
+ * secrets the middle's bag carries (go-to-k/cdkd#7284). Issue #3156 made the carry record that entry for
  * the intrinsic frames it used to refuse; a frame it still refuses (listed on
  * `recordNestedStackParameterExpressions`) keeps both gaps.
  *

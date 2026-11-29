@@ -10,7 +10,7 @@ import type {
 import {
   maskSecretsInError,
   carryLogOnlyValues,
-  hasMaskableValues,
+  carriesInheritedRedaction,
   maskSecretsInText,
   MIN_NEEDLE_LENGTH,
   inheritNestedStackParameterAssociations,
@@ -152,7 +152,7 @@ export async function scrubStack(
   // the bag of the child resource consuming the parameter. The association
   // copy in `newBag` finds nothing to copy in such a bag.
   const inheritedSecrets =
-    nestedInput && hasMaskableValues(nestedInput.inheritedSecrets)
+    nestedInput && carriesInheritedRedaction(nestedInput.inheritedSecrets)
       ? nestedInput.inheritedSecrets
       : undefined;
   /**

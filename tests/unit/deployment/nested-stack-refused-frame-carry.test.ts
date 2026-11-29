@@ -34,6 +34,8 @@ import {
 } from '../../../src/deployment/secret-redaction.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 import { TEMPLATE_DERIVED_RULES } from '../../../src/deployment/secret-redaction/rules.js';
+import { hasMaskableValues } from '../../../src/deployment/secret-redaction/log-only.js';
+import { carriesInheritedRedaction } from '../../../src/deployment/secret-redaction/nested-stack/inherited-parameters.js';
 
 /** The sub-floor secret every reference below resolves to. */
 const PIN = 'q7';
@@ -76,6 +78,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
           return { Parameter: { Value: 'q7', Type: 'SecureString' } };
         }
         if (name === '/other') return { Parameter: { Value: 'q7', Type: 'SecureString' } };
+        // A SecureString above the scan's floor (issue #7284's own-token case).
+        if (name === '/app/long') return { Parameter: { Value: 'l0ng-s3cret-7284', Type: 'SecureString' } };
         // A parameter NAMED by an inherited secret (the #4130 review's M0): its
         // name reaches the token only after that secret is substituted in.
         if (name === '/app/pinname-long') return { Parameter: { Value: 'q7', Type: 'SecureString' } };
@@ -889,4 +893,175 @@ describe('issue #3156 point 2: a grandchild no longer prints the value', () => {
       ]);
     });
   }
+});
+
+/**
+ * A grandchild resource reading `node`, through the child engine's sequence
+ * (`grandchildLines`' parameter resolution, then the resource), persisted
+ * twice as the save's second walk does.
+ */
+async function grandchildPersist(middleRowBag: RecordedSecretValues, deepValue: string, node: unknown): Promise<unknown> {
+  const bag: RecordedSecretValues = new Map();
+  inheritNestedStackParameterAssociations(bag, middleRowBag);
+  const resolver = new IntrinsicFunctionResolver('us-east-1');
+  const context = contextFor({ Deep: deepValue }, bag, middleRowBag);
+  await resolver.resolveParameters(context.template, { Deep: deepValue }, { inheritedSecrets: middleRowBag });
+  const source = { Value: node };
+  const resolved = (await resolver.resolve(source, context as never)) as Record<string, unknown>;
+  const once = redactSecretsForState(structuredClone(resolved), bag, source, TEMPLATE_DERIVED_RULES, true);
+  const record = redactSecretsForState(structuredClone(once), bag, source, TEMPLATE_DERIVED_RULES, true) as {
+    Value: unknown;
+  };
+  // Each walk persists the same value: a writer saving after the first alone
+  // (the rollback journal) must not hold what the second would mask.
+  expect(once).toEqual(record);
+  return record.Value;
+}
+
+const TOP_FRAMES = [
+  [
+    'an ssm token with a Ref inside it',
+    { 'Fn::Join': ['', ['port:{{resolve:ssm:/app/', { Ref: 'Env' }, '}}']] },
+    { Env: 'pin' },
+    'port:{{resolve:ssm:/app/pin}}',
+  ],
+  [
+    'a secretsmanager token with a Ref OUTSIDE it',
+    { 'Fn::Join': ['', [`port:{{resolve:secretsmanager:${SECRET_ID}:SecretString:pin}}`, { Ref: 'Tail' }]] },
+    { Tail: '-tail' },
+    `port:{{resolve:secretsmanager:${SECRET_ID}:SecretString:pin}}-tail`,
+  ],
+  [
+    'a token in a used Fn::Sub variable',
+    { 'Fn::Sub': ['port:${V}', { V: '{{resolve:ssm:/app/pin}}' }] },
+    {},
+    'port:{{resolve:ssm:/app/pin}}',
+  ],
+  [
+    'a token in a nested Fn::Sub part',
+    { 'Fn::Join': ['', ['port:', { 'Fn::Sub': '{{resolve:ssm:/app/${Env}}}' }]] },
+    { Env: 'pin' },
+    'port:{{resolve:ssm:/app/pin}}',
+  ],
+] as const;
+
+/** The root row and the middle's row handing `Pin` down as `Deep`, for each spelling of the middle. */
+async function middleRows(topPin: unknown, bound: Record<string, string>, expression: string) {
+  const top = await deployRow({ Pin: topPin }, bound);
+  const pinValue = top.resolved.Parameters['Pin'] as string;
+  const out = [];
+  for (const [spelling, deep, middleRecord] of [
+    ['PASS-THROUGH', { Ref: 'Pin' }, expression],
+    ['RE-WRAP', { 'Fn::Join': ['', ['m-', { Ref: 'Pin' }]] }, `m-${expression}`],
+  ] as const) {
+    const middle = await deployRow({ Deep: deep }, { Pin: pinValue }, top.bag);
+    expect(middle.record.Parameters['Deep']).toBe(middleRecord);
+    const deepValue = middle.resolved.Parameters['Deep'] as string;
+    // Premise: the grandchild's value holds the sub-floor pin.
+    expect(deepValue).toContain(PIN);
+    out.push({ spelling, middle, deepValue, middleRecord });
+  }
+  return out;
+}
+
+describe('issue #7230: a grandchild leaf embedding a pass-through of a framed secret persists its expression', () => {
+  // The `nested-stack-3level` fixture's Step 3c: `gc-` + `{Ref}` over the
+  // middle's pass-through or re-wrap of the root row's framed parameter. The
+  // middle records no spelling for a value it only hands on, so no certified
+  // arm places the leaf; the #7059 rule masked it whole, though the carried
+  // whole value sits above the scan's floor and the scan places it.
+  for (const [label, topPin, bound, expression] of TOP_FRAMES) {
+    it(`${label}, through the PASS-THROUGH and RE-WRAP spellings of the middle stack`, async () => {
+      for (const { spelling, middle, deepValue, middleRecord } of await middleRows(topPin, bound, expression)) {
+        const node = { 'Fn::Join': ['', ['gc-', { Ref: 'Deep' }]] };
+        expect([spelling, await grandchildPersist(middle.bag, deepValue, node)]).toEqual([
+          spelling,
+          `gc-${middleRecord}`,
+        ]);
+        // ...and one level further down, through a pass-through row.
+        const row = await deployRow({ Deep: { Ref: 'Deep' } }, { Deep: deepValue }, middle.bag);
+        expect([spelling, await grandchildPersist(row.bag, deepValue, node)]).toEqual([
+          spelling,
+          `gc-${middleRecord}`,
+        ]);
+      }
+    });
+  }
+});
+
+describe('issue #7284: a grandchild leaf keeping a short secret\'s text is masked, whichever arm answers', () => {
+  // The template-text rendering arm checked its gaps against the GRANDCHILD's
+  // bag, which carries only the whole `port:<pin>` value: a `Fn::Select`
+  // piece equal to the pin passed as plain text and was stored as `gc-<pin>`.
+  const PIECE = { 'Fn::Select': [1, { 'Fn::Split': [':', { Ref: 'Deep' }] }] };
+  const SHAPES: ReadonlyArray<readonly [string, unknown]> = [
+    ['a Join embedding the piece', { 'Fn::Join': ['', ['gc-', PIECE]] }],
+    ['an Fn::Sub variable holding the piece', { 'Fn::Sub': ['gc-${X}', { X: PIECE }] }],
+    ['the bare piece', PIECE],
+    ['a Join embedding the piece beside its own token', { 'Fn::Join': ['', ['gc-', PIECE, '-{{resolve:ssm:/app/dev}}']] }],
+    // A token of the leaf's own, ANOTHER secret, so the substitution-span arm
+    // answers and the pin is in no bag its gap check reads.
+    ['a Join embedding the piece beside its own token of another secret', { 'Fn::Join': ['', ['gc-', PIECE, '-{{resolve:ssm:/app/long}}']] }],
+    ['a Join over the Split', { 'Fn::Join': ['=', { 'Fn::Split': [':', { Ref: 'Deep' }] }] }],
+  ];
+  const [label, topPin, bound, expression] = TOP_FRAMES[0];
+  for (const [shape, node] of SHAPES) {
+    it(`${shape} (${label})`, async () => {
+      for (const { spelling, middle, deepValue } of await middleRows(topPin, bound, expression)) {
+        const value = await grandchildPersist(middle.bag, deepValue, node);
+        expect([spelling, JSON.stringify(value).includes(PIN)]).toEqual([spelling, false]);
+        expect([spelling, value]).toEqual([spelling, '***']);
+      }
+    });
+  }
+  // The security review of the #7230 fix: one level further down, where no
+  // bag the readers check holds the pin -- only the plaintexts carried with
+  // the mark.
+  for (const [shape, node] of SHAPES) {
+    it(`${shape}, one level further down (${label})`, async () => {
+      for (const { spelling, middle, deepValue } of await middleRows(topPin, bound, expression)) {
+        const row = await deployRow({ Deep: { Ref: 'Deep' } }, { Deep: deepValue }, middle.bag);
+        expect(row.bag.has(PIN)).toBe(false);
+        const value = await grandchildPersist(row.bag, row.resolved.Parameters['Deep'] as string, node);
+        expect([spelling, JSON.stringify(value).includes(PIN)]).toEqual([spelling, false]);
+        expect([spelling, value]).toEqual([spelling, '***']);
+      }
+    });
+  }
+  // A row whose own value holds nothing above the floor (`z` + the bare pin)
+  // records no entry, so a hand-down gate on the bag's values alone gave its
+  // child nothing to mask with.
+  it("a row holding only the pin's piece still hands its child the evidence", async () => {
+    for (const { spelling, middle, deepValue } of await middleRows(topPin, bound, expression)) {
+      const piece = await deployRow({ Deep: PIECE }, { Deep: deepValue }, middle.bag);
+      const pieceValue = piece.resolved.Parameters['Deep'] as string;
+      expect(pieceValue).toBe(PIN);
+      const row = await deployRow(
+        { Deep: { 'Fn::Join': ['', ['z', { Ref: 'Deep' }]] } },
+        { Deep: pieceValue },
+        piece.bag
+      );
+      const rowValue = row.resolved.Parameters['Deep'] as string;
+      // Premise: nothing maskable in the row's bag...
+      expect([spelling, hasMaskableValues(row.bag)]).toEqual([spelling, false]);
+      // ...yet the engine's gate (`child-deploy.ts`) hands it down.
+      expect([spelling, carriesInheritedRedaction(row.bag)]).toEqual([spelling, true]);
+      for (const node of [
+        { Ref: 'Deep' },
+        { 'Fn::Join': ['', ['gc-', { Ref: 'Deep' }]] },
+        { 'Fn::Join': ['-', { 'Fn::Split': ['z', { Ref: 'Deep' }] }] },
+      ]) {
+        const value = await grandchildPersist(row.bag, rowValue, node);
+        expect([spelling, JSON.stringify(value).includes(PIN)]).toEqual([spelling, false]);
+      }
+    }
+  });
+  // A read through an Fn::Split stays masked whole: the diff side splits the
+  // bound spelling, so a placed piece would plan an UPDATE on every deploy.
+  it('a list leaf reading through the Split is masked whole', async () => {
+    for (const { spelling, middle, deepValue } of await middleRows(topPin, bound, expression)) {
+      const list = { 'Fn::Split': [',', { 'Fn::Join': ['', ['a,', { Ref: 'Deep' }]] }] };
+      expect([spelling, await grandchildPersist(middle.bag, deepValue, list)]).toEqual([spelling, '***']);
+    }
+  });
 });

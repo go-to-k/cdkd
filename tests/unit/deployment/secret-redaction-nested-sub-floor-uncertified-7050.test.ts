@@ -397,3 +397,90 @@ describe("a rollback replay's revert of the row hands the child no pin text (go-
     }
   });
 });
+
+// go-to-k/cdkd#7284 (security review of the #7230 fix): one level further
+// down. The middle hands `X` on as `{Ref: X}`; the carry gives its row only
+// the whole values above the scan's floor, so the pin is in no bag the
+// grandchild's readers check -- only in the plaintexts carried with the mark.
+describe('a grandchild reading a sub-floor-marked parameter the middle passed on keeps none of its text (go-to-k/cdkd#7284)', () => {
+  async function middleRow(parent: RecordedSecretValues): Promise<RecordedSecretValues> {
+    const bag: RecordedSecretValues = new Map();
+    inheritNestedStackParameterAssociations(bag, parent);
+    const source = { TemplateURL: TEMPLATE_URL, Parameters: { X: { Ref: 'X' } } };
+    const resolved = (await new IntrinsicFunctionResolver('us-east-1').resolve(
+      source,
+      contextFor({ X: VALUE }, bag, parent) as never
+    )) as { Parameters: Record<string, unknown> };
+    expect(resolved.Parameters['X']).toBe(VALUE);
+    recordNestedStackParameterExpressions(bag, NESTED, resolved, source);
+    // Premises: the mark travelled, the pin did not.
+    expect(attributionRefusedParameters.get(bag)?.get('X')).toBe('sub-floor');
+    expect(bag.has(PIN)).toBe(false);
+    return bag;
+  }
+  for (const route of ['template text', 'withdrawn spelling', 'state-derived recorder'] as const) {
+    for (const [shape, node] of Object.entries(SHAPES)) {
+      // Two pass-through rows: the pin is then only in what the row above
+      // inherited, not in its own bag.
+      it(`${route}, ${shape}, through two pass-through rows`, async () => {
+        const middle = await middleRow(await middleRow(await parentRow(route)));
+        const { record } = await childReadOf(middle, node);
+        expect(exposed(record)).toBe(false);
+        expect(record.Value).toBe('***');
+      });
+      it(`${route}, ${shape}`, async () => {
+        const middle = await middleRow(await parentRow(route));
+        const { record, child } = await childReadOf(middle, node);
+        expect(exposed(record)).toBe(false);
+        expect(exposed([...child.values()])).toBe(false);
+        expect(record.Value).toBe('***');
+      });
+    }
+  }
+});
+
+// ...and a middle whose row holds NO entry at all: `xq7:plain` carries no
+// value above the floor, so the middle's bag is empty and only the marks and
+// short secrets beside it reach the grandchild (the second security review).
+describe('a grandchild below an EMPTY middle row bag keeps none of the pin (go-to-k/cdkd#7284)', () => {
+  const PLAIN_VALUE = `x${PIN}:plain`;
+  it('marks the middle row, hands it down, and masks every read shape', async () => {
+    const root: RecordedSecretValues = new Map();
+    const rootSource = {
+      TemplateURL: TEMPLATE_URL,
+      Parameters: { X: { 'Fn::Join': [':', [`x${PIN}`, 'plain']] }, Y: PIN_TOKEN },
+    };
+    const rootResolved = (await new IntrinsicFunctionResolver('us-east-1').resolve(
+      rootSource,
+      contextFor({}, root) as never
+    )) as { Parameters: Record<string, unknown> };
+    expect(rootResolved.Parameters['X']).toBe(PLAIN_VALUE);
+    recordNestedStackParameterExpressions(root, NESTED, rootResolved, rootSource);
+
+    const middle: RecordedSecretValues = new Map();
+    inheritNestedStackParameterAssociations(middle, root);
+    // Renamed, so the root's own mark of `X` cannot stand in for the middle's.
+    const middleSource = { TemplateURL: TEMPLATE_URL, Parameters: { Z: { Ref: 'X' } } };
+    const middleResolved = (await new IntrinsicFunctionResolver('us-east-1').resolve(
+      middleSource,
+      contextFor({ X: PLAIN_VALUE }, middle, root) as never
+    )) as { Parameters: Record<string, unknown> };
+    recordNestedStackParameterExpressions(middle, NESTED, middleResolved, middleSource);
+    // Premises: nothing in the middle's bag; the recorder still marks its row.
+    expect(middle.size).toBe(0);
+    expect(attributionRefusedParameters.get(middle)?.get('Z')).toBe('sub-floor');
+
+    for (const [shape, read] of Object.entries(SHAPES)) {
+      const node: unknown = JSON.parse(JSON.stringify(read).replaceAll('"X"', '"Z"'));
+      const child: RecordedSecretValues = new Map();
+      inheritNestedStackParameterAssociations(child, middle);
+      const source = { Value: node };
+      const resolved = (await new IntrinsicFunctionResolver('us-east-1').resolve(
+        source,
+        contextFor({ Z: PLAIN_VALUE }, child, middle) as never
+      )) as Record<string, unknown>;
+      const record = redactSecretsForState(structuredClone(resolved), child, source, TEMPLATE_DERIVED_RULES, true);
+      expect([shape, exposed(record)]).toEqual([shape, false]);
+    }
+  });
+});

@@ -154,6 +154,8 @@ export {
 export {
   recordNestedStackParameterExpressions,
   nestedStackRowTagSpellingOf,
+  carriesInheritedRedaction,
+  carriesSubFloorEvidence,
   inheritNestedStackParameterAssociations,
   inheritedParameterExpression,
   inheritedRenderedToken,

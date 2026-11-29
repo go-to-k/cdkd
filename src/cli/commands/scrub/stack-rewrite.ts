@@ -11,6 +11,7 @@ import {
   printingCorpusOf,
   maskSecretsInText,
   storedRecordFinisher,
+  carriesSubFloorEvidence,
   storedNoEchoInputsKnown,
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
@@ -376,8 +377,16 @@ export async function scrubStackRewritePass({
     // zero-needle branch below, returns `recordsChanged: 0`, and prints
     // "No plaintext secrets found" over the record it never examined.
     [...orphanSecrets.values()].reduce((n, m) => n + m.size, 0);
+  // go-to-k/cdkd#7284: a nested child's bags can hold no needle and still the
+  // sub-floor marks beside them, which mask a read of a short secret.
+  const subFloorEvidence = [
+    outputSecrets,
+    ...perResourceSecrets.values(),
+    ...orphanSecrets.values(),
+  ].some(carriesSubFloorEvidence);
   if (
     totalSecrets === 0 &&
+    !subFloorEvidence &&
     !noEchoPlans.changesAny &&
     !storedNoEcho.changesAny &&
     unpositioned.masked.size === 0 &&
@@ -678,8 +687,10 @@ export async function scrubStackRewritePass({
   // FABRICATED expression written into `state.outputs`, which the exports
   // index and `Fn::ImportValue` re-apply VERBATIM to consumer stacks — the
   // #1934 BREAK class, irreversible in a way an unredacted leaf is not.
+  // go-to-k/cdkd#7284: a nested child's bag holding only the sub-floor marks
+  // beside it still walks the outputs by position.
   const positionedOutputs =
-    outputSecrets.size > 0
+    outputSecrets.size > 0 || carriesSubFloorEvidence(outputSecrets)
       ? redactForState(
           state.outputs,
           outputsSourceUntrusted
