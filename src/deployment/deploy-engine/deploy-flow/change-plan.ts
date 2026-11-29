@@ -157,6 +157,8 @@ export async function prepareChangeExecution(
     template: effectiveTemplate,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
   });
+  // go-to-k/cdkd#7316: the prefix-migration question may have waited too.
+  const planAsked = planHookAsked(engine.options.onDestructivePlan, stackName);
 
   // `--require-approval`: asked on the diff this deploy executes, before any
   // provider call. The lock is released by the `finally`.
@@ -199,7 +201,7 @@ export async function prepareChangeExecution(
   // go-to-k/cdkd#4705: the prompt may have waited; the lookups made before
   // it are read again at each create.
   // A first deploy's guard starts after the prompt (below): nothing to re-read.
-  if (prompted) engine.generatedNameGuard?.noteApprovalPrompted();
+  if (prompted || planAsked) engine.generatedNameGuard?.noteApprovalPrompted();
   startProvenanceCapture();
 
   // Issue #1111 item 3 (review fix): the diff phase above resolves
@@ -233,4 +235,15 @@ export async function prepareChangeExecution(
   // The one intent write (review P1): past the prompt and the destructive
   // check, under the lock, before the first create (each awaits it).
   engine.generatedNameGuard?.recordPlannedIntents();
+}
+
+/**
+ * go-to-k/cdkd#7316: whether the `onDestructivePlan` hook asked a question for
+ * `stackName` (the deploy CLI's prefix-migration prompt), read off the hook's
+ * optional `asked` member (`composeDestructivePlanHooks`).
+ */
+function planHookAsked(hook: unknown, stackName: string): boolean {
+  if (typeof hook !== 'function') return false;
+  const asked = (hook as { asked?: unknown }).asked;
+  return typeof asked === 'function' && (asked as (name: string) => unknown)(stackName) === true;
 }

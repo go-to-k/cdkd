@@ -257,7 +257,8 @@ describe('DeployEngine Auto Scaling UpdatePolicy rollouts (go-to-k/cdkd#6437, #6
       ['neither', undefined, false],
     ])('hands the diff updatePolicy=%s', async (_label, flag, expected) => {
       await makeEngine(flag as boolean | undefined).deploy(STACK, prime(REPLACING, LT_CHANGE));
-      expect(diffCalculator.calculateDiff!.mock.calls[0]!.at(-1)).toBe(expected);
+      // The `updatePolicy` argument (go-to-k/cdkd#7316's prefix renames follow it).
+      expect(diffCalculator.calculateDiff!.mock.calls[0]![13]).toBe(expected);
     });
 
     it('replaces the group create-first when the diff marked the policy replacement', async () => {

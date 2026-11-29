@@ -208,7 +208,8 @@ prefix is what makes them unique across stacks.
 | Environment | `CDKD_PREFIX_USER_SUPPLIED_NAMES=true` |
 | `cdk.json` | `context.cdkd.prefixUserSuppliedNames: true` |
 
-cdkd uses the first one that is set, in that order.
+cdkd uses the first one that is set, in that order. `cdkd diff` reads the
+same three, so it previews the naming the deploy uses.
 
 ```json
 {
@@ -222,9 +223,10 @@ cdkd uses the first one that is set, in that order.
 
 - **It cannot be limited to one resource.** cdkd decides it once per deploy,
   and it applies to every name generated in that run.
-- **It does not rename an existing resource.** The name is recorded as the
-  resource's physical ID, so changing the setting later makes cdkd propose a
-  replacement.
+- **It does not rename an existing resource by itself.** Changing the setting
+  later makes the next deploy that updates an IAM role or managed policy
+  replace it under the other name. The other types keep the name they were
+  created with.
 
 ### Edge cases
 
@@ -238,8 +240,8 @@ cdkd uses the first one that is set, in that order.
   `context.cdkd.noPrefixUserSuppliedNames` ask for what is already the
   default. Setting one prints a deprecation warning and changes nothing.
 - **A stack first deployed before v0.94.0.** Earlier versions prefixed
-  declared names by default, so the first deploy on a newer version proposes
-  replacements. See
+  declared names by default, so a deploy on a newer version can replace a
+  role or managed policy it updates. See
   [cdkd deploy: names prefixed before v0.94.0](cli-deploy-tuning-name-migration.md).
 
 ## `--no-capture-observed-state`

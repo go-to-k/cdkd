@@ -731,9 +731,10 @@ aws iam delete-instance-profile --instance-profile-name "${OOB_PROFILE}"
 # Deployed with the flag, the role is `${STACK_7315}-${ROLE_7315}`; deployed
 # again without it while its Description changes, the plan is an in-place
 # UPDATE of the role, whose provider renames it (a new physical id) and deletes
-# the old one. The managed policy attached through its own `Roles`, which the
-# diff calls unchanged, must follow it in the same deploy. Before #7315 the
-# deploy exited 0 with the policy attached to nothing (AttachmentCount 0).
+# the old one. The managed policy attached through its own `Roles` must follow
+# it in the same deploy. Before #7315 the deploy exited 0 with the policy
+# attached to nothing (AttachmentCount 0). Since #7316 the plan also names the
+# policy's own rename, so it is replaced rather than promoted.
 echo "==> Phase 7315: the managed policy of a role an in-place update renames follows it (issue #7315)"
 env -u CDKD_TEST_7315_V2 node "${LOCAL_DIST}" deploy "${STACK_7315}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --prefix-user-supplied-names --yes
@@ -799,10 +800,12 @@ if [ "${ATTACHED_7315}" != "1" ] || [ "${COUNT_7315}" != "1" ] || [ "${ROLES_731
   echo "FAIL: after the rename, ${MP_ARN_7315} is attached to ${ROLE_7315} ${ATTACHED_7315} time(s), AttachmentCount ${COUNT_7315}, state Roles ${ROLES_7315}; expected 1 / 1 / [\"${ROLE_7315}\"] (issue #7315)" >&2
   exit 1
 fi
-# And cdkd says why it updated a row its plan called unchanged.
-if ! grep -qE "NamedMp[A-Za-z0-9]* reads NamedRole[A-Za-z0-9]*, which its in-place update replaced: updating it" \
+# And cdkd says why the policy moved: since #7316 the plan names the policy's
+# own rename among the migration's replacements; a promotion line (#7315) is
+# what a plan that called the policy unchanged prints instead.
+if ! grep -qE "NamedMp[A-Za-z0-9]* reads NamedRole[A-Za-z0-9]*, which its in-place update replaced: updating it|^  - NamedMp[A-Za-z0-9]* \(AWS::IAM::ManagedPolicy\): from " \
   <<<"${RENAME_7315_PLAIN}"; then
-  echo "FAIL: the deploy did not name the managed policy's promotion (issue #7315)" >&2
+  echo "FAIL: the deploy named neither the managed policy's planned rename nor its promotion (issues #7315 / #7316)" >&2
   printf '%s\n' "${RENAME_7315_PLAIN}" | tail -30 >&2
   exit 1
 fi

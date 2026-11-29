@@ -10,16 +10,17 @@ import {
  * Resource types whose pre-PR #297 code path ran user-supplied
  * physical names through `generateResourceName` (= got the stack-name
  * prefix). These are the only types affected by
- * `--no-prefix-user-supplied-names`; flipping the flag against an
- * existing stack proposes REPLACEMENT on every state resource of
- * one of these types whose `physicalId` is still prefixed.
+ * `--no-prefix-user-supplied-names`. Flipping the flag against an
+ * existing stack renames only the IAM roles and managed policies among
+ * them, on their next update: the other providers keep the recorded name
+ * on update (go-to-k/cdkd#7316, `RENAMED_ON_UPDATE` in the check below).
  *
  * Pattern A providers (Lambda, S3, SNS, SQS, DynamoDB, Logs LogGroup,
  * Events Rule, etc.) historically short-circuited user-supplied names
  * **out** of `generateResourceName` entirely — those types never got
  * the prefix regardless of the flag, so they are NOT included here.
  *
- * Used by the deploy-time pre-flight migration check in
+ * The migration check lives in
  * `src/cli/commands/prefix-migration-check.ts`. Keep in sync with the
  * Pattern B provider call sites that consume
  * `generateResourceNameWithFallback(...)`.

@@ -81,6 +81,8 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
   resolveApp: vi.fn(() => 'node app.ts'),
   resolveStateBucketWithDefault: vi.fn(async () => 'test-bucket'),
   resolveUpdatePolicy: vi.fn(() => undefined),
+  // The default naming (go-to-k/cdkd#7316).
+  resolveSkipPrefix: vi.fn(() => true),
   resolveUseCdkBootstrapAssets: vi.fn(() => false),
 }));
 

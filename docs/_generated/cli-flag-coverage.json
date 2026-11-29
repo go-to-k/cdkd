@@ -248,6 +248,7 @@
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
+        "diff-prefix-migration",
         "diff-superseded-old-copy",
         "dlm-lifecycle-policy",
         "docdb-fix-forward-orphan",
@@ -925,6 +926,7 @@
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
+        "diff-prefix-migration",
         "diff-superseded-old-copy",
         "dlm-lifecycle-policy",
         "docdb-fix-forward-orphan",
@@ -1351,6 +1353,7 @@
     {
       "flag": "--prefix-user-supplied-names",
       "integs": [
+        "diff-prefix-migration",
         "iam-role-prefixed-name-update",
         "replacement-rename-onto-holder",
         "rollback-explicit-name-rewrite"
@@ -1556,6 +1559,7 @@
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
+        "diff-prefix-migration",
         "diff-superseded-old-copy",
         "dlm-lifecycle-policy",
         "docdb-fix-forward-orphan",
@@ -2255,6 +2259,7 @@
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
+        "diff-prefix-migration",
         "diff-superseded-old-copy",
         "dlm-lifecycle-policy",
         "docdb-fix-forward-orphan",
@@ -2962,6 +2967,7 @@
         "diff-fail-on-destructive",
         "diff-intrinsic-target-change",
         "diff-orphan-retained-removal",
+        "diff-prefix-migration",
         "diff-superseded-old-copy",
         "dlm-lifecycle-policy",
         "docdb-global-cluster",
