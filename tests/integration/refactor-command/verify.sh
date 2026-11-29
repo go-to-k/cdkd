@@ -222,8 +222,10 @@ TABLE_ROW="$(printf '%s\n' "${OUT_2A}" | grep -F "[-] ${OLD_TABLE_ID} (" || true
 [ -n "${TABLE_ROW}" ] || { echo "FAIL: diff shows no removal row for ${OLD_TABLE_ID}" >&2; exit 1; }
 grep -qF "(moved to ${STACK}.StorageData" <<<"${TABLE_ROW}" \
   || { echo "FAIL: the table's removal row carries no refactor hint" >&2; exit 1; }
-grep -qF "run 'cdkd refactor' to keep it)" <<<"${TABLE_ROW}" \
-  || { echo "FAIL: the table's hint does not name cdkd refactor" >&2; exit 1; }
+# The hint carries the typed --state-bucket / --state-prefix (go-to-k/cdkd#6265),
+# so pasting it refactors THIS key space, not the default one (#7304).
+grep -qF "run 'cdkd refactor --state-bucket ${STATE_BUCKET} --state-prefix ${PREFIX}' to keep it)" <<<"${TABLE_ROW}" \
+  || { echo "FAIL: the table's hint does not name cdkd refactor with the run's state flags" >&2; exit 1; }
 TOPIC_ROWS="$(printf '%s\n' "${OUT_2A}" | grep -F '(AWS::SNS::Topic)' | grep -F '[-] ' || true)"
 [ -n "${TOPIC_ROWS}" ] || { echo "FAIL: diff shows no topic removal rows" >&2; exit 1; }
 if grep -qF 'moved to' <<<"${TOPIC_ROWS}"; then
