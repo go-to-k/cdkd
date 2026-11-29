@@ -23,7 +23,7 @@ vp run build                 # ...and no dist/ for CLI-spawning tests
 LIFE, never absence: "someone is here" means STOP.
 
 ```bash
-# The FIRST line anchors: a silently reset cwd (gotchas.md) shows IN THE OUTPUT.
+# FIRST line: a silently reset cwd (gotchas.md) shows here.
 git rev-parse --show-toplevel   # STOP unless you meant to adopt this tree
 git status --porcelain          # non-empty: someone's uncommitted work
 git branch --show-current
@@ -31,8 +31,7 @@ git log --oneline -3
 cat "$(git rev-parse --git-dir)/session-owner" 2>/dev/null   # owner sentinel
 ```
 
-Also read the issue thread for a claim naming this branch; a live lane's
-tree gets instructions, not edits.
+A claim naming this branch makes it a live lane's tree: instruct, never edit.
 
 **Take a fresh branch here — ALWAYS, and WITHOUT leaving the tree.** The branch
 this tree arrived on is the OUTER TOOL's: committing onto it would DELETE that
@@ -99,15 +98,15 @@ done                                                               # RIGHT
 
   The parent's review brief asks "can a THIRD instance land?" (`verify.md`
   §8-i).
-- A defect this lane is NOT fixing gets FILED (`filing.md`, §5-f) — a PR-body
-  "residual" or "not acted on" note is not filing: once merged it is never
-  read again (#6871).
+- A defect this lane is NOT fixing gets FILED (`filing.md`, §5-f): a PR-body
+  note is never read again once merged (#6871).
 
 ### 5-c. The fix itself
 
 Fix in the lane's tree, matching the existing pattern; AGENTS.md owns the
-mechanics. Make the unit test **fail without the fix and pass with it**. A
-hook's harness is `.claude/hooks/<name>.test.sh`, run by `run-tests.sh` from
+mechanics. Make the unit test **fail without the fix and pass with it**.  An
+integ-found regression is bisected on that test (`git bisect run`), never on
+real AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by `run-tests.sh` from
 BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
 lines gets a sibling module BEFORE you grow it (#6108, #6255).
 
