@@ -25,6 +25,8 @@ import type { StackState } from '../../../src/types/state.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive.js';
 import { requireDeploymentApproval } from '../../../src/deployment/deployment-approval.js';
 import type { ResourceChange } from '../../../src/types/state.js';
+import { buildProgram } from '../../../src/cli/program.js';
+import { setPasteableRunFlags, setPasteableVerbFlags } from '../../../src/utils/pasteable-run-context.js';
 
 const BUCKET = { BucketName: 'data' };
 
@@ -538,6 +540,20 @@ describe('where the hint is rendered', () => {
   it('words it as the AWS CDK CLI does, through the display helpers', () => {
     expect(movedToHint(MOVED)).toBe(HINT);
     expect(movedToHint({ stackName: 'S\u001b[31m', logicalId: 'X' })).not.toContain('\u001b');
+  });
+
+  it('carries the typed --state-bucket / --state-prefix, the shape the refactor fixtures grep (#7304)', () => {
+    buildProgram();
+    setPasteableRunFlags({ stateBucket: 'cdkd-state-123456789012', statePrefix: 'cdkd-integ-x' });
+    try {
+      expect(movedToHint(MOVED)).toBe(
+        " (moved to Dest.NewTable, run 'cdkd refactor --state-bucket cdkd-state-123456789012" +
+          " --state-prefix cdkd-integ-x' to keep it)"
+      );
+    } finally {
+      setPasteableRunFlags({});
+      setPasteableVerbFlags(undefined);
+    }
   });
 
   it('on the diff DELETE row, and only there', () => {

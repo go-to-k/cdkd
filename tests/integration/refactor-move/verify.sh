@@ -229,8 +229,10 @@ for id in "${TABLE_ID}" "${QUEUE_ID}"; do
   [ -n "${row}" ] || { echo "FAIL: diff shows no removal row for ${id}" >&2; exit 1; }
   grep -qF "(moved to ${DST}." <<<"${row}" \
     || { echo "FAIL: the removal of ${id} does not name ${DST} (go-to-k/cdkd#5203)" >&2; exit 1; }
-  grep -qF "run 'cdkd refactor' to keep it)" <<<"${row}" \
-    || { echo "FAIL: the hint for ${id} does not name cdkd refactor" >&2; exit 1; }
+  # The hint carries the typed --state-bucket / --state-prefix (go-to-k/cdkd#6265),
+  # so pasting it refactors THIS key space, not the default one (#7304).
+  grep -qF "run 'cdkd refactor --state-bucket ${STATE_BUCKET} --state-prefix ${PREFIX}' to keep it)" <<<"${row}" \
+    || { echo "FAIL: the hint for ${id} does not name cdkd refactor with the run's state flags" >&2; exit 1; }
 done
 echo "    both removals name ${DST}"
 

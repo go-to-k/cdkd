@@ -450,9 +450,9 @@ redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
-refactor-command	2026-11-29T14:36:18Z	FAIL	57	verify.sh	hint no longer names cdkd refactor; also fails before #7214 (#7304)
+refactor-command	2026-11-29T19:12:28Z	PASS	95	verify.sh	#7329 hint carries --state-bucket/--state-prefix
 refactor-lambda-version	2026-11-29T14:54:34Z	PASS	115	verify.sh	rc ok, orph clean; #7208 full sweep
-refactor-move	2026-11-29T14:54:52Z	FAIL	77	verify.sh	hint no longer names cdkd refactor; also fails before #7214 (#7304)
+refactor-move	2026-11-29T19:12:28Z	PASS	152	verify.sh	#7329 hint carries --state-bucket/--state-prefix
 remote-nested-stack-refusal	2026-11-29T13:02:41Z	PASS	23	verify.sh	rc ok, orph clean; #7208 full sweep
 removal-delete-failure-kept	2026-11-29T12:53:40Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 remove-protection	2026-11-29T17:44:20Z	PASS	797	verify.sh	rc ok, orph clean (#7298)
