@@ -399,6 +399,10 @@ jobs:
           fi
         env:
           CDKD_EXPECT_DIST: "1"
+          # Later test forks in this job reuse the code that earlier forks
+          # compiled. `runner.temp` is emptied for each job, so no job loads a
+          # cache that another job wrote (go-to-k/cdkd#4529).
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
 
       # A test that writes into the repo and does not clean up must red CI.
       # Before the suite was sharded out of check-build-test this was caught
