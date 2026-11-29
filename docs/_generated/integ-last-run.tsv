@@ -168,7 +168,7 @@ drift-revert-vpc	2026-11-29T17:44:20Z	PASS	541	verify.sh	rc ok, orph clean (#729
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-sg-sibling-rules	2026-11-29T10:05:15Z	PASS	347	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-sns-sibling-subscription	2026-11-29T11:05:56Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-verbatim-readback	2026-11-29T15:00:23Z	FAIL	746	verify.sh	SecretsManager ResourcePolicy revert cc-silent-noop; also fails before #7214 (#7311)
+drift-verbatim-readback	2026-11-29T19:52:15Z	PASS	1855	verify.sh	rc ok, orph clean; SecretsManager ResourcePolicy revert (#7311)
 dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-11-29T11:45:15Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
