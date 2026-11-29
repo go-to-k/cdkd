@@ -193,7 +193,15 @@ describe('DeployEngine --require-approval destructive and the prefix migration (
       const noted = vi.fn();
       const stub = new Proxy(
         { noteApprovalPrompted: noted },
-        { get: (target, key) => (key in target ? target[key as 'noteApprovalPrompted'] : vi.fn()) }
+        {
+          // Not a thenable: an awaited guard must not hang the test.
+          get: (target, key) =>
+            key === 'then'
+              ? undefined
+              : key in target
+                ? target[key as 'noteApprovalPrompted']
+                : vi.fn(),
+        }
       );
       const start = vi
         .spyOn(GeneratedNameGuard, 'start')
