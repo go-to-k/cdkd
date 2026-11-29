@@ -28,8 +28,16 @@
 # (hnb659fds) in AWS_REGION: arm (a) assumes its lookup role, and its
 # generated-role trust names its cfn-exec-role.
 #
+# The PRODUCER's state always goes to cdkd-state-{accountId}, whatever
+# STATE_BUCKET is: a cross-account read derives the producer's bucket from its
+# account id, the only bucket a real producer account would use. A per-run
+# STATE_BUCKET (an integ sweep's) left the consumer reading a bucket the
+# producer never wrote (go-to-k/cdkd#7308). Every stack runs under this
+# fixture's own --state-prefix, which the cross-account read reuses, so the
+# shared bucket's other records are never read.
+#
 # Required env vars:
-#   STATE_BUCKET — cdkd state bucket (account-scoped, e.g. cdkd-state-{accountId})
+#   STATE_BUCKET — cdkd state bucket for the consumers (any; e.g. cdkd-state-{accountId})
 #   AWS_REGION   — region to deploy into (default us-east-1)
 
 set -euo pipefail
@@ -79,6 +87,10 @@ SECRET_CONSUMER="CdkdXaccLookupSecretConsumer"
 DENIED_CONSUMER="CdkdXaccDeniedConsumer"
 NO_LOOKUP_CONSUMER="CdkdXaccNoLookupConsumer"
 ALL_STACKS="${PRODUCER} ${CONSUMER} ${SECRET_CONSUMER} ${DENIED_CONSUMER} ${NO_LOOKUP_CONSUMER}"
+# Every cdkd call and state key of this fixture lives under its own prefix.
+STATE_PREFIX="cdkd-xacc-lookup-role"
+# Set once the account is known: the bucket a cross-account read derives.
+PRODUCER_STATE_BUCKET=""
 
 READER_ROLE="${PRODUCER}PublishGetStackOutputRole"
 PARAM_PREFIX="/cdkd/cdk-cross-account-lookup-role"
@@ -110,12 +122,24 @@ sweep_iam_role() { # usage: sweep_iam_role <role-name>
   )
 }
 
+# The bucket holding a stack's state: the producer's account-derived one for
+# ${PRODUCER}, STATE_BUCKET for every consumer. Empty while still unknown.
+bucket_of() { # usage: bucket_of <stack>
+  if [ "$1" = "${PRODUCER}" ]; then
+    printf '%s' "${PRODUCER_STATE_BUCKET:-}"
+  else
+    printf '%s' "${STATE_BUCKET:-}"
+  fi
+}
+
 cleanup() {
   echo "==> Cleanup: dropping leftover state, parameters and roles"
   set +eu
   if [ -f "${LOCAL_DIST}" ]; then
     for s in ${ALL_STACKS}; do
-      node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+      b="$(bucket_of "${s}")"
+      [ -n "${b}" ] || continue
+      node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${b}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1
     done
   fi
   for p in ${ALL_PARAMS}; do
@@ -123,13 +147,13 @@ cleanup() {
   done
   sweep_iam_role "${READER_ROLE}"
   sweep_iam_role "${PROBE_ROLE}"
-  if [ -n "${STATE_BUCKET:-}" ]; then
-    for s in ${ALL_STACKS}; do
-      aws s3 rm "s3://${STATE_BUCKET}/cdkd/${s}/${REGION}/state.json" >/dev/null 2>&1
-      aws s3 rm "s3://${STATE_BUCKET}/cdkd/${s}/${REGION}/lock.json" >/dev/null 2>&1
-      aws s3 rm "s3://${STATE_BUCKET}/cdkd/${s}/${REGION}/rollback-journal.json" >/dev/null 2>&1
-    done
-  fi
+  for s in ${ALL_STACKS}; do
+    b="$(bucket_of "${s}")"
+    [ -n "${b}" ] || continue
+    aws s3 rm "s3://${b}/${STATE_PREFIX}/${s}/${REGION}/state.json" >/dev/null 2>&1
+    aws s3 rm "s3://${b}/${STATE_PREFIX}/${s}/${REGION}/lock.json" >/dev/null 2>&1
+    aws s3 rm "s3://${b}/${STATE_PREFIX}/${s}/${REGION}/rollback-journal.json" >/dev/null 2>&1
+  done
   rm -rf cdk.out
   set -eu
 }
@@ -152,6 +176,7 @@ case "${ACCOUNT}" in
 esac
 [ "${ACCOUNT}" != "${FAKE_PRODUCER_ACCOUNT}" ] || fail "this account is the fixture's fake producer account"
 LOOKUP_ROLE_ARN="arn:aws:iam::${ACCOUNT}:role/cdk-${QUALIFIER}-lookup-role-${ACCOUNT}-${REGION}"
+PRODUCER_STATE_BUCKET="cdkd-state-${ACCOUNT}"
 RUN_TOKEN="run-$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}"
 export CDKD_XACC_ACCOUNT="${ACCOUNT}"
 export CDKD_XACC_RUN_TOKEN="${RUN_TOKEN}"
@@ -169,6 +194,8 @@ aws iam get-role --role-name "cdk-${QUALIFIER}-lookup-role-${ACCOUNT}-${REGION}"
   || fail "lookup role cdk-${QUALIFIER}-lookup-role-${ACCOUNT}-${REGION} is missing — run 'cdk bootstrap' first"
 aws iam get-role --role-name "cdk-${QUALIFIER}-cfn-exec-role-${ACCOUNT}-${REGION}" --query 'Role.Arn' --output text >/dev/null \
   || fail "cfn-exec role cdk-${QUALIFIER}-cfn-exec-role-${ACCOUNT}-${REGION} is missing — run 'cdk bootstrap' first"
+aws s3api head-bucket --bucket "${PRODUCER_STATE_BUCKET}" >/dev/null \
+  || fail "the producer's state bucket ${PRODUCER_STATE_BUCKET} is missing — run 'cdkd bootstrap' first"
 
 # Run cdkd, keep its whole output (stdout AND stderr) in a log, and record the
 # exit code in RC without tripping errexit. Usage: run_cdkd <log> <mode> <args...>
@@ -198,25 +225,25 @@ assert_log_lacks() { # usage: assert_log_lacks <log> <what> <needle>
 # Nothing of a refused consumer reached AWS or the state bucket.
 assert_consumer_untouched() { # usage: assert_consumer_untouched <stack> <param-suffix>
   assert_gone "$1 created its parameter despite the refusal" aws ssm get-parameter --name "${PARAM_PREFIX}/$2" --region "${REGION}"
-  assert_gone "$1 has a state record after the refusal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/$1/${REGION}/state.json"
-  assert_gone "$1 left a lock after the refusal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/$1/${REGION}/lock.json"
+  assert_gone "$1 has a state record after the refusal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/$1/${REGION}/state.json"
+  assert_gone "$1 left a lock after the refusal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/$1/${REGION}/lock.json"
 }
 
 # A refusal at RESOLUTION time fails the resource's create, so cdkd's ordinary
 # failed-first-deploy path keeps an EMPTY state record (and its rollback
 # journal). It must hold zero resources; destroy it, then nothing may remain.
 settle_refused_create() { # usage: settle_refused_create <stack> <mode>
-  local key="cdkd/$1/${REGION}/state.json" state count
+  local key="${STATE_PREFIX}/$1/${REGION}/state.json" state count
   if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"; then
     state="$(aws s3 cp "s3://${STATE_BUCKET}/${key}" -)"
     count="$(printf '%s' "${state}" | jq -r '.resources | length')"
     [ "${count}" = "0" ] || fail "$1's state records ${count} resource(s) after the refused create"
     echo "    (the refused create kept an empty state record; destroying it)"
-    CDKD_XACC_MODE="$2" node "${LOCAL_DIST}" destroy "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+    CDKD_XACC_MODE="$2" node "${LOCAL_DIST}" destroy "$1" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
   fi
   assert_gone "$1 has a state record after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
-  assert_gone "$1 left a lock" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/$1/${REGION}/lock.json"
-  assert_gone "$1 left a rollback journal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/$1/${REGION}/rollback-journal.json"
+  assert_gone "$1 left a lock" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/$1/${REGION}/lock.json"
+  assert_gone "$1 left a rollback journal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/$1/${REGION}/rollback-journal.json"
 }
 
 # --- (c) IAM probe ------------------------------------------------------------
@@ -243,7 +270,7 @@ echo "    OK: MalformedPolicyDocument (Invalid principal), no role created"
 echo "==> (a1) seed the SecureString the producer's SecretValue output references, then deploy ${PRODUCER}"
 aws ssm put-parameter --name "${PARAM_PREFIX}/seed" --type SecureString --value "not-a-secret-${RUN_TOKEN}" \
   --overwrite --region "${REGION}" >/dev/null
-run_cdkd "${LOG_DIR}/a1.log" success deploy "${PRODUCER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+run_cdkd "${LOG_DIR}/a1.log" success deploy "${PRODUCER}" --state-bucket "${PRODUCER_STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes
 [ "${RC}" -eq 0 ] || { tail -n 40 "${LOG_DIR}/a1.log" >&2; fail "producer deploy exited ${RC}"; }
 
 PRODUCER_VALUE="$(aws ssm get-parameter --name "${PARAM_PREFIX}/producer" --region "${REGION}" --query 'Parameter.Value' --output text)"
@@ -253,7 +280,7 @@ TRUST_PRINCIPAL="$(aws iam get-role --role-name "${READER_ROLE}" --query 'Role.A
 [ "${TRUST_PRINCIPAL}" = "arn:aws:iam::${ACCOUNT}:role/cdk-${QUALIFIER}-cfn-exec-role-${ACCOUNT}-${REGION}" ] \
   || fail "generated-shape role trusts '${TRUST_PRINCIPAL}', not the cfn-exec role"
 echo "    OK: producer deployed; role ${READER_ROLE} trusts only the cfn-exec role"
-PRODUCER_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${PRODUCER}/${REGION}/state.json" -)"
+PRODUCER_STATE="$(aws s3 cp "s3://${PRODUCER_STATE_BUCKET}/${STATE_PREFIX}/${PRODUCER}/${REGION}/state.json" -)"
 SECRET_RECORDED="$(printf '%s' "${PRODUCER_STATE}" | jq -r '.outputs.SecretValue // empty')"
 case "${SECRET_RECORDED}" in
   *"{{resolve:ssm-secure:${PARAM_PREFIX}/seed}}"*) : ;;
@@ -264,7 +291,7 @@ if grep -qF "not-a-secret-${RUN_TOKEN}" <<<"${PRODUCER_STATE}"; then
 fi
 
 echo "==> (a2) deploy consumer ${CONSUMER} (--verbose)"
-run_cdkd "${LOG_DIR}/a2.log" success deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
+run_cdkd "${LOG_DIR}/a2.log" success deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes --verbose
 [ "${RC}" -eq 0 ] || { tail -n 40 "${LOG_DIR}/a2.log" >&2; fail "consumer deploy exited ${RC}"; }
 CONSUMER_VALUE="$(aws ssm get-parameter --name "${PARAM_PREFIX}/consumer" --region "${REGION}" --query 'Parameter.Value' --output text)"
 [ "${CONSUMER_VALUE}" = "${PRODUCER_VALUE}" ] \
@@ -282,7 +309,7 @@ assert_log_has "${LOG_DIR}/a2.log" "the resolved-reference info line is missing"
 echo "    OK: read through ${LOOKUP_ROLE_ARN}, not ${READER_ROLE}"
 
 echo "==> (a3) deploy ${SECRET_CONSUMER}: an output carrying a dynamic reference is refused"
-run_cdkd "${LOG_DIR}/a3.log" success deploy "${SECRET_CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
+run_cdkd "${LOG_DIR}/a3.log" success deploy "${SECRET_CONSUMER}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes --verbose
 [ "${RC}" -ne 0 ] || fail "the secret-carrying cross-account read was NOT refused (exit 0)"
 assert_log_has "${LOG_DIR}/a3.log" "the read did not take the lookup-role path" \
   "reading through the producer account's lookup role ${LOOKUP_ROLE_ARN}"
@@ -297,7 +324,7 @@ echo "    OK: refused (exit ${RC}) with the cross-account secret refusal; nothin
 
 # --- (b1) the real generated reference, lookup role not assumable -------------
 echo "==> (b1) deploy ${DENIED_CONSUMER} (producer in fake account ${FAKE_PRODUCER_ACCOUNT})"
-run_cdkd "${LOG_DIR}/b1.log" denied deploy "${DENIED_CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
+run_cdkd "${LOG_DIR}/b1.log" denied deploy "${DENIED_CONSUMER}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes --verbose
 [ "${RC}" -ne 0 ] || fail "${DENIED_CONSUMER} deployed (exit 0) — expected the lookup-role refusal"
 assert_log_has "${LOG_DIR}/b1.log" "not the generated-reference refusal" \
   "Fn::GetStackOutput: cannot read output"
@@ -318,7 +345,7 @@ echo "    OK: refused (exit ${RC}) naming both remedies; no resource created"
 
 # --- (b2) the real generated reference, producer names no lookup role ---------
 echo "==> (b2) deploy ${NO_LOOKUP_CONSUMER} (producer synthesizer names no lookup role)"
-run_cdkd "${LOG_DIR}/b2.log" no-lookup deploy "${NO_LOOKUP_CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
+run_cdkd "${LOG_DIR}/b2.log" no-lookup deploy "${NO_LOOKUP_CONSUMER}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes --verbose
 [ "${RC}" -ne 0 ] || fail "${NO_LOOKUP_CONSUMER} deployed (exit 0) — expected the pre-flight refusal"
 assert_log_has "${LOG_DIR}/b2.log" "not the generated-reference refusal" \
   "Fn::GetStackOutput: cannot read output"
@@ -336,8 +363,8 @@ echo "    OK: refused (exit ${RC}) by the pre-flight, before any lock; nothing c
 
 # --- teardown -----------------------------------------------------------------
 echo "==> Destroy ${CONSUMER}, then ${PRODUCER}"
-CDKD_XACC_MODE=success node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-CDKD_XACC_MODE=success node "${LOCAL_DIST}" destroy "${PRODUCER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_XACC_MODE=success node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
+CDKD_XACC_MODE=success node "${LOCAL_DIST}" destroy "${PRODUCER}" --state-bucket "${PRODUCER_STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
 
 aws ssm delete-parameter --name "${PARAM_PREFIX}/seed" --region "${REGION}"
 for p in ${ALL_PARAMS}; do
@@ -346,8 +373,8 @@ for p in ${ALL_PARAMS}; do
 done
 assert_gone "role ${READER_ROLE} still exists after destroy" aws iam get-role --role-name "${READER_ROLE}"
 for s in ${ALL_STACKS}; do
-  assert_gone "state of ${s} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${REGION}/state.json"
-  assert_gone "lock of ${s} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${REGION}/lock.json"
+  assert_gone "state of ${s} still exists after destroy" aws s3api head-object --bucket "$(bucket_of "${s}")" --key "${STATE_PREFIX}/${s}/${REGION}/state.json"
+  assert_gone "lock of ${s} still exists after destroy" aws s3api head-object --bucket "$(bucket_of "${s}")" --key "${STATE_PREFIX}/${s}/${REGION}/lock.json"
 done
 echo "    OK: every parameter, the role, and every state / lock key are gone"
 
