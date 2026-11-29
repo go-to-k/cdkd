@@ -166,31 +166,9 @@ export async function deployWithoutChanges(
               : engine.outputsRun.carriedExportAliasRefusal(outputKey, exportName),
         })
       : undefined;
-    // The bag and export set this save describes: this pass's when every
-    // output resolved, the merge's when one did not, and the previous
-    // bag itself when the merge keeps it whole — `undefined` for the set
-    // then, because its own set travels with it (below). No separate
-    // kept-whole guard on `valuesChanged`: a kept bag IS
-    // `persistedOutputs`, so it compares equal by construction.
-    //
-    // Issue #2193: the EFFECTIVE export set can change without the outputs
-    // VALUES changing, and the no-change path is the only place that would
-    // persist it. Two shapes reach here with `valuesChanged` false:
-    //   - a pre-v9 record (`exportNames` undefined) still feeding the index
-    //     every plain Output name — the legacy every-key set differs from
-    //     the resolved exports whenever there is a plain name to suppress;
-    //   - a SELF-NAMED export toggled on a v9 record: adding
-    //     `Export: { Name: <same-as-output-key> }` (or removing it) rewrites
-    //     the same key with the same value, so the bag is byte-equal, but
-    //     `exportNames` flips between `[]` and `[<key>]`. Without this the
-    //     added export never lands in state/index (consumer's Fn::ImportValue
-    //     hard-fails), and the removed one is a phantom export served forever.
-    // Detect it by comparing the CURRENTLY-effective set against the set
-    // this save would write. Subsumes the old pre-v9 backfill and catches
-    // both self-named directions. Kept OUT of `valuesChanged` deliberately:
-    // this is not an outputs-VALUE change, so it must not flip the
-    // "Outputs-only change" log or the bag choice. Never set when the
-    // previous bag is kept whole: its own set is carried with it.
+    // What the save below would write for a given merge verdict: the same
+    // derivation as `outputsToPersist` / `exportSetChanged` there (see the
+    // comments at that site), read early for the old-copy question.
     const outputsPlan = (m: NoChangeOutputsMerge | undefined) => {
       const bag =
         m === undefined ? resolvedOutputs : m.kind === 'merged' ? m.outputs : persistedOutputs;
@@ -304,12 +282,48 @@ export async function deployWithoutChanges(
     if (merge?.kind === 'merged') {
       for (const { reason } of merge.refusedAliases) engine.logger.warn(reason);
     }
-    const {
-      bag: outputsToPersist,
-      names: exportNamesToPersist,
-      valuesChanged: outputsChanged,
-      exportSetChanged,
-    } = outputsPlan(merge);
+    // The bag and export set this save describes: this pass's when every
+    // output resolved, the merge's when one did not, and the previous
+    // bag itself when the merge keeps it whole — `undefined` for the set
+    // then, because its own set travels with it (below). No separate
+    // kept-whole guard on `outputsChanged`: a kept bag IS
+    // `persistedOutputs`, so it compares equal by construction.
+    const outputsToPersist =
+      merge === undefined
+        ? resolvedOutputs
+        : merge.kind === 'merged'
+          ? merge.outputs
+          : persistedOutputs;
+    const exportNamesToPersist: readonly string[] | undefined =
+      merge === undefined
+        ? engine.outputsRun.resolvedExportNames
+        : merge.kind === 'merged'
+          ? merge.exportNames
+          : undefined;
+    const outputsChanged = !outputMapsEqual(persistedOutputs, outputsToPersist);
+    // Issue #2193: the EFFECTIVE export set can change without the outputs
+    // VALUES changing, and the no-change path is the only place that would
+    // persist it. Two shapes reach here with `outputsChanged` false:
+    //   - a pre-v9 record (`exportNames` undefined) still feeding the index
+    //     every plain Output name — the legacy every-key set differs from
+    //     the resolved exports whenever there is a plain name to suppress;
+    //   - a SELF-NAMED export toggled on a v9 record: adding
+    //     `Export: { Name: <same-as-output-key> }` (or removing it) rewrites
+    //     the same key with the same value, so the bag is byte-equal, but
+    //     `exportNames` flips between `[]` and `[<key>]`. Without this the
+    //     added export never lands in state/index (consumer's Fn::ImportValue
+    //     hard-fails), and the removed one is a phantom export served forever.
+    // Detect it by comparing the CURRENTLY-effective set against the set
+    // this save would write. Subsumes the old pre-v9 backfill and catches
+    // both self-named directions. Kept OUT of `outputsChanged` deliberately:
+    // this is not an outputs-VALUE change, so it must not flip the
+    // "Outputs-only change" log or the bag choice. Never set when the
+    // previous bag is kept whole: its own set is carried with it.
+    const persistExportSet = new Set(exportNamesToPersist ?? []);
+    const exportSetChanged =
+      exportNamesToPersist !== undefined &&
+      (currentEffectiveExports.size !== persistExportSet.size ||
+        [...persistExportSet].some((k) => !currentEffectiveExports.has(k)));
 
     // Surface the case where outputs DID change but the merge refused and
     // the previous bag was kept whole. resolveOutputs already warns
