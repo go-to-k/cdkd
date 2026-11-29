@@ -1,8 +1,8 @@
 {
   "summary": {
-    "types": 95,
+    "types": 96,
     "clean": 65,
-    "refuses": 12,
+    "refuses": 13,
     "no-mutable-property": 18,
     "not-measured": 0
   },
@@ -584,6 +584,15 @@
       "measured": "2026-11-20"
     },
     {
+      "type": "AWS::RDS::OptionGroup",
+      "probe": "OptionConfigurations SERVER_AUDIT_EVENTS (ModifyOptionGroup)",
+      "result": "refuses",
+      "fix": "rds-option-group-patch",
+      "issue": 7238,
+      "measured": "2026-11-29",
+      "note": "drift --revert sent read-back settings RDS refuses: non-modifiable (SERVER_AUDIT_LOGGING) and valueless ones"
+    },
+    {
       "type": "AWS::Redshift::Cluster",
       "probe": "AutomatedSnapshotRetentionPeriod (ModifyCluster)",
       "result": "clean",
@@ -702,7 +711,7 @@
   ],
   "population": {
     "types": 181,
-    "measured": 56,
+    "measured": 57,
     "notYetMeasured": [
       "AWS::ApiGateway::BasePathMapping",
       "AWS::ApiGateway::DomainName",
@@ -799,7 +808,6 @@
       "AWS::Logs::QueryDefinition",
       "AWS::Logs::ResourcePolicy",
       "AWS::Logs::Transformer",
-      "AWS::RDS::OptionGroup",
       "AWS::Route53::DNSSEC",
       "AWS::Route53::HealthCheck",
       "AWS::Route53::KeySigningKey",

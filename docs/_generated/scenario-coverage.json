@@ -2766,6 +2766,11 @@
       "scenarios": []
     },
     {
+      "name": "rds-option-group-revert",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "recreate-mixed-direction",
       "annotated": false,
       "scenarios": []
@@ -4657,6 +4662,7 @@
     "rds-express-cluster",
     "rds-fix-forward-orphan",
     "rds-multiaz-cluster",
+    "rds-option-group-revert",
     "recreate-mixed-direction",
     "recreate-nested-logical-id-collision",
     "recreate-parent-child-permission",

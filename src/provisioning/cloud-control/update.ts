@@ -22,9 +22,13 @@ import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
 import { quietS3Logger } from '../../utils/sdk-call-log.js';
-import { displaySafe } from '../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
+import {
+  describeNonModifiableOptionSettings,
+  withRdsOptionGroupReadBackSettingsPruned,
+} from '../rds-option-group-patch.js';
 import {
   hasCcReadBackDefaultPaths,
   withCcReadBackDefaultRemovals,
@@ -368,6 +372,52 @@ export async function updateInIdLogScope(
         cleanProperties,
         await readLiveModel(),
         context?.desiredFromAwsReadback === true
+      );
+    }
+
+    // go-to-k/cdkd#7238: an option group's read model lists settings RDS
+    // refuses to be sent (non-modifiable, valueless), which only
+    // `drift --revert`'s read-back desired bag carries; see the helper. So only
+    // a revert pays the shared read: a deploy's bag is the template's, whose
+    // settings all have values, and a declared non-modifiable one is refused
+    // under CloudFormation too. `DescribeOptionGroupOptions` goes to the Cloud
+    // Control client's region; an unknown region or a failed read skips that
+    // rule (never a guess), warning so the refusal that follows has a cause.
+    if (context?.desiredFromAwsReadback === true) {
+      patch = await withRdsOptionGroupReadBackSettingsPruned(
+        resourceType,
+        patch,
+        readLiveModel,
+        async (engineName, majorEngineVersion) => {
+          let region: string | undefined;
+          try {
+            region = canonicalizeRegion((await this.cloudControlClient.config.region())?.trim());
+          } catch {
+            region = undefined;
+          }
+          if (region === undefined || region === '') {
+            this.logger.warn(
+              safeMsg`${logicalId}: cdkd could not resolve the Cloud Control client's region, so it ` +
+                `sends the option settings RDS reports non-modifiable as recorded. Re-run with ` +
+                `--region set to the stack's region.`
+            );
+            return undefined;
+          }
+          try {
+            return await describeNonModifiableOptionSettings(
+              region,
+              engineName,
+              majorEngineVersion
+            );
+          } catch (error) {
+            this.logger.warn(
+              safeMsg`${logicalId}: RDS DescribeOptionGroupOptions failed, so cdkd sends the option ` +
+                `settings RDS reports non-modifiable as recorded and RDS may refuse them. Grant ` +
+                safeMsg`rds:DescribeOptionGroupOptions and re-run: ${describeAwsFailure(error).detail}`
+            );
+            return undefined;
+          }
+        }
       );
     }
 
