@@ -4,6 +4,7 @@
  */
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import {
   cdkdRemedy,
   deployReplaceCommand,
@@ -169,7 +170,7 @@ export async function runRevert(
             const snapshot = getSnapshotTopLevelWriteOnlyProperties(o.resourceType);
             if (snapshot !== undefined) {
               logger.warn(
-                `cdkd could not read the ${o.resourceType} schema (cloudformation:DescribeType ` +
+                safeMsg`cdkd could not read the ${o.resourceType} schema (cloudformation:DescribeType ` +
                   `failed twice): its write-only properties come from cdkd's committed ` +
                   `registry schema snapshot.`
               );

@@ -19,7 +19,9 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
       send: mockCloudControlSend,
       config: { region: () => Promise.resolve('us-east-1') },
     },
-    cloudFormation: { send: vi.fn() },
+    // A DescribeType answering no schema: no write-only property. A failed
+    // one answers cdkd's snapshot or refuses the type (go-to-k/cdkd#7253).
+    cloudFormation: { send: vi.fn(async () => ({})) },
   }),
 }));
 
