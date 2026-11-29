@@ -596,7 +596,7 @@ update-replace	2026-11-28T22:17:11Z	PASS	120	verify.sh	us-east-2; #7209 part2 cl
 vpc-lambda	2026-11-29T01:27:38Z	PASS	823	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 vpc-lambda-cr-race	2026-11-29T01:27:38Z	PASS	1439	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 vpc-lookup	2026-11-05T10:15:28Z	PASS	25	standard	deploy+destroy rc 0, AlwaysMissingLookup=latest, orph clean (#5811 round 3)
-vpc-nat-gateway	2026-11-28T17:46:38Z	FAIL	561	verify.sh	us-west-2 lane C on perf/7208-destroy-dag: failed-create NAT stays state failed after fix-forward (#4606 arm, deploy path, not destroy order)
+vpc-nat-gateway	2026-11-29T03:14:47Z	FAIL	1954	verify.sh	us-west-2 lane C perf/7208-destroy-dag 2/2: destroy exit 2, RegionalNatEip1 InvalidIPAddress.InUse (EIP deleted before RegionalNatGateway after Phase 1i swap dropped the edge); main binary PASS (#7208)
 wafv2	2026-11-28T19:52:02Z	PASS	287	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 wait-condition-ec2-signal	2026-11-26T05:45:44Z	PASS	276	verify.sh	rc ok, orph clean
 wait-condition-handle	2026-11-20T18:28:25Z	PASS	90	verify.sh	rc ok, orph clean; #6704 placeholder untouched (us-east-1)
