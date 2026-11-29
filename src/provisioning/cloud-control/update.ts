@@ -376,30 +376,51 @@ export async function updateInIdLogScope(
     }
 
     // go-to-k/cdkd#7238: an option group's read model lists settings RDS
-    // refuses to be sent (non-modifiable, valueless); see the helper. Same
-    // shared read, taken only when the patch writes `/OptionConfigurations`;
-    // `DescribeOptionGroupOptions` goes to the Cloud Control client's region,
-    // and an unknown region or a failed read skips that rule (never a guess).
-    patch = await withRdsOptionGroupReadBackSettingsPruned(
-      resourceType,
-      patch,
-      readLiveModel,
-      async (engineName, majorEngineVersion) => {
-        try {
-          const region = canonicalizeRegion(
-            (await this.cloudControlClient.config.region())?.trim()
-          );
-          if (region === undefined || region === '') return undefined;
-          return await describeNonModifiableOptionSettings(region, engineName, majorEngineVersion);
-        } catch (error) {
-          this.logger.debug(
-            `DescribeOptionGroupOptions failed for ${logicalId}; sending its option settings ` +
-              `as recorded: ${displaySafe(error instanceof Error ? error.message : String(error))}`
-          );
-          return undefined;
+    // refuses to be sent (non-modifiable, valueless), which only
+    // `drift --revert`'s read-back desired bag carries; see the helper. So only
+    // a revert pays the shared read: a deploy's bag is the template's, whose
+    // settings all have values, and a declared non-modifiable one is refused
+    // under CloudFormation too. `DescribeOptionGroupOptions` goes to the Cloud
+    // Control client's region; an unknown region or a failed read skips that
+    // rule (never a guess), warning so the refusal that follows has a cause.
+    if (context?.desiredFromAwsReadback === true) {
+      patch = await withRdsOptionGroupReadBackSettingsPruned(
+        resourceType,
+        patch,
+        readLiveModel,
+        async (engineName, majorEngineVersion) => {
+          let region: string | undefined;
+          try {
+            region = canonicalizeRegion((await this.cloudControlClient.config.region())?.trim());
+          } catch {
+            region = undefined;
+          }
+          if (region === undefined || region === '') {
+            this.logger.warn(
+              `${logicalId}: cdkd could not resolve the Cloud Control client's region, so it ` +
+                `sends the option settings RDS reports non-modifiable as recorded. Re-run with ` +
+                `--region set to the stack's region.`
+            );
+            return undefined;
+          }
+          try {
+            return await describeNonModifiableOptionSettings(
+              region,
+              engineName,
+              majorEngineVersion
+            );
+          } catch (error) {
+            this.logger.warn(
+              `${logicalId}: RDS DescribeOptionGroupOptions failed, so cdkd sends the option ` +
+                `settings RDS reports non-modifiable as recorded and RDS may refuse them. Grant ` +
+                `rds:DescribeOptionGroupOptions and re-run: ` +
+                displaySafe(error instanceof Error ? error.message : String(error))
+            );
+            return undefined;
+          }
         }
-      }
-    );
+      );
+    }
 
     // go-to-k/cdkd#6818, go-to-k/cdkd#6819: a write-only key the read model
     // holds under another key AWS refuses beside it (an alias's

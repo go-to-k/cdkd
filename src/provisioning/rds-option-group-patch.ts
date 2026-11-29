@@ -73,6 +73,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+// The read model spells a valueless setting without the `Value` key (measured);
+// an empty-string `Value` was never observed and counts as a value.
 function hasValue(setting: Record<string, unknown>): boolean {
   return setting['Value'] !== undefined && setting['Value'] !== null;
 }
@@ -178,7 +180,6 @@ export async function withRdsOptionGroupReadBackSettingsPruned(
     if (!isPlainObject(option) || !Array.isArray(option['OptionSettings'])) return option;
     const name = option['OptionName'];
     const echo = liveOption(liveOptions, name);
-    if (echo === undefined) return option;
     const fixed = typeof name === 'string' ? nonModifiable?.get(name) : undefined;
     const kept = option['OptionSettings'].filter(
       (s) =>

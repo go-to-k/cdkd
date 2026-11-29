@@ -334,6 +334,25 @@ describe('CloudControlProvider.update wiring: AWS::RDS::OptionGroup (go-to-k/cdk
     expect(sent).not.toContainEqual({ Name: 'SERVER_AUDIT_INCL_USERS' });
   });
 
+  it('pays no GetResource and no RDS call on a deploy (template-shaped desired bag)', async () => {
+    const declared = (events: string) => ({
+      EngineName: 'mysql',
+      MajorEngineVersion: '8.0',
+      OptionGroupDescription: 'og',
+      OptionConfigurations: [
+        { OptionName: PLUGIN, OptionSettings: [{ Name: 'SERVER_AUDIT_EVENTS', Value: events }] },
+      ],
+    });
+    await new CloudControlProvider()
+      .update('OG', 'og-name', OG, declared('CONNECT,QUERY'), declared('CONNECT'))
+      .catch(() => undefined);
+    expect(sentPatch).toEqual([
+      configOp(declared('CONNECT,QUERY').OptionConfigurations),
+    ]);
+    expect(mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand)).toHaveLength(0);
+    expect(rdsConfigs).toHaveLength(0);
+  });
+
   it('builds no RDS client when the Cloud Control region is unknown', async () => {
     ccRegion = '';
     await revert();
