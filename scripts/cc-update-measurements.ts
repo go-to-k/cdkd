@@ -193,7 +193,8 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::Batch::ComputeEnvironment',
-    probe: 'ComputeResources.MaxvCpus, FARGATE (deploy and drift --revert) (UpdateComputeEnvironment)',
+    probe:
+      'ComputeResources.MaxvCpus on the FARGATE shape only, EC2 not measured (deploy and drift --revert) (UpdateComputeEnvironment)',
     result: 'refuses',
     exemption:
       'not a read-model value: drift --revert re-sent the write-only ReplaceComputeEnvironment, which a Fargate environment refuses; the revert now omits it by the rule a deploy follows (write-only-properties.ts, getWriteOnlyKeysKeptWhenOmittedOnRevert; #6822)',

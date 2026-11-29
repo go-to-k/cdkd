@@ -165,8 +165,9 @@ env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 CE_ARN="$(jq -r --arg id "${CE_ID}" '.resources[$id].physicalId // empty' <<<"${STATE_JSON}")"
-if [ -z "${CE_ARN}" ]; then
-  echo "FAIL: Phase 1: the state lacks the ${CE_ID} record" >&2
+VPC_ID="$(jq -r '[.resources[] | select(.resourceType == "AWS::EC2::VPC") | .physicalId][0] // empty' <<<"${STATE_JSON}")"
+if [ -z "${CE_ARN}" ] || [ -z "${VPC_ID}" ]; then
+  echo "FAIL: Phase 1: the state lacks the ${CE_ID} or VPC record" >&2
   exit 1
 fi
 # Premise: Cloud Control provisioned and FARGATE, and the template declares
@@ -215,10 +216,18 @@ fi
 echo "==> Phase 6: cdkd drift --revert -y reverts maxvCpus in place"
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-1-before" "${STACK}" "${CE_ID}" || exit 1
 run_drift --revert -y
-revert_identity_verify "${REVERT_DIR}/revert-ids-1-before" "${REVERT_DIR}/revert-ids-1-after" 1 "${DRIFT_LOG}" || exit 1
+# The pre-fix plan line names ReplaceComputeEnvironment, which the helper's
+# `replac` needle would read as a replacement: the checks below name it instead.
+revert_identity_verify "${REVERT_DIR}/revert-ids-1-before" "${REVERT_DIR}/revert-ids-1-after" 1 "${DRIFT_LOG}" \
+  ignore=ReplaceComputeEnvironment || exit 1
 expect_drift_rc 0 "Phase 6"
 # The plan names the write-only keys the update re-sends: a Fargate
-# environment's two must stay out, as on a deploy.
+# environment's two must stay out, as on a deploy. The line itself must be
+# there, or the absence check below passes on nothing.
+if ! grep -qF "also sends the template's write-only fields of ComputeResources" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 6: no write-only re-send line naming ComputeResources — the plan wording drifted" >&2
+  exit 1
+fi
 if grep -E 'ReplaceComputeEnvironment|UpdatePolicy' "${DRIFT_LOG}" >/dev/null; then
   echo "FAIL: Phase 6: the revert re-sent ReplaceComputeEnvironment or UpdatePolicy" >&2
   exit 1
@@ -244,6 +253,7 @@ if [ "${LEFT}" != "0" ]; then
   echo "FAIL: compute environment ${CE_ARN} still exists after destroy" >&2
   exit 1
 fi
+assert_gone "VPC ${VPC_ID} leaked" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC_ID}"
 assert_gone "state ${STATE_KEY} leaked" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
