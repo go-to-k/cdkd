@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# A CloudWatch Logs resource policy whose PolicyDocument STRING lists several
-# values at one position reads as clean in `cdkd drift` whatever order Logs
-# returns them in, while an out-of-band principal is reported and
-# `drift --revert` removes it (go-to-k/cdkd#7264).
+# A CloudWatch Logs resource policy (PolicyDocument, a JSON string) and a log
+# group's ResourcePolicyDocument (an object) listing several values at one
+# position read as clean in `cdkd drift` whatever order Logs returns them in,
+# while an out-of-band principal on each is reported and `drift --revert`
+# removes it (go-to-k/cdkd#7264).
 set -euo pipefail
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
 # A destroy/leak assertion must distinguish "not found" from any other probe
@@ -114,12 +115,14 @@ group_services() {
 # One read of the policy: the live document, counted in DIFFERED when it differs
 # from the baseline STRING (what, before the fix, was reported as drift) and in
 # REORDERED when it still differs with formatting and key order folded (a list
-# order difference), and the log group's measurement taken beside it.
+# order difference). Beside it, the log group: its object-form document's
+# principal order (GROUP_REORDERED when not the baseline's) and its stack's
+# drift, which must be clean too.
 DIFFERED=0
 REORDERED=0
 READS=0
 GROUP_ORDERS=""
-GROUP_REPORTS=""
+GROUP_REORDERED=0
 read_live() { # label
   local live group_order group_report
   live=$(live_document) || { echo "FAIL: Cloud Control read failed" >&2; exit 1; }
@@ -127,15 +130,16 @@ read_live() { # label
   [ "${live}" != "${BASELINE}" ] && DIFFERED=$((DIFFERED + 1))
   # Formatting and key order folded away: what is left differing is list order.
   [ "$(jq -cS . <<<"${live}")" != "$(jq -cS . <<<"${BASELINE}")" ] && REORDERED=$((REORDERED + 1))
-  group_order=$(group_services) || group_order="read-failed"
-  group_report=$(drifted_ids "${GROUP_STACK}" 2>/dev/null) || group_report="report-failed"
+  group_order=$(group_services) || { echo "FAIL: Cloud Control log group read failed" >&2; exit 1; }
   GROUP_ORDERS="${GROUP_ORDERS} ${group_order}"
-  GROUP_REPORTS="${GROUP_REPORTS} ${group_report}"
+  [ "${group_order}" != "${GROUP_BASELINE_ORDER}" ] && GROUP_REORDERED=$((GROUP_REORDERED + 1))
+  group_report=$(drifted_ids "${GROUP_STACK}")
+  [ "${group_report}" = "|0" ] || { echo "FAIL: log group drift read ${READS} not clean (live order ${group_order}): ${group_report}" >&2; exit 1; }
   LIVE_ORDER=$(services_of "${live}" 0)
 }
-expect_drift() { # expected drifted_ids line, label
+expect_drift() { # expected drifted_ids line, label, [stack]
   local got
-  got=$(drifted_ids "${STACK}")
+  got=$(drifted_ids "${3:-${STACK}}")
   [ "${got}" = "$1" ] || { echo "FAIL: $2: drift reported '${got}', expected '$1'" >&2; exit 1; }
   echo "    OK: $2"
 }
@@ -154,6 +158,14 @@ BASELINE_ORDER=$(services_of "${BASELINE}" 0)
 [ "$(services_of "${BASELINE}" 1)" = "${TEMPLATE_SERVICES}" ] || { echo "FAIL: baseline services are '${BASELINE_ORDER}'" >&2; exit 1; }
 RP_ID=$(state_json | jq -r --arg p "${STACK}/Rp" '.resources | to_entries[] | select(.value.constructPath == $p) | .key')
 [ -n "${RP_ID}" ] || { echo "FAIL: no Rp record in state" >&2; exit 1; }
+LG_ID=$(state_json "${GROUP_STATE_KEY}" | jq -r --arg p "${GROUP_STACK}/Lg" '.resources | to_entries[] | select(.value.constructPath == $p) | .key')
+[ -n "${LG_ID}" ] || { echo "FAIL: no Lg record in state" >&2; exit 1; }
+# The log group's baseline principal order (observed, else template; an object).
+GROUP_BASELINE_ORDER=$(state_json "${GROUP_STATE_KEY}" | jq -r --arg id "${LG_ID}" '
+  .resources[$id] | (.observedProperties // .properties).ResourcePolicyDocument |
+  if type == "string" then fromjson else . end | .Statement[0].Principal.Service | join(",")')
+[ "$(tr , "\n" <<<"${GROUP_BASELINE_ORDER}" | sort | paste -sd, -)" = "${TEMPLATE_SERVICES}" ] ||
+  { echo "FAIL: log group baseline services are '${GROUP_BASELINE_ORDER}'" >&2; exit 1; }
 echo "    OK: Rp baseline holds ${BASELINE_ORDER}"
 
 echo "==> Read drift six times: Rp is clean whatever order Logs returns (#7264)"
@@ -195,9 +207,35 @@ for i in 1 2 3; do
   [ "${i}" = 3 ] || sleep 5
 done
 
-# The object-form sibling's measurement (never an assertion): per read, the
-# log group's Principal.Service order and its stack's drift report.
-echo "    NOTE: log group ResourcePolicyDocument (#7264 sibling measurement, ${READS} reads) orders:${GROUP_ORDERS}; drift reports (<drifted>|<notCompared>):${GROUP_REPORTS}"
+echo "    OK: the log group's drift read clean on all ${READS} reads; ${GROUP_REORDERED} returned an order other than the baseline's (orders:${GROUP_ORDERS})"
+if [ "${GROUP_REORDERED}" = 0 ]; then
+  echo "    NOTE: no log group read returned another order, so this run did not exercise the object-form reorder (#7264)"
+fi
+
+echo "==> Add a principal to the log group's policy out of band, then drift --revert"
+# Through Cloud Control, the handler cdkd itself writes this property with.
+GROUP_DOC=$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::Logs::LogGroup \
+  --identifier "${GROUP_NAME}" --output json | jq -c '.ResourceDescription.Properties | fromjson | .ResourcePolicyDocument |
+    if type == "string" then fromjson else . end | .Statement[0].Principal.Service += ["route53.amazonaws.com"]')
+TOKEN=$(aws cloudcontrol update-resource --region "${REGION}" --type-name AWS::Logs::LogGroup \
+  --identifier "${GROUP_NAME}" --output json \
+  --patch-document "$(jq -cn --argjson d "${GROUP_DOC}" '[{op: "replace", path: "/ResourcePolicyDocument", value: $d}]')" |
+  jq -r '.ProgressEvent.RequestToken')
+[ -n "${TOKEN}" ] || { echo "FAIL: no Cloud Control request token" >&2; exit 1; }
+aws cloudcontrol wait resource-request-success --region "${REGION}" --request-token "${TOKEN}"
+GOT=$(group_services)
+[ "$(tr , "\n" <<<"${GOT}" | sort | paste -sd, -)" = "${TEMPLATE_SERVICES},route53.amazonaws.com" ] ||
+  { echo "FAIL: the out-of-band log group principal did not land: ${GOT}" >&2; exit 1; }
+expect_drift "${LG_ID}|0" "drift reports the log group after the out-of-band principal" "${GROUP_STACK}"
+node "${LOCAL_DIST}" drift "${GROUP_STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+GOT=$(group_services)
+[ "$(tr , "\n" <<<"${GOT}" | sort | paste -sd, -)" = "${TEMPLATE_SERVICES}" ] ||
+  { echo "FAIL: drift --revert left log group services '${GOT}'" >&2; exit 1; }
+echo "    OK: drift --revert removed the log group's out-of-band principal"
+for i in 1 2 3; do
+  expect_drift "|0" "log group drift read ${i} after --revert clean" "${GROUP_STACK}"
+  [ "${i}" = 3 ] || sleep 5
+done
 
 echo "==> Destroy both stacks and verify the policy, log group and state are gone"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
@@ -210,4 +248,4 @@ assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}
 assert_gone "log group stack state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GROUP_STATE_KEY}"
 CLEANED_UP=1
 trap - EXIT INT TERM
-echo "[verify] PASS: a Logs resource policy read clean on every drift read whatever order its lists came back in, an out-of-band principal was reported and reverted, clean destroy (#7264)"
+echo "[verify] PASS: a Logs resource policy and a log group policy read clean on every drift read whatever order their lists came back in, an out-of-band principal on each was reported and reverted, clean destroy (#7264)"

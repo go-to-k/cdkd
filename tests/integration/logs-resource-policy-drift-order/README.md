@@ -1,31 +1,31 @@
 # Logs resource policy drift order
 
-Exercises `AWS::Logs::ResourcePolicy`, which cdkd routes through Cloud Control
-(Refs #7264). One account-scoped CloudWatch Logs resource policy whose
-`PolicyDocument` is a JSON string listing two values at `Principal.Service`,
-`Action` and `Resource`, each in a non-sorted order. Its `Resource` ARNs name
-log groups that need not exist. A second stack holds a log group whose
-object-form `ResourcePolicyDocument` lists two service principals, kept as a
-measurement of that sibling and never reverted.
+Exercises the two CloudWatch Logs resource policy stores, both routed through
+Cloud Control (Refs #7264). CloudWatch Logs returns a policy's multi-value lists
+in either order from one read to the next, so before the fix `cdkd drift`
+compared the deploy-time document against a read in the other order and
+reported the unchanged policy as drifted.
 
-CloudWatch Logs returns such lists in either order from one read to the next,
-so before the fix `cdkd drift` compared the deploy-time document against a
-read in the other order and reported the unchanged policy as drifted.
+- Stack `CdkdLogsResourcePolicyDriftOrderExample`: one account-scoped
+  `AWS::Logs::ResourcePolicy` whose `PolicyDocument` is a JSON string listing
+  two values at `Principal.Service`, `Action` and `Resource`, each in a
+  non-sorted order. Its `Resource` ARNs name log groups that need not exist.
+- Stack `CdkdLogsResourcePolicyDriftOrderGroupExample`: one log group whose
+  object-form `ResourcePolicyDocument` lists two service principals.
 
-`verify.sh` deploys, then reads `cdkd drift --json` six times five seconds
-apart and requires the policy to be clean on each read, printing the order a
-Cloud Control read returned just before it. It then stores the same policy with
-every list reversed and its keys reordered through `PutResourcePolicy` and
-requires three more clean reads. Logs may still return the baseline's string on
-every read, so it counts the reads that differed from that string and those
-that differed in list order, with a `NOTE` when none did in list order (the
-run then did not exercise the reorder).
-It then adds a service principal out of band, requires `cdkd drift` to report
-the policy, runs `cdkd drift --revert`, and checks the principal is gone and
-three more reads are clean. A `NOTE` line reports the log group's measurement:
-the principal order and its stack's drift report at each read. That never
-fails the run. It then destroys both stacks and checks that the policy, the
-log group and both states are gone.
+`verify.sh` deploys both, then reads `cdkd drift --json` six times five seconds
+apart and requires both stacks to be clean on each read. It then stores the
+resource policy with every list reversed and its keys reordered through
+`PutResourcePolicy` and requires three more clean reads. It counts the reads
+whose resource policy differed from the baseline string and in list order, and
+the log group reads whose principal order differed from its baseline, with a
+`NOTE` when either never reordered (the run then did not exercise that arm).
+
+Each policy then takes an out-of-band principal: the resource policy through
+`PutResourcePolicy`, the log group's through a Cloud Control `UpdateResource`.
+For each, `cdkd drift` must report it, `cdkd drift --revert` on its stack must
+remove the principal, and three more reads must be clean. It then destroys
+both stacks and checks that the policy, the log group and both states are gone.
 
 An account holds at most 10 Logs resource policies per region, so a deploy
 fails when the region already holds 10.

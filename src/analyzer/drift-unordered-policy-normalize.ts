@@ -34,7 +34,10 @@
  * Scope is a measured per-type list ({@link unorderedPolicyDriftKeys}), like
  * `drift-verbatim-paths.ts`'s, whose services were measured to keep the
  * `Action` / `Resource` / Condition order as sent (go-to-k/cdkd#6852) and
- * whose reorders stay compared strictly. Add a row only after a measured
+ * whose reorders stay compared strictly. `AWS::Logs::Destination`
+ * `DestinationPolicy` is not listed either: two `Principal.AWS` account ids
+ * came back in the submitted order on 16 of 16 reads, through both
+ * `DescribeDestinations` and Cloud Control. Add a row only after a measured
  * readback that reorders.
  *
  * The comparison runs on canonical copies only: the comparator skips the key

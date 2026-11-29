@@ -34,10 +34,7 @@ import {
   orderSignificantIdArrayPaths,
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
-import {
-  policiesEqual,
-  unorderedPolicyDriftKeys,
-} from './drift-unordered-policy-normalize.js';
+import { policiesEqual, unorderedPolicyDriftKeys } from './drift-unordered-policy-normalize.js';
 import {
   NOT_A_POLICY_PATH,
   canonicalPolicyFoldForm,
@@ -157,10 +154,7 @@ export function calculateResourceDrift(
     // go-to-k/cdkd#7264: a policy (string or object) whose service reorders its
     // unordered lists between reads. Compared on canonical copies; a difference
     // still reports (and reverts / accepts) the original values below.
-    if (
-      policyKeys.includes(key) &&
-      policiesEqual(stateProperties[key], awsProperties[key])
-    ) {
+    if (policyKeys.includes(key) && policiesEqual(stateProperties[key], awsProperties[key])) {
       continue;
     }
     diffAt(key, stateProperties[key], awsProperties[key], drifts, ignore, union, unionPaths);

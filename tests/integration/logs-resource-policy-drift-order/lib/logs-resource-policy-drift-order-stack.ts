@@ -37,11 +37,10 @@ export class LogsResourcePolicyDriftOrderStack extends cdk.Stack {
 }
 
 /**
- * A MEASUREMENT of the object-form sibling go-to-k/cdkd#7264 left unmeasured,
- * in its own stack so `cdkd drift --revert` on the policy's stack never writes
- * it: a log group whose log-group-scoped `ResourcePolicyDocument` lists two
- * service principals. verify.sh reports, never fails on, whether its reads
- * reorder and whether drift reports it.
+ * The object-form sibling (go-to-k/cdkd#7264): a log group whose
+ * log-group-scoped `ResourcePolicyDocument` lists two service principals, which
+ * Cloud Control reads back in either order. In its own stack, so each stack's
+ * `cdkd drift --revert` writes only its own arm.
  */
 export class LogsResourcePolicyDriftOrderGroupStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

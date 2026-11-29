@@ -3719,6 +3719,7 @@
     "--password",
     "--password-reset-required",
     "--password-stdin",
+    "--patch-document",
     "--patch-operations",
     "--path",
     "--path-part",
