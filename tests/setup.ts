@@ -14,7 +14,6 @@ import {
 import { installEventLoopWatchdog } from './event-loop-watchdog.js';
 import { installStreamFence } from './stream-fence.js';
 import { resetInjectedAwsRegionForTests } from '../src/utils/injected-aws-region.js';
-import { resetEmulatorDefaultRegionForTests } from '../src/utils/emulator-default-region.js';
 
 /**
  * The unit suite must not depend on whether the DEVELOPER is behind a proxy.
@@ -78,11 +77,20 @@ delete process.env['AWS_DEFAULT_REGION'];
 // The `AWS_REGION` cdkd copies in from `AWS_DEFAULT_REGION` is remembered in
 // module state (`src/utils/injected-aws-region.ts`); forget it after every
 // case, or a later case's NAMED region of the same value reads as inferred.
-// The emulator run's default region (`src/utils/emulator-default-region.ts`,
-// recorded in cdk-local's `setAmbientDefaultRegion`) likewise.
+// The emulator run's default region (`src/utils/emulator-default-region.ts`)
+// likewise. That module loads all of cdk-local (about 1.8 MB), so instead of
+// importing it here, keep a handle when a test file loads it, and reset it
+// only then. The handle is on `globalThis` because under `--no-isolate`, a
+// later test file can reuse the loaded module without running this factory.
+type EmulatorDefaultRegion = typeof import('../src/utils/emulator-default-region.js');
+const holder = globalThis as { cdkdEmulatorDefaultRegion?: EmulatorDefaultRegion };
+vi.mock('../src/utils/emulator-default-region.js', async (importOriginal) => {
+  holder.cdkdEmulatorDefaultRegion = await importOriginal<EmulatorDefaultRegion>();
+  return holder.cdkdEmulatorDefaultRegion;
+});
 afterEach(() => {
   resetInjectedAwsRegionForTests();
-  resetEmulatorDefaultRegionForTests();
+  holder.cdkdEmulatorDefaultRegion?.resetEmulatorDefaultRegionForTests();
 });
 
 /**
