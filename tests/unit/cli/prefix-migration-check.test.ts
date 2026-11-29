@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import {
   createPrefixMigrationGate,
   findPendingPrefixRenames,
+  prefixRenameIdsForPlan,
   promptMigrationConfirm,
   type PendingRename,
 } from '../../../src/cli/commands/prefix-migration-check.js';
@@ -156,7 +157,13 @@ describe('findPendingPrefixRenames', () => {
     );
   });
 
-  it('covers every Pattern B type', () => {
+  // go-to-k/cdkd#7316: each Pattern B type in the physical-id shape its
+  // provider records. Only a role and a managed policy are renamed by their
+  // `update()`; the other providers keep the recorded name on update, so the
+  // migration replaces none of them.
+  it('flags the role and the managed policy (by the name in its ARN), and no type its update never renames', () => {
+    const arn = (kind: string, rest: string): string =>
+      `arn:aws:elasticloadbalancing:us-east-1:123456789012:${kind}/${rest}`;
     const state = makeState({
       Role: makeResource('MyStack-r', 'AWS::IAM::Role', { userSuppliedName: 'r' }),
       User: makeResource('MyStack-u', 'AWS::IAM::User', { userSuppliedName: 'u' }),
@@ -164,27 +171,65 @@ describe('findPendingPrefixRenames', () => {
       Profile: makeResource('MyStack-p', 'AWS::IAM::InstanceProfile', {
         userSuppliedName: 'p',
       }),
-      ManagedPolicy: makeResource('MyStack-mp', 'AWS::IAM::ManagedPolicy', {
-        userSuppliedName: 'mp',
-      }),
-      Lb: makeResource('MyStack-lb', 'AWS::ElasticLoadBalancingV2::LoadBalancer', {
-        userSuppliedName: 'lb',
-      }),
-      Tg: makeResource('MyStack-tg', 'AWS::ElasticLoadBalancingV2::TargetGroup', {
-        userSuppliedName: 'tg',
-      }),
+      ManagedPolicy: makeResource(
+        'arn:aws:iam::123456789012:policy/MyStack-mp',
+        'AWS::IAM::ManagedPolicy',
+        { userSuppliedName: 'mp' }
+      ),
+      PathPolicy: makeResource(
+        'arn:aws:iam::123456789012:policy/team/a/MyStack-pp',
+        'AWS::IAM::ManagedPolicy',
+        { userSuppliedName: 'pp' }
+      ),
+      Lb: makeResource(
+        arn('loadbalancer', 'app/MyStack-lb/50dc6c495c0c9188'),
+        'AWS::ElasticLoadBalancingV2::LoadBalancer',
+        { userSuppliedName: 'lb' }
+      ),
+      Tg: makeResource(
+        arn('targetgroup', 'MyStack-tg/73e2d6bc24d8a067'),
+        'AWS::ElasticLoadBalancingV2::TargetGroup',
+        { userSuppliedName: 'tg' }
+      ),
     });
     const pending = findPendingPrefixRenames('MyStack', state);
-    expect(pending).toHaveLength(7);
-    expect(pending.map((p) => p.resourceType).sort()).toEqual([
-      'AWS::ElasticLoadBalancingV2::LoadBalancer',
-      'AWS::ElasticLoadBalancingV2::TargetGroup',
-      'AWS::IAM::Group',
-      'AWS::IAM::InstanceProfile',
-      'AWS::IAM::ManagedPolicy',
-      'AWS::IAM::Role',
-      'AWS::IAM::User',
+    expect(pending).toEqual([
+      {
+        logicalId: 'Role',
+        resourceType: 'AWS::IAM::Role',
+        oldPhysicalId: 'MyStack-r',
+        newPhysicalId: 'r',
+      },
+      {
+        logicalId: 'ManagedPolicy',
+        resourceType: 'AWS::IAM::ManagedPolicy',
+        oldPhysicalId: 'arn:aws:iam::123456789012:policy/MyStack-mp',
+        newPhysicalId: 'arn:aws:iam::123456789012:policy/mp',
+      },
+      {
+        logicalId: 'PathPolicy',
+        resourceType: 'AWS::IAM::ManagedPolicy',
+        oldPhysicalId: 'arn:aws:iam::123456789012:policy/team/a/MyStack-pp',
+        newPhysicalId: 'arn:aws:iam::123456789012:policy/team/a/pp',
+      },
     ]);
+  });
+
+  it('does NOT flag a managed policy whose ARN already carries the unprefixed name, or one recorded as a bare name', () => {
+    const state = makeState({
+      Migrated: makeResource('arn:aws:iam::123456789012:policy/mp', 'AWS::IAM::ManagedPolicy', {
+        userSuppliedName: 'mp',
+      }),
+      // Not an ARN: a policy id is always one, so nothing is read out of it.
+      Bare: makeResource('MyStack-bare', 'AWS::IAM::ManagedPolicy', { userSuppliedName: 'bare' }),
+      // The name starts with the stack name verbatim (post-v0.94 deploy).
+      Verbatim: makeResource(
+        'arn:aws:iam::123456789012:policy/MyStack-own',
+        'AWS::IAM::ManagedPolicy',
+        { userSuppliedName: 'MyStack-own' }
+      ),
+    });
+    expect(findPendingPrefixRenames('MyStack', state)).toEqual([]);
   });
 
   it('uses the supplied stackName as the prefix, not state.stackName', () => {
@@ -512,5 +557,35 @@ describe('createPrefixMigrationGate', () => {
         configurable: true,
       });
     }
+  });
+});
+
+// go-to-k/cdkd#7316: the ids the diff calculator marks as replacements.
+describe('prefixRenameIdsForPlan', () => {
+  const state = () =>
+    makeState({
+      Role: makeResource('MyStack-my-role', 'AWS::IAM::Role', { userSuppliedName: 'my-role' }),
+      Policy: makeResource(
+        'arn:aws:iam::123456789012:policy/MyStack-my-mp',
+        'AWS::IAM::ManagedPolicy',
+        { userSuppliedName: 'my-mp' }
+      ),
+      Clean: makeResource('clean-role', 'AWS::IAM::Role', { userSuppliedName: 'clean-role' }),
+    });
+
+  it('names every pending rename when the run drops the prefix (the default deploy)', () => {
+    expect(withSkipPrefix(true, () => prefixRenameIdsForPlan('MyStack', state()))).toEqual(
+      new Set(['Role', 'Policy'])
+    );
+  });
+
+  it('names none when the run keeps the legacy prefix (--prefix-user-supplied-names)', () => {
+    expect(withSkipPrefix(false, () => prefixRenameIdsForPlan('MyStack', state()))).toBeUndefined();
+  });
+
+  it('names none for a stack with nothing to rename', () => {
+    const clean = makeState({ Role: makeResource('r', 'AWS::IAM::Role', { userSuppliedName: 'r' }) });
+    expect(withSkipPrefix(true, () => prefixRenameIdsForPlan('MyStack', clean))).toBeUndefined();
+    expect(withSkipPrefix(true, () => prefixRenameIdsForPlan('MyStack', undefined))).toBeUndefined();
   });
 });

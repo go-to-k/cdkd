@@ -11,6 +11,7 @@ import {
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { recreateTargetIdsFor } from '../../recreate-target-promotion.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
+import { prefixRenameIdsForPlan } from '../../../cli/commands/prefix-migration-check.js';
 import { crossStackOutputProvenanceSource } from '../../read-provenance-sources.js';
 import type { CrossStackRead } from '../../intrinsic-resolver/context.js';
 import { buildResolverContext, maskedInputSources } from '../resolver-context.js';
@@ -258,7 +259,10 @@ export async function calculateDeployDiff(
     },
     forcedNestedChildRuns,
     // go-to-k/cdkd#6437: an `AutoScalingReplacingUpdate` replaces at plan time.
-    engine.options.updatePolicy === true
+    engine.options.updatePolicy === true,
+    // go-to-k/cdkd#7316: what a dropped stack-name prefix renames, so the plan
+    // and `--require-approval destructive` show the replacement `cdkd diff` does.
+    prefixRenameIdsForPlan(stackName, currentState)
   );
   // go-to-k/cdkd#6871: a row whose child's stack tags changed updates so the
   // child's engine runs (`cdkd diff` marks the same rows).

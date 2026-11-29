@@ -14,6 +14,7 @@ import {
   noCfnFallbackOption,
   diffUpdatePolicyOptions,
   diffReplaceResourceOption,
+  diffPrefixUserSuppliedNamesOption,
 } from '../options.js';
 import { resolveStackTagsOverride, stackTagsOption } from '../options/stack-tags.js';
 import { getLogger } from '../../utils/logger.js';
@@ -46,6 +47,7 @@ import {
 } from '../region-options.js';
 import {
   resolveApp,
+  resolveSkipPrefix,
   resolveStateBucketWithDefault,
   resolveUpdatePolicy,
   resolveUseCdkBootstrapAssets,
@@ -69,7 +71,7 @@ import {
 import { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import { makeCanonicalizePropertiesFn } from '../../provisioning/canonicalize-properties.js';
 import { planOrphanAdoption, makeSiblingClaimReader } from '../../deployment/orphan-adoption.js';
-import { explicitNamePropertyFor } from '../../provisioning/resource-name.js';
+import { explicitNamePropertyFor, withSkipPrefix } from '../../provisioning/resource-name.js';
 import { createReadOnlyAttributeHealerFactory } from '../../deployment/read-only-attribute-healer.js';
 import { readDbInstanceAvailabilityZone } from '../../provisioning/providers/rds/live-zone.js';
 import type { ResourceState, StackState } from '../../types/state.js';
@@ -219,7 +221,25 @@ class DeployRefusalPreviewError extends CdkdError {
 /**
  * Diff command implementation
  */
+/**
+ * go-to-k/cdkd#7316: the diff runs in the naming scope `cdkd deploy` sets
+ * (`withSkipPrefix`, resolved from the same flag / env / cdk.json chain), so
+ * each record the deploy's provider renames shows as its replacement
+ * (`prefixRenameIdsForPlan`). Quiet: the deprecated spellings' nag is the
+ * deploy's.
+ */
 async function diffCommand(
+  stacks: string[],
+  options: Parameters<typeof runDiff>[1] & { prefixUserSuppliedNames?: boolean }
+): Promise<void> {
+  const skipPrefix = resolveSkipPrefix({
+    prefixUserSuppliedNames: options.prefixUserSuppliedNames === true,
+    quiet: true,
+  });
+  return withSkipPrefix(skipPrefix, () => runDiff(stacks, options));
+}
+
+async function runDiff(
   stacks: string[],
   options: {
     app?: string;
@@ -890,6 +910,7 @@ export function createDiffCommand(): Command {
     .addOption(diffUpdatePolicyOptions[0]!)
     .addOption(diffUpdatePolicyOptions[1]!)
     .addOption(diffReplaceResourceOption)
+    .addOption(diffPrefixUserSuppliedNamesOption)
     .action(withErrorHandling(diffCommand));
 
   // Add options
