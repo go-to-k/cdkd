@@ -90,7 +90,11 @@ export function noteLambdaInvoked(functionArn: string, now: number = Date.now())
 }
 
 /** Whether cdkd invoked this function within the window, in any account (a cheap pre-check). */
-export function wasInvoked(region: string, functionName: string, now: number = Date.now()): boolean {
+export function wasInvoked(
+  region: string,
+  functionName: string,
+  now: number = Date.now()
+): boolean {
   return anyOpen(invokedFunctions, region, functionName, now);
 }
 
@@ -122,7 +126,11 @@ export function noteLambdaFunctionDeleted(
 }
 
 /** Whether a log-group delete needs its account resolved (a cheap pre-check). */
-export function mayHaveWindow(region: string, logGroupName: string, now: number = Date.now()): boolean {
+export function mayHaveWindow(
+  region: string,
+  logGroupName: string,
+  now: number = Date.now()
+): boolean {
   return anyOpen(groupWindows, region, logGroupName, now);
 }
 

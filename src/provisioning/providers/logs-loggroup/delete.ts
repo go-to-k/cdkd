@@ -241,7 +241,9 @@ export async function deleteAgainIfLateLambdaLogsReturn(
     } catch (error) {
       if (error instanceof ResourceNotFoundException) continue;
       const failure = describeAwsFailure(error);
-      this.logger.debug(mask(safeMsg`Late-log watch of log group ${physicalId}: ${failure.detail}`));
+      this.logger.debug(
+        mask(safeMsg`Late-log watch of log group ${physicalId}: ${failure.detail}`)
+      );
       this.logger.warn(
         mask(
           safeMsg`Log group ${physicalId} may have come back with its Lambda function's late logs: ${failure.summary}`

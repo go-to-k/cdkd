@@ -146,7 +146,7 @@ echo "    OK: both log groups exist, and the handler logs into ${USER_LOGS}"
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --force 2>&1 | tee "${DESTROY_LOG}"
-if ! grep -q 'destroyed (.* 0 errors)' "${DESTROY_LOG}"; then
+if ! sed 's/\x1b\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -q 'destroyed (.* 0 errors)'; then
   echo "FAIL: the destroy did not report 0 errors" >&2
   exit 1
 fi
