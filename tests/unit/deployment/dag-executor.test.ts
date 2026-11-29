@@ -551,6 +551,25 @@ describe('DagExecutor hold (go-to-k/cdkd#7312)', () => {
     expect(states).toEqual({ Held: 'skipped', AfterHeld: 'skipped', Gate: 'failed' });
   });
 
+  it('after one gate fails, another gate\'s dependencies still pass, whatever the insertion order', async () => {
+    const executor = new DagExecutor<null>();
+    executor.add(node('Gate1'));
+    executor.add(node('Slow'));
+    executor.add(node('Dep2', ['Slow']));
+    executor.add(node('Gate2', ['Dep2']));
+    executor.add(node('Held'));
+    executor.holdUntilReleased(isGate);
+    const ran: string[] = [];
+    await expect(
+      executor.execute(4, async (n) => {
+        ran.push(n.id);
+        if (n.id === 'Gate1') throw new Error('declined');
+        if (n.id === 'Slow') await new Promise((resolve) => setTimeout(resolve, 5));
+      })
+    ).rejects.toThrow('declined');
+    expect(ran.sort()).toEqual(['Dep2', 'Gate1', 'Gate2', 'Slow']);
+  });
+
   it('a release of a non-gate node, or after the gate failed, changes nothing', async () => {
     const executor = new DagExecutor<null>();
     executor.add(node('Held'));

@@ -134,7 +134,7 @@ export class DagExecutor<T = unknown> {
     const hold = this.hold;
     const passes = new Set<string>();
     if (hold === undefined || hold.isOpen) return { verdict: 'open', passes };
-    let verdict: 'open' | 'closed' = 'open';
+    let verdict: 'open' | 'closed' | 'failed' = 'open';
     const walk = (id: string): void => {
       if (passes.has(id)) return;
       passes.add(id);
@@ -146,9 +146,11 @@ export class DagExecutor<T = unknown> {
       if (!hold.isGate(node)) continue;
       walk(node.id);
       if (hold.released.has(node.id)) continue;
-      if (node.state === 'failed' || node.state === 'skipped') return { verdict: 'failed', passes };
-      if (node.state !== 'completed') verdict = 'closed';
+      // Finish the walk first: `passes` must hold every gate's dependencies.
+      if (node.state === 'failed' || node.state === 'skipped') verdict = 'failed';
+      else if (node.state !== 'completed' && verdict === 'open') verdict = 'closed';
     }
+    if (verdict === 'failed') return { verdict, passes };
     if (verdict === 'open') {
       hold.isOpen = true;
       hold.open();
@@ -236,7 +238,7 @@ export class DagExecutor<T = unknown> {
         // go-to-k/cdkd#7312: held nodes wait for the gate, and are skipped
         // (with what depends on them) when a gate node failed before
         // releasing them.
-        let hold = this.holdVerdict();
+        let hold!: ReturnType<DagExecutor<T>['holdVerdict']>;
         let changed = true;
         while (changed) {
           changed = false;
