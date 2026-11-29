@@ -142,4 +142,28 @@ describe('renderApprovalRequest', () => {
     expect(text).toContain('Stack S: no resource changes; its Outputs change.');
     expect(text).not.toContain('to create');
   });
+
+  // go-to-k/cdkd#7235: one question for the old copies and the Outputs change.
+  it('lists old copies above an Outputs change in one question', () => {
+    const text = renderApprovalRequest({
+      ...request('S'),
+      level: 'any-change',
+      destructiveChanges: [
+        {
+          stackName: 'S',
+          logicalId: 'Role',
+          resourceType: 'AWS::IAM::Role',
+          impact: 'WILL_DESTROY',
+          oldCopy: true,
+        },
+      ],
+      counts: { create: 0, update: 0, delete: 0 },
+      outputsOnly: true,
+    });
+    expect(text).toContain('Destructive changes:');
+    expect(text).toContain('Role');
+    expect(text).toContain(
+      'Stack S: no resource changes besides the old resources above; its Outputs change.'
+    );
+  });
 });

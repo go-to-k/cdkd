@@ -303,12 +303,14 @@ function approvalAfterTimeout(stackName: string): Error {
  * deploy with no resource change that still deletes the old copies an earlier
  * deploy left (`supersededResources`). Asked before the no-change path
  * retries their deletes; `broadening` never asks, as nothing is granted.
- * Resolves `true` once approved, so that path asks nothing more.
+ * Resolves `true` once approved, so that path asks nothing more: under
+ * `any-change`, `outputsChange` names the Outputs change in the same question.
  */
 export async function requireOldCopiesApproval(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
   state: Pick<StackState, 'supersededResources' | 'resources'>;
+  outputsChange?: boolean;
 }): Promise<boolean> {
   const level = args.options.requireApproval;
   const approve = args.options.approveDeployment;
@@ -324,6 +326,8 @@ export async function requireOldCopiesApproval(args: {
         level,
         counts: { create: 0, update: 0, delete: 0 },
         destructiveChanges: oldCopies,
+        ...(level === 'any-change' &&
+          args.outputsChange === true && { outputsOnly: true as const }),
       })
     );
   } catch (error) {

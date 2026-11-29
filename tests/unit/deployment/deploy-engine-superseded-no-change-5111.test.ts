@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import {
@@ -177,7 +178,7 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
   });
 
   it('asks one question under any-change when the Outputs change too', async () => {
-    const approveDeployment = vi.fn(async () => true);
+    const approveDeployment = vi.fn(async (_request: DeploymentApprovalRequest) => true);
     const withOutput = {
       ...template,
       Outputs: { Out: { Value: 'v' } },
@@ -189,7 +190,52 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
     // Premise: the Outputs change alone asks (`requireOutputsOnlyApproval`).
     expect(saveState.mock.calls.at(-1)?.[2]?.outputs).toEqual({ Out: 'v' });
     expect(approveDeployment).toHaveBeenCalledTimes(1);
+    // The one question names both: the old copy and the Outputs change.
+    const request = approveDeployment.mock.calls[0]![0];
+    expect(request.outputsOnly).toBe(true);
+    expect(request.destructiveChanges.map((c) => c.logicalId)).toEqual(['Tg']);
     expect(del.mock.calls.map((c) => c[1])).toEqual([OLD]);
+  });
+
+  it('does not name an Outputs change under any-change when none changes', async () => {
+    const approveDeployment = vi.fn(async (_request: DeploymentApprovalRequest) => true);
+    await makeEngine(false, { requireApproval: 'any-change', approveDeployment }).deploy(
+      STACK_NAME,
+      template
+    );
+    expect(approveDeployment).toHaveBeenCalledTimes(1);
+    const request = approveDeployment.mock.calls[0]![0];
+    expect(request.outputsOnly).toBeUndefined();
+  });
+
+  it('a no under any-change with an Outputs change deletes and saves nothing', async () => {
+    const approveDeployment = vi.fn(async () => false);
+    const withOutput = {
+      ...template,
+      Outputs: { Out: { Value: 'v' } },
+    } as unknown as CloudFormationTemplate;
+    await expect(
+      makeEngine(false, { requireApproval: 'any-change', approveDeployment }).deploy(
+        STACK_NAME,
+        withOutput
+      )
+    ).rejects.toThrow(/was not approved/);
+    expect(approveDeployment).toHaveBeenCalledTimes(1);
+    expect(del).not.toHaveBeenCalled();
+    expect(saveState.mock.calls.some((c) => (c[2] as StackState).outputs?.['Out'] === 'v')).toBe(
+      false
+    );
+  });
+
+  // go-to-k/cdkd#7258: the old copies go after the outputs resolved, as on the
+  // change path (go-to-k/cdkd#7209), so a failed outputs pass deletes none.
+  it('deletes nothing when the outputs pass fails', async () => {
+    const engine = makeEngine();
+    vi.spyOn(engine, 'outputsDeps').mockImplementation(() => {
+      throw new Error('outputs pass failed');
+    });
+    await expect(engine.deploy(STACK_NAME, template)).rejects.toThrow(/outputs pass failed/);
+    expect(del).not.toHaveBeenCalled();
   });
 
   it('--dry-run asks nothing under --require-approval', async () => {

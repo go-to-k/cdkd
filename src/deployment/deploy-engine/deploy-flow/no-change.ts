@@ -94,62 +94,6 @@ export async function deployWithoutChanges(
 ): Promise<DeployResult> {
   engine.logger.info('No changes detected. Stack is up to date.');
   startProvenanceCapture();
-  // go-to-k/cdkd#5111: an earlier deploy's superseded resources are
-  // retried by every deploy, an unchanged one included. A nested child's
-  // waits for the ROOT deploy's success, which persists the drop itself
-  // (go-to-k/cdkd#6398).
-  // go-to-k/cdkd#7017: a producer held for its consumers marks its entries,
-  // and the mark is saved below before they start.
-  // go-to-k/cdkd#7235: deleting them is destructive, so `--require-approval`
-  // asks first, and that answer covers the Outputs question below: their
-  // deletes would run before it. A dry run deletes nothing and asks nothing.
-  const oldCopiesApproved =
-    !engine.options.dryRun &&
-    (await requireOldCopiesApproval({ options: engine.options, stackName, state: currentState }));
-  const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
-  const supersededChanged = engine.options.dryRun
-    ? false
-    : queueNestedCleanup(engine, stackName, currentState, async (stillOwed) => {
-          await retryCarriedSupersededResources(
-            engine,
-            currentState,
-            await carriedNotHeldByConsumers(
-              engine,
-              stackName,
-              supersededResourcesOf(currentState).filter(stillOwed),
-              currentState.resources
-            ),
-            currentState.resources
-          );
-        })
-      ? engine.options.parentStackInfo === undefined && unmarked
-      : await retryCarriedSupersededResources(
-          engine,
-          currentState,
-          await carriedNotHeldByConsumers(
-            engine,
-            stackName,
-            supersededResourcesOf(currentState),
-            currentState.resources
-          ),
-          currentState.resources
-        );
-  // go-to-k/cdkd#7243: a nested child's old copies still owed (its pass is
-  // queued, or its own retry kept them) stay pending on the parent's row, so
-  // the next deploy runs this child again.
-  const owedCopies =
-    engine.options.parentStackInfo === undefined
-      ? 0
-      : owedOldCopies(currentState, currentState.resources);
-  // go-to-k/cdkd#7191: a carried record holding a `NoEcho` value in the clear
-  // (a pre-v11 binary wrote it) is saved, so the save's positioning masks it.
-  // After the retry above, which may have dropped a superseded one.
-  const carriedNoEchoPending = carriedRecordsHoldNoEchoPlaintext(
-    engine,
-    currentState.resources,
-    currentState.orphans,
-    supersededResourcesOf(currentState)
-  );
 
   // The diff only inspects Resources, so an Outputs-only change (a new
   // Export added because a downstream stack now references this one — its
@@ -222,6 +166,92 @@ export async function deployWithoutChanges(
               : engine.outputsRun.carriedExportAliasRefusal(outputKey, exportName),
         })
       : undefined;
+    // What the save below would write for a given merge verdict: the same
+    // derivation as `outputsToPersist` / `exportSetChanged` there (see the
+    // comments at that site), read early for the old-copy question.
+    const outputsPlan = (m: NoChangeOutputsMerge | undefined) => {
+      const bag =
+        m === undefined ? resolvedOutputs : m.kind === 'merged' ? m.outputs : persistedOutputs;
+      const names: readonly string[] | undefined =
+        m === undefined
+          ? engine.outputsRun.resolvedExportNames
+          : m.kind === 'merged'
+            ? m.exportNames
+            : undefined;
+      const exportSet = new Set(names ?? []);
+      return {
+        bag,
+        names,
+        valuesChanged: !outputMapsEqual(persistedOutputs, bag),
+        exportSetChanged:
+          names !== undefined &&
+          (currentEffectiveExports.size !== exportSet.size ||
+            [...exportSet].some((k) => !currentEffectiveExports.has(k))),
+      };
+    };
+    // go-to-k/cdkd#5111: an earlier deploy's superseded resources are
+    // retried by every deploy, an unchanged one included. A nested child's
+    // waits for the ROOT deploy's success, which persists the drop itself
+    // (go-to-k/cdkd#6398).
+    // go-to-k/cdkd#7017: a producer held for its consumers marks its entries,
+    // and the mark is saved below before they start.
+    // go-to-k/cdkd#7235: deleting them is destructive, so `--require-approval`
+    // asks first, in one question that also names an Outputs change. Hence
+    // after the outputs pass, as the change path deletes its old copies only
+    // after its outputs resolved (go-to-k/cdkd#7209).
+    // Asked from the bag before the mixed-generation re-check below, which
+    // only ever keeps the previous bag whole, so the question can over-name
+    // an Outputs change, never miss one; and that re-check still runs after
+    // these deletes' awaits, with none between it and the save.
+    const asked = outputsPlan(merge);
+    const oldCopiesApproved = await requireOldCopiesApproval({
+      options: engine.options,
+      stackName,
+      state: currentState,
+      outputsChange:
+        asked.valuesChanged || (asked.exportSetChanged && currentState.exportNames !== undefined),
+    });
+    const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
+    const supersededChanged = queueNestedCleanup(
+      engine,
+      stackName,
+      currentState,
+      async (stillOwed) => {
+        await retryCarriedSupersededResources(
+          engine,
+          currentState,
+          await carriedNotHeldByConsumers(
+            engine,
+            stackName,
+            supersededResourcesOf(currentState).filter(stillOwed),
+            currentState.resources
+          ),
+          currentState.resources
+        );
+      }
+    )
+      ? engine.options.parentStackInfo === undefined && unmarked
+      : await retryCarriedSupersededResources(
+          engine,
+          currentState,
+          await carriedNotHeldByConsumers(
+            engine,
+            stackName,
+            supersededResourcesOf(currentState),
+            currentState.resources
+          ),
+          currentState.resources
+        );
+    // go-to-k/cdkd#7191: a carried record holding a `NoEcho` value in the clear
+    // (a pre-v11 binary wrote it) is saved, so the save's positioning masks it.
+    // After the retry above, which may have dropped a superseded one.
+    const carriedNoEchoPending = carriedRecordsHoldNoEchoPlaintext(
+      engine,
+      currentState.resources,
+      currentState.orphans,
+      supersededResourcesOf(currentState)
+    );
+
     // Today's template may position only the keys THIS pass wrote. The save
     // redacts the bag again (`withParentInfo` -> `redactOutputs`), and
     // `redactByPath` returns a source leaf that is a whole secret expression
@@ -234,9 +264,9 @@ export async function deployWithoutChanges(
       }
       // The merge's own mixed-generation check read the bag BEFORE this
       // save's redaction, which can still give it a first expression (a
-      // needle recorded late, during the drain above). Re-read it as the
-      // save will write it. No await separates this check from the
-      // save's own redaction below.
+      // needle recorded late, during the drain or the old copies' deletes
+      // above). Re-read it as the save will write it. No await separates
+      // this check from the save's own redaction below.
       if (
         merge.carriedKeys.length > 0 &&
         !bagHoldsSecretExpression(persistedOutputs) &&
@@ -546,6 +576,13 @@ export async function deployWithoutChanges(
       }
     }
   }
+  // go-to-k/cdkd#7243: a nested child's old copies still owed (its pass is
+  // queued, or its own retry kept them) stay pending on the parent's row, so
+  // the next deploy runs this child again. A dry run deletes none.
+  const owedCopies =
+    engine.options.parentStackInfo === undefined
+      ? 0
+      : owedOldCopies(currentState, currentState.resources);
 
   // A clean no-change deploy is still a SUCCESSFUL deploy — drop any
   // lingering rollback journal, matching the documented "deleted on
