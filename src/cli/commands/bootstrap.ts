@@ -29,12 +29,7 @@ import { S3StateBackend } from '../../state/s3-state-backend.js';
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
 import { configureStateBucket, createStateBucket } from './bootstrap-state-bucket.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
-import {
-  ensureNoEchoMacKey,
-  partitionOfArn,
-  type NoEchoMacKeyOutcome,
-} from './bootstrap-noecho-mac-key.js';
-import { NOECHO_MAC_KEY_ALIAS } from '../../deployment/noecho-value-macs.js';
+import { reportNoEchoMacKey } from './bootstrap-noecho-mac-key.js';
 
 /**
  * Bootstrap command implementation
@@ -129,20 +124,16 @@ async function bootstrapCommand(options: {
   // Resolve bucket name: use provided value or generate default from account info
   let bucketName: string;
   let accountId: string;
-  // go-to-k/cdkd#6146: the partition of the NoEcho value MAC key's policy.
-  let partition: string;
 
   if (options.stateBucket) {
     bucketName = options.stateBucket;
     // Still need accountId for bucket policy
     const identity = await awsClients.sts.send(new GetCallerIdentityCommand({}));
     accountId = identity.Account!;
-    partition = partitionOfArn(identity.Arn);
   } else {
     logger.info('No --state-bucket specified, resolving default bucket name...');
     const identity = await awsClients.sts.send(new GetCallerIdentityCommand({}));
     accountId = identity.Account!;
-    partition = partitionOfArn(identity.Arn);
     bucketName = getDefaultStateBucketName(accountId);
     logger.info(`Using default state bucket: ${bucketName}`);
   }
@@ -250,26 +241,47 @@ async function bootstrapCommand(options: {
       }
     }
 
-    // go-to-k/cdkd#6146: the region's HMAC key for NoEcho value MACs. Before
-    // the early return below, so re-running bootstrap on an existing bucket
-    // adds it. Never fails the bootstrap (it warns).
+    // go-to-k/cdkd#7270: the NoEcho value MAC key is no longer created here
+    // (the first deploy that needs one does); an existing one is reported,
+    // with how to retire it when no stack of this bucket uses it. Before the
+    // early return below, so re-running bootstrap on an existing bucket says
+    // it. Never fails the bootstrap.
     const kmsClient = new KMSClient({
       ...awsClientDefaults({ profile: options.profile }),
       region,
       ...(options.profile && { profile: options.profile }),
     });
-    let noEchoMacKey: NoEchoMacKeyOutcome;
+    const scanS3Client = new S3Client({
+      ...awsClientDefaults({ profile: options.profile }),
+      ...s3ClientDefaults(),
+      region,
+      ...(options.profile && { profile: options.profile }),
+    });
+    const scanBackend = new S3StateBackend(
+      scanS3Client,
+      { bucket: bucketName, prefix: DEFAULT_STATE_PREFIX },
+      { region, ...(options.profile && { profile: options.profile }) }
+    );
     try {
-      noEchoMacKey = await ensureNoEchoMacKey({
+      await reportNoEchoMacKey({
         kms: kmsClient,
         region,
-        accountId,
-        partition,
+        bucketName,
+        prefix: DEFAULT_STATE_PREFIX,
+        ...(bucketExists && {
+          stacks: {
+            list: () => scanBackend.listStacks(),
+            read: async (stackName: string, stackRegion: string) =>
+              (await scanBackend.getState(stackName, stackRegion, { readOnly: true }))?.state,
+          },
+        }),
         report: (message) => logger.info(message),
-        warn: (message) => logger.warn(message),
+        debug: (message) => logger.debug(message),
       });
     } finally {
       kmsClient.destroy();
+      // The backend owns its client and may have replaced it.
+      scanBackend.destroyClient();
     }
 
     // Skip the state-bucket configuration PUTs (versioning / encryption /
@@ -370,9 +382,6 @@ async function bootstrapCommand(options: {
       logger.info(`Asset bucket: ${assetStorage.assetBucket}`);
       logger.info(`Container-asset repository: ${assetStorage.containerRepo}`);
     }
-    if (noEchoMacKey === 'created' || noEchoMacKey === 'exists') {
-      logger.info(`NoEcho value MAC key: ${NOECHO_MAC_KEY_ALIAS}`);
-    }
     logger.info(`Region: ${region}`);
     if (assetStorage) {
       logger.info(
@@ -420,8 +429,8 @@ export function createBootstrapCommand(): Command {
     .description(
       'Bootstrap cdkd by creating the S3 state bucket plus cdkd-owned asset storage ' +
         '(asset bucket + container-asset ECR repo) for the region. With --destroy, ' +
-        "tear down the region's asset storage instead. Also creates the region's HMAC KMS key " +
-        'that lets deploys tell whether a NoEcho parameter value changed (alias/cdkd-noecho-mac).'
+        "tear down the region's asset storage instead. Reports an existing NoEcho value MAC key " +
+        '(alias/cdkd-noecho-mac; deploys create it when they need it) and whether a stack uses it.'
     )
     .option(
       '--state-bucket <bucket>',

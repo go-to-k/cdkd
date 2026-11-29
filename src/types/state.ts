@@ -325,11 +325,22 @@ function carriesVersionAttestation(record: unknown): boolean {
  * `supersededResources` entry's `state`) carries `noEchoValueMacs`, so an older binary
  * refuses it with "Upgrade cdkd"; 16 otherwise, readable by older binaries.
  */
-export function stateSchemaVersionFor(state: {
+export function stateSchemaVersionFor(state: StoredRecordHolder): StateSchemaVersion {
+  const records = storedRecordsOf(state);
+  if (records.some(carriesVersionAttestation)) return STATE_SCHEMA_VERSION_CURRENT;
+  return records.some(carriesNoEchoValueMacs)
+    ? STATE_SCHEMA_VERSION_WITH_NOECHO_MACS
+    : STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS;
+}
+
+export interface StoredRecordHolder {
   resources?: unknown;
   orphans?: unknown;
   supersededResources?: unknown;
-}): StateSchemaVersion {
+}
+
+/** Every record a state holds: `resources`, an `orphans` entry's `state`, a `supersededResources` entry's `state`. */
+export function storedRecordsOf(state: StoredRecordHolder): unknown[] {
   const records: unknown[] = [];
   if (state.resources !== null && typeof state.resources === 'object') {
     records.push(...Object.values(state.resources as object));
@@ -345,10 +356,7 @@ export function stateSchemaVersionFor(state: {
       records.push((entry as { state?: unknown } | null)?.state);
     }
   }
-  if (records.some(carriesVersionAttestation)) return STATE_SCHEMA_VERSION_CURRENT;
-  return records.some(carriesNoEchoValueMacs)
-    ? STATE_SCHEMA_VERSION_WITH_NOECHO_MACS
-    : STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS;
+  return records;
 }
 
 /**

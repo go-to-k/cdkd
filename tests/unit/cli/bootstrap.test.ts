@@ -10,6 +10,8 @@ const {
   existingMarkers,
   loggerWarn,
   loggerInfo,
+  mockKmsSend,
+  mockListStacks,
 } = vi.hoisted(
   () => ({
     mockS3Send: vi.fn(),
@@ -25,8 +27,19 @@ const {
     /** The command's own logger, shared so issue #2353's lines are assertable. */
     loggerWarn: vi.fn(),
     loggerInfo: vi.fn(),
+    /** go-to-k/cdkd#7270: bootstrap's KMS calls (DescribeKey only). */
+    mockKmsSend: vi.fn(),
+    mockListStacks: vi.fn(),
   })
 );
+
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-kms')>();
+  return {
+    ...actual,
+    KMSClient: vi.fn(() => ({ send: mockKmsSend, destroy: vi.fn() })),
+  };
+});
 
 // The command resolves the state bucket's ACTUAL region before any
 // state-bucket S3 call (the bucket may live in a different region than
@@ -128,6 +141,8 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     // The probe backend releases its client through the backend, not through
     // its own reference: the backend OWNS the client and may replace it.
     destroyClient: vi.fn(),
+    listStacks: mockListStacks,
+    getState: vi.fn(async () => null),
   })),
 }));
 
@@ -179,6 +194,8 @@ function scriptStateBucket(exists: boolean): void {
 beforeEach(() => {
   vi.clearAllMocks();
   mockStsSend.mockResolvedValue({ Account: ACCOUNT });
+  mockKmsSend.mockRejectedValue(Object.assign(new Error('x'), { name: 'NotFoundException' }));
+  mockListStacks.mockResolvedValue([]);
   mockRebuildClient.mockResolvedValue(null);
   sdkChain.region = 'us-east-1';
   existingMarkers.clear();
@@ -690,5 +707,29 @@ describe('cdkd bootstrap', () => {
       expect(names).toContain(PutBucketLifecycleConfigurationCommand.name);
       expect(s3CommandNames()).not.toContain(GetBucketLifecycleConfigurationCommand.name);
     });
+  });
+});
+
+describe('cdkd bootstrap: the NoEcho value MAC key (go-to-k/cdkd#7270)', () => {
+  const kmsOps = () => mockKmsSend.mock.calls.map((c) => (c[0] as object).constructor.name);
+  const KEY_ARN = `arn:aws:kms:us-east-1:${ACCOUNT}:key/11111111-2222-3333-4444-555555555555`;
+
+  it('creates no key on a fresh account: DescribeKey only, and no state count', async () => {
+    scriptStateBucket(false);
+    await runBootstrap(['--region', 'us-east-1']);
+    expect(kmsOps()).toEqual(['DescribeKeyCommand']);
+    expect(mockListStacks).not.toHaveBeenCalled();
+  });
+
+  it('an existing key on an existing bucket: counts the bucket\'s stacks and offers the retire command', async () => {
+    scriptStateBucket(true);
+    mockKmsSend.mockResolvedValue({
+      KeyMetadata: { KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC', KeyState: 'Enabled', Arn: KEY_ARN },
+    });
+    await runBootstrap(['--region', 'us-east-1', '--no-assets']);
+    expect(kmsOps()).toEqual(['DescribeKeyCommand']);
+    expect(mockListStacks).toHaveBeenCalledTimes(1);
+    const lines = loggerInfo.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes(`schedule-key-deletion --key-id ${KEY_ARN}`))).toBe(true);
   });
 });

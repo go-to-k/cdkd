@@ -153,6 +153,16 @@ export class AssetModeResolver {
    * `cdk gc`-collectable — storage), and the CACHE, where `us-east-1` and
    * `US-EAST-1` occupied two slots and each re-probed S3.
    */
+  /**
+   * go-to-k/cdkd#7270: the mode this run already resolved for `rawRegion`, or
+   * `undefined` when nothing resolved it: never reads a marker, never creates
+   * storage. Keyed as {@link resolve} keys its cache.
+   */
+  resolved(rawRegion: string): Promise<AssetMode> | undefined {
+    if (this.useCdkBootstrapAssets) return undefined;
+    return this.cache.get(canonicalizeRegion(rawRegion));
+  }
+
   resolve(rawRegion: string): Promise<AssetMode> {
     if (this.useCdkBootstrapAssets) {
       // Explicit per-app / per-invocation legacy pin: no marker read, no
@@ -226,7 +236,7 @@ export class AssetModeResolver {
       `cdkd asset storage active for region '${region}': ` +
         `${marker.assetBucket} / ${marker.containerRepo}`
     );
-    return { mode: 'cdkd-assets', marker };
+    return { mode: 'cdkd-assets', marker, markerKey: resolvedKey };
   }
 
   /**

@@ -5,7 +5,8 @@
  * previous parameter values.
  *
  * - The MAC is KMS `GenerateMac` (`HMAC_SHA_256`) under the cdkd-managed HMAC
- *   key `cdkd bootstrap` creates ({@link NOECHO_MAC_KEY_ALIAS}). The key never
+ *   key ({@link NOECHO_MAC_KEY_ALIAS}) the first deploy needing one creates
+ *   (go-to-k/cdkd#7270; `cdkd diff` never creates it). The key never
  *   leaves KMS, so a reader of the state file cannot test a guess against a
  *   stored MAC without `kms:GenerateMac` on that key: unlike a salted hash
  *   kept in state (rejected by #3729 as a confirm oracle), nothing in state
@@ -21,7 +22,6 @@
  *   (the property is re-sent). A failure logs only the error `name`; neither a
  *   value nor a MAC ever reaches a log line or an error message.
  */
-import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { timingSafeEqual } from 'node:crypto';
 import { GenerateMacCommand, KMSClient } from '@aws-sdk/client-kms';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
@@ -36,8 +36,14 @@ import type { PassedSecretMacSources } from './masked-property-fingerprints/inpu
 import { noEchoParametersReadBy, type NoEchoPositionSources } from './secret-redaction.js';
 import { declaresNoEcho } from './noecho-declared.js';
 
-/** The alias of the HMAC key `cdkd bootstrap` creates in each region it bootstraps. */
-export const NOECHO_MAC_KEY_ALIAS = 'alias/cdkd-noecho-mac';
+import {
+  ensureNoEchoMacKeyForDeploy,
+  noteNoEchoMacKeyUsed,
+  NOECHO_MAC_KEY_ALIAS,
+  type NoEchoMacKeyStatus,
+} from './noecho-mac-key.js';
+
+export { NOECHO_MAC_KEY_ALIAS };
 
 /** The prefix of a persisted MAC: `kms-hmac-sha256:<keyArn>:<base64 mac>`. */
 const MAC_PREFIX = 'kms-hmac-sha256:';
@@ -50,6 +56,9 @@ const MAX_MESSAGE_BYTES = 4096;
 
 /** How long the run's MACs may take before the deploy goes on without them. */
 const MAC_TIMEOUT_MS = 10_000;
+
+/** How long to wait before the one retry on a key KMS has just created (go-to-k/cdkd#7270). */
+const NEW_KEY_SETTLE_MS = 2_000;
 
 /** One parameter value's MAC: the key that made it and the 32 MAC bytes. */
 export interface NoEchoMac {
@@ -422,6 +431,11 @@ export interface NoEchoValueMacsOptions {
   logger: { debug(message: string): void; info(message: string): void };
   /** Builds the KMS client; a real one in the stack's region by default. */
   client?: () => NoEchoMacClient;
+  /**
+   * go-to-k/cdkd#7270: creates the key when the first `GenerateMac` finds
+   * none (a deploy only); {@link ensureNoEchoMacKeyForDeploy} by default.
+   */
+  ensureKey?: () => Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>;
   /** `'diff'`: a failure is logged at debug in the preview's words, not the deploy's. */
   purpose?: 'deploy' | 'diff';
 }
@@ -434,21 +448,43 @@ export class NoEchoValueMacs {
   private pending: Promise<ReadonlyMap<string, NoEchoMac> | undefined> | undefined;
   private result: ReadonlyMap<string, NoEchoMac> | undefined;
   private readonly options: NoEchoValueMacsOptions;
+  /** A round found no key and was not allowed to create one. */
+  private keyMissing = false;
+  private createChained = false;
 
   constructor(options: NoEchoValueMacsOptions) {
     this.options = options;
   }
 
-  /** The run's MACs by parameter name, or `undefined` when there are none. Never rejects. */
-  macs(): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
-    this.pending ??= this.compute().then(
+  /**
+   * The run's MACs by parameter name, or `undefined` when there are none.
+   * Never rejects. go-to-k/cdkd#7270: only a caller about to create or update
+   * a resource passes `createKey` (never the plan, a `--dry-run` or `cdkd
+   * diff`), so a missing key is created by a deploy that provisions: a round
+   * that found no key without it is made again once such a caller asks.
+   */
+  macs(options: { createKey?: boolean } = {}): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
+    const createKey = options.createKey === true;
+    this.pending ??= this.track(this.compute(createKey));
+    if (createKey && !this.createChained) {
+      this.createChained = true;
+      this.pending = this.pending.then((macs) =>
+        macs === undefined && this.keyMissing ? this.track(this.compute(true)) : macs
+      );
+    }
+    return this.pending;
+  }
+
+  private track(
+    computed: Promise<ReadonlyMap<string, NoEchoMac> | undefined>
+  ): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
+    return computed.then(
       (macs) => {
         this.result = macs;
         return macs;
       },
       () => undefined
     );
-    return this.pending;
   }
 
   /** The MACs once {@link macs} has settled (the save reads them synchronously). */
@@ -456,7 +492,7 @@ export class NoEchoValueMacs {
     return this.result;
   }
 
-  private async compute(): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
+  private async compute(createKey: boolean): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
     const { values, parameters, logger, region } = this.options;
     const names = [...parameters]
       .filter((name) => Object.hasOwn(values, name) && values[name] !== undefined)
@@ -475,15 +511,80 @@ export class NoEchoValueMacs {
       if (message !== undefined) messages.push([name, message]);
     }
     if (messages.length === 0) return undefined;
+    let failure = await this.attempt(NOECHO_MAC_KEY_ALIAS, messages);
+    if (!('error' in failure)) {
+      if (failure.macs !== undefined)
+        for (const mac of failure.macs.values()) noteNoEchoMacKeyUsed(mac.keyArn);
+      return failure.macs;
+    }
+    // NotFound: no alias. KMSInvalidState: it names a key pending deletion.
+    const noUsableKey =
+      failure.error === 'NotFoundException' || failure.error === 'KMSInvalidStateException';
+    if (this.options.purpose !== 'diff' && noUsableKey) {
+      // go-to-k/cdkd#7270: no key in this account and region yet. Only a
+      // provisioning caller creates it; the plan's round says nothing.
+      if (!createKey) {
+        this.keyMissing = true;
+        return undefined;
+      }
+      // `ensureNoEchoMacKey` reports its own failure. The MACs are made with
+      // the key it names, not through an alias just created.
+      const ensured = await (
+        this.options.ensureKey ??
+        (() => ensureNoEchoMacKeyForDeploy({ region, report: (m) => logger.info(m) }))
+      )();
+      if (ensured.status !== 'created' && ensured.status !== 'exists') return undefined;
+      const keyId = ensured.keyArn ?? NOECHO_MAC_KEY_ALIAS;
+      failure = await this.attempt(keyId, messages);
+      if (
+        'error' in failure &&
+        failure.error === 'NotFoundException' &&
+        ensured.status === 'created'
+      ) {
+        // A key KMS has just created can answer NotFound for a moment.
+        await new Promise((resolve) => setTimeout(resolve, NEW_KEY_SETTLE_MS));
+        failure = await this.attempt(keyId, messages);
+      }
+      if (!('error' in failure)) {
+        if (failure.macs !== undefined)
+          for (const mac of failure.macs.values()) noteNoEchoMacKeyUsed(mac.keyArn);
+        return failure.macs;
+      }
+    }
+    const name = failure.error;
+    if (this.options.purpose === 'diff') {
+      // A read-only diff role often lacks the permission the deploy role
+      // has: the preview says so at debug and compares as before.
+      logger.debug(
+        safeMsg`cdkd diff: NoEcho value MACs unavailable (${name} from kms:GenerateMac on ${NOECHO_MAC_KEY_ALIAS} in ${region}); the preview does not compare them`
+      );
+    } else {
+      logger.info(
+        safeMsg`NoEcho value MACs unavailable (${name} from kms:GenerateMac on ${NOECHO_MAC_KEY_ALIAS} in ${region}): a write-only property a NoEcho parameter feeds is re-sent on every deploy. Grant the deploying identity kms:GenerateMac on that key to compare the values instead.`
+      );
+    }
+    return undefined;
+  }
+
+  /**
+   * One round of MACs under `keyId`: the first call resolves it to the key's
+   * ARN, the rest name that ARN, so every MAC of the run comes from the same
+   * key. `error` (a name, never a message) when the first call failed.
+   */
+  private async attempt(
+    keyId: string,
+    messages: ReadonlyArray<[string, Buffer]>
+  ): Promise<{ macs: ReadonlyMap<string, NoEchoMac> | undefined } | { error: string }> {
+    const { logger, region } = this.options;
     const client =
       this.options.client?.() ??
       (new KMSClient({ ...ambientClientDefaults(), region }) as unknown as NoEchoMacClient);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), MAC_TIMEOUT_MS);
     timer.unref?.();
-    const generate = async (keyId: string, message: Buffer): Promise<NoEchoMac | undefined> => {
+    const generate = async (id: string, message: Buffer): Promise<NoEchoMac | undefined> => {
       const out = await client.send(
-        new GenerateMacCommand({ KeyId: keyId, Message: message, MacAlgorithm: 'HMAC_SHA_256' }),
+        new GenerateMacCommand({ KeyId: id, Message: message, MacAlgorithm: 'HMAC_SHA_256' }),
         { abortSignal: abort.signal }
       );
       if (out.Mac === undefined || out.Mac.length === 0 || typeof out.KeyId !== 'string') {
@@ -492,11 +593,9 @@ export class NoEchoValueMacs {
       return { keyArn: out.KeyId, mac: Buffer.from(out.Mac) };
     };
     try {
-      // The first call resolves the alias to the key's ARN; the rest name the
-      // ARN, so every MAC of the run comes from the same key.
       const [first, ...rest] = messages;
-      const head = await generate(NOECHO_MAC_KEY_ALIAS, first![1]);
-      if (head === undefined) return undefined;
+      const head = await generate(keyId, first![1]);
+      if (head === undefined) return { macs: undefined };
       // Settled one by one: a parameter whose call failed (a throttle) has no
       // MAC, and only a property reading it loses its verdict and its entry.
       const tail = await Promise.allSettled(
@@ -527,25 +626,9 @@ export class NoEchoValueMacs {
           );
         }
       }
-      return macs;
+      return { macs };
     } catch (error) {
-      const name = errorNameOf(error, abort.signal.aborted);
-      if (this.options.purpose === 'diff') {
-        // A read-only diff role often lacks the permission the deploy role
-        // has: the preview says so at debug and compares as before.
-        logger.debug(
-          safeMsg`cdkd diff: NoEcho value MACs unavailable (${name} from kms:GenerateMac on ${NOECHO_MAC_KEY_ALIAS} in ${region}); the preview does not compare them`
-        );
-      } else if (name === 'NotFoundException') {
-        logger.debug(
-          safeMsg`NoEcho value MACs: no KMS key ${NOECHO_MAC_KEY_ALIAS} in ${region} (run ${proseQuoted(cdkdRemedy('cdkd bootstrap'))} to create it); a write-only property a NoEcho parameter feeds is re-sent on every deploy`
-        );
-      } else {
-        logger.info(
-          safeMsg`NoEcho value MACs unavailable (${name} from kms:GenerateMac on ${NOECHO_MAC_KEY_ALIAS} in ${region}): a write-only property a NoEcho parameter feeds is re-sent on every deploy. Grant the deploying identity kms:GenerateMac on that key to compare the values instead.`
-        );
-      }
-      return undefined;
+      return { error: errorNameOf(error, abort.signal.aborted) };
     } finally {
       clearTimeout(timer);
       client.destroy();

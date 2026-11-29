@@ -43,7 +43,9 @@ export async function awaitNoEchoMacsFor(
   const sources = noEchoPositionSources(engine.noEchoRun, resources, template, conditions);
   if (sources === undefined || sources.parameters.size === 0) return;
   if (noEchoParametersReadBy(declared[logicalId]?.Properties ?? {}, sources).length === 0) return;
-  await macs.macs();
+  // go-to-k/cdkd#7270: a resource is about to be provisioned, so a missing
+  // MAC key may be created.
+  await macs.macs({ createKey: true });
 }
 
 /**
@@ -127,7 +129,10 @@ export async function passedSecretMacEntriesFor(
   for (const [key, stamped] of Object.entries(stampable)) {
     const bound = await fingerprinter.passedSecretBinding(key).catch(() => undefined);
     if (bound?.fingerprint === undefined || bound.fingerprint !== stamped) continue;
-    const macs = noEchoValueMacsFor(bound.parameters, await run.noEchoMacs.macs());
+    const macs = noEchoValueMacsFor(
+      bound.parameters,
+      await run.noEchoMacs.macs({ createKey: true })
+    );
     if (macs !== undefined) entries.set(key, { fingerprint: bound.fingerprint, macs });
   }
   if (entries.size > 0) run.passedSecretMacEntries.set(logicalId, entries);

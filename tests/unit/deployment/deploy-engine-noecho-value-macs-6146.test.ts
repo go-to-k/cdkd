@@ -103,6 +103,19 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
   };
 });
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+// go-to-k/cdkd#7270: a deploy finding no key creates it; here the creation is
+// refused, so the run behaves as without a key.
+const ensureKey = vi.hoisted(() => ({ calls: 0 }));
+vi.mock('../../../src/deployment/noecho-mac-key.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/noecho-mac-key.js')>();
+  return {
+    ...actual,
+    ensureNoEchoMacKeyForDeploy: async () => {
+      ensureKey.calls++;
+      return { status: 'failed' as const };
+    },
+  };
+});
 // The REST API's schema declares `Body` write-only; every other type's lookup
 // fails (DescribeType is unavailable here), which reads as unknown.
 vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => {
@@ -134,6 +147,7 @@ beforeEach(() => {
   logs.length = 0;
   kms.constructed = 0;
   kms.calls.length = 0;
+  ensureKey.calls = 0;
   kms.fail = undefined;
   kms.failFrom = undefined;
   kms.delayMs = 0;
@@ -164,6 +178,8 @@ async function deploy(opts: {
   levels?: string[][];
   /** The provider's update throws after sending (a later call of it failed). */
   updateFails?: boolean;
+  /** go-to-k/cdkd#7270: a `--dry-run` plans and provisions nothing. */
+  dryRun?: boolean;
   /** The provider's update refuses as unsupported (the engine replaces). */
   updateUnsupported?: boolean;
   noRollback?: boolean;
@@ -234,7 +250,7 @@ async function deploy(opts: {
       validateResourceProperties: vi.fn(),
     } as never,
     {
-      dryRun: false,
+      dryRun: opts.dryRun === true,
       forceStatefulRecreation: true,
       captureObservedState: false,
       ...(opts.noRollback === true && { noRollback: true }),
@@ -365,7 +381,6 @@ describe('NoEcho value MACs on the UPDATE arm (go-to-k/cdkd#6146)', () => {
   });
 
   it.each([
-    ['the key is missing', 'NotFoundException', 'debug'],
     ['the permission is missing', 'AccessDeniedException', 'info'],
     ['KMS throttles', 'ThrottlingException', 'info'],
   ])('%s: behaves as before, logs only the error name, stamps nothing', async (_l, name, level) => {
@@ -378,11 +393,39 @@ describe('NoEcho value MACs on the UPDATE arm (go-to-k/cdkd#6146)', () => {
     expect(run.saved?.resources['R']?.noEchoValueMacs).toBeUndefined();
     const line = logs.find((l) => l.includes('NoEcho value MACs'));
     expect(line?.startsWith(level)).toBe(true);
-    expect(line).toContain(name === 'NotFoundException' ? 'no KMS key' : name);
+    expect(line).toContain(name);
+    expect(ensureKey.calls).toBe(0);
     // One failed call, never one per parameter or resource.
     expect(kms.calls).toHaveLength(1);
     expectNoValueOrMacLogged(macOf(OLD));
     expect(logs.some((l) => l.includes('kms said'))).toBe(false);
+  });
+
+  it('the key is missing and cannot be created: behaves as before, stamps nothing, one creation attempt', async () => {
+    kms.fail = { name: 'NotFoundException', message: `kms said ${OLD}` };
+    const run = await deploy({ state: stateOf({ R: record({ Token: macOf(OLD) }) }), template: template(OLD) });
+    expect(run.thrown).toBeUndefined();
+    expect(run.updated).toEqual(['R']);
+    expect(run.noEchoOnly['R']).toEqual(['Value']);
+    expect(run.saved?.resources['R']?.noEchoValueMacs).toBeUndefined();
+    // The update's round finds no key and asks for it once; the refusal
+    // leaves no MACs and no second GenerateMac.
+    expect(ensureKey.calls).toBe(1);
+    expect(kms.calls).toHaveLength(1);
+    expectNoValueOrMacLogged(macOf(OLD));
+    expect(logs.some((l) => l.includes('kms said'))).toBe(false);
+  });
+
+  it('a --dry-run finding no key creates none (go-to-k/cdkd#7270)', async () => {
+    kms.fail = { name: 'NotFoundException', message: 'x' };
+    const run = await deploy({
+      state: stateOf({ R: record({ Token: macOf(OLD) }) }),
+      template: template(NEW),
+      dryRun: true,
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.updated).toEqual([]);
+    expect(ensureKey.calls).toBe(0);
   });
 
   it('a key the provider left unsent keeps its previous MAC entry', async () => {

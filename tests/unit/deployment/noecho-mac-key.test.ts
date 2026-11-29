@@ -1,9 +1,6 @@
-/** go-to-k/cdkd#6146: `cdkd bootstrap`'s HMAC key for NoEcho value MACs. */
-import { describe, it, expect, afterEach } from 'vite-plus/test';
-import {
-  ensureNoEchoMacKey,
-  partitionOfArn,
-} from '../../../src/cli/commands/bootstrap-noecho-mac-key.js';
+/** go-to-k/cdkd#6146, go-to-k/cdkd#7270: the HMAC key for NoEcho value MACs, created by a deploy. */
+import { describe, it, expect, afterEach, vi } from 'vite-plus/test';
+import { ensureNoEchoMacKey, partitionOfArn } from '../../../src/deployment/noecho-mac-key.js';
 import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
 
 type Answer = (input: Record<string, unknown>) => unknown;
@@ -31,16 +28,16 @@ const fail = (name: string) => () => {
 async function run(answers: Record<string, Answer>) {
   const { kms, calls } = fakeKms(answers);
   const reports: string[] = [];
-  const warnings: string[] = [];
-  const outcome = await ensureNoEchoMacKey({
+  const { status, keyArn } = await ensureNoEchoMacKey({
     kms,
     region: 'us-east-1',
     accountId: '123456789012',
     partition: 'aws',
     report: (m) => reports.push(m),
-    warn: (m) => warnings.push(m),
   });
-  return { outcome, calls, reports, warnings };
+  // Every line but the creation's is a failure's.
+  const warnings = reports.filter((m) => !m.startsWith('Created the NoEcho value MAC key'));
+  return { status, keyArn, calls, reports, warnings };
 }
 
 afterEach(() => setAwsEndpointOverrideSource(undefined));
@@ -49,10 +46,15 @@ describe('ensureNoEchoMacKey', () => {
   it('creates an HMAC_256 key and the alias when none exists', async () => {
     const r = await run({
       DescribeKey: fail('NotFoundException'),
-      CreateKey: () => ({ KeyMetadata: { KeyId: 'k-1' } }),
+      CreateKey: () => ({
+        KeyMetadata: { KeyId: 'k-1', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-1' },
+      }),
       CreateAlias: () => ({}),
     });
-    expect(r.outcome).toBe('created');
+    expect(r.status).toBe('created');
+    // go-to-k/cdkd#7270: the deploy makes its MACs with the key it names.
+    expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-1');
+    expect(r.warnings).toEqual([]);
     expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey', 'CreateKey', 'CreateAlias']);
     expect(r.calls[1]!.input).toMatchObject({ KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC' });
     // Least privilege: the account's IAM policies may grant administration
@@ -77,10 +79,16 @@ describe('ensureNoEchoMacKey', () => {
   it('keeps an existing enabled HMAC key', async () => {
     const r = await run({
       DescribeKey: () => ({
-        KeyMetadata: { KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC', KeyState: 'Enabled' },
+        KeyMetadata: {
+          KeySpec: 'HMAC_256',
+          KeyUsage: 'GENERATE_VERIFY_MAC',
+          KeyState: 'Enabled',
+          Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-0',
+        },
       }),
     });
-    expect(r.outcome).toBe('exists');
+    expect(r.status).toBe('exists');
+    expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-0');
     expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey']);
   });
 
@@ -88,14 +96,14 @@ describe('ensureNoEchoMacKey', () => {
     const r = await run({
       DescribeKey: () => ({ KeyMetadata: { KeySpec: 'SYMMETRIC_DEFAULT', KeyState: 'Enabled' } }),
     });
-    expect(r.outcome).toBe('failed');
+    expect(r.status).toBe('failed');
     expect(r.warnings).toHaveLength(1);
     expect(r.calls).toHaveLength(1);
   });
 
-  it('a missing permission warns with the error name only, and the bootstrap goes on', async () => {
+  it('a missing permission warns with the error name only, and the deploy goes on', async () => {
     const r = await run({ DescribeKey: fail('AccessDeniedException') });
-    expect(r.outcome).toBe('failed');
+    expect(r.status).toBe('failed');
     expect(r.warnings[0]).toContain('AccessDeniedException');
     expect(r.warnings[0]).not.toContain('secret-role');
   });
@@ -107,14 +115,14 @@ describe('ensureNoEchoMacKey', () => {
   };
   const HMAC = { KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC', KeyState: 'Enabled' };
 
-  it('a concurrent bootstrap that won the alias: its key is kept, ours is scheduled for deletion', async () => {
+  it('a concurrent deploy that won the alias: its key is kept, ours is scheduled for deletion', async () => {
     const r = await run({
       DescribeKey: describeThen(HMAC),
       CreateKey: () => ({ KeyMetadata: { KeyId: 'k-2' } }),
       CreateAlias: fail('AlreadyExistsException'),
       ScheduleKeyDeletion: () => ({}),
     });
-    expect(r.outcome).toBe('exists');
+    expect(r.status).toBe('exists');
     expect(r.calls.map((c) => c.op)).toEqual([
       'DescribeKey',
       'CreateKey',
@@ -133,7 +141,7 @@ describe('ensureNoEchoMacKey', () => {
       CreateAlias: fail('AlreadyExistsException'),
       ScheduleKeyDeletion: () => ({}),
     });
-    expect(r.outcome).toBe('failed');
+    expect(r.status).toBe('failed');
     expect(r.warnings).toHaveLength(1);
   });
 
@@ -144,7 +152,7 @@ describe('ensureNoEchoMacKey', () => {
       CreateAlias: fail('AlreadyExistsException'),
       ScheduleKeyDeletion: fail('AccessDeniedException'),
     });
-    expect(r.outcome).toBe('exists');
+    expect(r.status).toBe('exists');
     expect(r.warnings).toHaveLength(1);
     expect(r.warnings[0]).toContain('k-4');
     expect(r.warnings[0]).toContain('AccessDeniedException');
@@ -159,12 +167,70 @@ describe('ensureNoEchoMacKey', () => {
       { CreateKey: () => ({ KeyMetadata: { KeyId: 'k-5' } }), CreateAlias: fail('AccessDeniedException'), ScheduleKeyDeletion: () => ({}) },
       'kms:CreateAlias',
     ],
-  ])('%s: warns with the step and the error name, and the bootstrap goes on', async (_l, answers, step) => {
+  ])('%s: warns with the step and the error name, and the deploy goes on', async (_l, answers, step) => {
     const r = await run({ DescribeKey: fail('NotFoundException'), ...(answers as Record<string, Answer>) });
-    expect(r.outcome).toBe('failed');
+    expect(r.status).toBe('failed');
     expect(r.warnings).toHaveLength(1);
     expect(r.warnings[0]).toContain(step);
     expect(r.warnings[0]).not.toContain('secret-role');
+  });
+
+  it('go-to-k/cdkd#7270: an alias naming a key pending deletion is pointed at a new key', async () => {
+    let describes = 0;
+    vi.useFakeTimers();
+    const pending = run({
+      DescribeKey: () =>
+        describes++ === 0
+          ? { KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion', KeyId: 'old' } }
+          : { KeyMetadata: { ...HMAC, KeyId: 'k-new', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-new' } },
+      CreateKey: () => ({ KeyMetadata: { KeyId: 'k-new', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-new' } }),
+      UpdateAlias: () => ({}),
+    });
+    await vi.advanceTimersByTimeAsync(3_001);
+    const r = await pending;
+    vi.useRealTimers();
+    expect(r.status).toBe('created');
+    expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-new');
+    expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey', 'CreateKey', 'UpdateAlias', 'DescribeKey']);
+    expect(r.calls[2]!.input).toEqual({ AliasName: 'alias/cdkd-noecho-mac', TargetKeyId: 'k-new' });
+  });
+
+  it('a concurrent replacement that won the alias keeps its key and retires ours', async () => {
+    let describes = 0;
+    vi.useFakeTimers();
+    const pending = run({
+      DescribeKey: () =>
+        describes++ === 0
+          ? { KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion', KeyId: 'old' } }
+          : { KeyMetadata: { ...HMAC, KeyId: 'k-theirs', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-theirs' } },
+      CreateKey: () => ({ KeyMetadata: { KeyId: 'k-ours' } }),
+      UpdateAlias: () => ({}),
+      ScheduleKeyDeletion: () => ({}),
+    });
+    await vi.advanceTimersByTimeAsync(3_001);
+    const r = await pending;
+    vi.useRealTimers();
+    expect(r.status).toBe('exists');
+    expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-theirs');
+    expect(r.calls.find((c) => c.op === 'ScheduleKeyDeletion')?.input).toEqual({ KeyId: 'k-ours', PendingWindowInDays: 7 });
+  });
+
+  it('a refused UpdateAlias retires the new key and fails with the step named', async () => {
+    const r = await run({
+      DescribeKey: () => ({ KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion' } }),
+      CreateKey: () => ({ KeyMetadata: { KeyId: 'k-6' } }),
+      UpdateAlias: fail('AccessDeniedException'),
+      ScheduleKeyDeletion: () => ({}),
+    });
+    expect(r.status).toBe('failed');
+    expect(r.warnings.some((w) => w.includes('kms:UpdateAlias'))).toBe(true);
+    expect(r.calls.map((c) => c.op)).toContain('ScheduleKeyDeletion');
+  });
+
+  it('a disabled key behind the alias is reported, not replaced', async () => {
+    const r = await run({ DescribeKey: () => ({ KeyMetadata: { ...HMAC, KeyState: 'Disabled' } }) });
+    expect(r.status).toBe('failed');
+    expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey']);
   });
 
   it('reads the partition off the caller ARN, aws when unreadable', () => {
@@ -177,7 +243,7 @@ describe('ensureNoEchoMacKey', () => {
   it('makes no call against an AWS Emulator target', async () => {
     setAwsEndpointOverrideSource(() => ({ endpoint: 'http://localhost:4566' }) as never);
     const r = await run({});
-    expect(r.outcome).toBe('skipped');
+    expect(r.status).toBe('skipped');
     expect(r.calls).toHaveLength(0);
   });
 });

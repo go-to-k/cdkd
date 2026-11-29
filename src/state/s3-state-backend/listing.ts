@@ -39,6 +39,7 @@ import {
   LEGACY_KEY_DEPTH,
   NEW_KEY_DEPTH,
   REGISTRY_ROOT,
+  isConditionFailure,
   isNoSuchKey,
 } from './shared.js';
 
@@ -209,6 +210,53 @@ export async function putRawObject(
       ContentType: contentType,
     })
   );
+}
+
+/**
+ * go-to-k/cdkd#7270: rewrite a raw sidecar object only if it still holds what
+ * the caller read: re-read it with its ETag, ask `rewrite` for the new body
+ * (`undefined`: leave it), and put that body `If-Match` the version read. A
+ * missing object, a refused rewrite or a version written in between is
+ * `'unchanged'`; other errors propagate.
+ */
+export async function rewriteRawObjectIfUnchanged(
+  this: S3StateBackend,
+  key: string,
+  rewrite: (body: string) => string | undefined
+): Promise<'written' | 'unchanged'> {
+  await this.ensureClientForBucket();
+  let body: string | undefined;
+  let etag: string | undefined;
+  try {
+    const response = await this.s3Client.send(
+      new GetObjectCommand({ Bucket: this.config.bucket, ...(await this.ownerParam()), Key: key })
+    );
+    body = await response.Body?.transformToString();
+    etag = response.ETag;
+  } catch (error) {
+    if (isNoSuchKey(error) || (error as { name?: string }).name === 'NotFound') return 'unchanged';
+    throw error;
+  }
+  if (body === undefined || etag === undefined) return 'unchanged';
+  const next = rewrite(body);
+  if (next === undefined) return 'unchanged';
+  try {
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.config.bucket,
+        ...(await this.ownerParam()),
+        Key: key,
+        Body: next,
+        ContentLength: Buffer.byteLength(next),
+        ContentType: 'application/json',
+        IfMatch: etag,
+      })
+    );
+    return 'written';
+  } catch (error) {
+    if (isConditionFailure(error)) return 'unchanged';
+    throw error;
+  }
 }
 
 /**

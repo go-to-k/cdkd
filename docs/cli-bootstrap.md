@@ -61,7 +61,6 @@ rules.
 | Asset bucket | `cdkd-assets-{accountId}-{region}` | One per region |
 | Container-asset ECR repository | `cdkd-container-assets-{accountId}-{region}` | One per region |
 | Bootstrap marker | `s3://{stateBucket}/cdkd-bootstrap/{region}.json` | One per region |
-| `NoEcho` value MAC key | KMS HMAC key `alias/cdkd-noecho-mac` | One per region |
 
 cdkd configures them as follows:
 
@@ -82,18 +81,6 @@ cdkd configures them as follows:
   existing bucket `cdkd bootstrap` adds the rule and keeps every rule already
   there; without the lifecycle permissions it warns and carries on.
 - The ECR repository has immutable tags.
-- The `NoEcho` value MAC key is an `HMAC_256` KMS key. Its key policy lets
-  the account's IAM policies grant `kms:GenerateMac` and the key's
-  administration, and nothing else: no `kms:VerifyMac`, no grants. A deploy calls
-  `kms:GenerateMac` on it to tell whether a `NoEcho` parameter value changed
-  since the last deploy
-  ([Comparing a value AWS does not report](state-management-secrets.md#how-a-deploy-compares-a-masked-value)).
-  Creating it needs `kms:DescribeKey`, `kms:CreateKey`, `kms:PutKeyPolicy` and
-  `kms:CreateAlias`.
-  Without them, or against an AWS Emulator, bootstrap warns and carries on,
-  and deploys keep re-sending such values. A KMS key is billed monthly; to
-  remove it, delete the alias and schedule the key's deletion. Deploys then
-  behave as before.
 
 The **bootstrap marker** is a small file in the state bucket that records the
 names of a region's asset bucket and ECR repository. A region that has a
@@ -324,12 +311,52 @@ from the marker afterwards. Three things follow from that:
   warns, says what the marker recorded, and rewrites it with the default
   names. Every other command refuses the marker.
 
+## The `NoEcho` value MAC key
+
+Bootstrap does not create a KMS key. A deploy creates the `NoEcho` value MAC
+key, `alias/cdkd-noecho-mac`, the first time it needs one in an account and
+region: when it creates or updates a resource that reads a `NoEcho` parameter
+([Comparing a value AWS does not report](state-management-secrets.md#how-a-deploy-compares-a-masked-value)).
+An app with no `NoEcho` parameter never creates one, so it costs nothing.
+
+| Key property | Value |
+| --- | --- |
+| Spec | `HMAC_256`, tagged `cdkd:purpose=noecho-value-mac` |
+| Key policy | The account's IAM policies may grant `kms:GenerateMac` and administration; no `kms:VerifyMac`, no grants |
+| Permissions to create it | `kms:DescribeKey`, `kms:CreateKey`, `kms:PutKeyPolicy`, `kms:CreateAlias` (`kms:UpdateAlias` to replace a key pending deletion) |
+| Without them, or against an AWS Emulator | The deploy logs one line and re-sends such values |
+
+A deploy that publishes assets to a region's cdkd asset storage also checks
+that region for a key no stack of the state bucket uses:
+
+| Region state | What the deploy does |
+| --- | --- |
+| Unused key | Ends by naming it with the command below. The full check runs at most once a day, cached under `~/.cache/cdkd` (or `$XDG_CACHE_HOME/cdkd`). A deploy that prints the notice first confirms the key still exists, so deleting it stops the notice at once |
+| No key, or a key a stack uses | Records `noEchoMacKeyChecked` on the region's bootstrap marker. Later deploys make no call for the check |
+| No bootstrap marker | Checks nothing |
+
+When the region already has the key, `cdkd bootstrap` reports whether any
+stack of the state bucket uses it. When none does, it prints the command that
+retires it. `cdkd destroy` prints the same when it destroys the last stack of
+the state bucket that used the key:
+
+```bash
+aws kms schedule-key-deletion --key-id <key ARN> --pending-window-in-days 7 --region <region>
+```
+
+Neither command deletes the key itself: stacks of other state buckets or
+prefixes in the account may share it. A stack that still used a deleted key
+re-sends the property once, and its next deploy creates a new key, pointing
+the alias at it when the old key is still pending deletion.
+
+Changed in v0.374.0: `cdkd bootstrap` no longer creates the key; earlier releases created it in every
+region it bootstrapped.
+
 ## Re-running bootstrap
 
 Running `cdkd bootstrap` again is safe. Without `--force`, it leaves existing
 resources untouched and creates what is missing. That makes it the way to add
-asset storage for a new region to an account that is already bootstrapped,
-and the `NoEcho` value MAC key to a region bootstrapped before it existed.
+asset storage for a new region to an account that is already bootstrapped.
 
 With `--force`, it reconfigures existing resources: it applies encryption, the
 bucket policy, the lifecycle rule and ECR tag immutability again.

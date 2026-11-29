@@ -151,9 +151,9 @@ does not report, whether the record holds a MAC of the value it was last sent.
 An RDS `MasterUserPassword` is an example of the second row: AWS never returns
 a password.
 
-**Comparing a value AWS does not report.** When the region was bootstrapped
-with `cdkd bootstrap` and the deploying identity may call `kms:GenerateMac` on
-the key `alias/cdkd-noecho-mac`, each deploy computes a KMS HMAC (`HMAC_SHA_256`)
+**Comparing a value AWS does not report.** When the deploying identity may
+call `kms:GenerateMac` on the key `alias/cdkd-noecho-mac` (the first deploy
+that needs it creates it), each deploy computes a KMS HMAC (`HMAC_SHA_256`)
 of every `NoEcho` parameter value, bound to the stack and the parameter, and
 records it for each property that was sent the value. The record holds only
 the MAC, never the value. The next deploy computes the MAC again and compares:
@@ -192,8 +192,10 @@ missing key, a missing permission, a KMS throttle or an AWS Emulator target
 never fails a deploy: it logs one line naming the error and keeps the
 behaviour without a MAC.
 
-To turn it on for an existing account, re-run `cdkd bootstrap` in each region
-and grant the deploying identity `kms:GenerateMac` on the key. A reader of the
+The first deploy that needs the key in an account and region creates it, when
+the deploying identity may call `kms:DescribeKey`, `kms:CreateKey`,
+`kms:PutKeyPolicy` and `kms:CreateAlias`; every deploy then needs
+`kms:GenerateMac` on the key. A reader of the
 state file cannot test a guess against a MAC: that needs `kms:GenerateMac` on
 the key, which reading the state bucket does not grant. Two things a reader
 does learn, from `state.json` and its older S3 versions: when a value changed

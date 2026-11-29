@@ -90,6 +90,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['listStacks', 'listing', 1],
   ['listTopLevelPrefixes', 'listing', 0],
   ['putRawObject', 'listing', 3],
+  ['rewriteRawObjectIfUnchanged', 'listing', 2],
   ['earlierStateResources', 'listing', 3],
   ['lockUnderPrefix', 'listing', 3],
   ['getRawObject', 'listing', 1],
@@ -168,6 +169,8 @@ type Spy = ReturnType<typeof vi.fn>;
 const backend = (): S3StateBackend =>
   new S3StateBackend({} as S3Client, { bucket: 'b', prefix: 'cdkd' });
 
+const rewriteFn = (body: string): string => body;
+
 describe('S3StateBackend delegators hand every argument and the result on', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -228,6 +231,11 @@ describe('S3StateBackend delegators hand every argument and the result on', () =
         listing.putRawObject as unknown as Spy,
         () => backend().putRawObject('k', 'body'),
         ['k', 'body', 'application/json'],
+      ],
+      [
+        listing.rewriteRawObjectIfUnchanged as unknown as Spy,
+        () => backend().rewriteRawObjectIfUnchanged('k', rewriteFn),
+        ['k', rewriteFn],
       ],
       [
         listing.earlierStateResources as unknown as Spy,

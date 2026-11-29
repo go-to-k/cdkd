@@ -375,6 +375,56 @@ describe('deploy preflight composition: source -> verifyBucketExists (issue #128
   );
 });
 
+describe('S3StateBackend.rewriteRawObjectIfUnchanged (go-to-k/cdkd#7270)', () => {
+  let s3Client: ReturnType<typeof makeFakeClient>;
+  let backend: S3StateBackend;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    clearBucketRegionCache();
+    const { resolveBucketRegion } = await import('../../../src/utils/aws-region-resolver.js');
+    vi.mocked(resolveBucketRegion).mockResolvedValue('us-east-1');
+    s3Client = makeFakeClient('us-east-1');
+    backend = new S3StateBackend(s3Client as unknown as S3Client, { bucket: 'b', prefix: 'cdkd' }, {
+      region: 'us-east-1',
+    });
+  });
+
+  const got = (body: string) => ({ Body: { transformToString: async () => body }, ETag: '"e1"' });
+
+  it('puts the rewritten body If-Match the version it read', async () => {
+    s3Client.send.mockResolvedValueOnce(got('{"a":1}')).mockResolvedValueOnce({});
+    expect(await backend.rewriteRawObjectIfUnchanged('k', (body) => `${body}!`)).toBe('written');
+    const put = s3Client.send.mock.calls[1]![0];
+    expect(put).toBeInstanceOf(PutObjectCommand);
+    expect(put.input).toMatchObject({ Bucket: 'b', Key: 'k', Body: '{"a":1}!', IfMatch: '"e1"' });
+  });
+
+  it('a refused rewrite, a missing object or a version written in between puts nothing', async () => {
+    s3Client.send.mockResolvedValueOnce(got('{}'));
+    expect(await backend.rewriteRawObjectIfUnchanged('k', () => undefined)).toBe('unchanged');
+    expect(s3Client.send).toHaveBeenCalledTimes(1);
+    s3Client.send.mockRejectedValueOnce(new NoSuchKey({ message: 'x', $metadata: {} }));
+    expect(await backend.rewriteRawObjectIfUnchanged('k', () => 'x')).toBe('unchanged');
+    s3Client.send
+      .mockResolvedValueOnce(got('{}'))
+      .mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'PreconditionFailed', $metadata: { httpStatusCode: 412 } }));
+    expect(await backend.rewriteRawObjectIfUnchanged('k', () => 'x')).toBe('unchanged');
+    expect(s3Client.send.mock.calls[0]![0]).toBeInstanceOf(GetObjectCommand);
+  });
+
+  it('a NotFound read is unchanged; any other failure propagates', async () => {
+    s3Client.send.mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'NotFound' }));
+    expect(await backend.rewriteRawObjectIfUnchanged('k', () => 'x')).toBe('unchanged');
+    s3Client.send.mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'AccessDenied' }));
+    await expect(backend.rewriteRawObjectIfUnchanged('k', () => 'x')).rejects.toMatchObject({ name: 'AccessDenied' });
+    s3Client.send
+      .mockResolvedValueOnce(got('{}'))
+      .mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'SlowDown' }));
+    await expect(backend.rewriteRawObjectIfUnchanged('k', () => 'x')).rejects.toMatchObject({ name: 'SlowDown' });
+  });
+});
+
 describe('S3StateBackend.ensureClientForBucket — region rebuild', () => {
   const config: StateBackendConfig = {
     bucket: 'cross-region-bucket',
