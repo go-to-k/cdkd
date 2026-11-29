@@ -79,7 +79,7 @@ live_document() {
 # A document's Principal.Service list, in the order it holds (sorted=1: sorted).
 services_of() { # document, sorted (0|1)
   jq -r --argjson sorted "$2" \
-    'fromjson | .Statement[0].Principal.Service | if type == "string" then [.] else . end |
+    '.Statement[0].Principal.Service | if type == "string" then [.] else . end |
      (if $sorted == 1 then sort else . end) | join(",")' <<<"$1"
 }
 # The baseline document the drift compares against (observed, else template).
