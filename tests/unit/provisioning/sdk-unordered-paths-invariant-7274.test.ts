@@ -17,6 +17,7 @@ import {
   withoutOrderSignificant,
 } from '../../../src/provisioning/registry-unordered-paths.js';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { bagAt } from './unordered-path-bag.js';
 import { matchesPathPrefix, orderSignificantIdArrayPaths } from '../../../src/analyzer/drift-normalize.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 
@@ -36,16 +37,6 @@ const SHAPES: ReadonlyArray<{ name: string; a: unknown; b: unknown; c: unknown }
   { name: 'object', a: { V: 'alpha', N: 1 }, b: { V: 'beta', N: 2 }, c: { V: 'gamma', N: 3 } },
 ];
 
-/** A bag holding `list` at the dotted leaf `at`; an intermediate the snapshot names is a one-element list. */
-function bagAt(at: string, list: unknown[], arrays: ReadonlySet<string>): Record<string, unknown> {
-  const segments = at.split('.');
-  let value: unknown = list;
-  for (let i = segments.length - 1; i >= 1; i--) {
-    const node: Record<string, unknown> = { [segments[i]!]: value };
-    value = arrays.has(segments.slice(0, i).join('.')) ? [node] : node;
-  }
-  return { [segments[0]!]: value };
-}
 
 describe('SDK-routed types compare schema-unordered lists as sets (go-to-k/cdkd#7274)', () => {
   it('covers the SDK population (literal floor, measured 86 types)', () => {
@@ -61,12 +52,12 @@ describe('SDK-routed types compare schema-unordered lists as sets (go-to-k/cdkd#
       for (const { name, a, b, c } of SHAPES) {
         const label = `${type} ${at} (${name})`;
         const opts = { unorderedPaths: declared, resourceType: type };
-        const baseline = bagAt(at, [a, b], arrays);
-        expect(calculateResourceDrift(baseline, bagAt(at, [b, a], arrays), opts), `${label}: reorder`).toEqual(
+        const baseline = bagAt(at.split('.'), [a, b], arrays);
+        expect(calculateResourceDrift(baseline, bagAt(at.split('.'), [b, a], arrays), opts), `${label}: reorder`).toEqual(
           []
         );
         expect(
-          calculateResourceDrift(baseline, bagAt(at, [a, c], arrays), opts).length,
+          calculateResourceDrift(baseline, bagAt(at.split('.'), [a, c], arrays), opts).length,
           `${label}: change`
         ).toBeGreaterThan(0);
       }
