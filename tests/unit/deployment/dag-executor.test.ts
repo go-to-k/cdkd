@@ -455,3 +455,80 @@ describe('DagExecutor slot-wait timing (go-to-k/cdkd#5209)', () => {
     expect(renderPhaseTimings()).toEqual([]);
   });
 });
+
+describe('DagExecutor hold (go-to-k/cdkd#7312)', () => {
+  it('starts a held node only once the gate node releases it', async () => {
+    const executor = new DagExecutor<null>();
+    executor.add(node('Held'));
+    executor.add(node('Gate'));
+    executor.add(node('AfterHeld', ['Held']));
+    executor.holdUntilReleased(['Held', 'AfterHeld'], ['Gate']);
+    const order: string[] = [];
+    await executor.execute(4, async (n) => {
+      order.push(`start ${n.id}`);
+      if (n.id === 'Gate') {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        executor.releaseGate('Gate');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push('end Gate');
+      }
+    });
+    expect(order).toEqual(['start Gate', 'start Held', 'start AfterHeld', 'end Gate']);
+  });
+
+  it('opens when a gate node completes without releasing', async () => {
+    const executor = new DagExecutor<null>();
+    executor.add(node('Held'));
+    executor.add(node('Gate'));
+    executor.holdUntilReleased(['Held'], ['Gate']);
+    const order: string[] = [];
+    await executor.execute(1, async (n) => {
+      order.push(n.id);
+    });
+    expect(order).toEqual(['Gate', 'Held']);
+    await expect(executor.holdOpened()).resolves.toBeUndefined();
+  });
+
+  it('skips held nodes and their dependents when a gate node fails unreleased', async () => {
+    const executor = new DagExecutor<null>();
+    executor.add(node('Held'));
+    executor.add(node('AfterHeld', ['Held']));
+    executor.add(node('Gate'));
+    executor.add(node('Free'));
+    executor.holdUntilReleased(['Held', 'AfterHeld'], ['Gate']);
+    const ran: string[] = [];
+    await expect(
+      executor.execute(4, async (n) => {
+        ran.push(n.id);
+        if (n.id === 'Gate') throw new Error('declined');
+      })
+    ).rejects.toThrow('declined');
+    expect(ran.sort()).toEqual(['Free', 'Gate']);
+    const states = Object.fromEntries([...executor.values()].map((n) => [n.id, n.state]));
+    expect(states).toEqual({ Held: 'skipped', AfterHeld: 'skipped', Gate: 'failed', Free: 'completed' });
+  });
+
+  it('a release after the gate failed changes nothing, and a release outside the gate is ignored', async () => {
+    const executor = new DagExecutor<null>();
+    executor.add(node('Held'));
+    executor.add(node('Gate'));
+    executor.holdUntilReleased(['Held'], ['Gate']);
+    executor.releaseGate('Held');
+    const ran: string[] = [];
+    await expect(
+      executor.execute(4, async (n) => {
+        ran.push(n.id);
+        if (n.id === 'Gate') throw new Error('declined');
+      })
+    ).rejects.toThrow('declined');
+    executor.releaseGate('Gate');
+    expect(ran).toEqual(['Gate']);
+  });
+
+  it('holds nothing and opens at once without a hold', async () => {
+    const executor = new DagExecutor<null>();
+    executor.add(node('A'));
+    await expect(executor.holdOpened()).resolves.toBeUndefined();
+    await executor.execute(1, async () => {});
+  });
+});

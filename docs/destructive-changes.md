@@ -91,8 +91,9 @@ Do you wish to deploy these changes? (y/n)
 ```
 
 Answering no fails that stack's deploy with nothing changed. A nested stack
-asks when its parent reaches it; declining fails the nested stack, and the
-parent rolls back. A stack with no destructive change deploys without a
+asks when its parent reaches it, before the parent changes anything the nested
+stack does not read from; declining fails the nested stack, and the parent
+rolls back what did change. A stack with no destructive change deploys without a
 question.
 
 To make it the default for an app, set it in `cdk.json`, where the AWS CDK CLI

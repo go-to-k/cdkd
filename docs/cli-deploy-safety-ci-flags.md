@@ -376,8 +376,11 @@ and property without the value.
 - **A nested stack** asks for its own changes when the parent reaches it. For
   `broadening` this is stricter than the AWS CDK CLI, whose deploy checks the
   root template only.
-  Declining fails the nested stack, and the parent rolls back. The nested
-  stack's `--resource-timeout` clock stops while its question is open.
+  Until each nested stack has asked, the parent changes only the resources
+  that nested stack reads from (its parameters and dependencies), so declining
+  leaves the parent's other resources untouched; the nested stack fails and
+  the parent rolls back what did change. The nested stack's
+  `--resource-timeout` clock stops while its question is open.
 - **Under `any-change`**, a parent whose only changes are nested-stack updates
   does not ask for them itself.
 - **Stacks deployed in parallel** ask one at a time.

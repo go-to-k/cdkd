@@ -5,6 +5,7 @@ import { getCurrentResourceSecrets } from '../../../deployment/resource-secrets-
 import { snapshotPassProvenance } from '../../../deployment/secret-redaction/reference-provenance.js';
 import { passedParameterClassesOf } from '../../../deployment/masked-property-fingerprints.js';
 import { getCurrentProducerRegions } from '../../../deployment/producer-regions-scope.js';
+import { getNestedApprovalRelease } from '../../../deployment/nested-approval-scope.js';
 import {
   withNestedStackContext,
   type NestedStackProviderContext,
@@ -196,6 +197,10 @@ export async function runChildDeploy(
       inheritedProducerRegions: getCurrentProducerRegions(),
       // go-to-k/cdkd#6871: this child's own, never the parent's spread value.
       stackTags,
+      // go-to-k/cdkd#7312: releases the parent's rows held for this row's
+      // approval question. Always set, so a grandchild never releases its
+      // grandparent's hold.
+      onApprovalSettled: getNestedApprovalRelease(),
       parentStackInfo: {
         parentStack: parentCtx.parentStackName,
         parentLogicalId: logicalId,
