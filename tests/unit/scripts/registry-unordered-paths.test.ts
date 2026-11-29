@@ -88,24 +88,40 @@ describe('unorderedArrayPaths (go-to-k/cdkd#7271)', () => {
     ).toEqual(['Q.L']);
   });
 
-  it('counts, and never captures, an array of arrays or an array under a map value', () => {
+  it('names an array of arrays with <item> and a map value with <key>, each list on its own answer (go-to-k/cdkd#7279)', () => {
     const result = unorderedArrayPaths({
+      definitions: {
+        Inner: { type: 'array', insertionOrder: false, items: { type: 'string' } },
+      },
       properties: {
         Matrix: {
           type: 'array',
           insertionOrder: false,
           items: { type: 'array', insertionOrder: false, items: { type: 'string' } },
         },
+        OrderedOuter: { type: 'array', items: { $ref: '#/definitions/Inner' } },
+        OrderedInner: { type: 'array', insertionOrder: false, items: { type: 'array', items: { type: 'string' } } },
         Map: {
           type: 'object',
           patternProperties: {
-            '.*': { type: 'array', insertionOrder: false, items: { type: 'string' } },
+            '.*': {
+              type: 'object',
+              properties: { Eq: { type: 'array', insertionOrder: false, items: { type: 'string' } } },
+            },
           },
         },
+        Plain: { type: 'object', additionalProperties: { type: 'array', insertionOrder: false } },
       },
     });
-    expect(result.unordered).toEqual([]);
-    expect(result.inexpressible).toBe(3);
+    expect(result.unordered.map((p) => p.join('.'))).toEqual([
+      'Map.<key>.Eq',
+      'Matrix',
+      'Matrix.<item>',
+      'OrderedInner',
+      'OrderedOuter.<item>',
+      'Plain.<key>',
+    ]);
+    expect(result.inexpressible).toBe(0);
   });
 
   it('reads an array declared by `items` alone, and a property inside an allOf branch', () => {
@@ -158,14 +174,15 @@ describe('unorderedArrayPaths (go-to-k/cdkd#7271)', () => {
 
 describe('the committed capture and snapshot (go-to-k/cdkd#7271)', () => {
   it('holds the real corpus, ListenerRule Conditions included', () => {
-    // Literal bounds near the measured 1114 types / 3411 paths / 41 unnameable
+    // Literal bounds near the measured 1118 types / 3452 paths / 0 unnameable
     // lists: a walker regression that drops paths (or a refresh that leaves
     // many more lists positional) fails here instead of shrinking the capture
     // silently. A refresh that moves past a bound re-measures and edits it.
     expect(Object.keys(capture.types).length).toBeGreaterThan(1080);
     expect(Object.values(capture.types).flat().length).toBeGreaterThan(3300);
-    expect(capture.inexpressible).toBeGreaterThan(0);
-    expect(capture.inexpressible).toBeLessThanOrEqual(60);
+    // go-to-k/cdkd#7279: every list is nameable now; a refresh that brings an
+    // unnameable property name re-measures and decides.
+    expect(capture.inexpressible).toBe(0);
     expect(capture.types['AWS::ElasticLoadBalancingV2::ListenerRule']).toContainEqual(['Conditions']);
   });
 
@@ -184,6 +201,9 @@ describe('the committed capture and snapshot (go-to-k/cdkd#7271)', () => {
   it('spells each path leaf-only and refuses a segment the dotted spelling cannot carry', () => {
     expect(driftPathOf(['Conditions', 'Values'])).toBe('Conditions.Values[]');
     expect(() => driftPathOf(['A.B'])).toThrow(/not a property name/);
+    expect(driftPathOf(['Filter', '<key>', 'Eq'])).toBe('Filter.<key>.Eq[]');
+    expect(driftPathOf(['Matrix', '<item>'])).toBe('Matrix.<item>[]');
+    expect(() => driftPathOf(['<other>'])).toThrow(/not a property name/);
     expect(() => driftPathOf([])).toThrow();
     expect(renderUnorderedPathsSnapshot({ 'AWS::X::Y': [['B'], ['A'], ['A']] })).toContain(
       '  ["AWS::X::Y", ["A[]","B[]"]],'

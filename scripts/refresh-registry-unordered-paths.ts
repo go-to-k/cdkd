@@ -19,15 +19,14 @@
  * and so does a path that any one declaration (a `oneOf` branch, a second
  * `$ref`) leaves ordered.
  *
- * A path is captured only where the drift normalizer
+ * Paths are spelled as the drift normalizer
  * (`canonicalizeUnorderedArraysAtPaths`, `src/analyzer/drift-normalize.ts`)
- * can name it: dotted property names, array elements transparent. Three shapes
- * it cannot name are left positional and only counted:
- * - an array whose element is itself an array (the walk passes a nested array
- *   through untouched, and the inner list shares the outer list's path);
- * - an array under a map value (`patternProperties` / an object
- *   `additionalProperties`): the path would carry the user's map key;
- * - a property name outside `[A-Za-z0-9_]`, which a dotted path cannot carry.
+ * reads them: property names, array elements transparent, plus two segment
+ * tokens (go-to-k/cdkd#7279): `<key>` for any key of a map
+ * (`patternProperties` / an object `additionalProperties`), and `<item>` for
+ * the elements of an array of arrays, so each inner list carries its own
+ * answer. A property name outside `[A-Za-z0-9_]` cannot be carried and is
+ * only counted (`inexpressible`), the list left positional.
  *
  * The download and unzip reuse `refresh-cfn-schemas.mjs` (origin pinned, no
  * redirect, size caps).
@@ -49,8 +48,12 @@ const MIN_TYPES = 1500;
 /** Deeper than any registry schema nests a property; a cyclic `$ref` stops here. */
 const MAX_DEPTH = 10;
 
-/** A plain property name: the only segment the drift path spelling can carry. */
-const NAMEABLE_SEGMENT = /^[A-Za-z0-9_]+$/;
+/** A map key, any of them (`MAP_KEY_SEGMENT` in `src/analyzer/drift-normalize.ts`). */
+export const MAP_KEY = '<key>';
+/** An element of an array of arrays (`NESTED_ARRAY_SEGMENT` there). */
+export const NESTED_ARRAY = '<item>';
+/** A plain property name or one of the two tokens: what the drift path spelling can carry. */
+const NAMEABLE_SEGMENT = /^(?:[A-Za-z0-9_]+|<key>|<item>)$/;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -129,76 +132,45 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
     // Unordered only when EVERY declaration says so.
     declared.set(id, { path, unordered: (prior?.unordered ?? true) && unordered });
   };
-  /**
-   * The schema at `path`. `mapped` is true beneath a map value, where nothing
-   * is nameable; there an unordered array is only counted.
-   */
-  const visit = (raw: unknown, path: string[], refs: ReadonlySet<string>, mapped: boolean): void => {
-    if (path.length > MAX_DEPTH) return;
+  /** The schema at `path`, a property or a map value. */
+  const visit = (raw: unknown, path: string[], refs: ReadonlySet<string>): void => {
     const at = deref(raw, refs);
-    if (at === undefined) return;
+    if (at !== undefined) visitResolved(at, path);
+  };
+  const visitResolved = (at: Resolved, path: string[]): void => {
+    if (path.length > MAX_DEPTH) return;
     for (const b of branches(at)) {
-      if (isArrayNode(b.node)) {
-        const unordered = b.insertionOrder === false;
-        if (mapped) {
-          if (unordered) inexpressible++;
-        } else {
-          record(path, unordered);
-        }
-        const items = deref(b.node['items'], b.refs);
-        if (items === undefined) continue;
-        if (branches(items).some((i) => isArrayNode(i.node))) {
-          // An array of arrays: neither list is nameable (header).
-          if (unordered && !mapped) {
-            record(path, false);
-            inexpressible++;
-          }
-          countNested(items);
-          continue;
-        }
-        // Elements inherit the array's path.
-        visitObject(items, path, mapped);
-      } else {
-        visitObject(b, path, mapped);
+      if (!isArrayNode(b.node)) {
+        visitObject(b, path);
+        continue;
+      }
+      record(path, b.insertionOrder === false);
+      const items = deref(b.node['items'], b.refs);
+      if (items === undefined) continue;
+      for (const item of branches(items)) {
+        // An array of arrays: each inner list is an `<item>` with its own
+        // answer. Otherwise elements inherit the array's path.
+        if (isArrayNode(item.node)) visitResolved(item, [...path, NESTED_ARRAY]);
+        else visitObject({ ...item, insertionOrder: undefined }, path);
       }
     }
   };
-  /** Count every `insertionOrder: false` array beneath an array-of-arrays element. */
-  const countNested = (at: Resolved, depth = 0): void => {
-    if (depth > MAX_DEPTH) return;
-    for (const b of branches(at)) {
-      if (isArrayNode(b.node)) {
-        if (b.insertionOrder === false) inexpressible++;
-        const items = deref(b.node['items'], b.refs);
-        if (items !== undefined) countNested(items, depth + 1);
-      }
-      for (const raw of propertySchemas(b.node)) {
-        const child = deref(raw, b.refs);
-        if (child !== undefined) countNested(child, depth + 1);
-      }
-    }
-  };
-  const propertySchemas = (node: Json): unknown[] => [
-    ...(isObject(node['properties']) ? Object.values(node['properties']) : []),
-    ...(isObject(node['patternProperties']) ? Object.values(node['patternProperties']) : []),
-    ...(isObject(node['additionalProperties']) ? [node['additionalProperties']] : []),
-  ];
-  const visitObject = (at: Resolved, path: string[], mapped: boolean): void => {
+  const visitObject = (at: Resolved, path: string[]): void => {
     for (const b of branches(at)) {
       const properties = b.node['properties'];
       if (isObject(properties)) {
-        for (const [key, raw] of Object.entries(properties)) visit(raw, [...path, key], b.refs, mapped);
+        for (const [key, raw] of Object.entries(properties)) visit(raw, [...path, key], b.refs);
       }
-      // A map's value sits under the user's key: nothing beneath is nameable.
+      // A map's value sits under the user's key: `<key>` matches any.
       const values = [
         ...(isObject(b.node['patternProperties']) ? Object.values(b.node['patternProperties']) : []),
         ...(isObject(b.node['additionalProperties']) ? [b.node['additionalProperties']] : []),
       ];
-      for (const value of values) visit(value, [...path, '<key>'], b.refs, true);
+      for (const value of values) visit(value, [...path, MAP_KEY], b.refs);
     }
   };
 
-  visitObject({ node: schema, refs: new Set(), insertionOrder: undefined }, [], false);
+  visitObject({ node: schema, refs: new Set(), insertionOrder: undefined }, []);
   const unordered = [...declared.values()]
     .filter((d) => d.unordered && d.path.length > 0)
     .map((d) => d.path)

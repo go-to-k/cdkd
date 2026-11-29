@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs';
 import { SNAPSHOT_PATH } from '../../../scripts/refresh-registry-unordered-paths.ts';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { bagAt } from './unordered-path-bag.js';
 import {
   matchesPathPrefix,
   orderSignificantIdArrayPaths,
@@ -35,19 +36,6 @@ const SHAPES: ReadonlyArray<{ name: string; a: unknown; b: unknown; c: unknown }
   { name: 'object', a: { V: 'alpha', N: 1 }, b: { V: 'beta', N: 2 }, c: { V: 'gamma', N: 3 } },
 ];
 
-/**
- * A bag holding `list` at `segments`. An intermediate segment the snapshot
- * also names is an array, so it is built as a one-element list, as AWS reads it.
- */
-function bagAt(segments: readonly string[], list: unknown[], arrays: ReadonlySet<string>): Record<string, unknown> {
-  let value: unknown = list;
-  for (let i = segments.length - 1; i >= 1; i--) {
-    const prefix = segments.slice(0, i).join('.');
-    const node: Record<string, unknown> = { [segments[i]!]: value };
-    value = arrays.has(prefix) ? [node] : node;
-  }
-  return { [segments[0]!]: value };
-}
 
 const types = Object.entries(capture.types);
 

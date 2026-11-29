@@ -27,8 +27,12 @@ const repoRoot = resolve(dirname(__filename), '..');
 const CAPTURE = resolve(repoRoot, 'tests/fixtures/cfn-registry-unordered-paths.json');
 const OUT_FILE = resolve(repoRoot, 'src/provisioning/unordered-paths-snapshot.generated.ts');
 
-/** A CloudFormation property name: the only segment the dotted spelling can carry. */
-const SEGMENT = /^[A-Za-z0-9_]+$/;
+/**
+ * A CloudFormation property name, or one of the normalizer's two segment
+ * tokens (`<key>` any map key, `<item>` an element of an array of arrays,
+ * go-to-k/cdkd#7279): the segments the dotted spelling can carry.
+ */
+const SEGMENT = /^(?:[A-Za-z0-9_]+|<key>|<item>)$/;
 
 /** One capture path in the normalizer's leaf-only spelling (`Conditions.Values[]`). */
 export function driftPathOf(segments: readonly string[]): string {

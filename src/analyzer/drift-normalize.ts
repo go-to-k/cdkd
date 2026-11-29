@@ -343,14 +343,26 @@ export function matchesPathPrefix(path: string, entries: readonly string[]): boo
  *    the phantom drift this pass exists to remove. `ElasticLoadBalancingV2::
  *    TargetGroup.Targets` is the first consumer.
  *
+ * 4. every element itself an array — an array of arrays, sorted by
+ *    {@link canonicalJson} of each inner list as it stands (go-to-k/cdkd#7279).
+ *
  * A MIXED array (strings and objects, or anything else) is left untouched, so
- * a mis-declared path can never reorder a heterogeneous list. Nested arrays are
- * also left alone: an array element that is itself an array is not descended
- * into, so `{P: [['b','a']]}` never has its INNER list sorted by a `'P'`
- * declaration. That exclusion is a deliberate decision rather than an
- * inherited accident — no CFn shape in tree is an array-of-arrays, and an
- * inner list's own order-significance is a separate question from its
- * container's, which the single declared path cannot express.
+ * a mis-declared path can never reorder a heterogeneous list.
+ *
+ * Two path SEGMENT TOKENS name what a dotted property path cannot
+ * (go-to-k/cdkd#7279), each matched one segment at a time and never by the
+ * prefix rule's string compare:
+ *
+ * - {@link MAP_KEY_SEGMENT} (`<key>`) matches any map key, so
+ *   `'Filter.<key>.Eq[]'` names the `Eq` list under every key of a
+ *   `Filter` map. A key is matched as ONE segment even when it holds a `.`
+ *   (a Cognito role-mapping key is a provider URL).
+ * - {@link NESTED_ARRAY_SEGMENT} (`<item>`) names the elements of an array of
+ *   arrays: `'Matrix.<item>[]'` is every inner list of `Matrix`. A plain entry
+ *   never reaches an inner list: `'Matrix'` (subtree) or `'Matrix[]'` sorts
+ *   the outer list only, so `{P: [['b','a']]}` keeps its INNER order unless an
+ *   `<item>` entry declares it — the inner list's order is a separate question
+ *   from its container's, and the schema answers each on its own.
  */
 export function canonicalizeUnorderedArraysAtPaths(v: unknown, paths: readonly string[]): unknown {
   if (paths.length === 0) return v;
@@ -387,17 +399,92 @@ function canonicalJson(v: unknown): string {
 const isPlainObjectElement = (el: unknown): boolean =>
   el !== null && typeof el === 'object' && !Array.isArray(el);
 
+/** A path segment matching any map key (go-to-k/cdkd#7279). */
+export const MAP_KEY_SEGMENT = '<key>';
+/** A path segment naming an element of an array of arrays (go-to-k/cdkd#7279). */
+export const NESTED_ARRAY_SEGMENT = '<item>';
+
+/** The declared paths split for the walk: plain ones, and token ones as segments. */
+interface UnorderedMatcher {
+  readonly plain: readonly string[];
+  readonly tokened: ReadonlyArray<{
+    readonly segments: readonly string[];
+    readonly leafOnly: boolean;
+  }>;
+}
+
+function unorderedMatcher(paths: readonly string[]): UnorderedMatcher {
+  const plain: string[] = [];
+  const tokened: Array<{ segments: string[]; leafOnly: boolean }> = [];
+  for (const entry of paths) {
+    const leafOnly = entry.endsWith(LEAF_ONLY_PATH_SUFFIX);
+    const base = leafOnly ? entry.slice(0, -LEAF_ONLY_PATH_SUFFIX.length) : entry;
+    const segments = base.split('.');
+    if (segments.includes(MAP_KEY_SEGMENT) || segments.includes(NESTED_ARRAY_SEGMENT)) {
+      if (base !== '') tokened.push({ segments, leafOnly });
+    } else plain.push(entry);
+  }
+  return { plain, tokened };
+}
+
+/**
+ * Whether the walk position matches a declared path. `nested` is true inside
+ * an array of arrays, where only `<item>` entries reach (see the docstring).
+ */
+function matchesUnordered(
+  path: string,
+  segments: readonly string[],
+  nested: boolean,
+  m: UnorderedMatcher
+): boolean {
+  if (!nested && matchesPathPrefix(path, m.plain)) return true;
+  for (const entry of m.tokened) {
+    const n = entry.segments.length;
+    if (entry.leafOnly ? segments.length !== n : segments.length < n) continue;
+    let ok = true;
+    for (let i = 0; i < n && ok; i++) {
+      const want = entry.segments[i]!;
+      const got = segments[i]!;
+      ok = want === MAP_KEY_SEGMENT ? got !== NESTED_ARRAY_SEGMENT : want === got;
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
 function walkUnordered(v: unknown, path: string, paths: readonly string[]): unknown {
+  return walkUnorderedAt(
+    v,
+    path,
+    path === '' ? [] : path.split('.'),
+    false,
+    unorderedMatcher(paths)
+  );
+}
+
+function walkUnorderedAt(
+  v: unknown,
+  path: string,
+  segments: readonly string[],
+  nested: boolean,
+  m: UnorderedMatcher
+): unknown {
   if (Array.isArray(v)) {
-    // Array elements inherit the parent path (indices never appear in paths),
-    // but a nested array is passed through untouched — see the docstring.
-    const mapped = v.map((el) => (Array.isArray(el) ? el : walkUnordered(el, path, paths)));
-    if (mapped.length > 1 && matchesPathPrefix(path, paths)) {
+    // Array elements inherit the parent path (indices never appear in paths);
+    // an element that is itself an array is an `<item>` (see the docstring).
+    const mapped = v.map((el) =>
+      Array.isArray(el)
+        ? m.tokened.length === 0
+          ? el
+          : walkUnorderedAt(el, path, [...segments, NESTED_ARRAY_SEGMENT], true, m)
+        : walkUnorderedAt(el, path, segments, nested, m)
+    );
+    if (mapped.length > 1 && matchesUnordered(path, segments, nested, m)) {
       if (mapped.every((el) => typeof el === 'string'))
         return [...(mapped as string[])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
       if (mapped.every((el) => typeof el === 'number' && Number.isFinite(el)))
         return [...(mapped as number[])].sort((a, b) => a - b);
-      if (mapped.every(isPlainObjectElement)) {
+      if (mapped.every(isPlainObjectElement) || mapped.every((el) => Array.isArray(el))) {
         const keyed = mapped.map((el) => ({ el, key: canonicalJson(el) }));
         keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
         return keyed.map((k) => k.el);
@@ -409,7 +496,7 @@ function walkUnordered(v: unknown, path: string, paths: readonly string[]): unkn
     if (!hasPlainPrototype(v)) return v;
     const out = nullPrototypeRecord();
     for (const [k, val] of Object.entries(v as Record<string, unknown>))
-      out[k] = walkUnordered(val, path === '' ? k : `${path}.${k}`, paths);
+      out[k] = walkUnorderedAt(val, path === '' ? k : `${path}.${k}`, [...segments, k], nested, m);
     return out;
   }
   return v;
