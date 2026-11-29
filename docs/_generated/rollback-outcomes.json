@@ -1,0 +1,356 @@
+{
+  "rows": [
+    {
+      "key": "delete",
+      "pipeline": "completed",
+      "forward": "completed CREATE",
+      "replay": "deletes the resource; drops the record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "delete-with-final-snapshot",
+      "pipeline": "completed",
+      "forward": "completed CREATE under DeletionPolicy Snapshot",
+      "replay": "takes the final snapshot (unless skipped), deletes the resource; drops the record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "orphan-flag",
+      "pipeline": "completed",
+      "forward": "any op named by `cdkd rollback --orphan`",
+      "replay": "leaves the resource; drops the record (the user asked it to leave management)",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "orphan-retain",
+      "pipeline": "completed",
+      "forward": "completed CREATE under DeletionPolicy Retain",
+      "replay": "leaves the resource; drops the record and returns an orphan record the caller saves",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "refuse-replacement-routing",
+      "pipeline": "completed",
+      "forward": "completed replacement whose old type cannot be routed",
+      "replay": "refuses (counted as a failure); leaves the record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "keep",
+        "cli": "keep"
+      }
+    },
+    {
+      "key": "restore-policies",
+      "pipeline": "completed",
+      "forward": "completed UPDATE that changed only DeletionPolicy / UpdateReplacePolicy",
+      "replay": "sends nothing; restores the previous policies on the record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "reverse-replacement",
+      "pipeline": "completed",
+      "forward": "completed replacement (old resource deleted)",
+      "replay": "re-creates the old resource, deletes the new one; records the re-created resource",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "reverse-replacement-readopt",
+      "pipeline": "completed",
+      "forward": "completed replacement that retained the old copy",
+      "replay": "deletes the new resource; points the record back at the retained old one",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "revert",
+      "pipeline": "completed",
+      "forward": "completed in-place UPDATE",
+      "replay": "updates the resource back to the previous properties; restores the previous record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "skip-absent",
+      "pipeline": "completed",
+      "forward": "UPDATE whose record is no longer in state",
+      "replay": "sends nothing; the updated resource stays as the forward left it, unrecorded",
+      "recordMatchesAws": false,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      },
+      "cliDropsAfterWarning": true
+    },
+    {
+      "key": "skip-already-done",
+      "pipeline": "completed",
+      "forward": "op a previous replay (or a manual fix) already reverted",
+      "replay": "sends nothing; leaves the record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "skip-mismatch",
+      "pipeline": "completed",
+      "forward": "CREATE whose record now names another physical id (a later attempt's)",
+      "replay": "sends nothing; leaves the record; the op's own resource is not proven gone",
+      "recordMatchesAws": false,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      },
+      "cliDropsAfterWarning": true
+    },
+    {
+      "key": "unrecoverable-delete",
+      "pipeline": "completed",
+      "forward": "completed DELETE",
+      "replay": "sends nothing (a deleted resource cannot be restored); records the skip",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "delete-failed-create",
+      "pipeline": "failed",
+      "forward": "failed CREATE that left a recorded resource",
+      "replay": "deletes the resource; drops its own record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "delete-failed-create-with-final-snapshot",
+      "pipeline": "failed",
+      "forward": "failed CREATE that left a recorded resource, under DeletionPolicy Snapshot",
+      "replay": "takes the final snapshot (unless skipped), deletes the resource; drops its own record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "orphan-failed-create-retain",
+      "pipeline": "failed",
+      "forward": "failed CREATE that left a recorded resource, under DeletionPolicy Retain",
+      "replay": "leaves the resource; drops its own record and returns an orphan record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "recreate-failed-replaced-deleted",
+      "pipeline": "failed",
+      "forward": "failed delete-first replacement of a type CloudFormation replaces delete-first",
+      "replay": "re-creates the old resource; records it",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "revert-failed-update",
+      "pipeline": "failed",
+      "forward": "failed UPDATE, partly applied",
+      "replay": "updates the resource to the previous properties; restores the previous record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "skip-failed-absent",
+      "pipeline": "failed",
+      "forward": "failed UPDATE with no previous state, or no record",
+      "replay": "sends nothing; records the skip",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "skip-failed-mismatch",
+      "pipeline": "failed",
+      "forward": "failed CREATE whose recorded physical id the record no longer names",
+      "replay": "sends nothing (nothing deleted); records the skip",
+      "recordMatchesAws": false,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      },
+      "cliDropsAfterWarning": true
+    },
+    {
+      "key": "skip-failed-noop",
+      "pipeline": "failed",
+      "forward": "failed DELETE (the resource is still in place), or an op already handled",
+      "replay": "sends nothing; leaves the record",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "drop",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "skip-failed-replaced-deleted",
+      "pipeline": "failed",
+      "forward": "failed delete-first replacement: the old resource is gone, the new one never came up",
+      "replay": "sends nothing; records the skip",
+      "recordMatchesAws": false,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      },
+      "cliDropsAfterWarning": true
+    },
+    {
+      "key": "skip-failed-superseded",
+      "pipeline": "failed",
+      "forward": "failed CREATE whose proven orphan later activity may own",
+      "replay": "sends nothing (nothing deleted); records the skip",
+      "recordMatchesAws": false,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      },
+      "cliDropsAfterWarning": true
+    },
+    {
+      "key": "skip-failed-type-change",
+      "pipeline": "failed",
+      "forward": "failed UPDATE that changed the Type (no in-place revert exists)",
+      "replay": "sends nothing; records the skip",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "skip-failed-unknown",
+      "pipeline": "failed",
+      "forward": "failed CREATE that recorded no physical id (not applied, as far as cdkd knows)",
+      "replay": "sends nothing; records the skip",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "keep",
+        "cli": "drop"
+      }
+    },
+    {
+      "key": "interrupted",
+      "pipeline": "any",
+      "forward": "any op the replay had not reached when interrupted (Ctrl-C)",
+      "replay": "stops; every unreached op stays pending, its record as the forward left it",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "keep",
+        "cli": "keep"
+      }
+    },
+    {
+      "key": "thrown",
+      "pipeline": "any",
+      "forward": "any op whose replay call AWS refuses",
+      "replay": "counts a failure; leaves the record as it was",
+      "recordMatchesAws": true,
+      "journal": {
+        "auto": "keep",
+        "cli": "keep"
+      }
+    }
+  ],
+  "resultFields": [
+    {
+      "field": "deletedOutsideOps",
+      "meaning": "the skipped ops AWS reports gone: the skip already printed the remedy"
+    },
+    {
+      "field": "failures",
+      "meaning": "a replay call threw: both callers keep the journal"
+    },
+    {
+      "field": "interrupted",
+      "meaning": "a Ctrl-C stopped the replay: both callers keep the journal"
+    },
+    {
+      "field": "leftInPlace",
+      "meaning": "proven-orphan deletes that left part of what they wrote: handled, counted in warnings"
+    },
+    {
+      "field": "orphaned",
+      "meaning": "resources left in AWS under DeletionPolicy Retain: both callers save them on `StackState.orphans`"
+    },
+    {
+      "field": "regeneratedSecrets",
+      "meaning": "secrets whose revert regenerated their value: later failed-op reverts read the new value"
+    },
+    {
+      "field": "remainingFailedOps",
+      "meaning": "failed ops still pending: both callers keep them on the segment"
+    },
+    {
+      "field": "revisionMoves",
+      "meaning": "revision types whose revert registered a new revision: the save moves the stack's recorded outputs"
+    },
+    {
+      "field": "rolledBackCreates",
+      "meaning": "CREATEs taken back: the caller retires each logical id's name generation"
+    },
+    {
+      "field": "skipped",
+      "meaning": "ops left as the failed deploy left them: the automatic rollback keeps the journal, `cdkd rollback` pops after the warning"
+    },
+    {
+      "field": "skippedOps",
+      "meaning": "the failed ops counted in `skipped`: handled, out of the journal"
+    },
+    {
+      "field": "warnings",
+      "meaning": "a skip or a survivor warning: maps to exit 2; keeps nothing on its own"
+    }
+  ]
+}
