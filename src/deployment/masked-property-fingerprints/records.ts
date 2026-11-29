@@ -6,6 +6,7 @@ import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
  */
 import {
   MIN_NEEDLE_LENGTH,
+  containsCarriedSubFloorText,
   printingCorpusOf,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
@@ -213,8 +214,16 @@ export function possiblyMaskedKeys(
   // walk masks a leaf holding one beside a value-bearing part, and the plan
   // reads that mask as unchanged only through the key's input fingerprint.
   // Computing a fingerprint for a key that is not masked costs a hash.
+  // ...and one an ancestor pass held (go-to-k/cdkd#7288): two levels below
+  // the stack that resolved it, no bag holds it, only the set carried with
+  // the mark, and the key then took no input fingerprint.
   const wholeShortLeaf = (value: unknown): boolean => {
-    if (typeof value === 'string') return short.some((needle) => value.includes(needle));
+    if (typeof value === 'string') {
+      return (
+        short.some((needle) => value.includes(needle)) ||
+        corpora.some((corpus) => corpus !== undefined && containsCarriedSubFloorText(value, corpus))
+      );
+    }
     if (Array.isArray(value)) return value.some(wholeShortLeaf);
     if (isPlainObject(value)) return Object.values(value).some(wholeShortLeaf);
     return false;

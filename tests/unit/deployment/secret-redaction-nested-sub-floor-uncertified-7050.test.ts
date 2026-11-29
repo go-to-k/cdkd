@@ -314,6 +314,8 @@ async function deployChild(
   await engine
     .deploy('s', {
       Parameters: { X: { Type: 'String' } },
+      // Declared, as CloudFormation requires of a condition an `Fn::If` names.
+      Conditions: { Off: { 'Fn::Equals': ['a', 'b'] } },
       Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q', Value: node } } },
     } as never)
     .catch((e: unknown) => {
@@ -483,4 +485,45 @@ describe('a grandchild below an EMPTY middle row bag keeps none of the pin (go-t
       expect([shape, exposed(record)]).toEqual([shape, false]);
     }
   });
+});
+
+// go-to-k/cdkd#7288: the same redeploy one level further down. The middle
+// passes `X` on as `{Ref: X}`; its bag carries the pin only in the set handed
+// down with the mark, so the save stamped no input fingerprint on a masked
+// key and `Select[0] over Split` planned an UPDATE on every deploy.
+describe('a grandchild reading a sub-floor-marked parameter the middle passed on redeploys with NO_CHANGE (go-to-k/cdkd#7288)', () => {
+  async function middleBag(): Promise<RecordedSecretValues> {
+    const parent = await parentRow('state-derived recorder');
+    const bag: RecordedSecretValues = new Map();
+    inheritNestedStackParameterAssociations(bag, parent);
+    const source = { TemplateURL: TEMPLATE_URL, Parameters: { X: { Ref: 'X' } } };
+    const resolved = (await new IntrinsicFunctionResolver('us-east-1').resolve(
+      source,
+      contextFor({ X: VALUE }, bag, parent) as never
+    )) as { Parameters: Record<string, unknown> };
+    recordNestedStackParameterExpressions(bag, NESTED, resolved, source);
+    // Premise: the pin is in no entry of the middle's bag.
+    expect(bag.has(PIN)).toBe(false);
+    return bag;
+  }
+  // ...and an `Fn::If` whose selected literal spells the pin's text beside a
+  // read of the marked parameter in the branch it does not take.
+  const DEPTH_SHAPES: Record<string, unknown> = {
+    ...SHAPES,
+    'If Off (literal holding the pin)': { 'Fn::If': ['Off', { Ref: 'X' }, `e${PIN}x`] },
+  };
+  for (const [shape, node] of Object.entries(DEPTH_SHAPES)) {
+    for (const passed of ['secret', 'clean'] as const) {
+      it(`${shape} (passed as ${passed})`, async () => {
+        const middle = await middleBag();
+        const created = await deployChild({}, node, middle, passed);
+        expect(created.thrown).toBeUndefined();
+        expect(exposed(created.persisted)).toBe(false);
+        const same = await deployChild({ Q: structuredClone(created.persisted) }, node, middle, passed);
+        expect(same.thrown).toBeUndefined();
+        expect([shape, same.diff?.get('Q')?.changeType]).toEqual([shape, 'NO_CHANGE']);
+        expect(same.calls).toEqual([]);
+      });
+    }
+  }
 });

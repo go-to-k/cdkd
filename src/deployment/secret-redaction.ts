@@ -156,6 +156,8 @@ export {
   nestedStackRowTagSpellingOf,
   carriesInheritedRedaction,
   carriesSubFloorEvidence,
+  containsCarriedSubFloorText,
+  isCarriedSubFloorText,
   inheritNestedStackParameterAssociations,
   inheritedParameterExpression,
   inheritedRenderedToken,

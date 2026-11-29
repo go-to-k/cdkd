@@ -40,6 +40,7 @@ import { dynamicReferenceOpeners } from '../secret-redaction/recorded-secrecy.js
 import { createHash } from 'node:crypto';
 import {
   MIN_NEEDLE_LENGTH,
+  isCarriedSubFloorText,
   printingCorpusOf,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
@@ -75,6 +76,9 @@ export function publicReferencesOf(
     if (value !== undefined) {
       for (const corpus of [bag, ...corpora]) {
         if (corpus === undefined) continue;
+        // ...or to a short secret an ancestor held (go-to-k/cdkd#7288): two
+        // levels below the stack that resolved it, no bag holds it as a key.
+        if (isCarriedSubFloorText(value, corpus)) return undefined;
         for (const needle of printingCorpusOf(corpus).keys()) {
           if (needle.length === 0) continue;
           if (needle === value || (needle.length >= MIN_NEEDLE_LENGTH && value.includes(needle))) {

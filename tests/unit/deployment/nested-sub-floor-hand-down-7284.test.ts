@@ -24,6 +24,8 @@ import {
   recordLogOnlyValue,
 } from '../../../src/deployment/secret-redaction.js';
 import type { RecordedSecretValues } from '../../../src/deployment/secret-redaction.js';
+import { recordProvenPublicExpression } from '../../../src/deployment/secret-redaction/mask-only.js';
+import { publicReferencesOf } from '../../../src/deployment/masked-property-fingerprints/public-references.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { resolveOutputs } from '../../../src/deployment/deploy-engine/outputs.js';
@@ -142,5 +144,26 @@ describe('what the carried set holds, and what an answer outside it is (go-to-k/
     expect(keepsInheritedSubFloorText(['plain', 7], carriedOnly())).toBe(true);
     expect(keepsInheritedSubFloorText(['plain', 'gc-{{resolve:ssm:/app/pin}}'], carriedOnly())).toBe(false);
     expect(keepsInheritedSubFloorText('xq7', carriedOnly())).toBe(true);
+  });
+});
+
+// go-to-k/cdkd#7288 review: a proven-public `ssm` value EQUAL to a short secret
+// an ancestor held has no hash recorded -- a 1-3 character value is
+// brute-forced from one -- whether the pin is a key of the bag (depth 2) or
+// only in the set carried with the mark (depth 3).
+describe('a public ssm value equal to a carried short secret is never hashed (go-to-k/cdkd#7288)', () => {
+  const TOKEN = '{{resolve:ssm:/app/public}}';
+  it('refuses the carried twin of a bag key, and keeps an unrelated value', () => {
+    const asKey: RecordedSecretValues = new Map([['q7', '{{resolve:ssm-secure:/app/pin}}']]);
+    recordProvenPublicExpression(asKey, TOKEN, 'q7');
+    expect(publicReferencesOf(asKey)(TOKEN)).toBeUndefined();
+
+    const carried = carriedOnly();
+    recordProvenPublicExpression(carried, TOKEN, 'q7');
+    expect(publicReferencesOf(carried)(TOKEN)).toBeUndefined();
+
+    const other = carriedOnly();
+    recordProvenPublicExpression(other, TOKEN, 'public-value');
+    expect(publicReferencesOf(other)(TOKEN)).toEqual({ value: 'public-value' });
   });
 });
