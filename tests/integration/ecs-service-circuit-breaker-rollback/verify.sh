@@ -18,6 +18,8 @@
 #      breaker was on before the rollback command and off after it.
 #   4. Deploy the update without the failing queue. Assert the breaker is on
 #      (the forward path still applies it).
+#   4b. Deploy the base template again. Assert the breaker stays on (a forward
+#      removal keeps it, as CloudFormation does) and 100/200 is applied.
 #   5. Destroy + assert the service, the cluster and the cdkd state are gone.
 #
 # Required env vars:
@@ -196,6 +198,19 @@ CFG_P4="$(deployment_config "${SVC}")"
 echo "    breaker enable|rollback|min|max (Phase 4): ${CFG_P4}"
 if [ "${CFG_P4}" != "True|True|50|150" ]; then
   echo "FAIL: the update did not reach AWS, got '${CFG_P4}'" >&2
+  exit 1
+fi
+
+# --- Phase 4b: a forward deploy that drops the breaker keeps it ---------
+# CloudFormation parity (measured): a forward update omitting the breaker
+# leaves it enabled; only a rollback turns it off.
+echo "==> Phase 4b: deploy the base template again (forward removal keeps the breaker)"
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CFG_P4B="$(deployment_config "${SVC}")"
+echo "    breaker enable|rollback|min|max (Phase 4b): ${CFG_P4B}"
+if [ "${CFG_P4B}" != "True|True|100|200" ]; then
+  echo "FAIL: a forward deploy dropping the breaker must keep it (CloudFormation parity) and apply 100/200, got '${CFG_P4B}'" >&2
   exit 1
 fi
 

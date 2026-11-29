@@ -223,4 +223,52 @@ describe('ECS Service rollback restores a circuit breaker the failed deploy adde
     expect(sent['deploymentCircuitBreaker']).toEqual({ enable: false, rollback: false });
     expect(Object.keys(sent['deploymentCircuitBreaker'] as object)).toEqual(['enable', 'rollback']);
   });
+
+  it.each([['***'], ['{{resolve:ssm:/x}}'], ['SOMETHING_ELSE']])(
+    'a ThresholdConfiguration.Type outside ThresholdType (%s) is never sent',
+    async (type) => {
+      const snapshot = observedSnapshot();
+      (
+        (snapshot['DeploymentConfiguration'] as Record<string, unknown>)[
+          'DeploymentCircuitBreaker'
+        ] as Record<string, unknown>
+      )['ThresholdConfiguration'] = { Type: type, Value: 50 };
+
+      const sent = await sentDeploymentConfiguration(restoredTemplate(), failedDeployRecord(), {
+        replayingState: true,
+        restoredObservedProperties: snapshot,
+      });
+
+      expect(sent['deploymentCircuitBreaker']).toEqual({
+        enable: false,
+        rollback: false,
+        resetOnHealthyTask: true,
+      });
+    }
+  );
+
+  it('an optional member the failed deploy declared but the snapshot lacks gets the AWS default', async () => {
+    const prev = failedDeployRecord();
+    (prev['DeploymentConfiguration'] as Record<string, unknown>)['DeploymentCircuitBreaker'] = {
+      Enable: true,
+      Rollback: true,
+      ResetOnHealthyTask: false,
+      ThresholdConfiguration: { Type: 'COUNT', Value: 3 },
+    };
+
+    const sent = await sentDeploymentConfiguration(restoredTemplate(), prev, {
+      replayingState: true,
+      restoredObservedProperties: {
+        DeploymentConfiguration: { DeploymentCircuitBreaker: { Enable: false, Rollback: false } },
+      },
+    });
+
+    // Omitted, UpdateService would keep the failed deploy's `false` / {COUNT, 3}.
+    expect(sent['deploymentCircuitBreaker']).toEqual({
+      enable: false,
+      rollback: false,
+      resetOnHealthyTask: true,
+      thresholdConfiguration: { type: 'BOUNDED_PERCENT', value: 50 },
+    });
+  });
 });

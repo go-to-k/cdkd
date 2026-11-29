@@ -22,6 +22,7 @@ import type {
   MonitoringConfiguration,
   ThresholdConfiguration,
 } from '@aws-sdk/client-ecs';
+import { ThresholdType } from '@aws-sdk/client-ecs';
 import { pascalToCamelCaseKeys } from '../agentcore-case-convert.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
@@ -233,6 +234,8 @@ export function resolveDeploymentConfiguration(
   };
 }
 
+const THRESHOLD_TYPES: ReadonlySet<unknown> = new Set(Object.values(ThresholdType));
+
 /** What a rollback revert hands {@link resolveDeploymentConfiguration}. */
 export interface RollbackBreakerRestore {
   /** `UpdateContext.restoredObservedProperties`: AWS's reading after the restored record's deploy. */
@@ -252,11 +255,18 @@ export interface RollbackBreakerRestore {
  * `{enable: false, rollback: false}` after `UPDATE_ROLLBACK_COMPLETE`), so the
  * revert sends the breaker AWS reported for the restored record. Only a
  * snapshot whose `Enable` and `Rollback` are both booleans is used; an optional
- * member is copied only when well formed. Without a usable snapshot the
- * breaker the failed deploy applied stays, and the revert says so.
+ * member is copied only when well formed (a `ThresholdConfiguration.Type` only
+ * when it is one of the SDK's `ThresholdType` values). An optional member the
+ * snapshot lacks but the failed deploy declared gets the AWS default, as the
+ * #1861 removal reset sends: omitted, `UpdateService` would keep the failed
+ * deploy's value. Without a usable snapshot the breaker the failed deploy
+ * applied stays, and the revert says so.
  *
  * A previous side declaring no breaker either changes nothing: the failed
- * deploy did not touch it.
+ * deploy did not touch it. Out of scope: a restored template with no
+ * `DeploymentConfiguration` at all (the caller's `desired` gate). CDK's ECS
+ * services always emit the block, and what `UpdateService` does with a
+ * breaker-only block was not measured.
  */
 function restoreRolledBackBreaker(
   desired: DeploymentConfiguration,
@@ -285,20 +295,32 @@ function restoreRolledBackBreaker(
     return desired;
   }
 
-  const resetOnHealthyTask = observed['ResetOnHealthyTask'];
+  const observedReset = observed['ResetOnHealthyTask'];
   const threshold = observed['ThresholdConfiguration'];
-  const thresholdConfiguration =
+  const observedThreshold =
     isPlainCfnObject(threshold) &&
-    typeof threshold['Type'] === 'string' &&
+    THRESHOLD_TYPES.has(threshold['Type']) &&
     typeof threshold['Value'] === 'number'
       ? ({ type: threshold['Type'], value: threshold['Value'] } as ThresholdConfiguration)
       : undefined;
+  const failedBreaker = isPlainCfnObject(previousBreaker) ? previousBreaker : {};
+  const resetOnHealthyTask =
+    typeof observedReset === 'boolean'
+      ? observedReset
+      : failedBreaker['ResetOnHealthyTask'] !== undefined
+        ? CIRCUIT_BREAKER_RESET_ON_HEALTHY_TASK_DEFAULT
+        : undefined;
+  const thresholdConfiguration =
+    observedThreshold ??
+    (failedBreaker['ThresholdConfiguration'] !== undefined
+      ? { ...CIRCUIT_BREAKER_THRESHOLD_CONFIGURATION_DEFAULT }
+      : undefined);
   return {
     ...desired,
     deploymentCircuitBreaker: {
       enable: observed['Enable'],
       rollback: observed['Rollback'],
-      ...(typeof resetOnHealthyTask === 'boolean' ? { resetOnHealthyTask } : {}),
+      ...(resetOnHealthyTask !== undefined ? { resetOnHealthyTask } : {}),
       ...(thresholdConfiguration ? { thresholdConfiguration } : {}),
     },
   };
