@@ -386,6 +386,12 @@ const ec2Cases: Case[] = [
     }),
   },
   {
+    wrap: 'Failed to delete SubnetNetworkAclAssociation Res',
+    run: ec2Delete('AWS::EC2::SubnetNetworkAclAssociation', 'aclassoc-1', {
+      NetworkAclId: 'acl-1',
+    }),
+  },
+  {
     wrap: 'Failed to update EC2 resource Res',
     run: ec2Update(
       'AWS::EC2::EIP',
@@ -496,9 +502,9 @@ describe('tail-c provider wraps withhold AWS text (#2319)', () => {
       .join('\n');
     // Minus one: `wrapDeleteError`'s own call into `wrapCaughtError`.
     const ec2Wraps = (ec2Source.match(/this\.wrap(Caught|Delete)Error\(/g) ?? []).length - 1;
-    expect(ec2Wraps).toBe(41);
+    expect(ec2Wraps).toBe(42);
     expect(new Set(ec2Cases.map((c) => c.wrap)).size).toBe(ec2Wraps - 3);
-    expect(ec2Cases).toHaveLength(40);
+    expect(ec2Cases).toHaveLength(41);
     expect(otherCases).toHaveLength(9);
   });
 
@@ -578,9 +584,9 @@ describe('tail-c provider wraps withhold AWS text (#2319)', () => {
   // deleted"; the mark keeps the record (only the typed not-found means gone).
   const deleteCases = cases.filter((c) => /^Failed to (delete|terminate) /.test(c.wrap));
   it('covers every delete wrap', () => {
-    // 14 EC2 delete wraps plus the two updates reaching one, and one each for
+    // 15 EC2 delete wraps plus the two updates reaching one, and one each for
     // DynamoDB, ASG and Cognito.
-    expect(deleteCases).toHaveLength(19);
+    expect(deleteCases).toHaveLength(20);
   });
 
   it.each(deleteCases)('$wrap: a foreign NotFound is marked not gone', async (c) => {
