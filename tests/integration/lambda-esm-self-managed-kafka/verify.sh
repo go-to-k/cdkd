@@ -32,7 +32,7 @@
 #      config and the LoggingConfig leave the template. Assert AWS reset them
 #      as CloudFormation does: BatchSize 100, no poller config, no LoggingConfig
 #      (issue #1160). It declares MaximumRetryAttempts / MaximumRecordAgeInSeconds
-#      as -1 too, which AWS requires when leaving provisioned mode (issue #7301).
+#      as -1 too, a shape AWS accepts when leaving provisioned mode (issue #7301).
 #   2d. Re-deploy with CDKD_TEST_ESM_TOPIC=true too: the topic changes, which
 #      UpdateEventSourceMapping cannot carry and CloudFormation refuses. Assert
 #      the deploy FAILS naming Topics, and AWS keeps the mapping and its topic

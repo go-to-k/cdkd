@@ -54,8 +54,8 @@ import {
  * drops `batchSize`, the poller config and the `LoggingConfig` the UPDATE phase
  * added. CloudFormation resets them (BatchSize 100, `LoggingConfig: {}`,
  * `ProvisionedPollerConfig: {}`); cdkd used to leave all three live. It also
- * declares `MaximumRetryAttempts` / `MaximumRecordAgeInSeconds` as -1: AWS
- * refuses leaving provisioned mode while the kept 3 / 3600 are held (#7301).
+ * declares `MaximumRetryAttempts` / `MaximumRecordAgeInSeconds` as -1, which AWS
+ * accepts on leaving provisioned mode; with the kept 3 / 3600 it refuses (#7301).
  *
  * Issue #5356, in every phase: a declared `MaximumBatchingWindowInSeconds: 0`
  * (cdkd dropped it on create, leaving AWS's 500 ms default, which reads back
