@@ -85,6 +85,8 @@ describe('string policy list order (#7264)', () => {
     expect(drift('{not json', '{not json')).toEqual([]);
     expect(drift('{not json', doc(stmt()))).toHaveLength(1);
     expect(drift(doc(stmt()), 'garbage')).toHaveLength(1);
+    expect(drift('{a', '{b')).toHaveLength(1);
+    expect(stringPoliciesEqual('{a', '{b')).toBe(false);
   });
 
   it('compares a JSON string that is no policy document as a string', () => {
