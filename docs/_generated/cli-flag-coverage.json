@@ -3410,6 +3410,7 @@
     "--compute-environment",
     "--compute-environments",
     "--compute-resources",
+    "--conditions",
     "--configuration",
     "--configuration-profile-id",
     "--configuration-profile-identifier",

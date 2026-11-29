@@ -78,7 +78,7 @@ import {
   readCurrentState,
   maskDeployedNonAttributeKeys,
 } from './cloud-control/read.js';
-import { rdsOptionGroupDriftUnorderedPaths } from './rds-option-group-patch.js';
+import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { enrichResourceAttributes } from './cloud-control/enrich.js';
 import {
   buildCodeDeployAliasClients,
@@ -572,12 +572,14 @@ export class CloudControlProvider implements ResourceProvider {
   }
 
   /**
-   * Unordered drift arrays of a Cloud Control-routed record. Only
-   * `AWS::RDS::OptionGroup` declares any (go-to-k/cdkd#7238): RDS lists an
-   * option's settings in its own order, which changes after a modify.
+   * Unordered drift arrays of a Cloud Control-routed record: every array its
+   * registry schema marks `insertionOrder: false`, read from a committed
+   * snapshot (go-to-k/cdkd#7271; it covers `AWS::RDS::OptionGroup`'s option,
+   * setting and membership lists, #7238). Lists the schema leaves ordered stay
+   * positional.
    */
   getDriftUnorderedPaths(resourceType: string): string[] {
-    return rdsOptionGroupDriftUnorderedPaths(resourceType);
+    return [...registryDriftUnorderedPaths(resourceType)];
   }
 
   readCcResourceModel(

@@ -10,7 +10,7 @@ acm-certificate	2026-11-28T19:52:02Z	PASS	153	verify.sh	lane B #7208 destroy-dag
 agentcore-tools	2026-11-26T03:14:44Z	PASS	106	verify.sh	PR7013 2de5a0442 us-east-1 rc ok, orph clean
 alb	2026-11-22T03:31:56Z	PASS	569	verify.sh	d2646a6f6 #6759 part a, rc 0, 0 leftovers
 alb-advanced	2026-11-06T16:14:57Z	PASS	151	standard	#5881 split head; rc ok, orph clean
-alb-listener-rule-update	2026-11-28T19:04:50Z	PASS	215	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
+alb-listener-rule-update	2026-11-29T10:09:39Z	PASS	421	verify.sh	rc ok, orph clean, reorder premise via state reversal (#7271)
 api-cognito	2026-11-12T11:22:31Z	PASS	40	standard	deploy+destroy rc 0, orph clean; #6140 (us-east-1)
 apigateway	2026-11-28T19:52:02Z	PASS	167	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 apigatewayv2-update-removal	2026-11-26T19:42:20Z	FAIL	20	verify.sh	blocked before assertions: account has no apigateway cloudwatchRoleArn (precondition); nothing leaked

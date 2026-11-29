@@ -263,10 +263,12 @@ export function matchesPathPrefix(path: string, entries: readonly string[]): boo
  * is strictly more permissive; nothing that matches for ignore-paths fails to
  * match here.
  *
- * TWO element shapes are sorted, each only when the array is HOMOGENEOUS in it:
+ * THREE element shapes are sorted, each only when the array is HOMOGENEOUS in it:
  *
  * 1. every element a plain string — sorted lexically;
- * 2. every element a plain object — sorted by {@link canonicalJson}, a
+ * 2. every element a finite number — sorted numerically (a registry schema's
+ *    `insertionOrder: false` list of ids or ports, go-to-k/cdkd#7271);
+ * 3. every element a plain object — sorted by {@link canonicalJson}, a
  *    key-order-independent serialization (issue
  *    [#1620](https://github.com/go-to-k/cdkd/issues/1620)). Key order must not
  *    participate: AWS's readback order for an object's own keys is no more
@@ -327,6 +329,8 @@ function walkUnordered(v: unknown, path: string, paths: readonly string[]): unkn
     if (mapped.length > 1 && matchesPathPrefix(path, paths)) {
       if (mapped.every((el) => typeof el === 'string'))
         return [...(mapped as string[])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      if (mapped.every((el) => typeof el === 'number' && Number.isFinite(el)))
+        return [...(mapped as number[])].sort((a, b) => a - b);
       if (mapped.every(isPlainObjectElement)) {
         const keyed = mapped.map((el) => ({ el, key: canonicalJson(el) }));
         keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
