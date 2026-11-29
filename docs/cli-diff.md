@@ -230,7 +230,10 @@ line. It counts for `--fail` and for `--fail-on=destructive`
 rollback took it back) is dropped from state without a delete, so it is not
 listed. A nested stack's old copies are deleted by a deploy that runs that
 nested stack, so the diff lists them only when the deploy runs it (its row is
-created or changes a property) or removes it, which deletes them with it.
+created or changes a property) or removes it, which deletes them with it. An
+old copy a deploy could not delete keeps its nested stack's row changed (its
+record counts it pending), so the next deploy runs that nested stack, and the
+diff lists it, until the delete succeeds.
 
 ### `(moved to ...)`: a rename `cdkd refactor` would keep
 

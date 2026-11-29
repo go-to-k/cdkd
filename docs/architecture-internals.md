@@ -668,7 +668,10 @@ nested-stack context, and its one conditional write also drops each deleted
 removal's record (while the fresh read still records it as deleted) and
 retires its name generation. The child's row in its parent records the
 queued removals as pending (`cdkd:PendingChildDeletes`), so one the cleanup
-keeps is retried by the next deploy. Once they are deleted every ancestor's
+keeps is retried by the next deploy, and with them the old copies the child's
+state still owes a delete (issue
+[#7243](https://github.com/go-to-k/cdkd/issues/7243)): only the child's own
+engine retries one, and an unchanged row runs none. Once they are deleted every ancestor's
 row takes its share back off: the root's in memory, any other in that stack's
 own queued pass, which a stack with such descendants queues even with nothing
 of its own to delete. A removal that an old resource kept for a consumer

@@ -2529,6 +2529,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-old-copy-retry",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-required-preflight",
       "annotated": false,
       "scenarios": []
@@ -4620,6 +4625,7 @@
     "neptune-restore",
     "nested-child-first-deploy-failure",
     "nested-cleanup-at-root",
+    "nested-old-copy-retry",
     "nested-required-preflight",
     "nested-stack",
     "nested-stack-deep",

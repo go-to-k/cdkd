@@ -34,6 +34,19 @@ import {
  * in memory, any other in that stack's own queued pass, which a stack with
  * such descendants queues even with nothing of its own to delete.
  *
+ * go-to-k/cdkd#7243: and the old copies of replaced resources the child's
+ * state still owes a delete (`owedOldCopies`): a delete that failed is
+ * retried only by the child's own engine, so an unchanged row would leave
+ * the copy live. They are taken back off the same way once deleted. A
+ * nested stack whose replaced resources wait in the root's cleanup thus
+ * queues its parent stack's pass too, one locked read and write per nested
+ * level below the root (the root's own rows settle in memory): the price
+ * #7209 already pays for a removal, so the count is right should the root's
+ * cleanup keep one. An entry `heldForConsumers` (#7017) is counted too: only
+ * a top-level producer's entries carry that mark (`markHeldForConsumers`), so
+ * no nested child's count holds one. State written before #7243 (an owed
+ * copy, no count on the row) is picked up once the row next changes.
+ *
  * No CloudFormation property name contains `:`, so the key cannot shadow a
  * real one, and no template can declare it.
  */
