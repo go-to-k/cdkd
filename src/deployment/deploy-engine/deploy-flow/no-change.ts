@@ -166,6 +166,114 @@ export async function deployWithoutChanges(
               : engine.outputsRun.carriedExportAliasRefusal(outputKey, exportName),
         })
       : undefined;
+    // The bag and export set this save describes: this pass's when every
+    // output resolved, the merge's when one did not, and the previous
+    // bag itself when the merge keeps it whole — `undefined` for the set
+    // then, because its own set travels with it (below). No separate
+    // kept-whole guard on `valuesChanged`: a kept bag IS
+    // `persistedOutputs`, so it compares equal by construction.
+    //
+    // Issue #2193: the EFFECTIVE export set can change without the outputs
+    // VALUES changing, and the no-change path is the only place that would
+    // persist it. Two shapes reach here with `valuesChanged` false:
+    //   - a pre-v9 record (`exportNames` undefined) still feeding the index
+    //     every plain Output name — the legacy every-key set differs from
+    //     the resolved exports whenever there is a plain name to suppress;
+    //   - a SELF-NAMED export toggled on a v9 record: adding
+    //     `Export: { Name: <same-as-output-key> }` (or removing it) rewrites
+    //     the same key with the same value, so the bag is byte-equal, but
+    //     `exportNames` flips between `[]` and `[<key>]`. Without this the
+    //     added export never lands in state/index (consumer's Fn::ImportValue
+    //     hard-fails), and the removed one is a phantom export served forever.
+    // Detect it by comparing the CURRENTLY-effective set against the set
+    // this save would write. Subsumes the old pre-v9 backfill and catches
+    // both self-named directions. Kept OUT of `valuesChanged` deliberately:
+    // this is not an outputs-VALUE change, so it must not flip the
+    // "Outputs-only change" log or the bag choice. Never set when the
+    // previous bag is kept whole: its own set is carried with it.
+    const outputsPlan = (m: NoChangeOutputsMerge | undefined) => {
+      const bag =
+        m === undefined ? resolvedOutputs : m.kind === 'merged' ? m.outputs : persistedOutputs;
+      const exportNames: readonly string[] | undefined =
+        m === undefined
+          ? engine.outputsRun.resolvedExportNames
+          : m.kind === 'merged'
+            ? m.exportNames
+            : undefined;
+      const exportSet = new Set(exportNames ?? []);
+      return {
+        bag,
+        exportNames,
+        valuesChanged: !outputMapsEqual(persistedOutputs, bag),
+        exportSetChanged:
+          exportNames !== undefined &&
+          (currentEffectiveExports.size !== exportSet.size ||
+            [...exportSet].some((k) => !currentEffectiveExports.has(k))),
+      };
+    };
+    // go-to-k/cdkd#5111: an earlier deploy's superseded resources are
+    // retried by every deploy, an unchanged one included. A nested child's
+    // waits for the ROOT deploy's success, which persists the drop itself
+    // (go-to-k/cdkd#6398).
+    // go-to-k/cdkd#7017: a producer held for its consumers marks its entries,
+    // and the mark is saved below before they start.
+    // go-to-k/cdkd#7235: deleting them is destructive, so `--require-approval`
+    // asks first, in one question that also names an Outputs change. Hence
+    // after the outputs pass, as the change path deletes its old copies only
+    // after its outputs resolved (go-to-k/cdkd#7209).
+    // Asked from the bag before the mixed-generation re-check below, which
+    // only ever keeps the previous bag whole, so the question can over-name
+    // an Outputs change, never miss one; and that re-check still runs after
+    // these deletes' awaits, with none between it and the save.
+    const asked = outputsPlan(merge);
+    const oldCopiesApproved = await requireOldCopiesApproval({
+      options: engine.options,
+      stackName,
+      state: currentState,
+      outputsChange:
+        asked.valuesChanged || (asked.exportSetChanged && currentState.exportNames !== undefined),
+    });
+    const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
+    const supersededChanged = queueNestedCleanup(
+      engine,
+      stackName,
+      currentState,
+      async (stillOwed) => {
+        await retryCarriedSupersededResources(
+          engine,
+          currentState,
+          await carriedNotHeldByConsumers(
+            engine,
+            stackName,
+            supersededResourcesOf(currentState).filter(stillOwed),
+            currentState.resources
+          ),
+          currentState.resources
+        );
+      }
+    )
+      ? engine.options.parentStackInfo === undefined && unmarked
+      : await retryCarriedSupersededResources(
+          engine,
+          currentState,
+          await carriedNotHeldByConsumers(
+            engine,
+            stackName,
+            supersededResourcesOf(currentState),
+            currentState.resources
+          ),
+          currentState.resources
+        );
+    // go-to-k/cdkd#7191: a carried record holding a `NoEcho` value in the clear
+    // (a pre-v11 binary wrote it) is saved, so the save's positioning masks it.
+    // After the retry above, which may have dropped a superseded one.
+    const carriedNoEchoPending = carriedRecordsHoldNoEchoPlaintext(
+      engine,
+      currentState.resources,
+      currentState.orphans,
+      supersededResourcesOf(currentState)
+    );
+
     // Today's template may position only the keys THIS pass wrote. The save
     // redacts the bag again (`withParentInfo` -> `redactOutputs`), and
     // `redactByPath` returns a source leaf that is a whole secret expression
@@ -178,9 +286,9 @@ export async function deployWithoutChanges(
       }
       // The merge's own mixed-generation check read the bag BEFORE this
       // save's redaction, which can still give it a first expression (a
-      // needle recorded late, during the drain above). Re-read it as the
-      // save will write it. No await separates this check from the
-      // save's own redaction below.
+      // needle recorded late, during the drain or the old copies' deletes
+      // above). Re-read it as the save will write it. No await separates
+      // this check from the save's own redaction below.
       if (
         merge.carriedKeys.length > 0 &&
         !bagHoldsSecretExpression(persistedOutputs) &&
@@ -196,48 +304,12 @@ export async function deployWithoutChanges(
     if (merge?.kind === 'merged') {
       for (const { reason } of merge.refusedAliases) engine.logger.warn(reason);
     }
-    // The bag and export set this save describes: this pass's when every
-    // output resolved, the merge's when one did not, and the previous
-    // bag itself when the merge keeps it whole — `undefined` for the set
-    // then, because its own set travels with it (below). No separate
-    // kept-whole guard on `outputsChanged`: a kept bag IS
-    // `persistedOutputs`, so it compares equal by construction.
-    const outputsToPersist =
-      merge === undefined
-        ? resolvedOutputs
-        : merge.kind === 'merged'
-          ? merge.outputs
-          : persistedOutputs;
-    const exportNamesToPersist: readonly string[] | undefined =
-      merge === undefined
-        ? engine.outputsRun.resolvedExportNames
-        : merge.kind === 'merged'
-          ? merge.exportNames
-          : undefined;
-    const outputsChanged = !outputMapsEqual(persistedOutputs, outputsToPersist);
-    // Issue #2193: the EFFECTIVE export set can change without the outputs
-    // VALUES changing, and the no-change path is the only place that would
-    // persist it. Two shapes reach here with `outputsChanged` false:
-    //   - a pre-v9 record (`exportNames` undefined) still feeding the index
-    //     every plain Output name — the legacy every-key set differs from
-    //     the resolved exports whenever there is a plain name to suppress;
-    //   - a SELF-NAMED export toggled on a v9 record: adding
-    //     `Export: { Name: <same-as-output-key> }` (or removing it) rewrites
-    //     the same key with the same value, so the bag is byte-equal, but
-    //     `exportNames` flips between `[]` and `[<key>]`. Without this the
-    //     added export never lands in state/index (consumer's Fn::ImportValue
-    //     hard-fails), and the removed one is a phantom export served forever.
-    // Detect it by comparing the CURRENTLY-effective set against the set
-    // this save would write. Subsumes the old pre-v9 backfill and catches
-    // both self-named directions. Kept OUT of `outputsChanged` deliberately:
-    // this is not an outputs-VALUE change, so it must not flip the
-    // "Outputs-only change" log or the bag choice. Never set when the
-    // previous bag is kept whole: its own set is carried with it.
-    const persistExportSet = new Set(exportNamesToPersist ?? []);
-    const exportSetChanged =
-      exportNamesToPersist !== undefined &&
-      (currentEffectiveExports.size !== persistExportSet.size ||
-        [...persistExportSet].some((k) => !currentEffectiveExports.has(k)));
+    const {
+      bag: outputsToPersist,
+      exportNames: exportNamesToPersist,
+      valuesChanged: outputsChanged,
+      exportSetChanged,
+    } = outputsPlan(merge);
 
     // Surface the case where outputs DID change but the merge refused and
     // the previous bag was kept whole. resolveOutputs already warns
@@ -327,67 +399,12 @@ export async function deployWithoutChanges(
     // record with no `exportNames` (written before v9) is the backfill of
     // that list, not a change the user made: asking there would fail every
     // non-interactive deploy of an unchanged stack.
-    const outputsAsked =
-      outputsChanged || (exportSetChanged && currentState.exportNames !== undefined);
-    // go-to-k/cdkd#5111: an earlier deploy's superseded resources are
-    // retried by every deploy, an unchanged one included. A nested child's
-    // waits for the ROOT deploy's success, which persists the drop itself
-    // (go-to-k/cdkd#6398).
-    // go-to-k/cdkd#7017: a producer held for its consumers marks its entries,
-    // and the mark is saved below before they start.
-    // go-to-k/cdkd#7235: deleting them is destructive, so `--require-approval`
-    // asks first, in one question that also names an Outputs change. Hence
-    // after the outputs pass, as the change path deletes its old copies only
-    // after its outputs resolved (go-to-k/cdkd#7209).
-    const oldCopiesApproved = await requireOldCopiesApproval({
-      options: engine.options,
-      stackName,
-      state: currentState,
-      outputsChange: outputsAsked,
-    });
-    if (!oldCopiesApproved && outputsAsked) {
+    if (
+      !oldCopiesApproved &&
+      (outputsChanged || (exportSetChanged && currentState.exportNames !== undefined))
+    ) {
       await requireOutputsOnlyApproval({ options: engine.options, stackName });
     }
-    const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
-    const supersededChanged = queueNestedCleanup(
-      engine,
-      stackName,
-      currentState,
-      async (stillOwed) => {
-        await retryCarriedSupersededResources(
-          engine,
-          currentState,
-          await carriedNotHeldByConsumers(
-            engine,
-            stackName,
-            supersededResourcesOf(currentState).filter(stillOwed),
-            currentState.resources
-          ),
-          currentState.resources
-        );
-      }
-    )
-      ? engine.options.parentStackInfo === undefined && unmarked
-      : await retryCarriedSupersededResources(
-          engine,
-          currentState,
-          await carriedNotHeldByConsumers(
-            engine,
-            stackName,
-            supersededResourcesOf(currentState),
-            currentState.resources
-          ),
-          currentState.resources
-        );
-    // go-to-k/cdkd#7191: a carried record holding a `NoEcho` value in the clear
-    // (a pre-v11 binary wrote it) is saved, so the save's positioning masks it.
-    // After the retry above, which may have dropped a superseded one.
-    const carriedNoEchoPending = carriedRecordsHoldNoEchoPlaintext(
-      engine,
-      currentState.resources,
-      currentState.orphans,
-      supersededResourcesOf(currentState)
-    );
 
     // State schema v12: the outputs' share of the migration. A record
     // written before v12 has no `outputReferenceProvenance`; this deploy

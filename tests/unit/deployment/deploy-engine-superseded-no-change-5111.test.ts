@@ -227,6 +227,17 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
     );
   });
 
+  // go-to-k/cdkd#7258: the old copies go after the outputs resolved, as on the
+  // change path (go-to-k/cdkd#7209), so a failed outputs pass deletes none.
+  it('deletes nothing when the outputs pass fails', async () => {
+    const engine = makeEngine();
+    vi.spyOn(engine, 'outputsDeps').mockImplementation(() => {
+      throw new Error('outputs pass failed');
+    });
+    await expect(engine.deploy(STACK_NAME, template)).rejects.toThrow(/outputs pass failed/);
+    expect(del).not.toHaveBeenCalled();
+  });
+
   it('--dry-run asks nothing under --require-approval', async () => {
     const approveDeployment = vi.fn(async () => true);
     await makeEngine(true, { requireApproval: 'destructive', approveDeployment }).deploy(
