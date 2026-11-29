@@ -13,7 +13,7 @@ Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#
 Source: `@aws-cdk/aws-service-spec` 0.1.235; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 - SDK-provider types: **133**, pairs classified by hand: **392** (moving: **86**)
-- Cloud Control types: **1582**, pairs: **5543** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 814, `primary-identifier` 486, `arn-template` 96, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 68, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **94**; in the baseline: **1433**
+- Cloud Control types: **1582**, pairs: **5543** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 636, `primary-identifier` 568, `arn-template` 124, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 81, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **94**; in the baseline: **1488**
 
 ## SDK-provider types (hand classification)
 
@@ -1604,7 +1604,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::AppConfig::Extension` | 1 |
 | `AWS::AppConfig::ExtensionAssociation` | 2 |
 | `AWS::AppFabric::AppAuthorization` | 3 |
-| `AWS::AppFlow::ConnectorProfile` | 1 |
+| `AWS::AppFlow::ConnectorProfile` | 2 |
 | `AWS::AppMesh::GatewayRoute` | 1 |
 | `AWS::AppMesh::Mesh` | 2 |
 | `AWS::AppMesh::Route` | 1 |
@@ -1612,7 +1612,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::AppMesh::VirtualNode` | 1 |
 | `AWS::AppMesh::VirtualRouter` | 1 |
 | `AWS::AppMesh::VirtualService` | 1 |
-| `AWS::AppRunner::Service` | 1 |
+| `AWS::AppRunner::Service` | 3 |
 | `AWS::AppRunner::VpcIngressConnection` | 1 |
 | `AWS::AppStream::ImageBuilder` | 1 |
 | `AWS::AppSync::Api` | 2 |
@@ -1622,6 +1622,8 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::AppSync::SourceApiAssociation` | 5 |
 | `AWS::AppSync::Type` | 1 |
 | `AWS::AppTest::TestCase` | 1 |
+| `AWS::ApplicationAutoScaling::ScalableTarget` | 1 |
+| `AWS::ApplicationInsights::Application` | 1 |
 | `AWS::ApplicationSignals::ServiceLevelObjective` | 1 |
 | `AWS::Athena::CapacityReservation` | 2 |
 | `AWS::Athena::WorkGroup` | 2 |
@@ -1684,12 +1686,14 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::CertificateManager::AcmeEndpoint` | 1 |
 | `AWS::Chime::Channel` | 2 |
 | `AWS::Chime::ChannelFlow` | 1 |
+| `AWS::Chime::MediaInsightsPipelineConfiguration` | 2 |
 | `AWS::Chime::SipMediaApplication` | 1 |
 | `AWS::Chime::VoiceConnector` | 1 |
 | `AWS::CleanRooms::AnalysisTemplate` | 4 |
-| `AWS::CleanRooms::IdMappingTable` | 4 |
+| `AWS::CleanRooms::ConfiguredTableAssociation` | 1 |
+| `AWS::CleanRooms::IdMappingTable` | 5 |
 | `AWS::CleanRooms::IdNamespaceAssociation` | 5 |
-| `AWS::CleanRooms::IntermediateTable` | 3 |
+| `AWS::CleanRooms::IntermediateTable` | 4 |
 | `AWS::CleanRooms::Membership` | 2 |
 | `AWS::CleanRooms::PrivacyBudgetTemplate` | 3 |
 | `AWS::CloudFormation::GeneratedTemplate` | 1 |
@@ -1711,10 +1715,12 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::CloudWatch::Alert` | 1 |
 | `AWS::CloudWatch::Domain` | 4 |
 | `AWS::CloudWatch::DomainForOrganization` | 6 |
+| `AWS::CloudWatch::LogAlarm` | 1 |
 | `AWS::CloudWatch::Space` | 1 |
 | `AWS::CloudWatch::View` | 1 |
 | `AWS::CodeArtifact::Domain` | 2 |
 | `AWS::CodeArtifact::Repository` | 1 |
+| `AWS::CodeBuild::Fleet` | 1 |
 | `AWS::CodePipeline::Pipeline` | 1 |
 | `AWS::CodePipeline::Webhook` | 1 |
 | `AWS::CodeStarConnections::RepositoryLink` | 1 |
@@ -1741,9 +1747,11 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Connect::Queue` | 2 |
 | `AWS::Connect::QuickConnect` | 2 |
 | `AWS::Connect::RoutingProfile` | 1 |
+| `AWS::Connect::SecurityProfile` | 1 |
 | `AWS::Connect::TaskTemplate` | 1 |
 | `AWS::Connect::TestCase` | 1 |
 | `AWS::Connect::TrafficDistributionGroup` | 1 |
+| `AWS::Connect::User` | 1 |
 | `AWS::Connect::UserHierarchyGroup` | 1 |
 | `AWS::Connect::View` | 3 |
 | `AWS::Connect::Workspace` | 1 |
@@ -1821,14 +1829,14 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::EC2::VerifiedAccessEndpoint` | 3 |
 | `AWS::EC2::VerifiedAccessGroup` | 1 |
 | `AWS::EC2::VerifiedAccessInstance` | 1 |
-| `AWS::ECS::Daemon` | 1 |
-| `AWS::ECS::ExpressGatewayService` | 16 |
-| `AWS::ECS::Gateway` | 2 |
+| `AWS::ECS::Daemon` | 2 |
+| `AWS::ECS::ExpressGatewayService` | 17 |
+| `AWS::ECS::Gateway` | 3 |
 | `AWS::EKS::Addon` | 1 |
 | `AWS::EKS::Capability` | 2 |
 | `AWS::EKS::Cluster` | 11 |
 | `AWS::EKS::Nodegroup` | 1 |
-| `AWS::EKS::PodIdentityAssociation` | 1 |
+| `AWS::EKS::PodIdentityAssociation` | 3 |
 | `AWS::EMR::Studio` | 1 |
 | `AWS::EVS::Environment` | 2 |
 | `AWS::ElastiCache::GlobalReplicationGroup` | 1 |
@@ -1844,6 +1852,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::ElementalInference::Feed` | 1 |
 | `AWS::Events::ApiDestination` | 1 |
 | `AWS::Events::Connection` | 4 |
+| `AWS::Events::Endpoint` | 1 |
 | `AWS::EventsV2::EventSource` | 1 |
 | `AWS::EventsV2::Subscriber` | 1 |
 | `AWS::Evidently::Segment` | 1 |
@@ -1886,6 +1895,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::IVS::Stage` | 1 |
 | `AWS::ImageBuilder::Image` | 3 |
 | `AWS::ImageBuilder::ImagePipeline` | 1 |
+| `AWS::Inspector::AssessmentTarget` | 1 |
 | `AWS::InspectorV2::CisScanConfiguration` | 1 |
 | `AWS::InspectorV2::CodeSecurityIntegration` | 1 |
 | `AWS::Interconnect::Connection` | 5 |
@@ -1893,11 +1903,13 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::IoT::DomainConfiguration` | 2 |
 | `AWS::IoT::EncryptionConfiguration` | 1 |
 | `AWS::IoT::FleetMetric` | 1 |
+| `AWS::IoT::MitigationAction` | 2 |
 | `AWS::IoT::SoftwarePackageVersion` | 1 |
 | `AWS::IoTAnalytics::Dataset` | 1 |
 | `AWS::IoTCoreDeviceAdvisor::SuiteDefinition` | 1 |
 | `AWS::IoTFleetHub::Application` | 5 |
 | `AWS::IoTFleetWise::SignalCatalog` | 5 |
+| `AWS::IoTFleetWise::Vehicle` | 1 |
 | `AWS::IoTSiteWise::Portal` | 2 |
 | `AWS::IoTTwinMaker::ComponentType` | 2 |
 | `AWS::IoTTwinMaker::Entity` | 2 |
@@ -1920,6 +1932,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::LicenseManager::ReportGenerator` | 2 |
 | `AWS::Lightsail::Bucket` | 3 |
 | `AWS::Lightsail::Container` | 3 |
+| `AWS::Lightsail::Database` | 1 |
 | `AWS::Lightsail::Disk` | 8 |
 | `AWS::Lightsail::Distribution` | 1 |
 | `AWS::Lightsail::Domain` | 3 |
@@ -1927,9 +1940,12 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Lightsail::StaticIp` | 2 |
 | `AWS::Logs::LogAnomalyDetector` | 1 |
 | `AWS::Logs::ScheduledQuery` | 1 |
+| `AWS::LookoutEquipment::InferenceScheduler` | 1 |
+| `AWS::LookoutMetrics::AnomalyDetector` | 1 |
 | `AWS::M2::Deployment` | 1 |
 | `AWS::MGN::Application` | 1 |
 | `AWS::MGN::LaunchConfigurationTemplate` | 1 |
+| `AWS::MGN::ReplicationConfigurationTemplate` | 1 |
 | `AWS::MGN::Wave` | 1 |
 | `AWS::MPA::ApprovalTeam` | 2 |
 | `AWS::MSK::Configuration` | 3 |
@@ -1973,10 +1989,12 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::MemoryDB::SubnetGroup` | 1 |
 | `AWS::NeptuneGraph::Graph` | 1 |
 | `AWS::NetworkFirewall::ContainerAssociation` | 1 |
-| `AWS::NetworkFirewall::Firewall` | 3 |
+| `AWS::NetworkFirewall::Firewall` | 4 |
 | `AWS::NetworkFlowMonitor::PerformanceMonitor` | 1 |
 | `AWS::NetworkManager::ConnectAttachment` | 7 |
+| `AWS::NetworkManager::Connection` | 2 |
 | `AWS::NetworkManager::CoreNetwork` | 3 |
+| `AWS::NetworkManager::Device` | 1 |
 | `AWS::NetworkManager::DirectConnectGatewayAttachment` | 8 |
 | `AWS::NetworkManager::SiteToSiteVpnAttachment` | 7 |
 | `AWS::NetworkManager::TransitGatewayRouteTableAttachment` | 8 |
@@ -2025,10 +2043,11 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::QBusiness::Index` | 2 |
 | `AWS::QBusiness::Plugin` | 1 |
 | `AWS::QBusiness::Retriever` | 1 |
-| `AWS::QBusiness::WebExperience` | 1 |
+| `AWS::QBusiness::WebExperience` | 2 |
 | `AWS::QuickSight::ActionConnector` | 1 |
 | `AWS::QuickSight::Agent` | 1 |
 | `AWS::QuickSight::Analysis` | 1 |
+| `AWS::QuickSight::Assignment` | 1 |
 | `AWS::QuickSight::Dashboard` | 2 |
 | `AWS::QuickSight::DataSet` | 2 |
 | `AWS::QuickSight::Flow` | 2 |
@@ -2045,8 +2064,10 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::RDS::DBClusterEndpoint` | 3 |
 | `AWS::RDS::DBShardGroup` | 1 |
 | `AWS::RDS::GlobalCluster` | 1 |
-| `AWS::RTBFabric::InboundExternalLink` | 1 |
-| `AWS::RTBFabric::Link` | 1 |
+| `AWS::RTBFabric::InboundExternalLink` | 3 |
+| `AWS::RTBFabric::Link` | 3 |
+| `AWS::RTBFabric::LinkRoutingRule` | 2 |
+| `AWS::RTBFabric::OutboundExternalLink` | 2 |
 | `AWS::RTBFabric::RequesterGateway` | 3 |
 | `AWS::RTBFabric::ResponderGateway` | 1 |
 | `AWS::Rbin::Rule` | 1 |
@@ -2065,7 +2086,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::RedshiftServerless::Workgroup` | 17 |
 | `AWS::RefactorSpaces::Route` | 1 |
 | `AWS::ResilienceHubV2::Policy` | 1 |
-| `AWS::ResilienceHubV2::Service` | 1 |
+| `AWS::ResilienceHubV2::Service` | 2 |
 | `AWS::ResilienceHubV2::ServiceFunction` | 2 |
 | `AWS::ResourceExplorer2::DefaultViewAssociation` | 1 |
 | `AWS::Route53::TrafficPolicy` | 1 |
@@ -2085,7 +2106,9 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Route53Resolver::FirewallRuleGroup` | 2 |
 | `AWS::Route53Resolver::FirewallRuleGroupAssociation` | 1 |
 | `AWS::Route53Resolver::ResolverEndpoint` | 2 |
-| `AWS::S3::AccessGrant` | 1 |
+| `AWS::S3::AccessGrant` | 2 |
+| `AWS::S3::AccessGrantsInstance` | 2 |
+| `AWS::S3::AccessGrantsLocation` | 1 |
 | `AWS::S3::AccessPoint` | 2 |
 | `AWS::S3::StorageLens` | 1 |
 | `AWS::S3Express::AccessPoint` | 1 |
@@ -2131,7 +2154,7 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::SecurityHub::HubV2` | 1 |
 | `AWS::SecurityHub::OrganizationConfiguration` | 1 |
 | `AWS::SecurityHub::PolicyAssociation` | 2 |
-| `AWS::SecurityLake::DataLake` | 1 |
+| `AWS::SecurityLake::DataLake` | 2 |
 | `AWS::SecurityLake::Subscriber` | 4 |
 | `AWS::SecurityLake::SubscriberNotification` | 1 |
 | `AWS::ServerlessRepo::Application` | 1 |
@@ -2139,12 +2162,15 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::ServiceCatalog::CloudFormationProvisionedProduct` | 3 |
 | `AWS::ServiceCatalog::Portfolio` | 1 |
 | `AWS::ServiceCatalogAppRegistry::Application` | 3 |
+| `AWS::StepFunctions::StateMachineAlias` | 1 |
 | `AWS::StorageGateway::NFSFileShare` | 1 |
 | `AWS::StorageGateway::SMBFileShare` | 1 |
 | `AWS::Synthetics::Canary` | 2 |
-| `AWS::Timestream::InfluxDBCluster` | 8 |
-| `AWS::Timestream::InfluxDBInstance` | 6 |
+| `AWS::SystemsManagerSAP::Application` | 1 |
+| `AWS::Timestream::InfluxDBCluster` | 9 |
+| `AWS::Timestream::InfluxDBInstance` | 7 |
 | `AWS::Timestream::Table` | 1 |
+| `AWS::Transfer::Agreement` | 1 |
 | `AWS::Transfer::Certificate` | 4 |
 | `AWS::Transfer::Connector` | 1 |
 | `AWS::Transfer::HostKey` | 4 |
@@ -2168,12 +2194,13 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::Wickr::Network` | 1 |
 | `AWS::Wisdom::AIAgent` | 1 |
 | `AWS::Wisdom::AIGuardrail` | 1 |
-| `AWS::Wisdom::AIPrompt` | 1 |
+| `AWS::Wisdom::AIPrompt` | 2 |
 | `AWS::Wisdom::Content` | 4 |
 | `AWS::Wisdom::MessageTemplate` | 2 |
 | `AWS::Wisdom::MessageTemplateVersion` | 2 |
 | `AWS::Wisdom::QuickResponse` | 2 |
 | `AWS::WorkSpaces::Directory` | 10 |
+| `AWS::WorkSpaces::Workspace` | 1 |
 | `AWS::WorkSpacesThinClient::Environment` | 5 |
 | `AWS::WorkSpacesWeb::BrowserSettings` | 1 |
 | `AWS::WorkSpacesWeb::DataProtectionSettings` | 1 |

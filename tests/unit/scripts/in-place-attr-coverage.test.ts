@@ -71,7 +71,8 @@ describe('the committed audit (#7001)', () => {
     expect(report.summary.ccByRule['no-in-place-update']).toBeGreaterThan(950);
     expect(report.summary.ccByRule['creation-timestamp']).toBeGreaterThan(300);
     expect(report.summary.ccBaseline).toBeGreaterThan(0);
-    expect(report.summary.ccByRule['own-identity']).toBeGreaterThan(800);
+    // #7007 part 6: a type with an in-place parent or foreign reference left it.
+    expect(report.summary.ccByRule['own-identity']).toBeGreaterThan(600);
     // Literals from the #7007 measurement.
     expect(report.summary.ccByRule['primary-identifier']).toBeGreaterThan(400);
     expect(report.summary.ccByRule['arn-template']).toBeGreaterThan(50);
@@ -363,6 +364,18 @@ describe('classifyByRule (#7001)', () => {
       'own-identity'
     );
   });
+
+  it('settles no own identity of a type with an in-place parent or foreign reference (the ARN may embed it)', () => {
+    for (const writable of ['InstanceArn', 'VpcId', 'RoleARN', 'DbParameterGroupIdentifier']) {
+      const t = input('AWS::X::User', { [writable]: undefined });
+      expect(classifyByRule(t, 'UserArn'), writable).toBeUndefined();
+      expect(classifyByRule(t, 'Id'), writable).toBeUndefined();
+    }
+    // A create-only reference does not block it.
+    expect(classifyByRule(input('AWS::X::User', { InstanceArn: 'yes', Config: undefined }), 'UserArn')).toBe(
+      'own-identity'
+    );
+  });
 });
 
 describe('the #7007 rules, on real spec inputs', () => {
@@ -446,7 +459,25 @@ describe('the #7007 rules, on real spec inputs', () => {
     });
     expect(classifyByRule(synthetic('AWS::X::ThingAssociation'), 'AssociationId')).toBeUndefined();
     expect(classifyByRule(synthetic('AWS::X::Association'), 'AssociationId')).toBeUndefined();
-    expect(classifyByRule(synthetic('AWS::X::Thing'), 'Id')).toBe('own-identity');
+    // Off an association, the in-place reference still holds it out (part 6).
+    expect(classifyByRule(synthetic('AWS::X::Thing'), 'Id')).toBeUndefined();
+    expect(
+      classifyByRule({ ...synthetic('AWS::X::Thing'), properties: { Target: undefined } }, 'Id')
+    ).toBe('own-identity');
+  });
+
+  it('leaves an in-place parent reference to the identifier and template rules (#7007)', () => {
+    // instance/<instance>/agent/<id>, no template, InstanceArn in place.
+    const user = real('AWS::Connect::User');
+    expect(user.properties.InstanceArn).not.toBe('yes');
+    expect(user.arnTemplate).toBeUndefined();
+    expect(classifyByRule(user, 'UserArn')).toBeUndefined();
+    // verified-access-group/${VerifiedAccessGroupId}: the template omits the
+    // in-place VerifiedAccessInstanceId, and the id is the primary identifier.
+    const group = real('AWS::EC2::VerifiedAccessGroup');
+    expect(group.properties.VerifiedAccessInstanceId).not.toBe('yes');
+    expect(classifyByRule(group, 'VerifiedAccessGroupArn')).toBe('arn-template');
+    expect(classifyByRule(group, 'VerifiedAccessGroupId')).toBe('primary-identifier');
   });
 
   it('settles VpcLinkId after a measured name-only update (#7007)', () => {
