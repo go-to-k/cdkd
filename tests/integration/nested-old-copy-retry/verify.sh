@@ -220,7 +220,8 @@ echo "==> Phase 3: the profiles release the roles; the same template again"
 release_profiles
 # IAM is eventually consistent: let the removals reach DeleteRole.
 sleep 15
-CDKD_TEST_UPDATE=rename run_cdkd diff "${STACK}"
+# `--recursive`: a plain diff stops at the top-level rows, as `cdk diff` does.
+CDKD_TEST_UPDATE=rename run_cdkd diff "${STACK}" --recursive
 expect_rc 0 "diff over the pending old copies"
 expect_log_count 2 "old resource(s) an earlier deploy replaced, to delete: Role"
 # Sentinel: the line's count prefix, independent of the logical id.
