@@ -78,7 +78,8 @@ checks.
   it" needs `grep -rl '<type's last segment>' tests/integration/*/lib` empty
   first (an L2 need not spell the full type; a resource it creates
   IMPLICITLY needs a synthed template grepped) — an existing fixture takes the new arm
-  (#4369). A mode behind an env flag `verify.sh` does not set itself
+  (#4369); a `cdkd rollback` path's arm is a `--no-rollback` failing deploy then
+  the rollback command (#7341). A mode behind an env flag `verify.sh` does not set itself
   (`grep -n 'CDKD_INTEG_[A-Z_]*:-' <fixture>/verify.sh`, `RUN_ID` aside) is its
   own run: a PR on its path runs the flag and the ledger NOTE names the mode
   (#5577). A publish / upload path is SKIPPED when the destination already

@@ -95,7 +95,9 @@ done                                                               # RIGHT
      file, never the two known instances alone: e.g. short secret values ×
      literal positions → scrub, then diff, assert `NO_CHANGE` and no
      plaintext. Break the mechanism and it must fail on cases neither
-     instance covered.
+     instance covered. A mechanism several entry points reach is driven
+     through EACH one's own input selection, not the shared core (#7339: only
+     plain `cdkd rollback`'s selection left a deleted resource in state).
 
   The parent's review brief asks "can a THIRD instance land?" (`verify.md`
   §8-i).
