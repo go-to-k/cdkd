@@ -171,6 +171,32 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
     expect(del.mock.calls.map((c) => c[1])).toEqual([OLD]);
   });
 
+  it('asks one question under any-change when the Outputs change too', async () => {
+    const approveDeployment = vi.fn(async () => true);
+    const withOutput = {
+      ...template,
+      Outputs: { Out: { Value: 'v' } },
+    } as unknown as CloudFormationTemplate;
+    await makeEngine(false, { requireApproval: 'any-change', approveDeployment }).deploy(
+      STACK_NAME,
+      withOutput
+    );
+    // Premise: the Outputs change alone asks (`requireOutputsOnlyApproval`).
+    expect(saveState.mock.calls.at(-1)?.[2]?.outputs).toEqual({ Out: 'v' });
+    expect(approveDeployment).toHaveBeenCalledTimes(1);
+    expect(del.mock.calls.map((c) => c[1])).toEqual([OLD]);
+  });
+
+  it('--dry-run asks nothing under --require-approval', async () => {
+    const approveDeployment = vi.fn(async () => true);
+    await makeEngine(true, { requireApproval: 'destructive', approveDeployment }).deploy(
+      STACK_NAME,
+      template
+    );
+    expect(approveDeployment).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
   it('--dry-run sends nothing', async () => {
     await makeEngine(true).deploy(STACK_NAME, template);
 

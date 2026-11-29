@@ -554,7 +554,10 @@ export async function buildDiffTree(args: {
         stateAfterAdoption.resources,
         effectiveTemplate
       ),
-      ...pendingOldCopyDeletes(stackName, { ...state, resources: stateAfterAdoption.resources }),
+      // Not under a nested row no engine runs for: no deploy deletes them there.
+      ...(ssmNameHeal === 'pending'
+        ? []
+        : pendingOldCopyDeletes(stackName, { ...state, resources: stateAfterAdoption.resources })),
     ],
     children: [],
   };

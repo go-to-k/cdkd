@@ -84,6 +84,18 @@ describe('pendingOldCopyDeletes', () => {
     ).toEqual([OLD_COPY]);
   });
 
+  it('lists one held for its consumers, whose deploy may keep it, and skips CDK metadata', () => {
+    expect(
+      pendingOldCopyDeletes('S', {
+        resources: {},
+        supersededResources: [
+          { ...entry('Proj', record('proj-v1')), heldForConsumers: true },
+          entry('CDKMetadata', record('m', 'AWS::CDK::Metadata')),
+        ],
+      })
+    ).toEqual([OLD_COPY]);
+  });
+
   it('names the old copy in the approval line', () => {
     expect(formatDestructiveChange(OLD_COPY)).toBe(
       `S: ${PROJ} Proj (the old copy an earlier deploy replaced) will be destroyed`

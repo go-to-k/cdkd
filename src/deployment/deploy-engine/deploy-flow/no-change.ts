@@ -101,10 +101,11 @@ export async function deployWithoutChanges(
   // go-to-k/cdkd#7017: a producer held for its consumers marks its entries,
   // and the mark is saved below before they start.
   // go-to-k/cdkd#7235: deleting them is destructive, so `--require-approval`
-  // asks first. A dry run deletes nothing and asks nothing.
-  if (!engine.options.dryRun) {
-    await requireOldCopiesApproval({ options: engine.options, stackName, state: currentState });
-  }
+  // asks first, and that answer covers the Outputs question below: their
+  // deletes would run before it. A dry run deletes nothing and asks nothing.
+  const oldCopiesApproved =
+    !engine.options.dryRun &&
+    (await requireOldCopiesApproval({ options: engine.options, stackName, state: currentState }));
   const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
   const supersededChanged = engine.options.dryRun
     ? false
@@ -375,7 +376,10 @@ export async function deployWithoutChanges(
     // record with no `exportNames` (written before v9) is the backfill of
     // that list, not a change the user made: asking there would fail every
     // non-interactive deploy of an unchanged stack.
-    if (outputsChanged || (exportSetChanged && currentState.exportNames !== undefined)) {
+    if (
+      !oldCopiesApproved &&
+      (outputsChanged || (exportSetChanged && currentState.exportNames !== undefined))
+    ) {
       await requireOutputsOnlyApproval({ options: engine.options, stackName });
     }
 

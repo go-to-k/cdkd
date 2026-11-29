@@ -228,7 +228,9 @@ line. It counts for `--fail` and for `--fail-on=destructive`
 (`will be destroyed`), and `cdkd deploy --require-approval=destructive` or
 `any-change` asks before deleting it. A resource the stack holds again (a
 rollback took it back) is dropped from state without a delete, so it is not
-listed.
+listed. A nested stack's old copies are deleted by a deploy that runs that
+nested stack, so the diff lists them only when its row changes (or the nested
+stack is removed, which deletes them with it).
 
 ### `(moved to ...)`: a rename `cdkd refactor` would keep
 
