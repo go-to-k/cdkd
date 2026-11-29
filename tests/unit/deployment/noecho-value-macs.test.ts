@@ -304,6 +304,32 @@ describe('NoEchoValueMacs', () => {
       }
     });
 
+    it('an alias naming a key pending deletion (KMSInvalidStateException) creates a key too', async () => {
+      const client = lazyClient();
+      const factory = client.factory;
+      client.factory = () => {
+        const inner = factory();
+        return {
+          ...inner,
+          send: async (command, options) => {
+            const id = (command as unknown as { input: { KeyId: string } }).input.KeyId;
+            if (id === 'alias/cdkd-noecho-mac' && !client.state.created) {
+              client.calls.push(id);
+              throw Object.assign(new Error('x'), { name: 'KMSInvalidStateException' });
+            }
+            return inner.send(command, options);
+          },
+        };
+      };
+      const ensureKey = vi.fn(async () => {
+        client.state.created = true;
+        return { status: 'created' as const, keyArn: ARN };
+      });
+      const macs = await make(client, ensureKey).macs(provisioning);
+      expect(ensureKey).toHaveBeenCalledTimes(1);
+      expect(macs?.size).toBe(2);
+    });
+
     it('a retry that still fails is one info line naming the error only', async () => {
       const client = lazyClient();
       const log = logger();

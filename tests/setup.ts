@@ -88,6 +88,13 @@ vi.mock('../src/utils/emulator-default-region.js', async (importOriginal) => {
   holder.cdkdEmulatorDefaultRegion = await importOriginal<EmulatorDefaultRegion>();
   return holder.cdkdEmulatorDefaultRegion;
 });
+// go-to-k/cdkd#7270: a deploy ends by checking each region for an unused
+// NoEcho value MAC key with its own KMS client and the user's cache home. Every
+// test running the deploy command gets a no-op; its own tests load the real
+// module with `vi.importActual`, and a call-site test reads this mock.
+vi.mock('../src/cli/commands/deploy/noecho-mac-key-notice.js', () => ({
+  printNoEchoMacKeyNotices: vi.fn(async () => undefined),
+}));
 afterEach(() => {
   resetInjectedAwsRegionForTests();
   holder.cdkdEmulatorDefaultRegion?.resetEmulatorDefaultRegionForTests();

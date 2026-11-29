@@ -323,7 +323,7 @@ An app with no `NoEcho` parameter never creates one, so it costs nothing.
 | --- | --- |
 | Spec | `HMAC_256`, tagged `cdkd:purpose=noecho-value-mac` |
 | Key policy | The account's IAM policies may grant `kms:GenerateMac` and administration; no `kms:VerifyMac`, no grants |
-| Permissions to create it | `kms:DescribeKey`, `kms:CreateKey`, `kms:PutKeyPolicy`, `kms:CreateAlias` |
+| Permissions to create it | `kms:DescribeKey`, `kms:CreateKey`, `kms:PutKeyPolicy`, `kms:CreateAlias` (`kms:UpdateAlias` to replace a key pending deletion) |
 | Without them, or against an AWS Emulator | The deploy logs one line and re-sends such values |
 
 While the region has the key and no stack of the state bucket uses it, every
@@ -343,7 +343,8 @@ aws kms schedule-key-deletion --key-id <key ARN> --pending-window-in-days 7 --re
 
 Neither command deletes the key itself: stacks of other state buckets or
 prefixes in the account may share it. A stack that still used a deleted key
-re-sends the property once, and its next deploy creates a new key.
+re-sends the property once, and its next deploy creates a new key, pointing
+the alias at it when the old key is still pending deletion.
 
 Changed in v0.374.0: `cdkd bootstrap` no longer creates the key; earlier releases created it in every
 region it bootstrapped.

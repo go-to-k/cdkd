@@ -4,6 +4,7 @@ import {
   DescribeKeyCommand,
   KMSClient,
   ScheduleKeyDeletionCommand,
+  UpdateAliasCommand,
 } from '@aws-sdk/client-kms';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
@@ -98,7 +99,8 @@ export function isUsableNoEchoMacKey(
 }
 
 /** The permissions creating the key takes, named by every failure. */
-const CREATE_PERMISSIONS = 'kms:DescribeKey, kms:CreateKey, kms:PutKeyPolicy and kms:CreateAlias';
+const CREATE_PERMISSIONS =
+  'kms:DescribeKey, kms:CreateKey, kms:PutKeyPolicy and kms:CreateAlias (kms:UpdateAlias to replace a key pending deletion)';
 
 /**
  * go-to-k/cdkd#6146: the HMAC KMS key whose `GenerateMac` lets a deploy tell
@@ -146,10 +148,16 @@ export async function ensureNoEchoMacKey(args: {
     status: 'exists',
     ...(typeof meta?.Arn === 'string' && { keyArn: meta.Arn }),
   });
+  // go-to-k/cdkd#7270: an alias naming a key pending deletion (a user retired
+  // it, alias left in place) is pointed at a new key, so the deploy that
+  // needs one is not left without MACs for the deletion window.
+  let replacing = false;
   try {
     const meta = (await kms.send(new DescribeKeyCommand({ KeyId: NOECHO_MAC_KEY_ALIAS })))
       .KeyMetadata;
-    return isUsableNoEchoMacKey(meta) ? existing(meta) : unusable();
+    if (isUsableNoEchoMacKey(meta)) return existing(meta);
+    if (meta?.KeyState !== 'PendingDeletion') return unusable();
+    replacing = true;
   } catch (error) {
     if (errorName(error) !== 'NotFoundException') return failed('kms:DescribeKey', error);
   }
@@ -172,20 +180,48 @@ export async function ensureNoEchoMacKey(args: {
   } catch (error) {
     return failed('kms:CreateKey', error);
   }
-  try {
-    await kms.send(new CreateAliasCommand({ AliasName: NOECHO_MAC_KEY_ALIAS, TargetKeyId: keyId }));
-  } catch (error) {
-    // A concurrent deploy won the alias: keep its key, retire ours.
-    const name = errorName(error);
-    await kms
-      .send(new ScheduleKeyDeletionCommand({ KeyId: keyId, PendingWindowInDays: 7 }))
-      .catch((retireError: unknown) =>
+  const retireOurs = (): Promise<void> =>
+    kms.send(new ScheduleKeyDeletionCommand({ KeyId: keyId, PendingWindowInDays: 7 })).then(
+      () => undefined,
+      (retireError: unknown) =>
         report(
           `Could not schedule the deletion of the unused KMS key ${keyId} in ${region} ` +
             `(${errorName(retireError)}); schedule it by hand: aws kms schedule-key-deletion ` +
             `--key-id ${keyId} --pending-window-in-days 7 --region ${region}`
         )
+    );
+  if (replacing) {
+    try {
+      await kms.send(
+        new UpdateAliasCommand({ AliasName: NOECHO_MAC_KEY_ALIAS, TargetKeyId: keyId })
       );
+    } catch (error) {
+      await retireOurs();
+      return failed('kms:UpdateAlias', error);
+    }
+    // A concurrent deploy may have pointed it at its own key after ours: the
+    // alias names the one deploys use, and ours is retired if it lost.
+    try {
+      const now = (await kms.send(new DescribeKeyCommand({ KeyId: NOECHO_MAC_KEY_ALIAS })))
+        .KeyMetadata;
+      if (now?.KeyId !== keyId) {
+        await retireOurs();
+        return isUsableNoEchoMacKey(now) ? existing(now) : unusable();
+      }
+    } catch (describeError) {
+      return failed('kms:DescribeKey', describeError);
+    }
+    report(
+      `Created the NoEcho value MAC key ${NOECHO_MAC_KEY_ALIAS} in ${region} (the key it named is pending deletion)`
+    );
+    return { status: 'created', ...(typeof keyArn === 'string' && { keyArn }) };
+  }
+  try {
+    await kms.send(new CreateAliasCommand({ AliasName: NOECHO_MAC_KEY_ALIAS, TargetKeyId: keyId }));
+  } catch (error) {
+    // A concurrent deploy won the alias: keep its key, retire ours.
+    const name = errorName(error);
+    await retireOurs();
     if (name !== 'AlreadyExistsException') return failed('kms:CreateAlias', error);
     // The winner's alias must name a key deploys can use.
     try {
@@ -250,7 +286,21 @@ export async function ensureNoEchoMacKeyForDeploy(args: {
   return pending;
 }
 
-/** Test seam: forget the process's creations. */
+/** Keys this process made a MAC with: in use, whatever a cached check said. */
+const usedThisProcess = new Set<string>();
+
+/** go-to-k/cdkd#7270: records that a MAC was made with `keyArn` in this process. */
+export function noteNoEchoMacKeyUsed(keyArn: string): void {
+  usedThisProcess.add(keyArn);
+}
+
+/** Whether this process made a MAC with `keyArn` (the deploy-end notice's guard). */
+export function wasNoEchoMacKeyUsed(keyArn: string): boolean {
+  return usedThisProcess.has(keyArn);
+}
+
+/** Test seam: forget the process's creations and uses. */
 export function resetNoEchoMacKeyCreations(): void {
   inFlight.clear();
+  usedThisProcess.clear();
 }

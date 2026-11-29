@@ -38,6 +38,7 @@ import { declaresNoEcho } from './noecho-declared.js';
 
 import {
   ensureNoEchoMacKeyForDeploy,
+  noteNoEchoMacKeyUsed,
   NOECHO_MAC_KEY_ALIAS,
   type NoEchoMacKeyStatus,
 } from './noecho-mac-key.js';
@@ -511,8 +512,15 @@ export class NoEchoValueMacs {
     }
     if (messages.length === 0) return undefined;
     let failure = await this.attempt(NOECHO_MAC_KEY_ALIAS, messages);
-    if (!('error' in failure)) return failure.macs;
-    if (this.options.purpose !== 'diff' && failure.error === 'NotFoundException') {
+    if (!('error' in failure)) {
+      if (failure.macs !== undefined)
+        for (const mac of failure.macs.values()) noteNoEchoMacKeyUsed(mac.keyArn);
+      return failure.macs;
+    }
+    // NotFound: no alias. KMSInvalidState: it names a key pending deletion.
+    const noUsableKey =
+      failure.error === 'NotFoundException' || failure.error === 'KMSInvalidStateException';
+    if (this.options.purpose !== 'diff' && noUsableKey) {
       // go-to-k/cdkd#7270: no key in this account and region yet. Only a
       // provisioning caller creates it; the plan's round says nothing.
       if (!createKey) {
@@ -537,7 +545,11 @@ export class NoEchoValueMacs {
         await new Promise((resolve) => setTimeout(resolve, NEW_KEY_SETTLE_MS));
         failure = await this.attempt(keyId, messages);
       }
-      if (!('error' in failure)) return failure.macs;
+      if (!('error' in failure)) {
+        if (failure.macs !== undefined)
+          for (const mac of failure.macs.values()) noteNoEchoMacKeyUsed(mac.keyArn);
+        return failure.macs;
+      }
     }
     const name = failure.error;
     if (this.options.purpose === 'diff') {

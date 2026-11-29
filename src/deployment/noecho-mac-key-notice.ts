@@ -13,7 +13,11 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DescribeKeyCommand, type KMSClient } from '@aws-sdk/client-kms';
 import { awsEndpointOverrideActive } from '../utils/aws-client-defaults.js';
-import { isUsableNoEchoMacKey, NOECHO_MAC_KEY_ALIAS } from './noecho-mac-key.js';
+import {
+  isUsableNoEchoMacKey,
+  NOECHO_MAC_KEY_ALIAS,
+  wasNoEchoMacKeyUsed,
+} from './noecho-mac-key.js';
 import {
   countNoEchoMacKeyUsers,
   noEchoMacKeyDeleteCommand,
@@ -104,14 +108,21 @@ export async function noEchoMacKeyNotice(args: {
     if (typeof cached.unusedKeyArn !== 'string') return undefined;
     // The cache is a file: only a plain key ARN is ever sent or rendered.
     if (noEchoMacKeyDeleteCommand(cached.unusedKeyArn) === undefined) return undefined;
-    // Only a deploy that would print the notice pays one DescribeKey, so a key
-    // deleted since the check stops it at once.
-    if (!(await stillUsable(kms, cached.unusedKeyArn))) {
-      cache[slot] = { checkedAt: now };
+    // A key this run made MACs with is in use: drop the answer, check afresh next time.
+    if (wasNoEchoMacKeyUsed(cached.unusedKeyArn)) {
+      delete cache[slot];
       if (cacheDir !== undefined) writeCache(cacheDir, cache);
       return undefined;
     }
-    return noticeFor(cached.unusedKeyArn, bucket, prefix, region);
+    // Only a deploy that would print the notice pays one DescribeKey, so a key
+    // deleted since the check stops it at once. A failed read says nothing
+    // and keeps the answer: only a key KMS reports gone is recorded so.
+    const state = await keyState(kms, cached.unusedKeyArn);
+    if (state === 'gone') {
+      cache[slot] = { checkedAt: now };
+      if (cacheDir !== undefined) writeCache(cacheDir, cache);
+    }
+    return state === 'usable' ? noticeFor(cached.unusedKeyArn, bucket, prefix, region) : undefined;
   }
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), CHECK_TIMEOUT_MS);
@@ -131,16 +142,19 @@ export async function noEchoMacKeyNotice(args: {
     }
     if (keyArn !== undefined) {
       const counted = await Promise.race([
-        countNoEchoMacKeyUsers(source, region, new Set([keyArn])),
+        countNoEchoMacKeyUsers(source, region, new Set([keyArn]), abort.signal),
         new Promise<never>((_resolve, reject) =>
           abort.signal.addEventListener('abort', () =>
             reject(Object.assign(new Error('timeout'), { name: 'TimeoutError' }))
           )
         ),
       ]);
-      // An unreadable state file may be a user: say nothing, and ask again.
-      if (counted.unreadable > 0) return undefined;
-      if ((counted.users.get(keyArn) ?? 0) === 0) unusedKeyArn = keyArn;
+      // An unreadable state file may be a user: say nothing. Recorded so all
+      // the same (as nothing to say), or a role that cannot read the other
+      // stacks' states would read the whole bucket on every deploy.
+      if (counted.unreadable === 0 && (counted.users.get(keyArn) ?? 0) === 0) {
+        unusedKeyArn = keyArn;
+      }
     }
   } catch (error) {
     debug(`NoEcho value MAC key not checked (${errorName(error)})`);
@@ -148,6 +162,8 @@ export async function noEchoMacKeyNotice(args: {
   } finally {
     clearTimeout(timer);
   }
+  // A key this run made MACs with is in use whatever the count read.
+  if (unusedKeyArn !== undefined && wasNoEchoMacKeyUsed(unusedKeyArn)) unusedKeyArn = undefined;
   if (cacheDir !== undefined) {
     cache[slot] = { checkedAt: now, ...(unusedKeyArn !== undefined && { unusedKeyArn }) };
     writeCache(cacheDir, cache);
@@ -155,8 +171,14 @@ export async function noEchoMacKeyNotice(args: {
   return unusedKeyArn === undefined ? undefined : noticeFor(unusedKeyArn, bucket, prefix, region);
 }
 
-/** Whether `keyArn` still names a usable key (`false` on any doubt: say nothing). */
-async function stillUsable(kms: Pick<KMSClient, 'send'>, keyArn: string): Promise<boolean> {
+/**
+ * What KMS says of `keyArn`: `usable`, `gone` (not found, pending deletion, or
+ * no longer a usable MAC key), or `unknown` (the read failed: say nothing).
+ */
+async function keyState(
+  kms: Pick<KMSClient, 'send'>,
+  keyArn: string
+): Promise<'usable' | 'gone' | 'unknown'> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), CHECK_TIMEOUT_MS);
   timer.unref?.();
@@ -164,9 +186,9 @@ async function stillUsable(kms: Pick<KMSClient, 'send'>, keyArn: string): Promis
     const meta = (
       await kms.send(new DescribeKeyCommand({ KeyId: keyArn }), { abortSignal: abort.signal })
     ).KeyMetadata;
-    return isUsableNoEchoMacKey(meta);
-  } catch {
-    return false;
+    return isUsableNoEchoMacKey(meta) ? 'usable' : 'gone';
+  } catch (error) {
+    return errorName(error) === 'NotFoundException' ? 'gone' : 'unknown';
   } finally {
     clearTimeout(timer);
   }

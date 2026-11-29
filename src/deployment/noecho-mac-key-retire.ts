@@ -61,12 +61,15 @@ export interface NoEchoMacKeyUserSource {
 export async function countNoEchoMacKeyUsers(
   source: NoEchoMacKeyUserSource,
   region: string,
-  keyArns: ReadonlySet<string>
+  keyArns: ReadonlySet<string>,
+  /** Stops the reads between batches (a caller that gave up waiting). */
+  signal?: AbortSignal
 ): Promise<{ users: Map<string, number>; unreadable: number }> {
   const users = new Map<string, number>([...keyArns].map((arn) => [arn, 0]));
   let unreadable = 0;
   const refs = (await source.list()).filter((ref) => ref.region === region);
   for (let i = 0; i < refs.length; i += READ_CONCURRENCY) {
+    if (signal?.aborted === true) break;
     const reads = await Promise.allSettled(
       refs.slice(i, i + READ_CONCURRENCY).map((ref) => source.read(ref.stackName, region))
     );

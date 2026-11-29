@@ -175,6 +175,56 @@ describe('ensureNoEchoMacKey', () => {
     expect(r.warnings[0]).not.toContain('secret-role');
   });
 
+  it('go-to-k/cdkd#7270: an alias naming a key pending deletion is pointed at a new key', async () => {
+    let describes = 0;
+    const r = await run({
+      DescribeKey: () =>
+        describes++ === 0
+          ? { KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion', KeyId: 'old' } }
+          : { KeyMetadata: { ...HMAC, KeyId: 'k-new', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-new' } },
+      CreateKey: () => ({ KeyMetadata: { KeyId: 'k-new', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-new' } }),
+      UpdateAlias: () => ({}),
+    });
+    expect(r.status).toBe('created');
+    expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-new');
+    expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey', 'CreateKey', 'UpdateAlias', 'DescribeKey']);
+    expect(r.calls[2]!.input).toEqual({ AliasName: 'alias/cdkd-noecho-mac', TargetKeyId: 'k-new' });
+  });
+
+  it('a concurrent replacement that won the alias keeps its key and retires ours', async () => {
+    let describes = 0;
+    const r = await run({
+      DescribeKey: () =>
+        describes++ === 0
+          ? { KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion', KeyId: 'old' } }
+          : { KeyMetadata: { ...HMAC, KeyId: 'k-theirs', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-theirs' } },
+      CreateKey: () => ({ KeyMetadata: { KeyId: 'k-ours' } }),
+      UpdateAlias: () => ({}),
+      ScheduleKeyDeletion: () => ({}),
+    });
+    expect(r.status).toBe('exists');
+    expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-theirs');
+    expect(r.calls.find((c) => c.op === 'ScheduleKeyDeletion')?.input).toEqual({ KeyId: 'k-ours', PendingWindowInDays: 7 });
+  });
+
+  it('a refused UpdateAlias retires the new key and fails with the step named', async () => {
+    const r = await run({
+      DescribeKey: () => ({ KeyMetadata: { ...HMAC, KeyState: 'PendingDeletion' } }),
+      CreateKey: () => ({ KeyMetadata: { KeyId: 'k-6' } }),
+      UpdateAlias: fail('AccessDeniedException'),
+      ScheduleKeyDeletion: () => ({}),
+    });
+    expect(r.status).toBe('failed');
+    expect(r.warnings.some((w) => w.includes('kms:UpdateAlias'))).toBe(true);
+    expect(r.calls.map((c) => c.op)).toContain('ScheduleKeyDeletion');
+  });
+
+  it('a disabled key behind the alias is reported, not replaced', async () => {
+    const r = await run({ DescribeKey: () => ({ KeyMetadata: { ...HMAC, KeyState: 'Disabled' } }) });
+    expect(r.status).toBe('failed');
+    expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey']);
+  });
+
   it('reads the partition off the caller ARN, aws when unreadable', () => {
     expect(partitionOfArn('arn:aws-cn:iam::123456789012:user/x')).toBe('aws-cn');
     expect(partitionOfArn('arn:aws-us-gov:sts::123456789012:assumed-role/r/s')).toBe('aws-us-gov');

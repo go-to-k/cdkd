@@ -8,6 +8,10 @@ import {
   NOTICE_RECHECK_MS,
 } from '../../../src/deployment/noecho-mac-key-notice.js';
 import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
+import {
+  noteNoEchoMacKeyUsed,
+  resetNoEchoMacKeyCreations,
+} from '../../../src/deployment/noecho-mac-key.js';
 
 const ARN = 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555';
 const HMAC = { KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC', KeyState: 'Enabled', Arn: ARN };
@@ -43,7 +47,10 @@ function setup(opts: { key?: 'usable' | 'missing' | 'denied'; states?: Record<st
   return { kmsSend, source, debug, dir, run };
 }
 
-afterEach(() => setAwsEndpointOverrideSource(undefined));
+afterEach(() => {
+  setAwsEndpointOverrideSource(undefined);
+  resetNoEchoMacKeyCreations();
+});
 
 describe('noEchoMacKeyNotice', () => {
   it('an unused key: the notice with its retire command, on every deploy, AWS asked once a day', async () => {
@@ -99,12 +106,54 @@ describe('noEchoMacKeyNotice', () => {
     expect(String(t.debug.mock.calls[0]![0])).not.toContain('secret-role');
   });
 
-  it('an unreadable state file withholds the notice and is asked again', async () => {
+  it('an unreadable state file withholds the notice, and the bucket is read once a day only', async () => {
     const t = setup();
     t.source.read.mockRejectedValue(new Error('newer schema'));
     expect(await t.run(1)).toBeUndefined();
     expect(await t.run(2)).toBeUndefined();
-    expect(t.kmsSend).toHaveBeenCalledTimes(2);
+    expect(t.source.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('a confirm that fails says nothing and keeps the answer; the next deploy prints again', async () => {
+    const t = setup();
+    expect(await t.run(1)).toBeDefined();
+    t.kmsSend.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('x'), { name: 'ThrottlingException' });
+    });
+    expect(await t.run(2)).toBeUndefined();
+    expect(await t.run(3)).toBeDefined();
+    expect(t.source.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('a key this process made MACs with is never named, cached or fresh', async () => {
+    const t = setup();
+    expect(await t.run(1)).toBeDefined();
+    noteNoEchoMacKeyUsed(ARN);
+    expect(await t.run(2)).toBeUndefined();
+    // The answer was dropped: the next deploy checks afresh (and still says nothing).
+    expect(await t.run(3)).toBeUndefined();
+    expect(t.source.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('a check outliving its deadline says nothing and stops reading the bucket', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup({ states: { A: { resources: {} }, B: { resources: {} } } });
+      t.source.read.mockImplementation(() => new Promise(() => undefined));
+      const pending = t.run(1);
+      await vi.advanceTimersByTimeAsync(15_001);
+      expect(await pending).toBeUndefined();
+      expect(String(t.debug.mock.calls[0]![0])).toContain('TimeoutError');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a cache checked in the future (a clock set back) is checked afresh', async () => {
+    const t = setup();
+    await t.run(10 * NOTICE_RECHECK_MS);
+    await t.run(1);
+    expect(t.source.list).toHaveBeenCalledTimes(2);
   });
 
   it('a cached key ARN that is not a plain KMS key ARN renders nothing', async () => {

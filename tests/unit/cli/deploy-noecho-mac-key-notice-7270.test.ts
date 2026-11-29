@@ -17,7 +17,10 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
   };
 });
 
-import { printNoEchoMacKeyNotices } from '../../../src/cli/commands/deploy/noecho-mac-key-notice.js';
+// tests/setup.ts mocks it for every deploy-command test; this one is the real one.
+const { printNoEchoMacKeyNotices } = await vi.importActual<
+  typeof import('../../../src/cli/commands/deploy/noecho-mac-key-notice.js')
+>('../../../src/cli/commands/deploy/noecho-mac-key-notice.js');
 
 const arn = (region: string) => `arn:aws:kms:${region}:123456789012:key/11111111-2222-3333-4444-555555555555`;
 let savedXdg: string | undefined;
