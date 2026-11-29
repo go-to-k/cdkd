@@ -36,7 +36,7 @@ asset-migration	2026-11-13T08:51:46Z	PASS	616	verify.sh	rc 0 in eu-west-1, 0 orp
 athena-workgroup-update	2026-11-18T21:22:04Z	PASS	170	verify.sh	rc ok, orph clean; 9d60a35; no retry
 aws-custom-resource	2026-11-28T19:08:05Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 backup	2026-11-28T19:52:02Z	PASS	90	verify.sh	lane B #7208 destroy-dag sha 015a927c1; 1st run deploy IAM-propagation flake (tag:GetResources not authorized), re-run PASS rc ok
-basic	2026-11-25T03:30:44Z	PASS	102	standard	rc ok, orph clean; #6970
+basic	2026-11-29T05:09:30Z	PASS	112	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 batch	2026-11-28T19:04:50Z	PASS	211	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 bedrock-agentcore	2026-11-28T11:10:12Z	PASS	1040	verify.sh	PR7192 #7132 batch-2 at a595444eb; rc 0, destroy 0 errors, orph clean (us-east-1)
 bench-ccapi	2026-11-05T11:21:32Z	PASS	82	standard	sweep n7 own bucket; destroy 0 errors, 0 orphans
@@ -138,10 +138,10 @@ deploy-force-quit-rollback	2026-11-29T01:27:50Z	PASS	205	verify.sh	#7209 part 3 
 deployment-events	2026-11-04T18:01:46Z	PASS	36	verify.sh	rc ok, orph clean (state keys + live resources, us-east-1/us-west-2/us-east-2; no Lambda log groups), own temp state bucket deleted; sweep batch 19 on test/integ-sweep-1104e
 destroy-data-guard	2026-11-21T01:28:31Z	PASS	92	verify.sh	PR6710 run at bf25fb0b3, same PR delta except the log-group message; rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-11-07T16:28:42Z	PASS	66	verify.sh	#6026 destroy-runner split head; rc ok, orph clean
-destroy-interrupt	2026-11-29T01:27:38Z	PASS	376	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
+destroy-interrupt	2026-11-29T05:09:30Z	PASS	417	verify.sh	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 destroy-manifest-deps	2026-11-11T17:17:53Z	PASS	246	verify.sh	rc ok, orph clean, XR log-group sweep ok
 destroy-nested-cross-region	2026-11-24T14:20:36Z	PASS	225	verify.sh	rc ok, orph clean (#6933 sweep)
-destroy-network-gaps	2026-11-28T17:46:38Z	PASS	491	verify.sh	us-west-2 lane C, new fixture, destroy 12 deleted 0 errors, orph clean (#7208)
+destroy-network-gaps	2026-11-29T05:09:30Z	PASS	422	verify.sh	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 diff-fail-on-destructive	2026-11-21T06:02:26Z	PASS	95	verify.sh	rc ok, orph clean (#6713 plan)
 diff-intrinsic-target-change	2026-11-10T15:28:15Z	PASS	75	verify.sh	rc ok, orph clean
 diff-orphan-retained-removal	2026-11-26T01:02:22Z	PASS	70	verify.sh	rc ok, orph clean
@@ -577,16 +577,11 @@ update-deleted-outside	2026-11-11T11:02:54Z	PASS	139	verify.sh	rc ok, orph clean
 update-policy-mutations	2026-11-04T08:15:09Z	PASS	70	verify.sh	rc ok, orph clean
 update-replace	2026-11-29T01:27:50Z	PASS	71	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 vpc-lambda	2026-11-29T01:27:38Z	PASS	823	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
-vpc-lambda-cr-race	2026-11-29T01:27:38Z	PASS	1439	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
+vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 vpc-lookup	2026-11-05T10:15:28Z	PASS	25	standard	deploy+destroy rc 0, AlwaysMissingLookup=latest, orph clean (#5811 round 3)
-vpc-nat-gateway	2026-11-29T03:14:47Z	FAIL	1954	verify.sh	us-west-2 lane C perf/7208-destroy-dag 2/2: destroy exit 2, RegionalNatEip1 InvalidIPAddress.InUse (EIP deleted before RegionalNatGateway after Phase 1i swap dropped the edge); main binary PASS (#7208)
+vpc-nat-gateway	2026-11-29T05:09:30Z	PASS	2037	verify.sh	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 wafv2	2026-11-28T19:52:02Z	PASS	287	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 wait-condition-ec2-signal	2026-11-26T05:45:44Z	PASS	276	verify.sh	rc ok, orph clean
 wait-condition-handle	2026-11-20T18:28:25Z	PASS	90	verify.sh	rc ok, orph clean; #6704 placeholder untouched (us-east-1)
 wide-independent	2026-11-28T18:09:29Z	PASS	1439	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 wide-web-functions	2026-11-28T18:09:29Z	PASS	408	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-vpc-nat-gateway 2037 verify.sh	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
-destroy-network-gaps 422 verify.sh	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
-destroy-interrupt 417 verify.sh	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
-vpc-lambda-cr-race 1455 standard	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
-basic 112 standard	2026-11-29T05:09:30Z	PASS			c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
