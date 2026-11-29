@@ -17,8 +17,9 @@ apart and requires the policy to be clean on each read, printing the order a
 Cloud Control read returned just before it. It then stores the same policy with
 every list reversed and its keys reordered through `PutResourcePolicy` and
 requires three more clean reads. Logs may still return the baseline's string on
-every read, so a `NOTE` says when no read differed from it (the run then did
-not exercise the reorder).
+every read, so it counts the reads that differed from that string and those
+that differed in list order, with a `NOTE` when none did in list order (the
+run then did not exercise the reorder).
 It then adds a service principal out of band, requires `cdkd drift` to report
 the policy, runs `cdkd drift --revert`, and checks the principal is gone and
 three more reads are clean. A `NOTE` line reports the log group's measurement:

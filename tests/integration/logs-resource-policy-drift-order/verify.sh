@@ -111,10 +111,12 @@ group_services() {
       if type == "string" then fromjson else . end | .Statement[0].Principal.Service |
       if type == "string" then [.] else . end | join(",")'
 }
-# One read of the policy: the live document, counted when it differs from the
-# baseline STRING (the read that, before the fix, was reported as drift), and
-# the log group's measurement taken beside it.
+# One read of the policy: the live document, counted in DIFFERED when it differs
+# from the baseline STRING (what, before the fix, was reported as drift) and in
+# REORDERED when it still differs with formatting and key order folded (a list
+# order difference), and the log group's measurement taken beside it.
 DIFFERED=0
+REORDERED=0
 READS=0
 GROUP_ORDERS=""
 GROUP_REPORTS=""
@@ -123,6 +125,8 @@ read_live() { # label
   live=$(live_document) || { echo "FAIL: Cloud Control read failed" >&2; exit 1; }
   READS=$((READS + 1))
   [ "${live}" != "${BASELINE}" ] && DIFFERED=$((DIFFERED + 1))
+  # Formatting and key order folded away: what is left differing is list order.
+  [ "$(jq -cS . <<<"${live}")" != "$(jq -cS . <<<"${BASELINE}")" ] && REORDERED=$((REORDERED + 1))
   group_order=$(group_services) || group_order="read-failed"
   group_report=$(drifted_ids "${GROUP_STACK}" 2>/dev/null) || group_report="report-failed"
   GROUP_ORDERS="${GROUP_ORDERS} ${group_order}"
@@ -172,10 +176,9 @@ for i in 1 2 3; do
   expect_drift "|0" "drift read ${i} after the reversed write clean (live order ${LIVE_ORDER})"
   [ "${i}" = 3 ] || sleep 5
 done
-if [ "${DIFFERED}" = 0 ]; then
-  echo "    NOTE: none of ${READS} reads differed from the baseline string, so this run did not exercise the reorder (#7264)"
-else
-  echo "    OK: ${DIFFERED} of ${READS} reads differed from the baseline string and drift read each clean"
+echo "    OK: ${DIFFERED} of ${READS} reads differed from the baseline string, ${REORDERED} in list order, and drift read each clean"
+if [ "${REORDERED}" = 0 ]; then
+  echo "    NOTE: no read returned the lists in an order other than the baseline's, so this run did not exercise the reorder (#7264)"
 fi
 
 echo "==> Add a principal out of band, then drift --revert"
