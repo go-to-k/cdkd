@@ -39,7 +39,11 @@ import { EC2Provider } from '../../../../src/provisioning/providers/ec2-provider
 const TYPE = 'AWS::EC2::SubnetNetworkAclAssociation';
 
 function awsError(name: string, message: string): Error {
-  return Object.assign(new Error(message), { name });
+  return Object.assign(new Error(message), {
+    name,
+    $fault: 'client',
+    $metadata: { httpStatusCode: 400 },
+  });
 }
 
 /**
@@ -99,11 +103,30 @@ describe('EC2Provider - SubnetNetworkAclAssociation delete (#7293)', () => {
     expect(replace.input).toEqual({ AssociationId: 'aclassoc-1', NetworkAclId: 'acl-default' });
   });
 
-  it('treats an association no ACL holds any more as already gone', async () => {
+  it('treats an association neither the describe nor the record can place as already gone', async () => {
     mockSend.mockResolvedValueOnce({ NetworkAcls: [] });
 
     await expect(provider.delete('Assoc', 'aclassoc-1', TYPE, {})).resolves.toBeUndefined();
     expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('still returns the subnet when the describe does not show a fresh association yet', async () => {
+    mockSend
+      .mockResolvedValueOnce({ NetworkAcls: [] })
+      .mockResolvedValueOnce({
+        NetworkAcls: [{ NetworkAclId: 'acl-custom', VpcId: 'vpc-1', IsDefault: false }],
+      })
+      .mockResolvedValueOnce({ NetworkAcls: [{ NetworkAclId: 'acl-default', IsDefault: true }] })
+      .mockResolvedValueOnce({ NewAssociationId: 'aclassoc-2' });
+
+    await expect(
+      provider.delete('Assoc', 'aclassoc-1', TYPE, { NetworkAclId: 'acl-custom', SubnetId: 'subnet-1' })
+    ).resolves.toBeUndefined();
+
+    const calls = mockSend.mock.calls.map((c) => c[0] as { input: Record<string, unknown> });
+    expect(calls[1].input).toEqual({ NetworkAclIds: ['acl-custom'] });
+    expect(calls[3]).toBeInstanceOf(ReplaceNetworkAclAssociationCommand);
+    expect(calls[3].input).toEqual({ AssociationId: 'aclassoc-1', NetworkAclId: 'acl-default' });
   });
 
   it('refuses the already-gone answer when the client is in another region', async () => {
@@ -111,7 +134,29 @@ describe('EC2Provider - SubnetNetworkAclAssociation delete (#7293)', () => {
 
     await expect(
       provider.delete('Assoc', 'aclassoc-1', TYPE, {}, { expectedRegion: 'eu-west-1' })
-    ).rejects.toThrow();
+    ).rejects.toThrow(/Refusing to treat NotFound as idempotent delete success for Assoc/);
+  });
+
+  it('refuses a not-found replace as gone when the client is in another region', async () => {
+    mockSend
+      .mockResolvedValueOnce({ NetworkAcls: [] })
+      .mockResolvedValueOnce({
+        NetworkAcls: [{ NetworkAclId: 'acl-custom', VpcId: 'vpc-1', IsDefault: false }],
+      })
+      .mockResolvedValueOnce({ NetworkAcls: [{ NetworkAclId: 'acl-default', IsDefault: true }] })
+      .mockRejectedValueOnce(
+        awsError('InvalidAssociationID.NotFound', "The association ID 'aclassoc-1' does not exist")
+      );
+
+    await expect(
+      provider.delete(
+        'Assoc',
+        'aclassoc-1',
+        TYPE,
+        { NetworkAclId: 'acl-custom' },
+        { expectedRegion: 'eu-west-1' }
+      )
+    ).rejects.toThrow(/Refusing to treat NotFound as idempotent delete success for Assoc/);
   });
 
   it('leaves an association already on the default ACL as it is', async () => {
@@ -165,9 +210,10 @@ describe('EC2Provider - SubnetNetworkAclAssociation delete (#7293)', () => {
       .mockResolvedValueOnce({ NetworkAcls: [{ NetworkAclId: 'acl-default', IsDefault: true }] })
       .mockRejectedValueOnce(awsError('UnauthorizedOperation', 'You are not authorized'));
 
-    await expect(provider.delete('Assoc', 'aclassoc-1', TYPE, {})).rejects.toThrow(
-      /Failed to delete SubnetNetworkAclAssociation Assoc/
-    );
+    const failure = provider.delete('Assoc', 'aclassoc-1', TYPE, {});
+    await expect(failure).rejects.toThrow(/Failed to delete SubnetNetworkAclAssociation Assoc/);
+    // AWS's own text names the caller (#2319): only the error class is kept.
+    await expect(failure).rejects.not.toThrow(/not authorized/);
   });
 
   it('fails when the VPC has no default ACL to return the subnet to', async () => {

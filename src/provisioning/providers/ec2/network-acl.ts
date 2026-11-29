@@ -499,14 +499,19 @@ export async function createSubnetNetworkAclAssociation(
  * subnet on the custom ACL until the subnet itself was deleted, so the ACL's
  * own delete failed with `DependencyViolation` whenever it ran first.
  *
- * An association already gone (its subnet deleted, or replaced since) is a
- * success, and so is one already on the default ACL.
+ * Only AWS refusing the replace as not found proves the association gone: a
+ * describe is eventually consistent, so an association created moments ago
+ * (a rollback, a destroy right after the deploy) can be missing from it. When
+ * the describe does not show it, the VPC comes from the recorded
+ * `NetworkAclId`; with neither, nothing is left to return the subnet from.
+ * An association already on the default ACL is left as it is.
  */
 export async function deleteSubnetNetworkAclAssociation(
   this: EC2Provider,
   logicalId: string,
   physicalId: string,
   resourceType: string,
+  properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting SubnetNetworkAclAssociation ${logicalId}: ${physicalId}`);
@@ -525,24 +530,31 @@ export async function deleteSubnetNetworkAclAssociation(
         Filters: [{ Name: 'association.association-id', Values: [physicalId] }],
       })
     );
-    const acl = (current.NetworkAcls ?? []).find((nacl) =>
+    let acl = (current.NetworkAcls ?? []).find((nacl) =>
       (nacl.Associations ?? []).some((assoc) => assoc.NetworkAclAssociationId === physicalId)
     );
-    if (!acl) {
-      await gone();
-      return;
-    }
-    if (acl.IsDefault) {
+    if (acl?.IsDefault) {
       this.logger.debug(
         `SubnetNetworkAclAssociation ${logicalId} is already on the default network ACL`
       );
+      return;
+    }
+    const recordedAclId = properties?.['NetworkAclId'];
+    if (!acl && typeof recordedAclId === 'string' && recordedAclId !== '') {
+      const recorded = await this.ec2Client.send(
+        new DescribeNetworkAclsCommand({ NetworkAclIds: [recordedAclId] })
+      );
+      acl = recorded.NetworkAcls?.[0];
+    }
+    if (!acl?.VpcId) {
+      await gone();
       return;
     }
 
     const defaults = await this.ec2Client.send(
       new DescribeNetworkAclsCommand({
         Filters: [
-          { Name: 'vpc-id', Values: [acl.VpcId ?? ''] },
+          { Name: 'vpc-id', Values: [acl.VpcId] },
           { Name: 'default', Values: ['true'] },
         ],
       })
@@ -550,7 +562,7 @@ export async function deleteSubnetNetworkAclAssociation(
     const defaultAclId = defaults.NetworkAcls?.[0]?.NetworkAclId;
     if (!defaultAclId) {
       throw new ProvisioningError(
-        `Failed to delete SubnetNetworkAclAssociation ${logicalId}: VPC ${acl.VpcId ?? '(unknown)'} has no default network ACL to return the subnet to`,
+        `Failed to delete SubnetNetworkAclAssociation ${logicalId}: VPC ${acl.VpcId} has no default network ACL to return the subnet to`,
         resourceType,
         logicalId,
         physicalId
