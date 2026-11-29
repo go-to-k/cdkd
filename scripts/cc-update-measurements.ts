@@ -192,6 +192,16 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::Batch::ComputeEnvironment',
+    probe: 'ComputeResources.MaxvCpus, FARGATE (deploy and drift --revert) (UpdateComputeEnvironment)',
+    result: 'refuses',
+    exemption:
+      'not a read-model value: drift --revert re-sent the write-only ReplaceComputeEnvironment, which a Fargate environment refuses; the revert now omits it by the rule a deploy follows (write-only-properties.ts, getWriteOnlyKeysKeptWhenOmittedOnRevert; #6822)',
+    issue: 7239,
+    measured: '2026-11-29',
+    note: 'update-resource bisection: read-back InstanceTypes [] / Ec2Configuration [] and UpdatePolicy {} were accepted',
+  },
+  {
     type: 'AWS::Bedrock::Flow',
     probe: 'DefinitionString / DefinitionSubstitutions / DefinitionS3Location (UpdateFlow)',
     result: 'refuses',
@@ -765,7 +775,6 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::AutoScaling::LaunchConfiguration',
   'AWS::AutoScaling::LifecycleHook',
   'AWS::AutoScaling::WarmPool',
-  'AWS::Batch::ComputeEnvironment',
   'AWS::Batch::ConsumableResource',
   'AWS::Batch::JobDefinition',
   'AWS::Batch::JobQueue',
@@ -875,4 +884,4 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
 ];
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 127;
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 126;

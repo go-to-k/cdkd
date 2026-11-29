@@ -147,7 +147,8 @@ export async function runRevert(
             const names = revertWriteOnlyResendNames(
               o.resourceType,
               record.properties,
-              writeOnlyNames
+              writeOnlyNames,
+              o
             );
             if (names.length > 0) writeOnlyResend.set(o, names);
           }),
