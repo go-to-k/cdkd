@@ -78,7 +78,8 @@ a rebuild, `vp run gen:all-matrices` and `vp run integ-ledger-normalize`; commit
 what they changed until `git status --porcelain` is empty (a pushed
 un-normalized ledger fails CI, #6810); re-run §6's checks (`/check`): a
 pre-rebase green attests to a tree that no longer exists. Then
-`git push --force-with-lease`. If the harness denies it,
+`git push --force-with-lease origin <branch>`, and confirm the PR head as
+`ship.md` §9 says. If the harness denies it,
 `git checkout -B <branch> origin/<branch>`, `git merge origin/main`, the same
 sequence (`ship.md` §9), then push plainly: lossless under the squash merge (#3813).
 

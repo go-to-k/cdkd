@@ -206,8 +206,8 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   as `git push --force-with-lease origin <branch>` (a branch rebuilt with
   `switch -C <b> origin/main` tracks `origin/main`, and a bare push then never
   reaches the PR), and confirm `gh pr view <n> --json headRefOid` equals the
-  local `HEAD` before arming: twice an rx run and a CI read landed on the old head
-  (#6871, #7213).
+  local `HEAD` before arming auto-merge or reading CI: twice the PR stayed on its
+  old head (#6871: CI read green on it; #7213: it stayed CONFLICTING).
 - **A bot can push onto the PR's own branch mid-merge** (#5123): merge with
   `--match-head-commit <the sha you verified>` (all 40 hex, e.g.
   `gh pr view <N> --json headRefOid`: a short sha is refused), take a head you did not author
