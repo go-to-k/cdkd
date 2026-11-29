@@ -1176,6 +1176,11 @@
       "scenarios": []
     },
     {
+      "name": "diff-prefix-migration",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diff-superseded-old-copy",
       "annotated": false,
       "scenarios": []
@@ -4545,6 +4550,7 @@
     "destroy-network-gaps",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
+    "diff-prefix-migration",
     "diff-superseded-old-copy",
     "docdb-fix-forward-orphan",
     "docdb-global-cluster",

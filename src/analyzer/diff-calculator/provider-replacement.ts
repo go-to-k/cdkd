@@ -5,6 +5,7 @@ import {
   recordedSubscriptionAttributes,
 } from '../../provisioning/providers/sns-subscription/attribute-plan.js';
 import { normalizeRecordName } from '../../provisioning/providers/route53/record-name.js';
+import { PREFIX_RENAME_REASON } from './prefix-rename.js';
 
 /**
  * Why a type's SDK provider carries out this UPDATE by re-creating the
@@ -101,11 +102,15 @@ export const PROVIDER_REPLACEMENT_PLANNERS: ReadonlyMap<string, ProviderReplacem
 /**
  * go-to-k/cdkd#6713: when a type's provider deletes the old resource in a
  * `providerReplacement` update, or `undefined` for a type with no planner
- * (the legacy-handle heal, which deletes nothing).
+ * (the legacy-handle heal, which deletes nothing). A prefix-migration rename
+ * (`reason`, go-to-k/cdkd#7316) deletes the old role or policy inside the same
+ * `update()`, once the new one exists.
  */
 export function providerReplacementOldDeleted(
-  resourceType: string
+  resourceType: string,
+  reason?: string
 ): 'before-create' | 'during-deploy' | undefined {
+  if (reason === PREFIX_RENAME_REASON) return 'during-deploy';
   return PROVIDER_REPLACEMENT_PLANNERS.get(resourceType)?.oldDeleted;
 }
 

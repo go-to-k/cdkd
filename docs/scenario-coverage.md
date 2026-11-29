@@ -230,6 +230,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`destroy-network-gaps`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-network-gaps/)
 - [`diff-fail-on-destructive`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-fail-on-destructive/)
 - [`diff-orphan-retained-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-orphan-retained-removal/)
+- [`diff-prefix-migration`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-prefix-migration/)
 - [`diff-superseded-old-copy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-superseded-old-copy/)
 - [`docdb-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/docdb-fix-forward-orphan/)
 - [`docdb-global-cluster`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/docdb-global-cluster/)

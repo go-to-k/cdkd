@@ -405,9 +405,21 @@ export const EXCEPTIONS: readonly Exception[] = [
       'nothing lost: the rule keeps its composite id (group|protocol|ports), so the rollback reverts it in place to its recorded properties, and a rule holds nothing beyond them',
   },
   // --- provider-own-delete -------------------------------------------------
+  {
+    shape: 'provider-own-delete',
+    key: 'src/provisioning/providers/acm-certificate/update.ts:update',
+    count: 1,
+    kind: 'outside-a-deploy',
+    reason:
+      'the AWS::CertificateManager::Certificate replace branch runs only for a change the diff answers as a replacement (provider-replace-branches), which the engine carries out create-first with the delete deferred; only a rollback or revert replay reaches it',
+  },
+  // go-to-k/cdkd#7316: a role or managed policy an earlier
+  // `--prefix-user-supplied-names` deploy named `<stack>-<name>` is renamed by
+  // its `update()` on the next update without the flag. The diff marks the row
+  // (`markPrefixRenames`, its plan note says the old copy goes during the
+  // deploy); the engine hands it to `update()` as an in-place change.
   ...(
     [
-      ['acm-certificate/update.ts', 'AWS::CertificateManager::Certificate'],
       ['iam-managed-policy/update.ts', 'AWS::IAM::ManagedPolicy'],
       ['iam-role/update.ts', 'AWS::IAM::Role'],
     ] as const
@@ -416,8 +428,9 @@ export const EXCEPTIONS: readonly Exception[] = [
       shape: 'provider-own-delete',
       key: `src/provisioning/providers/${path}:update`,
       count: 1,
-      kind: 'outside-a-deploy',
-      reason: `the ${type} replace branch runs only for a change the diff answers as a replacement (provider-replace-branches), which the engine carries out create-first with the delete deferred; only a rollback or revert replay reaches it`,
+      kind: 'early-delete',
+      cannotDefer: `the ${type} rename a dropped stack-name prefix makes runs inside update(), which creates the new copy and deletes the old one, rather than through the engine's create-first arm: the declared name did not change, so no replacement rule marks it (a create-only change of the name itself is the engine's replacement, which defers the delete)`,
+      rollbackReports: ROLLBACK_LOSS_DURING_DEPLOY,
     })
   ),
   {
