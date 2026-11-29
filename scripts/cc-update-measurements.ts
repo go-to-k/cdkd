@@ -910,4 +910,4 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
 ];
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 124;
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 123;

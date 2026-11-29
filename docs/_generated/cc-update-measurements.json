@@ -1,8 +1,8 @@
 {
   "summary": {
-    "types": 96,
+    "types": 97,
     "clean": 66,
-    "refuses": 12,
+    "refuses": 13,
     "no-mutable-property": 18,
     "not-measured": 0
   },
@@ -719,7 +719,7 @@
   ],
   "population": {
     "types": 181,
-    "measured": 57,
+    "measured": 58,
     "notYetMeasured": [
       "AWS::ApiGateway::BasePathMapping",
       "AWS::ApiGateway::DomainName",
