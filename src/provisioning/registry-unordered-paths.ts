@@ -1,3 +1,8 @@
+import {
+  LEAF_ONLY_PATH_SUFFIX,
+  matchesPathPrefix,
+  orderSignificantIdArrayPaths,
+} from '../analyzer/drift-normalize.js';
 import { UNORDERED_PATHS_SNAPSHOT } from './unordered-paths-snapshot.generated.js';
 
 /**
@@ -11,7 +16,28 @@ import { UNORDERED_PATHS_SNAPSHOT } from './unordered-paths-snapshot.generated.j
  * drift makes no `DescribeType` call for it. Each path is leaf-only (`[]`):
  * an array nested in an unordered list's elements keeps its own answer. A
  * type the snapshot lacks has none.
+ *
+ * `calculateResourceDrift` applies these to EVERY record that names its
+ * type, whichever provider reads it (go-to-k/cdkd#7274), on top of the
+ * provider's own `getDriftUnorderedPaths`. A list cdkd must keep positional
+ * although its schema says unordered (AWS acts on its order) is kept out by an
+ * entry in `ORDER_SIGNIFICANT_ID_ARRAY_PATHS` (`src/analyzer/drift-normalize.ts`),
+ * which also keeps it out of the id/ARN sort: one table for "this list's order
+ * is configuration".
  */
 export function registryDriftUnorderedPaths(resourceType: string): readonly string[] {
-  return UNORDERED_PATHS_SNAPSHOT.get(resourceType) ?? [];
+  const paths = UNORDERED_PATHS_SNAPSHOT.get(resourceType);
+  if (paths === undefined) return [];
+  return withoutOrderSignificant(paths, orderSignificantIdArrayPaths(resourceType));
+}
+
+/** `paths` (leaf-only) minus every one an order-significant entry matches. Exported for tests. */
+export function withoutOrderSignificant(
+  paths: readonly string[],
+  ordered: readonly string[]
+): readonly string[] {
+  if (ordered.length === 0) return paths;
+  return paths.filter(
+    (path) => !matchesPathPrefix(path.slice(0, -LEAF_ONLY_PATH_SUFFIX.length), ordered)
+  );
 }

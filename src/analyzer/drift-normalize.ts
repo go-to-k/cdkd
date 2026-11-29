@@ -100,6 +100,11 @@ const isIdLike = (s: unknown): boolean =>
  *   `ImageConfig` and EMR's step arguments are the same exec-form vectors.
  *   The services store the vector as sent, so no baseline holds another order.
  *
+ * The same table keeps a list positional that its registry schema marks
+ * `insertionOrder: false` (go-to-k/cdkd#7274): `registryDriftUnorderedPaths`
+ * drops every schema path an entry here matches, so a list AWS acts on in
+ * order is never sorted, whichever sort would reach it.
+ *
  * Entries use the {@link matchesPathPrefix} rule, and an array element inherits
  * its parent's path (`ContainerDefinitions.Command` is the `Command` of every
  * container). Add a type here only for a list AWS documents as ordered; an
