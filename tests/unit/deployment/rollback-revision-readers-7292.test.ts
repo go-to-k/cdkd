@@ -223,6 +223,21 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     expect(sent['Param']!['Value']).toBe(RB);
   });
 
+  it('substitutes nothing into a record without the dependency even when it reverts after the job definition', async () => {
+    // It depends on another resource, never on the job definition.
+    const s = { ...state(), Pol: rec('pol', POLICY, policyProps(FWD), ['Role']) };
+    // Completed before the job definition: reverse order reverts it after.
+    await replayRollback([policyOp(['Role']), jdOp()], s, 'S', ctx);
+    expect(calls).toEqual(['update Jd', 'update Pol']);
+    expect(policyResource(sent['Pol'])).toBe(PRE);
+  });
+
+  it('does not move an op that depends on the job definition but holds none of its revisions', () => {
+    const tagOp = op('Tag', PARAM, rec('/hunt/tag', PARAM, { Value: 'plain' }, ['Jd']));
+    const ordered = orderAfterRevisionReverts([tagOp, jdOp()], state());
+    expect(ordered.map((o) => o.logicalId)).toEqual(['Tag', 'Jd']);
+  });
+
   it('keeps the old value when the job definition revert fails', async () => {
     failJd = true;
     const s = state();
