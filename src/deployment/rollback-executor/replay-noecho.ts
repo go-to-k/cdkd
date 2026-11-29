@@ -23,6 +23,7 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { shownLogicalId } from './messages.js';
 import { type ReadDenial, grantSentence, readDenialOf } from '../deploy-value-equality.js';
 import type { RollbackExecutorContext } from './types.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
  * The rollback replay of a `NoEcho` leaf (go-to-k/cdkd#4043, Phase C, design
@@ -249,10 +250,16 @@ async function readLive(
     marked
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // go-to-k/cdkd#7269: a throttle is re-asked inside the deadline, never the
+  // refusal at once; the retry prints nothing (the error could echo the value)
+  // and stops when the deadline passes.
+  const done = new AbortController();
   try {
     const result = await Promise.race([
-      Promise.resolve().then(() =>
-        readCurrentState(live.physicalId, logicalId, live.resourceType, handed)
+      withGuardReadRetry(
+        () => readCurrentState(live.physicalId, logicalId, live.resourceType, handed),
+        logicalId,
+        { signal: done.signal, silent: true }
       ),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
@@ -271,6 +278,7 @@ async function readLive(
     const denied = readDenialOf(error);
     return { failure: 'read-failed', ...(denied !== undefined && { denied }) };
   } finally {
+    done.abort();
     if (timer !== undefined) clearTimeout(timer);
   }
 }

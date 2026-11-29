@@ -203,6 +203,15 @@ type. A few resources keep a small retry of their own outside these schedules,
 such as the `AWS::ApiGateway::Account` CloudWatch-role update and a custom resource's re-invoke
 described below.
 
+The reads behind cdkd's safety checks have a retry of their own: whether a
+generated name is already taken, whether an RDS restore source is the
+resource a replacement deletes first, who holds a resource a rollback
+re-adopts or deletes, whether a resource an earlier failed update left
+changing has settled, and which account a destroy of an account-pinned stack
+runs under. Such a read is retried only when it is throttled, up to
+four times, backing off 1s to 8s (15s in all). Any other failure decides the
+check at once.
+
 Two kinds of resource are outside this retry: custom resources (`Custom::*`
 and `AWS::CloudFormation::CustomResource`) and nested stacks
 (`AWS::CloudFormation::Stack`).

@@ -2,6 +2,7 @@ import { safeMsg } from '../utils/display-safe.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../types/resource.js';
 import { markNonRetryable } from './retryable-errors.js';
+import { withGuardReadRetry } from './guard-read-retry.js';
 
 /** What {@link verifyRestoreSourceIdentity} needs about the cluster a replacement deletes first. */
 export interface RestoreSourceIdentityInput {
@@ -66,14 +67,20 @@ export async function verifyRestoreSourceIdentity(
     if (provider?.import === undefined) {
       failure = 'no provider can read it';
     } else {
-      const result = await provider.import({
-        logicalId: input.logicalId,
-        resourceType: input.resourceType,
-        stackName: input.stackName,
-        region: input.region,
-        properties: {},
-        knownPhysicalId: input.physicalId,
-      });
+      const lookup = provider.import.bind(provider);
+      // go-to-k/cdkd#7269: a throttle is re-asked, never the refusal below.
+      const result = await withGuardReadRetry(
+        () =>
+          lookup({
+            logicalId: input.logicalId,
+            resourceType: input.resourceType,
+            stackName: input.stackName,
+            region: input.region,
+            properties: {},
+            knownPhysicalId: input.physicalId,
+          }),
+        input.logicalId
+      );
       liveId = result?.attributes?.['DBClusterResourceId'];
       if (result === null) failure = 'it was not found';
     }
@@ -155,7 +162,11 @@ async function verifyInstancePointInTimeSource(input: RestoreSourceIdentityInput
     }
     return unverified('no provider can read it');
   }
-  const read = provider.resourceIdentity.bind(provider);
+  const bound = provider.resourceIdentity.bind(provider);
+  // go-to-k/cdkd#7269: a throttle is re-asked, never a refusal or the
+  // recorded-only verdict.
+  const read: typeof bound = (id, type, context) =>
+    withGuardReadRetry(() => bound(id, type, context), input.logicalId);
   const identity = async (id: string): Promise<string | typeof RESOURCE_NOT_FOUND> => {
     let answer: string | typeof RESOURCE_NOT_FOUND | undefined;
     try {

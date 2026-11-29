@@ -39,6 +39,8 @@ import {
   withUnsettledProperties,
 } from '../state/unsettled-properties.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { withGuardReadRetry } from './guard-read-retry.js';
+import { isThrottlingError } from './retryable-errors/marks.js';
 
 /** Keys whose update merges into what AWS holds rather than replacing it. */
 export const MERGE_SEMANTICS_KEYS: ReadonlySet<string> = new Set(['Tags']);
@@ -61,18 +63,28 @@ async function readLive(
 ): Promise<Record<string, unknown> | 'unreadable' | undefined> {
   const { provider, physicalId, logicalId, resourceType, recordedProperties } = args;
   let live: unknown;
+  // go-to-k/cdkd#7269: a throttled read is asked again, never a refusal at once.
   if (provider.readUnsettled !== undefined) {
-    live = await provider.readUnsettled(
-      physicalId,
-      logicalId,
-      resourceType,
-      names,
-      recordedProperties,
-      args.desired,
-      args.attemptedItems
+    const read = provider.readUnsettled.bind(provider);
+    live = await withGuardReadRetry(
+      () =>
+        read(
+          physicalId,
+          logicalId,
+          resourceType,
+          names,
+          recordedProperties,
+          args.desired,
+          args.attemptedItems
+        ),
+      logicalId
     );
   } else if (provider.readCurrentState !== undefined) {
-    live = await provider.readCurrentState(physicalId, logicalId, resourceType, recordedProperties);
+    const read = provider.readCurrentState.bind(provider);
+    live = await withGuardReadRetry(
+      () => read(physicalId, logicalId, resourceType, recordedProperties),
+      logicalId
+    );
   } else {
     // No read at all: the provider converges from `unsettledProperties`
     // itself, or not at all; nothing to substitute.
@@ -119,13 +131,24 @@ export async function settleUnsettledPrevious(
   const { names, previous, provider } = args;
   if (names.size === 0) return previous;
   if (provider.unsettledInTransition !== undefined) {
-    const moving = await provider.unsettledInTransition(
-      args.physicalId,
-      args.logicalId,
-      args.resourceType,
-      names,
-      args.recordedProperties
-    );
+    const inTransition = provider.unsettledInTransition.bind(provider);
+    // go-to-k/cdkd#7269: a throttled hook (it rethrows a throttle) is asked
+    // again; one that outlasts the retry answers every name, as its own
+    // failed read does.
+    const moving = await withGuardReadRetry(
+      () =>
+        inTransition(
+          args.physicalId,
+          args.logicalId,
+          args.resourceType,
+          names,
+          args.recordedProperties
+        ),
+      args.logicalId
+    ).catch((error: unknown) => {
+      if (isThrottlingError(error)) return names;
+      throw error;
+    });
     // The hook answers every name when its own read fails, so the message
     // covers both causes rather than claiming the resource is moving.
     if (moving.size > 0) {
@@ -259,13 +282,17 @@ export async function unsettledAfterUpdate(
     const moving =
       provider.unsettledInTransition === undefined
         ? new Set<string>()
-        : await provider.unsettledInTransition(
-            args.physicalId,
-            args.logicalId,
-            args.resourceType,
-            names,
-            args.recordedProperties,
-            desired
+        : await withGuardReadRetry(
+            () =>
+              provider.unsettledInTransition!(
+                args.physicalId,
+                args.logicalId,
+                args.resourceType,
+                names,
+                args.recordedProperties,
+                desired
+              ),
+            args.logicalId
           );
     const live = await readLive(args, names);
     if (live === undefined) return [...moving].sort();

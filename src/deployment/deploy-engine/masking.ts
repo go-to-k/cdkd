@@ -47,6 +47,7 @@ import {
 } from '../secret-name-needles.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
 
 // The judge lives in `../secret-name-needles.ts`, shared with the CLI commands
 // that resolve against state (go-to-k/cdkd#3869); re-exported for its callers.
@@ -622,15 +623,22 @@ export async function readReaderForFreshNoEchoCeiling(
   const readCurrentState = provider.readCurrentState?.bind(provider);
   if (readCurrentState === undefined) return { failure: 'not-readable' };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // go-to-k/cdkd#7269: a throttle is re-asked inside the cap, never the
+  // `read-failed` that keeps the replacement; the retry prints nothing (the
+  // error could echo the value) and stops when the cap passes.
+  const done = new AbortController();
   try {
     const live = await Promise.race([
-      Promise.resolve().then(() =>
-        readCurrentState(
-          currentResource.physicalId,
-          logicalId,
-          currentResource.resourceType,
-          currentResource.properties
-        )
+      withGuardReadRetry(
+        () =>
+          readCurrentState(
+            currentResource.physicalId,
+            logicalId,
+            currentResource.resourceType,
+            currentResource.properties
+          ),
+        logicalId,
+        { signal: done.signal, silent: true }
       ),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
@@ -666,6 +674,7 @@ export async function readReaderForFreshNoEchoCeiling(
     }
     return { failure: 'read-failed', ...(denied !== undefined && { denied }) };
   } finally {
+    done.abort();
     if (timer !== undefined) clearTimeout(timer);
   }
 }

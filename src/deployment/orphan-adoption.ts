@@ -52,6 +52,7 @@ import { isUsableIdentityValue } from './recorded-identity-attributes.js';
 import { recordedIdentityId } from '../provisioning/recorded-identity.js';
 import { stateOrphanRecordRemedy } from '../provisioning/state-orphan-remedy.js';
 import { RESOURCE_NOT_FOUND } from '../types/resource.js';
+import { withGuardReadRetry } from './guard-read-retry.js';
 
 /**
  * What the pre-pass decided. Every field is always present so a caller cannot
@@ -333,14 +334,21 @@ export async function planOrphanAdoption(params: {
     // says, so a resource the user deleted by hand always clears its record.
     let found;
     try {
-      found = await provider.import({
-        logicalId,
-        resourceType: state.resourceType,
-        stackName: params.stackName,
-        region: params.region,
-        properties: state.properties,
-        knownPhysicalId: state.physicalId,
-      });
+      const lookup = provider.import.bind(provider);
+      // go-to-k/cdkd#7269: a throttle is re-asked, never the not-adopted
+      // arm below that walks the deploy into the collision.
+      found = await withGuardReadRetry(
+        () =>
+          lookup({
+            logicalId,
+            resourceType: state.resourceType,
+            stackName: params.stackName,
+            region: params.region,
+            properties: state.properties,
+            knownPhysicalId: state.physicalId,
+          }),
+        logicalId
+      );
     } catch (error) {
       // A throw is NOT absence. A throttle or a transient network failure that
       // dropped the record would lose the only trace of a live, billing
@@ -594,9 +602,12 @@ async function orphanIdentityVerdict(
       : undefined;
   if (!isUsableIdentityValue(live) && typeof provider.resourceIdentity === 'function') {
     try {
-      live = await provider.resourceIdentity(state.physicalId, state.resourceType, {
-        expectedRegion: region,
-      });
+      const read = provider.resourceIdentity.bind(provider);
+      // go-to-k/cdkd#7269: a throttle is re-asked, never `unverified` at once.
+      live = await withGuardReadRetry(
+        () => read(state.physicalId, state.resourceType, { expectedRegion: region }),
+        state.resourceType
+      );
     } catch {
       live = undefined;
     }

@@ -35,6 +35,7 @@ import {
 } from './replica-shape.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { writtenReplicaTags } from './read-support.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * go-to-k/cdkd#4606: whether the global table a failed CREATE journaled is
@@ -310,7 +311,9 @@ export async function unsettledInTransition(
       if (ttl === 'ENABLING') moving.add('TimeToLiveSpecification');
     }
     return moving;
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return names;
   }
 }

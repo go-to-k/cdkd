@@ -19,6 +19,7 @@ import {
   ANY_OF_IT_COMPARED,
 } from './outcome.js';
 import { displayDriftPath, displayDriftValue } from './report.js';
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 
 /**
  * JSON output shape — stable contract for tooling. Each stack carries
@@ -143,12 +144,12 @@ export async function settleUnsettled(
   try {
     const provider = providerOf();
     if (provider?.unsettledInTransition !== undefined) {
-      kept = await provider.unsettledInTransition(
-        record.physicalId,
-        logicalId,
-        record.resourceType,
-        names,
-        record.properties
+      const inTransition = provider.unsettledInTransition.bind(provider);
+      // go-to-k/cdkd#7269: a throttled hook is asked again before it keeps every name.
+      kept = await withGuardReadRetry(
+        () =>
+          inTransition(record.physicalId, logicalId, record.resourceType, names, record.properties),
+        logicalId
       );
     }
   } catch {

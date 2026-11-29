@@ -20,6 +20,7 @@ import { resolveReplacementOldType } from './plan/classify.js';
 import type { CompletedOperation, RollbackExecutorContext } from './types.js';
 import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../recorded-identity-attributes.js';
 import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
+import { withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
  * go-to-k/cdkd#2631: whether a replaced resource's failed delete was refused
@@ -249,6 +250,8 @@ export async function probeReplacedSurvivor(
   if (s.isInterrupted?.() === true) return 'interrupted';
   let timer: ReturnType<typeof setTimeout> | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
+  // go-to-k/cdkd#7269: ends the reads' throttle retry once this stops waiting.
+  const done = new AbortController();
   const stopped = new Promise<'unknown' | 'interrupted'>((resolve) => {
     timer = setTimeout(() => resolve('unknown'), timeoutMs);
     if (s.isInterrupted !== undefined) {
@@ -259,8 +262,9 @@ export async function probeReplacedSurvivor(
     }
   });
   try {
-    return await Promise.race([readSurvivor(s, oldType), stopped]);
+    return await Promise.race([readSurvivor(s, oldType, done.signal), stopped]);
   } finally {
+    done.abort();
     clearTimeout(timer);
     clearInterval(poll);
   }
@@ -268,23 +272,25 @@ export async function probeReplacedSurvivor(
 
 async function readSurvivor(
   s: Pick<ReplayOpScope, 'op' | 'ctx' | 'secrets'>,
-  oldType: string
+  oldType: string,
+  signal: AbortSignal
 ): Promise<ReplacedSurvivorVerdict> {
   const prev = s.op.previousState;
   const physicalId = prev?.physicalId;
   if (typeof physicalId !== 'string' || physicalId === '') return 'unknown';
-  const existence = await readExistence(s, physicalId, oldType);
+  const existence = await readExistence(s, physicalId, oldType, signal);
   if (existence === 'gone') return 'gone';
   if (SURVIVOR_LIVE_READ_TYPES[oldType] !== undefined) {
     return holderVerdict(s, physicalId, oldType, existence);
   }
-  return existence === 'exists' ? identityVerdict(s, physicalId, oldType) : existence;
+  return existence === 'exists' ? identityVerdict(s, physicalId, oldType, signal) : existence;
 }
 
 async function readExistence(
   s: Pick<ReplayOpScope, 'op' | 'ctx' | 'secrets'>,
   physicalId: string,
-  oldType: string
+  oldType: string,
+  signal: AbortSignal
 ): Promise<'exists' | 'gone' | 'unreadable' | 'unknown'> {
   const prev = s.op.previousState;
   try {
@@ -293,8 +299,13 @@ async function readExistence(
       provisionedBy: prev?.provisionedBy,
     });
     if (typeof provider.readCurrentState !== 'function') return 'unreadable';
+    // go-to-k/cdkd#7269: a throttle is re-asked, never `'unknown'` at once.
     const read = await withReplayDeletePrinting(s, () =>
-      provider.readCurrentState!(physicalId, s.op.logicalId, oldType, prev?.properties)
+      withGuardReadRetry(
+        () => provider.readCurrentState!(physicalId, s.op.logicalId, oldType, prev?.properties),
+        oldType,
+        { signal }
+      )
     );
     if (read === RESOURCE_NOT_FOUND) return 'gone';
     // `undefined` is the contract's "not implemented" for this type.
@@ -413,7 +424,8 @@ function judgeHolder(
 async function identityVerdict(
   s: Pick<ReplayOpScope, 'op' | 'ctx' | 'secrets'>,
   physicalId: string,
-  oldType: string
+  oldType: string,
+  signal: AbortSignal
 ): Promise<
   'exists' | 'gone' | 'foreign' | 'identity-unverified' | 'identity-uncompared' | 'identity-unread'
 > {
@@ -428,8 +440,13 @@ async function identityVerdict(
   try {
     const provider = s.ctx.providerRegistry.getProvider(oldType);
     if (typeof provider.resourceIdentity !== 'function') return 'identity-unverified';
+    // go-to-k/cdkd#7269: a throttle is re-asked, never `'identity-unread'` at once.
     const live = await withReplayDeletePrinting(s, () =>
-      provider.resourceIdentity!(physicalId, oldType, { expectedRegion: s.ctx.region })
+      withGuardReadRetry(
+        () => provider.resourceIdentity!(physicalId, oldType, { expectedRegion: s.ctx.region }),
+        oldType,
+        { signal }
+      )
     );
     if (live === RESOURCE_NOT_FOUND) return 'gone';
     // `undefined`: the read could not name the resource (the contract's answer).

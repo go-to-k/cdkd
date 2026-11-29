@@ -44,6 +44,7 @@ import {
 } from '../../../../src/provisioning/providers/s3-bucket-provider.js';
 import { createdBeforeFailure } from '../../../../src/provisioning/auxiliary-failure.js';
 import { withRetry } from '../../../../src/deployment/retry.js';
+import { guardReadRetryDelays } from '../../../../src/deployment/guard-read-retry.js';
 
 const TYPE = 'AWS::S3::Bucket';
 const BUCKET = 'own-leftover-bucket-4758';
@@ -161,10 +162,13 @@ describe('a retried explicit-name create meeting its own first attempt’s bucke
     resetS3BucketCreateRetryStateForTests();
     clientRegion.value = 'eu-west-1';
     provider = new S3BucketProvider();
+    // go-to-k/cdkd#7269: the bucket-list read retries a throttle; no real waits.
+    guardReadRetryDelays.sleep = async () => {};
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    delete guardReadRetryDelays.sleep;
   });
 
   it('adopts it when name, region and CreationDate are the ones the failed attempt recorded', async () => {

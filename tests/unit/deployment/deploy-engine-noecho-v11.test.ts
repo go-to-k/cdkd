@@ -10,6 +10,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
+  GUARD_READ_MAX_THROTTLE_RETRIES,
+  guardReadRetryDelays,
+} from '../../../src/deployment/guard-read-retry.js';
+import {
   applyNoEchoPersist,
   establishNoEchoEchoFidelity,
   noteNoEchoExactEchoes,
@@ -216,6 +220,8 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
   const logger = getLogger() as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
   beforeEach(() => {
+    // go-to-k/cdkd#7269: a throttled readback is retried; no real waits.
+    guardReadRetryDelays.sleep = async () => {};
     lostChildKnob.forType = undefined;
     describeType.writeOnly.clear();
     describeType.fail = false;
@@ -642,6 +648,24 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       expect(callsFor(provider.create, 'Topic')).toHaveLength(0);
     });
 
+    // go-to-k/cdkd#7269: the create-only comparison readback asks a throttle
+    // again, so one throttled read is no failed read.
+    it('compares a create-only property after one throttled readback, failing nothing', async () => {
+      let topicReads = 0;
+      provider.readCurrentState.mockImplementation((physicalId: string) => {
+        if (physicalId !== TOPIC_ARN) return Promise.resolve({ Name: '/app/p', Value: TOKEN });
+        topicReads++;
+        return topicReads === 1
+          ? Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }))
+          : Promise.resolve({ TopicName: TOPIC, DisplayName: 'd' });
+      });
+      await makeEngine().deploy(STACK, template());
+      expect(topicReads).toBe(2);
+      expect(callsFor(provider.create, 'Topic')).toHaveLength(0);
+      expect(callsFor(provider.delete, 'Topic')).toHaveLength(0);
+      expect(lines(logger.error).join('\n')).not.toContain('reading the resource back');
+    });
+
     it('UPDATES a Number value that rotated, which no needle can key', async () => {
       const state = v11State();
       state.resources['Queue'] = {
@@ -675,6 +699,54 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
   });
 
   describe('the migration witness (a record a pre-v11 binary wrote)', () => {
+    // go-to-k/cdkd#7269: the echo-fidelity readback (#4656) asks a throttle
+    // again: one throttled read reads as the answered one, and a throttle on
+    // every attempt ends as a non-throttle failure does.
+    describe('the echo-fidelity readback under a throttle', () => {
+      const topicReads = (failFor: (n: number) => Error | undefined) => {
+        let n = 0;
+        provider.readCurrentState.mockImplementation((physicalId: string) => {
+          if (physicalId !== TOPIC_ARN) return Promise.resolve({ Name: '/app/p', Value: TOKEN });
+          n++;
+          const failure = failFor(n);
+          return failure ? Promise.reject(failure) : Promise.resolve({ TopicName: TOPIC, DisplayName: 'd' });
+        });
+        return () => n;
+      };
+      const throttle = () => Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+      const outcome = () => ({
+        create: callsFor(provider.create, 'Topic').length,
+        update: callsFor(provider.update, 'Topic').length,
+        delete: callsFor(provider.delete, 'Topic').length,
+        topic: lastSaved().resources['Topic']!.properties['TopicName'],
+      });
+
+      it('one throttled read: the same outcome as an answered one', async () => {
+        stateBackend.getState.mockResolvedValue({ state: v10State(), etag: 'etag-old' });
+        await makeEngine().deploy(STACK, template());
+        const answered = outcome();
+        vi.clearAllMocks();
+        stateBackend.getState.mockResolvedValue({ state: v10State(), etag: 'etag-old' });
+        const reads = topicReads((n) => (n === 1 ? throttle() : undefined));
+        await makeEngine().deploy(STACK, template());
+        expect(reads()).toBe(2);
+        expect(outcome()).toEqual(answered);
+      });
+
+      it('a throttle on every attempt: the outcome of any failed read', async () => {
+        stateBackend.getState.mockResolvedValue({ state: v10State(), etag: 'etag-old' });
+        topicReads(() => new Error('boom'));
+        await makeEngine().deploy(STACK, template()).catch(() => undefined);
+        const failed = outcome();
+        vi.clearAllMocks();
+        stateBackend.getState.mockResolvedValue({ state: v10State(), etag: 'etag-old' });
+        const reads = topicReads(() => throttle());
+        await makeEngine().deploy(STACK, template()).catch(() => undefined);
+        expect(reads()).toBe(GUARD_READ_MAX_THROTTLE_RETRIES + 1);
+        expect(outcome()).toEqual(failed);
+      });
+    });
+
     it('skips an unchanged value with no comparison readback, and the save migrates the record', async () => {
       stateBackend.getState.mockResolvedValue({ state: v10State(), etag: 'etag-old' });
       await makeEngine().deploy(STACK, template());

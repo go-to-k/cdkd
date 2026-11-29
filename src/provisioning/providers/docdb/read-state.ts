@@ -11,6 +11,7 @@ import {
 } from '../docdb-shared.js';
 import { isProceedDbStatus } from '../deletion-protection-compensation.js';
 import { DOCDB_DEFAULT_STORAGE_TYPE } from './shared.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * What no read answers for drift. `GlobalClusterIdentifier` is not on the
@@ -134,7 +135,9 @@ export async function unsettledInTransition(
       return settled ? new Set() : names;
     }
     return new Set();
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return names;
   }
 }

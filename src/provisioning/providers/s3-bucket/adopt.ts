@@ -38,6 +38,7 @@ import {
 import { s3ClientDefaults } from '../../../utils/s3-client-defaults.js';
 import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
+import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 
 /**
  * The client `CreateBucket` goes through: SDK retries on, except a 5xx
@@ -338,13 +339,14 @@ export async function listOwnedBucket(
   try {
     let token: string | undefined;
     for (let page = 0; page < 100; page++) {
-      const out = await this.s3Client.send(
-        new ListBucketsCommand({
-          Prefix: bucketName,
-          MaxBuckets: 1000,
-          ...(token !== undefined ? { ContinuationToken: token } : {}),
-        })
-      );
+      const command = new ListBucketsCommand({
+        Prefix: bucketName,
+        MaxBuckets: 1000,
+        ...(token !== undefined ? { ContinuationToken: token } : {}),
+      });
+      // go-to-k/cdkd#7269: a throttle is re-asked, never `unknown` at once
+      // (the identity guards refuse or re-adopt unverified on it).
+      const out = await withGuardReadRetry(() => this.s3Client.send(command), 'AWS::S3::Bucket');
       const found = (out.Buckets ?? []).find((b) => b.Name === bucketName);
       if (found !== undefined) return { bucket: found };
       token = out.ContinuationToken || undefined;
@@ -623,7 +625,12 @@ export async function probeBucketRegion(
   bucketName: string
 ): Promise<BucketRegionProbe> {
   try {
-    return { kind: 'region', region: await this.resolveOwnedBucketRegion(bucketName) };
+    // go-to-k/cdkd#7269: a throttle is re-asked, never `indeterminate` at once.
+    const region = await withGuardReadRetry(
+      () => this.resolveOwnedBucketRegion(bucketName),
+      'AWS::S3::Bucket'
+    );
+    return { kind: 'region', region };
   } catch (probeError) {
     if (isNoSuchBucketError(probeError)) return { kind: 'absent' };
     // A FAILED probe can still carry the answer -- but only from the two

@@ -90,6 +90,7 @@ import {
   type LicenseSource,
 } from './generated-name-guard/types.js';
 import { loadEvidence, lookupAll, type Evidence } from './generated-name-guard/lookup.js';
+import { withGuardReadRetry } from './guard-read-retry.js';
 
 export { DEFAULT_TIMING } from './generated-name-guard/types.js';
 export type {
@@ -786,7 +787,7 @@ export class GeneratedNameGuard {
     let createdAt: number | undefined;
     try {
       createdAt = await withSkipPrefix(true, () =>
-        c.provider.holderCreatedAt!(c.resourceType, holder)
+        withGuardReadRetry(() => c.provider.holderCreatedAt!(c.resourceType, holder), c.logicalId)
       );
     } catch (error) {
       if (!isAccessDeniedError(error)) return { kind: 'failed', error };
@@ -831,7 +832,7 @@ export class GeneratedNameGuard {
     let createdAt: number | undefined;
     try {
       createdAt = await withSkipPrefix(true, () =>
-        c.provider.holderCreatedAt!(c.resourceType, holder)
+        withGuardReadRetry(() => c.provider.holderCreatedAt!(c.resourceType, holder), c.logicalId)
       );
     } catch (error) {
       if (!isAccessDeniedError(error)) return { kind: 'failed', error };

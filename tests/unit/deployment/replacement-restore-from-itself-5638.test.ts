@@ -24,6 +24,8 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
 }));
 
 const { DeployEngine } = await import('../../../src/deployment/deploy-engine.js');
+// go-to-k/cdkd#7269: a throttled identity read is retried; no real waits.
+const { guardReadRetryDelays } = await import('../../../src/deployment/guard-read-retry.js');
 const { provisionResource } = await import('../../../src/deployment/deploy-engine/provision.js');
 const { replaceDeleteFirstAndRecreate } = await import(
   '../../../src/deployment/deploy-engine/replacement.js'
@@ -65,6 +67,7 @@ describe('a replacement restoring from the cluster it deletes (go-to-k/cdkd#5638
   };
 
   beforeEach(() => {
+    guardReadRetryDelays.sleep = async () => {};
     provider.create.mockReset().mockResolvedValue({ physicalId: 'new-id', attributes: {} });
     provider.delete.mockReset().mockResolvedValue(undefined);
     provider.import.mockReset().mockResolvedValue(null);

@@ -21,6 +21,7 @@ import {
   mapIcebergDescriptionToCfn,
   mapHttpEndpointDescriptionToCfn,
 } from './describe-to-cfn.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * Adopt an existing Kinesis Firehose delivery stream into cdkd state.
@@ -54,7 +55,9 @@ export async function unsettledInTransition(
     );
     const status = resp.DeliveryStreamDescription?.DeliveryStreamEncryptionConfiguration?.Status;
     return status === 'ENABLING' || status === 'DISABLING' ? new Set([ENCRYPTION_KEY]) : new Set();
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return new Set([ENCRYPTION_KEY]);
   }
 }

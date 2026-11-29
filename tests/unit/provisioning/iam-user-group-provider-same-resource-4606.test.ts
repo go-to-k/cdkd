@@ -66,6 +66,12 @@ import type { RollbackExecutorContext } from '../../../src/deployment/rollback-e
 import { withPrintingSecrets } from '../../../src/deployment/resource-secrets-scope.js';
 import { recordLogOnlyValue, SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { currentLogLineMasker } from '../../../src/utils/log-line-masker.js';
+import { guardReadRetryDelays } from '../../../src/deployment/guard-read-retry.js';
+
+// go-to-k/cdkd#7269: a throttled identity read is retried; no real waits.
+beforeEach(() => {
+  guardReadRetryDelays.sleep = async () => {};
+});
 
 const CTX = { expectedRegion: 'us-east-1' };
 const POLICY_ARN = 'arn:aws:iam::aws:policy/ReadOnlyAccess';

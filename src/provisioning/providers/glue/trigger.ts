@@ -51,6 +51,7 @@ import {
   buildGlueResourceArn,
   withoutReadbackPlaceholders,
 } from './shared.js';
+import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
  * go-to-k/cdkd#5487: the top-level keys `UpdateTrigger`'s `TriggerUpdate`
@@ -349,7 +350,9 @@ export async function triggerUnsettledInTransition(
       state === 'UPDATING'
       ? new Set([...names].filter((name) => name !== 'Tags'))
       : new Set();
-  } catch {
+  } catch (error) {
+    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
+    rethrowIfThrottled(error);
     return names;
   }
 }
