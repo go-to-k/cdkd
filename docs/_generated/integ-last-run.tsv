@@ -320,7 +320,7 @@ lambda-network-connector	2026-11-29T09:06:09Z	PASS	1240	verify.sh	rc ok, orph cl
 lambda-reserved-concurrency	2026-11-29T12:58:08Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-runtime-config	2026-11-29T12:37:13Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-snapstart	2026-11-29T11:32:22Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-url-authtype-replay	2026-11-29T14:35:04Z	FAIL	115	verify.sh	FnUrl update failed + rollback; also fails before #7214 (#7302)
+lambda-url-authtype-replay	2026-11-29T19:41:47Z	PASS	161	verify.sh	rc ok, orph clean (#7336)
 lambda-versioning	2026-11-29T12:54:06Z	PASS	57	standard	rc ok, orph clean; #7208 full sweep
 lambda-vpc-update-while-pending	2026-11-29T10:36:27Z	PASS	441	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-web-function-revision-replace	2026-11-29T10:28:40Z	PASS	428	verify.sh	rc ok, orph clean; #7208 full sweep

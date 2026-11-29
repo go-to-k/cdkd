@@ -26,7 +26,8 @@ again.
 | 1 | Baseline deploy, `AuthType: AWS_IAM` | state and the live URL both say `AWS_IAM` |
 | 2 | `AUTHTYPE_JUNK=true` — the template renders `AuthType` as a malformed value | the deploy WARNS (does not fail); the PREVIOUS `AuthType` is what went on the wire and what state records; **the live URL is still IAM-guarded**; the unchanged template then diffs clean against the recorded value |
 | 3 | State's `AuthType` hand-patched to `""`, then `AUTHTYPE_JUNK=true` again | `AuthType` is OMITTED from the update and DROPPED from state (not recorded as `NONE`, which would describe a public URL); **the live URL is still IAM-guarded** |
-| 4 | `URL_TARGET=b INJECT_FAIL=true … --no-rollback`, then `cdkd rollback --force` | the reverse-replacement replay of a record with no `AuthType` ANNOUNCES that it cannot vouch for the auth type and is defaulting to a PUBLIC `NONE`; the URL really is `NONE` afterwards |
+| 4a | `URL_TARGET=b INJECT_FAIL=true … --no-rollback`, then `cdkd rollback --force` | the failed deploy never sent the old URL's delete (#6374), so the rollback RE-ADOPTS the old URL: no create-path announcement, and **the live URL is still IAM-guarded** |
+| 4b | The same failed deploy, the old URL deleted out of band, then `cdkd rollback --force` | the reverse-replacement replay CREATE of a record with no `AuthType` ANNOUNCES that it cannot vouch for the auth type and is defaulting to a PUBLIC `NONE`; the URL really is `NONE` afterwards |
 | 5 | An ordinary corrected deploy | `AWS_IAM` is restored in state and on AWS |
 | 6 | `cdkd destroy --force` | URL, both functions, state and the rollback journal are all gone |
 

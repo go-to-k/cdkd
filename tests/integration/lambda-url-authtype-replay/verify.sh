@@ -34,11 +34,15 @@
 #            would recreate the URL PUBLIC with no evidence anywhere. This
 #            phase stages a real reverse-replacement (the proven
 #            `INJECT_FAIL` + `--no-rollback` + `cdkd rollback` recipe from the
-#            `rollback-command` fixture) and asserts the warning fires. It then
-#            asserts the URL really is `NONE` afterwards — pinning the
-#            ANNOUNCED behavior rather than pretending the replay can restore
-#            an auth type cdkd never recorded — and that a corrected deploy
-#            puts `AWS_IAM` back.
+#            `rollback-command` fixture) twice. Since go-to-k/cdkd#6374 a
+#            failed deploy never sends the old URL's delete, so the first
+#            rollback (5a) RE-ADOPTS the untouched old URL: nothing is created,
+#            and the URL must still be AWS_IAM. The second (5b) deletes the old
+#            URL out of band first, so the replay CREATE runs (go-to-k/cdkd#7302),
+#            and asserts the warning fires. It then asserts the URL really is
+#            `NONE` afterwards — pinning the ANNOUNCED behavior rather than
+#            pretending the replay can restore an auth type cdkd never
+#            recorded — and that a corrected deploy puts `AWS_IAM` back.
 
 set -euo pipefail
 
@@ -84,6 +88,7 @@ assert_eq() { # usage: assert_eq "<label>" "<expected>" "<actual>"
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
+export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 STACK="CdkdLambdaUrlAuthTypeReplayExample"
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -380,43 +385,115 @@ assert_eq "issue #1654 — recorded AuthType on the OMITTED arm" "<absent>" "$(r
 assert_eq "issue #1654 — LIVE AuthType on the OMITTED arm" "AWS_IAM" "$(live_auth_type)"
 echo "[verify] step 4 ok: AuthType dropped from state, URL still IAM-guarded"
 
-# ---------------------------------------------------------------------------
-echo "[verify] step 5 (PHASE 4): reverse-replacement replay of a record with NO AuthType must ANNOUNCE the PUBLIC default"
-# ---------------------------------------------------------------------------
-# Phase 3 left exactly the precondition this needs — a state record with no
-# `AuthType` — which is the point: the drop and the hazard are the same story.
-#
+# --- phase 4 helpers -------------------------------------------------------
 # `TargetFunctionArn` is create-only on AWS::Lambda::Url, so re-pointing the URL
 # at the second function forces a REPLACEMENT; `INJECT_FAIL` then fails the
 # deploy after it lands, leaving a rollback journal. (`AWS::Lambda::Url` is not
-# in STATEFUL_TYPES, so no `--force-stateful-recreation` is needed.)
-set +e
-URL_TARGET=b INJECT_FAIL=true AUTHTYPE_JUNK= \
-  ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback > /tmp/laneb-url-replace.log 2>&1
-REPLACE_RC=$?
-set -e
-sed 's/^/  /' /tmp/laneb-url-replace.log || true
-if [ "${REPLACE_RC}" -eq 0 ]; then
-  echo "FAIL: the INJECT_FAIL deploy unexpectedly SUCCEEDED — phase 4 has no journal to roll back" >&2
+# in STATEFUL_TYPES, so no `--force-stateful-recreation` is needed.) Since
+# go-to-k/cdkd#6374 the old URL's delete waits for the deploy's cleanup phase,
+# which a failed deploy never reaches, so the old URL is still live afterwards.
+stage_failed_url_replacement() {
+  local log rc
+  log="$(mktemp)"
+  set +e
+  URL_TARGET=b INJECT_FAIL=true AUTHTYPE_JUNK= \
+    ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback > "${log}" 2>&1
+  rc=$?
+  set -e
+  sed 's/^/  /' "${log}" || true
+  rm -f "${log}"
+  if [ "${rc}" -eq 0 ]; then
+    echo "FAIL: the INJECT_FAIL deploy unexpectedly SUCCEEDED — phase 4 has no journal to roll back" >&2
+    exit 1
+  fi
+  if ! aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" >/dev/null 2>&1; then
+    echo "FAIL: no rollback journal after the replacement deploy — the URL was probably not classified as a REPLACEMENT (check the registry schema lookup for AWS::Lambda::Url createOnlyProperties)" >&2
+    exit 1
+  fi
+}
+# Run `cdkd rollback` into the log file $1 and require a reverse-replacement.
+rollback_url_replacement() { # usage: rollback_url_replacement <log>
+  local rc
+  set +e
+  ${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "$1" 2>&1
+  rc=$?
+  set -e
+  sed 's/^/  /' "$1" || true
+  if [ "${rc}" -ne 0 ]; then
+    echo "FAIL: the reverse-replacement rollback exited ${rc} (output above)" >&2
+    exit 1
+  fi
+  if ! grep -qi 'reverse-replace\|Reversing replacement' "$1"; then
+    echo "FAIL: the rollback did not perform a reverse-replacement" >&2
+    exit 1
+  fi
+}
+# The URL is back on the FIRST function.
+assert_url_on_fn_a() { # usage: assert_url_on_fn_a "<label>"
+  local id
+  id="$(recorded_url_physical_id)"
+  case "${id}" in
+    *"${FN_A}"*) ;;
+    *)
+      echo "FAIL: $1 — the reverse-replacement did not restore the URL onto ${FN_A} (physicalId=${id})" >&2
+      exit 1
+      ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+echo "[verify] step 5a (PHASE 4, re-adopt arm): the old URL survived the failed deploy, so the rollback RE-ADOPTS it with its live AuthType kept"
+# ---------------------------------------------------------------------------
+# Phase 3 left a state record with no `AuthType` while the live URL is
+# AWS_IAM. Re-adopting the untouched old URL creates nothing, so nothing
+# defaults the auth type: the URL must stay IAM-guarded, and no create-path
+# announcement is due.
+stage_failed_url_replacement
+READOPT_LOG="$(mktemp)"
+rollback_url_replacement "${READOPT_LOG}"
+if ! grep -q "was not deleted yet — re-adopting it" "${READOPT_LOG}"; then
+  echo "FAIL: go-to-k/cdkd#6374 — the rollback did not re-adopt the old URL whose delete the failed deploy never sent" >&2
   exit 1
 fi
-if ! aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" >/dev/null 2>&1; then
-  echo "FAIL: no rollback journal after the replacement deploy — the URL was probably not classified as a REPLACEMENT (check the registry schema lookup for AWS::Lambda::Url createOnlyProperties)" >&2
+if grep -q "cdkd cannot vouch for the auth type" "${READOPT_LOG}"; then
+  echo "FAIL: the re-adopt arm printed the create-path AuthType announcement, but it created nothing" >&2
+  exit 1
+fi
+rm -f "${READOPT_LOG}"
+assert_url_on_fn_a "re-adopt arm"
+assert_eq "re-adopt arm — LIVE AuthType of the re-adopted URL" "AWS_IAM" "$(live_auth_type)"
+echo "[verify] step 5a ok: old URL re-adopted, still IAM-guarded"
+
+# ---------------------------------------------------------------------------
+echo "[verify] step 5b (PHASE 4, re-create arm): reverse-replacement replay of a record with NO AuthType must ANNOUNCE the PUBLIC default"
+# ---------------------------------------------------------------------------
+# The replay CREATE runs only when AWS reports the old URL gone, so delete it
+# out of band between the failed deploy and the rollback (go-to-k/cdkd#7302:
+# before #6374 the deploy deleted it inline, and this phase relied on that).
+OLD_URL_ID="$(recorded_url_physical_id)"
+if [ -z "${OLD_URL_ID}" ]; then
+  echo "FAIL: no recorded AWS::Lambda::Url physical id before the replacement deploy" >&2
+  exit 1
+fi
+stage_failed_url_replacement
+aws lambda delete-function-url-config --function-name "${OLD_URL_ID}" --region "${REGION}" </dev/null
+OLD_URL_GONE=false
+for _ in 1 2 3 4 5 6; do
+  if gone_probe aws lambda get-function-url-config --function-name "${OLD_URL_ID}" --region "${REGION}"; then
+    OLD_URL_GONE=true
+    break
+  fi
+  sleep 5
+done
+if [ "${OLD_URL_GONE}" != "true" ]; then
+  echo "FAIL: the out-of-band delete of the old URL on '${OLD_URL_ID}' did not take effect" >&2
   exit 1
 fi
 
-ROLLBACK_LOG=/tmp/laneb-url-rollback.log
-set +e
-${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${ROLLBACK_LOG}" 2>&1
-ROLLBACK_RC=$?
-set -e
-sed 's/^/  /' "${ROLLBACK_LOG}" || true
-if [ "${ROLLBACK_RC}" -ne 0 ]; then
-  echo "FAIL: the reverse-replacement rollback exited ${ROLLBACK_RC} (output above)" >&2
-  exit 1
-fi
-if ! grep -qi 'reverse-replace\|Reversing replacement' "${ROLLBACK_LOG}"; then
-  echo "FAIL: the rollback did not perform a reverse-replacement, so the replay create never ran" >&2
+ROLLBACK_LOG="$(mktemp)"
+rollback_url_replacement "${ROLLBACK_LOG}"
+if ! grep -q "is gone — re-creating it" "${ROLLBACK_LOG}"; then
+  echo "FAIL: the rollback did not re-create the old URL that AWS reports gone, so the replay create never ran" >&2
   exit 1
 fi
 # THE assertion this phase exists for. Without it the replay silently recreates
@@ -430,21 +507,14 @@ if ! grep -q "PUBLIC" "${ROLLBACK_LOG}"; then
   echo "FAIL: issue #1654 review — the replay warning did not name the consequence (PUBLIC)" >&2
   exit 1
 fi
+rm -f "${ROLLBACK_LOG}"
 
-# The URL is back on the FIRST function...
-REPLAYED_ID="$(recorded_url_physical_id)"
-case "${REPLAYED_ID}" in
-  *"${FN_A}"*) ;;
-  *)
-    echo "FAIL: the reverse-replacement did not restore the URL onto ${FN_A} (physicalId=${REPLAYED_ID})" >&2
-    exit 1
-    ;;
-esac
+assert_url_on_fn_a "re-create arm"
 # ...and it really is PUBLIC now. Asserted rather than glossed over: this is
 # the ANNOUNCED behavior, not a silent one, and pinning it is what stops a
 # future change from quietly making the announcement wrong in either direction.
 assert_eq "issue #1654 review — LIVE AuthType after the replay create" "NONE" "$(live_auth_type)"
-echo "[verify] step 5 ok: replay warned about the PUBLIC default and the URL is NONE, as announced"
+echo "[verify] step 5b ok: replay warned about the PUBLIC default and the URL is NONE, as announced"
 
 echo "[verify] step 6: a corrected deploy restores AWS_IAM"
 # The recovery half: the template still says AWS_IAM, so the very next ordinary
