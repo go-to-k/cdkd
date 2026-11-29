@@ -2017,6 +2017,7 @@
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -2211,6 +2212,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -2454,6 +2458,7 @@
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -2635,6 +2640,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -2909,6 +2917,7 @@
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -3097,6 +3106,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -3337,6 +3349,7 @@
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -3530,6 +3543,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -4120,6 +4136,7 @@
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -4336,6 +4353,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -4627,6 +4647,7 @@
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -4810,6 +4831,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -5050,6 +5074,7 @@
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -5282,6 +5307,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -5611,6 +5639,7 @@
         "ecs-fargate",
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -5805,6 +5834,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -6094,6 +6126,7 @@
         "ecs-cluster-capacity-settings",
         "ecs-fargate",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
@@ -6129,6 +6162,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -6181,6 +6217,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "ecs-bluegreen",
         "ecs-fargate",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
@@ -6203,6 +6240,9 @@
         "ecs-fargate": [
           "l2",
           "literal"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
+          "l2"
         ],
         "ecs-service-gateway-connectors": [
           "l2",
@@ -6253,6 +6293,7 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-schedule-targets",
+        "ecs-service-circuit-breaker-rollback",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
@@ -6282,6 +6323,9 @@
           "l2"
         ],
         "ecs-schedule-targets": [
+          "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -11097,6 +11141,7 @@
         "drift-verbatim-readback",
         "dynamodb-globaltable",
         "dynamodb-stream-filter",
+        "ecs-service-circuit-breaker-rollback",
         "esm-replacement-rollback",
         "event-driven",
         "eventbridge",
@@ -11286,6 +11331,9 @@
         ],
         "dynamodb-stream-filter": [
           "l2"
+        ],
+        "ecs-service-circuit-breaker-rollback": [
+          "l1"
         ],
         "esm-replacement-rollback": [
           "l1",

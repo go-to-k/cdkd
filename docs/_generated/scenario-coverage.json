@@ -1461,6 +1461,11 @@
       "scenarios": []
     },
     {
+      "name": "ecs-service-circuit-breaker-rollback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ecs-service-gateway-connectors",
       "annotated": false,
       "scenarios": []
@@ -4569,6 +4574,7 @@
     "ecs-cluster-capacity-settings",
     "ecs-gateway-role-propagation",
     "ecs-schedule-targets",
+    "ecs-service-circuit-breaker-rollback",
     "ecs-service-gateway-connectors",
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",

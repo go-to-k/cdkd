@@ -38,7 +38,9 @@ export async function updateService(
   /** `cdkd drift --revert` (`UpdateContext.desiredFromAwsReadback`). */
   desiredFromAwsReadback: boolean,
   /** The rollback executor's revert arms (`UpdateContext.replayingState`). */
-  replayingState: boolean
+  replayingState: boolean,
+  /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
+  restoredObservedProperties?: Readonly<Record<string, unknown>>
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating ECS service ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
@@ -565,9 +567,12 @@ export async function updateService(
   // reset inside `DeploymentCircuitBreaker` (issue #1861 — the last bullet
   // of the block above). Everything else in this property stays a
   // pass-through, which the same measurement established as parity.
+  // A rollback revert also restores a breaker the failed deploy ADDED
+  // (go-to-k/cdkd#7278, `restoreRolledBackBreaker`).
   const deploymentConfigurationInput = this.resolveDeploymentConfiguration(
     properties,
-    previousProperties
+    previousProperties,
+    replayingState ? { restoredObservedProperties, log, logicalId } : undefined
   );
 
   try {
