@@ -150,7 +150,7 @@ with `--auto` and a CloudFormation stack of the same name.
 - **`AWS::ApiGateway::Account`**: there is one per account and region and it
   has no id of its own, so cdkd records the id without an AWS call. A deploy
   records `ApiGatewayAccount`. `cdkd destroy` leaves the region's
-  `CloudWatchRoleArn` set, as CloudFormation's delete does (#7322).
+  `CloudWatchRoleArn` set, as CloudFormation's delete does.
 - **`AWS::CloudFront::OriginAccessControl`**: cdkd verifies the id with
   `GetOriginAccessControl`.
 
