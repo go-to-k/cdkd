@@ -153,8 +153,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   if (args.writeOnlyLookupFailed) {
     tally.totalUnresolvable++;
     logger.warn(
-      `  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
-        writeOnlyLookupFailedReason(outcome.resourceType)
+      safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ${writeOnlyLookupFailedReason(outcome.resourceType)}`
     );
     return;
   }

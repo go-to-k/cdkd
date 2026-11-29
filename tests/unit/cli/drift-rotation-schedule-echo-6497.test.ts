@@ -326,11 +326,11 @@ describe('cdkd drift --revert carries a Cloud Control record\'s declared write-o
     expect(mockWriteOnly).not.toHaveBeenCalled();
   });
 
-  it('neither names nor sends anything when the write-only lookup failed', async () => {
+  it('sends nothing when the write-only lookup failed: the revert is refused (go-to-k/cdkd#7240)', async () => {
     routedBy = 'cc-api';
     mockWriteOnly.mockResolvedValue(undefined);
-    expect(await runDrift(['--revert', '--yes'])).toBe(0);
-    expect(sentBags[0]).not.toHaveProperty('RotateImmediatelyOnUpdate');
+    expect(await runDrift(['--revert', '--yes'])).not.toBe(0);
+    expect(sentBags).toHaveLength(0);
     expect(stdout).not.toContain('also sends');
   });
 
