@@ -431,6 +431,39 @@ describe('unappliedUpdateKeys (go-to-k/cdkd#7099)', () => {
     ).toEqual([]);
   });
 
+  // Measured in us-east-1 on 2026-11-30: Secrets Manager stores a template's
+  // `Principal: { AWS: "<id>" }` as the account's root ARN (`"*"` stays `"*"`).
+  it('does not name a reverted policy whose bare account principal the read model returns as its root ARN (#7311)', () => {
+    const statement = { Effect: 'Deny', Action: 'secretsmanager:RestoreSecret', Resource: '*' };
+    const rootArn = { AWS: 'arn:aws:iam::123456789012:root' };
+    const condition = { StringEquals: { 'aws:PrincipalAccount': '123456789012' } };
+    expect(
+      unappliedUpdateKeys({
+        previous: {
+          ResourcePolicy: {
+            Version: '2008-10-17',
+            Statement: [{ ...statement, Principal: rootArn, Condition: condition }],
+          },
+        },
+        desired: { ResourcePolicy: { Statement: { ...statement, Principal: { AWS: '123456789012' } } } },
+        live: { ResourcePolicy: { Version: '2008-10-17', Statement: [{ ...statement, Principal: rootArn }] } },
+        writeOnly: none,
+      })
+    ).toEqual([]);
+  });
+
+  it('still names a principal change to another account that did not apply', () => {
+    const live = { P: { Principal: { AWS: 'arn:aws:iam::123456789012:root' } } };
+    expect(
+      unappliedUpdateKeys({
+        previous: live,
+        desired: { P: { Principal: { AWS: '210987654321' } } },
+        live,
+        writeOnly: none,
+      })
+    ).toEqual(['P']);
+  });
+
   it('still names a statement change that did not apply, spelled as an object or a list', () => {
     const live = { P: { Statement: [{ Effect: 'Deny', Action: 'a' }] } };
     for (const statement of [{ Effect: 'Allow', Action: 'a' }, [{ Effect: 'Allow', Action: 'a' }]]) {

@@ -2,6 +2,7 @@ import {
   mentionsMaskedIdSegment,
   valueMentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { accountKey } from '../policy-document-content.js';
 /**
  * Cloud Control can answer an update with SUCCESS while the live value stays
  * what it was (go-to-k/cdkd#7099). Measured in us-east-1 on 2026-11-27:
@@ -31,9 +32,10 @@ import {
  * re-sends the change on every deploy, and fails it for an allow-listed
  * pair). Object keys are sorted and null members dropped; every array is
  * compared as a multiset, so a reorder is no change (an interface's
- * secondary addresses compare as a set) and a one-element list as its element
- * (go-to-k/cdkd#7311); a string holding JSON compares as
- * the parsed value, a numeric string or number as its `Number` form
+ * secondary addresses compare as a set) and a one-element list as its element,
+ * so `[[a, b]]` is `[a, b]` too (go-to-k/cdkd#7311); a string holding JSON
+ * compares as the parsed value, an account's root ARN as its bare id
+ * (go-to-k/cdkd#7311), a numeric string or number as its `Number` form
  * (`"1.0"` is `1`), and any other scalar case-insensitively. Each side is
  * also cut to the object members both the desired side and the read model
  * hold (for a list, the members every element holds), so a member the
@@ -154,6 +156,7 @@ function normalized(value: unknown): string {
   return JSON.stringify(canonical(value));
 }
 
+const ACCOUNT_KEY_PREFIX = 'account:';
 const NUMERIC = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 
 function canonical(value: unknown): unknown {
@@ -186,6 +189,13 @@ function canonical(value: unknown): unknown {
       } catch {
         // Not JSON: compared as text below.
       }
+    }
+    // An account's root ARN is its bare id: Secrets Manager stores a
+    // `Principal.AWS` the template spells as `"<id>"` as
+    // `arn:aws:iam::<id>:root` (measured us-east-1, go-to-k/cdkd#7311).
+    const account = accountKey(text);
+    if (typeof account === 'string' && account.startsWith(ACCOUNT_KEY_PREFIX)) {
+      return account.slice(ACCOUNT_KEY_PREFIX.length);
     }
     if (NUMERIC.test(text)) return String(Number(text));
     return text.toLowerCase();
