@@ -412,6 +412,17 @@ describe('S3StateBackend.rewriteRawObjectIfUnchanged (go-to-k/cdkd#7270)', () =>
     expect(await backend.rewriteRawObjectIfUnchanged('k', () => 'x')).toBe('unchanged');
     expect(s3Client.send.mock.calls[0]![0]).toBeInstanceOf(GetObjectCommand);
   });
+
+  it('a NotFound read is unchanged; any other failure propagates', async () => {
+    s3Client.send.mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'NotFound' }));
+    expect(await backend.rewriteRawObjectIfUnchanged('k', () => 'x')).toBe('unchanged');
+    s3Client.send.mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'AccessDenied' }));
+    await expect(backend.rewriteRawObjectIfUnchanged('k', () => 'x')).rejects.toMatchObject({ name: 'AccessDenied' });
+    s3Client.send
+      .mockResolvedValueOnce(got('{}'))
+      .mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'SlowDown' }));
+    await expect(backend.rewriteRawObjectIfUnchanged('k', () => 'x')).rejects.toMatchObject({ name: 'SlowDown' });
+  });
 });
 
 describe('S3StateBackend.ensureClientForBucket — region rebuild', () => {

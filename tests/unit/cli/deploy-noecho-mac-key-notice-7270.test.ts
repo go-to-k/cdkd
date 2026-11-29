@@ -129,9 +129,19 @@ describe('printNoEchoMacKeyNotices', () => {
 
   it('a marker another bootstrap rewrote or deleted meanwhile is left as it is', async () => {
     noKey();
-    const renamed = backend({}, JSON.stringify({ ...MARKER, assetBucket: 'cdkd-assets-123456789012-us-east-1-new' }));
-    await print({ modes: { 'us-east-1': used }, stateBackend: renamed });
-    expect(renamed.writes).toEqual([]);
+    for (const live of [
+      JSON.stringify({ ...MARKER, assetBucket: 'cdkd-assets-123456789012-us-east-1-new' }),
+      JSON.stringify({ ...MARKER, containerRepo: 'cdkd-container-assets-123456789012-us-east-1-new' }),
+      JSON.stringify({ ...MARKER, assetSupportVersion: 2 }),
+      JSON.stringify({ ...MARKER, noEchoMacKeyChecked: true }),
+      'not json{',
+      '[1]',
+    ]) {
+      resetNoEchoMacKeyChecks();
+      const changed = backend({}, live);
+      await print({ modes: { 'us-east-1': used }, stateBackend: changed });
+      expect(changed.writes, live).toEqual([]);
+    }
     resetNoEchoMacKeyChecks();
     const deleted = backend({}, null);
     await print({ modes: { 'us-east-1': used }, stateBackend: deleted });
