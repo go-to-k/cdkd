@@ -154,8 +154,10 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
   budget it (#5873).
 - **The integ ledger is the exception**: its rows record real-AWS RUNS, so
   upstream-whole drops this lane's row. GitHub ignores its `merge=union`, so
-  each `main` ledger row re-CONFLICTS the PR, as does each peer's
-  `docs/cli-flag-coverage.md` regen: rebase locally, normalize (Merge).
+  a `main` row for the SAME or a name-ADJACENT fixture re-CONFLICTS the PR
+  (other fixtures' rows merged clean: seven PRs armed at once, #7328-#7335), as
+  does each peer's `docs/cli-flag-coverage.md` regen (that run's one conflict,
+  #7331 vs #7335): rebase locally, normalize (Merge).
   Once every other pre-merge step (Merge's up-to-date suite too) is done
   and the post-rebase push leaves `git status --porcelain` empty, arm
   `gh pr merge <n> --squash --delete-branch --auto --match-head-commit <sha>`

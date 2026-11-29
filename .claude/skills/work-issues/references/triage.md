@@ -127,7 +127,12 @@ an umbrella's row ticks lag its claim-release comments — `ship.md`'s "Release
 the claims" — so read those and the PRs they name BEFORE ranking a row, #1160) —
 done, not-yet-true and WRONG look alike by title. "WRONG" /
 "not cdkd" needs BOTH sides of the boundary read: the handler or asset that
-consumes cdkd's output too, from `node_modules` (#5871). Grep the
+consumes cdkd's output too, from `node_modules` (#5871). An integ-FAIL
+issue's premise starts at its fixture's ledger rows (`git log -p --
+docs/_generated/integ-last-run.tsv`): a `flow`, bucket or `note` unlike every
+PASS's, or a last PASS older than an intended `src/**` change to what it
+asserts, puts the fix in the FIXTURE — 6 of sweep #7208's 7 (#7305, #7308,
+#7309, #7304, #7307), three of whose body premises were wrong. Grep the
 asserted SYMBOL, not the body's paths or line numbers; a `src/local/` hit
 headed `Shim:` puts the fix in go-to-k/cdk-local, which the claim names, and a
 cdkd bump PR closes the issue (#6717); a body PROPOSING a mechanism has no symbol, so resolve its EFFECT — what on
