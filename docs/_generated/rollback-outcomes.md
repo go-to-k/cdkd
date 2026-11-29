@@ -50,7 +50,8 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `skip-failed-superseded` | failed | failed CREATE whose proven orphan later activity may own | sends nothing (nothing deleted); records the skip | kept; record **differs** | dropped after a recorded skip; record **differs** | dropped after a recorded skip; record **differs** |
 | `skip-failed-type-change` | failed | failed UPDATE that changed the Type (no in-place revert exists) | sends nothing; records the skip | failed op kept; record **differs** | dropped, shown as left as-is; record **differs** | dropped after a recorded skip; record **differs** |
 | `skip-failed-unknown` | failed | failed CREATE that recorded no physical id (not applied, as far as cdkd knows) | sends nothing; records the skip | failed op kept; record **differs** | dropped, shown as left as-is; record **differs** | dropped after a recorded skip; record **differs** |
-| `deleted-outside` | any | a failed UPDATE whose resource AWS reports gone (deleted outside cdkd) | sends nothing; records the skip, naming the resource deleted outside cdkd | failed op kept; record **differs** | dropped, shown as left as-is; record **differs** | dropped after a recorded skip; record **differs** |
+| `deleted-outside` | any | a failed UPDATE whose resource AWS reports gone (deleted outside cdkd) | sends nothing; records the skip, naming the resource deleted outside cdkd | dropped, warned as deleted outside cdkd; record **differs** | dropped, shown as left as-is; record **differs** | dropped after a recorded skip; record **differs** |
+| `held-by-another` | any | a completed CREATE whose resource the same stack under another state prefix holds | the automatic rollback keeps the resource and records the skip; `cdkd rollback` asks no cross-prefix holder | kept; record matches | dropped; record matches | dropped; record matches |
 | `interrupted` | any | ops the replay had not reached when interrupted (Ctrl-C) | stops; every unreached op stays pending, its record as the forward left it | kept; record matches | kept; record matches | kept; record matches |
 | `thrown` | any | any op whose replay call AWS refuses | counts a failure; leaves the record as it was | kept; record matches | kept; record matches | kept; record matches |
 | `thrown-failed-op` | any | a failed op whose revert call AWS refuses | counts a failure; the op stays pending, its record as it was | failed op kept; record **differs** | dropped, shown as left as-is; record **differs** | kept; record **differs** |
@@ -59,15 +60,17 @@ runs each row through each of them against a fake AWS and asserts the cell.
 
 | Field | What the callers do with it |
 | --- | --- |
-| `deletedOutsideOps` | the skipped ops AWS reports gone: the skip already printed the remedy |
-| `failures` | a replay call threw: both callers keep the journal |
-| `interrupted` | a Ctrl-C stopped the replay: both callers keep the journal |
+| `deletedOutsideOps` | the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead) |
+| `failures` | a replay call threw: every caller keeps the whole segment |
+| `interrupted` | a Ctrl-C stopped the replay: every caller keeps the whole segment |
 | `leftInPlace` | proven-orphan deletes that left part of what they wrote: handled, counted in warnings |
-| `orphaned` | resources left in AWS under DeletionPolicy Retain: both callers save them on `StackState.orphans` |
+| `orphaned` | resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans` |
 | `regeneratedSecrets` | secrets whose revert regenerated their value: later failed-op reverts read the new value |
-| `remainingFailedOps` | failed ops still pending: both callers keep them on the segment |
+| `remainingFailedOps` | failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment |
 | `revisionMoves` | revision types whose revert registered a new revision: the save moves the stack's recorded outputs |
 | `rolledBackCreates` | CREATEs taken back: the caller retires each logical id's name generation |
-| `skipped` | ops left as the failed deploy left them: the automatic rollback keeps the journal, `cdkd rollback` pops after the warning |
+| `settledNested` | the nested rows the automatic rollback's replay settled: their child journals are dropped with the parent's |
+| `skipped` | ops left as the failed deploy left them: the automatic rollback keeps the whole segment; `cdkd rollback` pops it after the warning |
 | `skippedOps` | the failed ops counted in `skipped`: handled, out of the journal |
+| `superseded` | the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources` |
 | `warnings` | a skip or a survivor warning: maps to exit 2; keeps nothing on its own |

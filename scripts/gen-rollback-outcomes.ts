@@ -21,7 +21,8 @@
  *   - undispatched — a member with no `case '<kind>':` in its replay's
  *                    dispatch (`replay-completed.ts` / `replay-failed.ts`),
  *                    so the row describes an arm that is not there;
- *   - result field — a field of `RollbackReplayResult` / `FailedOpReplayResult`
+ *   - result field — a field of `RollbackReplayResult` / `FailedOpReplayResult` /
+ *                    `PerformRollbackResult` (the automatic rollback's)
  *                    with no `RESULT_FIELDS` line, or a line naming no field:
  *                    a new counter is how a new outcome reaches the journal;
  *   - stale file   — `docs/_generated/rollback-outcomes.{json,md}` is not what
@@ -65,7 +66,12 @@ export const DISPATCH: Record<'completed' | 'failed', { union: string; file: str
   completed: { union: 'RollbackActionKind', file: `${EXECUTOR}/replay-completed.ts` },
   failed: { union: 'FailedOpActionKind', file: `${EXECUTOR}/replay-failed.ts` },
 };
-const RESULT_INTERFACES = ['RollbackReplayResult', 'FailedOpReplayResult'];
+/** The result types the callers read their journal decision from. */
+export const RESULT_INTERFACES: ReadonlyArray<{ file: string; name: string }> = [
+  { file: TYPES_FILE, name: 'RollbackReplayResult' },
+  { file: TYPES_FILE, name: 'FailedOpReplayResult' },
+  { file: 'src/deployment/deploy-engine/rollback/perform.ts', name: 'PerformRollbackResult' },
+];
 
 /** Reads a repo file; injectable so the unit test runs on fixtures. */
 export type SourceHost = (repoPath: string) => string;
@@ -165,9 +171,9 @@ export function analyze(
     if (!known.has(key)) f.stale.push(key);
   }
   const fields = new Set<string>();
-  for (const name of RESULT_INTERFACES) {
-    const own = interfaceFields(types, name);
-    if (own === undefined || own.length === 0) throw new Error(`${TYPES_FILE} declares no ${name}`);
+  for (const { file, name } of RESULT_INTERFACES) {
+    const own = interfaceFields(file === TYPES_FILE ? types : parse(host, file), name);
+    if (own === undefined || own.length === 0) throw new Error(`${file} declares no ${name}`);
     for (const field of own) fields.add(field);
   }
   for (const field of fields) if (!(field in resultFields)) f.resultFieldGaps.push(field);
@@ -195,7 +201,11 @@ export function buildReport(
 
 const DECISION_WORD = { drop: 'dropped', keep: 'kept', 'keep-failed': 'failed op kept' } as const;
 const CALLER_HEADING = { auto: 'Automatic rollback', cli: '`cdkd rollback`', cliRevertFailed: '`--revert-failed`' } as const;
-const DROP_WORD = { 'recorded-skip': ' after a recorded skip', 'left-as-is': ', shown as left as-is' } as const;
+const DROP_WORD = {
+  'recorded-skip': ' after a recorded skip',
+  'left-as-is': ', shown as left as-is',
+  'warned-gone': ', warned as deleted outside cdkd',
+} as const;
 
 function callerCell(row: OutcomeRow, caller: (typeof CALLERS)[number]): string {
   const o: CallerOutcome = row.callers[caller];

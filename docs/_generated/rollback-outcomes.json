@@ -542,7 +542,7 @@
       "replay": "sends nothing; records the skip, naming the resource deleted outside cdkd",
       "callers": {
         "auto": {
-          "decision": "keep-failed",
+          "decision": "drop",
           "recordMatchesAws": false
         },
         "cli": {
@@ -555,8 +555,29 @@
         }
       },
       "dropOverMismatch": {
+        "auto": "warned-gone",
         "cli": "left-as-is",
         "cliRevertFailed": "recorded-skip"
+      }
+    },
+    {
+      "key": "held-by-another",
+      "pipeline": "any",
+      "forward": "a completed CREATE whose resource the same stack under another state prefix holds",
+      "replay": "the automatic rollback keeps the resource and records the skip; `cdkd rollback` asks no cross-prefix holder",
+      "callers": {
+        "auto": {
+          "decision": "keep",
+          "recordMatchesAws": true
+        },
+        "cli": {
+          "decision": "drop",
+          "recordMatchesAws": true
+        },
+        "cliRevertFailed": {
+          "decision": "drop",
+          "recordMatchesAws": true
+        }
       }
     },
     {
@@ -626,15 +647,15 @@
   "resultFields": [
     {
       "field": "deletedOutsideOps",
-      "meaning": "the skipped ops AWS reports gone: the skip already printed the remedy"
+      "meaning": "the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead)"
     },
     {
       "field": "failures",
-      "meaning": "a replay call threw: both callers keep the journal"
+      "meaning": "a replay call threw: every caller keeps the whole segment"
     },
     {
       "field": "interrupted",
-      "meaning": "a Ctrl-C stopped the replay: both callers keep the journal"
+      "meaning": "a Ctrl-C stopped the replay: every caller keeps the whole segment"
     },
     {
       "field": "leftInPlace",
@@ -642,7 +663,7 @@
     },
     {
       "field": "orphaned",
-      "meaning": "resources left in AWS under DeletionPolicy Retain: both callers save them on `StackState.orphans`"
+      "meaning": "resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans`"
     },
     {
       "field": "regeneratedSecrets",
@@ -650,7 +671,7 @@
     },
     {
       "field": "remainingFailedOps",
-      "meaning": "failed ops still pending: both callers keep them on the segment"
+      "meaning": "failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment"
     },
     {
       "field": "revisionMoves",
@@ -661,12 +682,20 @@
       "meaning": "CREATEs taken back: the caller retires each logical id's name generation"
     },
     {
+      "field": "settledNested",
+      "meaning": "the nested rows the automatic rollback's replay settled: their child journals are dropped with the parent's"
+    },
+    {
       "field": "skipped",
-      "meaning": "ops left as the failed deploy left them: the automatic rollback keeps the journal, `cdkd rollback` pops after the warning"
+      "meaning": "ops left as the failed deploy left them: the automatic rollback keeps the whole segment; `cdkd rollback` pops it after the warning"
     },
     {
       "field": "skippedOps",
       "meaning": "the failed ops counted in `skipped`: handled, out of the journal"
+    },
+    {
+      "field": "superseded",
+      "meaning": "the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources`"
     },
     {
       "field": "warnings",

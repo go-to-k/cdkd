@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
 import {
   DISPATCH,
+  RESULT_INTERFACES,
   TYPES_FILE,
   analyze,
   buildReport,
@@ -32,12 +33,15 @@ export interface FailedOpReplayResult extends RollbackReplayResult { remainingFa
 `;
 const COMPLETED = `switch (action) { case 'delete': break; case 'revert': break; }`;
 const FAILED = `switch (action) { case 'skip-failed-noop': break; }`;
+const PERFORM_FILE = RESULT_INTERFACES.find((r) => r.name === 'PerformRollbackResult')!.file;
+const PERFORM = `export interface PerformRollbackResult { failures: number; superseded: unknown[] }`;
 
 function host(over: Record<string, string> = {}): SourceHost {
   const files: Record<string, string> = {
     [TYPES_FILE]: TYPES,
     [DISPATCH.completed.file]: COMPLETED,
     [DISPATCH.failed.file]: FAILED,
+    [PERFORM_FILE]: PERFORM,
     ...over,
   };
   return (p) => {
@@ -61,7 +65,7 @@ const ROWS: Record<string, OutcomeRow> = {
   'skip-failed-noop': row('failed'),
   ...Object.fromEntries(CROSS_OUTCOMES.map((k) => [k, row('any')])),
 };
-const FIELDS = { failures: 'x', skipped: 'x', remainingFailedOps: 'x' };
+const FIELDS = { failures: 'x', skipped: 'x', remainingFailedOps: 'x', superseded: 'x' };
 
 const clean = { gaps: [], stale: [], undispatched: [], resultFieldGaps: [], resultFieldStale: [] };
 
@@ -115,6 +119,11 @@ describe('gen-rollback-outcomes analyze', () => {
     expect({ gaps: f.resultFieldGaps, stale: f.resultFieldStale }).toEqual({ gaps: ['deferred'], stale: ['gone'] });
   });
 
+  it("a new field of the automatic rollback's result needs a line", () => {
+    const perform = PERFORM.replace('superseded: unknown[]', 'superseded: unknown[]; kept: number');
+    expect(analyze(host({ [PERFORM_FILE]: perform }), ROWS, FIELDS).resultFieldGaps).toEqual(['kept']);
+  });
+
   it('a renamed union is refused, not read as empty', () => {
     const types = TYPES.replace('FailedOpActionKind', 'FailedKind');
     expect(() => analyze(host({ [TYPES_FILE]: types }), ROWS, FIELDS)).toThrow(/declares no FailedOpActionKind/);
@@ -125,13 +134,13 @@ describe('gen-rollback-outcomes on the real tree', () => {
   it('is clean, and reads every action of both unions', () => {
     expect(analyze()).toEqual(clean);
     const report = buildReport();
-    // Floors: 13 completed-op actions, 12 failed-op actions, 4 cross outcomes
-    // and 12 result fields when this test was written. A parse that silently
+    // Floors: 13 completed-op actions, 12 failed-op actions, 5 cross outcomes
+    // and 14 result fields when this test was written. A parse that silently
     // reads less fails here before it can pass every row as clean.
     expect(report.rows.filter((r) => r.pipeline === 'completed').length).toBeGreaterThanOrEqual(13);
     expect(report.rows.filter((r) => r.pipeline === 'failed').length).toBeGreaterThanOrEqual(12);
-    expect(report.rows.filter((r) => r.pipeline === 'any').length).toBe(4);
-    expect(report.resultFields.length).toBeGreaterThanOrEqual(12);
+    expect(report.rows.filter((r) => r.pipeline === 'any').length).toBe(5);
+    expect(report.resultFields.length).toBeGreaterThanOrEqual(14);
   });
 
   it('the committed table is what the script writes', () => {

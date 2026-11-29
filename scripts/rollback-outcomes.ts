@@ -20,6 +20,7 @@
  * result field has no row, a row names nothing, or the rendered table is stale.
  */
 
+import type { PerformRollbackResult } from '../src/deployment/deploy-engine/rollback/perform.ts';
 import type {
   FailedOpActionKind,
   FailedOpReplayResult,
@@ -31,21 +32,27 @@ import type {
  * field is how an outcome reaches the journal decision, so a new one needs a
  * line here (the typecheck and `--check` both fail without one).
  */
-export const RESULT_FIELDS: Record<keyof FailedOpReplayResult, string> = {
-  failures: 'a replay call threw: both callers keep the journal',
+export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRollbackResult, string> = {
+  failures: 'a replay call threw: every caller keeps the whole segment',
   warnings: 'a skip or a survivor warning: maps to exit 2; keeps nothing on its own',
   skipped:
-    'ops left as the failed deploy left them: the automatic rollback keeps the journal, `cdkd rollback` pops after the warning',
-  interrupted: 'a Ctrl-C stopped the replay: both callers keep the journal',
-  orphaned: 'resources left in AWS under DeletionPolicy Retain: both callers save them on `StackState.orphans`',
+    'ops left as the failed deploy left them: the automatic rollback keeps the whole segment; `cdkd rollback` pops it after the warning',
+  interrupted: 'a Ctrl-C stopped the replay: every caller keeps the whole segment',
+  orphaned: 'resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans`',
   rolledBackCreates: "CREATEs taken back: the caller retires each logical id's name generation",
   regeneratedSecrets: 'secrets whose revert regenerated their value: later failed-op reverts read the new value',
   revisionMoves: "revision types whose revert registered a new revision: the save moves the stack's recorded outputs",
-  remainingFailedOps: 'failed ops still pending: both callers keep them on the segment',
+  remainingFailedOps:
+    'failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment',
   leftInPlace: 'proven-orphan deletes that left part of what they wrote: handled, counted in warnings',
   skippedOps: 'the failed ops counted in `skipped`: handled, out of the journal',
-  deletedOutsideOps: 'the skipped ops AWS reports gone: the skip already printed the remedy',
+  deletedOutsideOps:
+    'the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead)',
+  superseded:
+    "the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources`",
+  settledNested: "the nested rows the automatic rollback's replay settled: their child journals are dropped with the parent's",
 };
+
 
 /**
  * What a caller does with the journal after its replay: `drop` it (pop the
@@ -64,7 +71,13 @@ export type Caller = 'auto' | 'cli' | 'cliRevertFailed';
 export const CALLERS: readonly Caller[] = ['auto', 'cli', 'cliRevertFailed'];
 
 /** The outcomes any arm can end in, beside the classified actions. */
-export const CROSS_OUTCOMES = ['thrown', 'thrown-failed-op', 'deleted-outside', 'interrupted'] as const;
+export const CROSS_OUTCOMES = [
+  'thrown',
+  'thrown-failed-op',
+  'deleted-outside',
+  'held-by-another',
+  'interrupted',
+] as const;
 export type CrossOutcome = (typeof CROSS_OUTCOMES)[number];
 
 export type OutcomeKey = RollbackActionKind | FailedOpActionKind | CrossOutcome;
@@ -75,6 +88,12 @@ export interface CallerOutcome {
   /** Every record names a resource AWS holds with the properties AWS reports, and every resource AWS holds is named. */
   recordMatchesAws: boolean;
 }
+
+/**
+ * `warned-gone` -- the automatic rollback read the failed op's resource as gone
+ * (deleted outside cdkd, go-to-k/cdkd#6106), warned, and dropped it.
+ */
+export type DropReason = 'recorded-skip' | 'left-as-is' | 'warned-gone';
 
 export interface OutcomeRow {
   /** Which replay meets it. */
@@ -91,7 +110,7 @@ export interface OutcomeRow {
    * failed op and its preview named it `(left as-is) ... pass
    * --revert-failed`. Any other drop over a mismatch fails the invariant.
    */
-  dropOverMismatch?: Partial<Record<Caller, 'recorded-skip' | 'left-as-is'>>;
+  dropOverMismatch?: Partial<Record<Caller, DropReason>>;
 }
 
 export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
@@ -380,11 +399,21 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
     forward: 'a failed UPDATE whose resource AWS reports gone (deleted outside cdkd)',
     replay: 'sends nothing; records the skip, naming the resource deleted outside cdkd',
     callers: {
-      auto: { decision: 'keep-failed', recordMatchesAws: false },
+      auto: { decision: 'drop', recordMatchesAws: false },
       cli: { decision: 'drop', recordMatchesAws: false },
       cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
     },
-    dropOverMismatch: { cli: 'left-as-is', cliRevertFailed: 'recorded-skip' },
+    dropOverMismatch: { auto: 'warned-gone', cli: 'left-as-is', cliRevertFailed: 'recorded-skip' },
+  },
+  'held-by-another': {
+    pipeline: 'any',
+    forward: 'a completed CREATE whose resource the same stack under another state prefix holds',
+    replay: 'the automatic rollback keeps the resource and records the skip; `cdkd rollback` asks no cross-prefix holder',
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: true },
+      cli: { decision: 'drop', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'drop', recordMatchesAws: true },
+    },
   },
   'interrupted': {
     pipeline: 'any',

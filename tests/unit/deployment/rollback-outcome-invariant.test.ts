@@ -43,6 +43,9 @@ import {
   performRollback,
   type RollbackDeps,
 } from '../../../src/deployment/deploy-engine/rollback.js';
+import { deletedOutsideReadDeps } from '../../../src/deployment/deploy-engine/rollback/deleted-outside-read.js';
+import { partitionDeletedOutsideCdkd } from '../../../src/deployment/deleted-outside-cdkd.js';
+import type { ForeignHolding } from '../../../src/deployment/rollback-executor/journaled-orphans/foreign-holder-scan.js';
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
 import { failedOpsToReplay } from '../../../src/cli/commands/rollback/render.js';
 import type { DeploymentEvent } from '../../../src/types/deployment-events.js';
@@ -136,6 +139,12 @@ interface Scenario {
   throwOn?: Array<'create' | 'update' | 'delete'>;
   /** The replay is interrupted after this many of its interrupt polls. */
   interruptAfter?: number;
+  /**
+   * What the holder checks answer (the automatic rollback's cross-prefix
+   * `crossPrefixHolder`, `cdkd rollback`'s `foreignHolder`); both are always
+   * wired, as in production, and answer "no other holder" by default.
+   */
+  holding?: ForeignHolding;
 }
 
 const A1 = { a: 1 };
@@ -472,6 +481,14 @@ const SCENARIOS: Record<OutcomeKey, () => Scenario> = {
     state: { U: rec('U-1', A1) },
     seed: () => {},
   }),
+  // The same stack under another state prefix holds the created resource
+  // (go-to-k/cdkd#4705): the automatic rollback keeps it.
+  'held-by-another': () => ({
+    completed: [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'C-1' }],
+    state: { C: rec('C-1', A1) },
+    seed: (aws) => aws.seed('C-1', A1),
+    holding: { kind: 'held', by: 'S under prefix other/' },
+  }),
   // Two ops; the interrupt lands after the first.
   interrupted: () => ({
     completed: [
@@ -514,6 +531,8 @@ interface Run {
   replayedFailed: FailedOperation[];
   /** Physical ids of the orphan records the replay returned. */
   orphaned: string[];
+  /** The automatic rollback warned a failed op's resource deleted outside cdkd. */
+  goneWarned: boolean;
   warnings: number;
   events: Recorded[];
 }
@@ -555,7 +574,11 @@ async function runAuto(s: Scenario): Promise<Run> {
   const interrupted = interruptAfter(s);
   const secretsRun = new SecretsRunState();
   const deps = {
-    options: { eventRecorder: { runId: 'run-1' }, skipFinalSnapshot: true },
+    options: {
+      eventRecorder: { runId: 'run-1' },
+      skipFinalSnapshot: true,
+      crossPrefixHolder: async () => s.holding,
+    },
     logger: fakeLogger(),
     providerRegistry: {
       getProviderFor: () => ({ provider: aws.provider, provisionedBy: 'sdk' }),
@@ -580,11 +603,17 @@ async function runAuto(s: Scenario): Promise<Run> {
   const result = await performRollback(deps, s.completed ?? [], state, 'S', previous, failed);
   const clean = result.failures === 0 && result.skipped === 0 && !result.interrupted;
   const remaining = new Set(result.remainingFailedOps.map((op) => op.logicalId));
+  // After a clean rollback, `settle.ts` drops the failed ops whose resource
+  // AWS reports gone (warning each) and re-writes the rest.
+  const { gone, kept } = clean
+    ? await partitionDeletedOutsideCdkd(deletedOutsideReadDeps(deps), result.remainingFailedOps)
+    : { gone: [], kept: result.remainingFailedOps };
   return {
     aws,
     state,
     events,
-    decision: !clean ? 'keep' : remaining.size > 0 ? 'keep-failed' : 'drop',
+    goneWarned: gone.length > 0,
+    decision: !clean ? 'keep' : kept.length > 0 ? 'keep-failed' : 'drop',
     replayedFailed: failed.filter((op) => !remaining.has(op.logicalId)),
     orphaned: result.orphaned.map((o) => o.state.physicalId),
     warnings: result.warnings,
@@ -607,6 +636,7 @@ async function runCli(s: Scenario, revertFailed: boolean): Promise<Run> {
     } as unknown as RollbackExecutorContext['providerRegistry'],
     recordEvent: (e) => events.push(e),
     skipFinalSnapshot: true,
+    foreignHolder: async () => s.holding,
   };
   const isInterrupted = interruptAfter(s);
   const toReplay = failedOpsToReplay(s.failed ?? [], revertFailed);
@@ -638,6 +668,7 @@ async function runCli(s: Scenario, revertFailed: boolean): Promise<Run> {
     decision: failures === 0 && !interrupted ? 'drop' : 'keep',
     replayedFailed: toReplay,
     orphaned,
+    goneWarned: false,
     warnings,
   };
 }
@@ -733,7 +764,10 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
           if (diff.length > 0 && r.decision === 'drop') {
             const reason = row.dropOverMismatch?.[caller];
             expect({ caller, diff, reason }).toMatchObject({ reason: expect.any(String) });
-            if (reason === 'recorded-skip') {
+            if (reason === 'warned-gone') {
+              expect(caller).toBe('auto');
+              expect(r.goneWarned).toBe(true);
+            } else if (reason === 'recorded-skip') {
               expect(r.warnings).toBeGreaterThan(0);
               expect(r.events.some((e) => e.eventType === 'ROLLBACK_RESOURCE_SKIPPED')).toBe(true);
             } else {
