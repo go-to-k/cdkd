@@ -23,6 +23,7 @@ import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { ccUpdateUnsupportedRejection } from '../_cc-unsupported-action.js';
+import { markReplacedFromInPlaceRow } from '../../../src/deployment/deploy-engine/update-in-place/replaced-readers-mark.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -48,6 +49,15 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({ getLiveRenderer: () => r
 
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
+);
+
+// The real mark, spied on, so a test can read what the seam passes it.
+vi.mock(
+  '../../../src/deployment/deploy-engine/update-in-place/replaced-readers-mark.js',
+  async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../../src/deployment/deploy-engine/update-in-place/replaced-readers-mark.js')>();
+    return { markReplacedFromInPlaceRow: vi.fn(actual.markReplacedFromInPlaceRow) };
+  }
 );
 
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
@@ -327,6 +337,20 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
     }
     // The plan's own load only: an ordinary update adds no work.
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands the mark the old record and the RESOLVED new properties (its equal-id arm compares them)', async () => {
+    roleUpdates(() => replacedResult());
+    await makeEngine().deploy(STACK, template('d2'));
+
+    const calls = vi.mocked(markReplacedFromInPlaceRow).mock.calls.filter((c) => c[1].logicalId === 'Role');
+    expect(calls).toHaveLength(1);
+    const input = calls[0]![1];
+    expect(input.resourceType).toBe(ROLE_TYPE);
+    expect(input.newPhysicalId).toBe(NEW_ID);
+    expect(input.oldRecord.physicalId).toBe(OLD_ID);
+    expect(input.oldRecord.properties?.['Description']).toBe('d1');
+    expect(input.resolvedProperties?.['Description']).toBe('d2');
   });
 
   it('loads nothing more when every reader of the replaced resource is a CREATE', async () => {
