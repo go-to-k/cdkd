@@ -151,9 +151,9 @@ does not report, whether the record holds a MAC of the value it was last sent.
 An RDS `MasterUserPassword` is an example of the second row: AWS never returns
 a password.
 
-**Comparing a value AWS does not report.** When the region was bootstrapped
-with `cdkd bootstrap` and the deploying identity may call `kms:GenerateMac` on
-the key `alias/cdkd-noecho-mac`, each deploy computes a KMS HMAC (`HMAC_SHA_256`)
+**Comparing a value AWS does not report.** When the deploying identity may
+call `kms:GenerateMac` on the key `alias/cdkd-noecho-mac` (the first deploy
+that needs it creates it), each deploy computes a KMS HMAC (`HMAC_SHA_256`)
 of every `NoEcho` parameter value, bound to the stack and the parameter, and
 records it for each property that was sent the value. The record holds only
 the MAC, never the value. The next deploy computes the MAC again and compares:

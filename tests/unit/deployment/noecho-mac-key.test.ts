@@ -1,9 +1,6 @@
-/** go-to-k/cdkd#6146: `cdkd bootstrap`'s HMAC key for NoEcho value MACs. */
+/** go-to-k/cdkd#6146, go-to-k/cdkd#7270: the HMAC key for NoEcho value MACs, created by a deploy. */
 import { describe, it, expect, afterEach } from 'vite-plus/test';
-import {
-  ensureNoEchoMacKey,
-  partitionOfArn,
-} from '../../../src/cli/commands/bootstrap-noecho-mac-key.js';
+import { ensureNoEchoMacKey, partitionOfArn } from '../../../src/deployment/noecho-mac-key.js';
 import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
 
 type Answer = (input: Record<string, unknown>) => unknown;
@@ -31,16 +28,16 @@ const fail = (name: string) => () => {
 async function run(answers: Record<string, Answer>) {
   const { kms, calls } = fakeKms(answers);
   const reports: string[] = [];
-  const warnings: string[] = [];
-  const outcome = await ensureNoEchoMacKey({
+  const { outcome, keyArn } = await ensureNoEchoMacKey({
     kms,
     region: 'us-east-1',
     accountId: '123456789012',
     partition: 'aws',
     report: (m) => reports.push(m),
-    warn: (m) => warnings.push(m),
   });
-  return { outcome, calls, reports, warnings };
+  // Every line but the creation's is a failure's.
+  const warnings = reports.filter((m) => !m.startsWith('Created the NoEcho value MAC key'));
+  return { outcome, keyArn, calls, reports, warnings };
 }
 
 afterEach(() => setAwsEndpointOverrideSource(undefined));
@@ -49,10 +46,15 @@ describe('ensureNoEchoMacKey', () => {
   it('creates an HMAC_256 key and the alias when none exists', async () => {
     const r = await run({
       DescribeKey: fail('NotFoundException'),
-      CreateKey: () => ({ KeyMetadata: { KeyId: 'k-1' } }),
+      CreateKey: () => ({
+        KeyMetadata: { KeyId: 'k-1', Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-1' },
+      }),
       CreateAlias: () => ({}),
     });
     expect(r.outcome).toBe('created');
+    // go-to-k/cdkd#7270: the deploy makes its MACs with the key it names.
+    expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-1');
+    expect(r.warnings).toEqual([]);
     expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey', 'CreateKey', 'CreateAlias']);
     expect(r.calls[1]!.input).toMatchObject({ KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC' });
     // Least privilege: the account's IAM policies may grant administration
@@ -77,10 +79,16 @@ describe('ensureNoEchoMacKey', () => {
   it('keeps an existing enabled HMAC key', async () => {
     const r = await run({
       DescribeKey: () => ({
-        KeyMetadata: { KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC', KeyState: 'Enabled' },
+        KeyMetadata: {
+          KeySpec: 'HMAC_256',
+          KeyUsage: 'GENERATE_VERIFY_MAC',
+          KeyState: 'Enabled',
+          Arn: 'arn:aws:kms:us-east-1:123456789012:key/k-0',
+        },
       }),
     });
     expect(r.outcome).toBe('exists');
+    expect(r.keyArn).toBe('arn:aws:kms:us-east-1:123456789012:key/k-0');
     expect(r.calls.map((c) => c.op)).toEqual(['DescribeKey']);
   });
 
@@ -93,7 +101,7 @@ describe('ensureNoEchoMacKey', () => {
     expect(r.calls).toHaveLength(1);
   });
 
-  it('a missing permission warns with the error name only, and the bootstrap goes on', async () => {
+  it('a missing permission warns with the error name only, and the deploy goes on', async () => {
     const r = await run({ DescribeKey: fail('AccessDeniedException') });
     expect(r.outcome).toBe('failed');
     expect(r.warnings[0]).toContain('AccessDeniedException');
@@ -107,7 +115,7 @@ describe('ensureNoEchoMacKey', () => {
   };
   const HMAC = { KeySpec: 'HMAC_256', KeyUsage: 'GENERATE_VERIFY_MAC', KeyState: 'Enabled' };
 
-  it('a concurrent bootstrap that won the alias: its key is kept, ours is scheduled for deletion', async () => {
+  it('a concurrent deploy that won the alias: its key is kept, ours is scheduled for deletion', async () => {
     const r = await run({
       DescribeKey: describeThen(HMAC),
       CreateKey: () => ({ KeyMetadata: { KeyId: 'k-2' } }),
@@ -159,7 +167,7 @@ describe('ensureNoEchoMacKey', () => {
       { CreateKey: () => ({ KeyMetadata: { KeyId: 'k-5' } }), CreateAlias: fail('AccessDeniedException'), ScheduleKeyDeletion: () => ({}) },
       'kms:CreateAlias',
     ],
-  ])('%s: warns with the step and the error name, and the bootstrap goes on', async (_l, answers, step) => {
+  ])('%s: warns with the step and the error name, and the deploy goes on', async (_l, answers, step) => {
     const r = await run({ DescribeKey: fail('NotFoundException'), ...(answers as Record<string, Answer>) });
     expect(r.outcome).toBe('failed');
     expect(r.warnings).toHaveLength(1);

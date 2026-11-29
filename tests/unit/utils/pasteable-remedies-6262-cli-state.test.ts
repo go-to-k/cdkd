@@ -9,7 +9,6 @@ import {
 
 import { buildProgram } from "../../../src/cli/program.js";
 import { setPasteableRunFlags } from "../../../src/utils/pasteable-run-context.js";
-import { ensureNoEchoMacKey } from "../../../src/cli/commands/bootstrap-noecho-mac-key.js";
 import { skippedDestroyMessage } from "../../../src/cli/commands/destroy-skip-message.js";
 import { nonInteractiveBrowseRefusal } from "../../../src/cli/commands/state-browse.js";
 import {
@@ -34,39 +33,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   setPasteableRunFlags({});
-});
-
-describe("bootstrap: the NoEcho MAC key warning", () => {
-  const warnings = async (): Promise<string> => {
-    const warn = vi.fn();
-    const kms = {
-      send: vi.fn().mockResolvedValue({
-        KeyMetadata: {
-          KeySpec: "SYMMETRIC_DEFAULT",
-          KeyUsage: "ENCRYPT_DECRYPT",
-          KeyState: "Enabled",
-        },
-      }),
-    };
-    await ensureNoEchoMacKey({
-      kms,
-      region: "us-east-1",
-      accountId: "123456789012",
-      partition: "aws",
-      report: vi.fn(),
-      warn,
-    });
-    return String(warn.mock.calls[0]?.[0]);
-  };
-
-  it("carries --aws-emulator on the re-run", async () => {
-    setPasteableRunFlags({ awsEmulator: EMU });
-    expect(await warnings()).toContain(`re-run 'cdkd bootstrap ${FLAG}'.`);
-  });
-
-  it("is unchanged without a flag", async () => {
-    expect(await warnings()).toContain("re-run 'cdkd bootstrap'.");
-  });
 });
 
 describe("destroy: skippedDestroyMessage", () => {

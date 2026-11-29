@@ -220,10 +220,12 @@ set shows.
 ### A `NoEcho` parameter
 
 A stack with a `NoEcho: true` parameter calls `kms:GenerateMac` on the key
-`alias/cdkd-noecho-mac` that `cdkd bootstrap` creates, to tell whether the
-value changed since the last deploy
+`alias/cdkd-noecho-mac`, to tell whether the value changed since the last
+deploy
 ([Comparing a value AWS does not report](state-management-secrets.md#how-a-deploy-compares-a-masked-value)).
-It is optional: without it the deploy logs one line naming the error and
+The first such deploy in an account and region creates the key, which takes
+`kms:DescribeKey`, `kms:CreateKey`, `kms:PutKeyPolicy` and `kms:CreateAlias`.
+Both are optional: without them the deploy logs one line naming the error and
 re-sends a property AWS does not report. No other action on the key is
 needed.
 

@@ -177,11 +177,12 @@ describe('NoEchoValueMacs', () => {
   });
 
   it.each([
-    ['NotFoundException', 'debug'],
-    ['AccessDeniedException', 'info'],
-  ] as const)('%s: no MACs, one %s line naming only the error, never the value', async (name, level) => {
+    ['AccessDeniedException', 'deploy', 'info'],
+    ['NotFoundException', 'diff', 'debug'],
+  ] as const)('%s on a %s: no MACs, one %s line naming only the error, never the value', async (name, purpose, level) => {
     const client = fakeClient({ fail: { name, message: `kmsmsg-6146 ${SECRET}` } });
     const log = logger();
+    const ensureKey = vi.fn(async () => ({ outcome: 'failed' as const }));
     const service = new NoEchoValueMacs({
       region: 'us-east-1',
       binding: () => 'b',
@@ -189,15 +190,84 @@ describe('NoEchoValueMacs', () => {
       parameters: new Set(['A', 'B']),
       logger: log,
       client: client.factory,
+      ensureKey,
+      purpose,
     });
     expect(await service.macs()).toBeUndefined();
     expect(client.calls).toHaveLength(1);
+    // Only a deploy's NotFoundException creates the key; a diff never does.
+    expect(ensureKey).not.toHaveBeenCalled();
     const lines = [...log.debug.mock.calls, ...log.info.mock.calls].map((c) => String(c[0]));
     expect(lines).toHaveLength(1);
     expect(log[level]).toHaveBeenCalledTimes(1);
     expect(lines[0]).not.toContain(SECRET);
     expect(lines[0]).not.toContain("kmsmsg-6146");
-    if (name !== 'NotFoundException') expect(lines[0]).toContain(name);
+    expect(lines[0]).toContain(name);
+  });
+
+  describe('go-to-k/cdkd#7270: a deploy finding no key creates it', () => {
+    /** Answers NotFoundException for the alias until `created`, then MACs under ARN. */
+    function lazyClient() {
+      const state = { created: false };
+      const calls: string[] = [];
+      const factory = (): NoEchoMacClient => ({
+        send: async (command) => {
+          const input = (command as unknown as { input: { KeyId: string; Message: Uint8Array } }).input;
+          calls.push(input.KeyId);
+          if (!state.created) throw Object.assign(new Error(`no key ${SECRET}`), { name: 'NotFoundException' });
+          return { KeyId: ARN, Mac: new Uint8Array(createHmac('sha256', 'k').update(input.Message).digest()) };
+        },
+        destroy: () => undefined,
+      });
+      return { state, calls, factory };
+    }
+    const make = (client: ReturnType<typeof lazyClient>, ensureKey: NonNullable<ConstructorParameters<typeof NoEchoValueMacs>[0]['ensureKey']>, log = logger()) =>
+      new NoEchoValueMacs({
+        region: 'us-east-1',
+        binding: () => 'b',
+        values: { A: SECRET, B: 'other-value' },
+        parameters: new Set(['A', 'B']),
+        logger: log,
+        client: client.factory,
+        ensureKey,
+      });
+
+    it('creates the key once and makes the MACs with the ARN it names, not the new alias', async () => {
+      const client = lazyClient();
+      const ensureKey = vi.fn(async () => {
+        client.state.created = true;
+        return { outcome: 'created' as const, keyArn: ARN };
+      });
+      const log = logger();
+      const macs = await make(client, ensureKey, log).macs();
+      expect(ensureKey).toHaveBeenCalledTimes(1);
+      expect(macs?.size).toBe(2);
+      expect(client.calls).toEqual(['alias/cdkd-noecho-mac', ARN, ARN]);
+      expect([...log.debug.mock.calls, ...log.info.mock.calls]).toEqual([]);
+    });
+
+    it('a key that could not be created is no MACs, with no line beyond the creation\'s own', async () => {
+      const client = lazyClient();
+      const log = logger();
+      const ensureKey = vi.fn(async () => ({ outcome: 'failed' as const }));
+      expect(await make(client, ensureKey, log).macs()).toBeUndefined();
+      expect(ensureKey).toHaveBeenCalledTimes(1);
+      expect(client.calls).toEqual(['alias/cdkd-noecho-mac']);
+      expect([...log.debug.mock.calls, ...log.info.mock.calls]).toEqual([]);
+    });
+
+    it('a retry that still fails is one info line naming the error only', async () => {
+      const client = lazyClient();
+      const log = logger();
+      const ensureKey = vi.fn(async () => ({ outcome: 'exists' as const }));
+      expect(await make(client, ensureKey, log).macs()).toBeUndefined();
+      // No ARN named: the retry goes through the alias.
+      expect(client.calls).toEqual(['alias/cdkd-noecho-mac', 'alias/cdkd-noecho-mac']);
+      const lines = log.info.mock.calls.map((c) => String(c[0]));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('NotFoundException');
+      expect(lines[0]).not.toContain(SECRET);
+    });
   });
 
   it('a KMS call outliving the timeout is no MAC, logged as TimeoutError without the value', async () => {

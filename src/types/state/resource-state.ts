@@ -539,7 +539,7 @@ export interface ResourceState {
    * go-to-k/cdkd#6146: per top-level property that reads a `NoEcho` parameter,
    * per such parameter, `kms-hmac-sha256:<keyArn>:<base64>`: a KMS
    * `GenerateMac` (`HMAC_SHA_256`) of the value the property was last SENT,
-   * under the HMAC key `cdkd bootstrap` creates (`alias/cdkd-noecho-mac`), its
+   * under the HMAC key a deploy creates when it needs one (`alias/cdkd-noecho-mac`), its
    * message bound to the stack and the parameter. Optional; schema v17, which
    * a save writes only for a state holding one (`stateSchemaVersionFor`).
    *

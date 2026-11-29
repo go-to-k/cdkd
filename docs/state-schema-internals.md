@@ -1873,7 +1873,7 @@ the condition's FALSE branch, as before
 
 Per top-level property that reads a `NoEcho` parameter, per such parameter,
 `kms-hmac-sha256:<keyArn>:<base64>`: KMS `GenerateMac` (`HMAC_SHA_256`) under
-`alias/cdkd-noecho-mac` (created by `cdkd bootstrap`, one per region) over
+`alias/cdkd-noecho-mac` (created by the first deploy that needs one, one per account and region) over
 `cdkd-noecho-mac/v1 \0 <stack binding> \0 <parameter> \0 <s|j> \0 <value>`
 (`s` and a string, `j` and the JSON text of anything else). The stack binding
 is `instance \0 <stackInstanceId>`, or `legacy \0 <stackName> \0 <region>` for a
