@@ -511,7 +511,7 @@ scheduler-custom-group	2026-11-29T12:37:20Z	PASS	103	verify.sh	rc ok, orph clean
 schema-v10-to-v11-migration	2026-11-29T10:15:43Z	PASS	446	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v11-to-v12-migration	2026-11-29T11:29:07Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v12-to-v13-migration	2026-11-29T11:19:51Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
-schema-v14-to-v15-migration	2026-11-29T14:29:43Z	FAIL	1095	verify.sh	noEchoLeaves changed beyond intended fields; also fails before #7214 (#7300)
+schema-v14-to-v15-migration	2026-11-29T19:58:25Z	PASS	1149	verify.sh	rc ok, orph clean, 53 assertions (#7338)
 schema-v15-to-v16-migration	2026-11-29T11:45:41Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v16-to-v17-migration	2026-11-29T11:24:47Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v17-to-v18-migration	2026-11-29T11:11:58Z	PASS	232	verify.sh	rc ok, orph clean; #7208 full sweep
