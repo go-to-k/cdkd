@@ -14,7 +14,11 @@ export {
   scannedSubFloorRead,
   carriesInheritedRedaction,
 } from './nested-stack/inherited-parameters.js';
-export { carriesSubFloorEvidence } from './nested-stack/parameter-tables.js';
+export {
+  carriesSubFloorEvidence,
+  containsCarriedSubFloorText,
+  isCarriedSubFloorText,
+} from './nested-stack/parameter-tables.js';
 export {
   templateRereadsAccountId,
   recordInheritedPseudoParameters,

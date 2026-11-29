@@ -395,7 +395,7 @@ nested-cleanup-at-root	2026-11-29T01:27:50Z	PASS	191	verify.sh	#7209 part 3 (PR 
 nested-old-copy-retry	2026-11-29T06:38:16Z	PASS	176	verify.sh	rc ok, orph clean
 nested-required-preflight	2026-11-07T00:09:01Z	PASS	55	verify.sh	#5939 nested-stack split head; rc ok, orph clean
 nested-stack	2026-11-29T01:27:50Z	PASS	65	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
-nested-stack-3level	2026-11-29T15:15:12Z	PASS	547	verify.sh	us-east-1 PR #7289 (#7230, #7284) 4754c37c4; rc ok, orph clean, 0 surviving state versions
+nested-stack-3level	2026-11-29T16:01:54Z	PASS	526	verify.sh	us-east-1 PR #7294 (#7288) e8def79d0; rc ok, orph clean, 0 surviving state versions
 nested-stack-deep	2026-11-29T01:27:50Z	PASS	80	verify.sh	#7209 part 3 (PR #7232) us-east-2; rc 0, orph clean
 nested-stack-replace-guard	2026-11-16T12:51:14Z	PASS	85	verify.sh	rc ok, orph clean (#6398)
 nested-stack-rollback	2026-11-28T19:59:16Z	PASS	125	verify.sh	us-east-2 #7209 part1 rc 0, orphans clean

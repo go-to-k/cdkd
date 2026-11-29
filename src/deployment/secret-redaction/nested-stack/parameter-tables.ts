@@ -143,3 +143,25 @@ export function carriesSubFloorEvidence(secrets: RecordedSecretValues): boolean 
     (inheritedSubFloorPlaintexts.get(secrets)?.size ?? 0) > 0
   );
 }
+
+/**
+ * Does `text` contain a short secret an ancestor of `secrets`' pass held
+ * ({@link inheritedSubFloorPlaintexts}, go-to-k/cdkd#7288)? Answers by
+ * containment only, so a reader outside this family never holds the set.
+ */
+export function containsCarriedSubFloorText(text: string, secrets: RecordedSecretValues): boolean {
+  for (const plaintext of inheritedSubFloorPlaintexts.get(secrets) ?? []) {
+    if (text.includes(plaintext)) return true;
+  }
+  return false;
+}
+
+/**
+ * Is `text` EQUAL to a short secret an ancestor of `secrets`' pass held
+ * (go-to-k/cdkd#7288)? The equality twin of
+ * {@link containsCarriedSubFloorText}, for a reader whose own short-needle
+ * rule is equality (a public value's hash would confirm the secret).
+ */
+export function isCarriedSubFloorText(text: string, secrets: RecordedSecretValues): boolean {
+  return inheritedSubFloorPlaintexts.get(secrets)?.has(text) ?? false;
+}

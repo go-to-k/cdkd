@@ -374,3 +374,74 @@ describe('cdkd diff prints no sub-floor text of a parameter with no certified sp
     }
   }
 });
+
+// go-to-k/cdkd#7288: a middle stack passing `X` on as `{Ref: X}`. Its row bag
+// carries the pin only in the set handed down with the mark, and the
+// grandchild's parameter binds from the middle row's masked record, so the
+// value arrives masked: a regression pin on that binding, not a test of the
+// carried set (which the depth-2 cases above exercise).
+describe('cdkd diff --recursive prints no sub-floor text three levels down (go-to-k/cdkd#7288)', () => {
+  const GRAND_TEMPLATE = { ...CHILD_TEMPLATE, Parameters: { X: { Type: 'String' } } };
+  const MID_TEMPLATE = {
+    Parameters: { X: { Type: 'String' }, Y: { Type: 'String' } },
+    Resources: {
+      Grand: {
+        Type: NESTED,
+        Metadata: { 'aws:asset:path': 'grand.json' },
+        Properties: { TemplateURL: TEMPLATE_URL, Parameters: { X: { Ref: 'X' } } },
+      },
+    },
+  };
+  writeFileSync(join(dir, 'mid.json'), JSON.stringify(MID_TEMPLATE));
+  writeFileSync(join(dir, 'grand.json'), JSON.stringify(GRAND_TEMPLATE));
+  for (const big of [BIG, BIG2]) {
+    it(`prints no pin, every value masked (${big === BIG ? 'unchanged' : 'moved'})`, async () => {
+      const { persisted } = await parentRow(BIG);
+      const stack = (name: string, resources: Record<string, ResourceState>) =>
+        ({ stackName: name, region: 'us-east-1', version: 17, lastModified: 0, outputs: {}, resources }) as StackState;
+      const grandRecords: Record<string, ResourceState> = {};
+      for (const id of IDS) {
+        const props = (GRAND_TEMPLATE.Resources as Record<string, { Properties: Record<string, unknown> }>)[id]!.Properties;
+        grandRecords[id] = {
+          physicalId: `pid-${id}`,
+          resourceType: id === 'Pol' ? 'AWS::IAM::Policy' : 'AWS::SQS::Queue',
+          properties: id === 'Named' ? { QueueName: '***' } : id === 'Pol' ? { ...props, PolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:GetObject', Resource: '***' }] } } : { QueueName: (props as { QueueName: string }).QueueName, Value: '***' },
+          attributes: {},
+          dependencies: [],
+        } as never;
+      }
+      const stored: Record<string, StackState> = {
+        Parent: stack('Parent', {
+          Child: { physicalId: 'p', resourceType: NESTED, properties: persisted, attributes: {}, dependencies: [] } as never,
+        }),
+        'Parent~Child': stack('Parent~Child', {
+          Grand: { physicalId: 'g', resourceType: NESTED, properties: { TemplateURL: TEMPLATE_URL, Parameters: { X: '***' } }, attributes: {}, dependencies: [] } as never,
+        }),
+        'Parent~Child~Grand': stack('Parent~Child~Grand', grandRecords),
+      };
+      captured.length = 0;
+      const root = await buildDiffTree({
+        stackName: 'Parent',
+        displayName: 'Parent',
+        region: 'us-east-1',
+        template: {
+          Resources: { Child: { Type: NESTED, Metadata: { 'aws:asset:path': 'mid.json' }, Properties: rowSource(big) } },
+        } as never,
+        parameters: {},
+        nestedTemplates: { Child: join(dir, 'mid.json') },
+        recursive: true,
+        stateBackend: {
+          getState: async (name: string) => (stored[name] ? { state: structuredClone(stored[name]), etag: 'e' } : null),
+        } as never,
+        diffCalculator: new DiffCalculator(),
+        isNestedChild: false,
+      } as never);
+      const lines: string[] = [];
+      renderDiffTree(root, true, (line) => lines.push(line));
+      const printed = [...lines, JSON.stringify(diffTreeToJson(root)), ...captured].join('\n');
+      const depth = (node: DiffTreeNode): number => 1 + Math.max(0, ...node.children.map(depth));
+      expect(depth(root)).toBe(3);
+      expect(leaks(printed), printed).toEqual([]);
+    });
+  }
+});
