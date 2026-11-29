@@ -1,12 +1,13 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 342,
-    "mapped": 62,
+    "types": 351,
+    "mapped": 64,
     "compound": 201,
     "no-ref": 40,
     "not-a-segment": 7,
-    "unverified": 32,
+    "physical-id": 6,
+    "unverified": 33,
     "gap": 0
   },
   "types": [
@@ -514,6 +515,18 @@
       "detail": "measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20)"
     },
     {
+      "resourceType": "AWS::Batch::JobDefinition",
+      "tier": 2,
+      "primaryIdentifier": [
+        "JobDefinitionName"
+      ],
+      "specRefIdentifier": [
+        "JobDefinitionArn"
+      ],
+      "status": "mapped",
+      "detail": "REF_RETURNS_ARN_FROM_STATE"
+    },
+    {
       "resourceType": "AWS::Bedrock::AgentAlias",
       "tier": 2,
       "primaryIdentifier": [
@@ -753,6 +766,18 @@
       ],
       "status": "not-a-segment",
       "detail": "docs Return values: Ref returns a generated name such as `custo-MyCus-A1BCDEFGHIJ2`"
+    },
+    {
+      "resourceType": "AWS::CodePipeline::Webhook",
+      "tier": 2,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "specRefIdentifier": [
+        "Name"
+      ],
+      "status": "physical-id",
+      "detail": "measured, CdkdBughuntr230121477RefB / RefBCfn (us-east-1, 2026-11-29): Ref is the webhook name, and Cloud Control names a webhook by its Id (an unnamed one by the generated Id; a named probe returned Id = Name)"
     },
     {
       "resourceType": "AWS::CodeStarConnections::SyncConfiguration",
@@ -1792,6 +1817,18 @@
       "detail": "docs: the page has no Return values section"
     },
     {
+      "resourceType": "AWS::ElastiCache::User",
+      "tier": 2,
+      "primaryIdentifier": [
+        "UserId"
+      ],
+      "specRefIdentifier": [
+        "UserName"
+      ],
+      "status": "physical-id",
+      "detail": "measured, cdkd and CloudFormation stacks CdkdBughuntr230121477Ref / RefCfn (us-east-1, 2026-11-29): both Refs were the user id (the spec says UserName)"
+    },
+    {
       "resourceType": "AWS::ElasticBeanstalk::ApplicationVersion",
       "tier": 2,
       "primaryIdentifier": [
@@ -1832,6 +1869,18 @@
       "detail": "docs: the page has no Return values section"
     },
     {
+      "resourceType": "AWS::EventSchemas::RegistryPolicy",
+      "tier": 2,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "specRefIdentifier": [
+        "RegistryName"
+      ],
+      "status": "physical-id",
+      "detail": "measured, cdkd and CloudFormation stacks CdkdBughuntr230121477Ref / RefCfn (us-east-1, 2026-11-29): both Refs were the registry name"
+    },
+    {
       "resourceType": "AWS::Events::EventBusPolicy",
       "tier": 2,
       "primaryIdentifier": [
@@ -1840,6 +1889,19 @@
       ],
       "status": "compound",
       "detail": "measured, CloudFormation stack cdkd-probe-6612 (us-east-1, 2026-11-19): `<EventBusName>|<StatementId>` (the docs show a generated id)"
+    },
+    {
+      "resourceType": "AWS::Events::Rule",
+      "tier": 1,
+      "primaryIdentifier": [
+        "Arn"
+      ],
+      "specRefIdentifier": [
+        "EventBusName",
+        "Name"
+      ],
+      "status": "mapped",
+      "detail": "REF_RETURNS_NAME_FROM_ARN"
     },
     {
       "resourceType": "AWS::FIS::TargetAccountConfiguration",
@@ -2076,6 +2138,18 @@
       ],
       "status": "compound",
       "detail": "docs Return values: Ref returns `GroupMembershipID|IdentityStoreId`"
+    },
+    {
+      "resourceType": "AWS::IoT::Policy",
+      "tier": 2,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "specRefIdentifier": [
+        "PolicyName"
+      ],
+      "status": "physical-id",
+      "detail": "measured, cdkd and CloudFormation stacks CdkdBughuntr230121477Ref / RefCfn (us-east-1, 2026-11-29): both Refs were the policy name"
     },
     {
       "resourceType": "AWS::IoT::PolicyPrincipalAttachment",
@@ -3176,6 +3250,18 @@
       "detail": "docs Return values: Ref returns \"the app type, app name, Domain ID, and user profile name\""
     },
     {
+      "resourceType": "AWS::SageMaker::Device",
+      "tier": 2,
+      "primaryIdentifier": [
+        "Device/DeviceName"
+      ],
+      "specRefIdentifier": [
+        "DeviceFleetName"
+      ],
+      "status": "unverified",
+      "detail": "SageMaker Edge Manager is discontinued: ListDeviceFleets and CreateDeviceFleet answered ThrottlingException on every call (probed 2026-11-29)"
+    },
+    {
       "resourceType": "AWS::SageMaker::Space",
       "tier": 2,
       "primaryIdentifier": [
@@ -3194,6 +3280,30 @@
       ],
       "status": "compound",
       "detail": "docs Return values: Ref returns \"the Domain ID and the user profile name\""
+    },
+    {
+      "resourceType": "AWS::SecretsManager::ResourcePolicy",
+      "tier": 2,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "specRefIdentifier": [
+        "SecretId"
+      ],
+      "status": "physical-id",
+      "detail": "measured, cdkd and CloudFormation stacks CdkdBughuntr230121477Ref / RefCfn (us-east-1, 2026-11-29): both Refs were the secret ARN"
+    },
+    {
+      "resourceType": "AWS::SecretsManager::SecretTargetAttachment",
+      "tier": 2,
+      "primaryIdentifier": [
+        "Id"
+      ],
+      "specRefIdentifier": [
+        "SecretId"
+      ],
+      "status": "physical-id",
+      "detail": "measured, CdkdBughuntr230121477RefB / RefBCfn (us-east-1, 2026-11-29): both Refs were the secret ARN"
     },
     {
       "resourceType": "AWS::SecurityAgent::Pentest",

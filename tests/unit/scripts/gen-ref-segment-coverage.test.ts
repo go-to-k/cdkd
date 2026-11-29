@@ -4,14 +4,18 @@ import { resolve } from 'node:path';
 import {
   IDENTIFIERS_FILE,
   MAPPING_TABLES,
+  MIN_REF_DIVERGENT_TYPES,
+  REF_IDENTIFIER_DISPOSITIONS,
   REF_SEGMENT_DISPOSITIONS,
   SDK_COMPOUND_ID_TYPES,
   buildReport,
   buildSnapshot,
   findGaps,
+  loadRefDivergentTypes,
   loadReport,
   orderedPrimaryIdentifier,
   parseMappedTypes,
+  refDivergentTypesOf,
   serializeSnapshot,
   tableEntriesOf,
   type IdentifierSnapshot,
@@ -84,6 +88,75 @@ describe('gen-ref-segment-coverage: classification (issue #6612)', () => {
       sdkCompoundIdTypes: [],
     });
     expect(report.missingFromSnapshot).toEqual(['AWS::A::New']);
+  });
+});
+
+describe('gen-ref-segment-coverage: single-identifier types whose Ref differs (issue #7286)', () => {
+  const tiers = { tier1: [], tier2: ['AWS::B::Arn', 'AWS::B::Same', 'AWS::B::Gap', 'AWS::B::Plain', 'AWS::B::Pair'] };
+  const snapshot = snapshotOf({
+    'AWS::B::Arn': ['Name'],
+    'AWS::B::Same': ['Id'],
+    'AWS::B::Gap': ['Id'],
+    'AWS::B::Plain': ['Id'],
+    'AWS::B::Pair': ['P', 'C'],
+  });
+  const divergent = new Map<string, readonly string[]>([
+    ['AWS::B::Arn', ['Arn']],
+    ['AWS::B::Same', ['Name']],
+    ['AWS::B::Gap', ['Name']],
+    // A compound type keeps its #6612 row; the spec adds no second one.
+    ['AWS::B::Pair', ['C']],
+  ]);
+
+  it('brings a divergent single-identifier type in, and a plain one stays out', () => {
+    const report = buildReport({
+      tiers,
+      snapshot,
+      mapped: new Map([['AWS::B::Arn', 'REF_RETURNS_ARN_FROM_STATE']]),
+      dispositions: new Map([['AWS::B::Same', { kind: 'physical-id', source: 'measured' }]]),
+      sdkCompoundIdTypes: [],
+      refDivergentTypes: divergent,
+    });
+    const rows = Object.fromEntries(report.types.map((r) => [r.resourceType, r]));
+    expect(Object.keys(rows).sort()).toEqual(['AWS::B::Arn', 'AWS::B::Gap', 'AWS::B::Pair', 'AWS::B::Same']);
+    expect(rows['AWS::B::Arn']).toMatchObject({ status: 'mapped', specRefIdentifier: ['Arn'] });
+    expect(rows['AWS::B::Same']).toMatchObject({ status: 'physical-id', specRefIdentifier: ['Name'] });
+    expect(rows['AWS::B::Pair']!.specRefIdentifier).toBeUndefined();
+    expect(findGaps(report)).toEqual(['AWS::B::Gap [Id]', 'AWS::B::Pair [P, C]']);
+    expect(report.summary['physical-id']).toBe(1);
+  });
+
+  it('reads only a differing cfnRefIdentifier, and refuses a spec that yields too few', () => {
+    const entities = Array.from({ length: MIN_REF_DIVERGENT_TYPES }, (_, i) => ({
+      cloudFormationType: `AWS::C::T${i}`,
+      primaryIdentifier: ['Id'],
+      cfnRefIdentifier: ['Arn'],
+    }));
+    const equal = { cloudFormationType: 'AWS::C::Equal', primaryIdentifier: ['Id'], cfnRefIdentifier: ['Id'] };
+    const none = { cloudFormationType: 'AWS::C::None', primaryIdentifier: ['Id'] };
+    const read = refDivergentTypesOf([...entities, equal, none]);
+    expect(read.size).toBe(MIN_REF_DIVERGENT_TYPES);
+    expect(read.has('AWS::C::Equal')).toBe(false);
+    expect(() => refDivergentTypesOf(entities.slice(1))).toThrow(/fewer than/);
+  });
+
+  it('on the real tree: the spec yields its population, and removing the job definition mapping is a gap', () => {
+    const divergentReal = loadRefDivergentTypes();
+    expect(divergentReal.size).toBeGreaterThanOrEqual(MIN_REF_DIVERGENT_TYPES);
+    expect(divergentReal.get('AWS::Batch::JobDefinition')).toEqual(['JobDefinitionArn']);
+    const coverage = JSON.parse(
+      readFileSync(resolve(ROOT, 'docs/_generated/provider-coverage.json'), 'utf8')
+    ) as { tier1: string[]; tier2: string[] };
+    const snapshot = JSON.parse(readFileSync(IDENTIFIERS_FILE, 'utf8')) as IdentifierSnapshot;
+    const removed = REF_VALUES.replace("  ['AWS::Batch::JobDefinition', ['JobDefinitionArn']],\n", '');
+    expect(removed).not.toBe(REF_VALUES);
+    const report = buildReport({
+      tiers: coverage,
+      snapshot,
+      mapped: parseMappedTypes(removed),
+      refDivergentTypes: divergentReal,
+    });
+    expect(findGaps(report)).toEqual(['AWS::Batch::JobDefinition [JobDefinitionName]']);
   });
 });
 
@@ -161,8 +234,15 @@ describe('gen-ref-segment-coverage: the committed tree', () => {
     }
   });
 
+  it('brings the single-identifier types the spec lists in (floor), each decided', () => {
+    const singles = report.types.filter((r) => r.specRefIdentifier !== undefined);
+    expect(singles.length).toBeGreaterThanOrEqual(9);
+    expect(singles.find((r) => r.resourceType === 'AWS::Batch::JobDefinition')?.status).toBe('mapped');
+    expect(report.summary['physical-id']).toBeGreaterThanOrEqual(6);
+  });
+
   it('gives every disposition a source', () => {
-    for (const [t, disposition] of REF_SEGMENT_DISPOSITIONS) {
+    for (const [t, disposition] of [...REF_SEGMENT_DISPOSITIONS, ...REF_IDENTIFIER_DISPOSITIONS]) {
       expect(disposition.source.length, t).toBeGreaterThan(5);
     }
   });
