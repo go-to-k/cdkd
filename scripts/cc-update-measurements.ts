@@ -28,7 +28,8 @@ export type CcUpdateFix =
   | 'cc-read-back-default-paths'
   | 'cc-read-back-exclusive-keys'
   | 'guardduty-detector-patch'
-  | 'elbv2-listener-rule-patch';
+  | 'elbv2-listener-rule-patch'
+  | 'rds-option-group-patch';
 
 /** Fix -> its module under `src/provisioning/`. */
 export const CC_UPDATE_FIX_MODULES: Readonly<Record<CcUpdateFix, string>> = {
@@ -37,6 +38,7 @@ export const CC_UPDATE_FIX_MODULES: Readonly<Record<CcUpdateFix, string>> = {
   'cc-read-back-exclusive-keys': 'cc-read-back-exclusive-keys.ts',
   'guardduty-detector-patch': 'guardduty-detector-patch.ts',
   'elbv2-listener-rule-patch': 'elbv2-listener-rule-patch.ts',
+  'rds-option-group-patch': 'rds-option-group-patch.ts',
 };
 
 export interface CcUpdateMeasurement {
@@ -635,6 +637,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::RDS::OptionGroup',
+    probe: 'OptionConfigurations SERVER_AUDIT_EVENTS (ModifyOptionGroup)',
+    result: 'refuses',
+    fix: 'rds-option-group-patch',
+    issue: 7238,
+    measured: '2026-11-29',
+    note: 'drift --revert sent read-back settings RDS refuses: non-modifiable (SERVER_AUDIT_LOGGING) and valueless ones',
+  },
+  {
     type: 'AWS::Redshift::Cluster',
     probe: 'AutomatedSnapshotRetentionPeriod (ModifyCluster)',
     result: 'clean',
@@ -860,7 +871,6 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::Logs::QueryDefinition',
   'AWS::Logs::ResourcePolicy',
   'AWS::Logs::Transformer',
-  'AWS::RDS::OptionGroup',
   'AWS::Route53::DNSSEC',
   'AWS::Route53::HealthCheck',
   'AWS::Route53::KeySigningKey',
@@ -893,4 +903,4 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
 ];
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 125;
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 124;

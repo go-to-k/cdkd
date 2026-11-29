@@ -26,6 +26,10 @@ import { displaySafe } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
 import {
+  describeNonModifiableOptionSettings,
+  withRdsOptionGroupReadBackSettingsPruned,
+} from '../rds-option-group-patch.js';
+import {
   hasCcReadBackDefaultPaths,
   withCcReadBackDefaultRemovals,
 } from '../cc-read-back-default-paths.js';
@@ -370,6 +374,32 @@ export async function updateInIdLogScope(
         context?.desiredFromAwsReadback === true
       );
     }
+
+    // go-to-k/cdkd#7238: an option group's read model lists settings RDS
+    // refuses to be sent (non-modifiable, valueless); see the helper. Same
+    // shared read, taken only when the patch writes `/OptionConfigurations`;
+    // `DescribeOptionGroupOptions` goes to the Cloud Control client's region,
+    // and an unknown region or a failed read skips that rule (never a guess).
+    patch = await withRdsOptionGroupReadBackSettingsPruned(
+      resourceType,
+      patch,
+      readLiveModel,
+      async (engineName, majorEngineVersion) => {
+        try {
+          const region = canonicalizeRegion(
+            (await this.cloudControlClient.config.region())?.trim()
+          );
+          if (region === undefined || region === '') return undefined;
+          return await describeNonModifiableOptionSettings(region, engineName, majorEngineVersion);
+        } catch (error) {
+          this.logger.debug(
+            `DescribeOptionGroupOptions failed for ${logicalId}; sending its option settings ` +
+              `as recorded: ${displaySafe(error instanceof Error ? error.message : String(error))}`
+          );
+          return undefined;
+        }
+      }
+    );
 
     // go-to-k/cdkd#6818, go-to-k/cdkd#6819: a write-only key the read model
     // holds under another key AWS refuses beside it (an alias's
