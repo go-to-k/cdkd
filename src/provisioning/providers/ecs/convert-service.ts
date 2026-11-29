@@ -159,12 +159,17 @@ export function convertDeploymentConfiguration(
 export function resolveDeploymentConfiguration(
   this: ECSProvider,
   properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>
+  previousProperties: Record<string, unknown>,
+  /** Set only by a rollback revert (`UpdateContext.replayingState`). */
+  replay?: RollbackBreakerRestore
 ): DeploymentConfiguration | undefined {
   const desired = this.convertDeploymentConfiguration(
     properties['DeploymentConfiguration'] as Record<string, unknown> | undefined
   );
   const desiredBreaker = desired?.deploymentCircuitBreaker;
+  if (desired && desiredBreaker === undefined && replay) {
+    return restoreRolledBackBreaker(desired, previousProperties, replay);
+  }
   // PLAIN-OBJECT guard, not truthiness. A template can put anything here —
   // `DeploymentCircuitBreaker: 'oops'` / `[]` / `7` are all truthy, and the
   // rebuild arm below would spread them: a string spreads to
@@ -224,6 +229,77 @@ export function resolveDeploymentConfiguration(
       // logs and any future diff of this input see.
       ...(resetOnHealthyTask !== undefined ? { resetOnHealthyTask } : {}),
       ...(thresholdConfiguration !== undefined ? { thresholdConfiguration } : {}),
+    },
+  };
+}
+
+/** What a rollback revert hands {@link resolveDeploymentConfiguration}. */
+export interface RollbackBreakerRestore {
+  /** `UpdateContext.restoredObservedProperties`: AWS's reading after the restored record's deploy. */
+  readonly restoredObservedProperties: Readonly<Record<string, unknown>> | undefined;
+  readonly log: MaskedLogSinks;
+  readonly logicalId: string;
+}
+
+/**
+ * go-to-k/cdkd#7278: a rollback whose restored template declares no
+ * `DeploymentCircuitBreaker`, over a failed deploy that DID declare one.
+ *
+ * `UpdateService` keeps the live breaker when the member is omitted, which is
+ * CloudFormation parity on a forward update (measured: a v3 declaring the
+ * breaker, then a v1 omitting it, keeps it enabled under both engines). A
+ * CloudFormation ROLLBACK of the same pair turns it back off (measured, us-east-1:
+ * `{enable: false, rollback: false}` after `UPDATE_ROLLBACK_COMPLETE`), so the
+ * revert sends the breaker AWS reported for the restored record. Only a
+ * snapshot whose `Enable` and `Rollback` are both booleans is used; an optional
+ * member is copied only when well formed. Without a usable snapshot the
+ * breaker the failed deploy applied stays, and the revert says so.
+ *
+ * A previous side declaring no breaker either changes nothing: the failed
+ * deploy did not touch it.
+ */
+function restoreRolledBackBreaker(
+  desired: DeploymentConfiguration,
+  previousProperties: Record<string, unknown>,
+  replay: RollbackBreakerRestore
+): DeploymentConfiguration {
+  const previousDeploymentConfiguration = previousProperties['DeploymentConfiguration'];
+  const previousBreaker = isPlainCfnObject(previousDeploymentConfiguration)
+    ? previousDeploymentConfiguration['DeploymentCircuitBreaker']
+    : undefined;
+  if (previousBreaker === undefined || previousBreaker === null) return desired;
+
+  const observedDeploymentConfiguration =
+    replay.restoredObservedProperties?.['DeploymentConfiguration'];
+  const observed = isPlainCfnObject(observedDeploymentConfiguration)
+    ? observedDeploymentConfiguration['DeploymentCircuitBreaker']
+    : undefined;
+  if (
+    !isPlainCfnObject(observed) ||
+    typeof observed['Enable'] !== 'boolean' ||
+    typeof observed['Rollback'] !== 'boolean'
+  ) {
+    replay.log.warn(
+      `ECS service ${replay.logicalId}: the restored template declares no DeploymentCircuitBreaker and cdkd recorded no usable pre-deploy reading of it, so the circuit breaker the failed deploy applied stays. Declare DeploymentCircuitBreaker (CDK: circuitBreaker) to set it.`
+    );
+    return desired;
+  }
+
+  const resetOnHealthyTask = observed['ResetOnHealthyTask'];
+  const threshold = observed['ThresholdConfiguration'];
+  const thresholdConfiguration =
+    isPlainCfnObject(threshold) &&
+    typeof threshold['Type'] === 'string' &&
+    typeof threshold['Value'] === 'number'
+      ? ({ type: threshold['Type'], value: threshold['Value'] } as ThresholdConfiguration)
+      : undefined;
+  return {
+    ...desired,
+    deploymentCircuitBreaker: {
+      enable: observed['Enable'],
+      rollback: observed['Rollback'],
+      ...(typeof resetOnHealthyTask === 'boolean' ? { resetOnHealthyTask } : {}),
+      ...(thresholdConfiguration ? { thresholdConfiguration } : {}),
     },
   };
 }

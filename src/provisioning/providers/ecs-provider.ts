@@ -149,6 +149,7 @@ import {
   isServiceNotFoundException,
   isServiceNotActiveException,
 } from './ecs/convert-service.js';
+import type { RollbackBreakerRestore } from './ecs/convert-service.js';
 import {
   getDriftUnknownPaths,
   readCurrentState,
@@ -499,7 +500,9 @@ export class ECSProvider implements ResourceProvider {
     /** `cdkd drift --revert` (`UpdateContext.desiredFromAwsReadback`). */
     desiredFromAwsReadback: boolean,
     /** The rollback executor's revert arms (`UpdateContext.replayingState`). */
-    replayingState: boolean
+    replayingState: boolean,
+    /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
+    restoredObservedProperties?: Readonly<Record<string, unknown>>
   ): Promise<ResourceUpdateResult> {
     return updateService.call(
       this,
@@ -510,7 +513,8 @@ export class ECSProvider implements ResourceProvider {
       previousProperties,
       log,
       desiredFromAwsReadback,
-      replayingState
+      replayingState,
+      restoredObservedProperties
     );
   }
 
@@ -688,9 +692,10 @@ export class ECSProvider implements ResourceProvider {
 
   resolveDeploymentConfiguration(
     properties: Record<string, unknown>,
-    previousProperties: Record<string, unknown>
+    previousProperties: Record<string, unknown>,
+    replay?: RollbackBreakerRestore
   ): DeploymentConfiguration | undefined {
-    return resolveDeploymentConfiguration.call(this, properties, previousProperties);
+    return resolveDeploymentConfiguration.call(this, properties, previousProperties, replay);
   }
 
   convertCapacityProviderStrategy(

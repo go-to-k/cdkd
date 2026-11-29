@@ -355,7 +355,8 @@ export async function update(
           [properties['Cluster'], clusterNameOfRef(properties['Cluster'])],
         ]),
         context?.desiredFromAwsReadback === true,
-        context?.replayingState === true
+        context?.replayingState === true,
+        context?.restoredObservedProperties
       );
     }
     default:
