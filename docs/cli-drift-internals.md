@@ -664,7 +664,11 @@ without its nested member (`ApiKeyValue`), and Cloud Control refused the model.
 - **Exclusion.** A key holding a create-only path the read cannot return is
   left out (#4416). Cloud Control refuses any patch adding one, and the
   update's unchanged-key skip cannot fire when the previous side is the
-  readback.
+  readback. So is a key the type's handler keeps when a patch omits it
+  (`getWriteOnlyKeysKeptWhenOmittedOnRevert`, the deploy's rule, #6709 /
+  #6822), unless the revert writes that key or a sibling it travels with: a
+  Fargate Batch compute environment refused every revert carrying
+  `ReplaceComputeEnvironment` (#7239).
 - **Lookup.** The names come from one `DescribeType` lookup per region and
   type in `runRevert`, before the plan, and the paths come from that lookup's
   settled schema. The plan names every key sent this way ahead of the
