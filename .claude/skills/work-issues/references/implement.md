@@ -31,7 +31,8 @@ git log --oneline -3
 cat "$(git rev-parse --git-dir)/session-owner" 2>/dev/null   # owner sentinel
 ```
 
-A claim naming this branch makes it a live lane's tree: instruct, never edit.
+An issue-thread claim naming this branch marks a live lane's tree: instruct,
+never edit.
 
 **Take a fresh branch here — ALWAYS, and WITHOUT leaving the tree.** The branch
 this tree arrived on is the OUTER TOOL's: committing onto it would DELETE that
@@ -104,10 +105,10 @@ done                                                               # RIGHT
 ### 5-c. The fix itself
 
 Fix in the lane's tree, matching the existing pattern; AGENTS.md owns the
-mechanics. Make the unit test **fail without the fix and pass with it**.  An
-integ-found regression is bisected on that test (`git bisect run`), never on
-real AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by `run-tests.sh` from
-BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
+mechanics. Make the unit test **fail without the fix and pass with it**. An
+integ-found regression is bisected on that test (`git bisect run`), not on
+AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
+`run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
 lines gets a sibling module BEFORE you grow it (#6108, #6255).
 
 **A fix to a value cdkd CAPTURES into state** (a drift baseline, a recorded
