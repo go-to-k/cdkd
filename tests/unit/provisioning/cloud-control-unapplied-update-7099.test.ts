@@ -237,6 +237,27 @@ describe('a Cloud Control update that reports success but did not apply (go-to-k
     expect(String((err as Error | null)?.message)).toContain(CC_SILENT_NOOP_TAG);
   });
 
+  it('reverts a secret resource policy whose statement object the read model returns as a list (#7311)', async () => {
+    schema();
+    const statement = { Effect: 'Deny', Principal: { AWS: '123456789012' }, Action: 'a', Resource: '*' };
+    serve({ Id: 'x', SecretId: 's', ResourcePolicy: { Version: '2008-10-17', Statement: [statement] } });
+    await new CloudControlProvider().update(
+      'R',
+      'x',
+      'AWS::SecretsManager::ResourcePolicy',
+      { SecretId: 's', ResourcePolicy: { Statement: statement } },
+      {
+        SecretId: 's',
+        ResourcePolicy: {
+          Version: '2008-10-17',
+          Statement: [{ ...statement, Condition: { Bool: { 'aws:SecureTransport': 'false' } } }],
+        },
+      },
+      { desiredFromAwsReadback: true }
+    );
+    expect(warned()).not.toContain(CC_SILENT_NOOP_TAG);
+  });
+
   it('does not fire when the update applied, or when the event model only echoes the desired value', async () => {
     schema();
     serve({ Id: 'x', Description: 'new' }, { Id: 'x', Description: 'new' });
@@ -365,8 +386,91 @@ describe('unappliedUpdateKeys (go-to-k/cdkd#7099)', () => {
       { A: [{ N: 'b', M: 'x' }, 's', { N: 'a', M: 'd' }] },
       { A: [{ N: 'b', M: 'x' }, 's', { N: 'a' }] },
     ],
+    [
+      'a template list member the read model returns as its lone element',
+      { A: { L: 'x', M: 'm' } },
+      { A: { L: ['x'], M: 'm' } },
+      { A: { L: 'x', M: 'm' } },
+    ],
+    [
+      'a statement object whose default the one-element read-model list omits',
+      { A: { S: [{ E: 'Deny' }] } },
+      { A: { S: { E: 'Deny', Flag: false } } },
+      { A: { S: [{ E: 'Deny' }] } },
+    ],
   ])('does not name %s', (_label, previous, desired, live) => {
     expect(unappliedUpdateKeys({ previous, desired, live, writeOnly: none })).toEqual([]);
+  });
+
+  // go-to-k/cdkd#7311, measured in us-east-1 on 2026-11-30: a
+  // `drift --revert` of an `AWS::SecretsManager::ResourcePolicy` whose
+  // statement gained a Condition out of band. Cloud Control applied the
+  // update (GetResource and GetResourcePolicy both returned the template's
+  // statement at once), but the template's `Statement` object against the
+  // one-element list Secrets Manager returns named ResourcePolicy unapplied,
+  // and the revert failed.
+  it('does not name a reverted policy whose statement object the read model returns as a list (#7311)', () => {
+    const root = { AWS: 'arn:aws:iam::123456789012:root' };
+    const statement = {
+      Action: 'secretsmanager:RestoreSecret',
+      Resource: '*',
+      Effect: 'Deny',
+      Principal: root,
+    };
+    const condition = { StringEquals: { 'aws:PrincipalAccount': '123456789012' } };
+    expect(
+      unappliedUpdateKeys({
+        previous: {
+          SecretId: 's',
+          ResourcePolicy: { Version: '2008-10-17', Statement: [{ ...statement, Condition: condition }] },
+        },
+        desired: { SecretId: 's', ResourcePolicy: { Statement: statement } },
+        live: { SecretId: 's', ResourcePolicy: { Version: '2008-10-17', Statement: [statement] } },
+        writeOnly: none,
+      })
+    ).toEqual([]);
+  });
+
+  // Measured in us-east-1 on 2026-11-30: Secrets Manager stores a template's
+  // `Principal: { AWS: "<id>" }` as the account's root ARN (`"*"` stays `"*"`).
+  it('does not name a reverted policy whose bare account principal the read model returns as its root ARN (#7311)', () => {
+    const statement = { Effect: 'Deny', Action: 'secretsmanager:RestoreSecret', Resource: '*' };
+    const rootArn = { AWS: 'arn:aws:iam::123456789012:root' };
+    const condition = { StringEquals: { 'aws:PrincipalAccount': '123456789012' } };
+    expect(
+      unappliedUpdateKeys({
+        previous: {
+          ResourcePolicy: {
+            Version: '2008-10-17',
+            Statement: [{ ...statement, Principal: rootArn, Condition: condition }],
+          },
+        },
+        desired: { ResourcePolicy: { Statement: { ...statement, Principal: { AWS: '123456789012' } } } },
+        live: { ResourcePolicy: { Version: '2008-10-17', Statement: [{ ...statement, Principal: rootArn }] } },
+        writeOnly: none,
+      })
+    ).toEqual([]);
+  });
+
+  it('still names a principal change to another account that did not apply', () => {
+    const live = { P: { Principal: { AWS: 'arn:aws:iam::123456789012:root' } } };
+    expect(
+      unappliedUpdateKeys({
+        previous: live,
+        desired: { P: { Principal: { AWS: '210987654321' } } },
+        live,
+        writeOnly: none,
+      })
+    ).toEqual(['P']);
+  });
+
+  it('still names a statement change that did not apply, spelled as an object or a list', () => {
+    const live = { P: { Statement: [{ Effect: 'Deny', Action: 'a' }] } };
+    for (const statement of [{ Effect: 'Allow', Action: 'a' }, [{ Effect: 'Allow', Action: 'a' }]]) {
+      expect(
+        unappliedUpdateKeys({ previous: live, desired: { P: { Statement: statement } }, live, writeOnly: none })
+      ).toEqual(['P']);
+    }
   });
 
   it('still names a real change among re-spelled members', () => {

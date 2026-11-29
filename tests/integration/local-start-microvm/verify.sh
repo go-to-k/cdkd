@@ -21,7 +21,7 @@
 #   4. Control endpoint: suspend (container docker-paused) -> 503 -> resume ->
 #      served, with the /suspend and /resume hooks observed; a cross-origin
 #      control request is refused 403.
-#   5. SIGTERM -> /terminate observed, exit 0, no container left.
+#   5. SIGTERM -> /terminate observed, exit 143, no container left.
 #   6. `--count 2`: two URLs with different microvmIds; SIGTERM terminates
 #      both. `--auto-resume`: three concurrent requests to a suspended MicroVM
 #      all get 200 through ONE /resume.
@@ -110,7 +110,7 @@ boot_run() {
   fail "start-microvm did not print its ready banner in time"
 }
 
-# SIGTERM the run, wait for THAT pid to exit 0, and require its containers gone.
+# SIGTERM the run, wait for THAT pid to exit 143 (128 + 15, cdk-local#893 / #6288), and require its containers gone.
 terminate_run() {
   local pid="${CDKD_PID}" rc left
   kill -TERM "${pid}"
@@ -119,7 +119,7 @@ terminate_run() {
   rc=$?
   set -e
   CDKD_PID=""
-  [[ "${rc}" -eq 0 ]] || fail "start-microvm exited ${rc} on SIGTERM (want 0)"
+  [[ "${rc}" -eq 143 ]] || fail "start-microvm exited ${rc} on SIGTERM (want 143)"
   left="$(containers_of "${pid}")" || fail "docker ps failed while checking for leftover containers"
   [[ -z "${left}" ]] || fail "leftover MicroVM container(s) after SIGTERM: ${left}"
 }

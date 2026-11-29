@@ -40,37 +40,12 @@ import { revertUnsettledFailedUpdates } from './unsettled-revert.js';
 import { rollbackExecutorContext } from './context.js';
 
 /**
- * Perform best-effort rollback of completed operations (issue #1183:
- * extracted into `rollback-executor.ts` so the standalone `cdkd rollback`
- * command drives identical semantics). Thin wrapper that builds the
- * executor context from the engine's collaborators and delegates.
+ * What the automatic rollback hands `execute/rollback-after-failure.ts`.
+ * Named so `scripts/gen-rollback-outcomes.ts` can require a line for each
+ * field (go-to-k/cdkd#7313): a new field is how a new outcome reaches the
+ * journal decision.
  */
-export async function performRollback(
-  deps: RollbackDeps,
-  completedOperations: CompletedOperation[],
-  stateResources: Record<string, ResourceState>,
-  stackName: string,
-  /**
-   * The PRE-deploy state record, threaded in for issue #2057's
-   * `importedProducerRegions`. Taken as a parameter rather than read off a
-   * field because `currentState` is a local of `executeDeployment`, whose
-   * automatic-rollback arm is this function's only caller.
-   */
-  previousState: StackState,
-  /**
-   * The attempt's failed operations. Only its journaled proven
-   * failed-CREATE orphans are replayed (go-to-k/cdkd#4584): the rest stay
-   * opt-in through `cdkd rollback --revert-failed`.
-   */
-  failedOperations: readonly FailedOperation[] = [],
-  /**
-   * The pre-deploy rollback-orphan records, read by the caller below the
-   * deploy flow's orphans guard: one holding an orphan's id may own it.
-   */
-  priorOrphans: readonly StackOrphanRecord[] = [],
-  /** go-to-k/cdkd#5505: the engine's side of {@link revertUnsettledFailedUpdates}. */
-  unsettledRevert?: UnsettledRevertHooks
-): Promise<{
+export interface PerformRollbackResult {
   failures: number;
   warnings: number;
   /**
@@ -108,7 +83,40 @@ export async function performRollback(
   remainingFailedOps: FailedOperation[];
   /** go-to-k/cdkd#7292: the revisions the completed-op replay moved (`RollbackReplayResult`). */
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
-}> {
+}
+
+/**
+ * Perform best-effort rollback of completed operations (issue #1183:
+ * extracted into `rollback-executor.ts` so the standalone `cdkd rollback`
+ * command drives identical semantics). Thin wrapper that builds the
+ * executor context from the engine's collaborators and delegates.
+ */
+export async function performRollback(
+  deps: RollbackDeps,
+  completedOperations: CompletedOperation[],
+  stateResources: Record<string, ResourceState>,
+  stackName: string,
+  /**
+   * The PRE-deploy state record, threaded in for issue #2057's
+   * `importedProducerRegions`. Taken as a parameter rather than read off a
+   * field because `currentState` is a local of `executeDeployment`, whose
+   * automatic-rollback arm is this function's only caller.
+   */
+  previousState: StackState,
+  /**
+   * The attempt's failed operations. Only its journaled proven
+   * failed-CREATE orphans are replayed (go-to-k/cdkd#4584): the rest stay
+   * opt-in through `cdkd rollback --revert-failed`.
+   */
+  failedOperations: readonly FailedOperation[] = [],
+  /**
+   * The pre-deploy rollback-orphan records, read by the caller below the
+   * deploy flow's orphans guard: one holding an orphan's id may own it.
+   */
+  priorOrphans: readonly StackOrphanRecord[] = [],
+  /** go-to-k/cdkd#5505: the engine's side of {@link revertUnsettledFailedUpdates}. */
+  unsettledRevert?: UnsettledRevertHooks
+): Promise<PerformRollbackResult> {
   // go-to-k/cdkd#4584: CloudFormation parity — a CREATE whose provider proved
   // it made the resource before failing is deleted by the rollback, per its
   // journaled DeletionPolicy, exactly as `--revert-failed` would. Replayed on

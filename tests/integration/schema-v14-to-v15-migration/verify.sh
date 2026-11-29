@@ -482,9 +482,19 @@ CHANGED_PATHS="$(jq -r -n --slurpfile a "${PRE_STATE}" --slurpfile b "${STATE_FI
 # re-captures it from AWS (a fire-and-forget readback), and AWS now holds
 # gsioob, so its index list legitimately appears there. Only that subtree is
 # exempt; any other added, dropped or changed field fails.
-UNEXPECTED="$(printf '%s\n' "${CHANGED_PATHS}" | grep -vE '^(version|lastModified|resources\.Table\.unsettledProperties(\.0)?|resources\.Table\.observedProperties(\..*)?)$' | grep -v '^$' || true)"
+# `noEchoLeaves` is the empty marker (go-to-k/cdkd#7194, #7300): a deploy that
+# writes a live record from today's template and finds no `NoEcho` position
+# records `[]`. The table declares no `NoEcho` value, so the planted record
+# lacks the field and the migrated one holds exactly `[]`; only the field's own
+# path is exempt (a leaf under it would show as `noEchoLeaves.0...`), and the
+# exact value is asserted below.
+assert_eq "local migration deploy: the planted v14 record had no noEchoLeaves" \
+  "$(jq -c '.resources.Table | has("noEchoLeaves")' "${PRE_STATE}")" "false"
+assert_eq "local migration deploy: the record gains the empty noEchoLeaves marker (#7194)" \
+  "$(state_field '.resources.Table.noEchoLeaves | tojson')" "[]"
+UNEXPECTED="$(printf '%s\n' "${CHANGED_PATHS}" | grep -vE '^(version|lastModified|resources\.Table\.unsettledProperties(\.0)?|resources\.Table\.noEchoLeaves|resources\.Table\.observedProperties(\..*)?)$' | grep -v '^$' || true)"
 [ -z "${UNEXPECTED}" ] || fail "local migration deploy: the record changed beyond the intended fields: ${UNEXPECTED//$'\n'/ }"
-pass "local migration deploy: the record changed only in version / lastModified / unsettledProperties (observedProperties re-captured)"
+pass "local migration deploy: the record changed only in version / lastModified / unsettledProperties / the empty noEchoLeaves marker (observedProperties re-captured)"
 aws dynamodb update-table --table-name "${TABLE_NAME}" --region "${REGION}" \
   --global-secondary-index-updates '[{"Delete":{"IndexName":"gsioob"}}]' >/dev/null
 wait_index gsioob gone "hand delete"
@@ -593,7 +603,7 @@ ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 # THE EXECUTED-ASSERTION COUNT, an exact literal maintained by hand: every
 # assertion on the success path runs once, so any other count means a block
 # was skipped (or one was added without updating this line).
-EXPECTED_ASSERTIONS=51
+EXPECTED_ASSERTIONS=53
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2
