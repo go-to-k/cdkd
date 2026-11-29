@@ -400,6 +400,38 @@ describe('every pre-flight guard read retries a throttle, and only a throttle (#
     expect(ENTRY_POINTS).toHaveLength(13);
   });
 
+  // The two reads raced against a deadline stop retrying when it passes:
+  // with the real backoff, a retry would send a second read at 1 s.
+  it.each([
+    [
+      'rollback survivor probe',
+      (read: ReturnType<typeof programmed>) =>
+        probeReplacedSurvivor(
+          survivorScope('AWS::SNS::Topic', { readCurrentState: read }),
+          'AWS::SNS::Topic',
+          30
+        ),
+      'unknown',
+    ],
+    [
+      'rollback orphan identity',
+      (read: ReturnType<typeof programmed>) =>
+        readResourceIdentity(
+          { getProviderFor: () => ({ provider: { resourceIdentity: read } }) } as never,
+          { resourceType: ROLE, physicalId: 'role' },
+          'us-east-1',
+          30
+        ),
+      undefined,
+    ],
+  ] as const)('%s: no read is retried past its deadline', async (_label, drive, verdict) => {
+    delete guardReadRetryDelays.sleep;
+    const read = programmed('forever', () => 'never');
+    await expect(drive(read)).resolves.toBe(verdict);
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   for (const point of ENTRY_POINTS) {
     describe(point.name, () => {
       for (const mode of MODES) {
