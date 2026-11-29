@@ -112,12 +112,31 @@ group_services() {
       if type == "string" then fromjson else . end | .Statement[0].Principal.Service |
       if type == "string" then [.] else . end | join(",")'
 }
+# The log group's ResourcePolicyDocument as an object, keys sorted (a list order
+# difference is what is left between two of them).
+group_document() {
+  aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::Logs::LogGroup \
+    --identifier "${GROUP_NAME}" --output json |
+    jq -cS '.ResourceDescription.Properties | fromjson | .ResourcePolicyDocument |
+      if type == "string" then fromjson else . end'
+}
+# Write the log group's ResourcePolicyDocument out of band, through Cloud
+# Control (the handler cdkd itself writes this property with), and wait.
+set_group_document() { # document (JSON)
+  local token
+  token=$(aws cloudcontrol update-resource --region "${REGION}" --type-name AWS::Logs::LogGroup \
+    --identifier "${GROUP_NAME}" --output json \
+    --patch-document "$(jq -cn --argjson d "$1" '[{op: "replace", path: "/ResourcePolicyDocument", value: $d}]')" |
+    jq -r '.ProgressEvent.RequestToken')
+  [ -n "${token}" ] || { echo "FAIL: no Cloud Control request token" >&2; exit 1; }
+  aws cloudcontrol wait resource-request-success --region "${REGION}" --request-token "${token}"
+}
 # One read of the policy: the live document, counted in DIFFERED when it differs
 # from the baseline STRING (what, before the fix, was reported as drift) and in
 # REORDERED when it still differs with formatting and key order folded (a list
 # order difference). Beside it, the log group: its object-form document's
-# principal order (GROUP_REORDERED when not the baseline's) and its stack's
-# drift, which must be clean too.
+# principal order, GROUP_REORDERED when its document differs from the
+# baseline's in list order, and its stack's drift, which must be clean too.
 DIFFERED=0
 REORDERED=0
 READS=0
@@ -132,7 +151,7 @@ read_live() { # label
   [ "$(jq -cS . <<<"${live}")" != "$(jq -cS . <<<"${BASELINE}")" ] && REORDERED=$((REORDERED + 1))
   group_order=$(group_services) || { echo "FAIL: Cloud Control log group read failed" >&2; exit 1; }
   GROUP_ORDERS="${GROUP_ORDERS} ${group_order}"
-  [ "${group_order}" != "${GROUP_BASELINE_ORDER}" ] && GROUP_REORDERED=$((GROUP_REORDERED + 1))
+  [ "$(group_document)" != "${GROUP_BASELINE_DOC}" ] && GROUP_REORDERED=$((GROUP_REORDERED + 1))
   group_report=$(drifted_ids "${GROUP_STACK}")
   [ "${group_report}" = "|0" ] || { echo "FAIL: log group drift read ${READS} not clean (live order ${group_order}): ${group_report}" >&2; exit 1; }
   LIVE_ORDER=$(services_of "${live}" 0)
@@ -166,6 +185,9 @@ GROUP_BASELINE_ORDER=$(state_json "${GROUP_STATE_KEY}" | jq -r --arg id "${LG_ID
   if type == "string" then fromjson else . end | .Statement[0].Principal.Service | join(",")')
 [ "$(tr , "\n" <<<"${GROUP_BASELINE_ORDER}" | sort | paste -sd, -)" = "${TEMPLATE_SERVICES}" ] ||
   { echo "FAIL: log group baseline services are '${GROUP_BASELINE_ORDER}'" >&2; exit 1; }
+GROUP_BASELINE_DOC=$(state_json "${GROUP_STATE_KEY}" | jq -cS --arg id "${LG_ID}" '
+  .resources[$id] | (.observedProperties // .properties).ResourcePolicyDocument |
+  if type == "string" then fromjson else . end')
 echo "    OK: Rp baseline holds ${BASELINE_ORDER}"
 
 echo "==> Read drift six times: Rp is clean whatever order Logs returns (#7264)"
@@ -175,13 +197,18 @@ for i in 1 2 3 4 5 6; do
   [ "${i}" = 6 ] || sleep 5
 done
 
-echo "==> Store the same policy with every list reversed and its keys reordered: Rp still reads clean"
+echo "==> Store both policies with every list reversed (the resource policy's keys reordered too): both still read clean"
 # Same sets, other order and formatting, written out of band, so a read is
 # more likely to differ from the baseline string; DIFFERED counts the reads
 # that did.
 REVERSED=$(jq -S '.Statement[0] |= (.Principal.Service |= reverse | .Action |= reverse | .Resource |= reverse)' <<<"${BASELINE}")
 aws logs put-resource-policy --region "${REGION}" --policy-name "${POLICY_NAME}" \
   --policy-document "${REVERSED}" >/dev/null
+REV_LIST='if type == "array" then reverse else . end'
+set_group_document "$(jq -c ".Statement[0] |= (.Principal.Service |= ${REV_LIST} | .Action |= ${REV_LIST} | .Resource |= ${REV_LIST})" <<<"${GROUP_BASELINE_DOC}")"
+GOT=$(group_services)
+[ "$(tr , "\n" <<<"${GOT}" | sort | paste -sd, -)" = "${TEMPLATE_SERVICES}" ] ||
+  { echo "FAIL: the reversed log group document changed the principal set: ${GOT}" >&2; exit 1; }
 for i in 1 2 3; do
   read_live
   [ "$(services_of "$(live_document)" 1)" = "${TEMPLATE_SERVICES}" ] || { echo "FAIL: the reversed document changed the principal set" >&2; exit 1; }
@@ -213,16 +240,7 @@ if [ "${GROUP_REORDERED}" = 0 ]; then
 fi
 
 echo "==> Add a principal to the log group's policy out of band, then drift --revert"
-# Through Cloud Control, the handler cdkd itself writes this property with.
-GROUP_DOC=$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::Logs::LogGroup \
-  --identifier "${GROUP_NAME}" --output json | jq -c '.ResourceDescription.Properties | fromjson | .ResourcePolicyDocument |
-    if type == "string" then fromjson else . end | .Statement[0].Principal.Service += ["route53.amazonaws.com"]')
-TOKEN=$(aws cloudcontrol update-resource --region "${REGION}" --type-name AWS::Logs::LogGroup \
-  --identifier "${GROUP_NAME}" --output json \
-  --patch-document "$(jq -cn --argjson d "${GROUP_DOC}" '[{op: "replace", path: "/ResourcePolicyDocument", value: $d}]')" |
-  jq -r '.ProgressEvent.RequestToken')
-[ -n "${TOKEN}" ] || { echo "FAIL: no Cloud Control request token" >&2; exit 1; }
-aws cloudcontrol wait resource-request-success --region "${REGION}" --request-token "${TOKEN}"
+set_group_document "$(jq -c '.Statement[0].Principal.Service += ["route53.amazonaws.com"]' <<<"${GROUP_BASELINE_DOC}")"
 GOT=$(group_services)
 [ "$(tr , "\n" <<<"${GOT}" | sort | paste -sd, -)" = "${TEMPLATE_SERVICES},route53.amazonaws.com" ] ||
   { echo "FAIL: the out-of-band log group principal did not land: ${GOT}" >&2; exit 1; }

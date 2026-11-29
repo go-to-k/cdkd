@@ -434,6 +434,59 @@ describe('object-form policy list order (#7264)', () => {
     );
   });
 
+  it('leaves an undeclared key of a declared type strict', () => {
+    const bag = (document: unknown) => ({ ResourcePolicyDocument: policy(stmt()), Other: document });
+    expect(
+      calculateResourceDrift(bag(policy(stmt())), bag(policy(flipped)), { resourceType: GROUP })
+    ).toHaveLength(1);
+  });
+
+  it('cdkd drift reads the log group reorder clean and reports an added principal', async () => {
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger };
+    const recorded = group(policy(stmt()));
+    const compareGroup = async (live: Record<string, unknown>) => {
+      const outcomes: Array<{
+        kind: string;
+        changes?: Array<{ path: string; stateValue: unknown; awsValue: unknown }>;
+      }> = [];
+      await compareDriftReadback({
+        region: 'us-east-1',
+        resolvePrincipalUniqueId: () => Promise.resolve(undefined),
+        outcomes: outcomes as never,
+        logger: logger as never,
+        secretResolvers: {} as never,
+        producerRegions: { regions: [], complete: true },
+        stackSecretNames: new Map(),
+        resource: {
+          resourceType: GROUP,
+          physicalId: 'lg',
+          properties: recorded,
+          observedProperties: recorded,
+          attributes: {},
+        } as never,
+        logicalId: 'Lg',
+        provider: {} as ResourceProvider,
+        secrets: new Map(),
+        printing: new Map(),
+        aws: live,
+      });
+      expect(outcomes).toHaveLength(1);
+      return outcomes[0]!;
+    };
+    expect((await compareGroup(group(policy(flipped)))).kind).toBe('clean');
+    const added = policy(
+      stmt({
+        Principal: {
+          Service: ['events.amazonaws.com', 'delivery.logs.amazonaws.com', 'sns.amazonaws.com'],
+        },
+      })
+    );
+    const outcome = await compareGroup(group(added));
+    expect(outcome.kind).toBe('drifted');
+    expect(outcome.changes!.every((c) => c.path.startsWith('ResourcePolicyDocument'))).toBe(true);
+    expect(JSON.stringify(outcome.changes!.map((c) => c.awsValue))).toContain('sns.amazonaws.com');
+  });
+
   it('the post-revert re-read reads the log group reorder as clean', async () => {
     const recorded = group(policy(stmt()));
     expect(

@@ -14,11 +14,12 @@ reported the unchanged policy as drifted.
   object-form `ResourcePolicyDocument` lists two service principals.
 
 `verify.sh` deploys both, then reads `cdkd drift --json` six times five seconds
-apart and requires both stacks to be clean on each read. It then stores the
-resource policy with every list reversed and its keys reordered through
-`PutResourcePolicy` and requires three more clean reads. It counts the reads
+apart and requires both stacks to be clean on each read. It then stores both
+policies with every list reversed (the resource policy through
+`PutResourcePolicy` with its keys reordered too, the log group's through a
+Cloud Control `UpdateResource`) and requires three more clean reads. It counts the reads
 whose resource policy differed from the baseline string and in list order, and
-the log group reads whose principal order differed from its baseline, with a
+the log group reads whose document differed from its baseline in list order, with a
 `NOTE` when either never reordered (the run then did not exercise that arm).
 
 Each policy then takes an out-of-band principal: the resource policy through
