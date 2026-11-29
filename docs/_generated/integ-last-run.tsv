@@ -142,6 +142,7 @@ destroy-nested-cross-region	2026-11-24T14:20:36Z	PASS	225	verify.sh	rc ok, orph 
 diff-fail-on-destructive	2026-11-21T06:02:26Z	PASS	95	verify.sh	rc ok, orph clean (#6713 plan)
 diff-intrinsic-target-change	2026-11-10T15:28:15Z	PASS	75	verify.sh	rc ok, orph clean
 diff-orphan-retained-removal	2026-11-26T01:02:22Z	PASS	70	verify.sh	rc ok, orph clean
+diff-superseded-old-copy	2026-11-29T02:31:38Z	PASS	95	verify.sh	rc ok, orph clean
 dlm-lifecycle-policy	2026-11-26T03:14:44Z	PASS	186	verify.sh	PR7013 2de5a0442 us-east-1 rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-02T01:39:49Z	PASS	1820	verify.sh	#5611 final @77ac0cf: rc ok, 0 orphans, watchdog 0
 docdb-global-cluster	2026-11-22T02:46:37Z	PASS	245	verify.sh	rc ok, orph clean, sha 3116c9288 (#6813 sub-read errors)

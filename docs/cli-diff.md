@@ -229,8 +229,8 @@ line. It counts for `--fail` and for `--fail-on=destructive`
 `any-change` asks before deleting it. A resource the stack holds again (a
 rollback took it back) is dropped from state without a delete, so it is not
 listed. A nested stack's old copies are deleted by a deploy that runs that
-nested stack, so the diff lists them only when its row changes (or the nested
-stack is removed, which deletes them with it).
+nested stack, so the diff lists them only when the deploy runs it (its row is
+created or changes a property) or removes it, which deletes them with it.
 
 ### `(moved to ...)`: a rename `cdkd refactor` would keep
 
