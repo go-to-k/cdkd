@@ -98,7 +98,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **guardduty-detector-patch.ts** (#4910), **apigwv2-body-import-patch.ts** (#5260), **elbv2-listener-rule-patch.ts** (#6663), **rds-option-group-patch.ts** (#7238), **cc-read-back-{empty-keys,default-paths,exclusive-keys}.ts** (#6569, #6676, #6818) - CC patch fixes; the last three read only a listed type live.
 
-- **lambda-late-log-delivery.ts** - A deleted function's late log delivery re-creates its log group (#7272): the Lambda delete opens a 15 s window for the group it writes to, and that group's delete re-deletes it if it comes back inside it. Process-wide, keyed by region + name. A LEAF.
+- **lambda-late-log-delivery.ts** - An invoked function's late log delivery re-creates its log group (#7272): `invokeLambda` opens a 15 s window for `/aws/lambda/<name>`, a deleted function carries it to its `LoggingConfig.LogGroup`, and that group's delete re-deletes a Lambda-shaped re-creation (no retention, no KMS) inside it. No window, no wait and no account lookup. Process-wide, keyed by account + region + name. A LEAF.
 
 - **delete-gone-wait.ts** - The wait after an accepted delete whose resource holds its NAME while deleting (Kinesis, Firehose, DynamoDB, RDS proxy/endpoint; #3872). The delete was ACCEPTED, so a cap, Ctrl-C or unreadable status warns and RETURNS; only a caller-named TERMINAL status (Firehose `DELETING_FAILED`) throws (marked abandoned, record kept) — never on a first read alone.
 

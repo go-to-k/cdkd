@@ -25,7 +25,8 @@ import {
 } from '../../recorded-identity.js';
 import { logGroupIdentityToken, type LogGroupIdentityRead } from './shared.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
-import { lateLogDeliveryWindowEnd } from '../../lambda-late-log-delivery.js';
+import { lateLogDeliveryWindowEnd, mayHaveWindow } from '../../lambda-late-log-delivery.js';
+import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 
 /**
  * Delete a CloudWatch Logs log group.
@@ -190,13 +191,14 @@ export async function deleteOnce(
 }
 
 /**
- * go-to-k/cdkd#7272: a function this run deleted moments ago may still deliver
- * the logs of its last invocation, and Lambda creates this group again to
- * hold them. Inside that window, watch for the group to come back and delete
- * it again; outside it (every other log group), return at once. The group was
- * already deleted, so a failing watch only warns. A group back under the name
- * within seconds of the function that writes to it being deleted is that
- * function's delivery, not another owner's.
+ * go-to-k/cdkd#7272: a function cdkd invoked seconds ago (a custom resource's
+ * Delete) may still deliver that invocation's logs, and Lambda creates this
+ * group again to hold them. Inside that window, watch for the group to come
+ * back and delete it again; outside it (every log group no invoked function
+ * writes to), return at once. Only a group shaped like Lambda's own
+ * re-creation (no retention, no KMS key) is deleted again: anything else is
+ * another owner's, left alone with a warning. The group was already deleted,
+ * so a failing watch only warns.
  */
 export async function deleteAgainIfLateLambdaLogsReturn(
   this: LogsLogGroupProvider,
@@ -206,7 +208,10 @@ export async function deleteAgainIfLateLambdaLogsReturn(
 ): Promise<void> {
   let end: number | undefined;
   try {
-    end = lateLogDeliveryWindowEnd(await this.logsClient.config.region(), physicalId);
+    const region = await this.logsClient.config.region();
+    if (!mayHaveWindow(region, physicalId)) return;
+    const { accountId } = await getAccountInfo(region);
+    end = lateLogDeliveryWindowEnd(accountId, region, physicalId);
   } catch {
     return;
   }
@@ -218,18 +223,29 @@ export async function deleteAgainIfLateLambdaLogsReturn(
       const resp = await this.logsClient.send(
         new DescribeLogGroupsCommand({ logGroupNamePrefix: physicalId })
       );
-      if (!resp.logGroups?.some((g) => g.logGroupName === physicalId)) continue;
+      // A prefix match: only the EXACT name is this log group.
+      const back = resp.logGroups?.find((g) => g.logGroupName === physicalId);
+      if (back === undefined) continue;
+      if (back.retentionInDays !== undefined || back.kmsKeyId !== undefined) {
+        this.logger.warn(
+          mask(
+            `Log group ${physicalId} was created again with a retention or KMS key, so it is not ` +
+              `Lambda's late log delivery; left in place`
+          )
+        );
+        return;
+      }
       await this.logsClient.send(new DeleteLogGroupCommand({ logGroupName: physicalId }));
       this.logger.debug(
         `Log group ${logicalId} came back with its Lambda function's late logs; deleted it again`
       );
     } catch (error) {
       if (error instanceof ResourceNotFoundException) continue;
+      const failure = describeAwsFailure(error);
+      this.logger.debug(mask(`Late-log watch of log group ${physicalId}: ${failure.detail}`));
       this.logger.warn(
         mask(
-          `Log group ${physicalId} may have come back with its Lambda function's late logs: ${
-            describeAwsFailure(error).detail
-          }`
+          `Log group ${physicalId} may have come back with its Lambda function's late logs: ${failure.summary}`
         )
       );
       return;

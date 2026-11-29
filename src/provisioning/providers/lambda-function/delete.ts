@@ -17,7 +17,12 @@ import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadl
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
-import { lambdaLogGroupName, noteLambdaFunctionDeleted } from '../../lambda-late-log-delivery.js';
+import {
+  lambdaLogGroupName,
+  mayCarryWindow,
+  noteLambdaFunctionDeleted,
+} from '../../lambda-late-log-delivery.js';
+import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 
 /**
  * Delete a Lambda function
@@ -107,6 +112,8 @@ export async function deleteImpl(
       const clientRegion = await this.lambdaClient.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logFunctionGone(logicalId, physicalId, context);
+      // A retried delete whose first attempt landed: gone all the same.
+      await carryLateLogWindow(this, physicalId, properties);
       return;
     }
     const cause = error instanceof Error ? error : undefined;
@@ -130,17 +137,7 @@ export async function deleteImpl(
     throw stripped ? markDeleteStarted(failure) : failure;
   }
 
-  // go-to-k/cdkd#7272: the deleted function's late log delivery can re-create
-  // its log group; the log group's delete watches for it in this window. The
-  // function is gone either way, so an unreadable region only skips the note.
-  try {
-    noteLambdaFunctionDeleted(
-      await this.lambdaClient.config.region(),
-      lambdaLogGroupName(physicalId, properties)
-    );
-  } catch {
-    // no window
-  }
+  await carryLateLogWindow(this, physicalId, properties);
 
   if (hasVpcConfig) {
     // The engine's own clock, read here rather than recomputed: it started
@@ -158,6 +155,28 @@ export async function deleteImpl(
       { logicalId, resourceType, functionName: physicalId },
       createMaskedLogSinks(this.logger, context?.maskSecrets)
     );
+  }
+}
+
+/**
+ * go-to-k/cdkd#7272: a function cdkd invoked moments ago (a custom resource's
+ * Delete) and that writes to its `LoggingConfig.LogGroup` carries the invoke's
+ * late-log window to that group. The account is resolved only for such a
+ * function. The function is gone either way, so a failure only skips it.
+ */
+async function carryLateLogWindow(
+  provider: LambdaFunctionProvider,
+  functionName: string,
+  properties: Record<string, unknown> | undefined
+): Promise<void> {
+  try {
+    const region = await provider.lambdaClient.config.region();
+    const group = lambdaLogGroupName(functionName, properties);
+    if (!mayCarryWindow(region, functionName, group)) return;
+    const { accountId } = await getAccountInfo(region);
+    noteLambdaFunctionDeleted(accountId, region, functionName, group);
+  } catch {
+    // no window
   }
 }
 
