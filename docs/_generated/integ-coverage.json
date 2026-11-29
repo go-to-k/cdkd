@@ -12749,6 +12749,8 @@
     "AWS::StepFunctions::Activity",
     "AWS::VerifiedPermissions::PolicyStore",
     "AWS::WAFv2::IPSet",
+    "AWS::WAFv2::RegexPatternSet",
+    "AWS::WAFv2::RuleGroup",
     "AWS::WAFv2::WebACLAssociation"
   ]
 }

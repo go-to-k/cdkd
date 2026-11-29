@@ -21,6 +21,11 @@ import type { JsonPatchOp } from './json-patch-generator.js';
  *   at 'schedule.scheduleExpression' failed to satisfy constraint`), and
  *   Cloud Control's own model validation the second (`#/Name: expected
  *   minLength: 1, actual: 0`), go-to-k/cdkd#6676.
+ * - `AWS::WAFv2::IPSet`, `AWS::WAFv2::RegexPatternSet` and
+ *   `AWS::WAFv2::RuleGroup` `Description`: a set or rule group created
+ *   without one reads back `"Description": ""`, which Cloud Control's model
+ *   validation refuses against the schema pattern (`#/Description: failed
+ *   validation constraint for keyword [pattern]`), go-to-k/cdkd#7262.
  *
  * A type joins by measurement, never by reading its schema: a key is listed
  * only once its empty read-back was seen refused.
@@ -28,6 +33,9 @@ import type { JsonPatchOp } from './json-patch-generator.js';
 export const CC_READ_BACK_EMPTY_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::DataSync::Task': ['Name', 'Schedule'],
   'AWS::ImageBuilder::InfrastructureConfiguration': ['ResourceTags'],
+  'AWS::WAFv2::IPSet': ['Description'],
+  'AWS::WAFv2::RegexPatternSet': ['Description'],
+  'AWS::WAFv2::RuleGroup': ['Description'],
 };
 
 /** Whether `resourceType` has keys in {@link CC_READ_BACK_EMPTY_KEYS}. */
