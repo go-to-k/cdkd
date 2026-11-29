@@ -514,13 +514,13 @@ export async function deleteSubnetNetworkAclAssociation(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
-  this.logger.debug(`Deleting SubnetNetworkAclAssociation ${logicalId}: ${physicalId}`);
+  this.logger.debug(safeMsg`Deleting SubnetNetworkAclAssociation ${logicalId}: ${physicalId}`);
 
   const gone = async (): Promise<void> => {
     const clientRegion = await this.ec2Client.config.region();
     assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
     this.logger.debug(
-      `SubnetNetworkAclAssociation ${physicalId} does not exist, skipping deletion`
+      safeMsg`SubnetNetworkAclAssociation ${physicalId} does not exist, skipping deletion`
     );
   };
 
@@ -535,7 +535,7 @@ export async function deleteSubnetNetworkAclAssociation(
     );
     if (acl?.IsDefault) {
       this.logger.debug(
-        `SubnetNetworkAclAssociation ${logicalId} is already on the default network ACL`
+        safeMsg`SubnetNetworkAclAssociation ${logicalId} is already on the default network ACL`
       );
       return;
     }
@@ -576,7 +576,7 @@ export async function deleteSubnetNetworkAclAssociation(
       })
     );
     this.logger.debug(
-      `Successfully deleted SubnetNetworkAclAssociation ${logicalId} (subnet back on ${defaultAclId})`
+      safeMsg`Successfully deleted SubnetNetworkAclAssociation ${logicalId} (subnet back on ${defaultAclId})`
     );
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
