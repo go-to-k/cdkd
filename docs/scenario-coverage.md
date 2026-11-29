@@ -363,6 +363,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`loggroup-never-expire-guard`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/loggroup-never-expire-guard/)
 - [`logs-delivery`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/logs-delivery/)
 - [`logs-loggroup-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/logs-loggroup-fix-forward-orphan/)
+- [`logs-resource-policy-drift-order`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/logs-resource-policy-drift-order/)
 - [`lost-child-after-failed-deploy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lost-child-after-failed-deploy/)
 - [`neptune-cluster-port`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/neptune-cluster-port/)
 - [`neptune-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/neptune-fix-forward-orphan/)

@@ -53,7 +53,9 @@
  * not walked. Re-serializing a parsed string would risk changing its formatting
  * and manufacturing a different phantom drift, so the pass is scoped to the
  * object shape — which is what `AWS::S3::BucketPolicy` and the other
- * `PolicyDocument`-typed properties carry in cdkd state.
+ * `PolicyDocument`-typed properties carry in cdkd state. (The ORDER of a string
+ * policy's unordered lists is compared on parsed copies, never re-serialized,
+ * for the types `drift-string-policy-normalize.ts` declares, go-to-k/cdkd#7264.)
  *
  * The two rewrite walks rebuild onto a NULL-prototype record and return a
  * non-plain object by identity, for the reason `drift-normalize.ts`'s header

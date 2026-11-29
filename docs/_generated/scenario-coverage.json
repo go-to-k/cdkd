@@ -2464,6 +2464,11 @@
       "scenarios": []
     },
     {
+      "name": "logs-resource-policy-drift-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "lost-child-after-failed-deploy",
       "annotated": false,
       "scenarios": []
@@ -4653,6 +4658,7 @@
     "loggroup-never-expire-guard",
     "logs-delivery",
     "logs-loggroup-fix-forward-orphan",
+    "logs-resource-policy-drift-order",
     "lost-child-after-failed-deploy",
     "neptune-cluster-port",
     "neptune-fix-forward-orphan",
