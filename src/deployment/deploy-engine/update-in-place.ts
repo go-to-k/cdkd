@@ -719,6 +719,15 @@ export async function updateInPlace(
     engine.logger.info(
       safeMsg`Resource ${logicalId} was replaced: ${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)} -> ${displayPhysicalId(resourceType, result.physicalId)}`
     );
+    // go-to-k/cdkd#7315: every in-place UPDATE completes here, so a new id
+    // moves its readers whoever replaced it (#7081's fallback, a provider
+    // `update()` re-creating it); the same id is `recreatedUnderSameId`'s.
+    if (
+      result.physicalId !== currentResource.physicalId &&
+      !engine.replacementRun.recreatedUnderSameId.has(logicalId)
+    ) {
+      engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
+    }
     // go-to-k/cdkd#6117: a custom resource's handler still owns the old id;
     // CloudFormation's cleanup phase sends it a Delete with the old properties.
     if (
