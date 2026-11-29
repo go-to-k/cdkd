@@ -7420,6 +7420,7 @@
         "migrate-from-cfn",
         "multi-resource",
         "multi-stack-deps",
+        "nested-old-copy-retry",
         "nested-stack",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
@@ -7812,6 +7813,9 @@
           "l2"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "nested-old-copy-retry": [
           "l2"
         ],
         "nested-stack": [
