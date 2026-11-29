@@ -318,12 +318,16 @@ describe('DeployEngine - NO_CHANGE readers of an in-place UPDATE that replaced u
     roleUpdates((physicalId) =>
       Promise.resolve({ physicalId, wasReplaced: true, attributes: { Arn: arnOf(physicalId) } })
     );
-    await makeEngine().deploy(STACK, template());
+    const diff = new DiffCalculator();
+    const load = vi.spyOn(diff, 'loadSyntheticCreateOnlyPaths');
+    await makeEngine({}, diff).deploy(STACK, template());
     expect(saved('Role')?.physicalId).toBe(OLD_ID);
     for (const id of ['Mp', 'AttParam', 'Perm']) {
       expect(callsFor(sdk.create, id), id).toHaveLength(0);
       expect(callsFor(sdk.update, id), id).toHaveLength(0);
     }
+    // Nor does it run the promotion passes: the plan's own load only.
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it('journals a promoted reader, so a later failure reverts it', async () => {
