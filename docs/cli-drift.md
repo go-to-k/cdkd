@@ -117,11 +117,13 @@ ignores it and `--revert` lets AWS compute it.
 
 For a resource managed through Cloud Control, a read never returns a
 write-only value, so `--revert` generally sends the template's declared
-values. A deploy can leave out a Lambda function's unchanged `Code`, because
-it can compare against the previous template value. A revert takes its
-previous value from the read, and so still sends a declared Lambda `Code`.
-For a field AWS does not keep when it is left out, omitting it would apply the
-field's default or make the update fail:
+values. The exception is a field AWS keeps when an update leaves it out, and
+acts on or refuses when it is sent again, such as a Lambda function's `Code` or
+a Fargate Batch compute environment's `ReplaceComputeEnvironment`: a revert
+leaves it out as a deploy does, and sends it only when it also reverts a
+property the field goes with (a Lambda function's `Architectures`). For a field
+AWS does not keep when it is left out, omitting it would apply the field's
+default or make the update fail:
 
 - a rotation schedule's `RotateImmediatelyOnUpdate: false` would become `true`
   and rotate the secret;

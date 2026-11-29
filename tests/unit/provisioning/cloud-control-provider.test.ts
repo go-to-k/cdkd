@@ -811,7 +811,8 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     const names = revertWriteOnlyResendNames(
       type,
       declared,
-      await tryGetTopLevelWriteOnlyProperties(type)
+      await tryGetTopLevelWriteOnlyProperties(type),
+      { awsProperties: readback, changes: [{ path: 'Settings', stateValue: '{"a":1}', awsValue: '{"a":2}' }] }
     );
     expect(names).toEqual(['ReturnMergedResources']);
     await provider.update(

@@ -97,6 +97,8 @@ const mockUnreadableCreateOnly = vi.hoisted(() =>
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: mockWriteOnly,
   getTopLevelKeysHoldingUnreadableCreateOnly: mockUnreadableCreateOnly,
+  // A rotation schedule has no kept-when-omitted key (go-to-k/cdkd#7239).
+  getWriteOnlyKeysKeptWhenOmittedOnRevert: () => new Set(),
   getSettledWriteOnlyPropertyPaths: () => [['RotateImmediatelyOnUpdate'], ['HostedRotationLambda']],
 }));
 
@@ -360,13 +362,14 @@ describe('cdkd drift --revert carries a Cloud Control record\'s declared write-o
 
 describe('revertWriteOnlyResendNames', () => {
   const names = new Set(['W', 'X']);
+  const NO_DRIFT = { awsProperties: {}, changes: [] };
   beforeEach(() => {
     mockUnreadableCreateOnly.mockReset();
     mockUnreadableCreateOnly.mockReturnValue(new Set());
   });
 
   it('names a declared plain write-only value', () => {
-    expect(revertWriteOnlyResendNames(TYPE, { A: 1, W: false }, names)).toEqual(['W']);
+    expect(revertWriteOnlyResendNames(TYPE, { A: 1, W: false }, names, NO_DRIFT)).toEqual(['W']);
   });
 
   it.each([
@@ -376,24 +379,24 @@ describe('revertWriteOnlyResendNames', () => {
     ['a null value', { W: null }],
     ['an undeclared name', { Y: 1 }],
   ])('names nothing for %s', (_l, properties) => {
-    expect(revertWriteOnlyResendNames(TYPE, properties, names)).toEqual([]);
+    expect(revertWriteOnlyResendNames(TYPE, properties, names, NO_DRIFT)).toEqual([]);
   });
 
   it.each([
     ['a dynamic reference (sent resolved)', { W: '{{resolve:secretsmanager:s:SecretString:p}}' }],
     ['a container of a nested write-only member', { W: { A: 1, S: 'x' } }],
   ])('names %s', (_l, properties) => {
-    expect(revertWriteOnlyResendNames(TYPE, properties, names)).toEqual(['W']);
+    expect(revertWriteOnlyResendNames(TYPE, properties, names, NO_DRIFT)).toEqual(['W']);
   });
 
   it('names nothing when the lookup failed or found none', () => {
-    expect(revertWriteOnlyResendNames(TYPE, { W: 1 }, undefined)).toEqual([]);
-    expect(revertWriteOnlyResendNames(TYPE, { W: 1 }, new Set())).toEqual([]);
+    expect(revertWriteOnlyResendNames(TYPE, { W: 1 }, undefined, NO_DRIFT)).toEqual([]);
+    expect(revertWriteOnlyResendNames(TYPE, { W: 1 }, new Set(), NO_DRIFT)).toEqual([]);
   });
 
   it('leaves out a key holding an unreadable create-only path', () => {
     mockUnreadableCreateOnly.mockReturnValue(new Set(['W']));
-    expect(revertWriteOnlyResendNames(TYPE, { W: 1, X: 2 }, names)).toEqual(['X']);
+    expect(revertWriteOnlyResendNames(TYPE, { W: 1, X: 2 }, names, NO_DRIFT)).toEqual(['X']);
     expect(mockUnreadableCreateOnly).toHaveBeenCalledWith(TYPE, { W: 1, X: 2 });
   });
 });
