@@ -613,6 +613,19 @@ describe('tail-c provider wraps withhold AWS text (#2319)', () => {
     expect(isMarkedNotGone(failure)).toBe(false);
   });
 
+  // go-to-k/cdkd#7299: AWS refusing an argument is no proof the resource is
+  // gone, so every EC2 delete fails on it instead of returning as deleted.
+  const ec2DeleteCases = deleteCases.filter((c) => ec2Cases.includes(c));
+  it('covers every EC2 delete wrap', () => {
+    expect(ec2DeleteCases).toHaveLength(17);
+  });
+
+  it.each(ec2DeleteCases)('$wrap: an InvalidParameterValue refusal fails the delete', async (c) => {
+    reject(c, awsSdkError('InvalidParameterValue: the value is invalid', 'InvalidParameterValue'));
+
+    await expect(c.run()).rejects.toThrow(c.wrap);
+  });
+
   // A ConflictException matches no collision pattern by its class, so only the
   // restatement keeps a create-first replacement recognising a taken name. The
   // SecurityGroupIngress and NetworkAclEntry creates read an "already exists"
