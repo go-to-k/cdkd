@@ -2018,6 +2018,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -2216,6 +2217,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -2463,6 +2467,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -2648,6 +2653,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -2926,6 +2934,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -3118,6 +3127,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -3362,6 +3374,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -3559,6 +3572,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -4153,6 +4169,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -4373,6 +4390,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -4668,6 +4688,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -4855,6 +4876,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -5099,6 +5123,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -5335,6 +5360,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -5668,6 +5696,7 @@
         "ecs-gateway-role-propagation",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "efs-lambda",
@@ -5866,6 +5895,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -6159,6 +6191,7 @@
         "ecs-fargate",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
@@ -6197,6 +6230,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -6250,6 +6286,7 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
@@ -6274,6 +6311,9 @@
           "literal"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
@@ -6326,6 +6366,7 @@
         "ecs-fargate",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
+        "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
@@ -6358,6 +6399,9 @@
           "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l2"
+        ],
+        "ecs-service-default-desired-count": [
           "l2"
         ],
         "ecs-service-gateway-connectors": [
