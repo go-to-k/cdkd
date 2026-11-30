@@ -114,6 +114,18 @@ describe('the real report', () => {
     ]) {
       expect(settled(key), key).toMatch(/^#7366: not an instance; measured equal in a CloudFormation A\/B 2026-11-30/);
     }
+    for (const key of [
+      'AWS::RDS::DBInstance CreateDBInstanceReadReplica.Port',
+      'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.Port',
+      'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod',
+      'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.Port',
+      'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupRetentionPeriod',
+      'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.Port',
+      'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BackupRetentionPeriod',
+      'AWS::FSx::FileSystem CreateFileSystemFromBackup.FileSystemTypeVersion',
+    ]) {
+      expect(settled(key), key).toMatch(/^#7366: not an instance; measured equal in a CloudFormation A\/B 2026-12-01/);
+    }
   });
 
   it('names the known instance #7365, the fixed Glue workflow and the settled EMR candidate', () => {

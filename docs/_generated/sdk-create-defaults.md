@@ -171,7 +171,7 @@ default (`@aws-cdk/aws-service-spec`). Each needs a CloudFormation A/B deploy of
 property omitted, or a reading of the CloudFormation and API documentation; `Settled` names the
 issue that settled it and how. #7366 read both for every candidate listed on 2026-11-30: a row
 where they disagree, or where the default holds only under a condition, carries a `Settled` note;
-on the others the API documentation names the same default or none. A candidate added after that
+on every row without one the API documentation names the same default or none. A candidate added after that
 reading is listed unreviewed: an empty `Settled` cell is no evidence it was read.
 
 | Type | Member | CFn property | CFn default | Settled |
@@ -294,7 +294,7 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::Events::Rule | `PutRule.EventBusName` | EventBusName | (documented) |  |
 | AWS::FSx::FileSystem | `CreateFileSystem.FileSystemTypeVersion` | FileSystemTypeVersion | (documented) |  |
 | AWS::FSx::FileSystem | `CreateFileSystem.StorageType` | StorageType | (documented) |  |
-| AWS::FSx::FileSystem | `CreateFileSystemFromBackup.FileSystemTypeVersion` | FileSystemTypeVersion | (documented) | #7366: not measured; settled by reading: a create from backup takes the backup's version, and the CFn docs' 2.10 describes a plain create (2026-11-30) |
+| AWS::FSx::FileSystem | `CreateFileSystemFromBackup.FileSystemTypeVersion` | FileSystemTypeVersion | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both created a Lustre file system from a PERSISTENT_2 2.15 backup as 2.15 |
 | AWS::FSx::FileSystem | `CreateFileSystemFromBackup.StorageType` | StorageType | (documented) |  |
 | AWS::Glue::Job | `CreateJob.GlueVersion` | GlueVersion | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create GlueVersion 6.0 |
 | AWS::Glue::Job | `CreateJob.MaxCapacity` | MaxCapacity | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create MaxCapacity 10 |
@@ -355,13 +355,13 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PubliclyAccessible` | PubliclyAccessible | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BacktrackWindow` | BacktrackWindow | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | 1 | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 1, the default, from a source with 3 |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.MonitoringInterval` | MonitoringInterval | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PerformanceInsightsKMSKeyId` | PerformanceInsightsKmsKeyId | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.Port` | Port | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3306, the engine default, from a source on 3307 |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PubliclyAccessible` | PubliclyAccessible | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.RestoreType` | RestoreType | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.StorageType` | StorageType | (documented) |  |
@@ -389,28 +389,28 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.MonitoringInterval` | MonitoringInterval | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.PerformanceInsightsKMSKeyId` | PerformanceInsightsKMSKeyId | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | (documented) |  |
-| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.Port` | Port | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both replicas took the source's Port 3307 |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.ReplicaMode` | ReplicaMode | (documented) | #7366: not measured; settled by reading: the API names no default, and RDS creates an Oracle replica open-read-only when the mode is omitted, the CFn docs' default (2026-11-30) |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.SourceDBInstanceIdentifier` | SourceDBInstanceIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.AvailabilityZone` | AvailabilityZone | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 3 from a source with 3 |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupTarget` | BackupTarget | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBName` | DBName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBSnapshotIdentifier` | DBSnapshotIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.Port` | Port | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3307 from a source on 3307 |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.AvailabilityZone` | AvailabilityZone | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 3 from a source with 3 |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupTarget` | BackupTarget | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBName` | DBName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.Port` | Port | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3307 from a source on 3307 |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier` | SourceDBInstanceIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.UseLatestRestorableTime` | UseLatestRestorableTime | (documented) |  |

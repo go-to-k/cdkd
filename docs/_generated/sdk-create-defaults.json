@@ -4425,7 +4425,7 @@
       "member": "FileSystemTypeVersion",
       "cfnProperty": "FileSystemTypeVersion",
       "cfnDefault": "(documented)",
-      "settled": "#7366: not measured; settled by reading: a create from backup takes the backup's version, and the CFn docs' 2.10 describes a plain create (2026-11-30)"
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both created a Lustre file system from a PERSISTENT_2 2.15 backup as 2.15"
     },
     {
       "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.StorageType",
@@ -4974,7 +4974,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "1",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 1, the default, from a source with 3"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.CopyTagsToSnapshot",
@@ -5028,7 +5028,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3306, the engine default, from a source on 3307"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PubliclyAccessible",
@@ -5280,7 +5280,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both replicas took the source's Port 3307"
     },
     {
       "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.ReplicaMode",
@@ -5325,7 +5325,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 3 from a source with 3"
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupTarget",
@@ -5388,7 +5388,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3307 from a source on 3307"
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.StorageType",
@@ -5415,7 +5415,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 3 from a source with 3"
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupTarget",
@@ -5469,7 +5469,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3307 from a source on 3307"
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier",
