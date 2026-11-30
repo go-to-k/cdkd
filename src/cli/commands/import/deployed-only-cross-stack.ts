@@ -1,5 +1,7 @@
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { cdkdRemedy } from '../../../utils/pasteable-command.js';
+import { stackInstanceIdCarriedFrom } from '../../../types/state.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { LockManager } from '../../../state/lock-manager.js';
@@ -31,7 +33,7 @@ export function newMigrationRecordIndex(): MigrationRecordIndex {
 }
 
 export function recordKey(resourceType: string, physicalId: string): string {
-  return `${resourceType}\u0000${physicalId}`;
+  return JSON.stringify([resourceType, physicalId]);
 }
 
 /** Register what `stackName` records from `rows` (call once, with the rows it saves). */
@@ -106,12 +108,14 @@ export async function dropRecordsHeldElsewhere(params: {
             resources[logicalId] = { ...record, dependencies: deps.filter((dep) => !ids.has(dep)) };
           }
         }
-        await stateBackend.saveState(
-          stackName,
-          region,
-          { ...current.state, resources },
-          { expectedEtag: current.etag }
-        );
+        const rewritten = {
+          ...current.state,
+          ...stackInstanceIdCarriedFrom(current.state),
+          resources,
+        };
+        await stateBackend.saveState(stackName, region, rewritten, {
+          expectedEtag: current.etag,
+        });
       } finally {
         if (ownLock) await lockManager.releaseLock(stackName, region).catch(() => undefined);
       }
@@ -120,8 +124,8 @@ export async function dropRecordsHeldElsewhere(params: {
         logger.warn(
           safeMsg`--migrate-from-cloudformation: the record of ${logicalIdShown(id)} in ${stackName} could not be ` +
             safeMsg`dropped (${describeAwsFailure(err).detail}), and it names the same AWS resource another ` +
-            `stack records. Remove that record with 'cdkd state orphan' and its --resource flag ` +
-            `before the next 'cdkd deploy', or that deploy deletes the resource.`
+            `stack records. Remove that record with ${cdkdRemedy('cdkd state orphan')} (naming it ` +
+            `with --resource) before the next deploy, or that deploy deletes the resource.`
         );
       }
     }

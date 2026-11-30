@@ -183,6 +183,13 @@ const SITES: Record<string, Site> = {
   },
   // `cdkd import`: readbacks become `properties`, `attributes` and the baseline.
   ['src/cli/commands/import/locked-import.ts#runLockedImport#stackState']: { kind: 'scrubbed', via: IMPORT_VIA, count: 1 },
+  // go-to-k/cdkd#7402: a migration drops a removed resource's record another
+  // stack's record now holds.
+  ['src/cli/commands/import/deployed-only-cross-stack.ts#dropRecordsHeldElsewhere#rewritten']: {
+    kind: 'carry',
+    why: 'writes back the record read under the lock, minus the dropped rows and the dependencies naming them',
+    count: 1,
+  },
   ['src/cli/commands/import/nested.ts#importNestedStackChildrenRecursive#childStackState']: {
     kind: 'scrubbed',
     via: IMPORT_VIA,

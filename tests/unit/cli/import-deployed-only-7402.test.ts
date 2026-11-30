@@ -506,7 +506,7 @@ describe('dropRecordsHeldElsewhere (a resource moved between stacks)', () => {
     expect(String(d.logger.warn.mock.calls[0]![0])).toContain(
       "the record of Old in P~A could not be dropped"
     );
-    expect(String(d.logger.warn.mock.calls[0]![0])).toContain("'cdkd state orphan' and its --resource flag");
+    expect(String(d.logger.warn.mock.calls[0]![0])).toContain('cdkd state orphan');
   });
 });
 
