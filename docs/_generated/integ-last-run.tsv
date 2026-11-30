@@ -303,7 +303,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-11-29T11:07:54Z	PASS	228	verify.sh	rc ok, orph clean; #7208 full sweep
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-11-30T17:51:19Z	PASS	150	verify.sh	#7438 6d8a2dff3 rc ok, orph clean
+lambda	2026-11-30T18:48:07Z	PASS	141	verify.sh	rc ok, orph clean (#7441)
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -478,11 +478,11 @@ replacement-immutable-name	2026-11-29T12:30:05Z	PASS	174	verify.sh	rc ok, orph c
 replacement-rename-onto-holder	2026-11-29T10:08:34Z	PASS	604	verify.sh	rc ok, orph clean; #7208 full sweep
 require-approval-broadening	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 retain-orphan-redeploy	2026-11-29T11:27:30Z	PASS	208	verify.sh	rc ok, orph clean; #7208 full sweep
-retain-orphan-secret	2026-11-29T12:33:09Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
+retain-orphan-secret	2026-11-30T18:50:34Z	PASS	120	verify.sh	rc ok, orph clean (#7441)
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
-rollback-command	2026-11-29T21:27:08Z	PASS	867	verify.sh	rc ok, orph clean; re-run on merged head e4ecad618 after #7341
-rollback-cross-region-secret	2026-11-29T14:43:30Z	PASS	310	verify.sh	rc ok, orph clean; #7208 full sweep
+rollback-command	2026-11-30T18:48:08Z	PASS	847	verify.sh	rc ok, orph clean, own bucket (#7441)
+rollback-cross-region-secret	2026-11-30T18:48:08Z	PASS	290	verify.sh	rc ok, orph clean, own bucket (#7441)
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-explicit-name-rewrite	2026-11-29T18:56:20Z	PASS	201	verify.sh	PR7326 de840d42b; own state bucket, rc 0, orph clean
 rollback-failure-injection	2026-11-29T17:44:20Z	PASS	361	verify.sh	rc ok, orph clean (#7298)
@@ -490,7 +490,7 @@ rollback-inplace-revert-order	2026-11-30T12:03:50Z	PASS	190	verify.sh	rc ok, orp
 rollback-minted-id-survivor	2026-11-30T12:24:12Z	PASS	65	verify.sh	rc ok, orph clean
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-11-29T17:44:20Z	PASS	111	verify.sh	rc ok, orph clean (#7298)
-rollback-regenerated-secret	2026-11-30T11:51:42Z	PASS	200	verify.sh	rc ok, orph clean (#7377)
+rollback-regenerated-secret	2026-11-30T18:45:08Z	PASS	211	verify.sh	rc ok, orph clean (#7441 Phase 4)
 rollback-replacement-retain	2026-11-29T12:52:17Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-replay-cc-generated-name	2026-11-29T11:39:57Z	PASS	153	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -537,9 +537,9 @@ sdk-to-cc-autoroute	2026-11-29T11:15:28Z	PASS	207	verify.sh	rc ok, orph clean; #
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-11-29T09:33:01Z	PASS	1042	verify.sh	rc ok, orph clean; #7208 full sweep
-secret-substring-literal	2026-11-30T08:37:13Z	PASS	230	verify.sh	rc ok, orph clean; observed re-spelling arm (#7353)
+secret-substring-literal	2026-11-30T18:52:48Z	PASS	225	verify.sh	rc ok, orph clean (#7441)
 secrets-array-nested	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
-secrets-dynamic-ref	2026-11-30T13:56:30Z	PASS	1158	verify.sh	rc ok, orph clean (#7388)
+secrets-dynamic-ref	2026-11-30T18:48:08Z	PASS	751	verify.sh	rc ok, orph clean, own bucket (#7441)
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 secretsmanager-replica-rekey	2026-11-29T12:42:04Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 secretsmanager-update-value-source	2026-11-29T13:49:37Z	PASS	123	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -582,7 +582,7 @@ stepfunctions-s3-definition	2026-11-29T12:56:59Z	PASS	52	verify.sh	rc ok, orph c
 stepfunctions-sync-managed-rule	2026-11-29T12:45:51Z	PASS	79	verify.sh	rc ok, orph clean; #7208 full sweep
 stream-delete-redeploy	2026-11-29T09:37:29Z	PASS	927	verify.sh	rc ok, orph clean; #7208 full sweep
 subnet-mappublicip-removal	2026-11-29T12:51:34Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
-superseded-sg-destroy-order	2026-11-29T10:08:25Z	PASS	589	verify.sh	rc ok, orph clean; #7208 full sweep
+superseded-sg-destroy-order	2026-11-30T18:53:08Z	PASS	621	verify.sh	rc ok, orph clean (#7441)
 superseded-stage-equal-id	2026-11-29T11:17:15Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 synthetics-canary	2026-11-29T11:39:05Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
 tags-propagation	2026-11-29T15:55:43Z	PASS	353	verify.sh	rc ok, orph clean; #7208 full sweep
