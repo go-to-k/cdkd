@@ -12,7 +12,7 @@
  */
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
-import { SECRET_MASK } from '../deployment/secret-redaction/pairs.js';
+import { dynamicReferenceTokens, SECRET_MASK } from '../deployment/secret-redaction.js';
 
 /** Types `cdkd refactor` never pairs. */
 const UNPAIRABLE_TYPES: ReadonlySet<string> = new Set([
@@ -316,9 +316,15 @@ type TextPattern = Array<string | typeof ANY_TEXT>;
  * (`{{resolve:...}}`) is recorded resolved, so it stands for any text.
  */
 function literalPattern(text: string): TextPattern {
-  return text
-    .split(/(\{\{resolve:[\s\S]*?\}\})/)
-    .map((piece) => (piece.startsWith('{{resolve:') ? ANY_TEXT : piece));
+  const pattern: TextPattern = [];
+  let rest = text;
+  for (const token of dynamicReferenceTokens(text)) {
+    const at = rest.indexOf(token);
+    pattern.push(rest.slice(0, at), ANY_TEXT);
+    rest = rest.slice(at + token.length);
+  }
+  pattern.push(rest);
+  return pattern;
 }
 
 /** Is `part` an element `Fn::Join` may drop (`Ref: AWS::NoValue`, maybe behind `Fn::If`)? */
