@@ -4,6 +4,13 @@ import { getLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { type ImportPlanEntry } from './plan-types.js';
 import { plainOrNotShown, quotedOrNotShown, rowIdent, showRecordValue } from './render.js';
+import {
+  omittedFromPhase1,
+  renderPhase1ReferenceRefusal,
+  renderPhase1Substitution,
+  substitutePhase1References,
+  type Phase1Substitution,
+} from './phase1-references.js';
 
 /**
  * Mutates `template['Resources']` so every entry has a `DeletionPolicy`
@@ -63,17 +70,36 @@ export function filterTemplateForImport(
   // builds a phase-1 template TWICE over the same entries (1A then 1B), so the
   // second pass must stay silent or every LIST->scalar rewrite is announced
   // twice — the single-stack path has only one pass and keeps the default.
-  warnOnRewrite = true
+  warnOnRewrite = true,
+  // The stack's cdkd state records (`state.resources`): a property reading a
+  // resource this template leaves out takes the recorded value instead
+  // (go-to-k/cdkd#7445, `phase1-references.ts`). Every export path passes it.
+  records?: Record<string, unknown>
 ): Record<string, unknown> {
   const allow = new Map(plan.map((p) => [p.logicalId, p] as const));
   const original = template['Resources'] as Record<string, unknown>;
+  const isOmitted = omittedFromPhase1(template, allow);
   const filteredResources: Record<string, unknown> = {};
+  const substituted: Phase1Substitution[] = [];
   for (const [logicalId, resource] of Object.entries(original)) {
     const entry = allow.get(logicalId);
     if (!entry) continue;
     filteredResources[logicalId] = withoutDependsOnOutside(
-      overlayResourceIdentifierOnProperties(resource, entry, warnOnRewrite),
+      overlayResourceIdentifierOnProperties(
+        records === undefined
+          ? resource
+          : withPhase1References(logicalId, resource, records, isOmitted, substituted),
+        entry,
+        warnOnRewrite
+      ),
       allow
+    );
+  }
+  if (warnOnRewrite && substituted.length > 0) {
+    getLogger().info(
+      `Phase 1 writes the value cdkd state records in place of ${substituted.length} ` +
+        `reference(s) to resources its IMPORT template leaves out (phase 2 puts each back):\n` +
+        substituted.map(renderPhase1Substitution).join('\n')
     );
   }
 
@@ -88,6 +114,71 @@ export function filterTemplateForImport(
   delete result['Outputs'];
 
   return result;
+}
+
+/**
+ * `resource` with its `Properties` run through `substitutePhase1References`.
+ * A refusal here means the pre-flight (`phase1ReferenceRefusals`, before the
+ * lock) and this pass disagree, a cdkd bug: throwing keeps the unresolvable
+ * template from reaching CreateChangeSet.
+ */
+function withPhase1References(
+  logicalId: string,
+  resource: unknown,
+  records: Record<string, unknown>,
+  isOmitted: (logicalId: string) => boolean,
+  substituted: Phase1Substitution[]
+): unknown {
+  if (!resource || typeof resource !== 'object' || Array.isArray(resource)) return resource;
+  const r = resource as Record<string, unknown>;
+  if (r['Properties'] === undefined) return resource;
+  const outcome = substitutePhase1References(
+    logicalId,
+    r['Properties'],
+    Object.hasOwn(records, logicalId) ? records[logicalId] : undefined,
+    records,
+    isOmitted
+  );
+  if (outcome.refusals.length > 0) {
+    const type = typeof r['Type'] === 'string' ? r['Type'] : '';
+    throw new Error(
+      outcome.refusals.map((refusal) => renderPhase1ReferenceRefusal(refusal, type)).join('\n')
+    );
+  }
+  if (outcome.substitutions.length === 0) return resource;
+  substituted.push(...outcome.substitutions);
+  return { ...r, Properties: outcome.value };
+}
+
+/**
+ * A nested-stack row Phase 1B adds back, its `Properties` (the `Parameters`
+ * a parent passes its child) run through the same substitution against what
+ * Phase 1B carries (go-to-k/cdkd#7445): CDK passes a parent's custom-resource
+ * attribute to a child as a row parameter.
+ */
+export function nestedRowWithPhase1References(
+  template: Record<string, unknown>,
+  logicalId: string,
+  row: unknown,
+  records: Record<string, unknown>,
+  kept: { has(logicalId: string): boolean }
+): unknown {
+  const substituted: Phase1Substitution[] = [];
+  const out = withPhase1References(
+    logicalId,
+    row,
+    records,
+    omittedFromPhase1(template, kept),
+    substituted
+  );
+  if (substituted.length > 0) {
+    getLogger().info(
+      `Phase 1B writes the value cdkd state records in place of ${substituted.length} ` +
+        `reference(s) to resources its IMPORT template leaves out (phase 2 puts each back):\n` +
+        substituted.map(renderPhase1Substitution).join('\n')
+    );
+  }
+  return out;
 }
 
 /**

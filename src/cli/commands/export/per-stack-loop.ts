@@ -39,6 +39,7 @@ import {
   ssmParameterReader,
 } from './parameters.js';
 import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './import-plan.js';
+import { phase1ReferenceRefusalMessage, phase1ReferenceRefusals } from './phase1-references.js';
 import { preDeleteListingLines, preDeleteManualCommands } from './pre-delete.js';
 import { assertCfnStackAbsent, awsStackNameArg, confirmPrompt } from './command-helpers.js';
 import { type PerStackPlan, runPerStackImportPhases } from './per-stack-phases.js';
@@ -383,6 +384,19 @@ export async function runPerStackImportLoop(args: {
         `Stack ${quotedOrNotShown(meta.cdkdStackName)} has ` +
           `${new Set(plan.blocked.map((b) => b.logicalId)).size} resource(s) that block ` +
           `migration:\n${lines.join('\n')}\n${blockedMigrationTail(plan.blocked)}`
+      );
+    }
+    // go-to-k/cdkd#7445: the property references Phase 1A / 1B cannot write.
+    const referenceRefusals = phase1ReferenceRefusals(
+      meta.template,
+      plan.phase1Imports.map((p) => p.logicalId),
+      meta.state.resources,
+      plan.nestedStackRows.map((r) => r.logicalId)
+    );
+    if (referenceRefusals.length > 0) {
+      throw new Error(
+        `Stack ${quotedOrNotShown(meta.cdkdStackName)}: ` +
+          phase1ReferenceRefusalMessage(referenceRefusals)
       );
     }
     perStackPlans.push({

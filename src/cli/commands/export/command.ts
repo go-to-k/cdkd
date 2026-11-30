@@ -54,6 +54,7 @@ import {
   rowIdent,
 } from './render.js';
 import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './import-plan.js';
+import { phase1ReferenceRefusalMessage, phase1ReferenceRefusals } from './phase1-references.js';
 import {
   parseParameterOverrides,
   resolveTemplateParameters,
@@ -411,6 +412,16 @@ export async function exportCommand(
       );
     }
     if (missingSsmMessage !== undefined) throw new Error(missingSsmMessage);
+    // go-to-k/cdkd#7445: a property of an import reading a resource phase 1
+    // leaves out takes the recorded value; refuse here what cannot.
+    const referenceRefusals = phase1ReferenceRefusals(
+      template,
+      phase1Imports.map((p) => p.logicalId),
+      state.resources
+    );
+    if (referenceRefusals.length > 0) {
+      throw new Error(phase1ReferenceRefusalMessage(referenceRefusals));
+    }
 
     // Acquire the lock before any AWS write. Dry-run skips the lock so it
     // is a pure read.
@@ -794,7 +805,12 @@ export async function exportCommand(
         });
       }
       const preDeleted: PreDeleteJournal = [];
-      const phase1Template = filterTemplateForImport(template, phase1Imports);
+      const phase1Template = filterTemplateForImport(
+        template,
+        phase1Imports,
+        true,
+        state.resources
+      );
       const injectedCount = injectDeletionPolicyForImport(phase1Template);
       if (injectedCount > 0) {
         logger.info(

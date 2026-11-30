@@ -4048,6 +4048,7 @@
     "--task-definition",
     "--template",
     "--template-file",
+    "--template-stage",
     "--thing-type-name",
     "--tier",
     "--timeout",
