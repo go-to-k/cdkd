@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::S3::Bucket",
-  "generatedAt": "2026-09-23",
+  "generatedAt": "2026-11-30",
   "properties": [
     "AbacStatus",
     "AccelerateConfiguration",
@@ -12,6 +12,7 @@
     "BucketNamePrefix",
     "BucketNamespace",
     "CorsConfiguration",
+    "DefaultStorageClass",
     "DomainName",
     "DualStackDomainName",
     "IntelligentTieringConfigurations",
@@ -548,6 +549,7 @@
       "BucketNamespace": "scalar",
       "InventoryConfigurations": "array",
       "BucketNamePrefix": "scalar",
+      "DefaultStorageClass": "scalar",
       "WebsiteConfiguration": "object",
       "DualStackDomainName": "scalar",
       "AccessControl": "scalar",
@@ -1483,6 +1485,7 @@
     "CorsConfiguration.CorsRules[].ExposedHeaders[]": "string",
     "CorsConfiguration.CorsRules[].Id": "string",
     "CorsConfiguration.CorsRules[].MaxAge": "integer",
+    "DefaultStorageClass": "string",
     "DomainName": "string",
     "DualStackDomainName": "string",
     "IntelligentTieringConfigurations": "array",
@@ -1770,6 +1773,10 @@
       "HEAD",
       "POST",
       "PUT"
+    ],
+    "DefaultStorageClass": [
+      "INTELLIGENT_TIERING",
+      "STANDARD"
     ],
     "IntelligentTieringConfigurations[].Status": [
       "Disabled",
