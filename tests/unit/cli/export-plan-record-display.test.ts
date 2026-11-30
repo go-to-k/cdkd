@@ -632,6 +632,16 @@ describe('a failed IAM::Policy pre-delete names the IAM by-hand delete (go-to-k/
         .concat('--yes')
     );
     expect(message).toContain('pre-delete of MyPolicy');
+    // go-to-k/cdkd#7435: PreDel, removed before MyPolicy's delete failed, is put back.
+    const puts = iamSend.mock.calls
+      .map((c) => (c[0] as { input: Record<string, unknown> }).input)
+      .filter((i) => i['PolicyDocument'] !== undefined);
+    expect(puts).toContainEqual({
+      PolicyName: 'predel-phys',
+      PolicyDocument: '{"Statement":[]}',
+      RoleName: 'BaseRole',
+    });
+    expect(message).toContain('cdkd put back the 1 inline policy attachment(s)');
     // Once per principal KIND, however many policies record one.
     expect(
       message!.split("aws iam delete-role-policy --role-name '<RoleName>' --policy-name '<PolicyName>'")
