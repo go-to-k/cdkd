@@ -172,7 +172,9 @@ stops on those, because one that may have landed is not made twice.
 assumed`, `not authorized to perform`, `Policy Error: PrincipalNotFound`,
 `not authorized to access the Log Destination`, `is not authorized to create
 managed-rule` (a Step Functions `.sync` integration's first deploy in a
-region), `does not have a trust relationship allowing` and similar. A message that also says `with an explicit
+region), `does not have a trust relationship allowing`, a resource policy
+refused for naming a role the same deploy just created (S3, SNS, SQS, KMS,
+Secrets Manager, ECR, Backup, EFS, EventBridge) and similar. A message that also says `with an explicit
 deny` is excluded and not retried at all: a policy's `Deny` does not
 propagate away ([#4969](https://github.com/go-to-k/cdkd/issues/4969)). cdkd creates an IAM entity and consumes it
 one to three seconds later, faster than IAM propagates, and this class usually

@@ -67,7 +67,13 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { markNotGone } from '../not-gone.js';
-import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
+import {
+  createMaskedRetryLogger,
+  maskerOrIdentity,
+  type MaskerFn,
+} from '../masked-retry-logger.js';
+import { withResourcePolicyPrincipalRetry } from '../../deployment/retry.js';
+import { startInterruptWatch } from '../interrupt-watch.js';
 import { declaredMemberDocument, OWN_WRITE_REREAD_DELAYS_MS } from '../settle-after-own-write.js';
 import { readCurrentState } from './ecr/read-state.js';
 
@@ -287,12 +293,31 @@ export class ECRProvider implements ResourceProvider {
           typeof repositoryPolicyText === 'string'
             ? repositoryPolicyText
             : JSON.stringify(repositoryPolicyText);
-        await this.getClient().send(
-          new SetRepositoryPolicyCommand({
-            repositoryName: repo.repositoryName,
-            policyText,
-          })
-        );
+        // go-to-k/cdkd#7428: ECR refuses a principal IAM has not propagated
+        // yet ("'Principal not found'", about 11 s for a role this deploy just
+        // created). Retried HERE, not by the engine: replaying the whole
+        // create() would collide with the repository this attempt made.
+        const createdName = repo.repositoryName;
+        const watch = startInterruptWatch(`ECR Repository ${logicalId} policy`);
+        try {
+          await withResourcePolicyPrincipalRetry(
+            () =>
+              this.getClient().send(
+                new SetRepositoryPolicyCommand({
+                  repositoryName: createdName,
+                  policyText,
+                })
+              ),
+            logicalId,
+            {
+              logger: createMaskedRetryLogger(this.logger, context?.maskSecrets),
+              isInterrupted: watch.isInterrupted,
+              onInterrupted: watch.onInterrupted,
+            }
+          );
+        } finally {
+          watch.dispose();
+        }
         this.logger.debug(`Applied repository policy to ${repo.repositoryName}`);
       }
 

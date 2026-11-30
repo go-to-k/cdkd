@@ -12,6 +12,7 @@
  */
 export {
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
+  RESOURCE_POLICY_PRINCIPAL_PATTERNS,
   NAME_COOLDOWN_ERROR_MESSAGE_PATTERNS,
   RETRYABLE_ERROR_MESSAGE_PATTERNS,
   RETRYABLE_HTTP_STATUS_CODES,
@@ -36,6 +37,7 @@ export {
   isRetryableTransientError,
   retryClassificationText,
   isIamPropagationError,
+  isResourcePolicyPrincipalError,
   isExplicitDenyError,
   explicitDenyPolicyKind,
 } from './retryable-errors/transient.js';

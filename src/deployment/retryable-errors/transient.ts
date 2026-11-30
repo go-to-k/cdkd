@@ -9,6 +9,7 @@ import {
 import {
   RETRYABLE_ERROR_MESSAGE_PATTERNS,
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
+  RESOURCE_POLICY_PRINCIPAL_PATTERNS,
 } from './patterns.js';
 
 /**
@@ -700,6 +701,16 @@ export function retryClassificationText(error: unknown): string {
 export function isIamPropagationError(message: string): boolean {
   if (isExplicitDenyError(message)) return false;
   return IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS.some((p) => message.includes(p));
+}
+
+/**
+ * Whether a resource-policy write refused a principal IAM has not propagated
+ * yet ({@link RESOURCE_POLICY_PRINCIPAL_PATTERNS}, issue #7428). A provider
+ * that writes the policy after its main create call retries that call on this
+ * alone, so no other refusal waits out the retries.
+ */
+export function isResourcePolicyPrincipalError(message: string): boolean {
+  return RESOURCE_POLICY_PRINCIPAL_PATTERNS.some((p) => message.includes(p));
 }
 
 /**

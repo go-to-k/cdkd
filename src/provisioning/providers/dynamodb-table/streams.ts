@@ -11,6 +11,8 @@ import {
   type ContributorInsightsMode,
 } from '@aws-sdk/client-dynamodb';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { isResourcePolicyPrincipalError } from '../../../deployment/retryable-errors.js';
 import {
   CONTRIBUTOR_INSIGHTS_KEY,
   type ContributorInsightsOp,
@@ -138,12 +140,21 @@ export async function sendStreamMemberOp(
       );
       return;
     case 'putPolicy':
-      await send(
+      // go-to-k/cdkd#7428: a principal IAM has not propagated yet is refused
+      // for seconds; the table already exists, so only this call is retried.
+      await this.retryOnTransientControlPlane(
         () =>
           this.dynamoDBClient.send(
             new PutResourcePolicyCommand({ ResourceArn: streamArn, Policy: op.document })
           ),
-        `put the stream ResourcePolicy of ${target}`
+        `put the stream ResourcePolicy of ${target}`,
+        undefined,
+        {
+          ...retryOptions,
+          alsoTransient: (error: unknown) =>
+            retryOptions.alsoTransient?.(error) === true ||
+            isResourcePolicyPrincipalError(describeAwsFailure(error).detail),
+        }
       );
       return;
   }

@@ -3030,6 +3030,11 @@
       "scenarios": []
     },
     {
+      "name": "resource-policy-fresh-principal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "retain-orphan-redeploy",
       "annotated": false,
       "scenarios": []
@@ -4845,6 +4850,7 @@
     "replacement-immutable-name",
     "replacement-rename-onto-holder",
     "require-approval-broadening",
+    "resource-policy-fresh-principal",
     "retain-orphan-redeploy",
     "retain-orphan-secret",
     "role-arn-default-region",
