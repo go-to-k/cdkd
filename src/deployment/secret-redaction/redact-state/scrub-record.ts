@@ -145,6 +145,12 @@ export function scrubResourceRecord<
     // `observedProvenance` wins when the caller supplied one, because a caller can
     // know something this derivation cannot: that it already MOVED
     // `next.properties` to another generation. See the parameter's doc.
+    // go-to-k/cdkd#7353: a list AWS extended no longer pairs with `properties`,
+    // so the walk value-scans it, and a populated map (a sibling resolved the
+    // same secret, a failure-path save, a rollback replay) re-spells a literal
+    // `next.properties` holds in the clear: `postgresql` around the username
+    // `postgres`. The walk puts such a leaf back (its last argument,
+    // `keepRecordedLiteralLeaves`); a mask stays.
     next.observedProperties = redactAtProvenance(
       record.observedProperties,
       secrets,
@@ -227,7 +233,13 @@ export function scrubResourceRecord<
             ? 'state-baseline'
             : 'state-readback'),
       // The same claim, as the walk's generation claim, whatever the provenance.
-      observedClaimed
+      observedClaimed,
+      // Only on the record-sourced walk. A TEMPLATE source keeps its own
+      // literals (#7291), and there `next.properties` can still hold a
+      // plaintext the observed walk positions onto its token (an unproven
+      // properties claim beside a claimed readback): putting that back would
+      // write a second copy of it.
+      sourceProperties === undefined ? next.properties : undefined
     );
   }
   return next;

@@ -5,10 +5,12 @@
 import {
   holdsMaskLeaf,
   isMaskLeaf,
-  mentionsDynamicReference,
   mentionsMask,
 } from '../../../deployment/secret-redaction/recorded-secrecy.js';
-import { defineOwnKey, hasOwnKey, ownValue } from '../../../utils/own-keys.js';
+import {
+  recordedLiteralsAt,
+  restoreRecordedLiterals,
+} from '../../../deployment/secret-redaction/recorded-literals.js';
 import {
   type PropertyDrift,
   equalModuloMarkedMask,
@@ -35,6 +37,8 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
 import type { SecretPathSet } from './secret-resolution.js';
+
+export { recordedLiteralsAt, restoreRecordedLiterals };
 
 /**
  * The marked coordinates of a record, rendered as the property paths the
@@ -348,95 +352,9 @@ function redactDriftValue(
   return SECRET_MASK;
 }
 
-/**
- * The plain strings the record's `properties` holds at or under `path`
- * (go-to-k/cdkd#7351): the provenance the value scan cannot see.
- *
- * The value scan rewrites every occurrence of a recorded plaintext, so a
- * generated username `postgres` turns the declared `postgresql` into
- * `{{resolve:...}}ql` on both sides of a reported change, though the persist
- * path deliberately kept that literal (#6303 / #7037). A string `properties`
- * already holds in plaintext at the same position discloses nothing the record
- * does not, so a reported leaf EQUAL to one is shown as written.
- *
- * What it relies on: a restored string is one the record ALREADY holds in the
- * clear at the same path, so showing or writing it discloses nothing new. That
- * holds whatever wrote the record. Why such a string is a public literal
- * rather than a plaintext an older cdkd persisted (the case
- * `templateLiteralElementKeeper`'s STATE-source refusal guards): the needles
- * come only from the record's own `{{resolve:...}}` tokens, and every writer
- * that puts a token in a record runs `properties` through the persist
- * redaction in the same write; a pre-GHSA record has no token, so no needle.
- * `observedProperties` is NOT such a source: an older binary's plaintext can
- * survive there beside a token (`--accept` re-redacts it).
- *
- * A string holding a reference or the mask is never a literal. A path through
- * a key containing `.` reads nothing, rather than a sibling's subtree.
- */
-export function recordedLiteralsAt(properties: unknown, path: string): ReadonlySet<string> {
-  const literals = new Set<string>();
-  if (pathCrossesDottedKey(properties, path)) return literals;
-  let cursor: unknown = properties;
-  for (const segment of path.length === 0 ? [] : path.split('.')) {
-    if (cursor === null || typeof cursor !== 'object' || Array.isArray(cursor)) return literals;
-    if (!hasOwnKey(cursor, segment)) return literals;
-    cursor = (cursor as Record<string, unknown>)[segment];
-  }
-  const collect = (node: unknown): void => {
-    if (typeof node === 'string') {
-      if (!mentionsDynamicReference(node) && !mentionsMask(node)) literals.add(node);
-      return;
-    }
-    if (node === null || typeof node !== 'object') return;
-    for (const child of Array.isArray(node) ? node : Object.values(node)) collect(child);
-  };
-  collect(cursor);
-  return literals;
-}
-
-/**
- * `redacted` with every string leaf whose ORIGINAL text is in `literals`, and
- * which the value scan re-spelled with a reference, put back. A mask is never
- * undone. The value scan rewrites string leaves only, so the two values share
- * their shape; where they do not, the redacted value is returned whole.
- */
-export function restoreRecordedLiterals(
-  original: unknown,
-  redacted: unknown,
-  literals: ReadonlySet<string>
-): unknown {
-  if (literals.size === 0 || original === redacted) return redacted;
-  if (typeof original === 'string') {
-    const respelled =
-      typeof redacted === 'string' && mentionsDynamicReference(redacted) && !mentionsMask(redacted);
-    return respelled && literals.has(original) ? original : redacted;
-  }
-  if (Array.isArray(original)) {
-    if (!Array.isArray(redacted) || redacted.length !== original.length) return redacted;
-    return redacted.map((item, i) => restoreRecordedLiterals(original[i], item, literals));
-  }
-  if (
-    original === null ||
-    typeof original !== 'object' ||
-    redacted === null ||
-    typeof redacted !== 'object' ||
-    Array.isArray(redacted)
-  ) {
-    return redacted;
-  }
-  const out = Object.create(Object.getPrototypeOf(redacted)) as Record<string, unknown>;
-  for (const key of Object.keys(redacted)) {
-    const source = hasOwnKey(original, key)
-      ? (original as Record<string, unknown>)[key]
-      : undefined;
-    defineOwnKey(
-      out,
-      key,
-      restoreRecordedLiterals(source, ownValue(redacted as Record<string, unknown>, key), literals)
-    );
-  }
-  return out;
-}
+// `recordedLiteralsAt` / `restoreRecordedLiterals` (go-to-k/cdkd#7351) live in
+// `secret-redaction/recorded-literals.ts`, shared with the state-sourced
+// `observedProperties` writers (go-to-k/cdkd#7353); re-exported for drift's callers.
 
 // `isWholeDynamicReference` — "is the WHOLE string a single `{{resolve:...}}`
 // token and nothing else?" — is `secret-redaction.ts`'s

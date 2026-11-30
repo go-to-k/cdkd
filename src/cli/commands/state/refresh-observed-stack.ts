@@ -19,6 +19,7 @@ import { withStackScope } from '../../../provisioning/resource-name.js';
 import { nameScopeOf } from '../../../state/name-generation.js';
 import {
   redactForState,
+  keepRecordedLiteralLeaves,
   maskReadbackAtCoordinates,
   noEchoLeavesOf,
   maskedLeafCoordinatesOf,
@@ -480,19 +481,30 @@ export async function refreshObservedForStack(
             // below, so the readback's live value there is masked FIRST (through
             // each list's identity field, the whole list where none pairs them).
             const publicSsmProof = await publicSsmProver.proofBagFor(resource.properties ?? {});
-            const redacted = redactForState(
-              maskReadbackAtCoordinates(observed, resource.properties ?? {}, [
-                // A record naming no coordinate (pre-v11, imported, scrubbed)
-                // still holds `***` where the value stood: mask there too, as
-                // the deploy-start refresh does.
-                ...maskedLeafCoordinatesOf(resource.properties ?? {}),
-                ...(noEchoLeavesOf(resource) ?? []),
-              ]),
-              {
-                provenance: 'state-baseline',
-                secrets: publicSsmProof,
-                source: resource.properties ?? {},
-              }
+            // go-to-k/cdkd#7353: a readback list that no longer pairs with
+            // `properties` (AWS added `upgrade` beside the declared
+            // `postgresql`) is value-scanned, which re-spells a literal the
+            // record holds in the clear (`postgresql` around the username
+            // `postgres`). Such a leaf is put back BEFORE the echo masking
+            // below, so a mask that runs there still wins; the walk never
+            // undoes one itself.
+            const redacted = keepRecordedLiteralLeaves(
+              observed,
+              redactForState(
+                maskReadbackAtCoordinates(observed, resource.properties ?? {}, [
+                  // A record naming no coordinate (pre-v11, imported, scrubbed)
+                  // still holds `***` where the value stood: mask there too, as
+                  // the deploy-start refresh does.
+                  ...maskedLeafCoordinatesOf(resource.properties ?? {}),
+                  ...(noEchoLeavesOf(resource) ?? []),
+                ]),
+                {
+                  provenance: 'state-baseline',
+                  secrets: publicSsmProof,
+                  source: resource.properties ?? {},
+                }
+              ),
+              resource.properties ?? {}
             );
             // go-to-k/cdkd#7158 / #7152: a secret the readback echoes under a
             // key the template lacks, learned from the raw readback at the
