@@ -410,7 +410,8 @@ jobs:
               appsync-graphqlapi-config-props \
               appsync-resolver-datasource-props \
               ecs-service-config-props \
-              docdb-provider-restore-5628
+              docdb-provider-restore-5628 \
+              positional-list-classification
           # The differential wire suites (go-to-k/cdkd#3723) read each type's
           # nested and create-only paths from the fixtures, so a nested key AWS
           # adds under a handled top-level reds them — the class the nested-key

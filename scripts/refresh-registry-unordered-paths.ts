@@ -99,16 +99,19 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
   const deref = (
     node: unknown,
     refs: ReadonlySet<string>
-  ): { node: Json; refs: Set<string>; insertionOrder: unknown } | undefined => {
+  ): { node: Json; refs: Set<string>; insertionOrder: unknown; uniqueItems: unknown } | undefined => {
     let at: unknown = node;
     let seen = new Set(refs);
     let insertionOrder: unknown;
+    let uniqueItems: unknown;
     for (;;) {
       if (!isObject(at)) return undefined;
       if (insertionOrder === undefined && Object.hasOwn(at, 'insertionOrder'))
         insertionOrder = at['insertionOrder'];
+      if (uniqueItems === undefined && Object.hasOwn(at, 'uniqueItems'))
+        uniqueItems = at['uniqueItems'];
       const ref = at['$ref'];
-      if (typeof ref !== 'string') return { node: at, refs: seen, insertionOrder };
+      if (typeof ref !== 'string') return { node: at, refs: seen, insertionOrder, uniqueItems };
       const name = ref.startsWith('#/definitions/') ? ref.slice('#/definitions/'.length) : undefined;
       if (name === undefined || seen.has(name) || !isObject(definitions[name])) return undefined;
       seen = new Set([...seen, name]);
@@ -125,7 +128,11 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
       for (const branch of list) {
         const d = deref(branch, at.refs);
         if (d !== undefined)
-          out.push(d.insertionOrder === undefined ? { ...d, insertionOrder: at.insertionOrder } : d);
+          out.push({
+            ...d,
+            insertionOrder: d.insertionOrder === undefined ? at.insertionOrder : d.insertionOrder,
+            uniqueItems: d.uniqueItems === undefined ? at.uniqueItems : d.uniqueItems,
+          });
       }
     }
     return out;
@@ -159,14 +166,14 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
         visitObject(b, path);
         continue;
       }
-      record(path, b.insertionOrder === false, b.node['uniqueItems'] === true);
+      record(path, b.insertionOrder === false, b.uniqueItems === true);
       const items = deref(b.node['items'], b.refs);
       if (items === undefined) continue;
       for (const item of branches(items)) {
         // An array of arrays: each inner list is an `<item>` with its own
         // answer. Otherwise elements inherit the array's path.
         if (isArrayNode(item.node)) visitResolved(item, [...path, NESTED_ARRAY]);
-        else visitObject({ ...item, insertionOrder: undefined }, path);
+        else visitObject({ ...item, insertionOrder: undefined, uniqueItems: undefined }, path);
       }
     }
   };
@@ -185,7 +192,7 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
     }
   };
 
-  visitObject({ node: schema, refs: new Set(), insertionOrder: undefined }, []);
+  visitObject({ node: schema, refs: new Set(), insertionOrder: undefined, uniqueItems: undefined }, []);
   const unordered = [...declared.values()]
     .filter((d) => d.unordered && d.path.length > 0)
     .map((d) => d.path)

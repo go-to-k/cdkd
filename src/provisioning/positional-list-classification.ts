@@ -63,7 +63,8 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
   'AWS::Lambda::Function': {
     'Architectures[]': {
       verdict: 'unmeasured',
-      evidence: 'Lambda accepts exactly one architecture, so a reorder cannot occur',
+      evidence:
+        'not measured; Lambda accepts exactly one architecture, so the list never has two elements to reorder',
     },
     'ImageConfig.Command[]': {
       verdict: 'order-significant',

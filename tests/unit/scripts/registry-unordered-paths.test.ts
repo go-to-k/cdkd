@@ -194,6 +194,22 @@ describe('positional uniqueItems lists (go-to-k/cdkd#7414)', () => {
     ).toEqual(['Nested.L', 'Ordered', 'Unmarked']);
   });
 
+  it('reads uniqueItems beside a $ref or a combinator, the first declaration winning', () => {
+    expect(
+      sets({
+        definitions: {
+          L: { type: 'array', items: { type: 'string' } },
+          U: { type: 'array', uniqueItems: true },
+        },
+        properties: {
+          ByRef: { $ref: '#/definitions/L', uniqueItems: true },
+          ByBranch: { uniqueItems: true, oneOf: [{ type: 'array' }] },
+          Overridden: { $ref: '#/definitions/U', uniqueItems: false },
+        },
+      })
+    ).toEqual(['ByBranch', 'ByRef']);
+  });
+
   it('needs every declaration to say uniqueItems', () => {
     expect(
       sets({
