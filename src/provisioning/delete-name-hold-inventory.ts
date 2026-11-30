@@ -305,6 +305,13 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
     `${T}stepfunctions-delete-wait-7420.test.ts`,
     'with a running execution, returns only once the state machine is gone'
   ),
+  'AWS::FSx::FileSystem': held(
+    `${API}fsx/latest/APIReference/API_DeleteFileSystem.html (asynchronous: the file system is DELETING, billed, and still holds its ClientRequestToken until gone)`,
+    `${P}fsx-filesystem/delete.ts`,
+    'waitForFileSystemDeleted',
+    `${T}providers/fsx-filesystem-provider.test.ts`,
+    'sends DeleteFileSystem and polls until the file system is gone'
+  ),
   'AWS::EFS::MountTarget': held(
     `${API}efs/latest/ug/API_DeleteMountTarget.html (the mount target is deleting and still holds its file system's Availability Zone and its IP address until gone)`,
     `${P}efs/mount-target.ts`,
@@ -323,6 +330,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::S3::Bucket': covered(
     COOLDOWN_RETRY,
     `${API}AmazonS3/latest/API/API_DeleteBucket.html (the name is released asynchronously; a re-create in that window gets OperationAborted "conflicting conditional operation")`
+  ),
+  'AWS::EFS::FileSystem': released(
+    'measured, us-east-1 (#7424): CreateFileSystem with the creation token of a file system still "deleting" succeeded 1.8 s after DeleteFileSystem, twice; through cdkd, a rollback that deleted the file system followed at once by a deploy re-creating it (the stack-scoped token, efs/file-system-create.ts) succeeded'
   ),
   'AWS::S3Express::DirectoryBucket': released(MEASURED),
   'AWS::S3Tables::TableBucket': released(MEASURED),
@@ -606,14 +616,8 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::KMS::Key': unnamed(
     `${API}kms/latest/APIReference/API_CreateKey.html (AWS generates the key id; aliases are their own type)`
   ),
-  'AWS::EFS::FileSystem': unnamed(
-    `${API}efs/latest/ug/API_CreateFileSystem.html (AWS generates the id; the creation token is per create)`
-  ),
   'AWS::EFS::AccessPoint': unnamed(
     `${API}efs/latest/ug/API_CreateAccessPoint.html (AWS generates the id)`
-  ),
-  'AWS::FSx::FileSystem': unnamed(
-    `${API}fsx/latest/APIReference/API_CreateFileSystem.html (AWS generates the id)`
   ),
   'AWS::EMR::Cluster': unnamed(`${API}emr/latest/APIReference/API_RunJobFlow.html (${NOT_UNIQUE})`),
   'AWS::EMR::InstanceGroupConfig': unnamed(
@@ -634,11 +638,11 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
 
   // --- covered: a brief hold no reachable path collides with ---
   'AWS::SecretsManager::Secret': covered(
-    "the ordinary-create retry on 'scheduled for deletion' (the generic table in src/deployment/retryable-errors/patterns.ts); Name is the only create-only property, so no same-name replacement exists, and the re-create sites leave that text out on purpose (see the exclusions in the same file)",
+    "the ordinary-create retry on 'scheduled for deletion' (the generic table in src/deployment/retryable-errors/patterns.ts). Name is the only create-only property, so no update replaces it under the same name; the delete-then-re-create paths (--recreate-via-cc-api / --recreate-via-sdk-provider, the --replace delete-first fallback) leave that text out of their retry on purpose (the exclusions in the same file), and a --recreate-via-cc-api --force-stateful-recreation of a named secret, deleted then re-created under the same name, succeeded (18.6 s, us-east-1, measured for #7424)",
     'measured, us-east-1 (#7424): after DeleteSecret with ForceDeleteWithoutRecovery, a same-name CreateSecret was refused "already scheduled for deletion" for about 1-3 s, until DescribeSecret read not-found'
   ),
   'AWS::Lambda::EventSourceMapping': covered(
-    'a same-pair replacement is create-first and refused as NAMED_REPLACEMENT_COLLISION on a plain deploy (src/deployment/deploy-engine/update-replace/create-first.ts), as CloudFormation replaces create-first; under --replace the delete-then-create retries the "already exists" text through isRecreateRetryableError for 8 attempts (src/deployment/deploy-engine/replacement/delete-first.ts), longer than the window',
+    'a same-pair replacement is create-first and refused as NAMED_REPLACEMENT_COLLISION on a plain deploy (src/deployment/deploy-engine/update-replace/create-first.ts), as CloudFormation replaces create-first; under --replace the delete-then-create retries the "already exists" text through isRecreateRetryableError for 8 attempts (src/deployment/deploy-engine/replacement/delete-first.ts), longer than the window; an ordinary create after a rollback deleted the mapping follows the re-create of the grant to the mapping (CDK makes a mapping depend on the DefaultPolicy of its role, which the same rollback deletes), whose IAM propagation wait puts it past the window: a deploy that added an SQS mapping and failed, rolled back, then deployed again at once, re-created it with no refusal (measured, us-east-1, #7424)',
     'measured, us-east-1 (#7424): after DeleteEventSourceMapping returned (state Deleting), the same function and SQS queue were refused ResourceConflictException "already exists" for 7 s and 10 s'
   ),
 };

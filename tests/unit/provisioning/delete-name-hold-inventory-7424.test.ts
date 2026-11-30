@@ -20,7 +20,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
 /** Literals, never derived from the lists: they move only by an edit a reviewer sees. */
 const UNAUDITED_COUNT = 0;
-const HELD_FLOOR = 31;
+const HELD_FLOOR = 32;
 
 function readRepoFile(path: string): string | undefined {
   const full = join(repoRoot, path);
@@ -36,6 +36,32 @@ function codeOnly(source: string): string {
     .replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];?/gm, '');
 }
 
+const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether `code` CALLS `call`: the identifier, word-bounded, followed by `(`,
+ * `<` or `.call(`, on a line where it is not being defined (a `function`, or a
+ * method whose name starts the line after its modifiers). A site that defines
+ * its wait must also call it.
+ */
+function callsIt(code: string, call: string): boolean {
+  const pattern = new RegExp(`(?<![\\w$])${escape(call)}(?:\\.call)?\\s*[(<]`, 'g');
+  for (const match of code.matchAll(pattern)) {
+    const lineStart = code.lastIndexOf('\n', match.index) + 1;
+    const prefix = code.slice(lineStart, match.index);
+    const definition = /^\s*(?:(?:export|default|async|function|private|public|protected|static|readonly|\*)\s*)*$/;
+    if (!definition.test(prefix)) return true;
+  }
+  return false;
+}
+
+/** Whether `source` has an `it(` / `test(` (or `.each(...)(`) titled exactly `title`. */
+function hasTestTitled(source: string, title: string): boolean {
+  return ["'", '"', '`'].some((q) =>
+    new RegExp(`\\b(?:it|test)(?:\\.each\\b[\\s\\S]*?\\)\\s*)?\\(\\s*${q}${escape(title)}${q}`).test(source)
+  );
+}
+
 /** Every reason a `held` entry's wait is not backed by the repo. */
 function heldProblems(entry: NameHoldEntry): string[] {
   if (entry.kind !== 'held') return [];
@@ -43,17 +69,21 @@ function heldProblems(entry: NameHoldEntry): string[] {
   const source = readRepoFile(site);
   if (source === undefined) return [`${site} does not exist`];
   const problems: string[] = [];
-  if (call.length < 8 || !codeOnly(source).includes(call)) {
-    problems.push(`${site} lacks "${call}" outside comments and imports`);
+  if (call.length < 8 || !callsIt(codeOnly(source), call)) {
+    problems.push(`${site} does not call "${call}" outside comments, imports and its definition`);
   }
   const testSource = readRepoFile(test.file);
   if (testSource === undefined) return [...problems, `${test.file} does not exist`];
-  // A short needle would match by accident; a case label is a short arm name.
-  for (const [needle, min] of [[test.title, 15], [test.caseLabel, 12]] as const) {
-    if (needle === undefined) continue;
-    if (needle.length < min) problems.push(`"${needle}" is shorter than ${min} characters`);
-    else if (!['\'', '"', '`'].some((q) => testSource.includes(`${q}${needle}${q}`))) {
-      problems.push(`${test.file} has no string literal "${needle}"`);
+  if (test.title.length < 15) problems.push(`"${test.title}" is shorter than 15 characters`);
+  else if (!hasTestTitled(testSource, test.title)) {
+    problems.push(`${test.file} has no it()/test() titled "${test.title}"`);
+  }
+  // A case label is a short arm name of a describe.each / it.each table.
+  const label = test.caseLabel;
+  if (label !== undefined) {
+    if (label.length < 12) problems.push(`"${label}" is shorter than 12 characters`);
+    else if (!["'", '"', '`'].some((q) => testSource.includes(`${q}${label}${q}`))) {
+      problems.push(`${test.file} has no string literal "${label}"`);
     }
   }
   return problems;
@@ -118,16 +148,40 @@ describe('delete name-hold inventory (#7424)', () => {
       expect(heldProblems(real)).toEqual([]);
     });
 
+    it('reads a title only from it() or test(), never from it.skip / it.todo or a bare string', () => {
+      const t = 'waits until the resource is gone after the delete';
+      expect(hasTestTitled(`it('${t}', async () => {})`, t)).toBe(true);
+      expect(hasTestTitled(`it.each([['a', 1]])('${t}', async () => {})`, t)).toBe(true);
+      expect(hasTestTitled(`it.skip('${t}', async () => {})`, t)).toBe(false);
+      expect(hasTestTitled(`it.todo('${t}')`, t)).toBe(false);
+      expect(hasTestTitled(`const label = '${t}';`, t)).toBe(false);
+    });
+
+    it('tells a call from a definition', () => {
+      expect(callsIt('async function waitForThing(id: string) {}', 'waitForThing')).toBe(false);
+      expect(callsIt('  private async waitForThing(\n    id: string', 'waitForThing')).toBe(false);
+      expect(callsIt('  waitForThing(id: string): Promise<void> {', 'waitForThing')).toBe(false);
+      expect(callsIt('    await this.waitForThing(id);', 'waitForThing')).toBe(true);
+      expect(callsIt('    await waitForThing.call(this, id);', 'waitForThing')).toBe(true);
+    });
+
     it.each<[string, object]>([
       ['a missing site', { site: 'src/provisioning/providers/no-such-file.ts' }],
       ['a call the site lacks', { call: 'noSuchWaitAnywhere' }],
       ['a call named only in an import', { call: 'delete-gone-wait.js' }],
+      ['a prefix of the call the site makes', { call: 'waitForGone' }],
+      ['a renamed call the site does not make', { call: 'waitForGoneAfterDeleteX' }],
+      [
+        'a site that only defines the wait',
+        { site: 'src/provisioning/delete-gone-wait.ts', call: 'waitForGoneAfterDelete' },
+      ],
       ['a missing test file', { test: { ...real.wait.test, file: 'tests/unit/no-such.test.ts' } }],
       ['a title the test lacks', { test: { ...real.wait.test, title: 'no test is titled like this one' } }],
       [
         'a title the test spells only as a prefix of a longer one',
         { test: { ...real.wait.test, title: 'waits through DELETING until DescribeStreamSummary' } },
       ],
+      ['a case label the test lacks', { test: { ...real.wait.test, caseLabel: 'no case is labelled like this' } }],
     ])('rejects %s', (_label, over) => {
       expect(heldProblems(withWait(over)).length).toBeGreaterThan(0);
     });
