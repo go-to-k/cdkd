@@ -69,6 +69,46 @@ export const SURVIVOR_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
 };
 
 /**
+ * go-to-k/cdkd#7378: types whose PHYSICAL ID is itself an id AWS mints per
+ * resource and never hands to another one, keyed to the prefix that id has,
+ * so a live resource found under the recorded id IS the recorded resource:
+ * nothing further to prove. The prefix is checked on the recorded id: a
+ * security group created without a `VpcId` through Cloud Control can record
+ * its group NAME (the schema's `Id` is the name in a default VPC), which a
+ * successor can take again. The SDK create returns, per type: `CreateVpc`
+ * `VpcId`, `CreateSubnet` `SubnetId`, `CreateSecurityGroup` `GroupId`,
+ * `CreateRouteTable` `RouteTableId`, `CreateInternetGateway`
+ * `InternetGatewayId`, `CreateNatGateway` `NatGatewayId`, `RunInstances`
+ * `InstanceId`, and the ELBv2 `Create*` ARNs, which end in a generated
+ * per-resource id; `NetworkInterface` and `ListenerRule` run on Cloud
+ * Control, whose primary identifiers are `Id` (`eni-…`) and `RuleArn`.
+ * Not a type whose id is a name or derived from one (an SQS queue URL, a
+ * role name).
+ */
+export const PHYSICAL_ID_IS_IDENTITY_TYPES: Readonly<Record<string, string>> = {
+  'AWS::EC2::VPC': 'vpc-',
+  'AWS::EC2::Subnet': 'subnet-',
+  'AWS::EC2::SecurityGroup': 'sg-',
+  'AWS::EC2::RouteTable': 'rtb-',
+  'AWS::EC2::InternetGateway': 'igw-',
+  'AWS::EC2::NatGateway': 'nat-',
+  'AWS::EC2::NetworkInterface': 'eni-',
+  'AWS::EC2::Instance': 'i-',
+  'AWS::ElasticLoadBalancingV2::LoadBalancer': 'arn:',
+  'AWS::ElasticLoadBalancingV2::TargetGroup': 'arn:',
+  'AWS::ElasticLoadBalancingV2::Listener': 'arn:',
+  'AWS::ElasticLoadBalancingV2::ListenerRule': 'arn:',
+};
+
+/** Whether `physicalId` is the AWS-minted id of a type in {@link PHYSICAL_ID_IS_IDENTITY_TYPES}. */
+export function physicalIdIsIdentity(resourceType: string, physicalId: string): boolean {
+  const prefix = Object.hasOwn(PHYSICAL_ID_IS_IDENTITY_TYPES, resourceType)
+    ? PHYSICAL_ID_IS_IDENTITY_TYPES[resourceType]
+    : undefined;
+  return prefix !== undefined && physicalId.startsWith(prefix);
+}
+
+/**
  * go-to-k/cdkd#6665: a creation timestamp as an identity value, ISO UTC at
  * whole-second precision (`2026-11-21T03:04:05Z`), or `undefined` for no /
  * an invalid date. The fraction is dropped so a create response and a later
