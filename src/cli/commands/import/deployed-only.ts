@@ -227,9 +227,7 @@ export function settleDeployedOnly(
   synthTemplate: CloudFormationTemplate,
   deployedTemplate: CloudFormationTemplate
 ): { plan: DeployedOnlyPlan; rows: ImportRow[]; adopted: ReadonlySet<string> } {
-  const imported = new Set(
-    rows.filter((r) => r.outcome === 'imported').map((r) => r.logicalId)
-  );
+  const imported = new Set(rows.filter((r) => r.outcome === 'imported').map((r) => r.logicalId));
   const standing = new Map(
     plan.adoptable.filter((r) => imported.has(r.logicalId)).map((r) => [r.logicalId, r])
   );

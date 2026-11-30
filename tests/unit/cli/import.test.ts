@@ -1296,6 +1296,73 @@ describe('cdkd import', () => {
     }
   });
 
+  it("keeps a nested child's kept resource on its SYNTHESIZED properties when the removed one it referenced failed to import (#7402)", async () => {
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-failed-ref-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({ Resources: { Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: 'arn:new' } } } })
+      );
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo('P', template({ Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} } })),
+            nestedTemplates: { Child: childTemplatePath },
+          },
+        ],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { logicalId: string; knownPhysicalId?: string }) => {
+          if (input.logicalId === 'OldTopic') throw new Error('AccessDenied');
+          return { physicalId: input.knownPhysicalId ?? 'none', attributes: {} };
+        }),
+      });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([
+                ['Sub', 'sub-phys'],
+                ['OldTopic', 'arn:old'],
+              ]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? {
+              Resources: {
+                Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: { Ref: 'OldTopic' } } },
+                OldTopic: { Type: 'AWS::SNS::Topic' },
+              },
+            }
+          : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+      );
+
+      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      const child = (
+        mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, Record<string, unknown>> }][]
+      ).find((c) => c[0] === 'P~Child')!;
+      expect(Object.keys(child[2].resources)).toEqual(['Sub']);
+      expect(child[2].resources['Sub']).toMatchObject({ properties: { TopicArn: 'arn:new' }, dependencies: [] });
+      expect(mockDeleteRetiredStack).toHaveBeenCalledWith('P', expect.anything(), 1);
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a nested child whose deployed template cannot be read, before its save and the DeleteStack (#6840)", async () => {
     const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-fail-'));
     try {
