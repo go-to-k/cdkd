@@ -21,10 +21,27 @@
  * survive there beside a token, so `properties` is the only bag passed here.
  */
 import { isDeepStrictEqual } from 'node:util';
-import { defineOwnKey, hasOwnKey, ownValue } from '../../utils/own-keys.js';
 import { mentionsDynamicReference, mentionsMask } from './recorded-secrecy.js';
 import { pathCrossesDottedKey } from './redact-path/subtree.js';
 import { isSingleDynamicReferenceToken } from './rules.js';
+
+// The own-key rule of `src/utils/own-keys.ts`, copied: this directory imports
+// nothing outside it at runtime but `utils/display-safe.ts`
+// (`secret-redaction-module-load.test.ts`).
+function hasOwnKey(target: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(target, key);
+}
+function ownValue(target: Record<string, unknown>, key: string): unknown {
+  return hasOwnKey(target, key) ? target[key] : undefined;
+}
+function defineOwnKey(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
