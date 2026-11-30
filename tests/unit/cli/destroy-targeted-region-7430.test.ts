@@ -275,6 +275,16 @@ describe('cdkd destroy targets only the region the run names (#7430)', () => {
     );
   });
 
+  it('explains a withheld --profile on the remedy line', async () => {
+    held.regions = ['us-east-1'];
+    appWith('us-west-2');
+    await destroySwallowingExit(['Shared', '--force', '--profile', 'my profile']);
+    const warn = logged.warn.join('\n');
+    expect(warn).toContain("The '--profile' value this run was given is not a plain identifier");
+    expect(warn).toMatch(/^Destroy it by region with: cdkd state destroy Shared --stack-region '<region>' --profile '<profile>'/m);
+    expect(warn).not.toContain('my profile');
+  });
+
   it('the pinned region beats a named one: AWS_REGION=us-east-1 still targets the app region', async () => {
     held.regions = ['us-east-1'];
     process.env['AWS_REGION'] = 'us-east-1';

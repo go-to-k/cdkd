@@ -570,6 +570,7 @@ export async function destroyCommand(
             pinned: Boolean(target.synth?.region),
             regions: refs.map((r) => r.region!),
             accountArgs: stateCommandAccount.args,
+            accountClause: withheldAccountClause(accountRecovery, 'the command below prints'),
           })
         );
         continue;

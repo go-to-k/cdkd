@@ -167,6 +167,7 @@ export function otherRegionSkipWarning(input: {
   pinned: boolean;
   regions: readonly string[];
   accountArgs: readonly CommandArg[];
+  accountClause: string;
 }): string {
   const elsewhere = input.regions.map((r) => plainOrDescribed(r, 'region')).join(', ');
   const basis = input.pinned ? "the app's env.region" : 'the region you named';
@@ -177,6 +178,8 @@ export function otherRegionSkipWarning(input: {
   ]);
   return (
     safeMsg`No state found for stack ${input.target} in ${input.targeted} (${basis}), skipping. Its name has state in ${elsewhere}, another deployment this run does not target, and nothing there was touched. To destroy that one, run destroy with its region (an app pinned to it, or --region for an env-agnostic stack), or destroy its record by region.` +
+    withheldTargetClause(remedy, 'stack', 'cdkd state destroy', "This stack's name") +
+    (input.accountClause.trimEnd() === '' ? '' : ` ${input.accountClause.trimEnd()}`) +
     `\nDestroy it by region with: ${remedy.command}`
   );
 }
