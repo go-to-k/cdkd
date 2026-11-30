@@ -10,6 +10,7 @@ import {
 import { getLogger } from '../../../src/utils/logger.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
+import type { ImportPlanEntry } from '../../../src/cli/commands/export/plan-types.js';
 
 /**
  * Issues [#1787](https://github.com/go-to-k/cdkd/issues/1787) and
@@ -48,7 +49,7 @@ function overlayBothPhases(
     )['Properties'] as Record<string, unknown>;
 
   return {
-    phase1: readProps(filterTemplateForImport(structuredClone(template), [entry])),
+    phase1: readProps(filterTemplateForImport(structuredClone(template), [entry], true, undefined)),
     phase2: readProps(applyImportOverlayForPhase2(structuredClone(template), [entry])),
   };
 }
@@ -253,7 +254,7 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
     // CFn rejection, and overwriting it would discard an intrinsic the user
     // wrote. So the command stops before submitting anything.
     expect(() =>
-      filterTemplateForImport(namespaceTemplate([{ Ref: 'ParentBucket' }]), [namespaceEntry])
+      filterTemplateForImport(namespaceTemplate([{ Ref: 'ParentBucket' }]), [namespaceEntry], true, undefined)
     ).toThrow(/Ns \(AWS::S3Tables::Namespace\).*property Namespace .*will not rewrite it.*analytics/s);
 
     // The phase-2 site must refuse identically — a refusal on only one of the
@@ -267,10 +268,10 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
     // The two refusal arms have different reasons and must not share one
     // sentence: an empty list carries no intrinsic to protect, so asserting
     // that rewriting "would discard the intrinsic it carries" would be false.
-    expect(() => filterTemplateForImport(namespaceTemplate([]), [namespaceEntry])).toThrow(
+    expect(() => filterTemplateForImport(namespaceTemplate([]), [namespaceEntry], true, undefined)).toThrow(
       /property Namespace is an empty list.*will not invent a scalar where the template declared no value/s
     );
-    expect(() => filterTemplateForImport(namespaceTemplate([]), [namespaceEntry])).not.toThrow(
+    expect(() => filterTemplateForImport(namespaceTemplate([]), [namespaceEntry], true, undefined)).not.toThrow(
       /discard the intrinsic/
     );
   });
@@ -281,7 +282,11 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
     // revision asserted the intrinsic reason for every shape, which sent the
     // user looking for something that is not there. Both call sites, since a
     // wording fix applied to only one would go unnoticed.
-    for (const overlay of [filterTemplateForImport, applyImportOverlayForPhase2]) {
+    for (const overlay of [
+      (t: Record<string, unknown>, e: ImportPlanEntry[]) =>
+        filterTemplateForImport(t, e, true, undefined),
+      applyImportOverlayForPhase2,
+    ]) {
       expect(() => overlay(namespaceTemplate([['analytics']]), [namespaceEntry])).toThrow(
         /cannot represent as the scalar the schema declares/
       );
@@ -292,10 +297,10 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
   });
 
   it('REFUSES a list holding null the same way — no intrinsic is claimed', () => {
-    expect(() => filterTemplateForImport(namespaceTemplate([null]), [namespaceEntry])).toThrow(
+    expect(() => filterTemplateForImport(namespaceTemplate([null]), [namespaceEntry], true, undefined)).toThrow(
       /cannot represent as the scalar the schema declares/
     );
-    expect(() => filterTemplateForImport(namespaceTemplate([null]), [namespaceEntry])).not.toThrow(
+    expect(() => filterTemplateForImport(namespaceTemplate([null]), [namespaceEntry], true, undefined)).not.toThrow(
       /discard the intrinsic/
     );
   });
@@ -304,7 +309,7 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
     // The polarity control for the two tests above: without it, a message that
     // never mentions an intrinsic at all would satisfy both.
     expect(() =>
-      filterTemplateForImport(namespaceTemplate([{ Ref: 'ParentBucket' }]), [namespaceEntry])
+      filterTemplateForImport(namespaceTemplate([{ Ref: 'ParentBucket' }]), [namespaceEntry], true, undefined)
     ).toThrow(/discard the intrinsic it carries/);
   });
 });
@@ -517,7 +522,7 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
     const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => undefined);
     try {
       // Phase 1 owns the message.
-      filterTemplateForImport(templateWithArray(), [namespaceEntry]);
+      filterTemplateForImport(templateWithArray(), [namespaceEntry], true, undefined);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0]![0]).toMatch(/rewriting the identifier property Namespace from/);
 
@@ -528,7 +533,7 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
 
       // The nested path builds a phase-1 template twice (1A then 1B); the
       // second is passed `warnOnRewrite: false` for the same reason.
-      filterTemplateForImport(templateWithArray(), [namespaceEntry], false);
+      filterTemplateForImport(templateWithArray(), [namespaceEntry], false, undefined);
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();
@@ -573,7 +578,7 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
             Ns: { Type: 'AWS::S3Tables::Namespace', Properties: { Namespace: [straddling] } },
           },
         },
-        [namespaceEntry]
+        [namespaceEntry], true, undefined
       );
       expect(warn).toHaveBeenCalledTimes(1);
       const message = String(warn.mock.calls[0]![0]);
@@ -625,7 +630,7 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
             Ns: { Type: 'AWS::S3Tables::Namespace', Properties: { Namespace: [hostile] } },
           },
         },
-        [namespaceEntry]
+        [namespaceEntry], true, undefined
       );
       const message = String(warn.mock.calls[0]![0]);
       for (const forge of FORGERIES) expect(message).not.toContain(forge);
@@ -654,7 +659,7 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
               Ns: { Type: 'AWS::S3Tables::Namespace', Properties: { Namespace: [payload] } },
             },
           },
-          [namespaceEntry]
+          [namespaceEntry], true, undefined
         );
         const message = String(warn.mock.calls[0]![0]);
         const shown = /-element list \(([\s\S]*?)\) to the scalar/.exec(message);

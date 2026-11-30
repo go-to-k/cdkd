@@ -5,9 +5,10 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { type ImportPlanEntry } from './plan-types.js';
 import { plainOrNotShown, quotedOrNotShown, rowIdent, showRecordValue } from './render.js';
 import {
+  noEchoParametersOf,
   omittedFromPhase1,
   phase1ReferenceRefusalMessage,
-  renderPhase1Substitution,
+  phase1SubstitutionsMessage,
   substitutePhase1References,
   type Phase1Substitution,
 } from './phase1-references.js';
@@ -73,12 +74,15 @@ export function filterTemplateForImport(
   warnOnRewrite = true,
   // The stack's cdkd state records (`state.resources`): a property reading a
   // resource this template leaves out takes the recorded value instead
-  // (go-to-k/cdkd#7445, `phase1-references.ts`). Every export path passes it.
-  records?: Record<string, unknown>
+  // (go-to-k/cdkd#7445, `phase1-references.ts`). Required, so a caller cannot
+  // omit it by accident; `undefined` (unit tests of the other changes only)
+  // leaves every intrinsic as synthesized.
+  records: Record<string, unknown> | undefined
 ): Record<string, unknown> {
   const allow = new Map(plan.map((p) => [p.logicalId, p] as const));
   const original = template['Resources'] as Record<string, unknown>;
   const isOmitted = omittedFromPhase1(template, allow);
+  const noEchoParameters = noEchoParametersOf(template);
   const filteredResources: Record<string, unknown> = {};
   const substituted: Phase1Substitution[] = [];
   for (const [logicalId, resource] of Object.entries(original)) {
@@ -88,7 +92,14 @@ export function filterTemplateForImport(
       overlayResourceIdentifierOnProperties(
         records === undefined
           ? resource
-          : withPhase1References(logicalId, resource, records, isOmitted, substituted),
+          : withPhase1References(
+              logicalId,
+              resource,
+              records,
+              isOmitted,
+              noEchoParameters,
+              substituted
+            ),
         entry,
         warnOnRewrite
       ),
@@ -96,11 +107,7 @@ export function filterTemplateForImport(
     );
   }
   if (warnOnRewrite && substituted.length > 0) {
-    getLogger().info(
-      `Phase 1 writes the value cdkd state records in place of ${substituted.length} ` +
-        `reference(s) to resources its IMPORT template leaves out (phase 2 puts each back):\n` +
-        substituted.map(renderPhase1Substitution).join('\n')
-    );
+    getLogger().info(phase1SubstitutionsMessage(substituted, 'Phase 1'));
   }
 
   const result: Record<string, unknown> = { ...template, Resources: filteredResources };
@@ -127,6 +134,7 @@ function withPhase1References(
   resource: unknown,
   records: Record<string, unknown>,
   isOmitted: (logicalId: string) => boolean,
+  noEchoParameters: ReadonlySet<string>,
   substituted: Phase1Substitution[]
 ): unknown {
   if (!resource || typeof resource !== 'object' || Array.isArray(resource)) return resource;
@@ -137,7 +145,8 @@ function withPhase1References(
     r['Properties'],
     Object.hasOwn(records, logicalId) ? records[logicalId] : undefined,
     records,
-    isOmitted
+    isOmitted,
+    noEchoParameters
   );
   if (outcome.refusals.length > 0) {
     const resourceType = typeof r['Type'] === 'string' ? r['Type'] : '';
@@ -169,14 +178,11 @@ export function nestedRowWithPhase1References(
     row,
     records,
     omittedFromPhase1(template, kept),
+    noEchoParametersOf(template),
     substituted
   );
   if (substituted.length > 0) {
-    getLogger().info(
-      `Phase 1B writes the value cdkd state records in place of ${substituted.length} ` +
-        `reference(s) to resources its IMPORT template leaves out (phase 2 puts each back):\n` +
-        substituted.map(renderPhase1Substitution).join('\n')
-    );
+    getLogger().info(phase1SubstitutionsMessage(substituted, 'Phase 1B'));
   }
   return out;
 }

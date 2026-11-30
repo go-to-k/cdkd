@@ -149,10 +149,10 @@ let templatePath: string;
 const TEMPLATE = {
   AWSTemplateFormatVersion: '2010-09-09',
   Resources: {
-    Deployment: { Type: 'Custom::Thing', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' } },
+    Deployment: { Type: 'Custom::CDKBucketDeployment', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' } },
     Fn: {
       Type: 'AWS::SQS::Queue',
-      Properties: { QueueName: { 'Fn::GetAtt': ['Deployment', 'Name'] } },
+      Properties: { QueueName: { 'Fn::GetAtt': ['Deployment', 'DestinationBucketArn'] } },
     },
   },
 };
@@ -166,9 +166,9 @@ function stateRecord(fnProperties: Record<string, unknown>): { state: Record<str
       resources: {
         Deployment: {
           physicalId: 'dep',
-          resourceType: 'Custom::Thing',
+          resourceType: 'Custom::CDKBucketDeployment',
           properties: {},
-          attributes: { Name: 'q-name' },
+          attributes: { DestinationBucketArn: 'q-name' },
           dependencies: [],
         },
         Fn: {
@@ -252,7 +252,7 @@ describe('cdkd export refuses an unwritable phase-1 property reference before th
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(message).toContain('1 property reference(s) block migration');
     expect(message).toContain(
-      'Fn (AWS::SQS::Queue): QueueName reads Deployment.Name, which the phase-1 IMPORT template leaves out'
+      'Fn (AWS::SQS::Queue): QueueName reads Deployment.DestinationBucketArn, which the phase-1 IMPORT template leaves out'
     );
     expect(infoSpy.mock.calls.map((c) => String(c[0]))).not.toContain(
       '--dry-run: no CloudFormation changeset will be created.'
@@ -286,7 +286,7 @@ describe('cdkd export refuses an unwritable phase-1 property reference before th
       }));
     expect(bodies).toEqual([
       { type: 'IMPORT', fn: { QueueName: 'q-name' } },
-      { type: 'UPDATE', fn: { QueueName: { 'Fn::GetAtt': ['Deployment', 'Name'] } } },
+      { type: 'UPDATE', fn: { QueueName: { 'Fn::GetAtt': ['Deployment', 'DestinationBucketArn'] } } },
     ]);
     expect(infoSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
       'Phase 1 writes the value cdkd state records in place of 1 reference(s)'
@@ -299,8 +299,11 @@ describe('cdkd export refuses an unwritable phase-1 property reference before th
     const message = await runExport(args('--dry-run'));
 
     expect(message).toBeUndefined();
-    expect(infoSpy.mock.calls.map((c) => String(c[0]))).toContain(
-      '--dry-run: no CloudFormation changeset will be created.'
-    );
+    const info = infoSpy.mock.calls.map((c) => String(c[0]));
+    expect(info).toContain('--dry-run: no CloudFormation changeset will be created.');
+    // The dry run lists the position it would write, never the value.
+    const listed = info.find((l) => l.startsWith('Phase 1 writes the value cdkd state records'));
+    expect(listed).toContain('Fn: QueueName (reads Deployment.DestinationBucketArn)');
+    expect(listed).not.toContain('q-name');
   });
 });

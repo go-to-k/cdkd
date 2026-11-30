@@ -54,7 +54,11 @@ import {
   rowIdent,
 } from './render.js';
 import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './import-plan.js';
-import { phase1ReferenceRefusalMessage, phase1ReferenceRefusals } from './phase1-references.js';
+import {
+  phase1ReferencePlan,
+  phase1ReferenceRefusalMessage,
+  phase1SubstitutionsMessage,
+} from './phase1-references.js';
 import {
   parseParameterOverrides,
   resolveTemplateParameters,
@@ -414,13 +418,17 @@ export async function exportCommand(
     if (missingSsmMessage !== undefined) throw new Error(missingSsmMessage);
     // go-to-k/cdkd#7445: a property of an import reading a resource phase 1
     // leaves out takes the recorded value; refuse here what cannot.
-    const referenceRefusals = phase1ReferenceRefusals(
+    const referencePlan = phase1ReferencePlan(
       template,
       phase1Imports.map((p) => p.logicalId),
       state.resources
     );
-    if (referenceRefusals.length > 0) {
-      throw new Error(phase1ReferenceRefusalMessage(referenceRefusals));
+    if (referencePlan.refusals.length > 0) {
+      throw new Error(phase1ReferenceRefusalMessage(referencePlan.refusals));
+    }
+    // A real run announces them as it builds the template.
+    if (options.dryRun && referencePlan.substitutions.length > 0) {
+      logger.info(phase1SubstitutionsMessage(referencePlan.substitutions, 'Phase 1'));
     }
 
     // Acquire the lock before any AWS write. Dry-run skips the lock so it

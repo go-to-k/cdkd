@@ -6,7 +6,23 @@
  * an IMPORT template naming an undeclared resource. A position with no
  * recorded value, or a secret-derived one, is refused before the lock.
  */
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+const infoSpy = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/utils/logger.js', () => ({
+  getLogger: () => ({
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: infoSpy,
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  }),
+}));
+
+beforeEach(() => {
+  infoSpy.mockReset();
+});
 import {
   filterTemplateForImport,
   nestedRowWithPhase1References,
@@ -101,14 +117,14 @@ describe('the phase-1 template writes the recorded value for a reference to an o
     const t = {
       Resources: {
         Policy: { Type: 'AWS::IAM::Policy', Properties: {} },
-        Deployment: { Type: 'Custom::X', Properties: {} },
+        Deployment: { Type: 'Custom::CDKBucketDeployment', Properties: {} },
         Fn: {
           Type: 'AWS::Lambda::Function',
           Properties: {
             Environment: {
               Variables: {
-                SUB: { 'Fn::Sub': 'arn:${Deployment.Arn}/x' },
-                DOT: { 'Fn::GetAtt': 'Deployment.Arn' },
+                SUB: { 'Fn::Sub': 'arn:${Deployment.DestinationBucketArn}/x' },
+                DOT: { 'Fn::GetAtt': 'Deployment.DestinationBucketArn' },
                 BOUND: { 'Fn::Sub': ['${Deployment}', { Deployment: 'v' }] },
               },
             },
@@ -119,7 +135,7 @@ describe('the phase-1 template writes the recorded value for a reference to an o
     };
     const rec = records(undefined, {
       Policy: { physicalId: 'pol', resourceType: 'AWS::IAM::Policy', properties: {} },
-      Deployment: { physicalId: 'd', resourceType: 'Custom::X', properties: {}, attributes: { Arn: 'a' } },
+      Deployment: { physicalId: 'd', resourceType: 'Custom::CDKBucketDeployment', properties: {}, attributes: { DestinationBucketArn: 'a' } },
       Fn: {
         physicalId: 'fn',
         resourceType: 'AWS::Lambda::Function',
@@ -146,6 +162,74 @@ describe('the phase-1 template writes the recorded value for a reference to an o
     expect(phase1ReferenceRefusals(t, ['Fn'], rec)).toEqual([]);
   });
 
+  it('walks a list element by element only while the record lines up with it', () => {
+    const tpl = (layers: unknown[]) => ({
+      Resources: {
+        Deployment: { Type: 'Custom::X', Properties: {} },
+        Fn: { Type: 'AWS::Lambda::Function', Properties: { Layers: layers } },
+      },
+    });
+    const rec = (layers: unknown[]) => ({
+      Deployment: { physicalId: 'd', resourceType: 'Custom::X', properties: {} },
+      Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function', properties: { Layers: layers } },
+    });
+    const run = (layers: unknown[], recorded: unknown[]) =>
+      fnProperties(
+        filterTemplateForImport(tpl(layers), [entry('Fn', 'AWS::Lambda::Function')], false, rec(recorded))
+      )['Layers'];
+    // Same length, but an element may have resolved to nothing: the indexes
+    // need not line up, so the list is replaced whole.
+    const maybe = { 'Fn::If': ['C', 'l', { Ref: 'AWS::NoValue' }] };
+    expect(run([maybe, 'b', { Ref: 'Deployment' }], ['b', 'd', 'extra'])).toEqual(['b', 'd', 'extra']);
+    // No such element, but the lengths differ: replaced whole too.
+    expect(run(['a', { Ref: 'Deployment' }], ['a-rec', 'd', 'x'])).toEqual(['a-rec', 'd', 'x']);
+    // Aligned: only the reference's element takes the recorded value.
+    expect(run(['a', { Ref: 'Deployment' }], ['a-rec', 'd'])).toEqual(['a', 'd']);
+  });
+
+  it('follows references inside an Fn::Sub variable map and an Fn::GetAtt argument', () => {
+    const t = {
+      Resources: {
+        Deployment: { Type: 'Custom::X', Properties: {} },
+        Fn: {
+          Type: 'AWS::Lambda::Function',
+          Properties: {
+            Environment: {
+              Variables: {
+                SUBVAR: { 'Fn::Sub': ['x-${V}', { V: { Ref: 'Deployment' } }] },
+                ATTR: { 'Fn::GetAtt': ['Fn', { Ref: 'Deployment' }] },
+              },
+            },
+          },
+        },
+      },
+    };
+    const rec = {
+      Deployment: { physicalId: 'd', resourceType: 'Custom::X', properties: {} },
+      Fn: {
+        physicalId: 'fn',
+        resourceType: 'AWS::Lambda::Function',
+        properties: { Environment: { Variables: { SUBVAR: 'x-d', ATTR: 'v' } } },
+      },
+    };
+    const out = filterTemplateForImport(t, [entry('Fn', 'AWS::Lambda::Function')], false, rec);
+    expect(fnProperties(out)).toEqual({ Environment: { Variables: { SUBVAR: 'x-d', ATTR: 'v' } } });
+  });
+
+  it('announces the substitutions once, on the pass that owns the message', () => {
+    const t = template({ BUCKET: DEPLOYED_BUCKET_NAME });
+    const rec = records({ BUCKET: 'deployed-bucket' });
+    filterTemplateForImport(t, PHASE1, false, rec);
+    expect(infoSpy).not.toHaveBeenCalled();
+    filterTemplateForImport(t, PHASE1, true, rec);
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    expect(String(infoSpy.mock.calls[0]![0])).toContain(
+      'Fn: Environment.Variables.BUCKET (reads Deployment.DestinationBucketArn)'
+    );
+    // The value itself is never printed.
+    expect(String(infoSpy.mock.calls[0]![0])).not.toContain('deployed-bucket');
+  });
+
   it('replaces a list whole when the record does not line up with it', () => {
     const t = {
       Resources: {
@@ -170,7 +254,7 @@ describe('the phase-1 template writes the recorded value for a reference to an o
     const t = {
       Resources: {
         Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'u' } },
-        Deployment: { Type: 'Custom::X', Properties: {} },
+        Deployment: { Type: 'Custom::CDKBucketDeployment', Properties: {} },
         Fn: {
           Type: 'AWS::Lambda::Function',
           Properties: {
@@ -179,7 +263,7 @@ describe('the phase-1 template writes the recorded value for a reference to an o
         },
         Child2: {
           Type: 'AWS::CloudFormation::Stack',
-          Properties: { TemplateURL: 'u', Parameters: { P: { 'Fn::GetAtt': ['Deployment', 'Arn'] } } },
+          Properties: { TemplateURL: 'u', Parameters: { P: { 'Fn::GetAtt': ['Deployment', 'DestinationBucketArn'] } } },
         },
       },
     };
@@ -195,7 +279,7 @@ describe('the phase-1 template writes the recorded value for a reference to an o
         resourceType: 'AWS::CloudFormation::Stack',
         properties: { TemplateURL: 'u', Parameters: { P: 'arn-d' } },
       },
-      Deployment: { physicalId: 'd', resourceType: 'Custom::X', properties: {}, attributes: { Arn: 'arn-d' } },
+      Deployment: { physicalId: 'd', resourceType: 'Custom::CDKBucketDeployment', properties: {}, attributes: { DestinationBucketArn: 'arn-d' } },
       Fn: {
         physicalId: 'fn',
         resourceType: 'AWS::Lambda::Function',
@@ -217,9 +301,38 @@ describe('the phase-1 template writes the recorded value for a reference to an o
     expect(phase1ReferenceRefusals(t, ['Fn'], rec, ['Child', 'Child2'])).toEqual([]);
   });
 
+  it('does not pre-judge the row keys Phase 1B replaces (TemplateURL, Tags)', () => {
+    const t = {
+      Resources: {
+        Deployment: { Type: 'Custom::CDKBucketDeployment', Properties: {} },
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: {
+            TemplateURL: { 'Fn::Sub': 'https://x/${Deployment}' },
+            Tags: [{ Key: 'k', Value: { Ref: 'Deployment' } }],
+          },
+        },
+      },
+    };
+    const rec = {
+      Deployment: { physicalId: 'd', resourceType: 'Custom::CDKBucketDeployment', properties: {} },
+      // The nested-stack record keeps neither key.
+      Child: { physicalId: 'c', resourceType: 'AWS::CloudFormation::Stack', properties: {} },
+    };
+    expect(phase1ReferenceRefusals(t, [], rec, ['Child'])).toEqual([]);
+    // Any other row key is judged.
+    const withParams = structuredClone(t) as typeof t & {
+      Resources: { Child: { Properties: Record<string, unknown> } };
+    };
+    withParams.Resources.Child.Properties['Parameters'] = { P: { Ref: 'Deployment' } };
+    expect(phase1ReferenceRefusals(withParams, [], rec, ['Child'])).toMatchObject([
+      { logicalId: 'Child', path: ['Parameters'], reason: 'cdkd state records no value at this position' },
+    ]);
+  });
+
   it('writes nothing when no record set is passed (the identifier-overlay callers)', () => {
     const t = template({ BUCKET: DEPLOYED_BUCKET_NAME });
-    const out = filterTemplateForImport(t, PHASE1, false);
+    const out = filterTemplateForImport(t, PHASE1, false, undefined);
     expect(fnProperties(out)['Environment']).toEqual({ Variables: { BUCKET: DEPLOYED_BUCKET_NAME } });
   });
 });
@@ -273,6 +386,70 @@ describe('a position cdkd cannot write is refused before the lock', () => {
     );
   });
 
+  it("when the property's template reads a NoEcho parameter or a dynamic reference, whatever an older record says", () => {
+    // A record written before cdkd positioned NoEcho values holds the
+    // plaintext with no provenance mark.
+    for (const [value, extra, reason] of [
+      [
+        { 'Fn::Join': ['-', [{ Ref: 'Secret' }, DEPLOYED_BUCKET_NAME]] },
+        { Parameters: { Secret: { Type: 'String', NoEcho: true } } },
+        'the property reads a NoEcho parameter',
+      ],
+      [
+        { 'Fn::Sub': ['${S}-${B}', { S: '{{resolve:secretsmanager:s}}', B: DEPLOYED_BUCKET_NAME }] },
+        {},
+        'the property reads a dynamic reference',
+      ],
+    ] as const) {
+      const t = { ...template({ BUCKET: value }), ...extra };
+      expect(refuse(t, records({ BUCKET: 'plaintext-deployed-bucket' })).reason).toBe(reason);
+    }
+    // A parameter without NoEcho is no reason.
+    const plain = {
+      ...template({ BUCKET: { 'Fn::Join': ['-', [{ Ref: 'Stage' }, DEPLOYED_BUCKET_NAME]] } }),
+      Parameters: { Stage: { Type: 'String' } },
+    };
+    expect(phase1ReferenceRefusals(plain, ['Site', 'Fn'], records({ BUCKET: 'prod-b' }))).toEqual([]);
+  });
+
+  it('when the recorded property carries a masked-property fingerprint', () => {
+    const rec = records(undefined, {
+      Fn: {
+        physicalId: 'fn',
+        resourceType: 'AWS::Lambda::Function',
+        properties: { Environment: { Variables: { BUCKET: 'deployed-bucket' } } },
+        maskedPropertyFingerprints: { Environment: 'sha256:x' },
+      },
+    });
+    expect(refuse(template({ BUCKET: DEPLOYED_BUCKET_NAME }), rec).reason).toBe(
+      'cdkd state records the property as secret-derived, or cannot tell'
+    );
+  });
+
+  it("when a Ref names a resource whose name is derived from a secret", () => {
+    const t = {
+      Resources: {
+        Site: { Type: 'AWS::S3::Bucket', Properties: {} },
+        Policy: { Type: 'AWS::IAM::Policy', Properties: {} },
+        Fn: {
+          Type: 'AWS::Lambda::Function',
+          Properties: { Environment: { Variables: { P: { Ref: 'Policy' } } } },
+        },
+      },
+    };
+    const rec = records(
+      { P: 'secret-policy' },
+      {
+        Policy: {
+          physicalId: 'secret-policy',
+          resourceType: 'AWS::IAM::Policy',
+          properties: { PolicyName: '{{resolve:secretsmanager:name}}' },
+        },
+      }
+    );
+    expect(refuse(t, rec).reason).toBe("the referenced resource's name is derived from a secret");
+  });
+
   it('when the referenced record marks the attribute secret', () => {
     const t = template({ BUCKET: DEPLOYED_BUCKET_NAME });
     const fnRecord = { BUCKET: 'deployed-bucket' };
@@ -308,6 +485,27 @@ describe('a position cdkd cannot write is refused before the lock', () => {
     ).toBe('the attribute is credential-bearing');
   });
 
+  it("when it reads a custom resource's attribute outside a known handler's", () => {
+    // `AwsCustomResource.getResponseField('Parameter.Value')` over an
+    // `SSM.getParameter` WithDecryption call: the decrypted value, unmarked.
+    const t = template({ VALUE: { 'Fn::GetAtt': ['Deployment', 'Parameter.Value'] } });
+    const rec = records(
+      { VALUE: 'decrypted' },
+      {
+        Deployment: {
+          physicalId: 'dep',
+          resourceType: 'Custom::AWS',
+          properties: {},
+          attributes: { 'Parameter.Value': 'decrypted' },
+        },
+      }
+    );
+    expect(refuse(t, rec).reason).toMatch(/^a custom resource's attribute is whatever its handler returned/);
+    // A Ref to the same resource (its physical id) is written.
+    const ref = template({ ID: { Ref: 'Deployment' } });
+    expect(phase1ReferenceRefusals(ref, ['Site', 'Fn'], records({ ID: 'dep' }))).toEqual([]);
+  });
+
   it("when the referenced resource's identifier is a credential", () => {
     const t = {
       Resources: {
@@ -330,6 +528,32 @@ describe('a position cdkd cannot write is refused before the lock', () => {
       }
     );
     expect(refuse(t, rec).reason).toBe("the referenced resource's identifier is a credential");
+  });
+
+  it('when the resource itself has no record', () => {
+    const rec = records({ BUCKET: 'deployed-bucket' }) as Record<string, unknown>;
+    delete rec['Fn'];
+    expect(refuse(template({ BUCKET: DEPLOYED_BUCKET_NAME }), rec).reason).toBe(
+      'cdkd state holds no record of the resource'
+    );
+  });
+
+  it('when a secret-derived name is recorded under the attribute\'s top-level key', () => {
+    // A nested-stack row (Phase 1A omits it) naming the child output's key.
+    const t = template({ OUT: { 'Fn::GetAtt': ['Deployment', 'Outputs.Name'] } });
+    const rec = records(
+      { OUT: 'o' },
+      {
+        Deployment: {
+          physicalId: 'dep',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: {},
+          attributes: { 'Outputs.Name': 'o' },
+          secretNamedAttributes: ['Outputs'],
+        },
+      }
+    );
+    expect(refuse(t, rec).reason).toBe('the attribute holds a secret-derived name');
   });
 
   it('when the referenced resource has no record', () => {

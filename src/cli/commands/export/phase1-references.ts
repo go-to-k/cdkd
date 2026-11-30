@@ -1,6 +1,13 @@
-import { recordedSecrecyOf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  mentionsDynamicReference,
+  recordedSecrecyOf,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho.js';
+import { secretNameNeedlesOf } from '../../../deployment/secret-name-needles.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { secretPhysicalIdSegment } from '../../../provisioning/secret-physical-id.js';
 import { isSecretValuedAttribute, isSensitiveAttributeName } from '../../../utils/stringify.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import { displayIdent } from '../../../utils/display-safe.js';
 import { rowIdent } from './render.js';
 
@@ -33,8 +40,9 @@ import { rowIdent } from './render.js';
  *   (`recordedSecrecyOf` on its top-level key, which errs toward masked);
  * - the referenced record marks the value secret: a credential-carrying
  *   physical id, a credential-named or secret-valued attribute, an attribute
- *   declared `NoEcho` or holding a secret-derived name, or one whose recorded
- *   value is masked. A template is readable by `cloudformation:GetTemplate`,
+ *   declared `NoEcho` or holding a secret-derived name, one whose recorded
+ *   value is masked, or a custom resource's attribute outside
+ *   {@link KNOWN_HANDLER_ATTRIBUTES}. A template is readable by `cloudformation:GetTemplate`,
  *   so no secret-derived value is ever written into one.
  */
 
@@ -171,6 +179,26 @@ function omittedReferences(
   return found;
 }
 
+/**
+ * The custom-resource attributes whose handler is CDK's own and whose value is
+ * never a secret. A custom resource's `Data` certifies nothing: a handler not
+ * answering `NoEcho` leaves no mark in state, and `AwsCustomResource`'s
+ * `getResponseField` returns whatever the SDK call answered (an
+ * `SSM.getParameter` `WithDecryption` value, a `SecretsManager` secret). So
+ * every other custom-resource attribute is refused, as `cdkd orphan` refuses
+ * to splice one (`secretDerivedLiveAttribute`).
+ */
+const KNOWN_HANDLER_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
+  // `BucketDeployment.deployedBucket`: the destination bucket's ARN.
+  'Custom::CDKBucketDeployment': ['DestinationBucketArn'],
+};
+
+function servedByKnownHandler(type: string, attribute: string): boolean {
+  return Object.hasOwn(KNOWN_HANDLER_ATTRIBUTES, type)
+    ? KNOWN_HANDLER_ATTRIBUTES[type]!.includes(attribute)
+    : false;
+}
+
 /** Why the referenced record marks the value of `ref` secret, or `undefined`. */
 function secretReferenceReason(records: Records, ref: Phase1Reference): string | undefined {
   const raw = Object.hasOwn(records, ref.target) ? records[ref.target] : undefined;
@@ -179,13 +207,27 @@ function secretReferenceReason(records: Records, ref: Phase1Reference): string |
   if (secretPhysicalIdSegment(record.resourceType, record.physicalId) !== undefined) {
     return "the referenced resource's identifier is a credential";
   }
-  if (ref.attribute === 'Ref') return undefined;
+  if (ref.attribute === 'Ref') {
+    // A name minted from a secret (go-to-k/cdkd#3869): its record keeps it
+    // log-masked only, and a template is no log.
+    const needles = secretNameNeedlesOf(ref.target, record, undefined);
+    return needles !== undefined && needles.size > 0
+      ? "the referenced resource's name is derived from a secret"
+      : undefined;
+  }
   if (ref.attribute === '') return 'the attribute name is not a literal';
   const attribute = ref.attribute;
   const top = attribute.split('.')[0]!;
   const type = typeof record.resourceType === 'string' ? record.resourceType : undefined;
   if (isSensitiveAttributeName(attribute) || isSecretValuedAttribute(type, attribute)) {
     return 'the attribute is credential-bearing';
+  }
+  if (type !== undefined && isCustomResourceType(type) && !servedByKnownHandler(type, attribute)) {
+    return (
+      "a custom resource's attribute is whatever its handler returned (an AwsCustomResource " +
+      'can return a decrypted parameter or secret), and only the attributes of handlers cdkd ' +
+      'knows are written'
+    );
   }
   const names = record.secretNamedAttributes;
   if (Array.isArray(names) && (names.includes(attribute) || names.includes(top))) {
@@ -199,12 +241,33 @@ function secretReferenceReason(records: Records, ref: Phase1Reference): string |
   return undefined;
 }
 
-/** Why the recorded value at `path` of `record` must not be written, or `undefined`. */
-function ownPositionRefusal(record: RecordLike, path: Array<string | number>): string | undefined {
+/**
+ * Why the recorded value at `path` of `record` must not be written, or
+ * `undefined`. The record's provenance answers for a record this cdkd wrote;
+ * the TEMPLATE answers for one an older cdkd wrote before it positioned
+ * `NoEcho` values (`noEchoLeaves`, v11) or redacted references: a top-level
+ * property whose template reads a `NoEcho` parameter or a dynamic reference
+ * is refused whatever the record says.
+ */
+function ownPositionRefusal(
+  record: RecordLike,
+  path: Array<string | number>,
+  templateProperty: unknown,
+  noEchoParameters: ReadonlySet<string>
+): string | undefined {
   const top = path[0];
   if (typeof top !== 'string') return 'the property is not a key of the resource';
   if (recordedSecrecyOf(record, { field: 'properties', key: top }) !== 'clear') {
     return 'cdkd state records the property as secret-derived, or cannot tell';
+  }
+  if (
+    noEchoParameters.size > 0 &&
+    omittedReferences(templateProperty, (name) => noEchoParameters.has(name)).length > 0
+  ) {
+    return 'the property reads a NoEcho parameter';
+  }
+  if (mentionsDynamicReference(JSON.stringify(templateProperty) ?? '')) {
+    return 'the property reads a dynamic reference';
   }
   return undefined;
 }
@@ -228,7 +291,8 @@ export function substitutePhase1References(
   properties: unknown,
   record: unknown,
   records: Records,
-  isOmitted: (logicalId: string) => boolean
+  isOmitted: (logicalId: string) => boolean,
+  noEchoParameters: ReadonlySet<string>
 ): WalkOutcome {
   const outcome: WalkOutcome = { value: properties, substitutions: [], refusals: [] };
   if (omittedReferences(properties, isOmitted).length === 0) return outcome;
@@ -245,7 +309,12 @@ export function substitutePhase1References(
     if (own === undefined) reason = 'cdkd state holds no record of the resource';
     else if (path.length === 0) reason = 'the whole Properties block is an intrinsic';
     else if (!recorded.present) reason = 'cdkd state records no value at this position';
-    reason ??= ownPositionRefusal(own!, path);
+    reason ??= ownPositionRefusal(
+      own!,
+      path,
+      isPlainObject(properties) ? properties[path[0] as string] : undefined,
+      noEchoParameters
+    );
     for (const ref of references) {
       if (reason !== undefined) break;
       reason = secretReferenceReason(records, ref);
@@ -337,6 +406,11 @@ export function renderPhase1Substitution(substitution: Phase1Substitution): stri
   );
 }
 
+/** The `NoEcho` parameter names `template` declares. */
+export function noEchoParametersOf(template: Record<string, unknown>): ReadonlySet<string> {
+  return noEchoParameterNamesOf(template as Pick<CloudFormationTemplate, 'Parameters'>);
+}
+
 /** The resources of `template` the phase-1 template omits, as a predicate. */
 export function omittedFromPhase1(
   template: Record<string, unknown>,
@@ -348,42 +422,97 @@ export function omittedFromPhase1(
 }
 
 /**
- * Every position of the phase-1 templates cdkd cannot write
- * (go-to-k/cdkd#7445), asked before the lock so the export stops before any
- * AWS write. The leaf imports are judged against a template carrying only
- * them (the single-stack IMPORT, the nested path's Phase 1A, whose copies
- * Phase 1B repeats verbatim); the nested-stack rows Phase 1B adds back are
- * judged against the imports plus the rows.
+ * The keys of a nested-stack row Phase 1B replaces before submitting it
+ * (`injectRetainAndRewriteTemplateUrl`: the uploaded child template, and the
+ * child's live tags whenever it has any), so the pre-flight does not judge
+ * the synthesized values there. A row whose child has no tags keeps its
+ * `Tags`, and a reference there is still refused, at Phase 1B.
  */
+const ROW_KEYS_REWRITTEN_BY_PHASE_1B = ['TemplateURL', 'Tags'];
+
+/** What the phase-1 templates will write in place of references, and what they cannot. */
+export interface Phase1ReferencePlan {
+  substitutions: Phase1Substitution[];
+  refusals: TypedPhase1ReferenceRefusal[];
+}
+
+/**
+ * Every position of the phase-1 templates cdkd will write, or cannot
+ * (go-to-k/cdkd#7445), asked before any change set (and, on the single-stack
+ * path, before the lock) so the export stops before any AWS write, and a
+ * `--dry-run` lists both. The leaf imports are judged against a template
+ * carrying only them (the single-stack IMPORT, the nested path's Phase 1A,
+ * whose copies Phase 1B repeats verbatim); the nested-stack rows Phase 1B adds
+ * back are judged against the imports plus the rows.
+ */
+export function phase1ReferencePlan(
+  template: Record<string, unknown>,
+  importedLogicalIds: readonly string[],
+  records: Records,
+  nestedRowLogicalIds: readonly string[] = []
+): Phase1ReferencePlan {
+  const plan: Phase1ReferencePlan = { substitutions: [], refusals: [] };
+  const resources = template['Resources'];
+  if (!isPlainObject(resources)) return plan;
+  const noEchoParameters = noEchoParametersOf(template);
+  const judge = (
+    logicalIds: readonly string[],
+    kept: ReadonlySet<string>,
+    skippedKeys: readonly string[]
+  ): void => {
+    const isOmitted = omittedFromPhase1(template, kept);
+    for (const logicalId of logicalIds) {
+      const resource = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+      if (!isPlainObject(resource)) continue;
+      const record = Object.hasOwn(records, logicalId) ? records[logicalId] : undefined;
+      let properties = resource['Properties'];
+      if (skippedKeys.length > 0 && isPlainObject(properties)) {
+        properties = Object.fromEntries(
+          Object.entries(properties).filter(([key]) => !skippedKeys.includes(key))
+        );
+      }
+      const outcome = substitutePhase1References(
+        logicalId,
+        properties,
+        record,
+        records,
+        isOmitted,
+        noEchoParameters
+      );
+      const resourceType = typeof resource['Type'] === 'string' ? resource['Type'] : '';
+      plan.substitutions.push(...outcome.substitutions);
+      for (const refusal of outcome.refusals) plan.refusals.push({ ...refusal, resourceType });
+    }
+  };
+  judge(importedLogicalIds, new Set(importedLogicalIds), []);
+  judge(
+    nestedRowLogicalIds,
+    new Set([...importedLogicalIds, ...nestedRowLogicalIds]),
+    ROW_KEYS_REWRITTEN_BY_PHASE_1B
+  );
+  return plan;
+}
+
+/** {@link phase1ReferencePlan}'s refusals alone. */
 export function phase1ReferenceRefusals(
   template: Record<string, unknown>,
   importedLogicalIds: readonly string[],
   records: Records,
   nestedRowLogicalIds: readonly string[] = []
 ): TypedPhase1ReferenceRefusal[] {
-  const resources = template['Resources'];
-  if (!isPlainObject(resources)) return [];
-  const out: TypedPhase1ReferenceRefusal[] = [];
-  const judge = (logicalIds: readonly string[], kept: ReadonlySet<string>): void => {
-    const isOmitted = omittedFromPhase1(template, kept);
-    for (const logicalId of logicalIds) {
-      const resource = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
-      if (!isPlainObject(resource)) continue;
-      const record = Object.hasOwn(records, logicalId) ? records[logicalId] : undefined;
-      const { refusals } = substitutePhase1References(
-        logicalId,
-        resource['Properties'],
-        record,
-        records,
-        isOmitted
-      );
-      const type = typeof resource['Type'] === 'string' ? resource['Type'] : '';
-      for (const refusal of refusals) out.push({ ...refusal, resourceType: type });
-    }
-  };
-  judge(importedLogicalIds, new Set(importedLogicalIds));
-  judge(nestedRowLogicalIds, new Set([...importedLogicalIds, ...nestedRowLogicalIds]));
-  return out;
+  return phase1ReferencePlan(template, importedLogicalIds, records, nestedRowLogicalIds).refusals;
+}
+
+/** The info block naming each substituted position (never a value). */
+export function phase1SubstitutionsMessage(
+  substitutions: readonly Phase1Substitution[],
+  phase: string
+): string {
+  return (
+    `${phase} writes the value cdkd state records in place of ${substitutions.length} ` +
+    `reference(s) to resources its IMPORT template leaves out (phase 2 puts each back):\n` +
+    substitutions.map(renderPhase1Substitution).join('\n')
+  );
 }
 
 /** The refusal block {@link phase1ReferenceRefusals} found, as one error message. */

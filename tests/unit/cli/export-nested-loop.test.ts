@@ -1200,7 +1200,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
   });
 
   describe('a property reading a resource Phase 1A / 1B leaves out (go-to-k/cdkd#7445)', () => {
-    function fixture(child2Parameters: Record<string, unknown>) {
+    function fixture(child2Parameters: Record<string, unknown>, parentTagsRecorded = true) {
       const childPath = writeFixture('Child.nested.template.json', {
         Resources: {
           ChildBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'child-bucket-456' } },
@@ -1216,19 +1216,21 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
         region: 'us-east-1',
         resources: {
           ParentBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'parent-bucket-789' },
-          Seed: { resourceType: 'Custom::Seed', physicalId: 'seed-1' },
+          Seed: { resourceType: 'Custom::CDKBucketDeployment', physicalId: 'seed-1' },
           Child: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:...' },
           Child2: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:2' },
         },
       });
       root.resources['ParentBucket']!.properties = {
         BucketName: 'parent-bucket-789',
-        Tags: [
-          { Key: 'seed', Value: 'seed-name' },
-          { Key: 'child', Value: 'child-out' },
-        ],
+        ...(parentTagsRecorded && {
+          Tags: [
+            { Key: 'seed', Value: 'seed-name' },
+            { Key: 'child', Value: 'child-out' },
+          ],
+        }),
       };
-      root.resources['Seed']!.attributes = { Name: 'seed-name' };
+      root.resources['Seed']!.attributes = { DestinationBucketArn: 'seed-name' };
       root.resources['Child']!.attributes = { 'Outputs.Out': 'child-out' };
       root.resources['Child2']!.properties = child2Parameters;
       const child = makeState({
@@ -1252,7 +1254,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
       });
       const { manager: lockManager } = buildLockManager();
       const { client: cfnClient, calls } = buildCfnClient();
-      const seedName = { 'Fn::GetAtt': ['Seed', 'Name'] };
+      const seedName = { 'Fn::GetAtt': ['Seed', 'DestinationBucketArn'] };
       const rootTemplate = {
         Resources: {
           ParentBucket: {
@@ -1265,7 +1267,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
               ],
             },
           },
-          Seed: { Type: 'Custom::Seed', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+          Seed: { Type: 'Custom::CDKBucketDeployment', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
           Child: {
             Type: 'AWS::CloudFormation::Stack',
             Properties: { TemplateURL: 'https://cdk-asset/.../Child.template.json' },
@@ -1340,10 +1342,20 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
       expect(bodies[2]!.Resources['Child2']!.Properties!['Parameters']).toEqual({ P: seedName });
     });
 
+    it("refuses before any changeset when a parent leaf's reference has no recorded value", async () => {
+      // The child stacks are IMPORTed before their parent's Phase 1A, so a
+      // refusal left to the template build would leave the tree half-migrated.
+      const { run, calls } = fixture({ Parameters: { P: 'seed-name' } }, false);
+      await expect(run()).rejects.toThrow(
+        /ParentBucket \(AWS::S3::Bucket\): Tags reads Seed\.DestinationBucketArn, Child\.Outputs\.Out/
+      );
+      expect(calls.filter((c) => c.name === 'CreateChangeSet')).toEqual([]);
+    });
+
     it('refuses before any changeset when a row parameter has no recorded value', async () => {
       const { run, calls } = fixture({});
       await expect(run()).rejects.toThrow(
-        /Child2 \(AWS::CloudFormation::Stack\): Parameters reads Seed\.Name, which the phase-1 IMPORT template leaves out/
+        /Child2 \(AWS::CloudFormation::Stack\): Parameters reads Seed\.DestinationBucketArn, which the phase-1 IMPORT template leaves out/
       );
       expect(calls.filter((c) => c.name === 'CreateChangeSet')).toEqual([]);
     });
