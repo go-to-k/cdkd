@@ -1381,6 +1381,96 @@ describe('cdkd import', () => {
     }
   });
 
+  describe("a removed resource named from a NoEcho attribute whose import fails (#7422)", () => {
+    const SECRET_NAME = 'hunter2-literal-name';
+    const goneArn = `arn:aws:sns:us-east-1:123:${SECRET_NAME}`;
+    const cr = { Type: 'Custom::Maker', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123:function:f' } };
+    const deployedRows = {
+      Cr: cr,
+      Gone: { Type: 'AWS::SNS::Topic', Properties: { TopicName: { 'Fn::GetAtt': ['Cr', 'Name'] } } },
+    };
+    const failGone = (): void => {
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { logicalId: string; knownPhysicalId?: string }) => {
+          if (input.logicalId === 'Gone') throw new Error(`Topic ${SECRET_NAME} not found (${goneArn})`);
+          return { physicalId: input.knownPhysicalId ?? 'none', attributes: {} };
+        }),
+      });
+    };
+    const printed = (): string =>
+      [...errorSpy.mock.calls, ...warnSpy.mock.calls].map((c) => c.map(String).join(' ')).join('\n');
+
+    it('prints the root row masked', async () => {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('P', template({ Cr: cr }))] });
+      failGone();
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([
+          ['Cr', 'cr'],
+          ['Gone', goneArn],
+        ]),
+        nested: new Map(),
+      });
+      mockReadDeployedTemplate.mockResolvedValue({ Resources: deployedRows });
+
+      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      expect(printed()).toContain('Failed to import Gone');
+      expect(printed()).not.toContain(SECRET_NAME);
+    });
+
+    it("prints a nested child's row masked", async () => {
+      const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-7422-nested-'));
+      try {
+        const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+        writeFileSync(childTemplatePath, JSON.stringify({ Resources: { Cr: cr } }));
+        mockSynthesize.mockResolvedValue({
+          stacks: [
+            {
+              ...stackInfo('P', template({ Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} } })),
+              nestedTemplates: { Child: childTemplatePath },
+            },
+          ],
+        });
+        failGone();
+        const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+        mockGetCfnResourceTree.mockResolvedValue({
+          stackName: 'P',
+          physicalId: 'P',
+          resources: new Map([['Child', childArn]]),
+          nested: new Map([
+            [
+              'Child',
+              {
+                stackName: childArn,
+                physicalId: childArn,
+                resources: new Map([
+                  ['Cr', 'cr'],
+                  ['Gone', goneArn],
+                ]),
+                nested: new Map(),
+              },
+            ],
+          ]),
+        });
+        mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+          args[1] === childArn
+            ? { Resources: deployedRows }
+            : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+        );
+
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+        expect(printed()).toContain('Failed to import Gone');
+        expect(printed()).not.toContain(SECRET_NAME);
+      } finally {
+        rmSync(tmpdirPath, { recursive: true, force: true });
+      }
+    });
+  });
+
   it("records a nested child's RENAMED resource once, under the new id (#7402)", async () => {
     const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-renamed-'));
     try {

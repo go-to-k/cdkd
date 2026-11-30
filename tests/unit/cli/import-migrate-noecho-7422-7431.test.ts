@@ -9,6 +9,9 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { planDeployedOnlyResources } from '../../../src/cli/commands/import/deployed-only.js';
+import { importOne } from '../../../src/cli/commands/import/import-one.js';
+import { getLogger } from '../../../src/utils/logger.js';
+import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import {
   deployedPropertiesBlocker,
   migrationNoEchoSources,
@@ -170,6 +173,13 @@ describe('the deployed overlay over a NoEcho source (#7431)', () => {
 
   it.each([
     ['a moved list element', { L: ['a', { Ref: 'DbPassword' }] }, { L: [SECRET] }, 'L.1'],
+    ['a numeric literal', { Pin: { Ref: 'DbPassword' } }, { Pin: 1234 }, 'Pin'],
+    [
+      'a parent of another kind',
+      { Config: { Password: { Ref: 'DbPassword' } } },
+      { Config: `password=${SECRET}` },
+      'Config.Password',
+    ],
     [
       'a renamed key',
       { Variables: { PASSWORD_V2: { Ref: 'DbPassword' } } },
@@ -195,6 +205,11 @@ describe('the deployed overlay over a NoEcho source (#7431)', () => {
       { V: { 'Fn::GetAtt': ['Cr', 'Value'] } },
     ],
     ['a read of an ordinary parameter', { V: { Ref: 'Stage' } }, { V: { Ref: 'DbPassword' } }],
+    [
+      'a NoEcho read added beside an edited sibling literal',
+      { Variables: { MODE: 'v1' } },
+      { Variables: { MODE: 'v2', EP: { 'Fn::GetAtt': ['Cr', 'Endpoint'] } } },
+    ],
   ])('admits %s where the code now reads a NoEcho source: no literal to record', (_label, deployedBag, synthBag) => {
     const deployed = tpl(
       {
@@ -265,5 +280,49 @@ describe('the deployed overlay over a NoEcho source (#7431)', () => {
     const text = warn.mock.calls.map((c) => String(c[0])).join('\n');
     expect(text).toContain('read a NoEcho value at Parameters.Password');
     expect(text).not.toContain(SECRET);
+  });
+});
+
+describe("a failed import of a deployed-only row whose id reads a secret (#7422, security review)", () => {
+  const failing = (overrideReadsSecret: boolean, id = `arn:aws:sns:us-east-1:111111111111:${SECRET}`) => {
+    const registry = {
+      hasProvider: () => true,
+      getProviderFor: () => ({
+        provider: {
+          import: () => {
+            throw new Error(`Topic ${id.split(':').pop()} does not exist (${id})`);
+          },
+        },
+        provisionedBy: 'sdk',
+      }),
+    } as unknown as ProviderRegistry;
+    return importOne({
+      logicalId: 'Gone',
+      resource: { Type: 'AWS::SNS::Topic', Properties: {} },
+      stackName: 'S',
+      region: 'us-east-1',
+      providerRegistry: registry,
+      override: id,
+      overrides: new Map(),
+      overrideFromCloudFormation: true,
+      overrideReadsSecret,
+    });
+  };
+
+  it.each([['an ARN', undefined], ['a bare name', `${SECRET}-topic`]])("masks the id (%s), and the name an ARN ends in, in AWS's error text", async (_label, id) => {
+    const error = vi.spyOn(getLogger(), 'error').mockImplementation(() => {});
+    const row = await failing(true, id);
+    const printed = error.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(row.outcome).toBe('failed');
+    expect(printed).toContain('Failed to import Gone');
+    expect(printed).not.toContain(SECRET);
+    expect(row.reason).not.toContain(SECRET);
+  });
+
+  it('prints it for a row whose id reads no secret', async () => {
+    const error = vi.spyOn(getLogger(), 'error').mockImplementation(() => {});
+    const row = await failing(false);
+    expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain(SECRET);
+    expect(row.reason).toContain(SECRET);
   });
 });

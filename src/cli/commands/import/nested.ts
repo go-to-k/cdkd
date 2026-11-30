@@ -458,6 +458,7 @@ export async function importNestedStackChildrenRecursive(args: {
           // `--resource` overrides are root-scoped: every child id is CloudFormation's.
           overrideFromCloudFormation: true,
           cloudFormationDeployedProperties: deployedPropertiesOf(childDeployedTemplate, logicalId),
+          overrideReadsSecret: childDeployedOnlyEntry.get(logicalId)?.idFromSecret === true,
         });
         dispatched.push(
           childDeployedOnlyEntry.has(logicalId)

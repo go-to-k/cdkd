@@ -355,6 +355,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         ...(deployedTemplate !== undefined && {
           cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),
         }),
+        overrideReadsSecret: deployedOnlyResource.get(logicalId)?.idFromSecret === true,
       });
       const removed = deployedOnlyResource.get(logicalId);
       return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;

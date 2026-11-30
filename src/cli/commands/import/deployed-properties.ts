@@ -372,7 +372,7 @@ export function migrationNoEchoSources(
         }
         if (!hasOwn(properties as Record<string, unknown>, attribute)) continue;
         // A cycle between rows reads nothing more.
-        const key = `${logicalId}\u0000${attribute}`;
+        const key = JSON.stringify([logicalId, attribute]);
         const verdict = known.get(key);
         if (verdict === true) return true;
         if (verdict === false || visiting.has(key)) continue;
@@ -412,7 +412,8 @@ function isIntrinsicNode(node: object): boolean {
 }
 
 /**
- * The literal strings a template node holds: every string leaf, apart from
+ * The literals a template node holds (each a JSON spelling, so a number and
+ * the string of its digits differ): every string, number or boolean leaf, apart from
  * the names an intrinsic looks up (a `Ref` target, `Fn::GetAtt` operands, an
  * `Fn::If` condition) and an `Fn::Sub` string's `${...}` variables. What a
  * deployed bag could hold a pasted-in secret as.
@@ -423,8 +424,9 @@ function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0
     out.add('\u0000unreadable');
     return out;
   }
-  if (typeof node === 'string') {
-    out.add(node);
+  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') {
+    // Typed: a numeric PIN is a literal too, and `1234` is not `"1234"`.
+    out.add(JSON.stringify(node));
     return out;
   }
   if (node === null || typeof node !== 'object') return out;
@@ -439,8 +441,9 @@ function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0
     if (key === 'Ref' || key === 'Fn::GetAtt') return out;
     if (key === 'Fn::Sub') {
       const [text, variables] = Array.isArray(arg) ? arg : [arg, undefined];
-      if (typeof text === 'string') out.add(text.replace(/\$\{[^}!][^}]*\}/g, '${}'));
-      else literalStringsOf(text, out, depth + 1);
+      if (typeof text === 'string') {
+        out.add(JSON.stringify(text.replace(/\$\{[^}!][^}]*\}/g, '${}')));
+      } else literalStringsOf(text, out, depth + 1);
       literalStringsOf(variables, out, depth + 1);
       return out;
     }
@@ -455,7 +458,7 @@ function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0
   return out;
 }
 
-/** Whether `deployed` holds a literal string `synth` does not. */
+/** Whether `deployed` holds a literal `synth` does not. */
 function holdsNewLiteral(deployed: unknown, synth: unknown): boolean {
   const known = literalStringsOf(synth);
   for (const literal of literalStringsOf(deployed)) if (!known.has(literal)) return true;
@@ -473,7 +476,8 @@ function holdsNewLiteral(deployed: unknown, synth: unknown): boolean {
  *    and reads no `NoEcho` source itself (a `Fn::Join` around the same
  *    custom-resource attribute is template text, not a pasted secret); or
  *    where nothing is deployed there (a renamed key, a shifted list) and the
- *    deployed parent holds such a literal.
+ *    deployed parent holds such a literal: under a key the code no longer
+ *    spells, or anywhere in a list or a parent of another kind.
  */
 function secretDowngradePath(
   synth: unknown,
@@ -504,10 +508,25 @@ function secretDowngradePath(
   }
   const deployedNode =
     deployed !== null && typeof deployed === 'object' ? (deployed as Record<string, unknown>) : {};
+  // Where the code added a NoEcho read, what the deployed parent could hold
+  // the secret in: its keys the code no longer spells (a renamed key), or the
+  // whole parent for a list (a shifted index) or a parent of another kind.
+  const sameKindObjects =
+    !Array.isArray(synth) &&
+    deployed !== null &&
+    typeof deployed === 'object' &&
+    !Array.isArray(deployed);
+  const unmatched = sameKindObjects
+    ? Object.fromEntries(
+        Object.entries(deployedNode).filter(
+          ([key]) => !hasOwn(synth as Record<string, unknown>, key)
+        )
+      )
+    : deployed;
   for (const [key, child] of Object.entries(synth as Record<string, unknown>)) {
     const childPath = path ? `${path}.${key}` : key;
     const next = hasOwn(deployedNode, key) ? deployedNode[key] : undefined;
-    if (next === undefined && readsNoEcho(child) && holdsNewLiteral(deployed, synth)) {
+    if (next === undefined && readsNoEcho(child) && holdsNewLiteral(unmatched, synth)) {
       return { path: childPath, kind: 'noecho' };
     }
     const found = secretDowngradePath(child, next, childPath, sources);
