@@ -309,9 +309,11 @@ describe('the automatic rollback re-creates a renamed replacement before its dep
       'create Fail',
     ]);
     // The rollback: no re-create, the old role is taken back as it is.
+    // Managed's old record depends on RoleDefaultPolicy: dependencies first,
+    // as CloudFormation's rollback (#7377).
     expect(calls.slice(forward.length)).toEqual([
-      `update Managed -> ${OLD_ROLE}`,
       `update RoleDefaultPolicy -> ${OLD_ROLE}`,
+      `update Managed -> ${OLD_ROLE}`,
       `delete Role ${NEW_ROLE}`,
     ]);
     expect(warned.filter((w) => w.includes('cannot be found'))).toEqual([]);
@@ -394,7 +396,7 @@ describe('the automatic rollback re-creates a renamed replacement before its dep
     provider.update.mockImplementation(async (...args: unknown[]) => {
       const out = await update(...args);
       // The rollback's first revert onto the old role: the user presses Ctrl-C.
-      if (calls.at(-1) === `update Managed -> ${OLD_ROLE}`) {
+      if (calls.at(-1) === `update RoleDefaultPolicy -> ${OLD_ROLE}`) {
         const registered = process.listeners('SIGINT').filter((l) => !before.has(l));
         expect(registered).toHaveLength(1);
         (registered[0] as () => void)();
@@ -404,7 +406,7 @@ describe('the automatic rollback re-creates a renamed replacement before its dep
     await expect(engine.deploy(STACK, template)).rejects.toThrow();
 
     const rollback = calls.slice(calls.indexOf('create Fail') + 1);
-    expect(rollback).toEqual([`update Managed -> ${OLD_ROLE}`]);
+    expect(rollback).toEqual([`update RoleDefaultPolicy -> ${OLD_ROLE}`]);
     // The new role is still the Role record, and the old one stays recorded.
     const saved = saveState.mock.calls.at(-1)![2] as StackState;
     expect(saved.resources['Role']!.physicalId).toBe(NEW_ROLE);

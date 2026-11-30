@@ -6,6 +6,7 @@ import {
 } from '../../analyzer/diff-calculator/shared.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
 import { isReplacementOp } from './plan/classify.js';
+import { opReach, type OpReach } from './plan/op-reach.js';
 import {
   mentionsMask,
   recordedSecrecyOf,
@@ -194,6 +195,7 @@ export function orderAfterRevisionReverts(
     if (values.length > 0) upstreams.set(op.logicalId, values);
   }
   if (upstreams.size === 0) return out;
+  const reach = opReach(ops, stateResources);
   for (let pass = 0; pass < out.length; pass++) {
     let moved = false;
     for (const op of [...out].reverse()) {
@@ -216,7 +218,7 @@ export function orderAfterRevisionReverts(
       });
       if (last <= from) continue;
       const between = out.slice(from + 1, last + 1);
-      if (blocksMove(between, op, deps, stateResources)) continue;
+      if (blocksMove(between, op, deps, reach)) continue;
       out.splice(from, 1);
       out.splice(last, 0, op);
       moved = true;
@@ -233,26 +235,24 @@ export function orderAfterRevisionReverts(
  * other than those upstreams: its reversal deletes the new copy at its slot
  * while the moved reader still names it. An in-place dependency keeps its id,
  * so reverting it before its reader is harmless and does not stop the move.
- * Shared with
+ * Both dependencies are read through `reach`, which walks records no op
+ * changed (go-to-k/cdkd#7377): a direct-only read misses an op depending on
+ * `op` through an unchanged record. Shared with
  * `orderAfterRegeneratedSecrets` (go-to-k/cdkd#7292, the same mechanism).
  */
 export function blocksMove(
   between: readonly CompletedOperation[],
   op: CompletedOperation,
   upstreams: ReadonlySet<string>,
-  stateResources: Record<string, ResourceState>
+  reach: OpReach
 ): boolean {
-  const own = Object.hasOwn(stateResources, op.logicalId)
-    ? stateResources[op.logicalId]
-    : undefined;
   return between.some(
     (other) =>
       isStandaloneInlinePolicyType(other.resourceType) ||
-      dependsOn(other.previousState, op.logicalId) ||
-      dependsOn(stateResources[other.logicalId], op.logicalId) ||
+      reach(other.logicalId).has(op.logicalId) ||
       (!upstreams.has(other.logicalId) &&
         isReplacementOp(other) &&
-        (dependsOn(op.previousState, other.logicalId) || dependsOn(own, other.logicalId)))
+        reach(op.logicalId).has(other.logicalId))
   );
 }
 
