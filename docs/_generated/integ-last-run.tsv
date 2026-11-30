@@ -575,11 +575,11 @@ stage-assets	2026-11-29T13:43:27Z	PASS	198	verify.sh	rc ok, orph clean; #7208 fu
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 state-destroy	2026-11-29T13:02:06Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
-stepfunctions	2026-11-29T12:59:38Z	PASS	68	verify.sh	rc ok, orph clean; #7208 full sweep
+stepfunctions	2026-11-30T16:53:46Z	PASS	186	verify.sh	rc ok, orph clean; #7420 running-execution delete-wait arm ran
 stepfunctions-logging	2026-11-29T11:16:09Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions-s3-definition	2026-11-29T12:56:59Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions-sync-managed-rule	2026-11-29T12:45:51Z	PASS	79	verify.sh	rc ok, orph clean; #7208 full sweep
-stream-delete-redeploy	2026-11-29T09:37:29Z	PASS	927	verify.sh	rc ok, orph clean; #7208 full sweep
+stream-delete-redeploy	2026-11-30T16:53:46Z	FAIL	1474	verify.sh	Phase 3a (#7420 consumer arm) ok; Phase 3e Firehose StopDeliveryStreamEncryption stuck DISABLING (AWS-side timeout), rc=1; orph clean
 subnet-mappublicip-removal	2026-11-29T12:51:34Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 superseded-sg-destroy-order	2026-11-29T10:08:25Z	PASS	589	verify.sh	rc ok, orph clean; #7208 full sweep
 superseded-stage-equal-id	2026-11-29T11:17:15Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
