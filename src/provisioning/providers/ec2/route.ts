@@ -26,6 +26,7 @@ import type {
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   EC2_ROUTE_ID_FORMAT,
+  narrowRevertRouteTargets,
   narrowRouteDestinations,
   routeMultipleDestinationsMessage,
   routeTargetParams,
@@ -308,6 +309,11 @@ export async function updateRoute(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  // go-to-k/cdkd#7356: a revert's bag can hold the live target beside the one
+  // it restores; only the restored one is sent.
+  if (context?.desiredFromAwsReadback === true) {
+    properties = narrowRevertRouteTargets(properties, previousProperties);
+  }
   this.logger.debug(`Updating Route ${logicalId}: ${physicalId}`);
   const maskSecrets: MaskerFn | undefined = context?.maskSecrets;
 

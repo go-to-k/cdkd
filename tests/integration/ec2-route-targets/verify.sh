@@ -19,6 +19,9 @@
 #      Also: the VPN gateway attachment's state record is the SDK provider's
 #      (`provisionedBy` sdk, physicalId `<vgwId>|<vpcId>`), AWS reports it
 #      `attached`, and the route through the VPN gateway exists.
+#   1a. Issue #7356: re-point the TGW route at the IGW out of band; `cdkd
+#      drift` reports it, `drift --revert` puts the TGW target back (before the
+#      fix AWS refused ReplaceRoute with both targets), and drift is clean.
 #   1b. OdbNetworkArn REJECTION PROBE (issue #5631, CDKD_TEST_ODB_PROBE=true):
 #      re-deploy the Phase 1 template plus a route targeting a well-formed but
 #      NONEXISTENT ODB network ARN. A read-back is impossible: the test account
@@ -386,6 +389,29 @@ esac
 echo "==> Phase 1: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after deploy"
+
+# --- Phase 1a: drift --revert of a target swapped to another KIND (#7356) ----
+# Re-point the TGW route at the IGW out of band. The revert's desired bag is the
+# AWS snapshot (GatewayId) with the recorded TransitGatewayId overlaid; before
+# #7356 ReplaceRoute received both and AWS refused it (InvalidParameterCombination).
+echo "==> Phase 1a: swap the TGW route's target to the IGW out of band, then drift --revert"
+aws ec2 replace-route --region "${REGION}" --route-table-id "${RTB_ID}" \
+  --destination-cidr-block 10.200.0.0/16 --gateway-id "${IGW_ID}"
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
+if [ "${DRIFT_RC}" != "1" ]; then
+  echo "FAIL: cdkd drift expected exit 1 (drift) after the out-of-band target swap, got ${DRIFT_RC}" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+SWAPPED_BACK="$(aws ec2 describe-route-tables --region "${REGION}" --route-table-ids "${RTB_ID}" \
+  --query "RouteTables[0].Routes[?DestinationCidrBlock=='10.200.0.0/16'].[TransitGatewayId,GatewayId] | [0]" --output text)"
+if [ "${SWAPPED_BACK}" != "${TGW_ID}	None" ]; then
+  echo "FAIL: after drift --revert the route expected TransitGatewayId=${TGW_ID} and no GatewayId, got '${SWAPPED_BACK}' (issue #7356)" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    drift --revert restored the TGW target (one target sent) and drift is clean"
 
 # Every Route record that exists is the SDK provider's: the routing guard the
 # #5631 backfill keeps (the ODB probe route itself never gets a record).
