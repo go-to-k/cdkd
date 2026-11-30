@@ -194,7 +194,7 @@ fi
 # the non-empty check so it never reads stdin.
 pending=0
 if [ "${#block_sources[@]}" -gt 0 ]; then
-  pending=$(cat "${block_sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || echo 0)
+  pending=$(cat "${block_sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || true)
 fi
 
 if [ "$pending" -eq 0 ]; then
@@ -203,7 +203,7 @@ if [ "$pending" -eq 0 ]; then
   # the information is not lost — but hand out NO remediation: destroying or
   # clearing another owner's stacks is exactly what the caller must not do.
   if [ "${#other_sources[@]}" -gt 0 ]; then
-    other_pending=$(cat "${other_sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || echo 0)
+    other_pending=$(cat "${other_sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || true)
     if [ "$other_pending" -gt 0 ]; then
       {
         echo "[bughunt-clean-gate notice] informational only — this command is ALLOWED."
@@ -226,7 +226,7 @@ fi
 # out. Wait for that hunt instead.
 own_pending=0
 if [ "${#own_sources[@]}" -gt 0 ]; then
-  own_pending=$(cat "${own_sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || echo 0)
+  own_pending=$(cat "${own_sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || true)
 fi
 if [ "$own_pending" -eq 0 ]; then
   {

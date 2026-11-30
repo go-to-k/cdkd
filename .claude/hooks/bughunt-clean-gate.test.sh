@@ -28,7 +28,7 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
 # ---------------------------------------------------------------------------
 # Part 1 — gate hook pass/block behavior
 #
-# run <name> <arm:none|legacy|dir|owndir|envowner|emptydir> <cmd> <expect_exit> [<want_stderr_substr>]
+# run <name> <arm:none|legacy|dir|owndir|envowner|emptydir|blankown> <cmd> <expect_exit> [<want_stderr_substr>]
 #
 # Arm modes:
 #   legacy   - flat `.markgate-bughunt-pending` file (no owner attribution)
@@ -84,6 +84,16 @@ run() {
     emptydir)
       mkdir -p "$tmp/.markgate-bughunt-pending.d"
       ;;
+    blankown)
+      # Own owner file holding only a blank line (non-empty, zero stacks) beside
+      # a foreign owner's stack: the blank file must count as zero.
+      local top key
+      top="$(git -C "$tmp" rev-parse --show-toplevel)"
+      key="$(printf '%s' "$top" | sed 's#[^A-Za-z0-9._-]#_#g')"
+      mkdir -p "$tmp/.markgate-bughunt-pending.d"
+      printf '\n' > "$tmp/.markgate-bughunt-pending.d/${key}"
+      printf 'CdkdBughuntFoo\n' > "$tmp/.markgate-bughunt-pending.d/owner_a"
+      ;;
     none) ;;
   esac
 
@@ -136,6 +146,8 @@ run "foreign owners + gh pr merge blocks"              dir "gh pr merge 5 --squa
 # destroy / clear remediation for stacks it does not own.
 run "foreign owners + gh pr merge says wait"           dir "gh pr merge 5 --squash" 2 "Wait for the owning hunt to finish"
 run "own owner + gh pr merge names the remediation"    owndir "gh pr merge 5 --squash" 2 "bughunt-track.sh clear"
+run "blank own file + foreign stack + merge says wait" blankown "gh pr merge 5 --squash" 2 "Wait for the owning hunt to finish"
+run "blank own file + foreign stack + create passes"   blankown "gh pr create --fill" 0
 run "foreign owners + gh -R <slug> pr merge blocks"    dir "gh -R go-to-k/cdkd pr merge 5 --squash" 2
 run "foreign owners + pr --repo <slug> create passes"  dir "gh pr --repo go-to-k/cdkd create --fill" 0 "[bughunt-clean-gate notice]"
 
