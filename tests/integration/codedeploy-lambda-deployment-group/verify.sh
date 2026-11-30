@@ -373,13 +373,21 @@ fi
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 ALARMS_AFTER="$(aws deploy get-deployment-group --application-name "${APP_NAME}" \
   --deployment-group-name "${DG_NAME}" --region "${REGION}" \
-  --query 'join(` `, sort(deploymentGroupInfo.alarmConfiguration.alarms[].name || `[]`))' --output text)"
+  --query "join(' ', sort(deploymentGroupInfo.alarmConfiguration.alarms[].name || \`[]\`))" --output text)"
 ALARMS_SORTED="$(tr '\t ' '\n\n' <<<"${ALARMS}" | grep . | LC_ALL=C sort | paste -sd' ' -)"
 if [ "${ALARMS_AFTER}" != "${ALARMS_SORTED}" ]; then
   echo "FAIL: drift --revert did not restore both alarms: '${ALARMS_AFTER}' (want '${ALARMS_SORTED}')" >&2
   exit 1
 fi
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >/dev/null
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" != "0" ]; then
+  echo "FAIL: drift after the revert exited ${DRIFT_RC}:" >&2
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  exit 1
+fi
 echo "    An alarm removed out of band is drift; --revert restored both, then drift is clean"
 
 LOG_DIR="$(mktemp -d)"
@@ -611,6 +619,14 @@ assert_gone "CodeDeploy deployment group still exists after destroy" aws deploy 
 assert_gone "Lambda function still exists after destroy" aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
 assert_gone "hook Lambda function still exists after destroy" aws lambda get-function --function-name "${HOOK_NAME}" --region "${REGION}"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+# DescribeAlarms answers an unknown name with an empty list, never not-found,
+# so count by name with the read's own rc (#7412's two alarms).
+LEFT_ALARMS="$(aws cloudwatch describe-alarms --alarm-names ${ALARMS} --region "${REGION}" \
+  --query 'length(MetricAlarms)' --output text)"
+if [ "${LEFT_ALARMS}" != "0" ]; then
+  echo "FAIL: ${LEFT_ALARMS} of the deployment group's alarms still exist after destroy: ${ALARMS}" >&2
+  exit 1
+fi
 for r in ${STACK_ROLES}; do
   assert_gone "IAM role ${r} still exists after destroy" aws iam get-role --role-name "${r}"
 done

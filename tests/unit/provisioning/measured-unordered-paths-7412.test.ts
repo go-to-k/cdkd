@@ -16,7 +16,10 @@ import {
   registryDriftUnorderedPaths,
 } from '../../../src/provisioning/registry-unordered-paths.js';
 import { UNORDERED_PATHS_SNAPSHOT } from '../../../src/provisioning/unordered-paths-snapshot.generated.js';
-import { orderSignificantIdArrayPaths } from '../../../src/analyzer/drift-normalize.js';
+import {
+  matchesPathPrefix,
+  orderSignificantIdArrayPaths,
+} from '../../../src/analyzer/drift-normalize.js';
 
 const DG = 'AWS::CodeDeploy::DeploymentGroup';
 const provider = new CloudControlProvider();
@@ -99,7 +102,7 @@ describe('measured unordered lists (go-to-k/cdkd#7412)', () => {
         // A schema-unordered path needs no measured entry; a duplicate means
         // the schema caught up and the entry can go.
         expect(UNORDERED_PATHS_SNAPSHOT.get(type) ?? []).not.toContain(path);
-        expect(orderSignificantIdArrayPaths(type)).not.toContain(path.slice(0, -2));
+        expect(matchesPathPrefix(path.slice(0, -2), orderSignificantIdArrayPaths(type))).toBe(false);
         expect(registryDriftUnorderedPaths(type)).toContain(path);
       }
     }
