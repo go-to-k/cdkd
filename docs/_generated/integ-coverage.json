@@ -1382,10 +1382,15 @@
     {
       "resourceType": "AWS::CloudWatch::AnomalyDetector",
       "integs": [
-        "cloudwatch-anomaly-detector"
+        "cloudwatch-anomaly-detector",
+        "held-key-rename"
       ],
       "signals": {
         "cloudwatch-anomaly-detector": [
+          "l1",
+          "literal"
+        ],
+        "held-key-rename": [
           "l1",
           "literal"
         ]
@@ -2879,6 +2884,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
         "ec2-vpc",
+        "held-key-rename",
         "import-migrate-vpc",
         "tags-propagation"
       ],
@@ -2889,6 +2895,9 @@
         ],
         "ec2-vpc": [
           "l2"
+        ],
+        "held-key-rename": [
+          "l1"
         ],
         "import-migrate-vpc": [
           "l2"
@@ -4235,6 +4244,7 @@
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-rds-docdb-attributes",
         "getatt-vpc-managed-policy",
+        "held-key-rename",
         "import-attribute-readback-final",
         "import-attribute-readback-network",
         "import-migrate-vpc",
@@ -4503,6 +4513,9 @@
         "getatt-vpc-managed-policy": [
           "l2"
         ],
+        "held-key-rename": [
+          "l1"
+        ],
         "import-attribute-readback-final": [
           "l1"
         ],
@@ -4689,10 +4702,15 @@
     {
       "resourceType": "AWS::EC2::SubnetNetworkAclAssociation",
       "integs": [
-        "ec2-vpc"
+        "ec2-vpc",
+        "held-key-rename"
       ],
       "signals": {
         "ec2-vpc": [
+          "literal"
+        ],
+        "held-key-rename": [
+          "l1",
           "literal"
         ]
       }
@@ -5207,6 +5225,7 @@
         "getatt-cache-kinesis-lambda-ec2",
         "getatt-rds-docdb-attributes",
         "getatt-vpc-managed-policy",
+        "held-key-rename",
         "import-attribute-readback-final",
         "import-attribute-readback-network",
         "import-migrate-vpc",
@@ -5504,6 +5523,9 @@
         "getatt-vpc-managed-policy": [
           "l2",
           "literal"
+        ],
+        "held-key-rename": [
+          "l1"
         ],
         "import-attribute-readback-final": [
           "l1"
@@ -7337,6 +7359,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
         "drift-verbatim-readback",
+        "held-key-rename",
         "iam-access-key",
         "iam-managed-policy",
         "iam-profile-policy-fix-forward-orphan",
@@ -7356,6 +7379,9 @@
         "drift-verbatim-readback": [
           "l1",
           "literal"
+        ],
+        "held-key-rename": [
+          "l1"
         ],
         "iam-access-key": [
           "l2"
@@ -7704,6 +7730,7 @@
         "getatt-iam-waf-s3vectors-evaluator",
         "getatt-rds-docdb-attributes",
         "glue-update-hardening",
+        "held-key-rename",
         "iam-managed-policy",
         "iam-managed-policy-outside-principal",
         "iam-oidc-provider",
@@ -7997,6 +8024,9 @@
           "l2"
         ],
         "glue-update-hardening": [
+          "l2"
+        ],
+        "held-key-rename": [
           "l2"
         ],
         "iam-managed-policy": [
@@ -8318,6 +8348,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "diff-prefix-migration",
         "drift-verbatim-readback",
+        "held-key-rename",
         "iam-access-key",
         "iam-managed-policy",
         "iam-recreate-reattach",
@@ -8344,6 +8375,9 @@
         "drift-verbatim-readback": [
           "l1",
           "literal"
+        ],
+        "held-key-rename": [
+          "l1"
         ],
         "iam-access-key": [
           "l2"
@@ -8385,6 +8419,7 @@
       "resourceType": "AWS::IAM::UserToGroupAddition",
       "integs": [
         "drift-verbatim-readback",
+        "held-key-rename",
         "iam-managed-policy",
         "iam-recreate-reattach",
         "iam-secret-derived-principals",
@@ -8393,6 +8428,10 @@
       ],
       "signals": {
         "drift-verbatim-readback": [
+          "l1",
+          "literal"
+        ],
+        "held-key-rename": [
           "l1",
           "literal"
         ],
@@ -8692,12 +8731,17 @@
       "resourceType": "AWS::Lambda::EventInvokeConfig",
       "integs": [
         "export",
+        "held-key-rename",
         "lambda-destinations",
         "lambda-event-invoke-config-update"
       ],
       "signals": {
         "export": [
           "l1"
+        ],
+        "held-key-rename": [
+          "l1",
+          "literal"
         ],
         "lambda-destinations": [
           "literal"
@@ -8820,6 +8864,7 @@
         "getatt-iam-waf-s3vectors-evaluator",
         "getatt-rds-docdb-attributes",
         "globaltable-stream-view-type",
+        "held-key-rename",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
         "iam-role-prefixed-name-update",
@@ -9116,6 +9161,9 @@
         ],
         "globaltable-stream-view-type": [
           "l2"
+        ],
+        "held-key-rename": [
+          "l1"
         ],
         "iam-propagation-stress": [
           "l2"
@@ -11379,6 +11427,7 @@
         "full-stack-demo",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
+        "held-key-rename",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
         "import-retain-destroy",
@@ -11605,6 +11654,9 @@
           "literal"
         ],
         "getstackoutput-crossregion": [
+          "l1"
+        ],
+        "held-key-rename": [
           "l1"
         ],
         "iam-propagation-stress": [
