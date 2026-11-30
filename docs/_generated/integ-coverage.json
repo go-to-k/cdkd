@@ -1335,6 +1335,7 @@
       "resourceType": "AWS::CloudWatch::Alarm",
       "integs": [
         "cloudwatch",
+        "codedeploy-lambda-deployment-group",
         "composite-stack",
         "deep-getatt-chains",
         "full-stack-demo",
@@ -1348,6 +1349,9 @@
         "cloudwatch": [
           "l2",
           "literal"
+        ],
+        "codedeploy-lambda-deployment-group": [
+          "l2"
         ],
         "composite-stack": [
           "l2",
