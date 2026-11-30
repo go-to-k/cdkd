@@ -291,6 +291,33 @@ SCHEMA_NEXT=$((SCHEMA_N + 1))
 UNION_NEW=$(printf '%s' "$UNION_OLD" | sed -E "s/ [|] ${SCHEMA_N};\$/ | ${SCHEMA_N} | ${SCHEMA_NEXT};/")
 CONST_NEW=$(printf '%s' "$CONST_OLD" | sed -E "s/=[[:space:]]*${SCHEMA_N};\$/= ${SCHEMA_NEXT};/")
 
+# THE WRAP THE GATE'S HEADER PREDICTED (its "TWO BOUNDS" note). From v18 the
+# formatter puts the union one member per line:
+#
+#   export type StateSchemaVersion =
+#     | 1
+#     ...
+#     | 18;
+#
+# so the one-line grep above matches nothing and FLOOR 2 below fired, as
+# designed. The gate's union alternative matches no member line, which leaves
+# the `_CURRENT` constant to carry the gate alone; a real bump always edits it.
+# So for a wrapped union the derived "union bump" is the realistic one: the
+# last member line gains a successor AND the constant moves, and the case
+# below still proves a bump blocks. Derived from the file, never hand-drawn.
+if [ -z "$UNION_OLD" ] && grep -q '^export type StateSchemaVersion =$' "$SCHEMA_SRC" 2>/dev/null; then
+  LAST_MEMBER=$(grep -m1 -E "^[[:space:]]+[|] ${SCHEMA_N};\$" "$SCHEMA_SRC" 2>/dev/null || true)
+  if [ -n "$LAST_MEMBER" ]; then
+    # The case diffs prefix only the FIRST line with `+`, so the added member
+    # line carries its own.
+    UNION_OLD="${LAST_MEMBER}"
+    UNION_NEW="${LAST_MEMBER%;}
++${LAST_MEMBER%%|*}| ${SCHEMA_NEXT};
+-${CONST_OLD}
++${CONST_NEW}"
+  fi
+fi
+
 # FLOOR 2: the bump must actually CHANGE the line. A rename leaving both greps
 # matching the same text would otherwise produce a vacuous "bump" whose + and -
 # lines are identical, and the gate would be tested against a no-op.
