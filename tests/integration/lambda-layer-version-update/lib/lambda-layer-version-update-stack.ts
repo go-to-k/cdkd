@@ -65,6 +65,11 @@ export class LambdaLayerVersionUpdateStack extends cdk.Stack {
       compatibleRuntimes: [lambda.Runtime.NODEJS_20_X],
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
+    // Issue #7357 arm: an AWS::Lambda::LayerVersionPermission, routed through
+    // Cloud Control, whose every property is create-only (the type ships no
+    // UPDATE handler). verify.sh replaces its statement out of band and
+    // asserts `cdkd drift --revert` counts it update-not-supported.
+    layer.addPermission('Acct', { accountId: cdk.Aws.ACCOUNT_ID });
 
     const fn = new lambda.Function(this, 'Fn', {
       functionName: 'cdkd-layer-version-update-test-fn',

@@ -23,6 +23,11 @@
 #   1.5 Issue #6761: reorder OrderFn's two layers out of band; `cdkd drift`
 #      must report OrderFn's `Layers`, and read it clean again once the
 #      configured order is restored.
+#   1.6 Issue #7357: replace the layer permission's statement out of band
+#      with one granting `Principal: *` under the same statement id;
+#      `cdkd drift --revert --yes` must count it update-not-supported (a `⊘`
+#      line naming a stack destroy + redeploy), never a failed update of an
+#      unsupported type. The statement is then restored by hand.
 #   2.5 Re-deploy with CDKD_TEST_REMOVAL=true as well: RefFn drops
 #      S3ObjectStorageMode together with a code change (issue #5300).
 #   3. Destroy + assert the function is gone and the cdkd state file is removed.
@@ -332,6 +337,73 @@ GOT="$(order_fn_drift)"
 [ -z "${GOT}" ] || { echo "FAIL: OrderFn still drifted after restoring the order: ${GOT}" >&2; exit 1; }
 echo "    OK: OrderFn clean again once the order is restored"
 
+# --- Phase 1.6: revert of a type with no update handler (issue #7357) ---
+# The layer's AWS::Lambda::LayerVersionPermission is on Cloud Control and
+# every property is create-only, so the type ships no UPDATE handler: a revert
+# would need a replacement, which a drift revert never runs. It must be
+# counted update-not-supported, not "AWS update failed" over a "not supported
+# by Cloud Control API ... Please report this issue" text.
+# usage: drifted_ids -> the stack's drifted logical ids, sorted, comma-joined
+drifted_ids() {
+  local report
+  report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
+  jq -r --arg stack "${STACK}" '
+    [.[] | select(.stack == $stack)] as $r |
+    if ($r | length) != 1 then error("no single report for the stack") else
+    ([$r[0].drifted[]?.logicalId] | sort | join(","))
+    end
+  ' <<<"${report}" || { echo "FAIL: unreadable drift report: ${report}" >&2; exit 1; }
+}
+layer_policy() {
+  aws lambda get-layer-version-policy --layer-name "${LAYER_NAME}" --version-number "${V1}" \
+    --region "${REGION}" --query Policy --output text
+}
+echo "==> Phase 1.6: drift --revert of the layer permission (issue #7357)"
+POLICY="$(layer_policy)"
+[ "$(jq '.Statement | length' <<<"${POLICY}")" = "1" ] \
+  || { echo "FAIL: expected one statement on ${LAYER_NAME}:${V1}, got: ${POLICY}" >&2; exit 1; }
+PERM_SID="$(jq -r '.Statement[0].Sid' <<<"${POLICY}")"
+PERM_ACTION="$(jq -r '.Statement[0].Action' <<<"${POLICY}")"
+[ -n "${PERM_SID}" ] && [ "${PERM_SID}" != "null" ] \
+  || { echo "FAIL: no statement id in ${POLICY}" >&2; exit 1; }
+GOT="$(drifted_ids)"
+[ -z "${GOT}" ] || { echo "FAIL: the stack drifted before the permission change: ${GOT}" >&2; exit 1; }
+replace_layer_statement() { # usage: replace_layer_statement <principal>
+  aws lambda remove-layer-version-permission --layer-name "${LAYER_NAME}" --version-number "${V1}" \
+    --statement-id "${PERM_SID}" --region "${REGION}" >/dev/null
+  aws lambda add-layer-version-permission --layer-name "${LAYER_NAME}" --version-number "${V1}" \
+    --statement-id "${PERM_SID}" --action "${PERM_ACTION}" --principal "$1" --region "${REGION}" >/dev/null
+}
+replace_layer_statement '*'
+GOT="$(drifted_ids)"
+case "${GOT}" in
+  LayerAcct*) [ "${GOT#*,}" = "${GOT}" ] || { echo "FAIL: more than the permission drifted: ${GOT}" >&2; exit 1; } ;;
+  *) echo "FAIL: the out-of-band Principal: * did not drift the layer permission: '${GOT}'" >&2; exit 1 ;;
+esac
+PERM_ID="${GOT}"
+REVERT_RC=0
+REVERT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || REVERT_RC=$?
+printf '%s\n' "${REVERT_OUT}" | sed 's/^/    | /'
+[ "${REVERT_RC}" != "0" ] \
+  || { echo "FAIL: drift --revert exited 0 although the permission could not be reverted" >&2; exit 1; }
+grep -qF "⊘ ${STACK}/${PERM_ID} (AWS::Lambda::LayerVersionPermission): could not revert — " <<<"${REVERT_OUT}" \
+  || { echo "FAIL: the layer permission was not reported update-not-supported (issue #7357)" >&2; exit 1; }
+grep -qF "re-create it by destroying and re-deploying the stack" <<<"${REVERT_OUT}" \
+  || { echo "FAIL: the revert output does not name the destroy + redeploy re-create" >&2; exit 1; }
+grep -qF "1 update-not-supported" <<<"${REVERT_OUT}" \
+  || { echo "FAIL: the revert summary does not count 1 update-not-supported" >&2; exit 1; }
+if grep -qF "✗ ${STACK}/${PERM_ID}" <<<"${REVERT_OUT}" || grep -qF "Please report this issue" <<<"${REVERT_OUT}"; then
+  echo "FAIL: the layer permission was reported as a failed update of an unsupported type (issue #7357)" >&2
+  exit 1
+fi
+echo "    OK: drift --revert counts the layer permission update-not-supported"
+# Restore the declared grant by hand: no `Principal: *` is left on the layer.
+replace_layer_statement "${ACCOUNT_ID}"
+GOT="$(drifted_ids)"
+[ -z "${GOT}" ] || { echo "FAIL: the stack still drifted after restoring the statement: ${GOT}" >&2; exit 1; }
+echo "    OK: the stack is clean again once the statement is restored"
+
 # --- Phase 2: change layer content (REPLACEMENT, must NOT need --replace) ---
 echo "==> Phase 2: re-deploy with v2 layer content (replacement + dependent re-point)"
 put_ref_objects v2
@@ -404,4 +476,4 @@ echo "    issue #5300 functions and REFERENCE layer deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — Lambda LayerVersion content change auto-replaces (no --replace) and re-points the consuming function; REFERENCE storage mode reaches AWS on layer and function create and on UpdateFunctionCode (issue #5300); a reordered layer list reads as drift (issue #6761); all phases passed"
+echo "[verify] PASS — Lambda LayerVersion content change auto-replaces (no --replace) and re-points the consuming function; REFERENCE storage mode reaches AWS on layer and function create and on UpdateFunctionCode (issue #5300); a reordered layer list reads as drift (issue #6761); a drift revert of the layer permission (no update handler) is counted update-not-supported (issue #7357); all phases passed"

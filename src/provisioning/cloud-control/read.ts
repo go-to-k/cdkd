@@ -263,6 +263,25 @@ export function handleError(
     );
   }
 
+  // go-to-k/cdkd#7357: on UPDATE, `UnsupportedActionException` means the type
+  // IS on Cloud Control (cdkd created it there) but ships no UPDATE handler —
+  // every property is create-only, so the only accepted change is a
+  // replacement. The "not supported ... please report" sentence below is false
+  // for it. The raw error stays the `cause`: `isUpdateUnsupportedError` reads
+  // its `name` there for the deploy engine's replacement fallback and the
+  // drift revert's update-not-supported count.
+  if (operation === 'UPDATE' && err.name === 'UnsupportedActionException') {
+    throw new ProvisioningError(
+      `Resource type ${resourceType} has no update handler in Cloud Control API, so ${logicalId} ` +
+        `cannot be updated in place: every change to it needs a replacement.\n` +
+        `Error: ${awsMessage}`,
+      resourceType,
+      logicalId,
+      physicalId,
+      error instanceof Error ? error : undefined
+    );
+  }
+
   // Check if resource type is not supported
   if (err.name === 'UnsupportedActionException' || err.name === 'TypeNotFoundException') {
     throw new ProvisioningError(

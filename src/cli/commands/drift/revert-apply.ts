@@ -10,6 +10,7 @@ import { updatePartialReason, updatePartialMessage } from '../../../deployment/u
 import { safeMsg } from '../../../utils/display-safe.js';
 import { recordAfterRollbackUpdate } from '../../../deployment/rollback-executor/replay-retry.js';
 import { withRetry } from '../../../deployment/retry.js';
+import { isUpdateUnsupportedError } from '../../../deployment/retryable-errors.js';
 import {
   revertStackRecordsView,
   withStackRecords,
@@ -484,6 +485,33 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       tally.totalUnsupported++;
       logger.warn(
         `  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${maskSecretsInText(err.message, secrets)}`
+      );
+      return;
+    }
+    // go-to-k/cdkd#7357: a Cloud Control type with NO update handler (every
+    // property create-only, e.g. `AWS::Lambda::LayerVersionPermission`) is
+    // the same class: no retry can revert it, and the only change AWS accepts
+    // is a replacement, which a drift revert never runs. Classified by the
+    // structured signal the deploy engine's update-failure fallback reads
+    // (exception name / async code down the cause chain, anchored on this
+    // logical id), never by AWS's prose.
+    //
+    // No single deploy flag is the remedy: after a drift the template still
+    // matches state, so a deploy (`--replace` or not) plans no change for the
+    // resource, and `--recreate-via-cc-api` refuses a target already on Cloud
+    // Control (`recreate-targets/validate.ts`). Re-creating it takes a stack
+    // destroy + redeploy, or a deploy without the resource and one with it
+    // (the summary line's `--replace` remedy: go-to-k/cdkd#7360).
+    if (isUpdateUnsupportedError(err, outcome.logicalId)) {
+      tally.totalUnsupported++;
+      const remedy = maskSecretsInText(
+        `${outcome.resourceType} has no in-place update in Cloud Control (the type ships no UPDATE handler), ` +
+          `so reverting it would replace the resource, which a drift revert never does: ` +
+          `re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again.`,
+        secrets
+      );
+      logger.warn(
+        safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${remedy}`
       );
       return;
     }
