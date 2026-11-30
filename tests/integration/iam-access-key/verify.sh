@@ -14,6 +14,12 @@
 #   Phase 1c (issue #7388): `cdkd diff` of a key rotation and of a changed
 #     secret value, and `cdkd state show` / `state resources`, print the
 #     SecretAccessKey masked.
+#   Phase 1d (issue #7409): a credential leaving its stack through an Output
+#     stays masked. A nested child's second key, read by the parent through
+#     the child's Output, and the first key exported to a consumer stack
+#     (Fn::ImportValue): the parent's and the consumer's `cdkd diff` (text and
+#     --json) and the parent's `cdkd state show` (with and without
+#     --show-nested) print neither key. The consumer is destroyed at its end.
 #   Phase 2 (update, CDKD_TEST_UPDATE=true): flip Status to Inactive — the
 #     only in-place-mutable property; assert the flip landed, the physical id
 #     survived, AND the secret value survived (the provider must not wipe the
@@ -80,6 +86,18 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # Everything this stack owns in the bucket: state.json, lock.json,
 # rollback-journal.json and deployments/**.
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
+# Issue #7409: the nested child (a SIBLING prefix of the parent's) and the
+# consumer stack hold the keys too, and the shared exports index holds the
+# exported SecretAccessKey RESOLVED: KEY-scoped and `noncurrent` only, since
+# other stacks share that key (.claude/rules/testing.md).
+CHILD_STACK="${STACK}~NestedKeyChild"
+CHILD_STATE_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
+CHILD_PREFIX="$(s3_stack_prefix "${CHILD_STACK}" "${REGION}")"
+CONSUMER="CdkdIamAccessKeyConsumer"
+CONSUMER_PREFIX="$(s3_stack_prefix "${CONSUMER}" "${REGION}")"
+INDEX_KEY="cdkd/_index/${REGION}/exports.json"
+NESTED_PARAM="/cdkd-iam-access-key/nested-key-7409"
+IMPORTED_PARAM="/cdkd-iam-access-key/imported-key-7409"
 
 USER_NAME="cdkd-iam-access-key-user"
 GROUP_NAME="cdkd-iam-access-key-group"
@@ -109,6 +127,8 @@ cleanup() {
   aws iam remove-user-from-group --group-name "${GROUP_NAME}" --user-name "${OOB_USER}" >/dev/null 2>&1
   aws iam delete-user --user-name "${OOB_USER}" >/dev/null 2>&1
   if [ -x "${LOCAL_DIST}" ]; then
+    # The consumer first: its import holds the parent's export (#7409).
+    node "${LOCAL_DIST}" state destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -121,6 +141,9 @@ cleanup() {
     # only record of resources that are standing. The success path does the
     # full sweep and asserts the count is zero.
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_PREFIX:-}" noncurrent || true
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${CONSUMER_PREFIX:-}" noncurrent || true
+    s3_purge_key_versions "${STATE_BUCKET}" "${INDEX_KEY:-}" noncurrent || true
   fi
   # Direct sweep in case state-based teardown could not run: every access key
   # on the fixture user, then the user, then the secret (force, no recovery
@@ -137,6 +160,9 @@ cleanup() {
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   aws secretsmanager delete-secret --secret-id "${LOGIN_SECRET_NAME}" \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
+  aws ssm delete-parameter --name "${NESTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
+  aws ssm delete-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
+  rm -f "${CMD_OUT:-}"
   set -eu
 }
 
@@ -162,9 +188,45 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
+# Issue #7409: every SecretAccessKey this fixture's state records (the parent's
+# and the nested child's), read from state, one per line. A missing state file
+# reads as none.
+state_key_needles() {
+  local key
+  for key in "${STATE_KEY}" "${CHILD_STATE_KEY}"; do
+    aws s3 cp "s3://${STATE_BUCKET}/${key}" - 2>/dev/null |
+      jq -r '.resources[]? | select(.resourceType == "AWS::IAM::AccessKey") | .attributes.SecretAccessKey // empty' 2>/dev/null || true
+  done
+}
+# Print a captured command's output only after asserting it holds no
+# SecretAccessKey: the ones read so far plus every one state records. A deploy
+# prints the stack's Outputs, and KeySecretExport is the key (#7409).
+CMD_OUT=$(mktemp)
+print_if_keyless() { # usage: print_if_keyless <label> <file>
+  local needle
+  while IFS= read -r needle || [ -n "${needle}" ]; do
+    [ -n "${needle}" ] || continue
+    if grep -qF -- "${needle}" "$2"; then
+      echo "FAIL: $1 printed a SecretAccessKey in clear text (output withheld)" >&2
+      exit 1
+    fi
+  done <<<"$(printf '%s\n%s\n' "${SECRET_VALUE_1:-}" "${NESTED_SECRET:-}"; state_key_needles)"
+  cat "$2"
+}
+run_guarded() { # usage: run_guarded <label> <command...>; output printed only once checked
+  local label="$1" rc=0
+  shift
+  "$@" >"${CMD_OUT}" 2>&1 || rc=$?
+  print_if_keyless "${label}" "${CMD_OUT}"
+  if [ "${rc}" -ne 0 ]; then
+    echo "FAIL: ${label} exited ${rc}" >&2
+    exit 1
+  fi
+}
+
 # --- Phase 1: create -------------------------------------------------------
 echo "==> Phase 1: deploy (user + access key + secret holding SecretAccessKey)"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+run_guarded "Phase 1 deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -202,6 +264,15 @@ if grep -q 'Fn::GetAtt\|Token' <<<"${SECRET_VALUE_1}"; then
   exit 1
 fi
 echo "    OK: secret holds a resolved 40-char SecretAccessKey"
+# Issue #7409: the nested child's key, read by the parent through the child's
+# Output into an SSM parameter.
+NESTED_SECRET=$(aws ssm get-parameter --name "${NESTED_PARAM}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if ! grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${NESTED_SECRET}" || [ "${NESTED_SECRET}" = "${SECRET_VALUE_1}" ]; then
+  echo "FAIL: ${NESTED_PARAM} does not hold the nested child's own 40-char SecretAccessKey (length: ${#NESTED_SECRET})" >&2
+  exit 1
+fi
+echo "    OK: the parent's SSM parameter holds the nested child's SecretAccessKey"
 
 # --- Phase 1c: diff and state print no credential attribute (#7388) --------
 # A property reading the key's SecretAccessKey through Fn::GetAtt printed the
@@ -212,6 +283,11 @@ echo "==> Phase 1c: cdkd diff / state output must not print the SecretAccessKey"
 assert_no_key() { # usage: assert_no_key <label> <file> <rc>
   if grep -qF -- "${SECRET_VALUE_1}" "$2"; then
     echo "FAIL: $1 printed the SecretAccessKey in clear text" >&2
+    exit 1
+  fi
+  # Issue #7409: nor the nested child's key.
+  if grep -qF -- "${NESTED_SECRET}" "$2"; then
+    echo "FAIL: $1 printed the nested child's SecretAccessKey in clear text" >&2
     exit 1
   fi
   if [ "$3" -ne 0 ]; then
@@ -245,8 +321,66 @@ rc=0
 node "${LOCAL_DIST}" state resources "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DIFF_OUT}" 2>&1 || rc=$?
 assert_no_key "cdkd state resources --json" "${DIFF_OUT}" "${rc}"
 grep -qF '"SecretAccessKey"' "${DIFF_OUT}" || { echo "FAIL: cdkd state resources --json lists no SecretAccessKey attribute" >&2; exit 1; }
-rm -f "${DIFF_OUT}"
 echo "    OK: diff (rotation and suffix, text and --json) and state commands print the key masked"
+
+# --- Phase 1d: a credential passed through an Output stays masked (#7409) ---
+# The parent's NestedKeyParam reads the child's SecretAccessKey through
+# `Fn::GetAtt [NestedKeyChild, Outputs.<Key>]`, and the consumer's
+# ImportedKeyParam reads the parent's exported key through Fn::ImportValue.
+# Before #7409 both diffs printed the key on both sides, and `state show`
+# printed the parent's row and parameter. CDKD_TEST_CONSUMER_SUFFIX appends
+# `-x` to both values (diff only), so each diff carries a Value row whose new
+# side is `***-x` (the sentinel).
+echo "==> Phase 1d: Output-propagated credentials stay masked (issue #7409)"
+run_guarded "Phase 1d consumer deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX \
+  node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+IMPORTED_SECRET=$(aws ssm get-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if [ "${IMPORTED_SECRET}" != "${SECRET_VALUE_1}" ]; then
+  echo "FAIL: ${IMPORTED_PARAM} does not hold the exported SecretAccessKey (premise; length: ${#IMPORTED_SECRET})" >&2
+  exit 1
+fi
+unset IMPORTED_SECRET
+aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" >/dev/null ||
+  { echo "FAIL: no nested child state at s3://${STATE_BUCKET}/${CHILD_STATE_KEY} (premise)" >&2; exit 1; }
+# The deploy marks the row's Output carrying the child's key (names only).
+MARKED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
+  jq -r '[.resources.NestedKeyChild.secretNamedAttributes[]? | select(startswith("Outputs.") and endswith("SecretAccessKey"))] | length')
+if [ "${MARKED}" != "1" ]; then
+  echo "FAIL: the NestedKeyChild row names ${MARKED:-no} credential-carrying Outputs in secretNamedAttributes, expected 1" >&2
+  exit 1
+fi
+for stack in "${STACK}" "${CONSUMER}"; do
+  for fmt in text json; do
+    extra=()
+    rc=0
+    [ "${fmt}" = json ] && extra=(--json)
+    env -u CDKD_TEST_UPDATE CDKD_TEST_CONSUMER_SUFFIX=true node "${LOCAL_DIST}" diff "${stack}" \
+      --state-bucket "${STATE_BUCKET}" --region "${REGION}" ${extra[@]+"${extra[@]}"} >"${DIFF_OUT}" 2>&1 || rc=$?
+    assert_no_key "cdkd diff ${stack} (${fmt})" "${DIFF_OUT}" "${rc}"
+    if ! grep -q 'Value' "${DIFF_OUT}" || ! grep -qF '"***-x"' "${DIFF_OUT}"; then
+      echo "FAIL: cdkd diff ${stack} (${fmt}) shows no Value row with the masked new side \"***-x\":" >&2
+      cat "${DIFF_OUT}" >&2
+      exit 1
+    fi
+  done
+done
+for nested in "" --show-nested; do
+  extra=()
+  rc=0
+  [ -n "${nested}" ] && extra=("${nested}")
+  node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    ${extra[@]+"${extra[@]}"} >"${DIFF_OUT}" 2>&1 || rc=$?
+  assert_no_key "cdkd state show ${nested:-(parent only)}" "${DIFF_OUT}" "${rc}"
+  grep -qF "****${NESTED_SECRET: -4}" "${DIFF_OUT}" ||
+    { echo "FAIL: cdkd state show ${nested:-(parent only)} does not render the nested key's Value masked" >&2; cat "${DIFF_OUT}" >&2; exit 1; }
+done
+run_guarded "Phase 1d consumer destroy" node "${LOCAL_DIST}" destroy "${CONSUMER}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "parameter ${IMPORTED_PARAM} still exists after the consumer's destroy" \
+  aws ssm get-parameter --name "${IMPORTED_PARAM}" --region "${REGION}"
+rm -f "${DIFF_OUT}"
+echo "    OK: parent and consumer diffs (text and --json) and state show print neither key"
 
 # --- Phase 1b: the login profile's PasswordResetRequired is drift (#6755) ---
 # Before go-to-k/cdkd#6755 the user readback never read the login profile, so
@@ -313,7 +447,7 @@ echo "    OK: flipped back by hand, the user compares clean again; the password 
 
 # --- Phase 2: update (Status flip — the only in-place-mutable property) ----
 echo "==> Phase 2: update (Status Active -> Inactive)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+run_guarded "Phase 2 deploy" env CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -411,7 +545,7 @@ aws iam delete-user --user-name "${OOB_USER}"
 
 # --- Phase 3: destroy ------------------------------------------------------
 echo "==> Phase 3: destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" \
+run_guarded "Phase 3 destroy" node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --force
@@ -447,6 +581,11 @@ echo "    OK: secret is gone"
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"
+assert_gone "nested child state file s3://${STATE_BUCKET}/${CHILD_STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
+assert_gone "parameter ${NESTED_PARAM} still exists after destroy" \
+  aws ssm get-parameter --name "${NESTED_PARAM}" --region "${REGION}"
+echo "    OK: nested child state and the parent's parameter are gone"
 
 # --- Teardown + VERSION sweep, ON THE SUCCESS PATH -------------------------
 # head-object above only looks at the CURRENT object. The bucket is VERSIONED
@@ -458,7 +597,14 @@ echo "==> Final teardown + state-version sweep"
 cleanup
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_PREFIX}" all || true
+s3_purge_prefix_versions "${STATE_BUCKET}" "${CONSUMER_PREFIX}" all || true
+s3_purge_key_versions "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "iam-access-key state teardown"
+s3_assert_versions_swept "${STATE_BUCKET}" "${CHILD_PREFIX}" "iam-access-key nested child state teardown"
+s3_assert_versions_swept "${STATE_BUCKET}" "${CONSUMER_PREFIX}" "iam-access-key consumer state teardown"
+s3_assert_key_versions_swept "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent \
+  "iam-access-key exports index (the exported SecretAccessKey)"
 
 echo ""
 echo "==> iam-access-key test passed (create + in-place Status and Path update + secret preservation + clean destroy + zero surviving state versions)"
