@@ -390,7 +390,9 @@ describe('DeployEngine UpdatePolicy / CreationPolicy (go-to-k/cdkd#6437)', () =>
       const template = primeFallback();
       provider.create!.mockRejectedValue(new Error(CREATE_FAILURE));
       await expectCreateFailure(makeEngine(undefined, 'sdk', { replace: true }).deploy(STACK, template));
-      expect(provider.create).toHaveBeenCalledTimes(1);
+      // The fallback's create, then the automatic rollback's re-create of the
+      // old group the fallback deleted first (go-to-k/cdkd#7340); neither warns.
+      expect(provider.create).toHaveBeenCalledTimes(2);
       expect(creationWarnings()).toEqual([]);
     });
 
