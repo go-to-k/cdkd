@@ -307,6 +307,11 @@
       "apiMaxLength": 255,
       "apiSource": "CreateTrigger Name"
     },
+    "AWS::Glue::Workflow": {
+      "nameProperty": "Name",
+      "apiMaxLength": 255,
+      "apiSource": "CreateWorkflow Name"
+    },
     "AWS::KinesisFirehose::DeliveryStream": {
       "nameProperty": "DeliveryStreamName",
       "schemaMaxLength": 64,
