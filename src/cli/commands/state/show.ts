@@ -22,6 +22,7 @@ import {
   withSecretPhysicalIdsMaskedInState,
 } from '../../../provisioning/secret-physical-id.js';
 import { formatStackRefSafe, legacyRecordRefusal, resolveSingleRegion } from './refs.js';
+import { borrowedSecretSegments, type PrintedRecord } from './borrowed-secret-segments.js';
 import { type StateSetup, setupStateBackend, renderRecovery, stackRegionOption } from './setup.js';
 import {
   formatAttributeValue,
@@ -144,6 +145,14 @@ export async function printStackShow(
       renderRecovery(options, setup)
     );
     const treeWithLocks = await loadLocksForTree(tree, setup.lockManager, lockInfo);
+    // go-to-k/cdkd#7409: what each node copied from a producer. The tree
+    // prints every nested child, whose own segments cover its outputs.
+    const borrowed = await borrowedSecretSegments(
+      treeNodesOf(treeWithLocks),
+      setup.stateBackend,
+      (message) => logger.warn(message),
+      { nestedRows: false }
+    );
 
     if (options.json) {
       // WARNED but not repaired. This is the one mode where an unreadable bag
@@ -153,20 +162,31 @@ export async function printStackShow(
       // The record itself is still emitted verbatim, so the evidence survives.
       warnUnreadableTreeNodes(treeWithLocks, logger, renderRecovery(options, setup));
       process.stdout.write(
-        `${stringifyJsonPayload(treeToShowJson(treeWithLocks, treeSecretSegments(treeWithLocks)))}\n`
+        `${stringifyJsonPayload(treeToShowJson(treeWithLocks, [...treeSecretSegments(treeWithLocks), ...borrowed]))}\n`
       );
       return;
     }
 
     repairTreeForTextRender(treeWithLocks, logger, renderRecovery(options, setup));
-    const lines = renderTreeWithChildren(treeWithLocks);
+    const lines = renderTreeWithChildren(treeWithLocks, borrowed);
     process.stdout.write(`${lines.join('\n')}\n`);
     return;
   }
 
+  // go-to-k/cdkd#7409: what the record copied from a producer, or from a
+  // nested child through an output no deploy judged.
+  const segments = [
+    ...displaySecretSegmentsOfState(stateResult.state),
+    ...(await borrowedSecretSegments(
+      [{ stackName, region: ref.region, state: stateResult.state }],
+      setup.stateBackend,
+      (message) => logger.warn(message),
+      { nestedRows: true }
+    )),
+  ];
   if (options.json) {
     process.stdout.write(
-      `${stringifyJsonPayload({ state: withStackInstanceIdWithheld(withSecretPhysicalIdsMaskedInState(stateResult.state)), lock: lockInfo })}\n`
+      `${stringifyJsonPayload({ state: withStackInstanceIdWithheld(withSecretPhysicalIdsMaskedInState(stateResult.state, segments)), lock: lockInfo })}\n`
     );
     return;
   }
@@ -179,7 +199,7 @@ export async function printStackShow(
     renderRecovery(options, setup)
   );
   process.stdout.write(
-    `${renderStateBlock(stateResult.state, lockInfo, true, displaySecretSegmentsOfState(stateResult.state)).join('\n')}\n`
+    `${renderStateBlock(stateResult.state, lockInfo, true, segments).join('\n')}\n`
   );
 }
 
@@ -515,9 +535,12 @@ function treeOwesSkippedLegend(node: CdkdStateStackTreeWithLock): boolean {
  * existing single-stack output is already verbose with 2-space indent,
  * and stacking another layer makes it hard to read.
  */
-function renderTreeWithChildren(root: CdkdStateStackTreeWithLock): string[] {
+function renderTreeWithChildren(
+  root: CdkdStateStackTreeWithLock,
+  borrowed: readonly string[]
+): string[] {
   const lines: string[] = [];
-  const segments = treeSecretSegments(root);
+  const segments = [...treeSecretSegments(root), ...borrowed];
   lines.push(...renderStateBlock(root.state, root.lock, false, segments));
   appendDescendants(root.children, lines, segments);
   // Once for the whole tree, and only when some node rendered the block — the
@@ -582,6 +605,14 @@ function treeSecretSegments(node: CdkdStateStackTreeWithLock): string[] {
   return [
     ...displaySecretSegmentsOfState(node.state),
     ...node.children.flatMap((child) => treeSecretSegments(child)),
+  ];
+}
+
+/** Every node of a tree, root first, as the records `state show` prints. */
+function treeNodesOf(node: CdkdStateStackTreeWithLock): PrintedRecord[] {
+  return [
+    { stackName: node.stackName, region: node.region, state: node.state },
+    ...node.children.flatMap((child) => treeNodesOf(child)),
   ];
 }
 

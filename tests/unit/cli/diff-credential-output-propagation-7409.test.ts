@@ -14,6 +14,24 @@
 
 import { describe, expect, it, vi } from 'vite-plus/test';
 
+const debugLines = vi.hoisted(() => [] as string[]);
+// Each debug line as printed, through the sink masker `ConsoleLogger` applies.
+vi.mock('../../../src/utils/logger.js', async () => {
+  const { currentLogLineMasker: sink } = await import('../../../src/utils/log-line-masker.js');
+  const fns = {
+    setLevel: vi.fn(),
+    debug: (...args: unknown[]) => {
+      const line = args.map(String).join(' ');
+      debugLines.push(sink()?.(line) ?? line);
+    },
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
@@ -36,6 +54,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildDiffTree, computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { recordProducerCredentialNeedles } from '../../../src/deployment/intrinsic-resolver/cross-stack/producer-credentials.js';
+import { reresolveCrossStackValue } from '../../../src/deployment/intrinsic-resolver/cross-stack.js';
+import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { printingCorpusOf } from '../../../src/deployment/secret-redaction.js';
 import { displaySecretSegmentsOfState } from '../../../src/provisioning/secret-physical-id.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
@@ -307,13 +327,18 @@ describe("a child output passed to a sibling child's parameter (go-to-k/cdkd#740
 
 describe('recordProducerCredentialNeedles (go-to-k/cdkd#7409)', () => {
   const producerState = keyHolder('Prod', {});
+  const noFailure = () => {
+    throw new Error('the producer read was expected to succeed');
+  };
 
   it('reads nothing on a context without the sink (every deploy path)', async () => {
     const getState = vi.fn(async () => ({ state: producerState, etag: 'e' }));
-    await recordProducerCredentialNeedles({ stateBackend: { getState } } as never, KEY_SECRET, {
-      stackName: 'Prod',
-      region: 'us-east-1',
-    });
+    await recordProducerCredentialNeedles(
+      { stateBackend: { getState } } as never,
+      KEY_SECRET,
+      { stackName: 'Prod', region: 'us-east-1' },
+      noFailure
+    );
     expect(getState).not.toHaveBeenCalled();
   });
 
@@ -322,7 +347,7 @@ describe('recordProducerCredentialNeedles (go-to-k/cdkd#7409)', () => {
     const sink = new Map<string, string>();
     const context = { stateBackend: { getState }, producerCredentialSink: sink } as never;
     for (const value of [`prefix-${KEY_SECRET}`, 'unrelated-value']) {
-      await recordProducerCredentialNeedles(context, value, { stackName: 'Prod', region: 'us-east-1' });
+      await recordProducerCredentialNeedles(context, value, { stackName: 'Prod', region: 'us-east-1' }, noFailure);
     }
     expect(getState).toHaveBeenCalledTimes(1);
     expect([...printingCorpusOf(sink).keys()]).toEqual([KEY_SECRET]);
@@ -330,34 +355,119 @@ describe('recordProducerCredentialNeedles (go-to-k/cdkd#7409)', () => {
     expect(sink.size).toBe(0);
   });
 
-  it('records nothing when the producer cannot be read', async () => {
+  it('judges a short credential only as the whole value (the 16-character embedded floor)', async () => {
+    const SHORT = 'da2-short7409';
+    const state = stateWith('Prod', {
+      Key: {
+        physicalId: 'not-an-appsync-id',
+        resourceType: 'AWS::AppSync::ApiKey',
+        properties: {},
+        attributes: { ApiKey: SHORT },
+        dependencies: [],
+      },
+    });
+    // Premise: the producer's judge names the short key.
+    expect(displaySecretSegmentsOfState(state)).toContain(SHORT);
+    const record = async (value: string): Promise<string[]> => {
+      const sink = new Map<string, string>();
+      await recordProducerCredentialNeedles(
+        { stateBackend: { getState: async () => ({ state, etag: 'e' }) }, producerCredentialSink: sink } as never,
+        value,
+        { stackName: 'Prod', region: 'us-east-1' },
+        noFailure
+      );
+      return [...printingCorpusOf(sink).keys()];
+    };
+    expect(await record(`x-${SHORT}`)).toEqual([]);
+    expect(await record(SHORT)).toEqual([SHORT]);
+  });
+
+  it('records nothing, and reports the failure, when the producer cannot be read', async () => {
     const sink = new Map<string, string>();
     const getState = vi.fn(async () => {
       throw new Error('AccessDenied');
     });
+    const onFailure = vi.fn();
     await recordProducerCredentialNeedles(
       { stateBackend: { getState }, producerCredentialSink: sink } as never,
       KEY_SECRET,
-      { stackName: 'Prod', region: 'us-east-1' }
+      { stackName: 'Prod', region: 'us-east-1' },
+      onFailure
     );
     expect(printingCorpusOf(sink).size).toBe(0);
+    expect(onFailure).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("cdkd state's display of a marked nested row (go-to-k/cdkd#7409)", () => {
-  it('masks a marked Outputs.<Key> and leaves an unmarked one', () => {
-    const state = stateWith('S', {
-      Child: {
-        physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/S-Child/1',
-        resourceType: 'AWS::CloudFormation::Stack',
-        properties: {},
-        attributes: { 'Outputs.Key': KEY_SECRET, 'Outputs.Plain': 'plain-output-value' },
-        secretNamedAttributes: ['Outputs.Key'],
-        dependencies: [],
+describe("the resolver's reads of another stack's credentials (go-to-k/cdkd#7409)", () => {
+  const sinkContext = (getState: ReturnType<typeof vi.fn>, extra: Record<string, unknown> = {}) => {
+    const sink = new Map<string, string>();
+    return {
+      sink,
+      context: {
+        template: { Resources: {} },
+        resources: {},
+        stateBackend: { getState },
+        producerCredentialSink: sink,
+        recordedSecretValues: new Map(),
+        ...extra,
       },
-    });
-    const segments = displaySecretSegmentsOfState(state);
-    expect(segments).toContain(KEY_SECRET);
-    expect(segments).not.toContain('plain-output-value');
+    };
+  };
+
+  it.each([
+    ['a same-account producer', false, 1, [KEY_SECRET]],
+    ['a read across an ACCOUNT boundary', true, 0, []],
+  ])('%s: reads %#', async (_label, crossAccount, reads, needles) => {
+    const getState = vi.fn(async () => ({ state: keyHolder('Prod', {}), etag: 'e' }));
+    const { sink, context } = sinkContext(getState);
+    const out = await reresolveCrossStackValue(
+      new IntrinsicFunctionResolver('us-east-1'),
+      KEY_SECRET,
+      'us-east-1',
+      context as never,
+      'origin',
+      undefined,
+      { stackName: 'Prod', region: 'us-east-1', outputKey: 'KeyOut', crossAccount }
+    );
+    expect(out).toBe(KEY_SECRET);
+    expect(getState).toHaveBeenCalledTimes(reads);
+    expect([...printingCorpusOf(sink).keys()]).toEqual(needles);
+  });
+
+  const nestedRow = (secretNamedAttributes?: string[]) => ({
+    Child: {
+      physicalId: 'arn:cdkd-local:us-east-1:123456789012:nested-stack/S/Child',
+      resourceType: 'AWS::CloudFormation::Stack',
+      properties: {},
+      attributes: { 'Outputs.Key': KEY_SECRET, 'Outputs.Plain': 'plain-output-value' },
+      ...(secretNamedAttributes !== undefined && { secretNamedAttributes }),
+      dependencies: [],
+    },
+  });
+
+  it.each([
+    ['a row an older cdkd wrote (no list)', undefined, 'S', 'Outputs.Key', 1],
+    ['a row whose non-empty list lacks the attribute', ['Outputs.Other'], 'S', 'Outputs.Key', 1],
+    ['a row a deploy since #7409 judged (empty list)', [], 'S', 'Outputs.Key', 0],
+    ['a row naming the attribute', ['Outputs.Key'], 'S', 'Outputs.Key', 0],
+    ['a pass naming no stack', undefined, '', 'Outputs.Key', 0],
+  ])('heals a nested output read on %s', async (_label, list, stackName, attribute, reads) => {
+    debugLines.length = 0;
+    const getState = vi.fn(async () => ({ state: keyHolder('S~Child', { Key: KEY_SECRET }), etag: 'e' }));
+    const { sink, context } = sinkContext(getState, { resources: nestedRow(list), stackName });
+    await new IntrinsicFunctionResolver('us-east-1').resolve(
+      { 'Fn::GetAtt': ['Child', attribute] },
+      context as never
+    );
+    expect(getState).toHaveBeenCalledTimes(reads);
+    if (reads > 0) {
+      expect(getState).toHaveBeenCalledWith('S~Child', 'us-east-1', { readOnly: true });
+      expect([...printingCorpusOf(sink).keys()]).toEqual([KEY_SECRET]);
+      // The resolver's own line masks it from this sink alone (no secretNameSink).
+      const resolvedLines = debugLines.filter((l) => l.includes('Resolved Fn::GetAtt'));
+      expect(resolvedLines.length).toBeGreaterThan(0);
+      expect(resolvedLines.join('\n')).not.toContain(KEY_SECRET);
+    }
   });
 });

@@ -368,8 +368,10 @@ export interface ResolverContext {
    * nested child's output) is recorded as a LOG-ONLY needle when it holds one
    * of that stack's credentials (go-to-k/cdkd#7409,
    * `cross-stack/producer-credentials.ts`). Setting it opts the pass into one
-   * memoized read of each producer's state, so only `cdkd diff` sets it; no
-   * deploy path does. PRINT-ONLY, like {@link secretNameSink}.
+   * read of each producer's (or unjudged nested child's) state, memoized per
+   * pass bag, so only the diff pass sets it (`computeStackDiff`: `cdkd diff`,
+   * `cdkd refactor`); no deploy path does. PRINT-ONLY, like
+   * {@link secretNameSink}, and part of the render mask.
    */
   producerCredentialSink?: RecordedSecretValues;
   /**

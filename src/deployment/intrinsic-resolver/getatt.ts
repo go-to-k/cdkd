@@ -54,6 +54,8 @@ import {
 } from './getatt-refusals.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
 import { recordProducerCredentialNeedles } from './cross-stack/producer-credentials.js';
+import { mayCarryUnjudgedCredential } from '../../provisioning/nested-output-credentials.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { lookupResourceRecord } from './refs.js';
 import { noteAttributeSecrecy, recordSecretNamedRead } from './getatt/secrecy.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
@@ -344,26 +346,31 @@ export async function resolveGetAtt(
         attributeName.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX) &&
         carriesDynamicReference(flatValue);
       // go-to-k/cdkd#7409: a child output holding one of the child's
-      // credentials, on a row recorded before `secretNamedAttributes` marked
-      // it (a diff opts in with the sink; one memoized read of the child).
+      // credentials, on a row no deploy since #7409 judged (no
+      // `secretNamedAttributes` list, or a non-empty one without this
+      // attribute): a diff opts in with the sink; one memoized read of the child.
       if (
-        resource.resourceType === NESTED_STACK_RESOURCE_TYPE &&
-        attributeName.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX) &&
         context.producerCredentialSink !== undefined &&
-        !(
-          Array.isArray(resource.secretNamedAttributes) &&
-          resource.secretNamedAttributes.includes(attributeName)
-        ) &&
+        mayCarryUnjudgedCredential(resource, attributeName) &&
         typeof context.stackName === 'string' &&
         context.stackName !== ''
       ) {
-        await recordProducerCredentialNeedles(context, flatValue, {
-          stackName: `${context.stackName}~${logicalId}`,
-          region:
-            nestedStackChildRegionFromLocalArn(resource.physicalId) ??
-            resolver.resolverRegion ??
-            '',
-        });
+        const childStackName = `${context.stackName}~${logicalId}`;
+        await recordProducerCredentialNeedles(
+          context,
+          flatValue,
+          {
+            stackName: childStackName,
+            region:
+              nestedStackChildRegionFromLocalArn(resource.physicalId) ??
+              resolver.resolverRegion ??
+              '',
+          },
+          () =>
+            resolver.logger.debug(
+              safeMsg`Could not read the state of nested child ${displayMasked(resolver, childStackName, context)} for its credentials; a credential its output carries is not masked in this diff (go-to-k/cdkd#7409)`
+            )
+        );
       }
       // Noted BEFORE the log line (go-to-k/cdkd#3659): the note is what puts
       // a `NoEcho` value into the CONSUMER's bag, and the line masks against

@@ -143,12 +143,18 @@ The credential stays masked after it leaves its stack through an Output:
 
 - A nested child's Output built from it, read by the parent through
   `Fn::GetAtt` on the child's `Outputs.<Key>`, prints `***` in the parent's
-  diff. A deploy records which outputs of the child hold a credential on the
-  parent's nested-stack row. For a row recorded before that, the diff reads
-  the child's state once to find out.
+  diff. A deploy records on the parent's nested-stack row which outputs of
+  the child hold a credential, and records an empty list when none does. For
+  a row an older cdkd deployed, which has no such list, the diff reads the
+  child's state once to find out. With `--recursive` that read also serves the
+  child's own diff.
 - A producer's export or output holding it, read by a consumer through
   `Fn::ImportValue` or `Fn::GetStackOutput`, prints `***` in the consumer's
   diff. The diff reads each producer's state once for this.
+
+`cdkd local` refuses to pass such an output to a container, as it refuses the
+child's own attribute. For a row an older cdkd deployed, it reads the child's
+state once when it loads the parent's.
 
 One case prints a credential in clear text. It applies when the diff reads an
 attribute from AWS because the state record lacks it, and the attribute is

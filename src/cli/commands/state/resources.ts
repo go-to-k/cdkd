@@ -16,6 +16,7 @@ import {
 import { stripForDisplay } from '../../../utils/regexp.js';
 import {
   displayPhysicalId,
+  displaySecretSegmentsOfState,
   withSecretPhysicalIdsMaskedInState,
 } from '../../../provisioning/secret-physical-id.js';
 import type { LockInfo, ResourceState } from '../../../types/state.js';
@@ -31,6 +32,7 @@ import {
   RESOURCES_RENDERED_CONTAINERS,
   repairRenderedContainers,
 } from './show-containers.js';
+import { borrowedSecretSegments } from './borrowed-secret-segments.js';
 
 /**
  * `cdkd state resources <stack>` command implementation
@@ -162,7 +164,21 @@ export async function printStackResources(
   // go-to-k/cdkd#5868: a display copy, every key the state's records hold
   // (resources, orphans, superseded copies) as `****last4`, wherever a value
   // copied it (stdout reaches no log masker).
-  const resources = withSecretPhysicalIdsMaskedInState(stateResult.state).resources;
+  // go-to-k/cdkd#7409: and what the record copied from a producer, or from a
+  // nested child through an output no deploy judged, where attributes print.
+  const borrowed =
+    options.long || options.json
+      ? await borrowedSecretSegments(
+          [{ stackName, region: ref.region, state: stateResult.state }],
+          setup.stateBackend,
+          (message) => logger.warn(message),
+          { nestedRows: true }
+        )
+      : [];
+  const resources = withSecretPhysicalIdsMaskedInState(stateResult.state, [
+    ...displaySecretSegmentsOfState(stateResult.state),
+    ...borrowed,
+  ]).resources;
   const details: ResourceDetail[] = (
     Object.entries(resources) as Array<[string, ResourceState | null]>
   )

@@ -282,11 +282,19 @@ export async function reresolveCrossStackValue(
   }
   // go-to-k/cdkd#7409: a diff's consumer printing a producer's credential.
   if (producerOutput !== undefined && producerOutput.crossAccount !== true) {
-    await recordProducerCredentialNeedles(context, value, {
-      stackName: producerOutput.stackName,
-      region: producerOutput.region || resolver.resolverRegion || '',
-      state: producerOutput.state,
-    });
+    await recordProducerCredentialNeedles(
+      context,
+      value,
+      {
+        stackName: producerOutput.stackName,
+        region: producerOutput.region || resolver.resolverRegion || '',
+        state: producerOutput.state,
+      },
+      () =>
+        resolver.logger.debug(
+          safeMsg`Could not read the state of producer ${displayMasked(resolver, producerOutput.stackName, context)} for its credentials; a credential it exported is not masked in this diff (go-to-k/cdkd#7409)`
+        )
+    );
   }
   if (!carriesDynamicReference(value)) return value;
 

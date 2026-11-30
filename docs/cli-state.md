@@ -593,14 +593,15 @@ The record keeps the full value.
 A nested child's Output that holds one of the child's credentials is masked
 on the parent's nested-stack row too, and wherever the parent copied it. The
 parent's deploy records which outputs hold one when it creates or updates
-that row. A row last deployed by an older cdkd is masked only under
-`state show --show-nested`, which reads the child, until the row next
-updates.
+that row, and records an empty list when none does. For a row an older cdkd
+deployed, which has no such list, `state show` and `state resources` read the
+child's state once to find out.
 
-A consumer stack's record holding a credential it read from another stack
-through `Fn::ImportValue` or `Fn::GetStackOutput` is not masked by
-`cdkd state`: the command reads only the consumer's state, which does not
-say the value is a credential. `cdkd diff` of the consumer masks it.
+A credential that a stack read from another stack through `Fn::ImportValue`
+or `Fn::GetStackOutput` is masked in that stack's record too. `state show`
+and `state resources` read each producer the record names once. If a
+producer's state cannot be read, they print a warning naming that producer
+and show the value as recorded.
 
 ## `cdkd state browse`
 

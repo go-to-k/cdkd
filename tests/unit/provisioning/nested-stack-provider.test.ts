@@ -2521,4 +2521,25 @@ describe('NestedStackProvider - outputs holding a secret-derived child name (go-
     );
     expect(result.secretNamedAttributeNames).toEqual(['Outputs.Embedded', 'Outputs.Key']);
   });
+
+  it('judges a short credential only as the whole output (the 16-character embedded floor, go-to-k/cdkd#7409)', async () => {
+    const SHORT = 'da2-short7409';
+    const provider = new NestedStackProvider();
+    const ctx = childContext(
+      {
+        Key: {
+          physicalId: 'not-an-appsync-id',
+          resourceType: 'AWS::AppSync::ApiKey',
+          properties: {},
+          attributes: { ApiKey: SHORT },
+          dependencies: [],
+        },
+      },
+      { Whole: SHORT, Embedded: `x-${SHORT}`, Plain: 'plain-output' }
+    );
+    const result = await withNestedStackContext(ctx, () =>
+      provider.create('Child', 'AWS::CloudFormation::Stack', {})
+    );
+    expect(result.secretNamedAttributeNames).toEqual(['Outputs.Whole']);
+  });
 });

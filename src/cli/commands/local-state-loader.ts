@@ -53,6 +53,7 @@ import {
 } from '../../local/cross-stack-secrets.js';
 import { quotedOrDescribed } from '../../utils/pasteable-command.js';
 import { regionShown } from '../region-options.js';
+import { markUnjudgedNestedCredentialOutputs } from '../../provisioning/nested-output-credentials.js';
 
 export interface LoadStateForStackOptions {
   stackRegion?: string;
@@ -351,6 +352,22 @@ export async function loadStateForStack(
       return undefined;
     }
     logger.debug(`${prefix}: loaded state for ${stackName} (${targetRegion})`);
+    // go-to-k/cdkd#7409: a nested row no deploy since #7409 judged may serve a
+    // child credential through `Outputs.<Key>`; judge it from the child's
+    // state (one read per such row) and name it in the row's in-memory
+    // `secretNamedAttributes`, which the container guard refuses. Nothing is
+    // written back.
+    await markUnjudgedNestedCredentialOutputs(
+      stateData.state,
+      stackName,
+      targetRegion,
+      (childStackName, childRegion) =>
+        stateBackend.getState(childStackName, childRegion, { readOnly: true }),
+      (childStackName) =>
+        warn(
+          `${prefix}: could not read nested child ${quotedOrDescribed(childStackName, 'stack name')} (${targetRegion}); an output of it holding a credential is not refused.`
+        )
+    );
     return { state: stateData.state, region: targetRegion, stateBucket };
   } finally {
     // `resetAwsClients()` destroys the underlying clients AND clears the

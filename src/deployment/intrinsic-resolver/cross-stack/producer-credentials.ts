@@ -1,5 +1,6 @@
 import type { StackState } from '../../../types/state.js';
 import { displaySecretSegmentsOfState } from '../../../provisioning/secret-physical-id.js';
+import { holdsCredential } from '../../../provisioning/nested-output-credentials.js';
 import { recordLogOnlyValue, wholeStringLeavesOf } from '../../secret-redaction.js';
 import type { ResolverContext } from '../support.js';
 import { readProducerStateOnce } from './producer-state.js';
@@ -28,16 +29,21 @@ function producerNeedlesOf(state: StackState): readonly string[] {
  * name no such credential, so without it both sides of a consumer's row
  * printed in clear text.
  *
- * Only where the caller opted in with the sink (`cdkd diff`): the read is one
- * GET of the producer's state per producer per pass, memoized, and no deploy
- * path sets the sink. Never across an account boundary (the producer's state
- * is not this account's to read). A failed read records nothing: the value
- * prints as it did before.
+ * Only where the caller opted in with the sink (the diff pass: `cdkd diff`,
+ * `cdkd refactor`): one GET of the producer's state per producer, memoized per
+ * pass bag (`readProducerStateOnce`'s scope); no deploy path sets the sink.
+ * Never across an account boundary (the producer's state is not this
+ * account's to read). A failed read records nothing (the value prints as
+ * before) and calls `onFailure`, so the caller can say so.
+ *
+ * A leaf holds a credential when it equals one, or embeds one of at least
+ * `EMBEDDED_CREDENTIAL_FLOOR` characters (as a nested row's marker judges).
  */
 export async function recordProducerCredentialNeedles(
   context: ResolverContext,
   value: unknown,
-  producer: { stackName: string; region: string; state?: StackState | undefined }
+  producer: { stackName: string; region: string; state?: StackState | undefined },
+  onFailure: () => void
 ): Promise<void> {
   const sink = context.producerCredentialSink;
   if (sink === undefined) return;
@@ -48,11 +54,11 @@ export async function recordProducerCredentialNeedles(
     context.stateBackend,
     producer.stackName,
     producer.region,
-    () => undefined,
+    onFailure,
     producer.state
   );
   if (state === undefined) return;
   for (const needle of producerNeedlesOf(state)) {
-    if (leaves.some((leaf) => leaf.includes(needle))) recordLogOnlyValue(sink, needle);
+    if (leaves.some((leaf) => holdsCredential(leaf, needle))) recordLogOnlyValue(sink, needle);
   }
 }
