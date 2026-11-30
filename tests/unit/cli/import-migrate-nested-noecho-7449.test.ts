@@ -198,3 +198,51 @@ describe('a position reading a custom resource or nested-stack attribute at impo
     });
   });
 });
+
+/**
+ * ARM 4 (the observed-baseline refusal over deployed parameters): a child
+ * parameter its parent fills from a secret source is never proven equal to
+ * its `Default`, as a `NoEcho` one is not, so a reader of it captures no live
+ * baseline (security review of #7449).
+ */
+describe('a parent-fed secret parameter in the deployed-parameter comparison (#7449)', () => {
+  const template = tpl(
+    {
+      Reader: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: { Ref: 'Fed' } } },
+    },
+    { Parameters: { Fed: { Type: 'String', Default: 'same-value' } } }
+  );
+  async function refused(secret: ReadonlySet<string>): Promise<boolean> {
+    const { DeployedParameters } = await import('../../../src/cli/commands/import-deployed-parameters.js');
+    const state = {
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      stackName: 'child',
+      region: 'us-east-1',
+      resources: {
+        Reader: {
+          physicalId: '/r',
+          resourceType: 'AWS::SSM::Parameter',
+          properties: { Type: 'String', Value: { Ref: 'Fed' } },
+          attributes: {},
+        } as ResourceState,
+      },
+      outputs: {},
+      lastModified: 0,
+    } as StackState;
+    const refusals = await resolveImportedProperties(
+      state,
+      template,
+      'us-east-1',
+      {} as never,
+      getLogger(),
+      DeployedParameters.fromDescribeStacks([{ ParameterKey: 'Fed', ParameterValue: 'same-value' }]),
+      { secret, positioned: new Set() }
+    );
+    return refusals.has('Reader');
+  }
+
+  it('refuses the baseline of a reader of one, and proves a plain one equal as before', async () => {
+    expect(await refused(new Set(['Fed']))).toBe(true);
+    expect(await refused(new Set())).toBe(false);
+  });
+});

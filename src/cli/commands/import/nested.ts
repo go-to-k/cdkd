@@ -633,7 +633,7 @@ export async function importNestedStackChildrenRecursive(args: {
           stateBackend,
           logger,
           childDeployedParameters,
-          childParentFed.positioned
+          childParentFed
         )
       );
       await captureObservedForImportedResources(

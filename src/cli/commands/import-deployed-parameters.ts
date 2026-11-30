@@ -217,7 +217,13 @@ function unavailableWarning(displayName: string, reason: string): string {
 export function divergentParameterNames(
   template: CloudFormationTemplate,
   bound: Record<string, unknown>,
-  deployed: DeployedParameters
+  deployed: DeployedParameters,
+  /**
+   * A nested child's parameters its parent fills from a secret source
+   * (go-to-k/cdkd#7449): never provable either, as a `NoEcho` one, since the
+   * deploy treats them as one.
+   */
+  inheritedSecretParameters: ReadonlySet<string> = new Set()
 ): Set<string> {
   const divergent = new Set<string>();
   const declared = template.Parameters;
@@ -236,7 +242,11 @@ export function divergentParameterNames(
     const noEcho = record?.['NoEcho'];
     // Case-folded on purpose (wider than `isNoEchoDeclared`): this only
     // WITHHOLDS a proof, so a wider match never persists anything.
-    if (noEcho === true || (typeof noEcho === 'string' && noEcho.toLowerCase() === 'true')) {
+    if (
+      noEcho === true ||
+      (typeof noEcho === 'string' && noEcho.toLowerCase() === 'true') ||
+      inheritedSecretParameters.has(name)
+    ) {
       divergent.add(name);
       continue;
     }

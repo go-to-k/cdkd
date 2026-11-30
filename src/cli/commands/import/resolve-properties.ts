@@ -9,6 +9,7 @@ import {
 } from '../../../deployment/intrinsic-function-resolver.js';
 import { maskSecretsInText, redactForState } from '../../../deployment/secret-redaction.js';
 import { divergentParameterNames, type DeployedParameters } from '../import-deployed-parameters.js';
+import type { ParentFedParameters } from './nested-noecho.js';
 import {
   computeParameterTaint,
   reachableDivergentParameters,
@@ -250,9 +251,10 @@ export async function resolveImportedProperties(
   deployedParameters?: DeployedParameters,
   /**
    * A nested child's parameters its parent's row fills from a secret source
-   * (go-to-k/cdkd#7449), positioned as `NoEcho` parameters.
+   * (go-to-k/cdkd#7449): `positioned` ones as `NoEcho` parameters, and every
+   * `secret` one never proven equal to its `Default` by ARM 4.
    */
-  inheritedNoEchoParameters?: ReadonlySet<string>
+  parentFed?: ParentFedParameters
 ): Promise<ObservedBaselineRefusals> {
   const unsafeObservedBaselineLogicalIds = new ObservedBaselineRefusals();
   unsafeObservedBaselineLogicalIds.hadDeployedParameterSource = deployedParameters !== undefined;
@@ -374,7 +376,7 @@ export async function resolveImportedProperties(
     try {
       divergentParameters = reachableDivergentParameters(
         template,
-        divergentParameterNames(template, parameters, deployedParameters),
+        divergentParameterNames(template, parameters, deployedParameters, parentFed?.secret),
         entries.map(([, resource]) => resource.properties)
       );
     } catch {
@@ -744,7 +746,7 @@ export async function resolveImportedProperties(
     conditions,
     unsafeObservedBaselineLogicalIds,
     logger,
-    inheritedNoEchoParameters
+    parentFed?.positioned
   );
 
   await recordCrossStackReadNodes(
