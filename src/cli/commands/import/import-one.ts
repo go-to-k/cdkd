@@ -228,7 +228,8 @@ export function printSummary(rows: ImportRow[]): void {
     const tag = formatOutcome(r.outcome);
     const detail =
       r.outcome === 'imported'
-        ? ` (${r.physicalIdShown ?? displayPhysicalId(r.resourceType, r.physicalId)})`
+        ? ` (${r.physicalIdShown ?? displayPhysicalId(r.resourceType, r.physicalId)})` +
+          (r.note !== undefined ? ` — ${r.note}` : '')
         : r.reason
           ? ` — ${r.reason}`
           : '';
@@ -238,9 +239,14 @@ export function printSummary(rows: ImportRow[]): void {
       `  ${tag} ${logicalIdShown(r.logicalId)} (${resourceTypeShown(r.resourceType)})${detail}`
     );
   }
+  const removedFromCode = rows.filter((r) => r.outcome === 'imported' && r.deployedOnly === true);
   logger.info('');
   logger.info(
-    `Summary: ${counts.imported} imported, ${counts['skipped-not-found']} not found, ` +
+    `Summary: ${counts.imported} imported` +
+      (removedFromCode.length > 0
+        ? ` (${removedFromCode.length} of them removed from the code, for the next deploy to remove)`
+        : '') +
+      `, ${counts['skipped-not-found']} not found, ` +
       `${counts['skipped-no-impl']} unsupported, ` +
       `${counts['skipped-out-of-scope']} out of scope, ${counts.failed} failed`
   );

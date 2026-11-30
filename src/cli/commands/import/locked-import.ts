@@ -31,6 +31,13 @@ import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
 import { resolveImportedProperties } from './resolve-properties.js';
 import {
+  planDeployedOnlyResources,
+  warnUnadoptedDeployedOnly,
+  withDeployedOnlyResources,
+  withRemovedFromCodeNote,
+  type DeployedOnlyPlan,
+} from './deployed-only.js';
+import {
   deployedPropertiesOf,
   overlayDeployedProperties,
   migratedNestedStackTags,
@@ -156,6 +163,10 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // template agrees, #6841). Auto mode reads it best-effort and records the
   // synthesized properties as before.
   let deployedTemplate: CloudFormationTemplate | undefined;
+  // go-to-k/cdkd#7402: the resources only the deployed template declares (the
+  // code removed them after the last `cdk deploy`), which a migration adopts
+  // with their deployed definitions so the next deploy deletes them.
+  let deployedOnly: DeployedOnlyPlan = { adoptable: [], blocked: [] };
   if (migrationCfnStackName === undefined && autoModeCfnStackName !== undefined) {
     try {
       deployedTemplate = await readDeployedTemplate(
@@ -175,15 +186,39 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       migrationCfnStackName,
       'cdkd state was not written and the CloudFormation stack was not changed.'
     );
+    deployedOnly = planDeployedOnlyResources(
+      stateTemplate,
+      deployedTemplate,
+      migrationTree?.resources ?? new Map()
+    );
     const overlay = overlayDeployedProperties(
       stateTemplate,
       deployedTemplate,
       logger,
-      displaySafe(stackInfo.stackName)
+      displaySafe(stackInfo.stackName),
+      new Set(deployedOnly.adoptable.map((r) => r.logicalId))
     );
-    recordTemplate = overlay.template;
-    dispatchResources = withDeployedDefinitions(resources, overlay);
+    recordTemplate = withDeployedOnlyResources(overlay.template, deployedOnly.adoptable);
+    dispatchResources = [
+      ...withDeployedDefinitions(resources, overlay),
+      ...deployedOnly.adoptable.map(({ logicalId, resource }) => ({ logicalId, resource })),
+    ];
+    // CloudFormation's id, as every template row's is (the typo check above
+    // ran on the operator's ids alone, so it never sees these).
+    for (const { logicalId, physicalId } of deployedOnly.adoptable) {
+      overrides.set(logicalId, physicalId);
+    }
   }
+  const deployedOnlyIds: ReadonlySet<string> = new Set(
+    deployedOnly.adoptable.map((r) => r.logicalId)
+  );
+  const deployedOnlyResource = new Map(
+    deployedOnly.adoptable.map((r) => [r.logicalId, r.resource] as const)
+  );
+  // The template rows this run imported, apart from the deployed-only ones,
+  // which are counted and named by `warnUnadoptedDeployedOnly`.
+  const importedTemplateRows = (all: readonly ImportRow[]): number =>
+    all.filter((r) => r.outcome === 'imported' && !deployedOnlyIds.has(r.logicalId)).length;
   // go-to-k/cdkd#6887: each taggable resource records the stack tags merged
   // into its tag property, as `cdkd deploy` desires them (#6871), so the next
   // deploy shows no `Tags` update for tags AWS already holds. A migration
@@ -251,7 +286,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         };
       }
 
-      return importOne({
+      const row = await importOne({
         logicalId,
         resource,
         stackName: stackInfo.stackName,
@@ -264,10 +299,20 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
           cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),
         }),
       });
+      const removed = deployedOnlyResource.get(logicalId);
+      return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;
     });
   let rows = await collectRows();
 
   printSummary(rows);
+  // Before the confirmation, as a failed import's line is: each deployed-only
+  // resource this run leaves with no record (go-to-k/cdkd#7402).
+  let unadoptedDeployedOnly = warnUnadoptedDeployedOnly(
+    logger,
+    deployedOnly,
+    rows,
+    displaySafe(stackInfo.stackName)
+  );
 
   // Write the resolved logicalId→physicalId mapping out for re-use in
   // CI (mirrors upstream `cdk import --record-resource-mapping`).
@@ -396,7 +441,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     // user can either re-import or accept the orphaning intentionally.
     // Re-issued below when a re-dispatch changes the count; each nested
     // child warns for its own rows.
-    warnMigrationOrphans(logger, resources.length, importedRows.length);
+    warnMigrationOrphans(logger, resources.length, importedTemplateRows(rows));
     const preparation = await prepareCloudFormationStackRetirement({
       cfnStackName: migrationCfnStackName,
       cfnClient: regionClients.cloudFormation,
@@ -446,6 +491,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       const replaced = findReplacedCfnResources(migrationTree, updatedTree).filter(
         (r) =>
           r.nestedPath.length > 0 ||
+          deployedOnlyIds.has(r.logicalId) ||
           (templateLogicalIds.has(r.logicalId) &&
             template.Resources[r.logicalId]?.Type !== NESTED_STACK_RESOURCE_TYPE)
       );
@@ -486,6 +532,12 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         rows = await collectRows();
         printSummary(rows);
         stackState = assembleStackState();
+        unadoptedDeployedOnly = warnUnadoptedDeployedOnly(
+          logger,
+          deployedOnly,
+          rows,
+          displaySafe(stackInfo.stackName)
+        );
         // A row the first dispatch adopted and this one lost (a new copy
         // not yet readable, say) would be orphaned by the DeleteStack below
         // with no warning, so refuse. Nothing is written.
@@ -509,7 +561,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
             safeMsg`--migrate-from-cloudformation: the re-import after the replacement adopts ` +
               safeMsg`${importedRows.length} resource(s); ${adoptedBefore.length} were confirmed.`
           );
-          warnMigrationOrphans(logger, resources.length, importedRows.length);
+          warnMigrationOrphans(logger, resources.length, importedTemplateRows(rows));
         }
       }
     }
@@ -671,8 +723,9 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // map is rebuilt from CFn's per-child `DescribeStackResources`
   // response). Children's locks are acquired leaves-first and
   // released in reverse on both success and failure.
+  let unmanagedInChildren = 0;
   if (migrationCfnStackName && migrationTree && accountIdForNestedSynth) {
-    await importNestedStackChildrenRecursive({
+    unmanagedInChildren = await importNestedStackChildrenRecursive({
       lockRecovery,
       parentStackName: stackInfo.stackName,
       parentRegion: targetRegion,
@@ -701,6 +754,12 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // A failure here leaves a working cdkd state record; the stack can be
   // deleted by hand or the command re-run.
   if (migrationCfnStackName && retireCfnStack) {
-    await deleteRetiredCloudFormationStack(migrationCfnStackName, regionClients.cloudFormation);
+    // What the final line may claim: every resource the stack held that this
+    // run left with no record was warned about above, by count or by name.
+    await deleteRetiredCloudFormationStack(
+      migrationCfnStackName,
+      regionClients.cloudFormation,
+      resources.length - importedTemplateRows(rows) + unadoptedDeployedOnly + unmanagedInChildren
+    );
   }
 }

@@ -32,7 +32,9 @@ export function stackShown(stackName: string): string {
  * The filters, in order:
  *   1. **Not an importable template resource** — CFn knows about sentinel rows
  *      like `AWS::CDK::Metadata` that cdkd silently skips on import. Merging
- *      those would make the typo-validation step reject them.
+ *      those would make the typo-validation step reject them. A row the
+ *      template no longer declares is counted apart; a migration adopts it
+ *      through `deployed-only.ts` instead (go-to-k/cdkd#7402).
  *   2. **Nested-stack row** — the AWS-side physical ID of an
  *      `AWS::CloudFormation::Stack` row is the child stack ARN, which is NOT
  *      what we want as an import override. The parent's state entry carries
@@ -69,12 +71,19 @@ export function mergeCfnDerivedOverrides(params: {
   const stats: CfnOverrideMergeStats = {
     derived: 0,
     skippedNonImportable: 0,
+    skippedNotInTemplate: 0,
     skippedNestedStackRow: 0,
     overriddenByUser: 0,
   };
   for (const [logicalId, physicalId] of cfnMapping) {
     if (!templateLogicalIds.has(logicalId)) {
-      stats.skippedNonImportable++;
+      // go-to-k/cdkd#7402: a row the template no longer declares (the code
+      // removed it) is counted apart; a migration adopts it separately.
+      if (Object.prototype.hasOwnProperty.call(template.Resources, logicalId)) {
+        stats.skippedNonImportable++;
+      } else {
+        stats.skippedNotInTemplate++;
+      }
       continue;
     }
     if (template.Resources[logicalId]?.Type === NESTED_STACK_RESOURCE_TYPE) {
@@ -102,6 +111,8 @@ export function formatCfnOverrideMergeDetail(stats: CfnOverrideMergeStats): stri
     detail.push(`${stats.overriddenByUser} already overridden by --resource`);
   if (stats.skippedNonImportable > 0)
     detail.push(`${stats.skippedNonImportable} non-importable (e.g. CDKMetadata)`);
+  if (stats.skippedNotInTemplate > 0)
+    detail.push(`${stats.skippedNotInTemplate} not in the synthesized template`);
   if (stats.skippedNestedStackRow > 0)
     detail.push(`${stats.skippedNestedStackRow} nested-stack row(s) handled separately`);
   return detail.length > 0 ? ` (${detail.join(', ')})` : '';
@@ -266,7 +277,8 @@ function parseMappingJson(raw: string, source: string): Record<string, string> {
  * (mirrors upstream `cdk import --record-resource-mapping <file>`).
  *
  * Inclusion rules: only `imported` rows. `skipped-*` and `failed` rows
- * are excluded — they do not represent a usable physical id.
+ * are excluded — they do not represent a usable physical id — and so is a
+ * resource only the deployed template declares.
  *
  * Format: pretty-printed JSON with 2-space indent + trailing newline,
  * so the file is human-reviewable before the user confirms the import.
@@ -279,7 +291,9 @@ export function writeRecordedMapping(filePath: string, rows: ImportRow[]): void 
   const logger = getLogger();
   const map: Record<string, string> = {};
   for (const row of rows) {
-    if (row.outcome === 'imported' && row.physicalId) {
+    // A deployed-only row (go-to-k/cdkd#7402) is left out: `--resource-mapping`
+    // refuses a logical id the synthesized template does not declare.
+    if (row.outcome === 'imported' && row.physicalId && row.deployedOnly !== true) {
       map[row.logicalId] = row.physicalId;
     }
   }

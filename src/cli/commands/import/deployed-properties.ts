@@ -382,7 +382,12 @@ export function deployedPropertiesBlocker(
   deployedProperties: unknown,
   synthProperties: unknown,
   synthTemplate: CloudFormationTemplate,
-  deployedTemplate: CloudFormationTemplate
+  deployedTemplate: CloudFormationTemplate,
+  /**
+   * Resources only the deployed template declares that the migration adopts
+   * too (go-to-k/cdkd#7402): a reference to one resolves from its record.
+   */
+  adoptedDeployedOnly: ReadonlySet<string> = new Set()
 ): string | undefined {
   // A dynamic reference the code now spells where the deployed template held
   // something else (a literal, typically a secret pasted in before): recording
@@ -421,6 +426,7 @@ export function deployedPropertiesBlocker(
       if (was === undefined || was === now) continue;
       return safeMsg`they reference ${logicalIdShown(target)}, whose type changed in the synthesized template`;
     }
+    if (adoptedDeployedOnly.has(target)) continue;
     return safeMsg`they reference ${logicalIdShown(target)}, which the synthesized template does not declare`;
   }
 
@@ -500,14 +506,17 @@ export function deployedPropertiesBlocker(
  *    the resource, because the record then claims the synthesized
  *    configuration whatever AWS holds.
  *
- * A deployed resource the synthesized template no longer declares is not
- * imported at all, which is unchanged.
+ * A deployed resource the synthesized template no longer declares is not in
+ * the answer: `deployed-only.ts` adopts it (go-to-k/cdkd#7402), and the ids it
+ * adopts, `adoptedDeployedOnly`, are references the deployed properties of a
+ * resource here may make.
  */
 export function overlayDeployedProperties(
   synthTemplate: CloudFormationTemplate,
   deployedTemplate: CloudFormationTemplate,
   logger: ConsoleLogger,
-  stackLabel: string
+  stackLabel: string,
+  adoptedDeployedOnly: ReadonlySet<string> = new Set()
 ): DeployedPropertiesOverlay {
   const deployedResources = section(deployedTemplate, 'Resources');
   const resources: Record<string, TemplateResource> = {};
@@ -530,7 +539,8 @@ export function overlayDeployedProperties(
             deployedProperties,
             synthProperties,
             synthTemplate,
-            deployedTemplate
+            deployedTemplate,
+            adoptedDeployedOnly
           );
     if (blocker !== undefined) {
       logger.warn(

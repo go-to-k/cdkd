@@ -107,6 +107,19 @@ export interface ImportRow {
    * only: the record and the resource mapping keep `physicalId`.
    */
   physicalIdShown?: string;
+  /**
+   * cdkd's own text the `Import plan:` listing appends to an imported row: a
+   * resource the code removed after the last `cdk deploy`, and what the next
+   * deploy does with it (go-to-k/cdkd#7402).
+   */
+  note?: string;
+  /**
+   * The row is a resource only the deployed template declares
+   * (go-to-k/cdkd#7402). `--record-resource-mapping` leaves it out: a mapping
+   * file is replayed through `--resource-mapping`, which refuses a logical id
+   * the synthesized template does not declare.
+   */
+  deployedOnly?: true;
 }
 
 /**
@@ -166,6 +179,12 @@ export interface CfnOverrideMergeStats {
   derived: number;
   /** CFn rows whose logical ID is not an importable template resource (e.g. `AWS::CDK::Metadata`). */
   skippedNonImportable: number;
+  /**
+   * CFn rows the synthesized template does not declare at all: the code removed
+   * them (or `AWS::CDK::Metadata`, when the code stopped emitting it).
+   * `--migrate-from-cloudformation` adopts the former (go-to-k/cdkd#7402).
+   */
+  skippedNotInTemplate: number;
   /** CFn rows for `AWS::CloudFormation::Stack` resources (handled separately). */
   skippedNestedStackRow: number;
   /** CFn rows that survived both filters but were already in `overrides` (user-supplied wins). */

@@ -58,6 +58,12 @@ import {
   recordImportOnRollbackJournal,
 } from './stack-state.js';
 import type { ImportRow } from './types.js';
+import {
+  planDeployedOnlyResources,
+  warnUnadoptedDeployedOnly,
+  withDeployedOnlyResources,
+  withRemovedFromCodeNote,
+} from './deployed-only.js';
 
 /**
  * Synthesize the cdkd-local ARN that `NestedStackProvider.create` would write
@@ -261,7 +267,10 @@ export async function importNestedStackChildrenRecursive(args: {
    * parent's `Stack.Properties.Parameters` needs no plumbing of its own.
    */
   cfnClient: CloudFormationClient;
-}): Promise<void> {
+}): Promise<number> {
+  // The resources this walk left with no record, each warned about (by count
+  // or by name), for the retirement's closing line (go-to-k/cdkd#7402).
+  let leftUnmanaged = 0;
   const {
     parentStackName,
     parentRegion,
@@ -367,11 +376,25 @@ export async function importNestedStackChildrenRecursive(args: {
           `(the parent's and earlier nested stacks' were), and the CloudFormation stack ` +
           `was not deleted; the re-run needs --force.`
       );
+      // go-to-k/cdkd#7402: this child's resources the code removed after the
+      // last `cdk deploy` are adopted with their deployed definitions, as the
+      // root's are. A child's walk runs after the root's confirmation, so its
+      // unadoptable ones are warned here, beside its partial-import warning.
+      const childDeployedOnly = planDeployedOnlyResources(
+        childStateTemplate,
+        childDeployedTemplate,
+        childTreeNode.resources
+      );
+      for (const { logicalId, physicalId } of childDeployedOnly.adoptable) {
+        childOverrides.set(logicalId, physicalId);
+      }
+      const childDeployedOnlyIds = new Set(childDeployedOnly.adoptable.map((r) => r.logicalId));
       const childOverlay = overlayDeployedProperties(
         childStateTemplate,
         childDeployedTemplate,
         logger,
-        displaySafe(childStackName)
+        displaySafe(childStackName),
+        childDeployedOnlyIds
       );
       // go-to-k/cdkd#6887: this child's stack tags (the parent's plus its
       // row's literal own, never a value CloudFormation resolved), merged into
@@ -382,14 +405,17 @@ export async function importNestedStackChildrenRecursive(args: {
         childLogicalId
       );
       const childRecordTemplate = await applyStackTagsToTemplate(
-        childOverlay.template,
+        withDeployedOnlyResources(childOverlay.template, childDeployedOnly.adoptable),
         childStackTags,
         (line) => logger.warn(line)
       );
 
       // Dispatch + collect rows (same shape as the root's dispatch loop).
       const rows: ImportRow[] = [];
-      for (const { logicalId, resource } of withDeployedDefinitions(childResources, childOverlay)) {
+      for (const { logicalId, resource } of [
+        ...withDeployedDefinitions(childResources, childOverlay),
+        ...childDeployedOnly.adoptable,
+      ]) {
         if (resource.Type === NESTED_STACK_RESOURCE_TYPE && childTreeNode.nested.has(logicalId)) {
           rows.push({
             logicalId,
@@ -411,7 +437,9 @@ export async function importNestedStackChildrenRecursive(args: {
           overrideFromCloudFormation: true,
           cloudFormationDeployedProperties: deployedPropertiesOf(childDeployedTemplate, logicalId),
         });
-        rows.push(outcome);
+        rows.push(
+          childDeployedOnlyIds.has(logicalId) ? withRemovedFromCodeNote(outcome, resource) : outcome
+        );
       }
 
       // Issue #4873: a row the Retain update replaced in THIS child must have
@@ -428,7 +456,7 @@ export async function importNestedStackChildrenRecursive(args: {
             (r) =>
               r.nestedPath.length === childPath.length &&
               r.nestedPath.every((p, i) => p === childPath[i]) &&
-              childTemplateLogicalIds.has(r.logicalId) &&
+              (childTemplateLogicalIds.has(r.logicalId) || childDeployedOnlyIds.has(r.logicalId)) &&
               !childImported.has(r.logicalId)
           )
           .map((r) => r.logicalId),
@@ -436,7 +464,19 @@ export async function importNestedStackChildrenRecursive(args: {
           `(the parent's and earlier nested stacks' were), and the CloudFormation stack ` +
           `was not deleted; the re-run needs --force.`
       );
-      warnMigrationOrphans(logger, childResources.length, childImported.size, childStackName);
+      const childImportedTemplateRows = [...childImported].filter(
+        (id) => !childDeployedOnlyIds.has(id)
+      ).length;
+      warnMigrationOrphans(
+        logger,
+        childResources.length,
+        childImportedTemplateRows,
+        childStackName
+      );
+      leftUnmanaged +=
+        childResources.length -
+        childImportedTemplateRows +
+        warnUnadoptedDeployedOnly(logger, childDeployedOnly, rows, displaySafe(childStackName));
 
       // Build child state (auto / whole-stack mode — no pre-existing
       // selective merge for a fresh nested child). Populate the v6
@@ -545,7 +585,7 @@ export async function importNestedStackChildrenRecursive(args: {
       // release first, then this level, then the root in `importCommand`'s
       // outer `finally`).
       if (childTreeNode.nested.size > 0) {
-        await importNestedStackChildrenRecursive({
+        leftUnmanaged += await importNestedStackChildrenRecursive({
           lockRecovery: args.lockRecovery,
           parentStackName: childStackName,
           parentRegion: childRegion,
@@ -586,6 +626,7 @@ export async function importNestedStackChildrenRecursive(args: {
       });
     }
   }
+  return leftUnmanaged;
 }
 
 /**

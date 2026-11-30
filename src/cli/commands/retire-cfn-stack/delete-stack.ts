@@ -13,10 +13,15 @@ import { cfnFailureText } from './failure-text.js';
  * physical ids CloudFormation holds once the Retain update completed. Every
  * resource carries `DeletionPolicy: Retain` by then, so CloudFormation deletes
  * only the stack record.
+ *
+ * `leftUnmanaged` counts the resources the stack held that the import left
+ * with no cdkd record (each already warned about): the closing line claims
+ * cdkd manages every resource only when it is 0 (go-to-k/cdkd#7402).
  */
 export async function deleteRetiredCloudFormationStack(
   cfnStackName: string,
-  cfnClient: CloudFormationClient
+  cfnClient: CloudFormationClient,
+  leftUnmanaged = 0
 ): Promise<void> {
   const logger = getLogger();
   logger.info(`[4/4] Deleting CloudFormation stack '${cfnStackName}' (resources retained)...`);
@@ -38,6 +43,14 @@ export async function deleteRetiredCloudFormationStack(
     );
     (error as Error & { cause?: unknown }).cause = err;
     throw error;
+  }
+  if (leftUnmanaged > 0) {
+    logger.warn(
+      `✓ CloudFormation stack '${cfnStackName}' retired. ${leftUnmanaged} resource(s) it held ` +
+        `have no cdkd record (warned above) and are managed by neither CloudFormation nor ` +
+        `cdkd; every other AWS resource is now solely managed by cdkd.`
+    );
+    return;
   }
   logger.info(
     `✓ CloudFormation stack '${cfnStackName}' retired. AWS resources are now ` +

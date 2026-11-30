@@ -1,0 +1,301 @@
+/**
+ * go-to-k/cdkd#7402: a `--migrate-from-cloudformation` import adopts each
+ * resource only the DEPLOYED template declares (the code removed it after the
+ * last `cdk deploy`), with its deployed definition, so the next `cdkd deploy`
+ * deletes it as the next `cdk deploy` would have; one it cannot adopt is named
+ * in a warning. This file fences `deployed-only.ts` and the overlay's use of
+ * the adopted set; `import.test.ts` fences the command wiring.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  planDeployedOnlyResources,
+  removedFromCodeNote,
+  warnUnadoptedDeployedOnly,
+  withDeployedOnlyResources,
+  withRemovedFromCodeNote,
+} from '../../../src/cli/commands/import/deployed-only.js';
+import { overlayDeployedProperties } from '../../../src/cli/commands/import/deployed-properties.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { ConsoleLogger } from '../../../src/utils/logger.js';
+import type { ImportRow } from '../../../src/cli/commands/import/types.js';
+
+const tpl = (
+  resources: CloudFormationTemplate['Resources'],
+  extra: Record<string, unknown> = {}
+): CloudFormationTemplate => ({ Resources: resources, ...extra }) as CloudFormationTemplate;
+
+const synth = tpl(
+  { Bucket: { Type: 'AWS::S3::Bucket' } },
+  { Parameters: { Stage: { Type: 'String', Default: 'dev' } } }
+);
+
+describe('planDeployedOnlyResources', () => {
+  it('adopts a row only the deployed template declares, with its deployed definition', () => {
+    const deployed = tpl({
+      Bucket: { Type: 'AWS::S3::Bucket' },
+      Topic: {
+        Type: 'AWS::SNS::Topic',
+        Properties: { TopicName: { 'Fn::Sub': '${Stage}-t' }, Tags: [{ Key: 'b', Value: { Ref: 'Bucket' } }] },
+        DependsOn: ['Bucket', 'CDKMetadata', 'Gone'],
+        DeletionPolicy: 'Delete',
+        UpdateReplacePolicy: 'Delete',
+        Metadata: { 'aws:cdk:path': 'S/Topic/Resource' },
+        Condition: 'WasTrue',
+      },
+      CDKMetadata: { Type: 'AWS::CDK::Metadata' },
+    });
+    const plan = planDeployedOnlyResources(
+      synth,
+      deployed,
+      new Map([
+        ['Bucket', 'b-phys'],
+        ['Topic', 'arn:aws:sns:us-east-1:111122223333:t'],
+        ['CDKMetadata', 'meta'],
+      ])
+    );
+    expect(plan.blocked).toEqual([]);
+    expect(plan.adoptable).toEqual([
+      {
+        logicalId: 'Topic',
+        physicalId: 'arn:aws:sns:us-east-1:111122223333:t',
+        resource: {
+          Type: 'AWS::SNS::Topic',
+          Properties: {
+            TopicName: { 'Fn::Sub': '${Stage}-t' },
+            Tags: [{ Key: 'b', Value: { Ref: 'Bucket' } }],
+          },
+          // Only a row the record holds: the rest would name nothing in state.
+          DependsOn: ['Bucket'],
+          DeletionPolicy: 'Delete',
+          UpdateReplacePolicy: 'Delete',
+          Metadata: { 'aws:cdk:path': 'S/Topic/Resource' },
+        },
+      },
+    ]);
+  });
+
+  it('skips CDKMetadata, a nested-stack row, and a row CloudFormation holds no id for (a false Condition)', () => {
+    const deployed = tpl({
+      CDKMetadata: { Type: 'AWS::CDK::Metadata' },
+      Child: { Type: 'AWS::CloudFormation::Stack' },
+      NeverCreated: { Type: 'AWS::SNS::Topic', Condition: 'IsProd' },
+    });
+    const plan = planDeployedOnlyResources(
+      synth,
+      deployed,
+      new Map([
+        ['CDKMetadata', 'meta'],
+        ['Child', 'arn:aws:cloudformation:us-east-1:1:stack/C/u'],
+      ])
+    );
+    expect(plan).toEqual({ adoptable: [], blocked: [] });
+  });
+
+  it('adopts two deployed-only rows that reference each other', () => {
+    const deployed = tpl({
+      Topic: { Type: 'AWS::SNS::Topic' },
+      Sub: {
+        Type: 'AWS::SNS::Subscription',
+        Properties: { TopicArn: { Ref: 'Topic' }, Protocol: 'sqs', Endpoint: { 'Fn::GetAtt': ['Q', 'Arn'] } },
+      },
+      Q: { Type: 'AWS::SQS::Queue' },
+    });
+    const plan = planDeployedOnlyResources(
+      synth,
+      deployed,
+      new Map([
+        ['Topic', 't'],
+        ['Sub', 's'],
+        ['Q', 'q'],
+      ])
+    );
+    expect(plan.blocked).toEqual([]);
+    expect(plan.adoptable.map((r) => r.logicalId).sort()).toEqual(['Q', 'Sub', 'Topic']);
+  });
+
+  it('blocks a row whose properties do not resolve, and a row referencing it, naming why', () => {
+    const deployed = tpl(
+      {
+        Imports: {
+          Type: 'AWS::SNS::Topic',
+          Properties: { DisplayName: { 'Fn::ImportValue': 'OtherStack:Name' } },
+        },
+        UsesImports: {
+          Type: 'AWS::SNS::Subscription',
+          Properties: { TopicArn: { Ref: 'Imports' }, Protocol: 'email', Endpoint: 'a@example.com' },
+        },
+        OldParam: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: { Ref: 'Removed' } } },
+      },
+      { Parameters: { Removed: { Type: 'String' } } }
+    );
+    const plan = planDeployedOnlyResources(
+      synth,
+      deployed,
+      new Map([
+        ['Imports', 'i'],
+        ['UsesImports', 'u'],
+        ['OldParam', 'o'],
+      ])
+    );
+    expect(plan.adoptable).toEqual([]);
+    const reasons = Object.fromEntries(plan.blocked.map((b) => [b.logicalId, b.reason]));
+    expect(reasons).toEqual({
+      Imports: 'they read a value from another stack that the synthesized properties no longer read',
+      OldParam: 'they reference Removed, which the synthesized template does not declare',
+      UsesImports: 'they reference Imports, which the synthesized template does not declare',
+    });
+    expect(plan.blocked.find((b) => b.logicalId === 'UsesImports')).toMatchObject({
+      resourceType: 'AWS::SNS::Subscription',
+      physicalId: 'u',
+    });
+  });
+
+  it('blocks a row whose logical id the code now spells as a parameter', () => {
+    const deployed = tpl({ Stage: { Type: 'AWS::SNS::Topic' } });
+    const plan = planDeployedOnlyResources(synth, deployed, new Map([['Stage', 't']]));
+    expect(plan.adoptable).toEqual([]);
+    expect(plan.blocked).toEqual([
+      {
+        logicalId: 'Stage',
+        resourceType: 'AWS::SNS::Topic',
+        physicalId: 't',
+        reason: 'the synthesized template now declares a parameter of that name',
+      },
+    ]);
+  });
+});
+
+describe('withDeployedOnlyResources', () => {
+  it('adds each adopted row, own-key, without touching the input', () => {
+    const plan = planDeployedOnlyResources(
+      synth,
+      tpl({ ['__proto__']: { Type: 'AWS::SNS::Topic' } } as never),
+      new Map([['__proto__', 't']])
+    );
+    const out = withDeployedOnlyResources(synth, plan.adoptable);
+    expect(Object.prototype.hasOwnProperty.call(out.Resources, '__proto__')).toBe(true);
+    expect(Object.keys(out.Resources).sort()).toEqual(['Bucket', '__proto__']);
+    expect(Object.keys(synth.Resources)).toEqual(['Bucket']);
+  });
+});
+
+describe('removedFromCodeNote', () => {
+  it.each([
+    [undefined, 'deletes it'],
+    ['Delete', 'deletes it'],
+    ['Snapshot', 'deletes it'],
+    ['Retain', 'its DeletionPolicy keeps it in AWS'],
+    ['RetainExceptOnCreate', 'its DeletionPolicy keeps it in AWS'],
+  ])('DeletionPolicy %s: the next deploy %s', (policy, expected) => {
+    const note = removedFromCodeNote({
+      Type: 'AWS::SNS::Topic',
+      ...(policy !== undefined && { DeletionPolicy: policy }),
+    } as never);
+    expect(note).toContain("removed from the code after the last 'cdk deploy'");
+    expect(note).toContain(expected);
+  });
+
+  it('notes an imported row only', () => {
+    const resource = { Type: 'AWS::SNS::Topic' };
+    const imported: ImportRow = { logicalId: 'T', resourceType: 'AWS::SNS::Topic', outcome: 'imported', physicalId: 't' };
+    const failed: ImportRow = { logicalId: 'T', resourceType: 'AWS::SNS::Topic', outcome: 'failed', reason: 'x' };
+    expect(withRemovedFromCodeNote(imported, resource).note).toContain('deletes it');
+    expect(withRemovedFromCodeNote(failed, resource)).toBe(failed);
+  });
+});
+
+describe('warnUnadoptedDeployedOnly', () => {
+  const plan = planDeployedOnlyResources(
+    synth,
+    tpl({
+      Imports: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: { 'Fn::ImportValue': 'x' } } },
+      NotFound: { Type: 'AWS::SQS::Queue' },
+      Unsupported: { Type: 'AWS::Some::Thing' },
+      Failed: { Type: 'AWS::SNS::Topic' },
+      Adopted: { Type: 'AWS::SNS::Topic' },
+    }),
+    new Map([
+      ['Imports', 'arn:imports'],
+      ['NotFound', 'https://sqs/q'],
+      ['Unsupported', 'thing-1'],
+      ['Failed', 'arn:failed'],
+      ['Adopted', 'arn:adopted'],
+    ])
+  );
+  const rows: ImportRow[] = [
+    { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', outcome: 'failed', reason: 'x' },
+    {
+      logicalId: 'NotFound',
+      resourceType: 'AWS::SQS::Queue',
+      outcome: 'skipped-not-found',
+      reason: 'no matching AWS resource — pass --resource NotFound=<physicalId> to adopt it explicitly',
+    },
+    { logicalId: 'Unsupported', resourceType: 'AWS::Some::Thing', outcome: 'skipped-no-impl', reason: 'no provider registered' },
+    { logicalId: 'Failed', resourceType: 'AWS::SNS::Topic', outcome: 'failed', reason: 'AccessDenied' },
+    { logicalId: 'Adopted', resourceType: 'AWS::SNS::Topic', outcome: 'imported', physicalId: 'arn:adopted' },
+  ];
+
+  it('names each deployed-only resource left with no record, with its type and physical id, and counts them', () => {
+    const warn = vi.fn();
+    const count = warnUnadoptedDeployedOnly({ warn } as unknown as ConsoleLogger, plan, rows, 'S');
+    expect(count).toBe(4);
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines).toHaveLength(4);
+    const byId = (id: string): string => lines.find((l) => l.includes(`: ${id} (`))!;
+    expect(byId('Imports')).toContain('Imports (AWS::SNS::Topic, arn:imports) in S was removed from the code');
+    expect(byId('Imports')).toContain('because they read a value from another stack');
+    expect(byId('NotFound')).toContain('because its provider did not find it in AWS');
+    // The row's own remedy is not repeated: `--resource` refuses an id the
+    // synthesized template does not declare.
+    expect(byId('NotFound')).not.toContain('--resource');
+    expect(byId('Unsupported')).toContain('because cdkd has no import for its type');
+    expect(byId('Failed')).toContain('because its import failed');
+    for (const line of lines) {
+      expect(line).toContain('managed by neither CloudFormation nor cdkd');
+    }
+    expect(lines.join('\n')).not.toContain('Adopted');
+    // A template row's failure is `warnMigrationOrphans`', not this warning's.
+    expect(lines.join('\n')).not.toContain('Bucket');
+  });
+
+  it('warns about nothing when every deployed-only resource was adopted', () => {
+    const warn = vi.fn();
+    const adoptedOnly = { adoptable: plan.adoptable.filter((r) => r.logicalId === 'Adopted'), blocked: [] };
+    expect(warnUnadoptedDeployedOnly({ warn } as unknown as ConsoleLogger, adoptedOnly, rows, 'S')).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('overlayDeployedProperties with adopted deployed-only rows', () => {
+  const log = (): { log: ConsoleLogger; warn: ReturnType<typeof vi.fn> } => {
+    const warn = vi.fn();
+    return { log: { warn, info: vi.fn(), debug: vi.fn() } as unknown as ConsoleLogger, warn };
+  };
+  const synthWithSub = tpl({
+    Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: 'arn:new', Protocol: 'sqs' } },
+  });
+  const deployed = tpl({
+    Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: { Ref: 'OldTopic' }, Protocol: 'sqs' } },
+    OldTopic: { Type: 'AWS::SNS::Topic' },
+  });
+
+  it('records the deployed properties of a resource that references an adopted one', () => {
+    const { log: logger, warn } = log();
+    const overlay = overlayDeployedProperties(synthWithSub, deployed, logger, 'S', new Set(['OldTopic']));
+    expect(overlay.overlaid.has('Sub')).toBe(true);
+    expect(overlay.template.Resources['Sub']!.Properties).toEqual({
+      TopicArn: { Ref: 'OldTopic' },
+      Protocol: 'sqs',
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the synthesized properties, warned, when the referenced row is not adopted', () => {
+    const { log: logger, warn } = log();
+    const overlay = overlayDeployedProperties(synthWithSub, deployed, logger, 'S');
+    expect(overlay.overlaid.has('Sub')).toBe(false);
+    expect(String(warn.mock.calls[0]![0])).toContain(
+      'OldTopic, which the synthesized template does not declare'
+    );
+  });
+});

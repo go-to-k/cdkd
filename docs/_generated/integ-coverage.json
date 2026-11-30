@@ -10902,6 +10902,7 @@
       "integs": [
         "composite-stack",
         "drift-sns-sibling-subscription",
+        "import-migrate-removed-resource",
         "noecho-named-producer",
         "replace-resource-flag",
         "replaced-queue-topic-failed-rollback",
@@ -10918,6 +10919,10 @@
           "literal"
         ],
         "drift-sns-sibling-subscription": [
+          "l1",
+          "literal"
+        ],
+        "import-migrate-removed-resource": [
           "l1",
           "literal"
         ],
@@ -10984,6 +10989,7 @@
         "getatt-cloudtrail-appsync",
         "iam-propagation-stress",
         "import-attribute-readback",
+        "import-migrate-removed-resource",
         "importvalue-chain",
         "intrinsics-torture",
         "intrinsics-torture-2",
@@ -11109,6 +11115,10 @@
           "l2"
         ],
         "import-attribute-readback": [
+          "l2",
+          "literal"
+        ],
+        "import-migrate-removed-resource": [
           "l2",
           "literal"
         ],
@@ -11381,6 +11391,7 @@
         "getstackoutput-crossregion",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
+        "import-migrate-removed-resource",
         "import-retain-destroy",
         "intrinsics-torture",
         "iot-topic-rule-role",
@@ -11613,6 +11624,10 @@
         "iam-role-policies-drift-clean": [
           "l1",
           "l2"
+        ],
+        "import-migrate-removed-resource": [
+          "l2",
+          "literal"
         ],
         "import-retain-destroy": [
           "l1"
