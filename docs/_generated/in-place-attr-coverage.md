@@ -10,7 +10,7 @@ unlisted: true
 
 Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#7001](https://github.com/go-to-k/cdkd/issues/7001)). A moving attribute needs its row in `src/analyzer/diff-calculator/shared.ts`, or a reader of it keeps the old value after the deploy.
 
-Source: `@aws-cdk/aws-service-spec` 0.1.235; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.236; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 - SDK-provider types: **133**, pairs classified by hand: **392** (moving: **86**)
 - Cloud Control types: **1582**, pairs: **5543** — by rule: `no-in-place-update` 974, `creation-timestamp` 381, `own-identity` 636, `primary-identifier` 568, `arn-template` 124, `update-timestamp` 372, `creator` 26, `owner-account` 30, `identifier-arn-member` 81, `update-marker` 143, `parent-fixed` 2, `operational-status` 624; by hand: **95**; in the baseline: **1487**

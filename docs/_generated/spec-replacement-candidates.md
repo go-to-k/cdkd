@@ -7,7 +7,7 @@ unlisted: true
 
 # Spec-replacement candidates
 
-Source: `@aws-cdk/aws-service-spec` 0.1.235, against `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.236, against `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`) while the
 type's registry schema leaves it mutable (go-to-k/cdkd#7070). Only `replace` rows change
