@@ -6318,6 +6318,33 @@ describe('cdkd import', () => {
         mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: true });
       };
 
+      it('adopts a REMOVED resource the update replaced by its new id (#7402)', async () => {
+        const importSpy = echoImport();
+        mockGetProvider.mockReturnValue({ import: importSpy });
+        const withRemoved = (docId: string): CfnStackResourceTree => ({
+          ...tree('bucket'),
+          resources: new Map([
+            ['MyBucket', 'bucket'],
+            ['OldDoc', docId],
+          ]),
+        });
+        mockGetCfnResourceTree
+          .mockResolvedValueOnce(withRemoved('S-OldDoc-OLD'))
+          .mockResolvedValueOnce(withRemoved('S-OldDoc-NEW'));
+        mockReadDeployedTemplate.mockResolvedValue({
+          Resources: {
+            MyBucket: { Type: 'AWS::S3::Bucket' },
+            OldDoc: { Type: 'AWS::SSM::Document', Properties: {} },
+          },
+        });
+        mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: true });
+
+        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+        expect(savedRoot().resources['OldDoc']!.physicalId).toBe('S-OldDoc-NEW');
+        expect(warnSpy.mock.calls.flat().join('\n')).toContain('CloudFormation replaced OldDoc');
+      });
+
       it("re-imports a dependent with the replaced resource's NEW id in its Ref", async () => {
         const tmpl = template({
           A: { Type: 'AWS::SSM::Document', Properties: {} },
@@ -7008,6 +7035,41 @@ describe('cdkd import', () => {
           const saved = mockSaveState.mock.calls.map((c) => (c as unknown[])[0]);
           expect(saved).toContain('P');
           expect(saved).not.toContain('P~Child');
+          expect(mockDeleteRetiredStack).not.toHaveBeenCalled();
+        } finally {
+          rmSync(tmpdirPath, { recursive: true, force: true });
+        }
+      });
+
+      it('refuses the same way for a nested child row the code REMOVED (#7402)', async () => {
+        const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-nested-replaced-'));
+        try {
+          setupNestedReplacement(
+            tmpdirPath,
+            vi.fn(async (args: { knownPhysicalId?: string }) =>
+              args.knownPhysicalId === 'Child-Doc-NEW'
+                ? null
+                : { physicalId: args.knownPhysicalId ?? 'none', attributes: {} }
+            )
+          );
+          // The child's code no longer declares Doc; only its deployed template does.
+          writeFileSync(
+            join(tmpdirPath, 'Child.nested.template.json'),
+            JSON.stringify({ Resources: {} })
+          );
+          mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+            String(args[1]).includes(':stack/Child/')
+              ? { Resources: { Doc: { Type: 'AWS::SSM::Document', Properties: {} } } }
+              : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+          );
+          await expect(
+            runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
+          ).rejects.toThrow();
+
+          expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(
+            /Doc could no longer be imported/
+          );
+          expect(mockSaveState.mock.calls.map((c) => (c as unknown[])[0])).not.toContain('P~Child');
           expect(mockDeleteRetiredStack).not.toHaveBeenCalled();
         } finally {
           rmSync(tmpdirPath, { recursive: true, force: true });
