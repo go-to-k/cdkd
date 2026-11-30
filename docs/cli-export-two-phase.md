@@ -23,6 +23,32 @@ cdkd export MyStack --include-non-importable --dry-run   # preview both phases
 cdkd export MyStack --include-non-importable
 ```
 
+## Assets are published before phase 1
+
+Phase 2 creates resources from the synthesized template, and a Custom
+Resource can read an asset while it is created: a `BucketDeployment` copies
+its files from the asset location the template names. That location is the
+CDK bootstrap bucket or repository, while `cdkd deploy` may have published the
+assets to cdkd's own asset storage.
+
+So when phase 2 creates a Custom Resource, cdkd first publishes the stack's
+file and image assets to the locations in the app's asset manifest, as
+`cdk deploy` does. It first checks that each bucket belongs to your account.
+An asset already there is skipped.
+
+| Case | What cdkd does |
+| --- | --- |
+| Phase 2 creates a Custom Resource, and the stack has assets | Publishes them after the confirmation, before phase 1. |
+| The publish fails, for example no CDK bootstrap in the region | Stops before phase 1 and names each asset and its location. |
+| A bucket is missing or belongs to another account | Stops before any upload. |
+| Phase 2 only re-creates IAM policies, or no phase 2, no assets, `--template` | Publishes nothing and makes no extra call. |
+
+A stack synthesized with `LegacyStackSynthesizer` publishes nothing here: its
+template's asset parameters already name the bucket cdkd published to.
+
+To fix a refusal, run `cdk bootstrap` for the account and region, then run the
+export again.
+
 ## Custom Resources and `--include-non-importable`
 
 A Custom Resource is backed by a Lambda function that you or a CDK construct
@@ -63,12 +89,25 @@ look up an existing inline policy, so it cannot import one.
 cdkd handles this type without a flag:
 
 1. Phase 1 leaves the policy out.
-2. cdkd deletes the inline policy from its roles, users and groups.
+2. cdkd reads each inline policy's document, then deletes the policy from its
+   roles, users and groups.
 3. Phase 2 has CloudFormation create it again from the template.
 
 > [!WARNING]
 > Between steps 2 and 3 the permission does not exist. A call that relies on
 > it fails with `AccessDenied` until phase 2 completes.
+
+If the export fails after step 2, cdkd puts back each policy it deleted, with
+the document it read, so the roles, users and groups keep their permissions.
+After a failed phase 2 it first waits until CloudFormation has finished
+rolling the stack back, because that rollback deletes the policies under the
+same names.
+
+When reading a document is denied (`iam:GetRolePolicy`, `iam:GetUserPolicy`
+or `iam:GetGroupPolicy`), cdkd uses the one cdkd state records. If the record
+holds a redacted value or a dynamic reference, or the read fails for another
+reason, cdkd stops before it deletes that policy. Putting a policy back needs `iam:PutRolePolicy`,
+`iam:PutUserPolicy` or `iam:PutGroupPolicy`.
 
 The plan that cdkd prints before the confirmation lists each such policy, and
 the roles, users and groups it will be removed from. To refuse such a stack
@@ -123,22 +162,32 @@ The usual cause is a missing permission: `iam:DeleteRolePolicy`,
 `iam:DeleteUserPolicy` or `iam:DeleteGroupPolicy`, depending on what the
 policy is attached to.
 
-Running `cdkd export` again does not resume the export, because the
-CloudFormation stack now exists. The error gives the steps to finish by hand:
+cdkd puts back the policies it had already deleted. Running `cdkd export`
+again does not resume the export, because the CloudFormation stack now
+exists. The error gives the steps to finish by hand:
 
-1. Delete the remaining inline policies.
-2. Run the phase-2 UPDATE yourself.
+1. Delete the inline policies.
+2. Right after, run the phase-2 UPDATE yourself.
 3. Remove the state record with `cdkd state orphan`.
 
 ## If phase 2 fails
 
 cdkd keeps its state record, and the CloudFormation stack from phase 1 stays.
-The error prints the recovery:
+Once CloudFormation has rolled the update back, cdkd puts back the inline
+policies it deleted. The error says which ones it put back, and names any it
+could not. The error prints the recovery:
 
-1. An `aws cloudformation create-change-set --change-set-type UPDATE` command
-   that finishes phase 2.
-2. `cdkd state orphan`, which removes the state record once the update has
+1. The `aws iam delete-*-policy` commands for the policies cdkd put back.
+2. An `aws cloudformation create-change-set --change-set-type UPDATE` command
+   that finishes phase 2, run right after them.
+3. `cdkd state orphan`, which removes the state record once the update has
    succeeded.
+
+If CloudFormation is still changing the stack when cdkd stops waiting (30
+minutes), cdkd does not put the policies back, and the error says so. If the
+stack turns out `UPDATE_COMPLETE`, phase 2 did complete: the error asks only
+for the `cdkd state orphan` step. Each
+policy's document is in the state record, which `cdkd state show` prints.
 
 ## Related
 

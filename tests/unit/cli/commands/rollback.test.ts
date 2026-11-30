@@ -332,7 +332,10 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 //
 // 49 -> 51 (go-to-k/cdkd#6101): the `restore-policies` plan label renders the
 // op's logical id and type, as the `revert` row does.
-const EXPECTED_SAFE_REFERENCES = 51;
+//
+// 51 -> 52 (go-to-k/cdkd#7421): the first-deploy refusal renders the logical
+// ids of the in-flight creates whose outcome is unknown.
+const EXPECTED_SAFE_REFERENCES = 52;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of

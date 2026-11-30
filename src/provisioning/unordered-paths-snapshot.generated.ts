@@ -1269,6 +1269,28 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::ControlTower::EnabledBaseline', ['Parameters.Value[]', 'Parameters[]', 'Tags[]']],
   ['AWS::ControlTower::EnabledControl', ['Parameters.Value[]', 'Parameters[]', 'Tags[]']],
   [
+    'AWS::CredentialBroker::CredentialProvider',
+    [
+      'ProviderConfiguration.OauthConfiguration.AllowedGrantTypes[]',
+      'ProviderConfiguration.OauthConfiguration.AllowedSessionBindingUrls[]',
+      'ProviderConfiguration.OauthConfiguration.CallbackUrls[]',
+      'ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfiguration.OauthConfiguration.VendorConfigurationOutput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfigurationInput.OauthConfiguration.AllowedGrantTypes[]',
+      'ProviderConfigurationInput.OauthConfiguration.AllowedSessionBindingUrls[]',
+      'ProviderConfigurationInput.OauthConfiguration.VendorConfigurationInput.CognitoConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfigurationInput.OauthConfiguration.VendorConfigurationInput.CustomConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfigurationInput.OauthConfiguration.VendorConfigurationInput.MicrosoftConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfigurationInput.OauthConfiguration.VendorConfigurationInput.OktaConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'ProviderConfigurationInput.OauthConfiguration.VendorConfigurationInput.SalesforceConfiguration.OnBehalfOfTokenExchangeConfiguration.TokenExchangeActorConfiguration.ActorTokenScopes[]',
+      'Tags[]',
+    ],
+  ],
+  ['AWS::CredentialBroker::CredentialProviderPool', ['Tags[]']],
+  [
     'AWS::CustomerProfiles::CalculatedAttributeDefinition',
     [
       'AttributeDetails.Attributes[]',
@@ -1711,6 +1733,16 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ],
   ['AWS::EC2::VPNGateway', ['Tags[]']],
   ['AWS::EC2::VPNGatewayRoutePropagation', ['RouteTableIds[]']],
+  [
+    'AWS::ECR::PublicPremiumRepository',
+    [
+      'MarketplaceProducts[]',
+      'RepositoryCatalogData.Architectures[]',
+      'RepositoryCatalogData.Categories[]',
+      'RepositoryCatalogData.OperatingSystems[]',
+      'Tags[]',
+    ],
+  ],
   [
     'AWS::ECR::PublicRepository',
     ['RepositoryCatalogData.Architectures[]', 'RepositoryCatalogData.OperatingSystems[]', 'Tags[]'],
@@ -3385,6 +3417,8 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
       'Tags[]',
     ],
   ],
+  ['AWS::NetworkManager::SseConnect', ['Tags[]']],
+  ['AWS::NetworkManager::SseConnectTransitGatewayAttachment', ['Tags[]']],
   ['AWS::NetworkManager::TransitGatewayPeering', ['Tags[]']],
   [
     'AWS::NetworkManager::TransitGatewayRouteTableAttachment',

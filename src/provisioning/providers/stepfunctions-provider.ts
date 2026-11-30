@@ -52,6 +52,16 @@ import {
   mapTracingConfiguration,
 } from './stepfunctions/shared.js';
 import { update, applyTagDiff } from './stepfunctions/update.js';
+import {
+  checkRunningExecution,
+  readStateMachineStatusForDelete,
+  SFN_DELETE_MAX_WAIT_MS,
+  SFN_DELETE_POLL_INTERVAL_MS,
+  SFN_DELETE_WAIT_CONSEQUENCE,
+  type RunningExecutionCheck,
+} from './stepfunctions/delete-wait.js';
+import { waitForGoneAfterDelete } from '../delete-gone-wait.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { readCurrentState, importImpl } from './stepfunctions/read-state.js';
 
 /**
@@ -296,6 +306,7 @@ export class StepFunctionsProvider implements ResourceProvider {
   ): Promise<void> {
     this.logger.debug(`Deleting Step Functions state machine ${logicalId}: ${physicalId}`);
 
+    let running: RunningExecutionCheck = 'none';
     try {
       // go-to-k/cdkd#6665: a record holding a `CreationDate` refuses a state
       // machine of the same ARN created at another time (deleted and created
@@ -333,8 +344,8 @@ export class StepFunctionsProvider implements ResourceProvider {
           );
         }
       }
+      running = await checkRunningExecution(this.getClient(), physicalId, this.logger);
       await this.getClient().send(new DeleteStateMachineCommand({ stateMachineArn: physicalId }));
-      this.logger.debug(`Successfully deleted Step Functions state machine ${logicalId}`);
     } catch (error) {
       // The identity refusals: already worded (no AWS text) and marked.
       if (error instanceof RecordedIdentityError) throw error;
@@ -372,6 +383,30 @@ export class StepFunctionsProvider implements ResourceProvider {
         ? markNotGone(thrown)
         : thrown;
     }
+
+    // Issue #7420: a state machine with a running execution stays DELETING,
+    // holding its name, until the execution ends; CloudFormation reports the
+    // delete complete only then, and deletes the role after it. Outside the
+    // try: with no `failedStatus` passed, the wait never throws.
+    if (running !== 'none') {
+      const why =
+        running === 'running'
+          ? 'has running executions'
+          : 'could not be checked for running executions';
+      this.logger.info(
+        safeMsg`Step Functions state machine ${logicalId} ${why}; waiting for it to be deleted before deleting what it uses`
+      );
+      await waitForGoneAfterDelete({
+        what: `Step Functions state machine ${physicalId}`,
+        resourceType,
+        describe: () => readStateMachineStatusForDelete(this.getClient(), physicalId),
+        consequence: SFN_DELETE_WAIT_CONSEQUENCE,
+        logger: this.logger,
+        pollIntervalMs: SFN_DELETE_POLL_INTERVAL_MS,
+        maxWaitMs: SFN_DELETE_MAX_WAIT_MS,
+      });
+    }
+    this.logger.debug(`Successfully deleted Step Functions state machine ${logicalId}`);
   }
 
   /**

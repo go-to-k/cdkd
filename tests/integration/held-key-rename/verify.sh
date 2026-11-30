@@ -15,7 +15,9 @@
 #      deploy deletes the A ids; assert the B settings and objects survive.
 #   3. CDKD_TEST_UPDATE=back,fail: ids A again plus a queue whose create
 #      fails after them. The deploy must fail and roll the A creates back;
-#      assert the B records' settings are what AWS holds.
+#      assert the B records' settings are what AWS holds, and that AssocB
+#      records the association id the rollback's replace minted
+#      (go-to-k/cdkd#7395).
 #   4. Destroy; assert everything and the state file are gone.
 #
 # Required env vars:
@@ -91,6 +93,32 @@ subnet_id() {
 subnet_acl() {
   aws ec2 describe-network-acls --region "${REGION}" \
     --filters "Name=association.subnet-id,Values=${SUBNET}" --query 'NetworkAcls[0].NetworkAclId' --output text
+}
+
+# The association id cdkd state records for a SubnetNetworkAclAssociation.
+recorded_assoc() { # usage: recorded_assoc <logicalId>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | node -e '
+const s = JSON.parse(require("fs").readFileSync(0, "utf8"));
+console.log(s.resources[process.argv[1]]?.physicalId ?? "MISSING");' "$1"
+}
+
+# go-to-k/cdkd#7395: the recorded association id is the subnet's live one, on
+# the expected ACL (a retired id leaves the subnet behind on destroy).
+assert_recorded_assoc_live() { # usage: assert_recorded_assoc_live <phase> <logicalId> <acl id>
+  local id live q
+  q="NetworkAcls[0].Associations[?SubnetId=='${SUBNET}'].NetworkAclAssociationId | [0]"
+  id="$(recorded_assoc "$2")" || return 1
+  live="$(aws ec2 describe-network-acls --region "${REGION}" --filters "Name=association.subnet-id,Values=${SUBNET}" --query "${q}" --output text)" || return 1
+  case "${id}" in
+    aclassoc-?*) ;;
+    *) echo "FAIL: $1: $2 records association id '${id}'" >&2; exit 1 ;;
+  esac
+  if [ "${id}" != "${live}" ]; then
+    echo "FAIL: $1: $2 records association ${id}, but the subnet's live association is ${live}" >&2; exit 1
+  fi
+  [ "$(subnet_acl)" = "$3" ] || { echo "FAIL: $1: subnet not on $3" >&2; exit 1; }
+  echo "    $1: $2 records the live association ${id} on $3"
 }
 
 # The logical ids of the four records in cdkd state, sorted.
@@ -202,6 +230,7 @@ CDKD_TEST_UPDATE=rename node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_state_ids "phase 2" "AddB AssocB DetB EicB"
 assert_live "phase 2" 2 Asia/Tokyo "${ACL_Y}"
+assert_recorded_assoc_live "phase 2" AssocB "${ACL_Y}"
 
 # --- Phase 3: rename back + a failing create -> rollback -----------------
 echo "==> Phase 3: rename back to the A ids beside a failing queue (expect failure + rollback)"
@@ -225,6 +254,7 @@ rm -f "${PHASE3_LOG}"
 echo "    phase 3: deploy failed as expected (rc=${rc}) and rolled back the four A creates"
 assert_state_ids "phase 3" "AddB AssocB DetB EicB"
 assert_live "phase 3" 2 Asia/Tokyo "${ACL_Y}"
+assert_recorded_assoc_live "phase 3" AssocB "${ACL_Y}"
 
 # --- Phase 4: destroy ---------------------------------------------------
 echo "==> Phase 4: destroy"
@@ -235,6 +265,7 @@ assert_gone "role ${ROLE} still exists after destroy" aws iam get-role --role-na
 assert_gone "user ${USER_NAME} still exists after destroy" aws iam get-user --user-name "${USER_NAME}"
 assert_gone "group ${GROUP_NAME} still exists after destroy" aws iam get-group --group-name "${GROUP_NAME}"
 assert_gone "subnet ${SUBNET} still exists after destroy" aws ec2 describe-subnets --subnet-ids "${SUBNET}" --region "${REGION}"
+assert_gone "network ACL ${ACL_X} still exists after destroy" aws ec2 describe-network-acls --network-acl-ids "${ACL_X}" --region "${REGION}"
 assert_gone "network ACL ${ACL_Y} still exists after destroy" aws ec2 describe-network-acls --network-acl-ids "${ACL_Y}" --region "${REGION}"
 if [ "$(detector_zone)" != "NONE" ]; then
   echo "FAIL: the anomaly detector on ${STACK}/Probe still exists after destroy" >&2; exit 1

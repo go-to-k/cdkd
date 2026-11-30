@@ -85,20 +85,39 @@ const cfnSend = vi.hoisted(() =>
 
 // The IAM::Policy pre-delete builds its OWN client, so the SDK package is mocked.
 const iamSend = vi.hoisted(() => vi.fn<(cmd: unknown) => Promise<unknown>>());
+// The pre-delete's document reads (go-to-k/cdkd#7435) go to `iamGet`, so
+// `iamSend` sees the deletes and the put-backs.
+const iamGet = vi.hoisted(() => vi.fn<(cmd: unknown) => Promise<unknown>>());
 vi.mock('@aws-sdk/client-iam', () => {
   class Cmd {
     constructor(public input: Record<string, unknown>) {}
   }
+  class GetCmd extends Cmd {}
   return {
     IAMClient: class {
-      send = iamSend;
+      send = (cmd: unknown) => (cmd instanceof GetCmd ? iamGet(cmd) : iamSend(cmd));
     },
+    GetRolePolicyCommand: class extends GetCmd {},
+    GetUserPolicyCommand: class extends GetCmd {},
+    GetGroupPolicyCommand: class extends GetCmd {},
+    PutRolePolicyCommand: class extends Cmd {},
+    PutUserPolicyCommand: class extends Cmd {},
+    PutGroupPolicyCommand: class extends Cmd {},
     DeleteRolePolicyCommand: class extends Cmd {},
     DeleteUserPolicyCommand: class extends Cmd {},
     DeleteGroupPolicyCommand: class extends Cmd {},
     NoSuchEntityException: class extends Error {},
   };
 });
+
+// go-to-k/cdkd#7435: the asset publish before the first change. Its own
+// behaviour is `export-phase2-safety-7434-7435.test.ts`'s; here, the wiring.
+const publishAssetsSpy = vi.hoisted(() =>
+  vi.fn<(stack: unknown, opts: { region: string }) => Promise<number>>(async () => 0)
+);
+vi.mock('../../../src/cli/commands/export/phase2-assets.js', () => ({
+  publishAssetsForExport: publishAssetsSpy,
+}));
 
 vi.mock('../../../src/utils/aws-clients.ts', () => ({
   AwsClients: vi.fn(() => ({
@@ -187,6 +206,8 @@ let preDelPhysicalId = 'predel-phys';
 let policyRoles: string[] | undefined;
 /** The policy row's logical id, shared by the state record and the template. */
 let policyLogicalId = 'MyPolicy';
+/** Adds a `Custom::*` row to the record (go-to-k/cdkd#7435's asset-publish trigger). */
+let withCustomResource = false;
 
 function stateRecord(): { state: Record<string, unknown>; etag: string } {
   return {
@@ -209,6 +230,15 @@ function stateRecord(): { state: Record<string, unknown>; etag: string } {
           attributes: {},
           dependencies: [],
         },
+        ...(withCustomResource && {
+          Seed: {
+            physicalId: 'seed-1',
+            resourceType: 'Custom::Seed',
+            properties: {},
+            attributes: {},
+            dependencies: [],
+          },
+        }),
         ...(policyRoles && {
           [policyLogicalId]: {
             physicalId: 'MyPolicyName',
@@ -263,11 +293,14 @@ beforeEach(() => {
   region = REGION;
   policyRoles = undefined;
   policyLogicalId = 'MyPolicy';
+  withCustomResource = false;
   cfnState.phase1Succeeds = false;
   cfnState.describeStacksCalls = 0;
   cfnState.phase2ExecuteError = undefined;
   cfnState.executeCalls = 0;
   iamSend.mockReset();
+  iamGet.mockReset();
+  iamGet.mockResolvedValue({ PolicyDocument: encodeURIComponent('{"Statement":[]}') });
   tmp = mkdtempSync(join(tmpdir(), 'cdkd-export-plan-display-'));
   templatePath = join(tmp, 'template.json');
   writeFileSync(templatePath, JSON.stringify(TEMPLATE), 'utf-8');
@@ -411,8 +444,13 @@ describe('cdkd export renders the pre-deleted policy id with its own boundary on
     iamSend.mockResolvedValue({});
     // Phase 2 then fails against the stub; the line under test precedes it.
     await runExport(realRunArgs());
-    // One DeleteRolePolicy, for the one recorded role.
-    expect(iamSend).toHaveBeenCalledTimes(1);
+    // One DeleteRolePolicy, for the one recorded role, then (go-to-k/cdkd#7435)
+    // one PutRolePolicy putting it back once phase 2 failed.
+    const sent = iamSend.mock.calls.map((c) => (c[0] as { input: Record<string, unknown> }).input);
+    expect(sent.filter((i) => i['PolicyDocument'] === undefined)).toHaveLength(1);
+    expect(sent.filter((i) => i['PolicyDocument'] !== undefined)).toEqual([
+      { RoleName: 'BaseRole', PolicyName: expect.any(String), PolicyDocument: '{"Statement":[]}' },
+    ]);
     const lines = infoSpy.mock.calls.map((c) => String(c[0]));
     expect(lines).toContain('  ' + String.raw`✓ deleted "predel\n  \u2713 deleted prod'"`);
   });
@@ -594,6 +632,16 @@ describe('a failed IAM::Policy pre-delete names the IAM by-hand delete (go-to-k/
         .concat('--yes')
     );
     expect(message).toContain('pre-delete of MyPolicy');
+    // go-to-k/cdkd#7435: PreDel, removed before MyPolicy's delete failed, is put back.
+    const puts = iamSend.mock.calls
+      .map((c) => (c[0] as { input: Record<string, unknown> }).input)
+      .filter((i) => i['PolicyDocument'] !== undefined);
+    expect(puts).toContainEqual({
+      PolicyName: 'predel-phys',
+      PolicyDocument: '{"Statement":[]}',
+      RoleName: 'BaseRole',
+    });
+    expect(message).toContain('cdkd put back the 1 inline policy attachment(s)');
     // Once per principal KIND, however many policies record one.
     expect(
       message!.split("aws iam delete-role-policy --role-name '<RoleName>' --policy-name '<PolicyName>'")
@@ -701,5 +749,94 @@ describe('the single-stack path wires --parameter into the IAM::Policy check', (
     );
     // Marked (not a false "not named" block), so a reviewed run proceeds.
     expect(await runExport(dryRunArgs())).toBeUndefined();
+  });
+});
+
+describe('the single-stack path publishes assets first and puts back what it pre-deleted (go-to-k/cdkd#7435)', () => {
+  const realRun = () =>
+    runExport(
+      dryRunArgs()
+        .filter((a) => a !== '--dry-run')
+        .concat('--yes', ...(withCustomResource ? ['--include-non-importable'] : []))
+    );
+  /** The template and record gain a custom resource, which phase 2 creates. */
+  function addCustomResource(): void {
+    withCustomResource = true;
+    writeFileSync(
+      templatePath,
+      JSON.stringify({
+        ...TEMPLATE,
+        Resources: {
+          ...TEMPLATE.Resources,
+          Seed: { Type: 'Custom::Seed', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+        },
+      }),
+      'utf-8'
+    );
+  }
+  const createChangeSetOrder = (): number[] =>
+    cfnSend.mock.calls
+      .map((c, i) => [c[0].constructor.name, cfnSend.mock.invocationCallOrder[i]!] as const)
+      .filter(([name]) => name === 'CreateChangeSetCommand')
+      .map(([, order]) => order);
+
+  it('publishes nothing when phase 2 creates no custom resource (an IAM policy reads no asset)', async () => {
+    cfnState.phase1Succeeds = true;
+    iamSend.mockResolvedValue({});
+    await realRun();
+    expect(createChangeSetOrder().length).toBeGreaterThan(0);
+    expect(publishAssetsSpy).not.toHaveBeenCalled();
+  });
+
+  it('publishes before the IMPORT change set, in the stack region', async () => {
+    addCustomResource();
+    cfnState.phase1Succeeds = true;
+    iamSend.mockResolvedValue({});
+    await realRun();
+    expect(publishAssetsSpy).toHaveBeenCalledTimes(1);
+    expect(publishAssetsSpy.mock.calls[0]![1].region).toBe(region);
+    expect(createChangeSetOrder().length).toBeGreaterThan(0);
+    expect(publishAssetsSpy.mock.invocationCallOrder[0]!).toBeLessThan(createChangeSetOrder()[0]!);
+  });
+
+  it('changes nothing when the publish refuses', async () => {
+    addCustomResource();
+    cfnState.phase1Succeeds = true;
+    publishAssetsSpy.mockRejectedValueOnce(new Error('Refusing to export: publish failed'));
+    const message = await realRun();
+    expect(message).toContain('Refusing to export: publish failed');
+    expect(createChangeSetOrder()).toEqual([]);
+    expect(iamSend).not.toHaveBeenCalled();
+  });
+
+  it('puts the policy back after a failed phase 2, and step 2 deletes it again first', async () => {
+    cfnState.phase1Succeeds = true;
+    cfnState.phase2ExecuteError = 'Custom::CDKBucketDeployment failed';
+    iamSend.mockResolvedValue({});
+    const message = await realRun();
+    const puts = iamSend.mock.calls
+      .map((c) => (c[0] as { input: Record<string, unknown> }).input)
+      .filter((i) => i['PolicyDocument'] !== undefined);
+    expect(puts).toEqual([
+      { PolicyName: 'predel-phys', PolicyDocument: '{"Statement":[]}', RoleName: 'BaseRole' },
+    ]);
+    expect(message).toContain('cdkd put back the 1 inline policy attachment(s)');
+    // The put-back read the stack's status AFTER phase 2 failed, and wrote after that read.
+    const order = (name: string): number[] =>
+      cfnSend.mock.calls
+        .map((c, i) => [c[0].constructor.name, cfnSend.mock.invocationCallOrder[i]!] as const)
+        .filter(([n]) => n === name)
+        .map(([, o]) => o);
+    const failedExecute = Math.max(...order('ExecuteChangeSetCommand'));
+    const settleReads = order('DescribeStacksCommand').filter((o) => o > failedExecute);
+    expect(settleReads.length).toBeGreaterThan(0);
+    const putOrder = iamSend.mock.invocationCallOrder.filter(
+      (_, i) => (iamSend.mock.calls[i]![0] as { input: Record<string, unknown> }).input['PolicyDocument'] !== undefined
+    );
+    expect(Math.min(...putOrder)).toBeGreaterThan(Math.max(...settleReads));
+    expect(message).toContain(
+      '  2. Re-run the phase 2 UPDATE manually with the full synth template, right after ' +
+        "deleting the inline policies cdkd put back:\n       aws iam delete-role-policy --role-name '<RoleName>'"
+    );
   });
 });

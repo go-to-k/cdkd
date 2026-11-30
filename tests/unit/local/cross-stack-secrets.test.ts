@@ -44,12 +44,12 @@ describe('producerSecretNeedles', () => {
       },
     });
     expect(needles.segments).toEqual(['da2-key-segment']);
-    expect(needles.typed).toEqual(['da2-key-segment']);
+    // The access key's `SecretAccessKey` is a credential by type as well as
+    // by name (go-to-k/cdkd#7391's generated table), so it is a typed leaf.
+    expect(needles.typed).toEqual(['da2-key-segment', 'secret-access-key-value']);
     // `MasterUserSecret.SecretArn` is an ARN by its dotted name, as the
     // same-stack check reads it; `strict` is too short to be a credential.
-    expect(new Set(needles.named)).toEqual(
-      new Set(['secret-access-key-value', 'nested-secret-value'])
-    );
+    expect(needles.named).toEqual(['nested-secret-value']);
   });
 
   it('reads a malformed state as holding nothing', () => {

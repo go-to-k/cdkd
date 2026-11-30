@@ -46,12 +46,15 @@ import {
   type RecreateBeforePhase2Entry,
 } from './plan-types.js';
 import { PRE_DELETE_HANDLERS, preDeleteManualCommands } from './pre-delete.js';
+import { type PreDeleteJournal } from './pre-delete-restore.js';
+import { putBackPreDeleted } from './phase2-recovery.js';
 import {
   applyImportOverlayForPhase2,
   filterTemplateForImport,
   getResourceFromTemplate,
   injectDeletionPolicyForImport,
   injectRetainAndRewriteTemplateUrl,
+  withoutDependsOnOutside,
 } from './template-overlay.js';
 import type {
   ImportedStackRecord,
@@ -316,6 +319,11 @@ export async function runPerStackImportPhases(
       const phase1BTemplate = filterTemplateForImport(plan.template, plan.phase1Imports, false);
       injectDeletionPolicyForImport(phase1BTemplate);
       const phase1BResources: ResourceToImport[] = [];
+      // What Phase 1B's template carries: the leaf imports and the adopted rows.
+      const phase1BKept = new Set([
+        ...plan.phase1Imports.map((p) => p.logicalId),
+        ...plan.nestedStackRows.map((r) => r.logicalId),
+      ]);
 
       for (const row of plan.nestedStackRows) {
         const childArn = cfnArnByCdkdName.get(row.childStackName);
@@ -403,7 +411,11 @@ export async function runPerStackImportPhases(
           uploaded.url,
           childActualTags
         );
-        (phase1BTemplate['Resources'] as Record<string, unknown>)[row.logicalId] = rewrittenRow;
+        // go-to-k/cdkd#7434: the row's `DependsOn` may name a resource phase
+        // 2 creates (CDK lifts a child's dependency on a parent role's
+        // `DefaultPolicy` onto it). Phase 2 keeps the unfiltered row.
+        (phase1BTemplate['Resources'] as Record<string, unknown>)[row.logicalId] =
+          withoutDependsOnOutside(rewrittenRow, phase1BKept);
         rewrittenNestedRows.set(row.logicalId, rewrittenRow);
 
         phase1BResources.push({
@@ -496,6 +508,9 @@ export async function runPerStackImportPhases(
     }
 
     // ---- Per-stack pre-delete + phase 2 UPDATE ----
+    // What this stack's pre-delete removed, put back on a later failure
+    // (go-to-k/cdkd#7435).
+    const preDeleted: PreDeleteJournal = [];
     if (plan.recreateBeforePhase2.length > 0) {
       for (const entry of plan.recreateBeforePhase2) {
         const handler = PRE_DELETE_HANDLERS[entry.resourceType];
@@ -517,8 +532,12 @@ export async function runPerStackImportPhases(
             `so CFn can re-CREATE in phase 2...`
         );
         try {
-          await handler(entry);
+          await handler(entry, preDeleted);
         } catch (err) {
+          const putBack = await putBackPreDeleted({
+            journal: preDeleted,
+            recreate: plan.recreateBeforePhase2,
+          });
           // The single-stack path's wrapper, for the nested path
           // (go-to-k/cdkd#3910): AWS's text can quote a recorded policy name
           // or principal name back, and nothing above this renders it.
@@ -535,8 +554,10 @@ export async function runPerStackImportPhases(
               `${recordValueOrNotShown(displayPhysicalId(entry.resourceType, entry.physicalId))}) failed: ${displayAwsMessage(msg)}\n\n` +
               `Stacks IMPORTed so far (each CFn-managed): ${importedSummary}. cdkd state ` +
               `for every stack in the tree is preserved. This stack's IMPORT-unsupported ` +
-              `resources may still exist in AWS unmanaged. To recover: fix the failure ` +
-              `cause, delete the remaining pre-delete resources of this stack by hand:\n` +
+              `resources may still exist in AWS unmanaged.\n` +
+              putBack.text +
+              `To recover: fix the failure ` +
+              `cause, delete the pre-delete resources of this stack by hand:\n` +
               preDeleteManualCommands(plan.recreateBeforePhase2)
                 .map((line) => `  ${line}\n`)
                 .join('') +
@@ -581,6 +602,11 @@ export async function runPerStackImportPhases(
           deps.uploadOpts
         );
       } catch (err) {
+        const putBack = await putBackPreDeleted({
+          journal: preDeleted,
+          recreate: plan.recreateBeforePhase2,
+          stack: { cfnClient: deps.cfnClient, cfnStackName: plan.cfnName },
+        });
         // `executeUpdateChangeSet` rethrows the waiter's and
         // ExecuteChangeSet's errors bare, so this is the one place that
         // renders them on the nested path (go-to-k/cdkd#3910).
@@ -589,7 +615,17 @@ export async function runPerStackImportPhases(
             `${quotedOrNotShown(plan.cfnName)}): ` +
             `${displayAwsMessage(describeAwsFailure(err).detail)}. Its ` +
             `phase-1 IMPORT succeeded and cdkd state is preserved; fix the cause and run the ` +
-            `phase-2 UPDATE by hand with its full synth template. ` +
+            `phase-2 UPDATE by hand with its full synth template.\n` +
+            putBack.text +
+            (putBack.phase2Completed
+              ? `Its phase 2 completed after all: skip that UPDATE, and only clean up its record.\n`
+              : '') +
+            (putBack.restored > 0
+              ? `Delete them again right before that UPDATE:\n` +
+                preDeleteManualCommands(plan.recreateBeforePhase2)
+                  .map((line) => `  ${line}\n`)
+                  .join('')
+              : '') +
             nestedResumeTail(i, 'phase2'),
           { cause: err instanceof Error ? err : undefined }
         );

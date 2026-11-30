@@ -575,6 +575,8 @@ aws route53 wait resource-record-sets-changed --id <change-id>
 | VPC endpoint | Until it is gone (an Interface endpoint about 2 minutes) |
 | CloudFront distribution | Disable, then wait |
 | Kinesis stream, Firehose delivery stream | Until the stream is gone |
+| Kinesis stream consumer | Until the consumer is gone (3-4 s) |
+| Step Functions state machine with a running execution | Until it is gone, up to 10 minutes |
 | Lambda network connector | Until the connector is gone |
 | Amazon Connect instance | Until `DeleteInstance` is accepted: an instance refuses it for its first 20 s or so. The instance is gone from `DescribeInstance` at once, but its alias stays reserved for a few seconds more, so a create that reuses the alias waits for it to be released, up to 3 minutes |
 | ECS service | Until `INACTIVE` |
@@ -605,6 +607,17 @@ Each wait is there for a reason:
 - A Kinesis or Firehose stream keeps its name while it is `DELETING`, so a
   deploy right after the destroy would fail with `already exists`. If this
   wait runs out, cdkd warns and moves on.
+- A Kinesis stream consumer keeps its name on the stream while it is
+  `DELETING`, so registering it again right away fails with `already exists`.
+  cdkd waits until it is gone, as CloudFormation does.
+- A Step Functions state machine stays `DELETING` until its running
+  executions end, keeping its name, so a deploy that adds it back fails with
+  `StateMachineDeleting`. Its role would also be deleted while those
+  executions still run. cdkd checks for a running execution before the delete
+  and, when there is one, waits until the state machine is gone, as
+  CloudFormation does, for up to 10 minutes. If this wait runs out, cdkd warns
+  and moves on; `aws stepfunctions stop-execution` ends it sooner. With no
+  running execution, cdkd does not wait.
 - A Lambda network connector reports `DELETING` before it is gone, so cdkd
   waits until AWS no longer returns it, about 3 seconds, before reporting it
   deleted. A connector that ends in `DELETE_FAILED` fails the destroy.

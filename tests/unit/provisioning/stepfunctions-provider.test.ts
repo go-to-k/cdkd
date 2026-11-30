@@ -450,7 +450,9 @@ describe('StepFunctionsProvider', () => {
   });
 
   describe('delete', () => {
+    // Every delete first lists RUNNING executions (#7420); none here, so no wait.
     it('should delete state machine', async () => {
+      mockSend.mockResolvedValueOnce({ executions: [] });
       mockSend.mockResolvedValueOnce({});
 
       await provider.delete(
@@ -459,9 +461,9 @@ describe('StepFunctionsProvider', () => {
         'AWS::StepFunctions::StateMachine'
       );
 
-      expect(mockSend).toHaveBeenCalledTimes(1);
+      expect(mockSend).toHaveBeenCalledTimes(2);
 
-      const deleteCall = mockSend.mock.calls[0][0];
+      const deleteCall = mockSend.mock.calls[1][0];
       expect(deleteCall.constructor.name).toBe('DeleteStateMachineCommand');
       expect(deleteCall.input.stateMachineArn).toBe(
         'arn:aws:states:us-east-1:123456789012:stateMachine:my-state-machine'
@@ -470,6 +472,7 @@ describe('StepFunctionsProvider', () => {
 
     it('should handle StateMachineDoesNotExist gracefully (idempotent)', async () => {
       const { StateMachineDoesNotExist } = await import('@aws-sdk/client-sfn');
+      mockSend.mockResolvedValueOnce({ executions: [] });
       mockSend.mockRejectedValueOnce(
         new StateMachineDoesNotExist({
           $metadata: {},
@@ -484,10 +487,11 @@ describe('StepFunctionsProvider', () => {
         'AWS::StepFunctions::StateMachine'
       );
 
-      expect(mockSend).toHaveBeenCalledTimes(1);
+      expect(mockSend).toHaveBeenCalledTimes(2);
     });
 
     it('should throw ProvisioningError on unexpected failure', async () => {
+      mockSend.mockResolvedValueOnce({ executions: [] });
       mockSend.mockRejectedValueOnce(new Error('Access Denied'));
 
       await expect(

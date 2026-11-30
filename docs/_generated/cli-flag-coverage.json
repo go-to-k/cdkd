@@ -236,6 +236,7 @@
         "deletion-policy-snapshot",
         "deletion-policy-snapshot-heavy",
         "depends-on-flip",
+        "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "deployment-events",
         "destroy-cr-provider-log-group",
@@ -929,6 +930,7 @@
         "deletion-policy-snapshot",
         "deletion-policy-snapshot-heavy",
         "depends-on-flip",
+        "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "deployment-events",
         "destroy-cr-provider-log-group",
@@ -1441,7 +1443,8 @@
         "schema-v10-to-v11-migration",
         "sdk-ccapi-crossref",
         "sdk-to-cc-autoroute",
-        "sdk-unmodelled-nested-route"
+        "sdk-unmodelled-nested-route",
+        "sns-sqs-policy-rename"
       ]
     },
     {
@@ -1576,6 +1579,7 @@
         "deletion-policy-snapshot",
         "deletion-policy-snapshot-heavy",
         "depends-on-flip",
+        "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "deployment-events",
         "destroy-cr-provider-log-group",
@@ -2296,6 +2300,7 @@
         "deletion-policy-snapshot",
         "deletion-policy-snapshot-heavy",
         "depends-on-flip",
+        "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "deployment-events",
         "destroy-cr-provider-log-group",
@@ -3019,6 +3024,7 @@
         "deletion-policy-snapshot",
         "deletion-policy-snapshot-heavy",
         "depends-on-flip",
+        "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "destroy-cr-provider-log-group",
         "destroy-data-guard",
@@ -4008,6 +4014,7 @@
     "--statement-id",
     "--status",
     "--status-code",
+    "--status-filter",
     "--stream-arn",
     "--stream-mode-details",
     "--stream-name",

@@ -129,8 +129,12 @@ wherever its value appears, on both sides, and still reports the change:
 ```
 
 An attribute counts as a credential when its name says so and its value has at
-least 16 characters, or when cdkd knows the type's attribute holds one (such as
-an AppSync API key). The name is read with its path (`MasterUserSecret.SecretArn`):
+least 16 characters, or when cdkd knows the type's attribute holds one. cdkd
+knows from a list built over every `Fn::GetAtt` attribute in the AWS resource
+specification: each one whose name could name a credential (`Key`, `Token`,
+`Value`, ...) is classified by hand, and a new one fails cdkd's build until it
+is. An AppSync API key's `ApiKey` and an IVS ingest configuration's `StreamKey`
+are credentials by that list; a KMS key ARN is not. The name is read with its path (`MasterUserSecret.SecretArn`):
 it says so when it contains `Secret`, `Password` or `Credential` and does not
 end in `Arn`, `Id`, `Name`, `Url`, `Alias` or `Status`. A plural list name
 (`SecretArns`) does not end in one of those, so its values are masked too.

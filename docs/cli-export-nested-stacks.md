@@ -112,7 +112,8 @@ error prints:
   finished. Run it for the failed stack too, once you have completed the steps
   the error names for that stack.
 - If the failed stack has a phase 2, run the inline-policy deletes the error
-  lists before that phase.
+  lists right before that phase. When the failed stack's pre-delete or phase 2
+  failed, cdkd has already put its deleted inline policies back.
   [cdkd export: custom resources and IAM policies](cli-export-two-phase.md)
   explains phase 2.
 - Migrate the stacks that were not imported yet with a CloudFormation IMPORT

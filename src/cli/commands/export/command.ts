@@ -5,7 +5,6 @@ import {
   removeSignalReceiverNamed,
 } from '../../../deployment/deploy-engine/signal-receiver.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
-import { displayAwsMessage } from '../../../utils/display-safe.js';
 import {
   refuseMalformedResourcePropertiesForExport,
   refuseMalformedResourcesForExport,
@@ -42,7 +41,6 @@ import {
   assertCfnStackAbsent,
   confirmPrompt,
   parseTemplateFile,
-  phase2RetryCommand,
   pickStackRegion,
   printNextSteps,
   refuseTransientContextIfUnsafe,
@@ -53,7 +51,6 @@ import {
   preDeletedLine,
   quotedOrNotShown,
   quotedRegion,
-  recordValueOrNotShown,
   rowIdent,
 } from './render.js';
 import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './import-plan.js';
@@ -85,11 +82,10 @@ import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import { bindLegacyStackAssetParameters } from '../../../assets/legacy-synthesizer-assets.js';
 import { runPerStackImportLoop } from './per-stack-loop.js';
 import { removeExportedStackRecord } from './per-stack-phases.js';
-import {
-  PRE_DELETE_HANDLERS,
-  preDeleteListingLines,
-  preDeleteManualCommands,
-} from './pre-delete.js';
+import { PRE_DELETE_HANDLERS, preDeleteListingLines } from './pre-delete.js';
+import { type PreDeleteJournal } from './pre-delete-restore.js';
+import { phase2FailureError, preDeleteFailureError, putBackPreDeleted } from './phase2-recovery.js';
+import { publishAssetsForExport } from './phase2-assets.js';
 import {
   applyExportedStackTags,
   executeImportChangeSet,
@@ -550,6 +546,11 @@ export async function exportCommand(
               ...(options.profile && { s3ClientOpts: { profile: options.profile } }),
             },
             lockOwner: owner,
+            publishAssets: () =>
+              publishAssetsForExport(legacyAssetStack, {
+                region: targetRegion,
+                profile: options.profile,
+              }),
           },
           options: {
             dryRun: options.dryRun,
@@ -784,6 +785,15 @@ export async function exportCommand(
       // default if the user had deployed via plain CFn. See
       // injectDeletionPolicyForImport's docstring for the Retain-vs-Delete
       // rationale.
+      // go-to-k/cdkd#7435: a custom resource phase 2 creates reads the
+      // template's asset locations; publish there before the first change.
+      if (phase2Creates.length > 0) {
+        await publishAssetsForExport(legacyAssetStack, {
+          region: targetRegion,
+          profile: options.profile,
+        });
+      }
+      const preDeleted: PreDeleteJournal = [];
       const phase1Template = filterTemplateForImport(template, phase1Imports);
       const injectedCount = injectDeletionPolicyForImport(phase1Template);
       if (injectedCount > 0) {
@@ -844,34 +854,24 @@ export async function exportCommand(
               `so CFn can re-CREATE in phase 2...`
           );
           try {
-            await handler(entry);
+            await handler(entry, preDeleted);
             logger.info(
               `  ${preDeletedLine(displayPhysicalId(entry.resourceType, entry.physicalId))}`
             );
           } catch (err) {
-            const msg = describeAwsFailure(err).detail;
-            const orphan = orphanCommandFor(resolvedStackName, targetRegion, lockRecovery);
-            throw new Error(
-              `Phase 1 (IMPORT) succeeded; pre-delete of ${plainOrNotShown(entry.logicalId)} ` +
-                `(${plainOrNotShown(entry.resourceType)}, physicalId: ${recordValueOrNotShown(displayPhysicalId(entry.resourceType, entry.physicalId))}) failed: ` +
-                `${displayAwsMessage(msg)}\n\n` +
-                `The CloudFormation stack ${quotedOrNotShown(cfnStackName)} contains the phase-1 imports ` +
-                `but the IMPORT-unsupported resources (${recreateBeforePhase2.length} total) ` +
-                `still exist in AWS unmanaged. cdkd state is UNCHANGED. Re-running ` +
-                `\`cdkd export\` does NOT work — the existing-stack check rejects it. ` +
-                `To recover manually:\n` +
-                `  1. Fix the failure cause (typically IAM permissions for the underlying ` +
-                `AWS API — iam:Delete{Role,User,Group}Policy for an inline policy).\n` +
-                `  2. Delete the remaining AWS-side IMPORT-unsupported resources by hand:\n` +
-                preDeleteManualCommands(recreateBeforePhase2)
-                  .map((line) => `       ${line}\n`)
-                  .join('') +
-                `     (one per entry in the pre-delete list logged above).\n` +
-                `  3. Run the phase-2 UPDATE manually with the full synth template:\n` +
-                `       ${phase2RetryCommand(cfnStackName)}\n` +
-                `  4. Once phase 2 succeeds, clean up cdkd's stale state record.${orphan.note}\n` +
-                `     Run: ${orphan.command}`
-            );
+            // go-to-k/cdkd#7435: what an earlier entry removed goes back first.
+            const putBack = await putBackPreDeleted({
+              journal: preDeleted,
+              recreate: recreateBeforePhase2,
+            });
+            throw preDeleteFailureError({
+              entry,
+              err,
+              cfnStackName,
+              recreate: recreateBeforePhase2,
+              putBack,
+              orphan: orphanCommandFor(resolvedStackName, targetRegion, lockRecovery),
+            });
           }
         }
       }
@@ -911,29 +911,21 @@ export async function exportCommand(
           }
           logger.info(`✓ Phase 2: ${parts.join('; ')}.`);
         } catch (err) {
-          const msg = describeAwsFailure(err).detail;
-          const recreateNote =
-            recreateBeforePhase2.length > 0
-              ? `  - cdkd deleted ${recreateBeforePhase2.length} AWS resource(s) before ` +
-                `phase 2 (Stage etc.). They are gone in AWS but absent from the CFn stack. ` +
-                `Running phase 2 UPDATE manually will CFn-CREATE them fresh.\n`
-              : '';
-          const orphan = orphanCommandFor(resolvedStackName, targetRegion, lockRecovery);
-          throw new Error(
-            `Phase 1 (IMPORT) succeeded; phase 2 (UPDATE) failed: ${displayAwsMessage(msg)}\n\n` +
-              `The CloudFormation stack ${quotedOrNotShown(cfnStackName)} now contains the imported ` +
-              `resources but is missing ${phase2Count} resource(s) (${phase2Creates.length} ` +
-              `Custom Resource(s) + ${recreateBeforePhase2.length} IMPORT-unsupported). ` +
-              `cdkd state is UNCHANGED so you can inspect what's in it, but DO NOT run ` +
-              `\`cdkd deploy\` against this stack (the imported resources are now ` +
-              `CFn-managed). To recover:\n` +
-              recreateNote +
-              `  1. Fix the failure cause (typically an onCreate Lambda error).\n` +
-              `  2. Re-run the phase 2 UPDATE manually with the full synth template:\n` +
-              `       ${phase2RetryCommand(cfnStackName)}\n` +
-              `  3. Once phase 2 succeeds, clean up cdkd's stale state record.${orphan.note}\n` +
-              `     Run: ${orphan.command}`
-          );
+          // go-to-k/cdkd#7435: the inline policies removed above go back once
+          // CloudFormation's rollback of the UPDATE has ended.
+          const putBack = await putBackPreDeleted({
+            journal: preDeleted,
+            recreate: recreateBeforePhase2,
+            stack: { cfnClient: awsClients.cloudFormation, cfnStackName },
+          });
+          throw phase2FailureError({
+            err,
+            cfnStackName,
+            phase2Creates: phase2Creates.length,
+            recreate: recreateBeforePhase2,
+            putBack,
+            orphan: orphanCommandFor(resolvedStackName, targetRegion, lockRecovery),
+          });
         }
       }
 

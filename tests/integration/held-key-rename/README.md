@@ -25,9 +25,12 @@ ACL), so the rollback phase also checks the B settings are put back.
 3. **Rename back + a failing create (rollback)**: `CDKD_TEST_UPDATE=back,fail`
    creates the A ids again (overwriting with the A settings) beside a queue
    whose create always fails, after them. The deploy fails and rolls the A
-   creates back; the B records' settings are what AWS holds afterwards.
+   creates back; the B records' settings are what AWS holds afterwards, and
+   `AssocB` records the subnet's live association id, which the rollback's
+   replace minted ([#7395](https://github.com/go-to-k/cdkd/issues/7395)).
 4. **Destroy**: the function, detector, user, group, VPC and state file are
-   gone.
+   gone. The subnet has no dependency on the ACLs, so an ACL delete can run
+   first: it succeeds only because `AssocB`'s delete moved the subnet off it.
 
 ## Run
 
