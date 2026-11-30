@@ -91,7 +91,7 @@ cloudwatch-metric-stream-default-name	2026-11-29T11:25:02Z	PASS	178	verify.sh	rc
 codebuild-project	2026-11-29T11:22:02Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-11-29T11:11:23Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
-codedeploy-lambda-deployment-group	2026-11-29T09:25:16Z	PASS	1144	verify.sh	rc ok, orph clean; #7208 full sweep
+codedeploy-lambda-deployment-group	2026-11-30T15:49:37Z	PASS	1439	verify.sh	rc ok, orph clean; #7412 Phase 1b (5 drift runs clean, alarm OOB drift + revert)
 cognito	2026-11-29T11:09:55Z	PASS	252	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-custom-attribute-add	2026-11-29T13:56:58Z	PASS	205	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
