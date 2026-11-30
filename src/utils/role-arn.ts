@@ -12,6 +12,7 @@ import {
   setPreAssumeEnvCredentials,
   SECOND_ROLE_PUBLISH_REFUSAL,
 } from './aws-client-defaults.js';
+import { canonicalizeRegion } from './aws-partition.js';
 import { readEnvCredentials } from './caller-credentials.js';
 import { describeAwsFailure } from './aws-failure-text.js';
 import { displayAwsMessage, displayIdent, ROLE_ARN_MAX_CODE_POINTS } from './display-safe.js';
@@ -455,6 +456,57 @@ export async function assumeRoleForCrossAccountStateRead(roleArn: string): Promi
 }
 
 /**
+ * The region `applyRoleArnIfSet`'s `sts:AssumeRole` hop is sent to (issue
+ * go-to-k/cdkd#7374).
+ *
+ * The same order as `resolveEffectiveRegion` in `src/cli/region-options.ts`,
+ * which `src/utils/**` cannot import: `--region` -> `AWS_REGION` ->
+ * `AWS_DEFAULT_REGION` -> the SDK chain (the profile's `region =`) ->
+ * `us-east-1`. The SDK chain alone never reads `AWS_DEFAULT_REGION`, so a CI
+ * job exporting only that variable failed here with "Region is missing" while
+ * the rest of the command resolved the variable.
+ *
+ * The `us-east-1` step matches the AWS CDK CLI. The region only picks the STS
+ * endpoint — assumed credentials work in every region of their partition — so
+ * a command that needs no region (`synth`, `list`) runs with `--role-arn` as it
+ * does without. Outside the `aws` partition `us-east-1` cannot answer, so that
+ * case refuses and names the fix instead.
+ */
+async function resolveAssumeRoleRegion(
+  optionRegion: string | undefined,
+  roleArn: string,
+  displayRoleArn: string
+): Promise<string> {
+  const named = canonicalizeRegion(
+    optionRegion || process.env['AWS_REGION'] || process.env['AWS_DEFAULT_REGION']
+  );
+  if (named) return named;
+
+  const probe = new STSClient(awsClientDefaults({ ignoreAssumedRole: true }));
+  try {
+    const fromChain = canonicalizeRegion(await probe.config.region());
+    if (fromChain) return fromChain;
+  } catch {
+    // A client with no resolvable region REJECTS: "nothing configured".
+  } finally {
+    probe.destroy();
+  }
+
+  // `assertSendableRoleArn` has run, so the value is `arn:<partition>:iam::...`.
+  const partition = roleArn.split(':')[1];
+  if (partition !== 'aws') {
+    throw new Error(
+      `AssumeRole for ${displayRoleArn} needs a region in its partition, and none is ` +
+        'configured: pass --region or set AWS_REGION.'
+    );
+  }
+  getLogger()
+    .child('role-arn')
+    .debug('No region configured for the AssumeRole call; using us-east-1.');
+  return 'us-east-1';
+}
+
+/**
  * Resolve the role-arn argument (CLI flag or `CDKD_ROLE_ARN` env var) and,
  * when set, assume the role and write the resulting temporary credentials
  * into `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`
@@ -614,7 +666,7 @@ export async function applyRoleArnIfSet(opts: {
   // the helper returns.
   const sts = new STSClient({
     ...awsClientDefaults({ ignoreAssumedRole: true }),
-    ...(opts.region && { region: opts.region }),
+    region: await resolveAssumeRoleRegion(opts.region, roleArn, displayRoleArn),
   });
   try {
     // CAUGHT AND SANITIZED, since go-to-k/cdkd#3408 round 2. This function had

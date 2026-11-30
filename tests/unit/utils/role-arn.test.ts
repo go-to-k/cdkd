@@ -56,6 +56,8 @@ const PRESERVED_ENV = [
   'AWS_SECRET_ACCESS_KEY',
   'AWS_SESSION_TOKEN',
   'AWS_PROFILE',
+  'AWS_REGION',
+  'AWS_DEFAULT_REGION',
   'CDKD_ROLE_ARN',
 ];
 
@@ -494,20 +496,94 @@ describe('applyRoleArnIfSet', () => {
     });
   });
 
-  it('passes through region: undefined to STSClient when not provided', async () => {
-    mockStsSend.mockResolvedValueOnce({
-      Credentials: {
-        AccessKeyId: 'ASIA-x',
-        SecretAccessKey: 's',
-        SessionToken: 't',
-      },
+  describe('the AssumeRole region follows resolveEffectiveRegion (issue go-to-k/cdkd#7374)', () => {
+    const ROLE = 'arn:aws:iam::123456789012:role/x';
+
+    function primeCredentials(): void {
+      mockStsSend.mockResolvedValueOnce({
+        Credentials: { AccessKeyId: 'ASIA-x', SecretAccessKey: 's', SessionToken: 't' },
+      });
+    }
+
+    /** The region the client that SENT the AssumeRole was built with. */
+    function sentRegion(): unknown {
+      const calls = vi.mocked(STSClient).mock.calls;
+      return (calls[calls.length - 1]?.[0] as { region?: unknown } | undefined)?.region;
+    }
+
+    /** Make the next region-less client's SDK chain answer `region`. */
+    function chainAnswers(region: string | undefined): void {
+      vi.mocked(STSClient).mockImplementationOnce(
+        () =>
+          ({
+            config: {
+              region: region === undefined
+                ? () => Promise.reject(new Error('Region is missing'))
+                : () => Promise.resolve(region),
+            },
+            send: mockStsSend,
+            destroy: vi.fn(),
+          }) as unknown as STSClient,
+      );
+    }
+
+    it('uses AWS_DEFAULT_REGION when it is the only region set', async () => {
+      process.env['AWS_DEFAULT_REGION'] = 'ap-northeast-1';
+      primeCredentials();
+
+      await applyRoleArnIfSet({ roleArn: ROLE, region: undefined });
+
+      expect(sentRegion()).toBe('ap-northeast-1');
     });
 
-    await applyRoleArnIfSet({ roleArn: 'arn:aws:iam::123:role/x', region: undefined });
+    it('prefers AWS_REGION over AWS_DEFAULT_REGION', async () => {
+      process.env['AWS_REGION'] = 'eu-west-1';
+      process.env['AWS_DEFAULT_REGION'] = 'ap-northeast-1';
+      primeCredentials();
 
-    // STS region falls back to the SDK default chain (env / profile);
-    // we don't pass region in that case.
-    expect(STSClient).toHaveBeenCalledWith({});
+      await applyRoleArnIfSet({ roleArn: ROLE, region: undefined });
+
+      expect(sentRegion()).toBe('eu-west-1');
+    });
+
+    it('prefers --region over both variables', async () => {
+      process.env['AWS_REGION'] = 'eu-west-1';
+      process.env['AWS_DEFAULT_REGION'] = 'ap-northeast-1';
+      primeCredentials();
+
+      await applyRoleArnIfSet({ roleArn: ROLE, region: 'us-west-2' });
+
+      expect(sentRegion()).toBe('us-west-2');
+    });
+
+    it("uses the SDK chain's region (the profile) when no variable is set", async () => {
+      chainAnswers('eu-central-1');
+      primeCredentials();
+
+      await applyRoleArnIfSet({ roleArn: ROLE, region: undefined });
+
+      expect(sentRegion()).toBe('eu-central-1');
+    });
+
+    it('falls back to us-east-1 when nothing configures a region, as the CDK CLI does', async () => {
+      chainAnswers(undefined);
+      primeCredentials();
+
+      await applyRoleArnIfSet({ roleArn: ROLE, region: undefined });
+
+      expect(sentRegion()).toBe('us-east-1');
+      expect(getAssumedRoleCredentials()?.accessKeyId).toBe('ASIA-x');
+    });
+
+    it('refuses, naming the fix, outside the aws partition when nothing configures a region', async () => {
+      chainAnswers(undefined);
+
+      await expect(
+        applyRoleArnIfSet({ roleArn: 'arn:aws-cn:iam::123456789012:role/x', region: undefined }),
+      ).rejects.toThrow(/needs a region in its partition.*pass --region or set AWS_REGION/);
+      expect(mockStsSend).not.toHaveBeenCalled();
+      expect(getAssumedRoleCredentials()).toBeUndefined();
+    });
   });
 });
 
