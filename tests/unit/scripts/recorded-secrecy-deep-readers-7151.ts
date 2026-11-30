@@ -148,6 +148,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "the template's unresolved Properties and Mappings, not a record: a hit marks the subtree live and refuses the observed baseline",
   },
+  "src/cli/commands/import/nested-noecho.ts#mentionsDynamicReferenceOrUnreadable#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "a parent template row's `Parameters` value, not a record: no provenance field is in hand, and a hit only treats the child parameter as secret (go-to-k/cdkd#7449)",
+  },
   "src/cli/commands/import/stack-state.ts#reimportedAttributes#holdsMaskLeaf(prior[key])": {
     count: 2,
     why: "keeps the prior value over a masked row value, and `withDeclaredNoEchoMasked` then masks every `noEchoAttributeNames` key; the other site only names still-masked keys, never values",
