@@ -6,7 +6,6 @@ import {
   ReplaceNetworkAclEntryCommand,
   ReplaceNetworkAclAssociationCommand,
   DescribeNetworkAclsCommand,
-  type NetworkAcl,
 } from '@aws-sdk/client-ec2';
 import {
   ProvisioningError,
@@ -547,6 +546,7 @@ export async function deleteSubnetNetworkAclAssociation(
         logicalId,
         physicalId,
         subnetId as string,
+        recordedAclId,
         holder
       );
       return;
@@ -565,17 +565,6 @@ export async function deleteSubnetNetworkAclAssociation(
         safeMsg`SubnetNetworkAclAssociation ${logicalId} is already on the default network ACL`
       );
       return;
-    }
-    // go-to-k/cdkd#7372: a record whose association a later replace retired
-    // (a rename rolled back) still owns the subnet while it sits on the
-    // recorded ACL, under the association id that replace minted.
-    let associationId = physicalId;
-    if (!acl && typeof subnetId === 'string' && subnetId !== '') {
-      const live = await liveSubnetAssociation.call(this, subnetId);
-      if (live !== undefined && live.aclId === recordedAclId) {
-        associationId = live.associationId;
-        acl = live.acl;
-      }
     }
     if (!acl && typeof recordedAclId === 'string' && recordedAclId !== '') {
       const recorded = await this.ec2Client.send(
@@ -608,7 +597,7 @@ export async function deleteSubnetNetworkAclAssociation(
 
     await this.ec2Client.send(
       new ReplaceNetworkAclAssociationCommand({
-        AssociationId: associationId,
+        AssociationId: physicalId,
         NetworkAclId: defaultAclId,
       })
     );
@@ -648,51 +637,36 @@ export const networkAclMethods = {
   deleteSubnetNetworkAclAssociation,
 };
 
-/** The association a subnet is on now, with its ACL. */
-async function liveSubnetAssociation(
-  this: EC2Provider,
-  subnetId: string
-): Promise<{ associationId: string; aclId: string | undefined; acl: NetworkAcl } | undefined> {
-  const resp = await this.ec2Client.send(
-    new DescribeNetworkAclsCommand({
-      Filters: [{ Name: 'association.subnet-id', Values: [subnetId] }],
-    })
-  );
-  for (const acl of resp.NetworkAcls ?? []) {
-    const assoc = (acl.Associations ?? []).find((a) => a.SubnetId === subnetId);
-    if (assoc?.NetworkAclAssociationId) {
-      return { associationId: assoc.NetworkAclAssociationId, aclId: acl.NetworkAclId, acl };
-    }
-  }
-  return undefined;
-}
-
 /**
  * go-to-k/cdkd#7372: the delete of an association whose subnet a surviving
- * record also associates. Its association retired by the holder's later
- * replace (the deploy's cleanup of a renamed-away id) leaves the subnet as it
- * is. Its association still live (a rollback deleting the CREATE that
- * replaced the holder's) moves the subnet to the ACL the holder declares.
+ * record also associates. The subnet goes to the ACL the holder declares,
+ * never to the default ACL: no call when that is the ACL this record
+ * declares too; otherwise a replace of this record's association, which
+ * AWS refuses as not found when the holder's later replace retired it (the
+ * deploy's cleanup of a renamed-away id; the caller's not-found arm), and
+ * moves the subnet when it is still live (a rollback deleting the CREATE
+ * that replaced the holder's). A describe is not asked: it can miss an
+ * association made moments before.
  */
 async function settleHeldSubnetAssociation(
   this: EC2Provider,
   logicalId: string,
   physicalId: string,
   subnetId: string,
+  recordedAclId: unknown,
   holder: readonly [string, ResourceState]
 ): Promise<void> {
   const [holderId, record] = holder;
-  const live = await liveSubnetAssociation.call(this, subnetId);
   const holderAcl = record.properties?.['NetworkAclId'];
-  if (live?.associationId !== physicalId || holderAcl === live.aclId) {
-    this.logger.info(
-      safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, so it was left on its network ACL`
-    );
-    return;
-  }
   if (typeof holderAcl !== 'string' || !holderAcl.startsWith('acl-')) {
     this.logger.warn(
       safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, but its recorded NetworkAclId is not usable, so the subnet was left on its network ACL: associate it with the ACL this stack declares by hand.`
+    );
+    return;
+  }
+  if (holderAcl === recordedAclId) {
+    this.logger.info(
+      safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId} with ${holderAcl}, so it was left there`
     );
     return;
   }

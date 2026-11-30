@@ -44,6 +44,7 @@ import {
   type StackRecordsView,
 } from '../../../src/deployment/stack-records-scope.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import { LambdaEventInvokeConfigProvider } from '../../../src/provisioning/providers/lambda-event-invoke-config-provider.js';
 import { CloudWatchAnomalyDetectorProvider } from '../../../src/provisioning/providers/cloudwatch-anomaly-detector-provider.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
@@ -371,7 +372,28 @@ describe('what is not the same object (review round 1)', () => {
       withStackRecords(replayStackRecordsView(records), () =>
         new LambdaEventInvokeConfigProvider().delete('CfgB', EIC_ID, eicType, eic(2))
       )
-    ).rejects.toThrow(/Failed to delete Lambda EventInvokeConfig CfgB: putting back/);
+    ).rejects.toSatisfy(
+      (e: unknown) =>
+        isMarkedNotGone(e) && /Failed to delete Lambda EventInvokeConfig CfgB: putting back/.test(String(e))
+    );
+  });
+
+  it("wraps a failed anomaly detector put-back as the delete failure, never as already deleted", async () => {
+    const type = 'AWS::CloudWatch::AnomalyDetector';
+    const ID = '123456789012:ns:m:Average:';
+    const ad = (zone: string) => ({ Namespace: 'ns', MetricName: 'm', Stat: 'Average', Configuration: { MetricTimeZone: zone } });
+    const records = { DetA: record(type, ID, ad('UTC')), DetB: record(type, ID, ad('Asia/Tokyo')) };
+    send.mockImplementation(async () => {
+      throw Object.assign(new Error('Metric not found'), { name: 'ResourceNotFoundException' });
+    });
+    await expect(
+      withStackRecords(replayStackRecordsView(records), () =>
+        new CloudWatchAnomalyDetectorProvider().delete('DetB', ID, type, ad('Asia/Tokyo'))
+      )
+    ).rejects.toSatisfy(
+      (e: unknown) =>
+        isMarkedNotGone(e) && /Failed to delete CloudWatch anomaly detector DetB: putting back/.test(String(e))
+    );
   });
 
   it('deletes an anomaly detector whose same-spelled id names another descriptor', async () => {
@@ -479,57 +501,65 @@ describe('what is not the same object (review round 1)', () => {
 
 describe('AWS::EC2::SubnetNetworkAclAssociation with a surviving record of the same subnet', () => {
   const type = 'AWS::EC2::SubnetNetworkAclAssociation';
-  const props = (acl: string) => ({ SubnetId: 'subnet-1', NetworkAclId: acl });
-  /** DescribeNetworkAcls answers the subnet on `acl` under `assoc`. */
-  function subnetOn(acl: string, assoc: string): void {
-    send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
-      cmd.constructor.name === 'DescribeNetworkAclsCommand'
-        ? {
-            NetworkAcls: [
-              { NetworkAclId: acl, VpcId: 'vpc-1', IsDefault: false, Associations: [{ SubnetId: 'subnet-1', NetworkAclAssociationId: assoc }] },
-            ],
-          }
-        : {}
-    );
-  }
+  const props = (acl: string, subnet = 'subnet-1') => ({ SubnetId: subnet, NetworkAclId: acl });
+  const replaces = () => sent('ReplaceNetworkAclAssociationCommand').map((c) => (c as { input: unknown }).input);
+  const notFound = () =>
+    Object.assign(new Error('The association ID is not valid'), {
+      name: 'InvalidAssociationID.NotFound',
+      Code: 'InvalidAssociationID.NotFound',
+    });
 
-  it("leaves the subnet on the deploy's cleanup of the id whose association the rename retired", async () => {
-    subnetOn('acl-x', 'aclassoc-b');
+  it("sends nothing on the deploy's cleanup when the survivor declares the same ACL", async () => {
     const records = { A: record(type, 'aclassoc-a', props('acl-x')), B: record(type, 'aclassoc-b', props('acl-x')) };
     await withStackRecords(cleanupView(records, 'A', ['B']), () =>
       new EC2Provider().delete('A', 'aclassoc-a', type, props('acl-x'))
     );
-    expect(sent('ReplaceNetworkAclAssociationCommand')).toEqual([]);
+    expect(sentNames()).toEqual([]);
   });
 
   it("moves the subnet to the survivor's ACL when a rollback deletes the CREATE that replaced it", async () => {
-    subnetOn('acl-y', 'aclassoc-b');
     const records = { A: record(type, 'aclassoc-a', props('acl-x')), B: record(type, 'aclassoc-b', props('acl-y')) };
     await withStackRecords(replayStackRecordsView(records), () =>
       new EC2Provider().delete('B', 'aclassoc-b', type, props('acl-y'))
     );
-    expect(sent('ReplaceNetworkAclAssociationCommand').map((c) => (c as { input: unknown }).input)).toEqual([
-      { AssociationId: 'aclassoc-b', NetworkAclId: 'acl-x' },
-    ]);
+    expect(replaces()).toEqual([{ AssociationId: 'aclassoc-b', NetworkAclId: 'acl-x' }]);
   });
 
-  it('returns the subnet to the default ACL alone, through its live association when the recorded one was retired', async () => {
+  it('leaves the subnet when the replace finds the association retired by the survivor, never moving it to the default ACL', async () => {
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'ReplaceNetworkAclAssociationCommand') throw notFound();
+      return {};
+    });
+    const records = { A: record(type, 'aclassoc-a', props('acl-x')), B: record(type, 'aclassoc-b', props('acl-y')) };
+    await withStackRecords(cleanupView(records, 'A', ['B']), () =>
+      new EC2Provider().delete('A', 'aclassoc-a', type, props('acl-x'))
+    );
+    expect(replaces()).toEqual([{ AssociationId: 'aclassoc-a', NetworkAclId: 'acl-y' }]);
+  });
+
+  it('warns and sends nothing when the survivor records no usable ACL id', async () => {
+    const records = { A: record(type, 'aclassoc-a', props('acl-x')), B: record(type, 'aclassoc-b', props('***')) };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      new EC2Provider().delete('A', 'aclassoc-a', type, props('acl-x'))
+    );
+    expect(sentNames()).toEqual([]);
+  });
+
+  it('returns the subnet to the default ACL when the only other record names another subnet', async () => {
     send.mockImplementation(async (cmd: { constructor: { name: string }; input: { Filters?: Array<{ Name: string }> } }) => {
       if (cmd.constructor.name !== 'DescribeNetworkAclsCommand') return {};
       const filters = (cmd.input.Filters ?? []).map((f) => f.Name);
-      if (filters.includes('association.association-id')) return { NetworkAcls: [] };
       if (filters.includes('default')) return { NetworkAcls: [{ NetworkAclId: 'acl-default' }] };
       return {
         NetworkAcls: [
-          { NetworkAclId: 'acl-x', VpcId: 'vpc-1', IsDefault: false, Associations: [{ SubnetId: 'subnet-1', NetworkAclAssociationId: 'aclassoc-live' }] },
+          { NetworkAclId: 'acl-x', VpcId: 'vpc-1', IsDefault: false, Associations: [{ SubnetId: 'subnet-1', NetworkAclAssociationId: 'aclassoc-a' }] },
         ],
       };
     });
-    await withStackRecords(cleanupView({ A: record(type, 'aclassoc-a', props('acl-x')) }, 'A'), () =>
+    const records = { A: record(type, 'aclassoc-a', props('acl-x')), B: record(type, 'aclassoc-b', props('acl-x', 'subnet-2')) };
+    await withStackRecords(cleanupView(records, 'A'), () =>
       new EC2Provider().delete('A', 'aclassoc-a', type, props('acl-x'))
     );
-    expect(sent('ReplaceNetworkAclAssociationCommand').map((c) => (c as { input: unknown }).input)).toEqual([
-      { AssociationId: 'aclassoc-live', NetworkAclId: 'acl-default' },
-    ]);
+    expect(replaces()).toEqual([{ AssociationId: 'aclassoc-a', NetworkAclId: 'acl-default' }]);
   });
 });
