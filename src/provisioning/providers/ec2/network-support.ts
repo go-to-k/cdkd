@@ -122,6 +122,31 @@ export function routeTargetParams(properties: Record<string, unknown>) {
 }
 
 /**
+ * A `cdkd drift --revert` desired bag narrowed to the route target the revert
+ * restores (go-to-k/cdkd#7356). That bag is the AWS snapshot with the drifted
+ * key overlaid, so a target switched out of band to another KIND (a peering
+ * route re-pointed at the internet gateway) arrives holding the restored
+ * target AND the live one, and `ReplaceRoute` accepts exactly one. The live
+ * one is the target whose value equals the previous (AWS-read) side; when
+ * exactly one target differs from it, that is the one sent. Any other shape
+ * is returned unchanged (by identity), as before.
+ */
+export function narrowRevertRouteTargets(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>
+): Record<string, unknown> {
+  const declared = Object.keys(routeTargetParams(properties)).filter((key) =>
+    Boolean(properties[key])
+  );
+  if (declared.length < 2) return properties;
+  const restored = declared.filter((key) => properties[key] !== previousProperties[key]);
+  if (restored.length !== 1) return properties;
+  const narrowed = { ...properties };
+  for (const key of declared) if (key !== restored[0]) delete narrowed[key];
+  return narrowed;
+}
+
+/**
  * The rule fields `createNetworkAclEntry` and `updateNetworkAclEntry`'s
  * `ReplaceNetworkAclEntry` send (issue #5070), from one place so the two calls
  * cannot disagree. Every one is "Update requires: No interruption" in the

@@ -190,7 +190,7 @@ ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph
 ec2-instance	2026-11-29T17:44:20Z	PASS	897	verify.sh	rc ok, orph clean (#7298)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance-volume-attachment-drift	2026-11-29T11:08:03Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-route-targets	2026-11-28T18:15:03Z	PASS	621	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
+ec2-route-targets	2026-11-30T06:42:37Z	PASS	942	verify.sh	rc ok, orph clean, Phase 1a #7356 drift --revert TGW route
 ec2-sg-source-group-name	2026-11-29T12:57:59Z	PASS	58	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-vpc	2026-11-29T15:59:51Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -529,7 +529,7 @@ sdk-to-cc-autoroute	2026-11-29T11:15:28Z	PASS	207	verify.sh	rc ok, orph clean; #
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-11-29T09:33:01Z	PASS	1042	verify.sh	rc ok, orph clean; #7208 full sweep
-secret-substring-literal	2026-11-29T20:24:38Z	PASS	90	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
+secret-substring-literal	2026-11-30T06:18:01Z	PASS	180	verify.sh	rc ok, orph clean; drift report arm (#7351)
 secrets-array-nested	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 secrets-dynamic-ref	2026-11-29T20:15:47Z	PASS	751	verify.sh	#7330 2e217ae71 rc ok, orph clean
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)

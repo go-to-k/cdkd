@@ -25,7 +25,12 @@ import {
   stackInstanceIdCarriedFrom,
 } from '../../../types/state.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
-import { acceptRefusalReason, maskMarkedNoEchoBaseline } from './redaction.js';
+import {
+  acceptRefusalReason,
+  maskMarkedNoEchoBaseline,
+  recordedLiteralsAt,
+  restoreRecordedLiterals,
+} from './redaction.js';
 import { otherPhysicalIds } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
@@ -467,6 +472,19 @@ export async function runAccept(
               source: existing.properties ?? {},
             })
         );
+        // go-to-k/cdkd#7351: the `state-baseline` walk re-spells a literal the
+        // record holds in `properties` (`postgresql` beside the username
+        // `postgres`) when the readback list no longer pairs with it; the
+        // accepted value keeps it, as the report shows it.
+        for (const change of accepted) {
+          const kept = getAtPath(redactedBaseline, change.path);
+          const restored = restoreRecordedLiterals(
+            getAtPath(newBaseline, change.path),
+            kept,
+            recordedLiteralsAt(existing.properties ?? {}, change.path)
+          );
+          if (restored !== kept) setAtPath(redactedBaseline, change.path, restored);
+        }
         let recordedChanges = 0;
         for (const change of accepted) {
           // `deepEqualUnordered` calls a NON-PLAIN value (a `Date` the raw

@@ -5,8 +5,10 @@
 import {
   holdsMaskLeaf,
   isMaskLeaf,
+  mentionsDynamicReference,
   mentionsMask,
 } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { defineOwnKey, hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import {
   type PropertyDrift,
   equalModuloMarkedMask,
@@ -336,13 +338,104 @@ function isSecretBearingPath(path: string, secretPaths: SecretPathSet): boolean 
 function redactDriftValue(
   value: unknown,
   secrets: RecordedSecretValues,
-  secretBearing: boolean
+  secretBearing: boolean,
+  recordedLiterals: ReadonlySet<string> = new Set()
 ): unknown {
   const redacted = redactForState(value, { provenance: 'value-scan', secrets: secrets });
-  if (!secretBearing) return redacted;
+  if (!secretBearing) return restoreRecordedLiterals(value, redacted, recordedLiterals);
   if (redacted === undefined || redacted === null) return redacted;
   if (typeof redacted === 'string' && isWholeDynamicReference(redacted)) return redacted;
   return SECRET_MASK;
+}
+
+/**
+ * The plain strings the record's `properties` holds at or under `path`
+ * (go-to-k/cdkd#7351): the provenance the value scan cannot see.
+ *
+ * The value scan rewrites every occurrence of a recorded plaintext, so a
+ * generated username `postgres` turns the declared `postgresql` into
+ * `{{resolve:...}}ql` on both sides of a reported change, though the persist
+ * path deliberately kept that literal (#6303 / #7037). A string `properties`
+ * already holds in plaintext at the same position discloses nothing the record
+ * does not, so a reported leaf EQUAL to one is shown as written.
+ *
+ * What it relies on: a restored string is one the record ALREADY holds in the
+ * clear at the same path, so showing or writing it discloses nothing new. That
+ * holds whatever wrote the record. Why such a string is a public literal
+ * rather than a plaintext an older cdkd persisted (the case
+ * `templateLiteralElementKeeper`'s STATE-source refusal guards): the needles
+ * come only from the record's own `{{resolve:...}}` tokens, and every writer
+ * that puts a token in a record runs `properties` through the persist
+ * redaction in the same write; a pre-GHSA record has no token, so no needle.
+ * `observedProperties` is NOT such a source: an older binary's plaintext can
+ * survive there beside a token (`--accept` re-redacts it).
+ *
+ * A string holding a reference or the mask is never a literal. A path through
+ * a key containing `.` reads nothing, rather than a sibling's subtree.
+ */
+export function recordedLiteralsAt(properties: unknown, path: string): ReadonlySet<string> {
+  const literals = new Set<string>();
+  if (pathCrossesDottedKey(properties, path)) return literals;
+  let cursor: unknown = properties;
+  for (const segment of path.length === 0 ? [] : path.split('.')) {
+    if (cursor === null || typeof cursor !== 'object' || Array.isArray(cursor)) return literals;
+    if (!hasOwnKey(cursor, segment)) return literals;
+    cursor = (cursor as Record<string, unknown>)[segment];
+  }
+  const collect = (node: unknown): void => {
+    if (typeof node === 'string') {
+      if (!mentionsDynamicReference(node) && !mentionsMask(node)) literals.add(node);
+      return;
+    }
+    if (node === null || typeof node !== 'object') return;
+    for (const child of Array.isArray(node) ? node : Object.values(node)) collect(child);
+  };
+  collect(cursor);
+  return literals;
+}
+
+/**
+ * `redacted` with every string leaf whose ORIGINAL text is in `literals`, and
+ * which the value scan re-spelled with a reference, put back. A mask is never
+ * undone. The value scan rewrites string leaves only, so the two values share
+ * their shape; where they do not, the redacted value is returned whole.
+ */
+export function restoreRecordedLiterals(
+  original: unknown,
+  redacted: unknown,
+  literals: ReadonlySet<string>
+): unknown {
+  if (literals.size === 0 || original === redacted) return redacted;
+  if (typeof original === 'string') {
+    const respelled =
+      typeof redacted === 'string' && mentionsDynamicReference(redacted) && !mentionsMask(redacted);
+    return respelled && literals.has(original) ? original : redacted;
+  }
+  if (Array.isArray(original)) {
+    if (!Array.isArray(redacted) || redacted.length !== original.length) return redacted;
+    return redacted.map((item, i) => restoreRecordedLiterals(original[i], item, literals));
+  }
+  if (
+    original === null ||
+    typeof original !== 'object' ||
+    redacted === null ||
+    typeof redacted !== 'object' ||
+    Array.isArray(redacted)
+  ) {
+    return redacted;
+  }
+  const out = Object.create(Object.getPrototypeOf(redacted)) as Record<string, unknown>;
+  for (const key of Object.keys(redacted)) {
+    const source = hasOwnKey(original, key)
+      ? (original as Record<string, unknown>)[key]
+      : undefined;
+    defineOwnKey(
+      out,
+      key,
+      restoreRecordedLiterals(source, ownValue(redacted as Record<string, unknown>, key), literals)
+    );
+  }
+  return out;
 }
 
 // `isWholeDynamicReference` — "is the WHOLE string a single `{{resolve:...}}`
@@ -480,7 +573,9 @@ export function redactDriftChanges(
   changes: PropertyDrift[],
   secrets: RecordedSecretValues,
   secretPaths: SecretPathSet,
-  maskPaths: SecretPathSet
+  maskPaths: SecretPathSet,
+  // The record's `properties`, never `observedProperties`: see `recordedLiteralsAt`.
+  recordedProperties: Record<string, unknown> = {}
 ): { changes: PropertyDrift[]; maskedPaths: SecretPathSet } {
   // The third disjunct is issue #2274's, and without it the whole
   // redacted-baseline arm below is DEAD CODE for its own main population: a
@@ -602,8 +697,11 @@ export function redactDriftChanges(
     // secret and that AWS no longer has is ordinary drift; so is a whole
     // subtree vanishing.
     if (positionIsSecretLeaf && change.awsValue === undefined) continue;
-    const stateValue = redactDriftValue(change.stateValue, secrets, secretBearing);
-    const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing);
+    // go-to-k/cdkd#7351: both sides, since a literal the record holds is as
+    // public in the readback as in the baseline.
+    const literals = recordedLiteralsAt(recordedProperties, change.path);
+    const stateValue = redactDriftValue(change.stateValue, secrets, secretBearing, literals);
+    const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing, literals);
     // `secretBearing &&` is load-bearing: without it a property whose REAL
     // value is the string `***` at an ordinary path lands here and `--accept`
     // refuses it forever. At a secret-bearing path the two are genuinely
