@@ -269,6 +269,17 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     // not resolved this deploy there is none, and `scrubResourceRecord` falls
     // back to the record's own `properties` for the observed bag (#1900).
     const templateProps = this.secretsRun.perResourceTemplateProps.get(logicalId);
+    // go-to-k/cdkd#7441: a record a failure or the automatic rollback left at
+    // the previous generation is not this deploy's resolution of that bag, so
+    // it is not positioned against it: a `{{resolve:...}}` leaf there would be
+    // persisted over the previous value AWS holds, and the next deploy would
+    // see no change. It takes the value scan, as an unchanged record does.
+    const positionSource =
+      this.secretsRun.previousGenerationIds.has(logicalId) &&
+      !isSameGenerationBag(record.properties) &&
+      !isWrittenFromDeployedTemplate(record.properties)
+        ? undefined
+        : templateProps;
     // Issue #1852: merged BEFORE the scrub, so a healed value enters the
     // same pass a provider-recorded attribute does. That pass has no needles
     // for an UNCHANGED record (nothing resolved for it this deploy), so what
@@ -283,7 +294,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       // UNCHANGED one). `scrubResourceRecord` then falls back to the record's
       // own already-redacted properties as the observed bag's source, which is
       // the #1900 path — so do NOT "simplify" this to `templateProps!`.
-      templateProps,
+      positionSource,
       undefined,
       // go-to-k/cdkd#5047: the walk reads no mark, so the claims the record's
       // bags carry (`propertiesToRecord`, `drainObservedCaptures`) are stated

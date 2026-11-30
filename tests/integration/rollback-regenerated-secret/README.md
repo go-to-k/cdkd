@@ -33,7 +33,14 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required).
    Assert the rollback regenerated the secret again, the failed function's `PW`
    equals the new password, `PLAIN` is back to `one`, no plaintext in the log or
    state, and `cdkd drift` is clean.
-4. Destroy and assert the function, the secret and the state record are gone,
+4. Deploy v4 (`ROLLBACK_SECRET_FAIL=into-ref`, issue
+   [#7441](https://github.com/go-to-k/cdkd/issues/7441)): the `Hold` SSM
+   parameter moves from `plain-v1` into the secret's reference, with the failing
+   queue after it. Assert the rollback restored it, AWS and the state record both
+   hold `plain-v1`, and no plaintext is in the log or state. Then deploy the same
+   change without the queue (`into-ref-ok`) and assert the parameter now holds
+   the secret's password.
+5. Destroy and assert the function, the parameter, the secret and the state record are gone,
    then sweep the state prefix's object versions.
 
 Secret values are compared inside the script and never printed.

@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
@@ -25,6 +26,13 @@ import type { Construct } from 'constructs';
  * `PLAIN` changes, with no failing queue; the function's own update fails
  * (`MemorySize: 20000`). The rollback must revert the failed function after
  * the secret, at the secret's regenerated value.
+ *
+ * v4 (`ROLLBACK_SECRET_FAIL=into-ref`, go-to-k/cdkd#7441): the `Hold`
+ * parameter's value moves from a plain value into the secret's reference, and
+ * the failing queue depends on it. The rollback puts the plain value back in
+ * AWS, and state must record that value, not the reference: before the fix the
+ * save spelled the new reference over it, so `into-ref-ok` (the same change
+ * without the queue) was NO_CHANGE and the value never reached AWS.
  */
 export class RollbackRegeneratedSecretStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -53,6 +61,12 @@ export class RollbackRegeneratedSecretStack extends cdk.Stack {
       },
     });
 
+    const intoRef = mode === 'into-ref' || mode === 'into-ref-ok';
+    const hold = new ssm.StringParameter(this, 'Hold', {
+      parameterName: '/CdkdRollbackRegeneratedSecret/hold',
+      stringValue: intoRef ? secret.secretValueFromJson('password').unsafeUnwrap() : 'plain-v1',
+    });
+
     if (mode === 'reader') {
       // go-to-k/cdkd#6597: the reader's own update fails (Lambda's MemorySize
       // range is [128, 10240]) after the secret's update regenerated it.
@@ -62,13 +76,13 @@ export class RollbackRegeneratedSecretStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'SecretArn', { value: secret.secretArn });
     new cdk.CfnOutput(this, 'FunctionName', { value: fn.functionName });
 
-    if (mode === 'true') {
+    if (mode === 'true' || mode === 'into-ref') {
       // L1, so CDK does not reject the out-of-range value at synth.
       const failing = new sqs.CfnQueue(this, 'FailingQueue', {
         queueName: 'CdkdRollbackRegeneratedSecret-failing',
         messageRetentionPeriod: 10,
       });
-      failing.node.addDependency(fn);
+      failing.node.addDependency(mode === 'into-ref' ? hold : fn);
     }
   }
 }
