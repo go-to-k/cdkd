@@ -14,7 +14,7 @@ A touched `.claude/rules/**` or skill file ends no larger than
 `git show "$(git merge-base origin/main HEAD)":<file> | wc -c`; trim in the
 same PR.
 
-- **Run the SKILL, not a hand-rolled command list** — the gap is silent:
+- **Run the SKILL, not a hand-rolled command list** —
   step 1 adds `vp check --fix` and `vp run check`, where Prettier lives.
 - **`vp check --fix` WRITES** the WORKING TREE while `git commit` commits the
   INDEX: run `git add -u` after it, checking the SECOND column of
@@ -25,8 +25,8 @@ same PR.
   EVERY PreToolUse hook in `.claude/settings.json`**: a denial aborts the whole
   string before any of it runs, and a write redirect, `cp` or `mv` is lost SILENTLY. Write the file
   in one call, run the gated command in the next, re-creating not appending.
-  - A blocked `cp` restore leaves a file MID-PROBE (failing in the suite, passing
-    alone, reading as pollution), so verify a restore in the same call; and make
+  - A blocked `cp` restore leaves a file MID-PROBE (reads as suite pollution),
+    so verify a restore in the same call; and make
     `/tmp` consumables per LANE (`mktemp`, its path passed LITERALLY to the
     next call), or a retry eats another's.
 - **"All green" is the EXIT CODE, not the summary** — a run can print every test
@@ -34,10 +34,11 @@ same PR.
   `vp run typecheck` skips `**/*.test.ts`: run `typecheck:test`, read ITS rc.
   Lint's rc 0 passes WARNINGS: read those in the diff (`no-base-to-string`, #5593).
 
-All green, then commit. The prefix that MATTERS is the PR TITLE's — squash
+All green, then commit. The PR TITLE's prefix MATTERS — squash
 merging makes it release-please's subject, and a `fix:` / `feat:` title with no
-`src/**` change is refused in CI (#2717). Push, open the PR with
-one `Closes #<n>` LINE per issue (`Closes #A, #B and #C` closes only #A) and NO `--label` (the workflow copies the issue's; #6108,
+`src/**` change is refused in CI (#2717). Push, open the PR from
+`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417's was gone
+post-compaction), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A) and NO `--label` (the workflow copies the issue's; #6108,
 #6255), then STOP: the CI wait (`ship.md`'s "Read the merge state" poll) is
 the parent's or a probe lane's.
 A `gh pr merge` that `bughunt-clean-gate.sh` refuses over a PEER's sentinel is never
@@ -63,7 +64,7 @@ verdict.
 ## 7. If main advanced while you worked
 
 A peer's merge moves `main`, so `git diff main..<branch>` shows **phantom
-removals** of the peer's lines — a stale-base artifact, not deletions:
+removals** of the peer's lines:
 
 ```bash
 git diff --stat $(git merge-base origin/main <branch>)..<branch>       # the real change
