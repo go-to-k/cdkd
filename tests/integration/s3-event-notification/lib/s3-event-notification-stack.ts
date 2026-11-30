@@ -99,17 +99,28 @@ export class S3EventNotificationStack extends cdk.Stack {
  * HERE, with `Managed: false`, and merges an SQS notification into the shared
  * bucket that {@link S3EventNotificationStack} owns. Deployed after, and
  * destroyed before, that stack.
+ *
+ * go-to-k/cdkd#7400: a SECOND instance (`second: true`) uses the same construct
+ * ids, so both stacks' custom resources share one logical id. The CDK handler
+ * deletes every configuration whose Id starts with `<StackId>-`, so the two
+ * must receive different StackIds or destroying one deletes the other's.
  */
 export class S3EventNotificationConsumerStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+  constructor(
+    scope: Construct,
+    id: string,
+    props?: cdk.StackProps & { readonly second?: boolean }
+  ) {
     super(scope, id, props);
 
     const queue = new sqs.Queue(this, 'Queue', {
-      queueName: 'cdkd-s3evt-consumer-q',
+      queueName: props?.second ? 'cdkd-s3evt-consumer2-q' : 'cdkd-s3evt-consumer-q',
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
+    // A different event type: S3 refuses two configurations whose events and
+    // key filters overlap.
     s3.Bucket.fromBucketName(this, 'Shared', sharedBucketName()).addEventNotification(
-      s3.EventType.OBJECT_REMOVED,
+      props?.second ? s3.EventType.OBJECT_CREATED : s3.EventType.OBJECT_REMOVED,
       new s3n.SqsDestination(queue)
     );
   }

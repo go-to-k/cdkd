@@ -9,7 +9,7 @@ unlisted: true
 
 Run `vp run scenario-coverage` to regenerate.
 
-**98 / 99 canonical scenarios** have at least one integ fixture exercising them. **234 / 598 integ fixtures** carry a `.scenarios.json` sidecar (with 0+ tags); the rest are un-annotated and contributor-reviewed below.
+**99 / 100 canonical scenarios** have at least one integ fixture exercising them. **235 / 601 integ fixtures** carry a `.scenarios.json` sidecar (with 0+ tags); the rest are un-annotated and contributor-reviewed below.
 
 ## How this is computed
 
@@ -35,7 +35,7 @@ These canonical scenarios have NO integ fixture tagged with them. Each is a real
 |---|---|
 | `deploy-force-quit-rollback` | Force-quit (two SIGINTs) and a closed terminal (a killed pseudo-terminal: SIGHUP, then EIO on every write) mid-deploy (#6894) — while a custom resource's 90 s update is in flight, the deploy exits after writing an `interrupted` rollback-journal segment (the completed updates, plus the in-flight custom resource as a failed operation); `cdkd force-unlock` + `cdkd rollback --force` put the SSM parameter, the SQS queue's visibility timeout and the Lambda environment back to v1. |
 
-## Per-scenario coverage (99 scenarios)
+## Per-scenario coverage (100 scenarios)
 
 | Scenario | Description | Integ Fixture(s) |
 |---|---|---|
@@ -66,6 +66,7 @@ These canonical scenarios have NO integ fixture tagged with them. Each is a real
 | `destroy-data-guard` | CloudFormation-parity refusal to force-clean contained data on destroy (issue #1340): a non-empty S3 bucket WITHOUT the auto-delete opt-in and an image-carrying ECR repository WITHOUT EmptyOnDelete both FAIL the destroy with the data intact, while the opted-in siblings (aws-cdk:auto-delete-objects tag / EmptyOnDelete: true) are force-cleaned in the same run; after AWS-native data cleanup a second destroy completes with zero orphans. | [`destroy-data-guard`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-data-guard/)<br>[`s3-directory-bucket`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/s3-directory-bucket/) |
 | `destroy-interrupt` | Graceful SIGINT on destroy (#816 — first Ctrl-C drains in-flight deletes, flushes trimmed state, releases the lock, exits non-zero; no 30m stranded lock) + Custom Resource replay fail-fast on re-run (#804 — the CR delete does NOT stall ~10 minutes invoking GetFunction against the already-deleted backing Lambda; the re-run resumes cleanly and quickly). | [`destroy-interrupt`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-interrupt/) |
 | `destroy-manifest-dependents` | Destroy along the cloud assembly's stack dependencies (issue #6115): a dependency that is NOT an `Fn::ImportValue` -- a `crossRegionReferences` strong reference (CDK's `Custom::CrossRegionExportWriter` / `Reader`) or an explicit `addDependency()` -- widens `cdkd destroy <producer>` to the deployed dependents and destroys them first; `-e` / `--exclusively` keeps to the named stacks, and two named stacks are destroyed dependent first. | [`destroy-manifest-deps`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-manifest-deps/) |
+| `destroy-targeted-region` | Destroy acts only in the region it targets (issue #7430): a stack pinned to `env.region`, or an env-agnostic stack with a named `--region`, whose name has state only in ANOTHER region is skipped with a warning and that deployment is left untouched, as `cdk destroy` finds no stack there; destroying from the deployed region still removes it. | [`destroy-targeted-region`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-targeted-region/) |
 | `docker-image-asset-ecr-publish` | cdkd's deploy-time Docker ASSET pipeline (`DockerAssetPublisher`): `docker build` of a local Dockerfile -> ECR auth -> `docker push` to the CDK-managed container-assets repo, then an `AWS::Lambda::Function` with `PackageType=Image` pointing at the pushed image. Distinct from the local-emulation container scenarios (which never touch AWS) — this verifies the real build+push happens during `cdkd deploy`, the image runs (Lambda invoke), and the pushed image is gone after destroy. | [`docker-image-asset`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/docker-image-asset/) |
 | `drift-revert-array-canonicalization` | cdkd drift no-false-positive on tag-list / resource-id / ARN array REORDER (issue #802 `drift-normalize.ts` canonicalization) and on an unordered OBJECT array at a provider-declared path (issue #1620 — ELBv2 `TargetGroup.Targets`, asserted by TWO consecutive clean drift runs, since one run cannot detect a reorder disagreement), while still detecting real value / Action / SG-rule / added-target drift. | [`drift-revert-arrays`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-arrays/) |
 | `drift-revert-roundtrip` | cdkd drift detection + `--revert` round-trip via each provider.update(). | [`drift-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert/)<br>[`drift-revert-arrays`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-arrays/)<br>[`drift-revert-vpc`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-vpc/)<br>[`secrets-array-nested`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/secrets-array-nested/) |
@@ -139,7 +140,7 @@ These canonical scenarios have NO integ fixture tagged with them. Each is a real
 | `warn-arm-effective-properties` | A provider warn arm that SKIPS or SUBSTITUTES a malformed DECLARED value must record what it actually SENT (`effectiveProperties`), not the declared value. The deploy SUCCEEDS, so recording the declared bag makes state describe something AWS does not hold: `readCurrentState` can never match it, every later `cdkd drift` re-reports the same difference, and `drift --revert` re-issues the same skipped call (issues #1591 / #1612 / #1653 / #1654). Only a real deploy can produce the record and only a real read-side run can prove it converges, so a mocked client agrees with whatever wire assumption the author had. Covered arms: the DynamoDB GlobalTable `StreamSpecification` warn-and-SKIP (retains the PREVIOUS value; drops it when the previous side is malformed too) and the Lambda URL `AuthType` warn-and-SUBSTITUTE (records the previous value on the substituted arm, drops the key on the OMITTED arm) — each asserting the recorded value, the untouched LIVE resource, and that the corrected template then diffs clean against that record (a `cdkd drift` assertion would be vacuous here: drift prefers the `observedProperties` baseline, which is a live read and therefore matches AWS either way). The Lambda arm additionally asserts the security consequence directly (the URL is still IAM-guarded) and that a reverse-replacement replay of a record with no `AuthType` ANNOUNCES the PUBLIC default it falls back to. | [`dynamodb-globaltable`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/dynamodb-globaltable/)<br>[`lambda-url-authtype-replay`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-url-authtype-replay/) |
 | `wide-dag-throttle-retry` | Wide (~100-resource: 80 SSM Parameters + 10 IAM Roles + 10 SNS Topics, 10-deep SSM Fn::Sub chain) single-stack burst deployed under a HIGH `--concurrency` to stress the concurrency limiter + event-driven DAG executor + throttle/retry classifier: a `TooManyRequests` / `Rate exceeded` / HTTP 429 during the burst must be RETRIED (deploy still succeeds) not fatal, the chained subset proves strict DAG ordering, and the destroy burst absorbs ~100 deletes with 0 orphans. | [`throttle-wide-dag`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/throttle-wide-dag/) |
 
-## Un-annotated fixtures (364)
+## Un-annotated fixtures (366)
 
 These integ fixtures have no `.scenarios.json` sidecar. They may or may not exercise a canonical scenario — contributor review needed. To opt out (per-service smoke tests with no canonical pattern), add a sidecar with `{ "scenarios": [] }`.
 
@@ -405,6 +406,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`rds-dbinstance-backup-replication`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-dbinstance-backup-replication/)
 - [`rds-dbinstance-charset-timezone`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-dbinstance-charset-timezone/)
 - [`rds-dbinstance-getatt-attributes`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-dbinstance-getatt-attributes/)
+- [`rds-dbinstance-param-group-storage-optimization`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-dbinstance-param-group-storage-optimization/)
 - [`rds-dbinstance-processor-features`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-dbinstance-processor-features/)
 - [`rds-dbinstance-snapshot-restore`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-dbinstance-snapshot-restore/)
 - [`rds-express-cluster`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rds-express-cluster/)
@@ -500,6 +502,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`superseded-sg-destroy-order`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/superseded-sg-destroy-order/)
 - [`superseded-stage-equal-id`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/superseded-stage-equal-id/)
 - [`synthetics-canary`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/synthetics-canary/)
+- [`template-rules`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/template-rules/)
 - [`termination-protection`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/termination-protection/)
 - [`unrecognized-key-autoroute`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/unrecognized-key-autoroute/)
 - [`update-deleted-outside`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/update-deleted-outside/)

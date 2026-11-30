@@ -241,6 +241,7 @@ Drop the record with: ${dropCommand}`
             recordedNoEchoLeaves: currentResource.noEchoLeaves,
             // go-to-k/cdkd#6309: a custom resource's Delete payload types.
             recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
+            recordedCustomResourceStackId: currentResource.customResourceStackId, // #7400
             // go-to-k/cdkd#2007: the record is the persisted, redacted one,
             // so this deploy resolved nothing for it; the masker is its
             // derived-name registry, the printing bag this delete runs under.

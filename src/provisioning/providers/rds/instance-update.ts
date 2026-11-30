@@ -824,7 +824,10 @@ export async function updateDBInstance(
         logicalId,
         physicalId,
         sentGroup,
-        String(properties['CertificateRotationRestart']) === 'true'
+        String(properties['CertificateRotationRestart']) === 'true',
+        // go-to-k/cdkd#7399: a storage change in this update holds the
+        // instance in `storage-optimization` for hours.
+        true
       );
     }
 

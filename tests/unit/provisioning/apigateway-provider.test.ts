@@ -797,7 +797,7 @@ describe('ApiGatewayProvider', () => {
             RestApiId: 'api-id',
             StageName: 'prod',
           })
-        ).rejects.toThrow('RestApiId, StageName, and DeploymentId are required');
+        ).rejects.toThrow('RestApiId and DeploymentId are required');
       });
 
       it('should throw when RestApiId is missing', async () => {
@@ -806,7 +806,7 @@ describe('ApiGatewayProvider', () => {
             StageName: 'prod',
             DeploymentId: 'deploy-123',
           })
-        ).rejects.toThrow('RestApiId, StageName, and DeploymentId are required');
+        ).rejects.toThrow('RestApiId and DeploymentId are required');
       });
 
       it('should throw on API error', async () => {

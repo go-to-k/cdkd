@@ -1,5 +1,12 @@
 import { safeMsg } from '../../../utils/display-safe.js';
 import { refuseNoValueOutputs } from '../../output-value-preflight.js';
+import { refuseFailedTemplateRules } from '../../template-rules.js';
+import {
+  parentSuppliedNumbers,
+  rawParameterValues,
+  refuseParameterConstraintViolations,
+  ruleParameterValues,
+} from '../../parameter-constraints.js';
 import {
   buildConditionVerdictRecord,
   conditionInputsFrom,
@@ -51,6 +58,19 @@ export async function evaluateDeployConditions(
   // AWS::NoValue before it creates anything (issue #4077), so refuse it
   // here, before provisioning, rather than publishing nothing after it.
   refuseNoValueOutputs(template.Outputs, conditions);
+  // CloudFormation checks parameter constraints and evaluates the template's
+  // `Rules` before creating or updating anything (issue #7438), both on the
+  // RAW values; a nested child's template reaches here through its own
+  // engine, with the parameters its parent passed.
+  // A number a parent passed has lost its spelling (`parentSuppliedNumbers`).
+  const rawParameters = rawParameterValues(template, engine.options.parameters);
+  const spellingUnknown = parentSuppliedNumbers(template, engine.options.parameters);
+  refuseParameterConstraintViolations(template, rawParameters, spellingUnknown);
+  await refuseFailedTemplateRules(
+    template,
+    ruleParameterValues(template, parameterValues, rawParameters, spellingUnknown),
+    (name) => engine.resolver.resolve({ Ref: name }, context)
+  );
   // go-to-k/cdkd#4479: the verdicts `cdkd diff` cannot compute (a condition
   // over a parameter a nested child received from a secret), each with the
   // fingerprint the diff must recompute to reuse it. Persisted by the final

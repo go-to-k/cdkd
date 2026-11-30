@@ -16,6 +16,12 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
+// go-to-k/cdkd#7400: a custom resource's create builds its request StackId
+// from the account, which this file's stubbed AWS cannot name; not the subject.
+vi.mock('../../../src/deployment/deploy-engine/custom-resource-stack-id.js', () => ({
+  customResourceStackIdFor: vi.fn(async () => undefined),
+}));
+
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );

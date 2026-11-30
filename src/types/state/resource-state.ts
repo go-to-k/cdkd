@@ -605,6 +605,18 @@ export interface ResourceState {
    * through `recordedTypedPayloadLeavesOf` (malformed reads as absent).
    */
   typedPayloadLeaves?: (string | number)[][] | undefined;
+
+  /**
+   * No bump (go-to-k/cdkd#7400): on a custom resource, the request `StackId`
+   * its `Create` was sent — this stack's `AWS::StackId` at that moment, so
+   * two stacks sharing a logical id no longer share one. Its `Update` and
+   * `Delete` send it back verbatim; every writer that keeps the same resource
+   * CARRIES it, never recomputes it. ABSENT (every record an earlier cdkd
+   * wrote) sends the legacy `stack/cdkd-<logicalId>/cdkd` its handler was
+   * created under. Read through `recordedCustomResourceStackIdOf` (malformed
+   * reads as absent).
+   */
+  customResourceStackId?: string | undefined;
 }
 
 /**

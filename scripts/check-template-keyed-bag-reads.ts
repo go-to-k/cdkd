@@ -129,6 +129,7 @@ export const SCANNED_FILES: readonly string[] = [
   'src/deployment/intrinsic-resolver/masking.ts',
   'src/deployment/intrinsic-resolver/masking-display.ts',
   'src/deployment/intrinsic-resolver/display-taint.ts',
+  'src/deployment/intrinsic-resolver/stack-id-arn.ts',
   'src/analyzer/template-parser.ts',
 ];
 

@@ -28,6 +28,12 @@ import { ccAlreadyExistsError } from '../_aws-sdk-error.js';
 
 // No real AWS client: the create-only DescribeType prefetch reads the
 // process-global client factory (see _inert-cloudformation-client.ts).
+// go-to-k/cdkd#7400: a custom resource's create builds its request StackId
+// from the account, which this file's stubbed AWS cannot name; not the subject.
+vi.mock('../../../src/deployment/deploy-engine/custom-resource-stack-id.js', () => ({
+  customResourceStackIdFor: vi.fn(async () => undefined),
+}));
+
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );

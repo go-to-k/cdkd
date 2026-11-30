@@ -11,14 +11,17 @@ A template that omits a property CloudFormation fills on create must not reach A
 The **sites** are the create-input members the AWS SDK model marks required while the CloudFormation
 schema leaves the matching property optional (or has none). Each is classified: `constant` (the
 provider sends a constant), `derived` (from the template, the logical id or the account),
-`cfn-required` (CloudFormation requires a value by other means), or `unmeasured` (the provider
-sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
+`cfn-required` (CloudFormation requires a value by other means), `cfn-refuses` (the provider sends
+nothing, and a CloudFormation A/B showed CloudFormation refuses the omission too; the note quotes
+the refusal and dates the A/B), `cfn-same` (the provider sends nothing, and a CloudFormation A/B
+showed the same result), or `unmeasured` (the provider sends nothing and only a CloudFormation A/B
+can say what CloudFormation sends).
 `vp run audit:sdk-create-defaults:check` fails on an unmapped one.
 
 - Types: 151 (5 without an SDK create call)
 - Create operations audited: 162
 - Required members CloudFormation also requires: 174
-- Sites: 135 (constant 12, derived 85, cfn-required 22, unmeasured 16, unmapped 0)
+- Sites: 135 (constant 12, derived 86, cfn-required 22, cfn-refuses 14, cfn-same 1, unmeasured 0, unmapped 0)
 - Measured-half candidates: 247
 
 ## Sites
@@ -30,12 +33,12 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::ApiGateway::RestApi | `ImportRestApi.body` | Body | derived | sent only when Body / BodyS3Location is set |
 | AWS::ApiGateway::RestApi | `PutRestApi.body` | Body | derived | sent only when Body / BodyS3Location is set |
 | AWS::ApiGateway::RestApi | `PutRestApi.restApiId` | RestApiId | derived | the API's own id |
-| AWS::ApiGateway::Stage | `CreateStage.deploymentId` | DeploymentId | unmeasured | refused before any call; the CFn docs mark it optional |
-| AWS::ApiGateway::Stage | `CreateStage.stageName` | StageName | unmeasured | refused before any call; the CFn docs mark it optional |
+| AWS::ApiGateway::Stage | `CreateStage.deploymentId` | DeploymentId | cfn-refuses | refused before any call; CloudFormation refuses the omission too: "DeploymentId cannot be empty" (CloudFormation A/B 2026-11-30, us-east-1) |
+| AWS::ApiGateway::Stage | `CreateStage.stageName` | StageName | derived | a generated physical name when the template names none (#7366: CloudFormation generates one, CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::ApiGatewayV2::Api | `CreateApi.Name` | Name | cfn-required | CFn: required unless Body / BodyS3Location, which route the API through Cloud Control |
 | AWS::ApiGatewayV2::Api | `CreateApi.ProtocolType` | ProtocolType | cfn-required | CFn: required unless Body / BodyS3Location, which route the API through Cloud Control |
-| AWS::ApiGatewayV2::Authorizer | `CreateAuthorizer.IdentitySource` | IdentitySource | unmeasured | CFn: optional for a REQUEST authorizer; cdkd sends none |
-| AWS::AppSync::GraphQLSchema | `StartSchemaCreation.definition` | Definition | unmeasured | with neither Definition nor DefinitionS3Location cdkd starts no schema creation |
+| AWS::ApiGatewayV2::Authorizer | `CreateAuthorizer.IdentitySource` | IdentitySource | cfn-same | cdkd sends none, and CloudFormation also creates the authorizer with IdentitySource null, for an HTTP and a WEBSOCKET API (CloudFormation A/B 2026-11-30, us-east-1) |
+| AWS::AppSync::GraphQLSchema | `StartSchemaCreation.definition` | Definition | cfn-refuses | with neither Definition nor DefinitionS3Location cdkd starts no schema creation; CloudFormation refuses it: "Both the Definition and the DefinitionS3Location cannot be null." (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.AutoScalingGroupName` | AutoScalingGroupName | derived | a generated physical name when the template names none |
 | AWS::Budgets::Budget | `CreateBudget.AccountId` | (none) | derived | the deploying account |
 | AWS::CloudFront::Distribution | `CreateDistributionWithTags.DistributionConfigWithTags` | (none) | derived | wraps the CFn-required DistributionConfig and the declared Tags |
@@ -45,9 +48,9 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::Cognito::UserPool | `CreateUserPool.PoolName` | (none) | derived | a generated physical name when the template names none (CFn UserPoolName) |
 | AWS::Connect::Instance | `CreateInstance.InboundCallsEnabled` | (none) | derived | from the CFn-required Attributes.InboundCalls |
 | AWS::Connect::Instance | `CreateInstance.OutboundCallsEnabled` | (none) | derived | from the CFn-required Attributes.OutboundCalls |
-| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.Description` | Description | unmeasured | sent only when present; CFn leaves it optional (a default policy) |
-| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.ExecutionRoleArn` | ExecutionRoleArn | unmeasured | sent only when present; CFn leaves it optional (a default policy) |
-| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.State` | State | unmeasured | sent only when present; CFn leaves it optional (a default policy) |
+| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.Description` | Description | cfn-refuses | sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: "The following required parameter(s) are missing: {Description}" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1) |
+| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.ExecutionRoleArn` | ExecutionRoleArn | cfn-refuses | sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: "The following required parameter(s) are missing: {ExecutionRoleArn}" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1) |
+| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.State` | State | cfn-refuses | sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: "The following required parameter(s) are missing: {State}" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::DocDB::DBCluster | `CreateDBCluster.DBClusterIdentifier` | DBClusterIdentifier | derived | a generated physical name when the template names none |
 | AWS::DocDB::DBCluster | `CreateDBCluster.Engine` | (none) | constant | the only engine of the type |
 | AWS::DocDB::DBCluster | `RestoreDBClusterFromSnapshot.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
@@ -72,7 +75,7 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::EC2::VPNGatewayRoutePropagation | `EnableVgwRoutePropagation.RouteTableId` | (none) | cfn-required | one call per entry of the CFn-required RouteTableIds |
 | AWS::ECR::Repository | `CreateRepository.repositoryName` | RepositoryName | derived | a generated physical name when the template names none |
 | AWS::ECS::Service | `CreateService.serviceName` | ServiceName | derived | a generated physical name when the template names none |
-| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.containerDefinitions` | ContainerDefinitions | unmeasured | the converter returns undefined for an absent list, so cdkd sends none |
+| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.containerDefinitions` | ContainerDefinitions | cfn-refuses | the converter returns undefined for an absent list, so cdkd sends none; CloudFormation refuses it: "Container list cannot be empty" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::ECS::TaskDefinition | `RegisterTaskDefinition.family` | Family | derived | a generated physical name when the template names none |
 | AWS::ElastiCache::CacheCluster | `CreateCacheCluster.CacheClusterId` | (none) | derived | a generated physical name when the template names none (CFn ClusterName) |
 | AWS::ElastiCache::SubnetGroup | `CreateCacheSubnetGroup.CacheSubnetGroupDescription` | (none) | cfn-required | from the CFn-required Description |
@@ -105,8 +108,8 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::Lambda::NetworkConnector | `CreateNetworkConnector.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::Lambda::Permission | `AddPermission.StatementId` | (none) | derived | from the logical id |
 | AWS::Lambda::Url | `CreateFunctionUrlConfig.FunctionName` | (none) | cfn-required | from the CFn-required TargetFunctionArn |
-| AWS::Logs::DeliverySource | `PutDeliverySource.logType` | LogType | unmeasured | refused before any call; the CFn schema leaves it optional |
-| AWS::Logs::DeliverySource | `PutDeliverySource.resourceArn` | ResourceArn | unmeasured | refused before any call; the CFn schema leaves it optional |
+| AWS::Logs::DeliverySource | `PutDeliverySource.logType` | LogType | cfn-refuses | refused before any call; CloudFormation refuses it too: "... must not be null" (CloudFormation A/B 2026-11-30, us-east-1) |
+| AWS::Logs::DeliverySource | `PutDeliverySource.resourceArn` | ResourceArn | cfn-refuses | refused before any call; CloudFormation refuses it too: "... must not be null" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::Logs::LogGroup | `CreateLogGroup.logGroupName` | LogGroupName | derived | a generated physical name when the template names none |
 | AWS::Neptune::DBCluster | `CreateDBCluster.DBClusterIdentifier` | DBClusterIdentifier | derived | a generated physical name when the template names none |
 | AWS::Neptune::DBCluster | `CreateDBCluster.Engine` | (none) | constant | the only engine of the type |
@@ -115,18 +118,18 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::Neptune::DBCluster | `RestoreDBClusterFromSnapshot.SnapshotIdentifier` | SnapshotIdentifier | derived | the path runs only when SnapshotIdentifier is set |
 | AWS::Neptune::DBCluster | `RestoreDBClusterToPointInTime.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
 | AWS::Neptune::DBCluster | `RestoreDBClusterToPointInTime.SourceDBClusterIdentifier` | SourceDBClusterIdentifier | derived | the path runs only when SourceDBClusterIdentifier is set |
-| AWS::Neptune::DBInstance | `CreateDBInstance.DBClusterIdentifier` | DBClusterIdentifier | unmeasured | cdkd sends none; Neptune instances belong to a cluster |
+| AWS::Neptune::DBInstance | `CreateDBInstance.DBClusterIdentifier` | DBClusterIdentifier | cfn-refuses | cdkd sends none; the Neptune API refuses a cluster-less instance on both routes: CloudFormation's create failed with "Invalid master password (Service: Neptune, Status Code: 400, HandlerErrorCode: InvalidRequest)" and created nothing (CloudFormation A/B 2026-12-01, us-east-1) |
 | AWS::Neptune::DBInstance | `CreateDBInstance.DBInstanceIdentifier` | DBInstanceIdentifier | derived | a generated physical name when the template names none |
 | AWS::Neptune::DBInstance | `CreateDBInstance.Engine` | (none) | constant | the only engine of the type |
 | AWS::Neptune::DBSubnetGroup | `CreateDBSubnetGroup.DBSubnetGroupName` | DBSubnetGroupName | derived | a generated physical name when the template names none |
 | AWS::Pipes::Pipe | `CreatePipe.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::RDS::DBCluster | `CreateDBCluster.DBClusterIdentifier` | DBClusterIdentifier | derived | a generated physical name when the template names none |
-| AWS::RDS::DBCluster | `CreateDBCluster.Engine` | Engine | unmeasured | cdkd sends none outside a restore; the CFn schema leaves it optional for the restore paths |
+| AWS::RDS::DBCluster | `CreateDBCluster.Engine` | Engine | cfn-refuses | cdkd sends none outside a restore; CloudFormation refuses it: "Value null at 'engine' ... must not be null" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
-| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Engine` | Engine | unmeasured | cdkd sends none when Engine is omitted; the RDS API requires it for a snapshot restore |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Engine` | Engine | cfn-refuses | CloudFormation refuses a snapshot restore without Engine too: "Invalid DB engine" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.SnapshotIdentifier` | SnapshotIdentifier | derived | the path runs only when SnapshotIdentifier is set |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
-| AWS::RDS::DBInstance | `CreateDBInstance.DBInstanceClass` | DBInstanceClass | unmeasured | cdkd sends none outside a restore |
+| AWS::RDS::DBInstance | `CreateDBInstance.DBInstanceClass` | DBInstanceClass | cfn-refuses | cdkd sends none outside a restore; CloudFormation refuses it: "Invalid DB Instance class: null" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::RDS::DBInstance | `CreateDBInstance.DBInstanceIdentifier` | DBInstanceIdentifier | derived | a generated physical name when the template names none |
 | AWS::RDS::DBInstance | `CreateDBInstance.Engine` | Engine | cfn-required | CFn: "This property is required when creating a DB instance" |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.DBInstanceIdentifier` | DBInstanceIdentifier | derived | the create's generated name when the template names none |
@@ -134,7 +137,7 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.TargetDBInstanceIdentifier` | (none) | derived | the create's generated name when the template names none |
 | AWS::RDS::DBSubnetGroup | `CreateDBSubnetGroup.DBSubnetGroupName` | DBSubnetGroupName | derived | a generated physical name when the template names none |
 | AWS::Route53::HostedZone | `CreateHostedZone.CallerReference` | (none) | derived | an idempotency token |
-| AWS::Route53::HostedZone | `CreateHostedZone.Name` | Name | unmeasured | refused before any call; the CFn schema leaves it optional |
+| AWS::Route53::HostedZone | `CreateHostedZone.Name` | Name | cfn-refuses | refused before any call; CloudFormation refuses it too (InvalidInputException, Invalid XML): "The content of element 'CreateHostedZoneRequest' is not complete. One of '{...:Name, ...:VPC, ...}' is expected" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::Route53::RecordSet | `ChangeResourceRecordSets.ChangeBatch` | (none) | derived | built from the CFn-required Name and Type |
 | AWS::Route53::RecordSet | `ChangeResourceRecordSets.HostedZoneId` | HostedZoneId | cfn-required | CFn requires HostedZoneId or HostedZoneName |
 | AWS::Route53::RecordSetGroup | `ChangeResourceRecordSets.ChangeBatch` | (none) | derived | built from each RecordSets entry |
@@ -148,7 +151,7 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::S3Vectors::VectorBucket | `CreateVectorBucket.vectorBucketName` | VectorBucketName | derived | a generated physical name when the template names none |
 | AWS::Scheduler::Schedule | `CreateSchedule.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::SecretsManager::Secret | `CreateSecret.Name` | Name | derived | a generated physical name when the template names none |
-| AWS::ServiceDiscovery::PrivateDnsNamespace | `CreatePrivateDnsNamespace.Vpc` | Vpc | unmeasured | cdkd sends none; the CFn schema leaves it optional |
+| AWS::ServiceDiscovery::PrivateDnsNamespace | `CreatePrivateDnsNamespace.Vpc` | Vpc | cfn-refuses | cdkd sends none; CloudFormation refuses it: "Vpc is required for creating a PrivateDnsNamespace" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::ServiceDiscovery::Service | `CreateService.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::SNS::Topic | `CreateTopic.Name` | (none) | derived | a generated physical name when the template names none (CFn TopicName) |
 | AWS::SNS::TopicPolicy | `SetTopicAttributes.AttributeName` | (none) | constant | the policy attribute |
@@ -165,7 +168,11 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 
 SDK-optional create-input members whose CloudFormation property is optional and documents a
 default (`@aws-cdk/aws-service-spec`). Each needs a CloudFormation A/B deploy of the type with the
-property omitted; `Settled` names the issue that settled it.
+property omitted, or a reading of the CloudFormation and API documentation; `Settled` names the
+issue that settled it and how. #7366 read both for every candidate listed on 2026-11-30: a row
+where they disagree, or where the default holds only under a condition, carries a `Settled` note;
+on every row listed then without one the API documentation names the same default or none. A candidate added after that
+reading is listed unreviewed: an empty `Settled` cell is no evidence it was read.
 
 | Type | Member | CFn property | CFn default | Settled |
 | --- | --- | --- | --- | --- |
@@ -173,7 +180,7 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::ApiGateway::RestApi | `CreateRestApi.binaryMediaTypes` | BinaryMediaTypes | (documented) |  |
 | AWS::ApiGateway::RestApi | `ImportRestApi.failOnWarnings` | FailOnWarnings | (documented) |  |
 | AWS::ApiGateway::RestApi | `PutRestApi.failOnWarnings` | FailOnWarnings | (documented) |  |
-| AWS::ApiGateway::RestApi | `PutRestApi.mode` | Mode | (documented) |  |
+| AWS::ApiGateway::RestApi | `PutRestApi.mode` | Mode | (documented) | #7366: not measured; settled by reading: the CFn docs' overwrite applies to APIs created before 2021-03-29, and a new API gets merge, the API default (2026-11-30) |
 | AWS::ApiGatewayV2::Api | `CreateApi.RouteKey` | RouteKey | (documented) |  |
 | AWS::ApiGatewayV2::Api | `CreateApi.RouteSelectionExpression` | RouteSelectionExpression | (documented) |  |
 | AWS::ApiGatewayV2::Authorizer | `CreateAuthorizer.EnableSimpleResponses` | EnableSimpleResponses | (documented) |  |
@@ -213,7 +220,7 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.RetainInterval` | RetainInterval | (documented) |  |
 | AWS::DocDB::DBCluster | `CreateDBCluster.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) |  |
 | AWS::DocDB::DBCluster | `CreateDBCluster.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
-| AWS::DocDB::DBCluster | `CreateDBCluster.EngineVersion` | EngineVersion | (documented) |  |
+| AWS::DocDB::DBCluster | `CreateDBCluster.EngineVersion` | EngineVersion | (documented) | #7366: not measured; settled by reading: the CFn and API docs both name the latest engine version (2026-11-30) |
 | AWS::DocDB::DBCluster | `CreateDBCluster.MasterUserSecretKmsKeyId` | MasterUserSecretKmsKeyId | (documented) |  |
 | AWS::DocDB::DBCluster | `CreateDBCluster.PreferredBackupWindow` | PreferredBackupWindow | (documented) |  |
 | AWS::DocDB::DBCluster | `CreateDBCluster.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | (documented) |  |
@@ -244,7 +251,7 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.PrivateDnsEnabled` | PrivateDnsEnabled | (documented) |  |
 | AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.SecurityGroupIds` | SecurityGroupIds | (documented) |  |
 | AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.VpcEndpointType` | VpcEndpointType | (documented) |  |
-| AWS::ECS::Cluster | `CreateCluster.clusterName` | ClusterName | (documented) |  |
+| AWS::ECS::Cluster | `CreateCluster.clusterName` | ClusterName | (documented) | #7366: not measured; settled by reading: cdkd sends a generated name, as CloudFormation does, so the API's `default` cluster is never created (2026-11-30) |
 | AWS::ECS::Service | `CreateService.availabilityZoneRebalancing` | AvailabilityZoneRebalancing | ENABLED |  |
 | AWS::ECS::Service | `CreateService.cluster` | Cluster | (documented) |  |
 | AWS::ECS::Service | `CreateService.desiredCount` | DesiredCount | (documented) | #7365: sends 1 for a REPLICA service |
@@ -287,11 +294,11 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::Events::Rule | `PutRule.EventBusName` | EventBusName | (documented) |  |
 | AWS::FSx::FileSystem | `CreateFileSystem.FileSystemTypeVersion` | FileSystemTypeVersion | (documented) |  |
 | AWS::FSx::FileSystem | `CreateFileSystem.StorageType` | StorageType | (documented) |  |
-| AWS::FSx::FileSystem | `CreateFileSystemFromBackup.FileSystemTypeVersion` | FileSystemTypeVersion | (documented) |  |
+| AWS::FSx::FileSystem | `CreateFileSystemFromBackup.FileSystemTypeVersion` | FileSystemTypeVersion | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both created a Lustre file system from a PERSISTENT_2 2.15 backup as 2.15 |
 | AWS::FSx::FileSystem | `CreateFileSystemFromBackup.StorageType` | StorageType | (documented) |  |
-| AWS::Glue::Job | `CreateJob.GlueVersion` | GlueVersion | (documented) |  |
-| AWS::Glue::Job | `CreateJob.MaxCapacity` | MaxCapacity | (documented) |  |
-| AWS::Glue::Job | `CreateJob.Timeout` | Timeout | (documented) |  |
+| AWS::Glue::Job | `CreateJob.GlueVersion` | GlueVersion | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create GlueVersion 6.0 |
+| AWS::Glue::Job | `CreateJob.MaxCapacity` | MaxCapacity | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create MaxCapacity 10 |
+| AWS::Glue::Job | `CreateJob.Timeout` | Timeout | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create Timeout 480 (the CFn docs' 2880 does not apply to Glue 5.0+) |
 | AWS::IAM::Group | `CreateGroup.Path` | Path | (documented) |  |
 | AWS::IAM::InstanceProfile | `CreateInstanceProfile.Path` | Path | (documented) |  |
 | AWS::IAM::ManagedPolicy | `CreatePolicy.Path` | Path | / |  |
@@ -304,11 +311,11 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::KMS::Key | `CreateKey.KeyUsage` | KeyUsage | ENCRYPT_DECRYPT |  |
 | AWS::KMS::Key | `CreateKey.MultiRegion` | MultiRegion | false |  |
 | AWS::KMS::Key | `CreateKey.Origin` | Origin | AWS_KMS |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.BisectBatchOnFunctionError` | BisectBatchOnFunctionError | (documented) |  |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.BisectBatchOnFunctionError` | BisectBatchOnFunctionError | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create false |
 | AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.Enabled` | Enabled | (documented) |  |
 | AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.MaximumRecordAgeInSeconds` | MaximumRecordAgeInSeconds | (documented) |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.MaximumRetryAttempts` | MaximumRetryAttempts | (documented) |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.ParallelizationFactor` | ParallelizationFactor | (documented) |  |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.MaximumRetryAttempts` | MaximumRetryAttempts | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create -1 (the API documents 0 for a Kafka source in Queue mode: unmeasured) |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.ParallelizationFactor` | ParallelizationFactor | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create 1 |
 | AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.Tags` | Tags | (documented) |  |
 | AWS::Lambda::Function | `CreateFunction.Architectures` | Architectures | (documented) |  |
 | AWS::Lambda::Function | `CreateFunction.EphemeralStorage` | EphemeralStorage | (documented) |  |
@@ -337,24 +344,24 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::RDS::DBCluster | `CreateDBCluster.StorageEncrypted` | StorageEncrypted | (documented) |  |
 | AWS::RDS::DBCluster | `CreateDBCluster.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.BacktrackWindow` | BacktrackWindow | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | 1 | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore BackupRetentionPeriod 1 from a source with 3 |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.DatabaseName` | DatabaseName | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.MonitoringInterval` | MonitoringInterval | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PerformanceInsightsKMSKeyId` | PerformanceInsightsKmsKeyId | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Port` | Port | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore Port 3306 from a source on 3307 |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PubliclyAccessible` | PubliclyAccessible | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BacktrackWindow` | BacktrackWindow | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | 1 | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 1, the default, from a source with 3 |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.MonitoringInterval` | MonitoringInterval | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PerformanceInsightsKMSKeyId` | PerformanceInsightsKmsKeyId | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.Port` | Port | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3306, the engine default, from a source on 3307 |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PubliclyAccessible` | PubliclyAccessible | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.RestoreType` | RestoreType | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.StorageType` | StorageType | (documented) |  |
@@ -382,28 +389,28 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.MonitoringInterval` | MonitoringInterval | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.PerformanceInsightsKMSKeyId` | PerformanceInsightsKMSKeyId | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | (documented) |  |
-| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.Port` | Port | (documented) |  |
-| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.ReplicaMode` | ReplicaMode | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both replicas took the source's Port 3307 |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.ReplicaMode` | ReplicaMode | (documented) | #7366: not measured; settled by reading: the API names no default, and RDS creates an Oracle replica open-read-only when the mode is omitted, the CFn docs' default (2026-11-30) |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.SourceDBInstanceIdentifier` | SourceDBInstanceIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.AvailabilityZone` | AvailabilityZone | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 3 from a source with 3 |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupTarget` | BackupTarget | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBName` | DBName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBSnapshotIdentifier` | DBSnapshotIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.Port` | Port | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3307 from a source on 3307 |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.AvailabilityZone` | AvailabilityZone | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 3 from a source with 3 |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupTarget` | BackupTarget | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBName` | DBName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.Port` | Port | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3307 from a source on 3307 |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier` | SourceDBInstanceIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.UseLatestRestorableTime` | UseLatestRestorableTime | (documented) |  |

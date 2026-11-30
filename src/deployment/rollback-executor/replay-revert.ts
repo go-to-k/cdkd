@@ -304,6 +304,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           recordedNoEchoLeaves: current.noEchoLeaves,
           // go-to-k/cdkd#6309: a custom resource's Delete payload types.
           recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+          recordedCustomResourceStackId: current.customResourceStackId, // #7400
           // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
           maskSecrets: mask,
         }
@@ -674,6 +675,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           // go-to-k/cdkd#6309: each side typed by the record that wrote it.
           typedPayloadLeaves: previousState.typedPayloadLeaves,
           previousTypedPayloadLeaves: current.typedPayloadLeaves,
+          // go-to-k/cdkd#7400: the StackId the live resource was created with.
+          recordedCustomResourceStackId: current.customResourceStackId,
           // go-to-k/cdkd#6457: the rollout the forward update honored under
           // `--update-policy`, minus what CloudFormation ignores on a rollback.
           ...revertUpdatePolicyContext(op.updatePolicy),

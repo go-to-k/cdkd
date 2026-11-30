@@ -37,10 +37,14 @@ const ops = (
  * sends. Frozen: a new `unmeasured` row is a decision to review here, never a
  * way to pass the check. Remove a row once its A/B settles it.
  */
-const UNMEASURED = [
+const UNMEASURED: string[] = [];
+
+/**
+ * The sites a CloudFormation A/B settled (2026-11-30 / 2026-12-01): each was
+ * `unmeasured` until then. A move out of these sets is a reviewed decision too.
+ */
+const CFN_REFUSES = [
   'AWS::ApiGateway::Stage CreateStage.deploymentId',
-  'AWS::ApiGateway::Stage CreateStage.stageName',
-  'AWS::ApiGatewayV2::Authorizer CreateAuthorizer.IdentitySource',
   'AWS::AppSync::GraphQLSchema StartSchemaCreation.definition',
   'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.Description',
   'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.ExecutionRoleArn',
@@ -55,6 +59,7 @@ const UNMEASURED = [
   'AWS::Route53::HostedZone CreateHostedZone.Name',
   'AWS::ServiceDiscovery::PrivateDnsNamespace CreatePrivateDnsNamespace.Vpc',
 ];
+const CFN_SAME = ['AWS::ApiGatewayV2::Authorizer CreateAuthorizer.IdentitySource'];
 
 describe('the real report', () => {
   const { report, errors } = loadReport();
@@ -82,6 +87,45 @@ describe('the real report', () => {
     expect(report.sites.filter((s) => s.classification === 'unmeasured').map((s) => s.key)).toEqual(
       UNMEASURED
     );
+  });
+
+  it('the measured sets are frozen', () => {
+    const keysOf = (kind: string) => report.sites.filter((s) => s.classification === kind).map((s) => s.key);
+    expect(keysOf('cfn-refuses')).toEqual(CFN_REFUSES);
+    expect(keysOf('cfn-same')).toEqual(CFN_SAME);
+  });
+
+  it('the API Gateway stage name is derived (#7366: CloudFormation generates one)', () => {
+    const stage = report.sites.find((s) => s.key === 'AWS::ApiGateway::Stage CreateStage.stageName');
+    expect(stage?.classification).toBe('derived');
+  });
+
+  it('the measured-equal candidates are settled', () => {
+    const settled = (key: string) => report.candidates.find((c) => c.key === key)?.settled;
+    for (const key of [
+      'AWS::Glue::Job CreateJob.Timeout',
+      'AWS::Glue::Job CreateJob.GlueVersion',
+      'AWS::Glue::Job CreateJob.MaxCapacity',
+      'AWS::Lambda::EventSourceMapping CreateEventSourceMapping.ParallelizationFactor',
+      'AWS::Lambda::EventSourceMapping CreateEventSourceMapping.BisectBatchOnFunctionError',
+      'AWS::Lambda::EventSourceMapping CreateEventSourceMapping.MaximumRetryAttempts',
+      'AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.Port',
+      'AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.BackupRetentionPeriod',
+    ]) {
+      expect(settled(key), key).toMatch(/^#7366: not an instance; measured equal in a CloudFormation A\/B 2026-11-30/);
+    }
+    for (const key of [
+      'AWS::RDS::DBInstance CreateDBInstanceReadReplica.Port',
+      'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.Port',
+      'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod',
+      'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.Port',
+      'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupRetentionPeriod',
+      'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.Port',
+      'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BackupRetentionPeriod',
+      'AWS::FSx::FileSystem CreateFileSystemFromBackup.FileSystemTypeVersion',
+    ]) {
+      expect(settled(key), key).toMatch(/^#7366: not an instance; measured equal in a CloudFormation A\/B 2026-12-01/);
+    }
   });
 
   it('names the known instance #7365, the fixed Glue workflow and the settled EMR candidate', () => {
@@ -187,6 +231,29 @@ describe('buildReport verdicts', () => {
       ['AWS::Svc::Thing CreateThing.Name', { kind: 'derived', evidence: 'name = genName(logicalId)', note: '' }],
     ]);
     expect(run('const name =\n    genName(logicalId);', rows).errors).toEqual([]);
+  });
+
+  it.each(['cfn-refuses', 'cfn-same'] as const)('a %s row whose note names no date is UNDATED', (kind) => {
+    const undated = new Map<string, SiteClassification>([
+      ['AWS::Svc::Thing CreateThing.Name', { kind, evidence: 'genName(logicalId)', note: 'CFn refuses it' }],
+    ]);
+    expect(run('genName(logicalId)', undated).errors).toEqual([
+      expect.stringMatching(new RegExp(`^UNDATED ${kind} row AWS::Svc::Thing CreateThing\\.Name`)),
+    ]);
+    // A date that is not the measurement's (an API's release date) does not count.
+    const unrelatedDate = new Map<string, SiteClassification>([
+      ['AWS::Svc::Thing CreateThing.Name', { kind, evidence: 'genName(logicalId)', note: 'APIs created before 2021-03-29' }],
+    ]);
+    expect(run('genName(logicalId)', unrelatedDate).errors).toEqual([
+      expect.stringMatching(new RegExp(`^UNDATED ${kind} row AWS::Svc::Thing CreateThing\\.Name`)),
+    ]);
+    const dated = new Map<string, SiteClassification>([
+      [
+        'AWS::Svc::Thing CreateThing.Name',
+        { kind, evidence: 'genName(logicalId)', note: 'CFn refuses it (CloudFormation A/B 2026-12-01)' },
+      ],
+    ]);
+    expect(run('genName(logicalId)', dated).errors).toEqual([]);
   });
 
   it('a row with no site is an ORPHAN', () => {

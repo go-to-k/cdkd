@@ -38,8 +38,10 @@ Run it with `verify.sh` (the assertions live there); a bare
   safety net, never the teardown.
 - **The synthetic `StackId` carries the real account / region** (issue #1866):
   the handler writes the `StackId` cdkd handed it into that same parameter, so
-  the value is asserted against
-  `arn:aws:cloudformation:<region>:<account>:stack/cdkd-DeleteRefusalResource/cdkd`.
+  the value is asserted against the record's `customResourceStackId`, which
+  must be this stack's own `AWS::StackId`,
+  `arn:aws:cloudformation:<region>:<account>:stack/CustomResourceProviderStack/<uuid>`
+  (issue #7400), never the per-logical-id `stack/cdkd-DeleteRefusalResource/cdkd`.
   It is the only handler-visible surface for that value — before #1866 every
   handler saw `us-east-1` and account `000000000000` regardless of the deploy.
 

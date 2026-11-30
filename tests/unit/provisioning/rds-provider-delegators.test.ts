@@ -170,7 +170,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['applyAssociatedRoles', 'associated-roles', 'applyAssociatedRoles', 7],
   ['waitForClusterAvailable', 'waits', 'waitForClusterAvailable', 5],
   ['waitForClusterDeleted', 'waits', 'waitForClusterDeleted', 3],
-  ['rebootForPendingParameterGroup', 'waits', 'rebootForPendingParameterGroup', 4],
+  ['rebootForPendingParameterGroup', 'waits', 'rebootForPendingParameterGroup', 5],
   ['waitForInstanceState', 'waits', 'waitForInstanceState', 5],
   ['waitForInstanceAvailable', 'waits', 'waitForInstanceAvailable', 5],
   ['waitForInstanceDeleted', 'waits', 'waitForInstanceDeleted', 3],

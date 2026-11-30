@@ -18,7 +18,7 @@ apigw-cloudwatch-role-redeploy	2026-11-29T10:44:20Z	PASS	267	verify.sh	rc ok, or
 apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-restapi-spec	2026-11-29T10:15:05Z	PASS	398	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-stage-api-replacement	2026-11-28T19:52:02Z	PASS	107	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-apigw-stage-props	2026-11-29T11:44:15Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
+apigw-stage-props	2026-11-30T17:14:32Z	PASS	160	verify.sh	rc ok, orph clean; #7366 unnamed stage arm
 apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -123,7 +123,7 @@ custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc 
 custom-resource-noecho-nested	2026-11-29T20:15:47Z	PASS	1257	verify.sh	#7330 2e217ae71 rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-11-29T11:33:46Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
-custom-resource-provider	2026-11-29T01:27:38Z	PASS	205	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
+custom-resource-provider	2026-11-30T17:39:00Z	PASS	300	verify.sh	rc ok, orph clean; handler saw the stack-scoped StackId (#7400)
 custom-resource-resolved-secret	2026-11-29T10:29:03Z	PASS	343	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
 data-analytics	2026-11-28T19:52:02Z	PASS	132	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -144,6 +144,7 @@ destroy-interrupt	2026-11-29T05:09:30Z	PASS	417	verify.sh	c8878fd02 #7208 EIP-or
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-11-29T14:29:31Z	PASS	206	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-network-gaps	2026-11-29T16:06:45Z	PASS	414	verify.sh	rc ok, orph clean; #7208 full sweep
+destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
 diff-fail-on-destructive	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -256,7 +257,7 @@ globaltable-keyschema-replace	2026-11-29T12:47:17Z	PASS	87	verify.sh	rc ok, orph
 globaltable-stream-view-type	2026-11-29T10:29:23Z	PASS	633	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-template-baseline-drift	2026-11-29T12:43:12Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 glue-securityconfig-replace	2026-11-29T12:56:12Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
-glue-update-hardening	2026-11-30T14:16:27Z	PASS	557	verify.sh	rc ok, orph clean; #7366 unnamed workflow arm
+glue-update-hardening	2026-11-30T16:46:31Z	PASS	320	verify.sh	rc ok, orph clean; #7398 crawl driver
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-11-29T14:45:11Z	FAIL	14	verify.sh	env: sts get-federation-token needs IAM-user credentials
 held-key-rename	2026-11-30T14:21:59Z	PASS	120	verify.sh	us-east-1; #7372 PR #7401
@@ -304,7 +305,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-11-29T11:07:54Z	PASS	228	verify.sh	rc ok, orph clean; #7208 full sweep
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-11-29T20:15:47Z	PASS	140	verify.sh	#7330 2e217ae71 rc ok, orph clean
+lambda	2026-11-30T17:51:19Z	PASS	150	verify.sh	#7438 6d8a2dff3 rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -437,6 +438,7 @@ rds-dbinstance-backfill	2026-11-29T16:11:48Z	PASS	4828	verify.sh	rc ok, orph cle
 rds-dbinstance-backup-replication	2026-11-29T09:20:53Z	PASS	1165	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-charset-timezone	2026-11-29T09:28:17Z	PASS	1064	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, orph clean; #7208 full sweep
+rds-dbinstance-param-group-storage-optimization	2026-11-30T14:49:57Z	PASS	975	verify.sh	rc ok, orph clean; swap+grow returned in storage-optimization, rebooted, same DbiResourceId
 rds-dbinstance-processor-features	2026-11-29T08:45:27Z	PASS	2108	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-snapshot-restore	2026-11-29T14:38:17Z	PASS	3340	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-express-cluster	2026-11-29T08:55:49Z	PASS	1216	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -506,7 +508,7 @@ s3-autodelete-objects-disable	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #72
 s3-bucket-policy-existing	2026-11-29T14:33:06Z	PASS	125	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-cloudfront	2026-11-28T19:52:02Z	PASS	357	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 s3-directory-bucket	2026-11-29T11:05:23Z	PASS	202	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-event-notification	2026-11-28T19:28:43Z	PASS	388	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+s3-event-notification	2026-11-30T15:39:40Z	PASS	471	verify.sh	rc ok, orph clean; #7400 Phase 2b (second consumer, same logical id) keeps the first's notification
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-lifecycle	2026-11-29T10:11:21Z	PASS	544	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-object-lock	2026-11-29T12:51:12Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -586,6 +588,7 @@ superseded-sg-destroy-order	2026-11-29T10:08:25Z	PASS	589	verify.sh	rc ok, orph 
 superseded-stage-equal-id	2026-11-29T11:17:15Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 synthetics-canary	2026-11-29T11:39:05Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
 tags-propagation	2026-11-29T15:55:43Z	PASS	353	verify.sh	rc ok, orph clean; #7208 full sweep
+template-rules	2026-11-30T17:51:19Z	PASS	85	verify.sh	#7438 6d8a2dff3 rc ok, orph clean
 termination-protection	2026-11-29T12:59:45Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 type-change-replacement	2026-11-29T11:22:24Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
