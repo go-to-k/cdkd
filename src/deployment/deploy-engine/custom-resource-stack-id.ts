@@ -25,7 +25,7 @@ export async function customResourceStackIdFor(
   stackName: string
 ): Promise<string | undefined> {
   if (!isCustomResourceType(resourceType)) return undefined;
-  return stackIdArn(engine.resolver.resolverRegion, {
+  return stackIdArn(engine.resolver, {
     stackName,
     stackIdTail: () => engine.runStackIdTail?.(),
     stackIdOverride: () => engine.signalReceiverStackId,

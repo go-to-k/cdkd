@@ -57,7 +57,7 @@ export async function resolvePseudoParameter(
       // The tail, the signal-receiver override and the refusal live in
       // `stackIdArn`, shared with a custom resource's request `StackId`
       // (go-to-k/cdkd#7400).
-      return stackIdArn(resolver.resolverRegion, {
+      return stackIdArn(resolver, {
         stackName: context?.stackName,
         stackIdTail: context?.stackIdTail,
         stackIdOverride: context?.stackIdOverride,

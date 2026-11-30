@@ -20,9 +20,12 @@ import { getAccountInfo } from './account-drain.js';
  * (issue #1730). A refusal over a damaged record (a marker without a
  * well-formed id) cannot change on a retry (#1889), so it is marked
  * non-retryable.
+ *
+ * Takes the RESOLVER, not its region: `resolverRegion` is read only inside the
+ * resolver family, where every comparison of it is fenced (issue #2209).
  */
 export async function stackIdArn(
-  resolverRegion: string,
+  resolver: { readonly resolverRegion: string },
   stack: {
     stackName?: string | undefined;
     stackIdTail?: (() => string | undefined) | undefined;
@@ -31,7 +34,7 @@ export async function stackIdArn(
 ): Promise<string> {
   const override = stack.stackIdOverride?.();
   if (override !== undefined) return override;
-  const info = await getAccountInfo(resolverRegion);
+  const info = await getAccountInfo(resolver.resolverRegion);
   let tail: string;
   try {
     tail = stack.stackIdTail?.() ?? LEGACY_STACK_ID_TAIL;
