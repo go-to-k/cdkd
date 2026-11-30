@@ -761,6 +761,15 @@ async function pickStackRegion(
   if (synthRegion) {
     const found = refs.find((r) => r.region === synthRegion);
     if (found) return { region: synthRegion, recordRegion: synthRegion };
+    // go-to-k/cdkd#7430: the name's only record in ANOTHER region is another
+    // deployment's, never the pinned stack's (a legacy region-less one may be).
+    if (refs.length === 1 && refs[0]!.region !== undefined) {
+      throw new Error(
+        `No state found for stack ${displayStackName(stackName)} in region ${displayIdent(synthRegion)} ` +
+          `(the app's env.region). Its name has state in ${displayRegionList(refs)}, another ` +
+          `deployment; pass --stack-region to select it.`
+      );
+    }
   }
   if (refs.length === 1) {
     const recordRegion = refs[0]!.region;

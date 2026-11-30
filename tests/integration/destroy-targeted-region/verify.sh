@@ -105,8 +105,17 @@ state_exists() { # usage: state_exists <stack> -- rc 0 present, 1 absent (gone_p
 # A skipped destroy: exit 0, the warning naming the targeted region and why it
 # was targeted, and the us-east-1 deployment untouched.
 assert_skipped() { # usage: assert_skipped <phase> <stack> <param> <basis> <log>
-  local phase="$1" stack="$2" param="$3" basis="$4" log="$5"
-  if [ "$(param_value "${param}")" != "deployed-by-${stack}" ]; then
+  local phase="$1" stack="$2" param="$3" basis="$4" log="$5" value
+  # A read failure is its own verdict, never "the parameter was deleted".
+  value="$(param_value "${param}" 2>&1)" || {
+    if grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${value}"; then
+      value=""
+    else
+      echo "FAIL: ${phase}: reading ${stack}'s parameter failed: ${value}" >&2
+      exit 1
+    fi
+  }
+  if [ "${value}" != "deployed-by-${stack}" ]; then
     echo "FAIL: ${phase}: the us-east-1 parameter of ${stack} was deleted" >&2
     exit 1
   fi
@@ -132,7 +141,8 @@ CDKD_DTR_REGION="${EAST}" node "${LOCAL_DIST}" deploy "${PINNED}" --state-bucket
 node "${LOCAL_DIST}" deploy "${AGNOSTIC}" --state-bucket "${STATE_BUCKET}" --region "${EAST}"
 for pair in "${PINNED}:pinned" "${AGNOSTIC}:agnostic"; do
   s="${pair%%:*}"
-  [ "$(param_value "${pair##*:}")" = "deployed-by-${s}" ] || { echo "FAIL: phase 1: ${s}'s parameter is not deployed" >&2; exit 1; }
+  v="$(param_value "${pair##*:}")" || { echo "FAIL: phase 1: reading ${s}'s parameter failed" >&2; exit 1; }
+  [ "${v}" = "deployed-by-${s}" ] || { echo "FAIL: phase 1: ${s}'s parameter is not deployed" >&2; exit 1; }
   state_exists "${s}" || { echo "FAIL: phase 1: no ${EAST} state record for ${s}" >&2; exit 1; }
 done
 

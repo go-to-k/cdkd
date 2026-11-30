@@ -565,13 +565,16 @@ export async function destroyCommand(
         continue;
       } else if (plannedRegion !== undefined) {
         stackTargetRegion = plannedRegion;
-      } else if (targetedRegionFor(target) !== undefined) {
+      } else if (
+        targetedRegionFor(target) !== undefined &&
+        refs.every((r) => r.region !== undefined)
+      ) {
         // go-to-k/cdkd#7430: the name's records are in other regions, which
-        // are other deployments' -- never destroyed in place of this one.
+        // are other deployments' -- never destroyed in place of this one. A
+        // legacy region-less record among them may be this stack's own, so
+        // that case keeps the multiple-regions refusal below.
         const targeted = targetedRegionFor(target)!;
-        const elsewhere = refs
-          .map((r) => (r.region === undefined ? '(legacy)' : plainOrDescribed(r.region, 'region')))
-          .join(', ');
+        const elsewhere = refs.map((r) => plainOrDescribed(r.region!, 'region')).join(', ');
         const basis = target.synth?.region ? "the app's env.region" : 'the region you named';
         logger.warn(
           safeMsg`No state found for stack ${describeTarget(target)} in ${targeted} (${basis}), skipping. Its name has state in ${elsewhere}, another deployment this run does not target, and nothing there was touched. To destroy that one, run destroy with its region (an app pinned to it, or --region for an env-agnostic stack), or cdkd state destroy with --stack-region.`

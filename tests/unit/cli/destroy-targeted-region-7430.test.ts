@@ -262,6 +262,8 @@ describe('cdkd destroy targets only the region the run names (#7430)', () => {
     held.regions = ['us-east-1'];
     appWith('us-west-2');
     await destroySwallowingExit(['Shared', '--force']);
+    // A skip is not a failure: no exit code is set (exit 0, as cdk destroy).
+    expect(exitCode).toBeUndefined();
     expect(runDestroyForStack).not.toHaveBeenCalled();
     expect(getState).not.toHaveBeenCalled();
     const warn = logged.warn.join('\n');
@@ -307,6 +309,32 @@ describe('cdkd destroy targets only the region the run names (#7430)', () => {
     appWith(undefined);
     await destroySwallowingExit(['Shared', '--region', 'us-west-2', '--force']);
     expect(destroyed()).toEqual(['Shared@us-west-2']);
+  });
+
+  it('a legacy region-less record beside another region keeps the multiple-regions refusal', async () => {
+    held.regions = [];
+    held.names = [];
+    appWith('us-west-2');
+    const listed = [
+      { stackName: 'Shared' },
+      { stackName: 'Shared', region: 'us-east-1' },
+    ];
+    const { S3StateBackend } = await import('../../../src/state/s3-state-backend.js');
+    vi.mocked(S3StateBackend).mockImplementationOnce(
+      () =>
+        ({
+          destroyClient: vi.fn(),
+          listStacks: vi.fn(async () => listed),
+          getState,
+          stateExistsOwnedBy: vi.fn(async () => false),
+          rawObjectExists: vi.fn(async () => false),
+          verifyBucketExists: vi.fn(async () => undefined),
+        }) as never
+    );
+    await destroySwallowingExit(['Shared', '--force']);
+    expect(exitCode).toBe(1);
+    expect(logged.error.join('\n')).toContain('has state in multiple regions: (legacy), us-east-1');
+    expect(runDestroyForStack).not.toHaveBeenCalled();
   });
 
   it('an env-agnostic stack with an INFERRED region keeps the only record wherever it is (#2100)', async () => {
