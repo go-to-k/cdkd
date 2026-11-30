@@ -12,10 +12,15 @@
 #
 # Phases:
 #   1. Deploy the baseline (REGION + replica in REPLICA_REGION); assert the
-#      replica and its table and index read overrides are live.
+#      replica and its table and index read overrides are live, and that AWS
+#      reports no BillingModeSummary (the premise of the read fix).
 #   2. CDKD_TEST_UPDATE=badtag (a 300-char tag value TagResource refuses) with
 #      --no-rollback: the deploy MUST fail, and the record MUST name Replicas
 #      unsettled (otherwise the premise of this fixture is gone).
+#   2b. CDKD_TEST_UPDATE=badtag again WITHOUT --no-rollback, on that unsettled
+#      record: the deploy fails on the tag, and its automatic rollback MUST
+#      revert the table (before the fix the forward update and the rollback
+#      both died on the "will not change" refusal).
 #   3. CDKD_TEST_UPDATE=fixed: MUST succeed (the #7460 symptom was its
 #      failure), without the "will not change" refusal. 3b: fixed again
 #      settles the record (the first may keep Replicas for one deploy while
@@ -74,6 +79,7 @@ INDEX="byG"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 BADTAG_LOG="${TMPDIR:-/tmp}/cdkd-7460-badtag.$$.log"
+ROLLBACK_LOG="${TMPDIR:-/tmp}/cdkd-7460-rollback.$$.log"
 FIXED_LOG="${TMPDIR:-/tmp}/cdkd-7460-fixed.$$.log"
 NOOP_LOG="${TMPDIR:-/tmp}/cdkd-7460-noop.$$.log"
 CLEANED_UP=0
@@ -109,7 +115,7 @@ cleanup() {
   CLEANED_UP=1
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  rm -f "${BADTAG_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}"
+  rm -f "${BADTAG_LOG}" "${ROLLBACK_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}"
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
@@ -195,6 +201,15 @@ if [ "${STATUS}" != "ACTIVE" ]; then
   exit 1
 fi
 assert_capacity "Phase 1"
+# Premise: DynamoDB reports no BillingModeSummary for a table created
+# PROVISIONED, which is what hid the capacity from the converging read. If AWS
+# starts reporting it, this fixture no longer exercises that fix.
+SUMMARY="$(aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" \
+  --query 'Table.BillingModeSummary' --output text)"
+if [ "${SUMMARY}" != "None" ]; then
+  echo "FAIL: premise gone (go-to-k/cdkd#7460) — DescribeTable now reports BillingModeSummary '${SUMMARY}' for a table created PROVISIONED" >&2
+  exit 1
+fi
 if [ "$(table_record_count)" != "1" ]; then
   echo "FAIL: expected exactly one GlobalTable record named ${TABLE} in ${STATE_KEY}" >&2
   exit 1
@@ -222,6 +237,41 @@ case ",${UNSETTLED_P2}," in
     exit 1
     ;;
 esac
+
+# --- Phase 2b: a failing update on the unsettled record rolls back --------
+echo "==> Phase 2b: CDKD_TEST_UPDATE=badtag with automatic rollback (must FAIL, rollback must succeed)"
+set +e
+CDKD_TEST_UPDATE=badtag node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${ROLLBACK_LOG}" 2>&1
+ROLLBACK_RC=$?
+set -e
+if [ "${ROLLBACK_RC}" = "0" ]; then
+  echo "FAIL: the badtag deploy with rollback succeeded — DynamoDB accepted a 300-char tag value, the premise of this phase is gone" >&2
+  cat "${ROLLBACK_LOG}" >&2
+  exit 1
+fi
+if grep -q "will not change" <<<"$(cat "${ROLLBACK_LOG}")"; then
+  echo "FAIL (go-to-k/cdkd#7460): the deploy or its rollback re-sent an unchanged index throughput ('will not change')" >&2
+  cat "${ROLLBACK_LOG}" >&2
+  exit 1
+fi
+if grep -q "Rollback failed for" <<<"$(cat "${ROLLBACK_LOG}")"; then
+  echo "FAIL (go-to-k/cdkd#7460): the automatic rollback failed" >&2
+  cat "${ROLLBACK_LOG}" >&2
+  exit 1
+fi
+# Positive marker with its own sentinel: both come from one cdkd line.
+if ! grep -qE "Rollback: Table[0-9A-F]{8} reverted successfully" <<<"$(cat "${ROLLBACK_LOG}")"; then
+  if grep -q "reverted successfully" <<<"$(cat "${ROLLBACK_LOG}")"; then
+    echo "FAIL: the rollback line's wording drifted ('reverted successfully' present, 'Rollback: Table<hash> reverted successfully' absent) — update this fixture" >&2
+  else
+    echo "FAIL (go-to-k/cdkd#7460): the automatic rollback did not report reverting the table" >&2
+  fi
+  cat "${ROLLBACK_LOG}" >&2
+  exit 1
+fi
+echo "    badtag deploy failed (rc=${ROLLBACK_RC}) and its automatic rollback reverted the table"
+assert_capacity "Phase 2b"
 
 # --- Phase 3: the fixed deploy succeeds, the one after it settles Replicas --
 # The fixed deploy re-sends every template tag (an unsettled Replicas converges
@@ -303,5 +353,5 @@ assert_gone "table ${TABLE} still exists in ${REPLICA_REGION} after destroy" aws
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
-rm -f "${BADTAG_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}"
+rm -f "${BADTAG_LOG}" "${ROLLBACK_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}"
 echo "PASS: go-to-k/cdkd#7460 — a PROVISIONED GlobalTable with a replica read override deploys and settles after a failed update"
