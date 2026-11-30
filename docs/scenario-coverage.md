@@ -313,7 +313,6 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`held-key-rename`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/held-key-rename/)
 - [`iam-managed-policy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-managed-policy/)
 - [`iam-managed-policy-outside-principal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-managed-policy-outside-principal/)
-- [`iam-policy-foreign-holder`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-policy-foreign-holder/)
 - [`iam-profile-policy-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-profile-policy-fix-forward-orphan/)
 - [`iam-recreate-reattach`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-recreate-reattach/)
 - [`iam-role-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-role-fix-forward-orphan/)
