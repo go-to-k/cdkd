@@ -7,6 +7,7 @@ import {
   instanceParameterGroupPendingReboot,
   instanceParameterGroupSettled,
   instanceRebootApplied,
+  parameterGroupSettledStatuses,
 } from './instance-members.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 
@@ -265,18 +266,23 @@ export async function waitForClusterDeleted(
  * Under `--no-wait` the settle wait and the reboot still run, since nothing
  * else applies the group; only the wait for the reboot to finish is
  * skipped. Returns the last instance read, for the update's attributes.
+ * `acceptStorageOptimization` (go-to-k/cdkd#7399) is the caller's: an update
+ * passes `true`, a replica's or restored instance's after-create modify
+ * `false` (`parameterGroupSettledStatuses`).
  */
 export async function rebootForPendingParameterGroup(
   this: RDSProvider,
   logicalId: string,
   physicalId: string,
   sentGroup: string | undefined,
-  caRotationRestarts: boolean
+  caRotationRestarts: boolean,
+  acceptStorageOptimization: boolean
 ): Promise<DBInstance> {
+  const statuses = parameterGroupSettledStatuses(acceptStorageOptimization);
   const settled = await this.waitForInstanceState(
     logicalId,
     physicalId,
-    (instance) => instanceParameterGroupSettled(instance, sentGroup, caRotationRestarts),
+    (instance) => instanceParameterGroupSettled(instance, sentGroup, caRotationRestarts, statuses),
     'parameter group change to settle'
   );
   if (!instanceParameterGroupPendingReboot(settled)) return settled;
@@ -288,7 +294,7 @@ export async function rebootForPendingParameterGroup(
   return this.waitForInstanceState(
     logicalId,
     physicalId,
-    instanceRebootApplied,
+    (instance) => instanceRebootApplied(instance, statuses),
     'reboot to apply its parameter group'
   );
 }

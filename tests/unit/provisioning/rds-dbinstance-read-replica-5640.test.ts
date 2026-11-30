@@ -506,6 +506,45 @@ describe('RDS DBInstance read replica (go-to-k/cdkd#5640)', () => {
       expect(sent('RebootDBInstanceCommand')).toEqual([{ DBInstanceIdentifier: 'db-1' }]);
     });
 
+    // go-to-k/cdkd#7399: unlike an update, the after-create parameter group
+    // waits keep `available` only: that wait keeps a create-first replacement
+    // from deleting an old instance the restore may still read.
+    it('the after-create parameter group settle and reboot waits do not accept storage-optimization', async () => {
+      let group = 'pending-reboot';
+      let reads = 0;
+      let lastStatus = '';
+      let statusAtReboot = '';
+      let readsAfterReboot = 0;
+      const inner = mockSend.getMockImplementation()!;
+      mockSend.mockImplementation(
+        async (command: { constructor: { name: string } }, region: unknown) => {
+          if (command.constructor.name === 'RebootDBInstanceCommand') {
+            statusAtReboot = lastStatus;
+            group = 'in-sync';
+            reads = 0;
+          }
+          const out = (await inner(command, region)) as { DBInstances?: Input[] };
+          if (command.constructor.name !== 'DescribeDBInstancesCommand') return out;
+          if (statusAtReboot !== '') readsAfterReboot += 1;
+          reads += 1;
+          // Three reads in storage-optimization, then available: before the
+          // reboot and again after it.
+          lastStatus = reads > 3 ? 'available' : 'storage-optimization';
+          return {
+            DBInstances: out.DBInstances?.map((instance) => ({
+              ...instance,
+              DBInstanceStatus: lastStatus,
+              DBParameterGroups: [{ DBParameterGroupName: 'pg-1', ParameterApplyStatus: group }],
+            })),
+          };
+        }
+      );
+      await provider.create('L', INSTANCE, { ...REPLICA, DBParameterGroupName: 'pg-1' });
+      expect(sent('RebootDBInstanceCommand')).toHaveLength(1);
+      expect(statusAtReboot).toBe('available');
+      expect(readsAfterReboot).toBeGreaterThanOrEqual(4);
+    });
+
     it('waits for available under --no-wait only when a follow-up needs it', async () => {
       process.env['CDKD_NO_WAIT'] = 'true';
       await provider.create('L', INSTANCE, { ...REPLICA });

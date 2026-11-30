@@ -445,10 +445,11 @@ waits for a service whose `DeploymentController` is `CODE_DEPLOY` or
 
 ## What `--full-wait` adds
 
-`--full-wait` adds three waits that CloudFormation performs and cdkd skips by
+`--full-wait` adds four waits that CloudFormation performs and cdkd skips by
 default: a CloudFront distribution reaching `Deployed`, a Multi-AZ RDS DB
-cluster reaching `available` after an instance class or storage change, and a
-Route 53 change reaching `INSYNC`.
+cluster reaching `available` after an instance class or storage change, an RDS
+DB instance reaching `available` before and after its parameter group reboot,
+and a Route 53 change reaching `INSYNC`.
 
 ```bash
 cdkd deploy MyStack --full-wait
@@ -509,6 +510,25 @@ cdkd deploy MyStack --full-wait \
 ```
 
 A wait that runs out fails the update.
+
+### `AWS::RDS::DBInstance`: parameter group settle and reboot
+
+When an instance's parameter group reads `applying` or `pending-reboot` after
+an update, cdkd waits for the group to settle. A group left `pending-reboot`
+is then rebooted, and cdkd waits for it to read `in-sync`. Both waits accept
+an instance in `storage-optimization` as well as `available`. A storage change
+in the same update can hold the instance in `storage-optimization` for hours
+after the new size is in place, and the instance serves meanwhile. The same
+waits after a read replica's or restored instance's create still require
+`available`.
+
+`--full-wait` waits for `available`, as CloudFormation does. Raise the limit
+for the type when a storage change rides the same update:
+
+```bash
+cdkd deploy MyStack --full-wait \
+  --resource-timeout AWS::RDS::DBInstance=6h
+```
 
 An `AWS::DynamoDB::GlobalTable` update that changes a Kinesis streaming
 destination's `ApproximateCreationDateTimePrecision` first waits, in every

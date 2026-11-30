@@ -2077,6 +2077,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -2371,6 +2372,9 @@
         "rds-dbinstance-getatt-attributes": [
           "l2"
         ],
+        "rds-dbinstance-param-group-storage-optimization": [
+          "l2"
+        ],
         "rds-dbinstance-processor-features": [
           "l2"
         ],
@@ -2533,6 +2537,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -2812,6 +2817,9 @@
         "rds-dbinstance-getatt-attributes": [
           "l2"
         ],
+        "rds-dbinstance-param-group-storage-optimization": [
+          "l2"
+        ],
         "rds-dbinstance-processor-features": [
           "l2"
         ],
@@ -3013,6 +3021,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -3302,6 +3311,9 @@
         "rds-dbinstance-getatt-attributes": [
           "l2"
         ],
+        "rds-dbinstance-param-group-storage-optimization": [
+          "l2"
+        ],
         "rds-dbinstance-processor-features": [
           "l2"
         ],
@@ -3461,6 +3473,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -3752,6 +3765,9 @@
           "l2"
         ],
         "rds-dbinstance-getatt-attributes": [
+          "l2"
+        ],
+        "rds-dbinstance-param-group-storage-optimization": [
           "l2"
         ],
         "rds-dbinstance-processor-features": [
@@ -4276,6 +4292,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -4614,6 +4631,9 @@
         "rds-dbinstance-getatt-attributes": [
           "l2"
         ],
+        "rds-dbinstance-param-group-storage-optimization": [
+          "l2"
+        ],
         "rds-dbinstance-processor-features": [
           "l2"
         ],
@@ -4803,6 +4823,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -5084,6 +5105,9 @@
         "rds-dbinstance-getatt-attributes": [
           "l2"
         ],
+        "rds-dbinstance-param-group-storage-optimization": [
+          "l2"
+        ],
         "rds-dbinstance-processor-features": [
           "l2"
         ],
@@ -5257,6 +5281,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -5625,6 +5650,9 @@
         "rds-dbinstance-getatt-attributes": [
           "l2"
         ],
+        "rds-dbinstance-param-group-storage-optimization": [
+          "l2"
+        ],
         "rds-dbinstance-processor-features": [
           "l2"
         ],
@@ -5832,6 +5860,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -6126,6 +6155,9 @@
           "l2"
         ],
         "rds-dbinstance-getatt-attributes": [
+          "l2"
+        ],
+        "rds-dbinstance-param-group-storage-optimization": [
           "l2"
         ],
         "rds-dbinstance-processor-features": [
@@ -10184,6 +10216,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -10221,6 +10254,9 @@
         "rds-dbinstance-getatt-attributes": [
           "l2",
           "literal"
+        ],
+        "rds-dbinstance-param-group-storage-optimization": [
+          "l2"
         ],
         "rds-dbinstance-processor-features": [
           "l1",
@@ -10285,6 +10321,7 @@
         "rds-dbinstance-backup-replication",
         "rds-dbinstance-charset-timezone",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-processor-features",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
@@ -10328,6 +10365,9 @@
           "l2"
         ],
         "rds-dbinstance-getatt-attributes": [
+          "l2"
+        ],
+        "rds-dbinstance-param-group-storage-optimization": [
           "l2"
         ],
         "rds-dbinstance-processor-features": [

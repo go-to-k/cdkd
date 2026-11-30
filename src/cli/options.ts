@@ -284,6 +284,8 @@ export const noWaitOption = new Option(
  * `storage-optimization` after an instance class or storage change (the
  * cluster already serves on the new class and storage; go-to-k/cdkd#5639;
  * a long optimization needs `--resource-timeout AWS::RDS::DBCluster=<n>h`),
+ * an RDS DB instance's parameter group settle and post-reboot waits
+ * accepting `storage-optimization` (go-to-k/cdkd#7399),
  * and a Route 53 change (hosted zone create / delete, record set and record
  * set group changes, VPC association) reaching `INSYNC`: the change is
  * readable at once and `PENDING` has no failure state, so only DNS
@@ -319,7 +321,7 @@ export const noWaitOption = new Option(
  */
 export const fullWaitOption = new Option(
   '--full-wait',
-  'Also wait for stabilizations cdkd skips by default, matching CloudFormation (CloudFront Distribution Deployed, Route 53 hosted zone, record and VPC association changes reaching INSYNC, RDS Multi-AZ DB cluster storage optimization; raise --resource-timeout AWS::RDS::DBCluster for a long one)'
+  'Also wait for stabilizations cdkd skips by default, matching CloudFormation (CloudFront Distribution Deployed, Route 53 hosted zone, record and VPC association changes reaching INSYNC, RDS Multi-AZ DB cluster and DB instance parameter group waits through storage optimization; raise --resource-timeout for the RDS type on a long one)'
 );
 
 /**
