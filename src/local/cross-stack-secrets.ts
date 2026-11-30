@@ -22,7 +22,7 @@ import { importableOutputKeys } from '../types/state.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { displayIdent, displaySafe } from '../utils/display-safe.js';
-import { isSecretValuedAttribute, isSensitiveAttributeName } from '../utils/stringify.js';
+import { isSecretValuedLeaf, isSensitiveAttributeName } from '../utils/stringify.js';
 import type { CrossStackResolver } from './state-resolver.js';
 
 /**
@@ -124,7 +124,7 @@ export function strongerVerdict(
 }
 
 /**
- * Shortest id segment or TYPED secret (`isSecretValuedAttribute`) matched
+ * Shortest id segment or TYPED secret (`isSecretValuedLeaf`) matched
  * inside a longer value (`secret-physical-id.ts`'s masking floor); a shorter
  * one only whole.
  */
@@ -155,6 +155,13 @@ function namedLeaves(
   return out;
 }
 
+/** `a.0.b` -> `a.b`: the table's paths name no array index. */
+const withoutIndices = (path: string): string =>
+  path
+    .split('.')
+    .filter((segment) => !/^\d+$/.test(segment))
+    .join('.');
+
 /** A value that is plaintext, not the mask or a reference the post-pass handles. */
 const isPlaintext = (n: string): boolean =>
   n !== '' && n !== SECRET_MASK && !n.includes('{{resolve:');
@@ -163,7 +170,7 @@ const isPlaintext = (n: string): boolean =>
 export interface ProducerSecretNeedles {
   /** Bearer-credential id segments ({@link secretSegmentsOfState}). */
   segments: string[];
-  /** Leaves of attributes their TYPE says are secrets (`isSecretValuedAttribute`). */
+  /** Leaves their TYPE says are secrets (`isSecretValuedLeaf`). */
   typed: string[];
   /** Leaves of attributes their dotted NAME says are secrets, from 8 characters. */
   named: string[];
@@ -195,10 +202,11 @@ export function producerSecretNeedles(state: unknown): ProducerSecretNeedles {
       }
       const type = typeof r.resourceType === 'string' ? r.resourceType : undefined;
       for (const [name, stored] of Object.entries(attributes)) {
-        const isTyped = isSecretValuedAttribute(type, name);
         for (const { path, leaf } of namedLeaves(name, stored)) {
           if (!isPlaintext(leaf)) continue;
-          if (isTyped) typed.push(leaf);
+          // Typed PER LEAF, on the path without the array indices `namedLeaves`
+          // spells: a credential struct's siblings are not secrets (#7391).
+          if (isSecretValuedLeaf(type, withoutIndices(path))) typed.push(leaf);
           else if (isSensitiveAttributeName(path) && leaf.length >= NAMED_LEAF_EXACT_FLOOR) {
             named.push(leaf);
           }

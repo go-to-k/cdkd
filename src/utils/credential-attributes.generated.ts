@@ -11,7 +11,9 @@ export const CREDENTIAL_GETATT_ATTRIBUTES: Readonly<Record<string, readonly stri
   'AWS::AppSync::ApiKey': ['ApiKey', 'ApiKeyId'],
   'AWS::BedrockAgentCore::GatewayTarget': ['AuthorizationData.Oauth2.AuthorizationUrl'],
   'AWS::BedrockAgentCore::PaymentConnector': ['AuthorizationUrl'],
+  'AWS::CloudFormation::WaitCondition': ['Data'],
   'AWS::Cognito::UserPoolClient': ['ClientSecret'],
+  'AWS::DevOpsAgent::Service': ['AdditionalServiceDetails.MCPServerSigV4.CustomHeaders'],
   'AWS::EC2::IpamExternalResourceVerificationToken': ['TokenValue'],
   'AWS::EC2::VPCEndpointService': ['PrivateDnsNameConfiguration.Value'],
   'AWS::IAM::AccessKey': ['SecretAccessKey'],
@@ -24,5 +26,6 @@ export const CREDENTIAL_GETATT_ATTRIBUTES: Readonly<Record<string, readonly stri
     'VerificationDetails.DnsTxt.Token',
     'VerificationDetails.HttpRoute.Token',
   ],
+  'AWS::ServiceCatalog::CloudFormationProvisionedProduct': ['Outputs'],
   'AWS::VpcLattice::DomainVerification': ['TxtMethodConfig.value'],
 };

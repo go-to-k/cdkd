@@ -9,7 +9,9 @@
  * reference. When unsure, the row says `credential`: a mask only hides a
  * value from display, logs and recorded-value reuse, while a miss prints a
  * secret. A path is the attribute name, then `.Member` per struct step, `[]`
- * per array element and `{}` per map value (`describeValueShape`).
+ * per array element and `{}` per map value (`describeValueShape`); a
+ * free-form map or json value is keyed `<map>@path` / `<json>@path` and judged
+ * whole, since no name check sees its keys.
  *
  * The generator fails on a matching path with no row here and on a row the
  * spec no longer yields, so a spec bump cannot add a credential unseen.
@@ -51,6 +53,9 @@ const S3PREFIX = 'an S3 key prefix (a path), not a key';
 const DKIM = 'a DKIM or verification DNS record name or value, meant to be published in DNS';
 const FLAG = 'a boolean flag';
 const POLICY = 'resilience policy targets (RTO, RPO, SLO)';
+const OPAQUE_TAGS = 'resource tags';
+const OPAQUE_MODEL = 'Bedrock flow / prompt configuration (model parameters, schemas, node wiring)';
+const OPAQUE_STATUS = 'status or error details the service reports';
 
 export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeClassification> =
   new Map([
@@ -298,7 +303,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::CloudFormation::Stack.Outputs[].OutputValue',
       not(
-        "a nested stack's declared output, which DescribeStacks shows to any reader; a NoEcho-derived output is tracked per record (secretNamedAttributes), not by this name"
+        "a nested stack's declared output, which DescribeStacks shows to any reader. cdkd records nested outputs as flat `Outputs.<Key>` attributes, so this spec path names no recorded key either way"
       ),
     ],
     ['AWS::CloudFront::ConnectionFunction.ConnectionFunctionArn', not(ARN)],
@@ -693,7 +698,7 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     [
       'AWS::SSM::Parameter.Value',
       not(
-        "a String / StringList parameter's value (CloudFormation creates no SecureString); ssm-parameter-provider.ts records it only for a plain template literal, already visible in the template"
+        "a String / StringList parameter's value (CloudFormation creates no SecureString). The provider records the RESOLVED value, so a secret reaches it only from a NoEcho parameter, a dynamic reference or another credential, whose own masking covers it"
       ),
     ],
     ['AWS::SSO::TrustedTokenIssuer.TrustedTokenIssuerArn', not(ARN)],
@@ -716,4 +721,149 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::VpcLattice::DomainVerification.TxtMethodConfig.value', credential(VERIFY)],
     ['AWS::WorkSpaces::ConnectionAlias.Associations[].ConnectionIdentifier', not(ID)],
     ['AWS::WorkSpaces::ConnectionAlias.ConnectionAliasState', not(STATUS)],
+    // Free-form map / json values (`<map>@path` / `<json>@path`): keys no name
+    // check can see, so each one is judged as a whole.
+    ['AWS::ARCRegionSwitch::Plan.<map>@HealthChecksForPlan', not('health check ids by plan step')],
+    [
+      'AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.Collector',
+      not(OPAQUE_MODEL),
+    ],
+    ['AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.Input', not(OPAQUE_MODEL)],
+    [
+      'AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.Iterator',
+      not(OPAQUE_MODEL),
+    ],
+    [
+      'AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.KnowledgeBase.OrchestrationConfiguration.AdditionalModelRequestFields',
+      not(OPAQUE_MODEL),
+    ],
+    [
+      'AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.KnowledgeBase.RerankingConfiguration.BedrockRerankingConfiguration.ModelConfiguration.AdditionalModelRequestFields',
+      not(OPAQUE_MODEL),
+    ],
+    [
+      'AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.LoopInput',
+      not(OPAQUE_MODEL),
+    ],
+    ['AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.Output', not(OPAQUE_MODEL)],
+    [
+      'AWS::Bedrock::PromptVersion.<json>@Variants[].AdditionalModelRequestFields',
+      not(OPAQUE_MODEL),
+    ],
+    [
+      'AWS::Bedrock::PromptVersion.<json>@Variants[].TemplateConfiguration.Chat.ToolConfiguration.ToolChoice.Any',
+      not(OPAQUE_MODEL),
+    ],
+    [
+      'AWS::Bedrock::PromptVersion.<json>@Variants[].TemplateConfiguration.Chat.ToolConfiguration.ToolChoice.Auto',
+      not(OPAQUE_MODEL),
+    ],
+    [
+      'AWS::Bedrock::PromptVersion.<json>@Variants[].TemplateConfiguration.Chat.ToolConfiguration.Tools[].ToolSpec.InputSchema.Json',
+      not(OPAQUE_MODEL),
+    ],
+    [
+      'AWS::BedrockAgentCore::OAuth2CredentialProvider.<map>@Oauth2ProviderConfigOutput.PrivateEndpoint.ManagedVpcResource.Tags',
+      not(OPAQUE_TAGS),
+    ],
+    [
+      'AWS::BedrockAgentCore::OAuth2CredentialProvider.<map>@Oauth2ProviderConfigOutput.PrivateEndpointOverrides[].PrivateEndpoint.ManagedVpcResource.Tags',
+      not(OPAQUE_TAGS),
+    ],
+    [
+      'AWS::BedrockAgentCore::OAuth2CredentialProvider.<map>@Oauth2ProviderConfigOutput.PrivateKeyJwtConfig.AdditionalHeaderClaims',
+      not('extra JWT header claims (configuration); the signing key is held apart in KMS'),
+    ],
+    [
+      'AWS::BedrockAgentCore::OAuth2CredentialProvider.<map>@Oauth2ProviderConfigOutput.PrivateKeyJwtConfig.AdditionalPayloadClaims',
+      not('extra JWT payload claims (configuration); the signing key is held apart in KMS'),
+    ],
+    [
+      'AWS::CleanRooms::IdNamespaceAssociation.<json>@InputReferenceProperties.IdMappingWorkflowsSupported[]',
+      not('supported ID mapping workflow descriptors'),
+    ],
+    [
+      'AWS::CloudFormation::WaitCondition.<json>@Data',
+      credential("the signals' Data, free text a signaller chose; unsure, so held as a credential"),
+    ],
+    ['AWS::CloudHSM::Cluster.<map>@SubnetMapping', not('Availability Zone to subnet id map')],
+    [
+      'AWS::DevOpsAgent::Service.<map>@AccessibleResources[]',
+      not('resource identifiers the agent may access'),
+    ],
+    [
+      'AWS::DevOpsAgent::Service.<map>@AdditionalServiceDetails.MCPServerSigV4.CustomHeaders',
+      credential('custom HTTP headers sent to the MCP server, which can carry an auth header'),
+    ],
+    [
+      'AWS::Glue::Catalog.<map>@CatalogProperties.CustomProperties',
+      not('catalog configuration properties'),
+    ],
+    ['AWS::IoTTwinMaker::ComponentType.<json>@Status.Error', not(OPAQUE_STATUS)],
+    ['AWS::IoTTwinMaker::Entity.<json>@Status.Error', not(OPAQUE_STATUS)],
+    [
+      'AWS::IoTTwinMaker::Scene.<map>@GeneratedSceneMetadata',
+      not('scene metadata the service generates'),
+    ],
+    [
+      'AWS::IoTWireless::ServiceProfile.<map>@LoRaWANResponse',
+      not('LoRaWAN service profile settings'),
+    ],
+    [
+      'AWS::Lambda::WebFunctionEndpoint.<map>@RegionalEndpoints',
+      not('regional endpoint URLs and auth type, no secret'),
+    ],
+    [
+      'AWS::Macie::FindingsFilter.<json>@FindingsFilterListItems[]',
+      not('findings filter summaries (ids, names, tags)'),
+    ],
+    [
+      'AWS::MediaConnect::DestinationEndpoint.<json>@AssociatedResourceDetails.Standard',
+      not('associated resource identifiers'),
+    ],
+    [
+      'AWS::MediaConnect::RouterInput.<json>@StreamDetails.DestinationEndpoint',
+      not('stream routing details (identifiers, addresses)'),
+    ],
+    [
+      'AWS::MediaConnect::RouterInput.<json>@StreamDetails.MediaConnectFlow',
+      not('stream routing details (identifiers, addresses)'),
+    ],
+    [
+      'AWS::MediaConnect::RouterInput.<json>@StreamDetails.MediaLiveChannel',
+      not('stream routing details (identifiers, addresses)'),
+    ],
+    [
+      'AWS::MediaConnect::SourceEndpoint.<json>@AssociatedResourceDetails.Standard',
+      not('associated resource identifiers'),
+    ],
+    ['AWS::MediaLive::SignalMap.<map>@FailedMediaResourceMap', not(OPAQUE_STATUS)],
+    [
+      'AWS::MediaLive::SignalMap.<map>@MediaResourceMap',
+      not('discovered media resource names and ARNs'),
+    ],
+    ['AWS::Notifications::EventRule.<map>@StatusSummaryByRegion', not(OPAQUE_STATUS)],
+    [
+      'AWS::OpenSearchService::Domain.<map>@DomainEndpoints',
+      not('domain endpoint host names by network type'),
+    ],
+    ['AWS::PaymentCryptography::Key.<map>@ReplicationStatus', not(OPAQUE_STATUS)],
+    [
+      'AWS::ServiceCatalog::CloudFormationProvisionedProduct.<map>@Outputs',
+      credential(
+        "the provisioned product's stack outputs, any of which may carry a secret; unsure, so held as a credential"
+      ),
+    ],
+    [
+      'AWS::SSMQuickSetup::ConfigurationManager.<map>@StatusSummaries[].StatusDetails',
+      not(OPAQUE_STATUS),
+    ],
+    [
+      'AWS::VerifiedPermissions::PolicyStore.<json>@EncryptionState.Default',
+      not('a marker that the default (AWS-owned) key is used'),
+    ],
+    [
+      'AWS::VerifiedPermissions::PolicyStore.<map>@EncryptionState.KmsEncryptionState.EncryptionContext',
+      not('the KMS encryption context, non-secret by KMS design'),
+    ],
   ]);

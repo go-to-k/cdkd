@@ -75,6 +75,30 @@ describe('deriveCredentialAttributes', () => {
     expect([...table]).toEqual([['AWS::X::Y', ['Details.Token', 'Value']]]);
   });
 
+  it('gates a free-form map / json value whatever its name, and emits it whole', () => {
+    const resource = {
+      cloudFormationType: 'AWS::X::Y',
+      attributes: {
+        Outputs: { type: { type: 'map', element: { type: 'string' } } },
+        Data: { type: { type: 'json' } },
+      },
+    };
+    expect(() =>
+      deriveCredentialAttributes([resource], {
+        classification: new Map([['AWS::X::Y.<json>@Data', not()]]),
+        typeDefinitions: noStructs,
+      })
+    ).toThrow(/AWS::X::Y\.<map>@Outputs reads like it may hold a credential/);
+    const table = deriveCredentialAttributes([resource], {
+      classification: new Map([
+        ['AWS::X::Y.<map>@Outputs', credential()],
+        ['AWS::X::Y.<json>@Data', not()],
+      ]),
+      typeDefinitions: noStructs,
+    });
+    expect([...table]).toEqual([['AWS::X::Y', ['Outputs']]]);
+  });
+
   it('throws on a struct reference with no type definition', () => {
     expect(() =>
       deriveCredentialAttributes(
@@ -118,6 +142,7 @@ describe('the reviewed classification', () => {
     expect([...CREDENTIAL_ATTRIBUTE_CLASSIFICATION.keys()].sort()).toEqual(matched);
     for (const [key, row] of CREDENTIAL_ATTRIBUTE_CLASSIFICATION) {
       expect(row.reason.trim(), key).not.toBe('');
+      if (/\.<(?:map|json)>@/.test(key)) continue;
       const leaf = key.slice(key.lastIndexOf('.') + 1);
       expect(CREDENTIAL_NAME_PATTERN.test(leaf), key).toBe(true);
     }

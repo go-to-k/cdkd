@@ -12,7 +12,8 @@
  * SOURCE: `@aws-cdk/aws-service-spec` (the pinned devDependency
  * `gen-getatt-attributes.ts` reads). Every attribute path whose last name
  * segment matches {@link CREDENTIAL_NAME_PATTERN} (the attribute name, and
- * each struct member of its value) must carry a reviewed row in
+ * each struct member of its value), and every free-form map / json value,
+ * must carry a reviewed row in
  * `CREDENTIAL_ATTRIBUTE_CLASSIFICATION`; the run THROWS on a path with no row
  * and on a row the spec no longer yields. CI runs the writer through
  * `gen:all-matrices`, so a spec bump that adds such an attribute fails the
@@ -62,6 +63,7 @@ export interface DeriveCredentialOptions {
 
 /**
  * Every `Type.path` whose last segment matches {@link CREDENTIAL_NAME_PATTERN},
+ * and every free-form map / json value (`Type.<map>@path`),
  * sorted, plus the `$ref`s the struct walk could not resolve (a walk that saw
  * nothing must fail closed, not pass).
  */
@@ -90,6 +92,9 @@ export function matchedCredentialPaths(
           matched.add(`${type}.${path}`);
         }
       }
+      // A free-form map / json value has keys no name check can see: it needs
+      // a row whatever its name, as in `gen-getatt-attributes.ts`.
+      for (const opaque of shape.opaque) matched.add(`${type}.${opaque}`);
     }
   }
   return { matched: [...matched].sort(), unresolved: unresolved.sort() };
@@ -135,7 +140,7 @@ export function deriveCredentialAttributes(
       paths = new Set();
       table.set(type, paths);
     }
-    paths.add(path.replace(/\[\]/g, ''));
+    paths.add(path.replace(/^<(?:map|json)>@/, '').replace(/\[\]/g, ''));
   }
   const matchedSet = new Set(matched);
   for (const key of [...classification.keys()].filter((k) => !matchedSet.has(k)).sort()) {

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
+  isLogRedactedAttribute,
   isSecretValuedAttribute,
+  isSecretValuedLeaf,
   stringifyValue,
   stringifyAttributeForLog,
 } from '../../../src/utils/stringify.js';
@@ -68,5 +70,34 @@ describe('isSecretValuedAttribute (go-to-k/cdkd#7391: the generated table)', () 
     expect(isSecretValuedAttribute('Custom::Thing', 'ClientSecret')).toBe(false);
     expect(isSecretValuedAttribute('constructor', 'name')).toBe(false);
     expect(isSecretValuedAttribute(undefined, 'StreamKey')).toBe(false);
+  });
+});
+
+describe('isSecretValuedLeaf (go-to-k/cdkd#7391: one leaf of a walk)', () => {
+  it('matches a credential path and a leaf under it, never a container or a sibling', () => {
+    const type = 'AWS::SecurityAgent::TargetDomain';
+    expect(isSecretValuedLeaf(type, 'VerificationDetails.DnsTxt.Token')).toBe(true);
+    expect(isSecretValuedLeaf('AWS::IVS::StreamKey', 'Value.Nested')).toBe(true);
+    expect(isSecretValuedLeaf(type, 'VerificationDetails')).toBe(false);
+    expect(isSecretValuedLeaf(type, 'VerificationDetails.DnsTxt.DnsRecordName')).toBe(false);
+    expect(isSecretValuedLeaf(type, 'VerificationDetails.Method')).toBe(false);
+    expect(
+      isSecretValuedLeaf('AWS::EC2::VPCEndpointService', 'PrivateDnsNameConfiguration.State')
+    ).toBe(false);
+    expect(isSecretValuedLeaf('constructor', 'name')).toBe(false);
+    expect(isSecretValuedLeaf(undefined, 'StreamKey')).toBe(false);
+  });
+});
+
+describe('isLogRedactedAttribute (go-to-k/cdkd#7391)', () => {
+  it('redacts by name for any type and by the table for a typed credential', () => {
+    expect(isLogRedactedAttribute(undefined, 'SecretAccessKey')).toBe(true);
+    expect(isLogRedactedAttribute('AWS::IVS::IngestConfiguration', 'StreamKey')).toBe(true);
+    expect(isLogRedactedAttribute(undefined, 'StreamKey')).toBe(false);
+    expect(isLogRedactedAttribute('AWS::IVS::IngestConfiguration', 'Arn')).toBe(false);
+    expect(stringifyAttributeForLog('StreamKey', 'k', 'AWS::IVS::IngestConfiguration')).toBe(
+      '<redacted>'
+    );
+    expect(stringifyAttributeForLog('StreamKey', 'k')).toBe('k');
   });
 });

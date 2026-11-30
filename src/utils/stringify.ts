@@ -36,7 +36,10 @@ export function isSensitiveAttributeName(attributeName: string): boolean {
  * AppSync `ApiKey`, an IVS `StreamKey`, an IAM `SecretAccessKey`, ... — most
  * under a name {@link isSensitiveAttributeName} cannot see. A dotted
  * `attribute` matches a credential path, an attribute nested under one, or a
- * container holding one (its whole value is then treated as the credential).
+ * container holding one (its whole value is then treated as the credential):
+ * the rule for a reader of ONE `Fn::GetAtt` value. A walk over a record's
+ * leaves uses {@link isSecretValuedLeaf}, so a credential's siblings stay
+ * visible.
  * The table is generated and closed: a custom resource's `Data` keys have no
  * row, so readers keep the name rule for those.
  */
@@ -54,12 +57,47 @@ export function isSecretValuedAttribute(
 }
 
 /**
- * Render an attribute value for a debug log line, redacting values whose
- * attribute name looks credential-bearing (see
- * {@link SENSITIVE_ATTRIBUTE_NAME}).
+ * Whether ONE string leaf of a recorded attribute, named by its index-free
+ * dotted path, is a credential per the same table: the leaf IS a credential
+ * path or sits under one. Unlike {@link isSecretValuedAttribute} a container
+ * never matches, so a walk over a struct masks only its credential member,
+ * not its siblings (a verification record's `State` of `verified`, its DNS
+ * record name).
  */
-export function stringifyAttributeForLog(attributeName: string, value: unknown): string {
-  if (isSensitiveAttributeName(attributeName)) {
+export function isSecretValuedLeaf(resourceType: string | undefined, leafPath: string): boolean {
+  if (resourceType === undefined || !Object.hasOwn(CREDENTIAL_GETATT_ATTRIBUTES, resourceType)) {
+    return false;
+  }
+  return CREDENTIAL_GETATT_ATTRIBUTES[resourceType]!.some(
+    (path) => path === leafPath || leafPath.startsWith(`${path}.`)
+  );
+}
+
+/**
+ * Whether a resolved `Fn::GetAtt` value is redacted in a log line: its name
+ * looks credential-bearing, or the type's attribute is a credential
+ * ({@link isSecretValuedAttribute}, go-to-k/cdkd#7391).
+ */
+export function isLogRedactedAttribute(
+  resourceType: string | undefined,
+  attributeName: string
+): boolean {
+  return (
+    isSensitiveAttributeName(attributeName) || isSecretValuedAttribute(resourceType, attributeName)
+  );
+}
+
+/**
+ * Render an attribute value for a debug log line, redacting values
+ * {@link isLogRedactedAttribute} names (`resourceType` omitted: the name rule
+ * alone).
+ */
+export function stringifyAttributeForLog(
+  attributeName: string,
+  value: unknown,
+  resourceType?: string
+): string {
+  if (isLogRedactedAttribute(resourceType, attributeName)) {
     return '<redacted>';
   }
   return stringifyValue(value);
