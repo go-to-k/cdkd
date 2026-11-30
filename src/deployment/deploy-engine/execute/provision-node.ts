@@ -44,6 +44,7 @@ import { enqueueReadersOfInPlaceReplacement } from './fallback-replaced-readers.
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { journaledUpdatePolicy } from '../update-policy.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
+import { nameTakenCreateFields } from './name-taken-create.js';
 
 /** go-to-k/cdkd#4604: types whose replacement's new resource is never journaled (see execute). */
 const NO_REPLACEMENT_ORPHAN_TYPES: ReadonlySet<string> = new Set([
@@ -329,6 +330,20 @@ export async function provisionCreateUpdateNode(
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),
+      // go-to-k/cdkd#7367: AWS refused the create for a taken name, so
+      // nothing was created; the advice must not say to delete it.
+      ...(change.changeType === 'CREATE' &&
+        nameTakenCreateFields({
+          error: provisionError,
+          logicalId,
+          resourceType: change.resourceType,
+          recordsNoResource:
+            statePhysicalId === undefined &&
+            createdId === undefined &&
+            pendingRequest === undefined,
+          attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
+          resources: newResources,
+        })),
       ...journaledUpdatePolicyField(
         change.changeType,
         engine.options.updatePolicy,

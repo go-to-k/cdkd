@@ -308,6 +308,20 @@ export interface FailedOperation {
    */
   nameGeneration?: number | undefined;
   /**
+   * go-to-k/cdkd#7367, on a CREATE with no physical id: AWS refused the create
+   * because the name is already taken (`isNameCollisionErrorFrom`, never a
+   * replayed attempt's collision). Recorded at failure
+   * time because a later `cdkd rollback` reads only the journal. ADDITIVE, no
+   * `journalVersion` bump: absent keeps the generic manual-delete advice.
+   */
+  nameTakenAtCreate?: true | undefined;
+  /**
+   * Beside {@link nameTakenAtCreate}: the logical id of THIS stack's record
+   * that holds the name the create sent (a construct renamed with an explicit
+   * name), which the advice names as not to be deleted.
+   */
+  nameHeldBy?: string | undefined;
+  /**
    * The intrinsic-RESOLVED desired properties the failed op attempted to
    * apply, if resolution got that far. Load-bearing for the revert: a
    * Cloud-Control-routed revert patches previous-vs-attempted, so without

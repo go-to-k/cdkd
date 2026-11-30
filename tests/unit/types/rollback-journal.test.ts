@@ -557,6 +557,34 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     }
   });
 
+  // go-to-k/cdkd#7367: advice that says nothing was created, so only on a
+  // CREATE that recorded no resource.
+  it('accepts nameTakenAtCreate / nameHeldBy on a CREATE with no physical id only', () => {
+    const taken = { ...op, changeType: 'CREATE', physicalId: undefined, nameTakenAtCreate: true, nameHeldBy: 'TableA' };
+    expect(parseRollbackJournal(journalWith([], [taken]), 'S').segments[0]!.failedOperations![0]).toMatchObject({
+      nameTakenAtCreate: true,
+      nameHeldBy: 'TableA',
+    });
+    expect(messageOf(journalWith([], [{ ...taken, nameTakenAtCreate: 'yes' }]))).toContain(
+      'nameTakenAtCreate must be true when present (got string).'
+    );
+    expect(messageOf(journalWith([], [{ ...taken, nameHeldBy: 7 }]))).toContain(
+      'nameHeldBy must be a non-empty string when present (got number).'
+    );
+    expect(messageOf(journalWith([], [{ ...taken, nameTakenAtCreate: undefined }]))).toContain(
+      'nameHeldBy is only valid beside nameTakenAtCreate.'
+    );
+    for (const misplaced of [
+      { ...taken, changeType: 'UPDATE' },
+      { ...taken, physicalId: 'my-named-table' },
+      { ...taken, pendingCloudControlRequest: { requestToken: 'tok', abandonedAt: 1 } },
+    ]) {
+      expect(messageOf(journalWith([], [misplaced]))).toContain(
+        'nameTakenAtCreate is only valid on a CREATE with no physicalId.'
+      );
+    }
+  });
+
   // go-to-k/cdkd#4604: the pair lets the classifier delete an orphan beside
   // the record it names, so a value outside the engine's shape is planted.
   it('refuses a planted replacedPhysicalId / replacedResourceType pair', () => {
