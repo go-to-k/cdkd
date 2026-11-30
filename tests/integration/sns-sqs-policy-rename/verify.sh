@@ -17,7 +17,13 @@
 #   3. CDKD_TEST_UPDATE=back,fail: ids A again plus a queue whose create
 #      fails after them. The deploy must fail and roll the A creates back;
 #      assert the three objects (held by the B records) survive the rollback.
-#   4. Destroy; assert the topic, queue and state file are gone.
+#   4. --recreate-via-cc-api SubB: the subscription moves to the Cloud Control
+#      route (a new ARN). Assert SubB is recorded provisionedBy cc-api.
+#   5. Back to the A ids (go-to-k/cdkd#7394): SubA is created on the SDK route
+#      and `Subscribe` hands back SubB's ARN, so the Cloud Control delete of
+#      SubB runs beside an SDK record of the same ARN. Assert the
+#      subscription, both policies and delivery survive.
+#   6. Destroy; assert the topic, queue and state file are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -83,6 +89,14 @@ queue_policy() {
 topic_policy() {
   aws sns get-topic-attributes --topic-arn "${TOPIC}" --region "${REGION}" \
     --query 'Attributes.Policy' --output text
+}
+
+# The provisioning route recorded for a logical id (sdk / cc-api).
+record_route() { # usage: record_route <logicalId>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | node -e '
+const s = JSON.parse(require("fs").readFileSync(0, "utf8"));
+console.log(s.resources[process.argv[1]]?.provisionedBy ?? "MISSING");' "$1"
 }
 
 # The logical ids of the subscription / policy records in cdkd state, sorted.
@@ -217,8 +231,36 @@ assert_state_ids "phase 3" "QPolB SubB TPolB"
 assert_shared_objects "phase 3"
 assert_delivery "phase 3"
 
-# --- Phase 4: destroy ---------------------------------------------------
-echo "==> Phase 4: destroy"
+# --- Phase 4: the B subscription onto Cloud Control ----------------------
+echo "==> Phase 4: recreate SubB through Cloud Control"
+CDKD_TEST_UPDATE=rename node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --recreate-via-cc-api SubB --yes
+route="$(record_route SubB)"
+if [ "${route}" != "cc-api" ]; then
+  echo "FAIL: phase 4: SubB recorded provisionedBy '${route}', expected cc-api" >&2; exit 1
+fi
+SUB_ARN="$(subscriptions)"
+case "${SUB_ARN}" in
+  "${TOPIC}":*) ;;
+  *) echo "FAIL: phase 4: expected one subscription on ${TOPIC}, got '${SUB_ARN}'" >&2; exit 1 ;;
+esac
+assert_state_ids "phase 4" "QPolB SubB TPolB"
+assert_shared_objects "phase 4"
+
+# --- Phase 5: rename back, deleting the Cloud Control SubB ---------------
+echo "==> Phase 5: rename back to the A ids (the Cloud Control SubB is deleted beside SDK SubA)"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+route="$(record_route SubA)"
+if [ "${route}" != "sdk" ]; then
+  echo "FAIL: phase 5: SubA recorded provisionedBy '${route}', expected sdk" >&2; exit 1
+fi
+assert_state_ids "phase 5" "QPolA SubA TPolA"
+assert_shared_objects "phase 5"
+assert_delivery "phase 5"
+
+# --- Phase 6: destroy ---------------------------------------------------
+echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "topic ${TOPIC} still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC}" --region "${REGION}"
@@ -226,4 +268,4 @@ assert_gone "queue ${QUEUE_NAME} still exists after destroy" aws sqs get-queue-u
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    topic, queue and cdkd state removed"
 
-echo "[verify] PASS — SNS subscription / topic policy / queue policy rename (#7371), all 4 phases passed"
+echo "[verify] PASS — SNS subscription / topic policy / queue policy rename (#7371, #7394), all 6 phases passed"

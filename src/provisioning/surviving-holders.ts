@@ -70,6 +70,20 @@ export function membersHeldBySurvivors(
   return held;
 }
 
+/**
+ * go-to-k/cdkd#7395: point the surviving record `logicalId` at the id AWS
+ * minted when a delete moved the object it holds
+ * (`StackRecordsView.recordMovedId`). `false` when no bound view can
+ * (a destroy's retained holder leaves state anyway).
+ */
+export function recordSurvivorMovedId(
+  logicalId: string,
+  physicalId: string,
+  attributes: Readonly<Record<string, unknown>>
+): boolean {
+  return getStackRecords()?.recordMovedId?.(logicalId, physicalId, attributes) ?? false;
+}
+
 /** What a delete does with a slot a surviving record of the same id holds. */
 export type SharedSlot =
   | { kind: 'delete' }

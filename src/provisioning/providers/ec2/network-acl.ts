@@ -32,7 +32,8 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { EC2_NETWORK_ACL_ENTRY_ID_FORMAT, networkAclEntryRuleParams } from './network-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import type { ResourceState } from '../../../types/state.js';
-import { otherSurvivingRecordsOfType } from '../../surviving-holders.js';
+import { otherSurvivingRecordsOfType, recordSurvivorMovedId } from '../../surviving-holders.js';
+import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 
 // ─── AWS::EC2::NetworkAcl ────────────────────────────────────────
 
@@ -640,13 +641,20 @@ export const networkAclMethods = {
 /**
  * go-to-k/cdkd#7372: the delete of an association whose subnet a surviving
  * record also associates. The subnet goes to the ACL the holder declares,
- * never to the default ACL: no call when that is the ACL this record
- * declares too; otherwise a replace of this record's association, which
- * AWS refuses as not found when the holder's later replace retired it (the
- * deploy's cleanup of a renamed-away id; the caller's not-found arm), and
- * moves the subnet when it is still live (a rollback deleting the CREATE
- * that replaced the holder's). A describe is not asked: it can miss an
- * association made moments before.
+ * never to the default ACL. No call when the holder records this very
+ * association, or declares this record's ACL and was created by this deploy
+ * (its replace made the live association). Otherwise a replace of this
+ * record's association, which AWS refuses as not found when a later replace
+ * retired it (the deploy's cleanup of a renamed-away id; the caller's
+ * not-found arm), and moves the subnet when it is still live (a rollback
+ * deleting the CREATE that replaced the holder's). A describe is not asked:
+ * it can miss an association made moments before.
+ *
+ * go-to-k/cdkd#7395: a replace to another ACL mints a new association id
+ * (one to the same ACL answers the same id, measured), and the holder's
+ * recorded id was retired by the create this delete reverts, so the holder
+ * is pointed at the minted one. It is this record's own association that
+ * moved, so the live association is the stack's.
  */
 async function settleHeldSubnetAssociation(
   this: EC2Provider,
@@ -664,16 +672,26 @@ async function settleHeldSubnetAssociation(
     );
     return;
   }
-  if (holderAcl === recordedAclId) {
+  if (
+    record.physicalId === physicalId ||
+    (holderAcl === recordedAclId && getStackRecords()?.writtenFreshThisRun?.(holderId) === true)
+  ) {
     this.logger.info(
       safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId} with ${holderAcl}, so it was left there`
     );
     return;
   }
-  await this.ec2Client.send(
+  const response = await this.ec2Client.send(
     new ReplaceNetworkAclAssociationCommand({ AssociationId: physicalId, NetworkAclId: holderAcl })
   );
+  const minted = response.NewAssociationId;
+  const moved =
+    typeof minted === 'string' &&
+    minted !== '' &&
+    minted !== record.physicalId &&
+    recordSurvivorMovedId(holderId, minted, { AssociationId: minted });
   this.logger.info(
-    safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, so the subnet was moved to ${holderAcl}, which ${holderId} declares`
+    safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, so the subnet was moved to ${holderAcl}, which ${holderId} declares` +
+      (moved ? safeMsg`, and ${holderId} now records the association` : '')
   );
 }

@@ -172,7 +172,10 @@ describes.
 ## Cloud Control types measured
 
 Outside the population above (no SDK provider). A Cloud Control delete leaves a record whose
-identifier another surviving Cloud Control record of the type carries.
+identifier another surviving Cloud Control record of the type carries. A Cloud Control-routed
+`AWS::SNS::Subscription` leaves an ARN a surviving record of either route carries (#7394).
+`AWS::SQS::QueuePolicy` and `AWS::SNS::TopicPolicy` are `NON_PROVISIONABLE`: no record of
+theirs is on the Cloud Control route.
 
 | Type | On a held key | What the create does |
 | --- | --- | --- |
