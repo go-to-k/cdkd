@@ -15,6 +15,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 const debugLines = vi.hoisted(() => [] as string[]);
+const warnLines = vi.hoisted(() => [] as string[]);
 // Each debug line as printed, through the sink masker `ConsoleLogger` applies.
 vi.mock('../../../src/utils/logger.js', async () => {
   const { currentLogLineMasker: sink } = await import('../../../src/utils/log-line-masker.js');
@@ -25,7 +26,7 @@ vi.mock('../../../src/utils/logger.js', async () => {
       debugLines.push(sink()?.(line) ?? line);
     },
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: (...args: unknown[]) => warnLines.push(args.map(String).join(' ')),
     error: vi.fn(),
     child: () => fns,
   };
@@ -468,6 +469,27 @@ describe("the resolver's reads of another stack's credentials (go-to-k/cdkd#7409
       const resolvedLines = debugLines.filter((l) => l.includes('Resolved Fn::GetAtt'));
       expect(resolvedLines.length).toBeGreaterThan(0);
       expect(resolvedLines.join('\n')).not.toContain(KEY_SECRET);
+    }
+  });
+
+  it('warns once, naming the row, when the child cannot be read (an absent child warns nothing)', async () => {
+    for (const [failure, warnings] of [
+      [new Error('AccessDenied'), 1],
+      [null, 0],
+    ] as const) {
+      warnLines.length = 0;
+      const getState = vi.fn(async () => {
+        if (failure instanceof Error) throw failure;
+        return null;
+      });
+      const { context } = sinkContext(getState, { resources: nestedRow(), stackName: 'S' });
+      const resolver = new IntrinsicFunctionResolver('us-east-1');
+      for (let i = 0; i < 2; i++) {
+        await resolver.resolve({ 'Fn::GetAtt': ['Child', 'Outputs.Key'] }, context as never);
+      }
+      const childWarnings = warnLines.filter((l) => l.includes('nested child of'));
+      expect(childWarnings).toHaveLength(warnings);
+      if (warnings > 0) expect(childWarnings[0]).toContain('Child');
     }
   });
 });
