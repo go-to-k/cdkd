@@ -227,7 +227,7 @@ eventbridge-pipes	2026-11-29T11:14:45Z	PASS	183	verify.sh	rc ok, orph clean; #72
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbus-policy	2026-11-28T20:12:42Z	PASS	283	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 eventsourcemapping-race	2026-11-29T12:38:54Z	PASS	90	verify.sh	rc ok, orph clean; #7208 full sweep
-export	2026-11-29T17:44:20Z	PASS	296	verify.sh	rc ok, orph clean (#7298)
+export	2026-11-30T19:15:49Z	PASS	330	verify.sh	rc ok, orph clean (#7446)
 export-nested-stack	2026-11-29T11:22:51Z	PASS	194	verify.sh	rc ok, orph clean; #7208 full sweep
 fallback-recreate-children	2026-11-29T18:11:30Z	PASS	166	verify.sh	PR7319 d87980269 us-east-1 rc 0, destroy 0 errors, orph clean
 fifo-sqs-event-source	2026-11-29T11:27:47Z	PASS	163	verify.sh	rc ok, orph clean; #7208 full sweep
