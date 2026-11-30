@@ -10,6 +10,8 @@ import { updatePartialReason, updatePartialMessage } from '../../../deployment/u
 import { safeMsg } from '../../../utils/display-safe.js';
 import { recordAfterRollbackUpdate } from '../../../deployment/rollback-executor/replay-retry.js';
 import { withRetry } from '../../../deployment/retry.js';
+import { isUpdateUnsupportedError } from '../../../deployment/retryable-errors.js';
+import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
   revertStackRecordsView,
   withStackRecords,
@@ -484,6 +486,26 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       tally.totalUnsupported++;
       logger.warn(
         `  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${maskSecretsInText(err.message, secrets)}`
+      );
+      return;
+    }
+    // go-to-k/cdkd#7357: a Cloud Control type with NO update handler (every
+    // property create-only, e.g. `AWS::Lambda::LayerVersionPermission`) is
+    // the same class: no retry can revert it, and the only change AWS accepts
+    // is a replacement, which a drift revert never runs. Classified by the
+    // structured signal the deploy engine's update-failure fallback reads
+    // (exception name / async code down the cause chain, anchored on this
+    // logical id), never by AWS's prose.
+    if (isUpdateUnsupportedError(err, outcome.logicalId)) {
+      tally.totalUnsupported++;
+      logger.warn(
+        `  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ` +
+          maskSecretsInText(
+            `${outcome.resourceType} has no in-place update in Cloud Control (the type ships no UPDATE handler), ` +
+              `so reverting it would replace the resource, which a drift revert never does: ` +
+              `re-deploy with ${deployReplaceCommand()}.`,
+            secrets
+          )
       );
       return;
     }
