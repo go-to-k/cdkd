@@ -192,6 +192,12 @@ template:
 For such a resource, `cdkd diff` does not show your change. Compare the
 resource in AWS with your template before you rely on the record.
 
+For the `NoEcho` row, cdkd treats every attribute of a custom resource and
+every output of a nested stack as possibly `NoEcho`. A deployed literal your
+template still spells somewhere does not count. A key you deleted in the same
+change that adds a `NoEcho` read beside it cannot be told apart from a renamed
+key, so that resource keeps its synthesized properties too.
+
 A resource your code added after the last deploy has nothing in the deployed
 template, so it records your current properties, as before.
 
@@ -227,8 +233,9 @@ its type cannot be imported, or when its import fails. The same applies to one
 whose deployed properties reference such a resource. cdkd then warns before
 the confirmation, naming the resource, its type and its physical id (`***` when
 its name is read from a dynamic reference, a `NoEcho` parameter, or an
-attribute that may be `NoEcho`, such as a custom resource's or a nested stack's
-output); a nested stack's are warned when that nested stack is written, after
+attribute that may be `NoEcho`: any custom resource's attribute or nested
+stack's output, so such a resource's id is masked even when the attribute is
+not secret); a nested stack's are warned when that nested stack is written, after
 the confirmation.
 If you continue, it stays in AWS and neither tool manages it. The last line of
 the run then says how many resources were left that way instead of claiming

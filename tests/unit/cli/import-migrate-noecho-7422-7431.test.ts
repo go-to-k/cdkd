@@ -187,13 +187,13 @@ describe('the deployed overlay over a NoEcho source (#7431)', () => {
   });
 
   it.each([
-    ['a moved list element', { L: ['a', { Ref: 'DbPassword' }] }, { L: [SECRET] }, 'L.1'],
+    ['a moved list element', { L: ['a', { Ref: 'DbPassword' }] }, { L: [SECRET] }, 'L'],
     ['a numeric literal', { Pin: { Ref: 'DbPassword' } }, { Pin: 1234 }, 'Pin'],
     [
       'a parent of another kind',
       { Config: { Password: { Ref: 'DbPassword' } } },
       { Config: `password=${SECRET}` },
-      'Config.Password',
+      'Config',
     ],
     [
       'a renamed key',
@@ -294,6 +294,63 @@ describe('the deployed overlay over a NoEcho source (#7431)', () => {
     expect(deployedPropertiesBlocker({ N: deployedValue }, { N: synthValue }, base, base)).toBe(
       'the synthesized properties read a NoEcho value at N where the deployed ones hold something else'
     );
+  });
+
+  it.each([
+    [
+      'a NoEcho read one level below a shifted list element',
+      { Environment: [{ Name: 'PW', Value: SECRET }] },
+      { Environment: [{ Name: 'MODE', Value: 'x' }, { Name: 'PW', Value: { Ref: 'DbPassword' } }] },
+      'Environment',
+    ],
+    [
+      'a NoEcho read one level below a renamed key',
+      { Config: { Legacy: { Password: SECRET } } },
+      { Config: { Inner: { Password: { Ref: 'DbPassword' } } } },
+      'Config.Inner',
+    ],
+    [
+      'an added NoEcho read beside a deleted literal key (cannot be told from a rename)',
+      { Env: { OLD: 'v1-value' } },
+      { Env: { NEW: { 'Fn::GetAtt': ['Child', 'Outputs.X'] } } },
+      'Env.NEW',
+    ],
+  ])('refuses %s (orchestrator review)', (_label, deployedBag, synthBag, path) => {
+    const withChild = tpl(
+      {
+        ...base.Resources,
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'https://x/c.json' } },
+      },
+      { Parameters: (base as unknown as { Parameters: unknown }).Parameters }
+    );
+    expect(deployedPropertiesBlocker(deployedBag, synthBag, withChild, withChild)).toBe(
+      `the synthesized properties read a NoEcho value at ${path} where the deployed ones hold something else`
+    );
+  });
+
+  it.each([
+    [
+      'a literal dropped from an Fn::Join around the same attribute',
+      { TopicName: { 'Fn::Join': ['', ['old-', { 'Fn::GetAtt': ['Cr', 'Arn'] }]] } },
+      { TopicName: { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['Cr', 'Arn'] }]] } },
+    ],
+    [
+      'a NoEcho read prepended to a list whose literal the code still spells',
+      { L: ['x'] },
+      { L: [{ 'Fn::GetAtt': ['Cr', 'Arn'] }, 'x'] },
+    ],
+    [
+      'a tag reading a NoEcho attribute prepended to unchanged tags',
+      { Tags: [{ Key: 'a', Value: 'b' }] },
+      { Tags: [{ Key: 'k', Value: { 'Fn::GetAtt': ['Cr', 'V'] } }, { Key: 'a', Value: 'b' }] },
+    ],
+    [
+      'an added read beside a deleted literal key whose value the code spells elsewhere',
+      { Env: { OLD: 'kept-value' } },
+      { Env: { NEW: { 'Fn::GetAtt': ['Cr', 'V'] } }, Description: 'kept-value' },
+    ],
+  ])('admits %s (orchestrator review)', (_label, deployedBag, synthBag) => {
+    expect(deployedPropertiesBlocker(deployedBag, synthBag, base, base)).toBeUndefined();
   });
 
   it("keeps a nested-stack row's synthesized Parameters, warned, when the deployed row passed a literal", () => {
