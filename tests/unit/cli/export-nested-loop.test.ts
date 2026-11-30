@@ -466,6 +466,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — leaf-only happy path', ()
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -554,6 +555,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — leaf-only happy path', ()
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -650,6 +652,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — leaf-only happy path', ()
           lockManager,
           uploadOpts: { stateBucket: STATE_BUCKET },
           lockOwner: 'tester@host:1234',
+          publishAssets: async () => 0,
           ssmClient: UNUSED_SSM,
         },
         options: {
@@ -706,6 +709,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — leaf-only happy path', ()
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -764,6 +768,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — leaf-only happy path', ()
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -827,6 +832,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — leaf-only happy path', ()
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -967,6 +973,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -1081,6 +1088,117 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     ]);
   });
 
+  it('drops a re-added nested row\'s DependsOn on a phase-2 resource from Phase 1B only (go-to-k/cdkd#7434)', async () => {
+    const childPath = writeFixture('Child.nested.template.json', {
+      Resources: {
+        ChildBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'child-bucket-456' } },
+      },
+    });
+    const child2Path = writeFixture('Child2.nested.template.json', {
+      Resources: {
+        Child2Bucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'child2-bucket-1' } },
+      },
+    });
+    const root = makeState({
+      stackName: 'Root',
+      region: 'us-east-1',
+      resources: {
+        ParentBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'parent-bucket-789' },
+        Seed: { resourceType: 'Custom::Seed', physicalId: 'seed-1' },
+        Child: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:...' },
+        Child2: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:2' },
+      },
+    });
+    const child2 = makeState({
+      stackName: 'Root~Child2',
+      region: 'us-east-1',
+      resources: {
+        Child2Bucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'child2-bucket-1' },
+      },
+      parentStack: 'Root',
+      parentLogicalId: 'Child2',
+    });
+    const child = makeState({
+      stackName: 'Root~Child',
+      region: 'us-east-1',
+      resources: {
+        ChildBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'child-bucket-456' },
+      },
+      parentStack: 'Root',
+      parentLogicalId: 'Child',
+    });
+    const { backend: stateBackend } = buildStateBackend({
+      'Root|us-east-1': root,
+      'Root~Child|us-east-1': child,
+      'Root~Child2|us-east-1': child2,
+    });
+    const { manager: lockManager } = buildLockManager();
+    const { client: cfnClient, calls } = buildCfnClient();
+    const rootTemplate = {
+      Resources: {
+        ParentBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'parent-bucket-789' } },
+        Seed: { Type: 'Custom::Seed', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+        // CDK lifts a child's dependency on a parent resource onto the row.
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'https://cdk-asset/.../Child.template.json' },
+          Metadata: { 'aws:asset:path': 'Child.nested.template.json' },
+          DependsOn: ['ParentBucket', 'Seed', 'Child2'],
+        },
+        Child2: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'https://cdk-asset/.../Child2.template.json' },
+          Metadata: { 'aws:asset:path': 'Child2.nested.template.json' },
+        },
+      },
+    };
+    const tree: CdkdStateStackTree = {
+      stackName: 'Root',
+      region: 'us-east-1',
+      state: root,
+      nestedChildren: new Map([
+        [
+          'Child',
+          { stackName: 'Root~Child', region: 'us-east-1', state: child, nestedChildren: new Map() },
+        ],
+        [
+          'Child2',
+          { stackName: 'Root~Child2', region: 'us-east-1', state: child2, nestedChildren: new Map() },
+        ],
+      ]),
+    };
+    const result = await runPerStackImportLoop({
+      lockRecovery: { stateBucket: 'bkt' },
+      rootStackName: 'Root',
+      rootRegion: 'us-east-1',
+      rootStackInfoNestedTemplates: { Child: childPath, Child2: child2Path },
+      rootTemplateFormat: 'json',
+      tree,
+      rootTemplate,
+      cfnStackNameOverrides: { childMap: new Map() },
+      rootParameters: [],
+      deps: {
+        cfnClient,
+        stateBackend,
+        lockManager,
+        uploadOpts: { stateBucket: STATE_BUCKET },
+        lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
+        ssmClient: UNUSED_SSM,
+      },
+      options: { dryRun: false, yes: true, includeNonImportable: true, recreateImportUnsupported: true },
+    });
+    expect(result.outcome).toBe('success');
+    const bodies = calls
+      .filter((c) => c.name === 'CreateChangeSet' && c.input['StackName'] === 'Root')
+      .map((c) => JSON.parse(String(c.input['TemplateBody'])) as { Resources: Record<string, { DependsOn?: unknown }> });
+    // [parent 1A, parent 1B, parent phase 2]
+    expect(bodies).toHaveLength(3);
+    // A sibling nested row stays: Phase 1B adopts it too.
+    expect(bodies[1]!.Resources['Child']!.DependsOn).toEqual(['ParentBucket', 'Child2']);
+    expect(bodies[2]!.Resources['Child']!.DependsOn).toEqual(['ParentBucket', 'Seed', 'Child2']);
+  });
+
   it('honors per-child --cfn-child-stack-name override', async () => {
     const childTemplate = {
       Resources: {
@@ -1165,6 +1283,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -1290,6 +1409,7 @@ describe('runPerStackImportLoop — stack tags (go-to-k/cdkd#6887)', () => {
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -1451,6 +1571,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -1508,6 +1629,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
           lockManager,
           uploadOpts: { stateBucket: STATE_BUCKET },
           lockOwner: 'tester@host:1234',
+          publishAssets: async () => 0,
           ssmClient: UNUSED_SSM,
         },
         options: {
@@ -1556,6 +1678,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
           lockManager,
           uploadOpts: { stateBucket: STATE_BUCKET },
           lockOwner: 'tester@host:1234',
+          publishAssets: async () => 0,
           ssmClient: UNUSED_SSM,
         },
         options: {
@@ -1645,6 +1768,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
             lockManager,
             uploadOpts: { stateBucket: STATE_BUCKET },
             lockOwner: 'tester@host:1234',
+            publishAssets: async () => 0,
             ssmClient: UNUSED_SSM,
           },
           options: {
@@ -1748,6 +1872,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
             lockManager,
             uploadOpts: { stateBucket: STATE_BUCKET },
             lockOwner: 'tester@host:1234',
+            publishAssets: async () => 0,
             ssmClient: UNUSED_SSM,
           },
           options: {
@@ -1868,6 +1993,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
             lockManager,
             uploadOpts: { stateBucket: STATE_BUCKET },
             lockOwner: 'tester@host:1234',
+            publishAssets: async () => 0,
             ssmClient: UNUSED_SSM,
           },
           options: {
@@ -2039,6 +2165,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — 3-level tree (post-Phase-
           lockManager,
           uploadOpts: { stateBucket: STATE_BUCKET },
           lockOwner: 'tester@host:1234',
+          publishAssets: async () => 0,
           ssmClient: UNUSED_SSM,
         },
         options: {
@@ -2219,6 +2346,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — 3-level tree (post-Phase-
           lockManager,
           uploadOpts: { stateBucket: STATE_BUCKET },
           lockOwner: 'tester@host:1234',
+          publishAssets: async () => 0,
           ssmClient: UNUSED_SSM,
         },
         options: {
@@ -2363,6 +2491,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — Phase 2 UPDATE per stack'
           lockManager,
           uploadOpts: { stateBucket: STATE_BUCKET },
           lockOwner: 'tester@host:1234',
+          publishAssets: async () => 0,
           ssmClient: UNUSED_SSM,
         },
         options: {
@@ -2575,6 +2704,7 @@ describe('runPerStackImportLoop (issue #589) — review-residual coverage', () =
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -2674,6 +2804,7 @@ describe('runPerStackImportLoop (issue #589) — review-residual coverage', () =
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -2738,6 +2869,7 @@ describe('runPerStackImportLoop (issue #589) — review-residual coverage', () =
           lockManager,
           uploadOpts: { stateBucket: STATE_BUCKET },
           lockOwner: 'tester@host:1234',
+          publishAssets: async () => 0,
           ssmClient: UNUSED_SSM,
         },
         options: {
@@ -2785,6 +2917,7 @@ describe('runPerStackImportLoop (issue #589) — review-residual coverage', () =
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -2845,6 +2978,7 @@ describe('runPerStackImportLoop (issue #589) — review-residual coverage', () =
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -2971,6 +3105,7 @@ describe('runPerStackImportLoop (issue #1791) — deps.ec2Client hand-off', () =
         lockManager,
         uploadOpts: { stateBucket: STATE_BUCKET },
         lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {
@@ -3016,6 +3151,7 @@ describe('runPerStackImportLoop (issue #1791) — deps.ec2Client hand-off', () =
           lockManager,
           uploadOpts: { stateBucket: STATE_BUCKET },
           lockOwner: 'tester@host:1234',
+          publishAssets: async () => 0,
           ssmClient: UNUSED_SSM,
         },
         options: {

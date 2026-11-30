@@ -91,6 +91,8 @@ const NOT_A_GUARD_READ: Readonly<Record<string, string>> = {
     "the resolver's account (AWS::AccountId, ARNs); a failure is the command's own error naming STS, not a guard verdict",
   "src/deployment/noecho-mac-key.ts#ensureNoEchoMacKeyForDeploy#GetCallerIdentity":
     "the NoEcho MAC key's account; a failure makes no key, so the write-only value is re-sent (the safe direction), not a guard verdict",
+  "src/cli/commands/export/phase2-assets.ts#callerAccountId#GetCallerIdentity":
+    "the asset destination account for `cdkd export`'s publish; a failure refuses the export before any change, naming STS",
   "src/cli/commands/publish-assets.ts#publishAssetsCommand#GetCallerIdentity":
     "the asset destination account; a failure is the command's own error naming STS, not a guard verdict",
   "src/cli/commands/emulator-auto-bootstrap.ts#ensureAwsEmulatorStateBucket#GetCallerIdentity":

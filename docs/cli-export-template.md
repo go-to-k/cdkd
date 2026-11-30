@@ -93,11 +93,16 @@ You then have to pass those flags on every later `cdk` command for this stack.
 
 ## What cdkd changes in the template
 
-The template for phase 1 is the synthesized template with three changes. An
+The template for phase 1 is the synthesized template with four changes. An
 IMPORT changeset requires each of them.
 
 - **`Outputs` are removed.** An IMPORT changeset may not declare outputs.
   Phase 2 restores them.
+- **A `DependsOn` entry naming a resource phase 1 does not import is
+  removed.** CDK adds one to every Lambda function whose role was granted
+  something, naming the role's `AWS::IAM::Policy`, which phase 2 creates.
+  CloudFormation would refuse it as an unresolved dependency. Phase 2
+  restores every entry.
 - **`DeletionPolicy: Delete` is added to each resource that has no
   `DeletionPolicy`.** An IMPORT requires one on every resource. `Delete` is
   what CloudFormation applies by default, so the addition does not show up in

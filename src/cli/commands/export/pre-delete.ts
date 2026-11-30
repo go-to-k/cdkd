@@ -10,6 +10,7 @@ import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js
 import { type RecreateBeforePhase2Entry } from './plan-types.js';
 import { plainOrNotShown, recordValueOrNotShown, rowIdent, showRecordValue } from './render.js';
 import { isSsmParameterType } from './parameters.js';
+import { captureInlinePolicyDocument, type PreDeleteJournal } from './pre-delete-restore.js';
 
 /**
  * Per-type AWS SDK delete handler invoked between phase-1 IMPORT and
@@ -24,10 +25,18 @@ import { isSsmParameterType } from './parameters.js';
  * so the user can fix the underlying cause (typically permissions)
  * and re-run.
  */
-type PreDeleteHandler = (entry: RecreateBeforePhase2Entry) => Promise<void>;
+type PreDeleteHandler = (
+  entry: RecreateBeforePhase2Entry,
+  /**
+   * When given, each inline policy's live document is read and appended here
+   * BEFORE its delete, so a failure later in the export can put it back
+   * (go-to-k/cdkd#7435). Both export paths pass one.
+   */
+  journal?: PreDeleteJournal
+) => Promise<void>;
 
 export const PRE_DELETE_HANDLERS: Record<string, PreDeleteHandler> = {
-  'AWS::IAM::Policy': async (entry) => {
+  'AWS::IAM::Policy': async (entry, journal) => {
     // Mirrors IAMPolicyProvider.delete (src/provisioning/providers/
     // iam-policy/delete.ts): inline policy attachments are stored per-
     // target via PutRolePolicy/PutUserPolicy/PutGroupPolicy, so deletion
@@ -69,17 +78,35 @@ export const PRE_DELETE_HANDLERS: Record<string, PreDeleteHandler> = {
       }
     };
 
+    // The live document first, then the delete: a journal entry exists for
+    // every delete that ran, so nothing removed is left out of the put-back.
+    const capture = async (kind: 'role' | 'user' | 'group', principal: string): Promise<void> => {
+      if (!journal) return;
+      const document = await captureInlinePolicyDocument(
+        client,
+        kind,
+        principal,
+        policyName,
+        entry.properties['PolicyDocument']
+      );
+      if (document === undefined) return;
+      journal.push({ logicalId: entry.logicalId, kind, principal, policyName, document });
+    };
+
     for (const roleName of roles) {
+      await capture('role', roleName);
       await deleteSafely(() =>
         client.send(new DeleteRolePolicyCommand({ RoleName: roleName, PolicyName: policyName }))
       );
     }
     for (const userName of users) {
+      await capture('user', userName);
       await deleteSafely(() =>
         client.send(new DeleteUserPolicyCommand({ UserName: userName, PolicyName: policyName }))
       );
     }
     for (const groupName of groups) {
+      await capture('group', groupName);
       await deleteSafely(() =>
         client.send(new DeleteGroupPolicyCommand({ GroupName: groupName, PolicyName: policyName }))
       );
@@ -94,13 +121,14 @@ export const PRE_DELETE_HANDLERS: Record<string, PreDeleteHandler> = {
  */
 export async function invokePreDeleteHandler(
   resourceType: string,
-  entry: RecreateBeforePhase2Entry
+  entry: RecreateBeforePhase2Entry,
+  journal?: PreDeleteJournal
 ): Promise<void> {
   const handler = PRE_DELETE_HANDLERS[resourceType];
   if (!handler) {
     throw new Error(`no pre-delete handler registered for ${resourceType}`);
   }
-  await handler(entry);
+  await handler(entry, journal);
 }
 
 /** What {@link policyDetachTargets} returns for a policy it will act on. */

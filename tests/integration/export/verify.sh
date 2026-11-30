@@ -54,6 +54,27 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 # ---------------------------------------------------------------------------
 
+# A BucketDeployment's destination bucket carries CDK's
+# `aws-cdk:cr-owned:<prefix>:<id>` tag, and the handler's Delete skips its
+# `s3 rm` on an owned bucket, so the deployed `site/` object outlives the
+# custom resource and the bucket's own delete then fails BucketNotEmpty. That
+# is CDK + CloudFormation behaviour (a `cdk destroy` fails the same way), not
+# cdkd's: empty the fixture bucket before every stack teardown.
+empty_fixture_bucket() {
+  local names name
+  names="$(aws s3api list-buckets --prefix cdkd-export-test- --region "${REGION}" --query 'Buckets[].Name' --output text)" || return 1
+  for name in ${names}; do
+    case "${name}" in
+      None) ;;
+      cdkd-export-test-?*) aws s3 rm "s3://${name}" --recursive --region "${REGION}" >/dev/null || return 1 ;;
+      *)
+        echo "[verify] teardown sweep refused: unexpected bucket name '${name}'" >&2
+        return 1
+        ;;
+    esac
+  done
+}
+
 # --- issue #1771: composite-id identifier assertions ------------------------
 # A splitter regression must fail on the RESOLVED IDENTIFIER, not on the exit
 # code. The pre-fix binary aborts the whole command ("resource type uses a
@@ -224,6 +245,7 @@ cleanup() {
     # If the CFn stack exists (export succeeded into CFn), delete via CFn.
     if aws cloudformation describe-stacks --stack-name "${CFN_STACK}" --region "${REGION}" >/dev/null 2>&1; then
       echo "[verify] cleanup: aws cloudformation delete-stack ${CFN_STACK}"
+      empty_fixture_bucket || true
       aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}" || true
       aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" --region "${REGION}" || true
     fi
@@ -232,6 +254,7 @@ cleanup() {
     # variant where export ran against a different CFn name.
     if aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/state.json" --region "${REGION}" >/dev/null 2>&1; then
       echo "[verify] cleanup: cdkd destroy ${STACK}"
+      empty_fixture_bucket || true
       ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force || true
     fi
   fi
@@ -356,6 +379,7 @@ case "${VARIANT}" in
     fi
     echo "[verify] step 5 ok: cdkd state preserved"
     echo "[verify] step 6: cdkd destroy cleanup"
+    empty_fixture_bucket
     ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
     echo "[verify] step 6 ok"
     ;;
@@ -391,6 +415,7 @@ case "${VARIANT}" in
     assert_gone "cdkd state still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/state.json" --region "${REGION}"
     echo "[verify] step 4b ok"
     echo "[verify] step 5: delete-stack ${CFN_STACK}"
+    empty_fixture_bucket
     aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}"
     aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" --region "${REGION}"
     echo "[verify] step 5 ok"
@@ -421,6 +446,7 @@ case "${VARIANT}" in
     fi
     echo "[verify] step 4 ok"
     echo "[verify] step 5: delete-stack"
+    empty_fixture_bucket
     aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}"
     aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" --region "${REGION}"
     echo "[verify] step 5 ok"
@@ -454,6 +480,32 @@ print(" ".join(r["physicalId"] for r in rs.values() if r.get("resourceType") == 
       exit 1
     fi
     echo "[verify] step 2b ok: ${API_ID} \$default created ${STAGE_CREATED_BEFORE}"
+
+    # go-to-k/cdkd#7435: remove the object the deploy's BucketDeployment put, so
+    # step 4e's object check can pass only if phase 2's re-created
+    # Custom::CDKBucketDeployment copied it again from the published asset.
+    echo "[verify] step 2c: remove site/index.html so the export's phase 2 must deploy it again"
+    if ! SITE_BUCKET_BEFORE="$(printf '%s' "${STATE_JSON}" | python3 -c '
+import json, sys
+rs = json.load(sys.stdin).get("resources", {})
+print(" ".join(r["physicalId"] for k, r in rs.items() if k.startswith("Bucket") and r.get("resourceType") == "AWS::S3::Bucket"))
+')"; then
+      echo "[verify] FAIL: could not parse the cdkd state record"
+      exit 1
+    fi
+    if ! [[ "${SITE_BUCKET_BEFORE}" =~ ^cdkd-export-test-[a-z0-9-]+$ ]]; then
+      echo "[verify] FAIL: expected exactly one fixture bucket in cdkd state, got '${SITE_BUCKET_BEFORE}'"
+      exit 1
+    fi
+    if ! aws s3api delete-object --bucket "${SITE_BUCKET_BEFORE}" --key site/index.html --region "${REGION}" >/dev/null; then
+      echo "[verify] FAIL: could not delete s3://${SITE_BUCKET_BEFORE}/site/index.html before the export"
+      exit 1
+    fi
+    if ! gone_probe aws s3api head-object --bucket "${SITE_BUCKET_BEFORE}" --key site/index.html --region "${REGION}"; then
+      echo "[verify] FAIL: site/index.html still present after its delete"
+      exit 1
+    fi
+    echo "[verify] step 2c ok"
 
     echo "[verify] step 3: cdkd export --include-non-importable -y (expect exit 0)"
     # tee'd so step 3a can assert the printed import plan. `printPlan` runs on
@@ -660,6 +712,44 @@ for lid in sorted(deleted):
     fi
     echo "[verify] step 4d ok: CreatedDate unchanged (${STAGE_CREATED_AFTER})"
 
+    # go-to-k/cdkd#7434 / #7435: the granted Worker function's role holds its
+    # inline policy again (phase 2 re-CREATEd it after the pre-delete), and the
+    # BucketDeployment's object exists (phase 2's Custom::CDKBucketDeployment
+    # copied the asset from the location the template names, which the export
+    # published to first). Before #7434 the export refused at phase 1 on the
+    # Worker's DependsOn; before #7435 phase 2 failed on the asset copy and left
+    # the role with no inline policy at all.
+    echo "[verify] step 4e: the Worker role's inline policy and the deployed object exist (go-to-k/cdkd#7434, #7435)"
+    if ! OUTPUTS_JSON="$(aws cloudformation describe-stacks --stack-name "${CFN_STACK}" --region "${REGION}" \
+      --query 'Stacks[0].Outputs' --output json)"; then
+      echo "[verify] FAIL: could not read the CFn stack outputs (probe failed, result undetermined)"
+      exit 1
+    fi
+    WORKER_ROLE="$(node -e 'const o=JSON.parse(process.argv[1])||[];const r=o.find((x)=>x.OutputKey==="WorkerRoleName");process.stdout.write(r?r.OutputValue:"")' "${OUTPUTS_JSON}")"
+    SITE_BUCKET="$(node -e 'const o=JSON.parse(process.argv[1])||[];const r=o.find((x)=>x.OutputKey==="BucketName");process.stdout.write(r?r.OutputValue:"")' "${OUTPUTS_JSON}")"
+    if [ -z "${WORKER_ROLE}" ] || [ -z "${SITE_BUCKET}" ]; then
+      echo "[verify] FAIL: the CFn stack outputs lack WorkerRoleName / BucketName (got '${WORKER_ROLE}' / '${SITE_BUCKET}')"
+      exit 1
+    fi
+    if ! WORKER_POLICIES="$(aws iam list-role-policies --role-name "${WORKER_ROLE}" --query 'PolicyNames' --output text)"; then
+      echo "[verify] FAIL: could not list ${WORKER_ROLE}'s inline policies (probe failed, result undetermined)"
+      exit 1
+    fi
+    if ! [[ " ${WORKER_POLICIES} " =~ [[:space:]]WorkerServiceRoleDefaultPolicy[A-Za-z0-9]*[[:space:]] ]]; then
+      echo "[verify] FAIL: role ${WORKER_ROLE} lacks its WorkerServiceRoleDefaultPolicy* inline policy after the export (holds: '${WORKER_POLICIES}') (go-to-k/cdkd#7435)"
+      exit 1
+    fi
+    if gone_probe aws s3api head-object --bucket "${SITE_BUCKET}" --key site/index.html --region "${REGION}"; then
+      echo "[verify] FAIL: s3://${SITE_BUCKET}/site/index.html is missing after the export: phase 2 did not deploy it (go-to-k/cdkd#7435)"
+      exit 1
+    fi
+    # Sentinel: the export announced the asset publish (its wording is what this greps).
+    if ! grep -qE "Publishing [0-9]+ asset\(s\) of 'CdkdExportExample' to the locations its template references" /tmp/verify-export.log; then
+      echo "[verify] FAIL: the export log does not show the asset publish before phase 1 (log wording changed?)"
+      exit 1
+    fi
+    echo "[verify] step 4e ok: ${WORKER_ROLE} holds ${WORKER_POLICIES}; site/index.html deployed"
+
     echo "[verify] step 5: verify cdkd state is GONE"
     STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
     assert_gone "cdkd state still present at s3://${STATE_BUCKET}/${STATE_KEY}" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"
@@ -710,6 +800,7 @@ for lid in sorted(deleted):
     echo "[verify] step 5b ok: post-export cdk diff is clean (no replacement proposed)"
 
     echo "[verify] step 6: aws cloudformation delete-stack (clean up CFn-managed resources)"
+    empty_fixture_bucket
     aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}"
     aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" --region "${REGION}"
     echo "[verify] step 6 ok: CFn stack deleted"

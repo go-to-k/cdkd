@@ -9851,6 +9851,7 @@
         "ecs-fargate",
         "ecs-service-update-props",
         "elasticache-snapshot-arns",
+        "export",
         "fallback-recreate-children",
         "fsx-lustre",
         "full-stack-demo",
@@ -9953,6 +9954,9 @@
           "l2"
         ],
         "elasticache-snapshot-arns": [
+          "l2"
+        ],
+        "export": [
           "l2"
         ],
         "fallback-recreate-children": [
