@@ -162,7 +162,7 @@ cleanup() {
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${NESTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
-  rm -f "${CMD_OUT:-}"
+  rm -f "${CMD_OUT:-}" "${CMD_SHOWN:-}"
   set -eu
 }
 
@@ -200,18 +200,22 @@ state_key_needles() {
 }
 # Print a captured command's output only after asserting it holds no
 # SecretAccessKey: the ones read so far plus every one state records. A deploy
-# prints the stack's Outputs, and KeySecretExport is the key (#7409).
+# prints the stack's Outputs, and KeySecretExport is the key (#7409): the
+# template outputs it on purpose and the AWS CDK CLI prints it the same way, so
+# that one row is dropped (not judged, not printed) and every other line is.
 CMD_OUT=$(mktemp)
+CMD_SHOWN=$(mktemp)
 print_if_keyless() { # usage: print_if_keyless <label> <file>
   local needle
+  grep -vF '.KeySecretExport = ' "$2" >"${CMD_SHOWN}" || true
   while IFS= read -r needle || [ -n "${needle}" ]; do
     [ -n "${needle}" ] || continue
-    if grep -qF -- "${needle}" "$2"; then
+    if grep -qF -- "${needle}" "${CMD_SHOWN}"; then
       echo "FAIL: $1 printed a SecretAccessKey in clear text (output withheld)" >&2
       exit 1
     fi
   done <<<"$(printf '%s\n%s\n' "${SECRET_VALUE_1:-}" "${NESTED_SECRET:-}"; state_key_needles)"
-  cat "$2"
+  cat "${CMD_SHOWN}"
 }
 run_guarded() { # usage: run_guarded <label> <command...>; output printed only once checked
   local label="$1" rc=0
