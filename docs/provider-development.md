@@ -500,7 +500,9 @@ four are sections of [Testing and shipping a provider](provider-development-test
 5. Record what the type's CloudFormation delete handler removes before the
    delete, and how `delete()` meets it, in the
    [delete-blocker inventory](provider-rules.md#preparing-a-delete-the-way-the-cloudformation-handler-does).
-   The `delete-blocker-inventory` unit test fails until you do.
+   The `delete-blocker-inventory` unit test fails until you do. Also record
+   whether the delete leaves the resource holding its name, in the
+   [name-hold inventory](provider-rules.md#waiting-out-a-name-the-delete-still-holds).
 
 Then run the checks, and go through
 [the rules every provider obeys](provider-development-reference.md#rules-every-provider-obeys):

@@ -911,6 +911,27 @@ read. Run the preparation only when the blocker is present (one read on the
 delete path, or none until the plain call refuses), and never remove more than
 the handler does; a step that does goes in the row's `beyondCfn`.
 
+## Waiting out a name the delete still holds
+
+Some services accept a delete and keep the resource, and its name, in a
+`DELETING` state for a while. A same-name create in that window is refused
+with the text a live resource gets, so `delete()` waits until the resource is
+gone, as CloudFormation's handler does
+([#7424](https://github.com/go-to-k/cdkd/issues/7424)).
+[`src/provisioning/delete-name-hold-inventory.ts`](https://github.com/go-to-k/cdkd/blob/main/src/provisioning/delete-name-hold-inventory.ts)
+answers this for every type in the delete-blocker inventory:
+
+| Kind | Meaning | Checked by the unit test |
+| --- | --- | --- |
+| `held` | the name is held after the delete returns; `delete()` waits | the site holds the named wait; the named unit test exists |
+| `released` | the name is free when the delete returns | cited evidence |
+| `covered` | a brief hold no reachable path collides with | cited evidence, and the mechanism that absorbs it |
+| `unnamed` | nothing a create could collide on | cited evidence |
+
+A type not yet settled goes on the shrink-only unaudited list, never
+`released`. Wait only in the case that holds the name where one check can tell
+(a Step Functions state machine waits only with a running execution).
+
 ## Reporting a skipped delete
 
 Written for issue [#1752](https://github.com/go-to-k/cdkd/issues/1752).
