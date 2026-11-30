@@ -410,15 +410,15 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::IAM::Group CreateGroup.GroupName',
-    { kind: 'derived', evidence: 'generateResourceNameWithFallback(', note: 'a generated physical name when the template names none' },
+    { kind: 'derived', evidence: "groupName = generateResourceNameWithFallback( properties['GroupName']", note: 'a generated physical name when the template names none' },
   ],
   [
     'AWS::IAM::InstanceProfile CreateInstanceProfile.InstanceProfileName',
-    { kind: 'derived', evidence: 'generateResourceNameWithFallback(', note: 'a generated physical name when the template names none' },
+    { kind: 'derived', evidence: "instanceProfileName = generateResourceNameWithFallback( properties['InstanceProfileName']", note: 'a generated physical name when the template names none' },
   ],
   [
     'AWS::IAM::ManagedPolicy CreatePolicy.PolicyName',
-    { kind: 'derived', evidence: 'generateResourceNameWithFallback(', note: 'a generated physical name when the template names none (CFn ManagedPolicyName)' },
+    { kind: 'derived', evidence: "policyName = generateResourceNameWithFallback( properties['ManagedPolicyName']", note: 'a generated physical name when the template names none (CFn ManagedPolicyName)' },
   ],
   [
     'AWS::IAM::Policy PutGroupPolicy.GroupName',
@@ -434,11 +434,11 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::IAM::Role CreateRole.RoleName',
-    { kind: 'derived', evidence: 'generateResourceNameWithFallback(', note: 'a generated physical name when the template names none' },
+    { kind: 'derived', evidence: "roleName = generateResourceNameWithFallback( properties['RoleName']", note: 'a generated physical name when the template names none' },
   ],
   [
     'AWS::IAM::User CreateUser.UserName',
-    { kind: 'derived', evidence: 'generateResourceNameWithFallback(', note: 'a generated physical name when the template names none' },
+    { kind: 'derived', evidence: "userName = generateResourceNameWithFallback( properties['UserName']", note: 'a generated physical name when the template names none' },
   ],
   [
     'AWS::IAM::UserToGroupAddition AddUserToGroup.UserName',

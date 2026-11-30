@@ -2458,7 +2458,7 @@
       "member": "GroupName",
       "cfnProperty": "GroupName",
       "classification": "derived",
-      "evidence": "generateResourceNameWithFallback(",
+      "evidence": "groupName = generateResourceNameWithFallback( properties['GroupName']",
       "note": "a generated physical name when the template names none"
     },
     {
@@ -2469,7 +2469,7 @@
       "member": "InstanceProfileName",
       "cfnProperty": "InstanceProfileName",
       "classification": "derived",
-      "evidence": "generateResourceNameWithFallback(",
+      "evidence": "instanceProfileName = generateResourceNameWithFallback( properties['InstanceProfileName']",
       "note": "a generated physical name when the template names none"
     },
     {
@@ -2480,7 +2480,7 @@
       "member": "PolicyName",
       "cfnProperty": null,
       "classification": "derived",
-      "evidence": "generateResourceNameWithFallback(",
+      "evidence": "policyName = generateResourceNameWithFallback( properties['ManagedPolicyName']",
       "note": "a generated physical name when the template names none (CFn ManagedPolicyName)"
     },
     {
@@ -2524,7 +2524,7 @@
       "member": "RoleName",
       "cfnProperty": "RoleName",
       "classification": "derived",
-      "evidence": "generateResourceNameWithFallback(",
+      "evidence": "roleName = generateResourceNameWithFallback( properties['RoleName']",
       "note": "a generated physical name when the template names none"
     },
     {
@@ -2535,7 +2535,7 @@
       "member": "UserName",
       "cfnProperty": "UserName",
       "classification": "derived",
-      "evidence": "generateResourceNameWithFallback(",
+      "evidence": "userName = generateResourceNameWithFallback( properties['UserName']",
       "note": "a generated physical name when the template names none"
     },
     {
