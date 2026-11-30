@@ -1,6 +1,7 @@
 import { getLogger } from '../../../utils/logger.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import {
+  keepRecordedLiteralLeaves,
   maskReadbackAtCoordinates,
   maskOffTemplateEchoes,
   noEchoLeavesOf,
@@ -339,15 +340,24 @@ export async function captureObservedForImportedResources(
             // marks, through each list's identity field (the whole list where
             // nothing pairs), as the deploy's capture is.
             const marked = noEchoLeavesOf(resource) ?? [];
-            const redacted = redactForState(
-              marked.length > 0
-                ? maskReadbackAtCoordinates(observed, resource.properties ?? {}, marked)
-                : observed,
-              {
-                provenance: 'state-baseline',
-                secrets: NO_RECORDED_SECRETS,
-                source: resource.properties ?? {},
-              }
+            // go-to-k/cdkd#7353: a literal the record holds in the clear,
+            // re-spelled by the value scan where the readback list does not
+            // pair with `properties`, is put back BEFORE the echo masking
+            // below, so a mask there still wins (see `cdkd state
+            // refresh-observed`'s twin).
+            const redacted = keepRecordedLiteralLeaves(
+              observed,
+              redactForState(
+                marked.length > 0
+                  ? maskReadbackAtCoordinates(observed, resource.properties ?? {}, marked)
+                  : observed,
+                {
+                  provenance: 'state-baseline',
+                  secrets: NO_RECORDED_SECRETS,
+                  source: resource.properties ?? {},
+                }
+              ),
+              resource.properties ?? {}
             );
             // go-to-k/cdkd#7158 / #7152: a secret the readback echoes under a
             // key the template lacks, learned from the raw readback at the

@@ -1106,6 +1106,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'the whole bag decides on the mask alone: a reference there is what makes the record a candidate, so `masked` for a reference would end the feature',
   },
+  'src/deployment/secret-redaction/recorded-literals.ts#holdsReference#mentionsDynamicReference(node)': {
+    count: 1,
+    why: "go-to-k/cdkd#7353: the keep's two fast paths, over the record's `properties` and the redacted output: a miss only skips putting a literal back (the redacted bag is returned as is), so a wider `masked` would only skip fewer bags",
+  },
+  'src/deployment/secret-redaction/recorded-literals.ts#holdsRecordedLiteral#mentionsDynamicReference(cursor)': {
+    count: 1,
+    why: 'go-to-k/cdkd#7353: a hit at the exact `properties` position keeps the drift path MARKED secret-bearing, so a wider `masked` would only mark more paths, never fewer',
+  },
   'src/deployment/masked-property-fingerprints/records.ts#movedMaskedProperties#holdsMaskLeaf((properties as Record<string, unknown>)[key])': {
     count: 1,
     why: BOTH,

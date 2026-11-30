@@ -35,6 +35,7 @@ import {
   MIN_NEEDLE_LENGTH,
   type RecordedSecretValues,
   dynamicReferenceTokens,
+  holdsRecordedLiteral,
 } from '../../../deployment/secret-redaction.js';
 import type { StackState } from '../../../types/state.js';
 
@@ -101,6 +102,12 @@ function carriesRecordedSecret(value: string, secrets: RecordedSecretValues): bo
     if (plaintext.length >= MIN_SECRET_NEEDLE_LENGTH && value.includes(plaintext)) return true;
   }
   return false;
+}
+
+/** The `properties` bag of a state record of unknown shape, `{}` when it has none. */
+function recordPropertiesOf(record: unknown): unknown {
+  if (record === null || typeof record !== 'object') return {};
+  return Object.hasOwn(record, 'properties') ? (record as { properties?: unknown }).properties : {};
 }
 
 /**
@@ -696,6 +703,8 @@ export async function resolveStateSecretExpressions(
   if (!containsDynamicReference(props)) return props;
   const { secretPaths, onUnresolved, producerRegions, logicalId, consumerRegion } = options;
   const recordedRegions = recordedReferenceRegions(options.record);
+  // The record's `properties`, never `observedProperties`: see `recordedLiteralsAt`.
+  const recordedProperties = recordPropertiesOf(options.record);
   const ctx: ResolverContext = {
     template: { Resources: {} },
     resources: {},
@@ -748,7 +757,20 @@ export async function resolveStateSecretExpressions(
       // secrets map does NOT contain (a rotated-away previous version, an
       // out-of-band edit): the value is unrecognisable but the POSITION is
       // still known to hold a secret.
-      if (carriesRecordedSecret(resolved, secrets)) secretPaths?.add(path);
+      //
+      // go-to-k/cdkd#7353: except where the resolved leaf IS a plain literal
+      // the record's `properties` holds at this path, and that position of
+      // `properties` spells no reference. An earlier `--accept` or
+      // `refresh-observed` stored the declared `postgresql` as
+      // `{{resolve:...}}ql` (the username `postgres` inside it); marking it
+      // printed `***` for a public value and refused `--accept`, while the
+      // value it resolves to is already in the record in the clear.
+      if (
+        carriesRecordedSecret(resolved, secrets) &&
+        !holdsRecordedLiteral(recordedProperties, path, resolved)
+      ) {
+        secretPaths?.add(path);
+      }
       return resolved;
     }
     if (Array.isArray(v)) {

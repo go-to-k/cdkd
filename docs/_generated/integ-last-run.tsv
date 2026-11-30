@@ -157,7 +157,7 @@ docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 f
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-11-29T10:57:23Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-ecs-capacity-association	2026-11-29T11:38:14Z	PASS	177	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-revert	2026-11-29T17:44:20Z	PASS	892	verify.sh	rc ok, orph clean (#7298)
+drift-revert	2026-11-30T08:37:13Z	PASS	947	verify.sh	rc ok, orph clean (#7353)
 drift-revert-arrays	2026-11-29T13:05:18Z	PASS	396	verify.sh	PR7282 561d0f53c us-east-1 rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -530,7 +530,7 @@ sdk-to-cc-autoroute	2026-11-29T11:15:28Z	PASS	207	verify.sh	rc ok, orph clean; #
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-11-29T09:33:01Z	PASS	1042	verify.sh	rc ok, orph clean; #7208 full sweep
-secret-substring-literal	2026-11-30T06:18:01Z	PASS	180	verify.sh	rc ok, orph clean; drift report arm (#7351)
+secret-substring-literal	2026-11-30T08:37:13Z	PASS	230	verify.sh	rc ok, orph clean; observed re-spelling arm (#7353)
 secrets-array-nested	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 secrets-dynamic-ref	2026-11-29T20:15:47Z	PASS	751	verify.sh	#7330 2e217ae71 rc ok, orph clean
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)

@@ -6,6 +6,7 @@ import {
 import { isDeepStrictEqual } from 'node:util';
 import {
   dynamicReferenceTokens,
+  keepRecordedLiteralLeaves,
   mergeResolvedPairs,
   redactForState,
   spanNamesResolvableService,
@@ -231,12 +232,24 @@ export function recaptureMaskedBaseline(args: {
   // there is none in this empty-map pass, and the populated pass below is read
   // only at positions this one masked, where the walk refused to position
   // anything. Marking would change no answer.
-  const ordinary = redactForState(readback, {
+  const scanned = redactForState(readback, {
     provenance: 'state-baseline',
     secrets: new Map(),
     source: properties,
   });
-  if (!reproducesBaseline(ordinary, previous, admissible)) return undefined;
+  // go-to-k/cdkd#7353: an ordinary capture now keeps a literal the record
+  // holds in the clear where the value scan re-spelled it (`postgresql`
+  // around the username `postgres`, in a list AWS extended). A baseline an
+  // earlier binary wrote still holds the re-spelling, so either form
+  // reproduces it. This decides only WHETHER masks may be replaced; the
+  // overlay below writes `previous` unchanged outside them.
+  const ordinary = keepRecordedLiteralLeaves(readback, scanned, properties);
+  if (
+    !reproducesBaseline(ordinary, previous, admissible) &&
+    (ordinary === scanned || !reproducesBaseline(scanned, previous, admissible))
+  ) {
+    return undefined;
+  }
   // The same readback, with the record's own references resolved. Still the
   // fail-closed rules: a populated map is not evidence that every plaintext in
   // the readback is covered (a rotated secret is not in it).

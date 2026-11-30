@@ -25,6 +25,8 @@
 #      clean.
 #   4b. `cdkd drift` after an out-of-band Description change reports the
 #      literal as the state side (issue #7351), `--revert` restores it.
+#   4c. An observed copy already re-spelled as the reference is reported as the
+#      literal (not `***`) and `state refresh-observed` rewrites it (#7353).
 #   5. Destroy; assert the secret and parameter are gone, the state file is
 #      removed and the state bucket's object versions are swept (the seeded
 #      state held the secret's username token; the secret is generated).
@@ -179,6 +181,22 @@ seed_mangled() {
     *) echo "FAIL: seeding the mangled Description did not stick" >&2; return 1 ;;
   esac
 }
+seed_observed_mangled() { # the pre-#7353 spelling in observedProperties only
+  local state token seeded
+  state="$(state_json)" || return 1
+  token="$(printf '%s' "${state}" | jq -r '.resources.Param.properties.Value // ""')" || return 1
+  case "${token}" in
+    '{{resolve:secretsmanager:'*) : ;;
+    *) echo "FAIL: seed: Param.properties.Value is not a secretsmanager reference (got '${token}')" >&2; return 1 ;;
+  esac
+  seeded="$(printf '%s' "${state}" | jq --arg m "engine aurora-${token}ql" '
+    .resources.Param.observedProperties.Description = $m')" || return 1
+  printf '%s\n' "${seeded}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null || return 1
+  case "$(param_field .observedProperties.Description)" in
+    "engine aurora-{{resolve:secretsmanager:"*"}}ql") : ;;
+    *) echo "FAIL: seeding the mangled observed Description did not stick" >&2; return 1 ;;
+  esac
+}
 assert_descriptions_literal() { # usage: assert_descriptions_literal "<phase>"
   assert_eq "$1 Param properties.Description" "${LITERAL}" "$(param_field .properties.Description)"
   # observedProperties may legitimately be absent; when present it must be the literal too.
@@ -324,6 +342,28 @@ DRIFT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
 assert_eq "Phase 4b drift exit code after --revert (clean)" "0" "${DRIFT_RC}"
 echo "    drift reported the literal, --revert restored it, drift is clean"
+
+# --- Phase 4c: an observed baseline already re-spelled recovers (issue #7353) --
+# An earlier `--accept` / `refresh-observed` could leave the observed copy as
+# `engine aurora-{{resolve:...}}ql`, which made drift treat the position as a
+# secret and print `***` on both sides. Seed that, change the Description out of
+# band: drift must report the literal, and `state refresh-observed` must rewrite
+# the observed copy as the literal.
+echo "==> Phase 4c: a re-spelled observed baseline is reported and refreshed as the literal"
+seed_observed_mangled
+aws ssm put-parameter --name "${PARAM_NAME}" --value "${PARAM_VALUE}" --description "edited out of band again" \
+  --overwrite --region "${REGION}" >/dev/null
+DRIFT_RC=0
+DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || DRIFT_RC=$?
+assert_eq "Phase 4c drift exit code (drift detected)" "1" "${DRIFT_RC}"
+DRIFT_STATE_SIDE="$(jq -r '[.[].drifted[].changes[] | select(.path == "Description")] | if length == 1 then .[0].stateValue else "MISSING-\(length)" end' <<<"${DRIFT_JSON}")"
+assert_eq "Phase 4c drift report Description (state side, not masked)" "${LITERAL}" "${DRIFT_STATE_SIDE}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+assert_eq "Phase 4c live SSM Description (after --revert)" "${LITERAL}" "$(param_live_description)"
+seed_observed_mangled
+node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_eq "Phase 4c observed Description (after refresh-observed)" "${LITERAL}" "$(param_field .observedProperties.Description)"
+echo "    the re-spelled observed copy was reported as the literal and refreshed to it"
 
 # --- Phase 5: destroy --------------------------------------------------------
 echo "==> Phase 5: destroy"

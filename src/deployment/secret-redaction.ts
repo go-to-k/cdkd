@@ -189,6 +189,12 @@ export {
   staticTemplateText,
 } from './secret-redaction/redact-path.js';
 export { spanNamesResolvableService } from './secret-redaction/anchors.js';
+export {
+  recordedLiteralsAt,
+  holdsRecordedLiteral,
+  restoreRecordedLiterals,
+  keepRecordedLiteralLeaves,
+} from './secret-redaction/recorded-literals.js';
 export { liveMatchesUnresolvedTokenFrame } from './secret-redaction/unresolved-token-frame.js';
 export {
   type ScrubGenerationClaims,

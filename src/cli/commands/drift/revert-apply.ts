@@ -22,6 +22,7 @@ import {
 import { maskingRetryLogger } from '../../../deployment/masking-retry-logger.js';
 import {
   createSecretMasker,
+  keepRecordedLiteralLeaves,
   maskSecretsInText,
   redactForState,
   recordNoEchoAttributeValues,
@@ -432,15 +433,25 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             // is untouched. On the `properties` arm the redacted values
             // are discarded by the loop below, so the non-failing
             // constant there changes nothing.
+            //
+            // go-to-k/cdkd#7353: a narrowed list that no longer pairs with
+            // the baseline (AWS kept `upgrade` beside the reverted
+            // `postgresql`) is value-scanned, which re-spells a literal the
+            // record's `properties` hold in the clear; such a leaf is put
+            // back BEFORE the uncertified-path overlay below.
             keepBaselineAtUncertifiedPaths(
-              redactForState(delta, {
-                provenance:
-                  stateResource.observedProperties !== undefined
-                    ? 'state-baseline'
-                    : 'state-readback',
-                secrets: secrets,
-                source: revertBaseline,
-              }),
+              keepRecordedLiteralLeaves(
+                delta,
+                redactForState(delta, {
+                  provenance:
+                    stateResource.observedProperties !== undefined
+                      ? 'state-baseline'
+                      : 'state-readback',
+                  secrets: secrets,
+                  source: revertBaseline,
+                }),
+                stateResource.properties ?? {}
+              ),
               [...outcome.uncertifiedPaths, ...(outcome.noEchoParameterPaths ?? [])],
               revertBaseline
             )
