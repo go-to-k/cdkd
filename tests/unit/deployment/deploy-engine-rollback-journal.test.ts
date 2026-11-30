@@ -32,6 +32,8 @@ const deleteDeadline = (logicalId: string, type: string): ResourceTimeoutError =
   new ResourceTimeoutError(logicalId, type, 'us-east-1', 1_000, 'DELETE', 1_000);
 import { RESOURCE_NOT_FOUND, type CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
+import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
 import { ccAlreadyExistsError } from '../_aws-sdk-error.js';
 
 // No real AWS client: the create-only DescribeType prefetch reads the
@@ -127,11 +129,13 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     crossPrefixHolder?: (stackName: string) => Promise<unknown>;
     /** Extra `DeployEngine` options (go-to-k/cdkd#4690: `replace`). */
     engineOptions?: Record<string, unknown>;
+    /** The error a `failOn` create rejects with (go-to-k/cdkd#7367). */
+    failWith?: (logicalId: string) => Error;
   }) {
     const provider = {
       create: vi.fn().mockImplementation((logicalId: string) =>
         opts.failOn?.has(logicalId)
-          ? Promise.reject(new Error(`create failed: ${logicalId}`))
+          ? Promise.reject(opts.failWith?.(logicalId) ?? new Error(`create failed: ${logicalId}`))
           : Promise.resolve({ physicalId: `phys-${logicalId}`, attributes: {} })
       ),
       update: vi.fn().mockResolvedValue({ physicalId: 'phys-x', wasReplaced: false }),
@@ -380,6 +384,228 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       "B (AWS::S3::Bucket): the failed CREATE recorded no physical id, so 'cdkd rollback --revert-failed' " +
         'cannot address it — if it was partially created in AWS, delete it manually.'
     );
+  });
+
+  // go-to-k/cdkd#7367: a construct rename keeps an explicit name under a new
+  // logical id, and DynamoDB refuses the create natively. Nothing was created,
+  // so the journaled op records that verdict and the holder, and the settle
+  // says so instead of advising a manual delete of the stack's own table.
+  const renamedTableExpectedAdvice =
+    'TableB (AWS::DynamoDB::Table): AWS refused its create because another resource already holds its name, ' +
+    'so nothing was created and there is nothing of it to revert or delete. ' +
+    "This stack's TableA holds that name — a construct moved or renamed keeps its explicit name under a new " +
+    "logical id. Do not delete or import that resource: it is already this stack's. Keep the construct's " +
+    'old logical id, or give the new resource another name.';
+
+  // go-to-k/cdkd#7367 review (N6), through the engine's own wiring: a sibling
+  // holder this deploy left an unsettled mark on (seeded while the deploy
+  // runs, as a failed update of it would) is no holder. The case below,
+  // without the mark, is the control.
+  it('a create refused for a name a sibling with an unsettled mark holds journals no nameHeldBy', async () => {
+    const tableChange = {
+      logicalId: 'TableB',
+      changeType: 'CREATE',
+      resourceType: 'AWS::DynamoDB::Table',
+      desiredProperties: { TableName: 'my-named-table' },
+      propertyChanges: [],
+    } as unknown as ResourceChange;
+    let engineRef: { unsettledMarks: Map<string, Set<string>> } | undefined;
+    const engine = buildEngine({
+      changes: new Map([['TableB', tableChange]]),
+      deps: { TableB: [] },
+      failOn: new Set(['TableB']),
+      failWith: (logicalId) => {
+        engineRef!.unsettledMarks.set('TableA', new Set(['TableName']));
+        return new ProvisioningError(
+          `Failed to create DynamoDB table ${logicalId}: ResourceInUseException. AWS reports that it already exists.`,
+          'AWS::DynamoDB::Table',
+          logicalId,
+          undefined,
+          Object.assign(new Error('Table already exists: my-named-table'), {
+            name: 'ResourceInUseException',
+            $metadata: { httpStatusCode: 400 },
+          })
+        );
+      },
+      currentEtag: 'e0',
+      currentResources: {
+        TableA: {
+          physicalId: 'my-named-table',
+          resourceType: 'AWS::DynamoDB::Table',
+          properties: { TableName: 'my-named-table' },
+          attributes: {},
+          dependencies: [],
+        } as ResourceState,
+      },
+    });
+    engineRef = engine as unknown as { unsettledMarks: Map<string, Set<string>> };
+    await expect(engine.deploy(stackName, template)).rejects.toThrow();
+    const failed = journal.appendRollbackJournalSegment.mock.calls
+      .map((c) => c[2])
+      .flatMap((seg: { failedOperations: FailedOperation[] }) => seg.failedOperations)
+      .filter((op: FailedOperation) => op.logicalId === 'TableB');
+    expect(failed.length).toBeGreaterThan(0);
+    for (const op of failed) {
+      expect(op.nameTakenAtCreate).toBe(true);
+      expect(op).not.toHaveProperty('nameHeldBy');
+    }
+  });
+
+  // go-to-k/cdkd#7367 review (N6), the in-flight and started-unsettled arms:
+  // the name holder TableA has an UPDATE of its own in this deploy, still
+  // running (a) or already failed (b) when TableB's create is refused. Its
+  // record may no longer say what AWS holds, so it is no holder.
+  function siblingUpdateEngine(update: () => Promise<unknown>, createDelayMs: number) {
+    const tableB = {
+      logicalId: 'TableB',
+      changeType: 'CREATE',
+      resourceType: 'AWS::DynamoDB::Table',
+      desiredProperties: { TableName: 'my-named-table' },
+      propertyChanges: [],
+    } as unknown as ResourceChange;
+    const tableA = {
+      logicalId: 'TableA',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::DynamoDB::Table',
+      desiredProperties: { TableName: 'my-named-table', BillingMode: 'PAY_PER_REQUEST' },
+      currentProperties: { TableName: 'my-named-table' },
+      propertyChanges: [{ path: 'BillingMode', requiresReplacement: false }],
+    } as unknown as ResourceChange;
+    const engine = buildEngine({
+      changes: new Map([
+        ['TableA', tableA],
+        ['TableB', tableB],
+      ]),
+      deps: { TableA: [], TableB: [] },
+      noRollback: true,
+      currentEtag: 'e0',
+      currentResources: {
+        TableA: {
+          physicalId: 'my-named-table',
+          resourceType: 'AWS::DynamoDB::Table',
+          properties: { TableName: 'my-named-table' },
+          attributes: {},
+          dependencies: [],
+        } as ResourceState,
+      },
+    });
+    const provider = (
+      engine as unknown as {
+        providerRegistry: {
+          getProviderFor: () => { provider: { create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> } };
+        };
+      }
+    ).providerRegistry.getProviderFor().provider;
+    provider.update.mockImplementation(update);
+    provider.create.mockImplementation(
+      (logicalId: string) =>
+        new Promise((_resolve, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new ProvisioningError(
+                  `Failed to create DynamoDB table ${logicalId}: ResourceInUseException. AWS reports that it already exists.`,
+                  'AWS::DynamoDB::Table',
+                  logicalId,
+                  undefined,
+                  Object.assign(new Error('Table already exists: my-named-table'), {
+                    name: 'ResourceInUseException',
+                    $metadata: { httpStatusCode: 400 },
+                  })
+                )
+              ),
+            createDelayMs
+          )
+        )
+    );
+    return engine;
+  }
+
+  async function journaledTableB(engine: DeployEngine): Promise<FailedOperation[]> {
+    await expect(engine.deploy(stackName, template)).rejects.toThrow();
+    return journal.appendRollbackJournalSegment.mock.calls
+      .map((c) => c[2])
+      .flatMap((seg: { failedOperations: FailedOperation[] }) => seg.failedOperations)
+      .filter((op: FailedOperation) => op.logicalId === 'TableB');
+  }
+
+  it("(a) a holder whose own UPDATE is still in flight when the create is refused is no holder", async () => {
+    const engine = siblingUpdateEngine(
+      () => new Promise((resolve) => setTimeout(() => resolve({ physicalId: 'my-named-table', wasReplaced: false }), 200)),
+      0
+    );
+    const failed = await journaledTableB(engine);
+    expect(failed.length).toBeGreaterThan(0);
+    for (const op of failed) {
+      expect(op.nameTakenAtCreate).toBe(true);
+      expect(op).not.toHaveProperty('nameHeldBy');
+    }
+  });
+
+  it('(b) a holder whose own UPDATE started and failed before the refusal is no holder', async () => {
+    const engine = siblingUpdateEngine(() => Promise.reject(new Error('update failed: TableA')), 100);
+    const failed = await journaledTableB(engine);
+    expect(failed.length).toBeGreaterThan(0);
+    for (const op of failed) {
+      expect(op.nameTakenAtCreate).toBe(true);
+      expect(op).not.toHaveProperty('nameHeldBy');
+    }
+  });
+
+  it('a create AWS refused for a name the stack\'s own record holds journals the verdict and names the holder', async () => {
+    const tableChange = {
+      logicalId: 'TableB',
+      changeType: 'CREATE',
+      resourceType: 'AWS::DynamoDB::Table',
+      desiredProperties: { TableName: 'my-named-table' },
+      propertyChanges: [],
+    } as unknown as ResourceChange;
+    const collision = (logicalId: string): Error => {
+      const aws = Object.assign(new Error('Table already exists: my-named-table'), {
+        name: 'ResourceInUseException',
+        $metadata: { httpStatusCode: 400 },
+      });
+      return new ProvisioningError(
+        `Failed to create DynamoDB table ${logicalId}: ResourceInUseException. AWS reports that it already exists.`,
+        'AWS::DynamoDB::Table',
+        logicalId,
+        undefined,
+        aws
+      );
+    };
+    const engine = buildEngine({
+      changes: new Map([['TableB', tableChange]]),
+      deps: { TableB: [] },
+      failOn: new Set(['TableB']),
+      failWith: collision,
+      currentEtag: 'e0',
+      currentResources: {
+        TableA: {
+          physicalId: 'my-named-table',
+          resourceType: 'AWS::DynamoDB::Table',
+          properties: { TableName: 'my-named-table' },
+          attributes: {},
+          dependencies: [],
+        } as ResourceState,
+      },
+    });
+    await expect(engine.deploy(stackName, template)).rejects.toThrow();
+    const segments = journal.appendRollbackJournalSegment.mock.calls.map((c) => c[2]);
+    const failed = segments.flatMap((seg: { failedOperations: FailedOperation[] }) => seg.failedOperations);
+    expect(failed.length).toBeGreaterThan(0);
+    for (const op of failed) {
+      expect(op).toMatchObject({ logicalId: 'TableB', nameTakenAtCreate: true, nameHeldBy: 'TableA' });
+    }
+    const warns = (getLogger().warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+    const advice = warns.filter((m) => m.startsWith('TableB (AWS::DynamoDB::Table):'));
+    expect(advice).toEqual([
+      'TableB (AWS::DynamoDB::Table): AWS refused its create because another resource already holds its name, ' +
+        'so nothing was created and there is nothing of it to revert or delete. ' +
+        "This stack's TableA holds that name — a construct moved or renamed keeps its explicit name under a new " +
+        "logical id. Do not delete or import that resource: it is already this stack's. Keep the construct's " +
+        'old logical id, or give the new resource another name.',
+    ]);
+    expect(warns.join('\n')).not.toContain('partially created');
   });
 
   // go-to-k/cdkd#6106: an UPDATE that failed because its resource was deleted
@@ -766,7 +992,10 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
    * revert is skipped (issue #3203); B's CREATE fails. go-to-k/cdkd#7209: a
    * removal's DELETE never precedes a failure any more, so it is no vehicle.
    */
-  function skippedRevertEngine(extra: Map<string, ResourceChange> = new Map()): DeployEngine {
+  function skippedRevertEngine(
+    extra: Map<string, ResourceChange> = new Map(),
+    failWith?: (logicalId: string) => Error
+  ): DeployEngine {
     const aChange = {
       logicalId: 'A',
       changeType: 'UPDATE',
@@ -786,6 +1015,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       changes: new Map([['A', aChange], ['B', makeChange('B')], ...extra]),
       deps: { A: [], B: ['A', ...extra.keys()] },
       failOn: new Set(['B']),
+      ...(failWith !== undefined && { failWith }),
       noRollback: false,
       currentEtag: 'e0',
       currentResources: { A: prevA },
@@ -818,6 +1048,34 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     const warns = (getLogger().warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
     expect(warns.some((m) => m.includes('could not revert 1 operation(s)'))).toBe(true);
     expect(warns.some((m) => m.includes('The rollback journal keeps them.'))).toBe(true);
+  });
+
+  // go-to-k/cdkd#7367: the note printed AFTER a rollback that skipped a
+  // completed op (`rollback-after-failure.ts`) reads the same rule: a create
+  // AWS refused for a taken name with no holder of the stack's own asks to
+  // confirm the holder, never "if it was partially created".
+  it('a partial auto-rollback names a name-taken failed CREATE with the name-taken advice', async () => {
+    const engine = skippedRevertEngine(new Map(), (logicalId) =>
+      new ProvisioningError(
+        `Failed to create ${logicalId}: AWS reports that it already exists.`,
+        'AWS::S3::Bucket',
+        logicalId,
+        undefined,
+        Object.assign(new Error('Bucket already exists'), {
+          name: 'ResourceConflictException',
+          $metadata: { httpStatusCode: 409 },
+        })
+      )
+    );
+    await expect(engine.deploy(stackName, template)).rejects.toThrow();
+    const warns = (getLogger().warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('could not revert 1 operation(s)'))).toBe(true);
+    expect(warns.filter((m) => m.startsWith('B (AWS::S3::Bucket):'))).toEqual([
+      'B (AWS::S3::Bucket): AWS refused its create because another resource already holds its name, and cdkd ' +
+        'recorded no resource for it; the holder may still be one an earlier attempt of this create made ' +
+        'before its response was lost, so confirm who holds the name before deleting it.',
+    ]);
+    expect(warns.join('\n')).not.toContain('partially created');
   });
 
   it('auto-rollback that both FAILS and SKIPS an op keeps the segment without the skip warning', async () => {
@@ -2035,6 +2293,47 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       );
       expect(op.physicalIdRecoveredFromError).toBe(true);
       expect(op.pendingCloudControlRequest).toBeUndefined();
+    });
+
+    // go-to-k/cdkd#7367: "name taken, nothing created" rides only on a CREATE
+    // that recorded no resource. A collision whose provider also proved a
+    // created id, or whose Cloud Control wait was abandoned, journals none.
+    const collisionOf = (logicalId: string): ProvisioningError =>
+      new ProvisioningError(
+        `Failed to create ${logicalId}: AWS reports that it already exists.`,
+        'AWS::S3::Bucket',
+        logicalId,
+        undefined,
+        Object.assign(new Error('Bucket already exists'), {
+          name: 'ResourceConflictException',
+          $metadata: { httpStatusCode: 409 },
+        })
+      );
+
+    it('a name collision journals nameTakenAtCreate, and the engine-written op round-trips the journal parser (go-to-k/cdkd#7367)', async () => {
+      const op = await journaledB(collisionOf('B'));
+      expect(op.nameTakenAtCreate).toBe(true);
+      const body = JSON.stringify({
+        journalVersion: 1,
+        stackName,
+        region: 'us-east-1',
+        segments: [{ timestamp: 1, reason: 'deploy-failed', initialDeploy: false, operations: [], failedOperations: [op] }],
+      });
+      expect(parseRollbackJournal(body, stackName).segments[0]!.failedOperations![0]).toMatchObject({
+        logicalId: 'B',
+        nameTakenAtCreate: true,
+      });
+    });
+
+    it('a name collision that also proved a created id, or abandoned its Cloud Control wait, journals no nameTakenAtCreate (go-to-k/cdkd#7367)', async () => {
+      const created = await journaledB(markCreatedBeforeFailure(collisionOf('B'), 'B', 'AWS::S3::Bucket', 'b-1'));
+      expect(created.physicalIdRecoveredFromError).toBe(true);
+      expect(created).not.toHaveProperty('nameTakenAtCreate');
+      const pending = await journaledB(
+        markWaitAbandoned(collisionOf('B'), { requestToken: 'tok-7367', operation: 'CREATE' })
+      );
+      expect(pending.pendingCloudControlRequest?.requestToken).toBe('tok-7367');
+      expect(pending).not.toHaveProperty('nameTakenAtCreate');
     });
 
     it('a template with no DeletionPolicy journals none beside the token, and an odd token is not journaled', async () => {

@@ -1,4 +1,5 @@
 import { warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
+import { markCreateNameTaken } from './execute/name-taken-create.js';
 import {
   type DeployEngine,
   EMPTY_SECRETS,
@@ -527,17 +528,24 @@ export async function provisionResource(
     // returns the original by identity when nothing matched. Deliberately
     // AFTER `extractDeploymentEventError` above, which masks separately via
     // `recordEvent` and would otherwise mask twice for no benefit.
-    throw new ProvisioningError(
-      safeMsg`Failed to ${change.changeType.toLowerCase()} resource ${logicalId}`,
-      resourceType,
+    // go-to-k/cdkd#7367: the provider's error, not this wrap, says whether
+    // AWS refused the create for a taken name; the journal records it.
+    throw markCreateNameTaken(
+      new ProvisioningError(
+        safeMsg`Failed to ${change.changeType.toLowerCase()} resource ${logicalId}`,
+        resourceType,
+        logicalId,
+        stateResources[logicalId]?.physicalId,
+        error instanceof Error
+          ? maskSecretsInError(
+              error,
+              printingSecretsFor(engine.secretsRun, logicalId) ?? EMPTY_SECRETS
+            )
+          : undefined
+      ),
+      error,
       logicalId,
-      stateResources[logicalId]?.physicalId,
-      error instanceof Error
-        ? maskSecretsInError(
-            error,
-            printingSecretsFor(engine.secretsRun, logicalId) ?? EMPTY_SECRETS
-          )
-        : undefined
+      change.changeType
     );
   } finally {
     // Safety net for early-break paths (UPDATE skip, DeletionPolicy: Retain).

@@ -1739,6 +1739,7 @@
         "refactor-move",
         "remove-protection",
         "rename-refactor",
+        "renamed-named-table-create-advice",
         "rollback-same-id-recreate",
         "s3-event-notification",
         "schema-v14-to-v15-migration",
@@ -1855,6 +1856,10 @@
           "literal"
         ],
         "rename-refactor": [
+          "l2",
+          "literal"
+        ],
+        "renamed-named-table-create-advice": [
           "l2",
           "literal"
         ],
