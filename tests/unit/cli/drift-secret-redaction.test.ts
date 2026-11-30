@@ -1614,7 +1614,12 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
     const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
     expect(warned).toContain('could not revert');
     expect(warned).not.toContain(SECRET_PLAINTEXT);
-    expect(warned).toContain(SECRET_MASK);
+    // go-to-k/cdkd#7362: a refusal that is not the revert's own goes to the
+    // debug log (its remedy is a deploy-path one); it is masked there too.
+    const debugged = debugSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(debugged).toContain('is immutable');
+    expect(debugged).not.toContain(SECRET_PLAINTEXT);
+    expect(debugged).toContain(SECRET_MASK);
   });
 
   it('does not mark a PUBLIC reference secret-bearing on a sub-threshold substring match', async () => {
