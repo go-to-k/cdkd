@@ -84,6 +84,18 @@ def handler(event, context):
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
+    // A state machine whose execution outlives the destroy's start (issue
+    // #7420): Step Functions keeps it DELETING until the execution ends, and
+    // the destroy must not report it deleted (nor delete its role) before.
+    new sfn.StateMachine(this, 'LongRunStateMachine', {
+      definitionBody: sfn.DefinitionBody.fromChainable(
+        new sfn.Wait(this, 'WaitNinetySeconds', {
+          time: sfn.WaitTime.duration(cdk.Duration.seconds(90)),
+        })
+      ),
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
     // Outputs
     new cdk.CfnOutput(this, 'StateMachineArn', {
       value: stateMachine.stateMachineArn,

@@ -34,6 +34,9 @@ import type { Construct } from 'constructs';
  * wire shape is pinned by unit tests (see the PR body's recorded decision).
  * DocumentationVersion needs a DocumentationPart/Version resource pair and
  * stays unit-only for the same fixture-scope reason.
+ *
+ * go-to-k/cdkd#7366: a second stage, `UnnamedStage`, declares no StageName.
+ * CloudFormation generates one; cdkd refused the create before the fix.
  */
 export class ApigwStagePropsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -127,7 +130,15 @@ export class ApigwStagePropsStack extends cdk.Stack {
     stage.addDependency(logGroup);
     stage.addDependency(account);
 
+    // go-to-k/cdkd#7366: a stage WITHOUT a name, on the same deployment.
+    const unnamedStage = new apigateway.CfnStage(this, 'UnnamedStage', {
+      restApiId: api.ref,
+      deploymentId: deployment.ref,
+      description: 'cdkd #7366: no stage name declared',
+    });
+
     new cdk.CfnOutput(this, 'RestApiId', { value: api.ref });
     new cdk.CfnOutput(this, 'StageName', { value: stage.ref });
+    new cdk.CfnOutput(this, 'UnnamedStageName', { value: unnamedStage.ref });
   }
 }

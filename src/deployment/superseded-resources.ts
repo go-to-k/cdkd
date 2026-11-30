@@ -544,6 +544,7 @@ export async function deleteSupersededEntry(
           recordedNoEchoLeaves: record.noEchoLeaves,
           // go-to-k/cdkd#6309: a custom resource's Delete payload types.
           recordedTypedPayloadLeaves: record.typedPayloadLeaves,
+          recordedCustomResourceStackId: record.customResourceStackId, // #7400
           maskSecrets: input.maskSecrets,
           ...(input.maskStackSecretNames !== undefined && {
             maskStackSecretNames: input.maskStackSecretNames,

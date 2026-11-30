@@ -196,12 +196,16 @@ const REPLAYING_STATE_CREATE_CONTEXT: CreateContext = { replayingState: true };
 export function replayingStateCreateContext(
   secrets: RecordedSecretValues,
   // go-to-k/cdkd#6309: the restored record's custom-resource positions.
-  typedPayloadLeaves?: (string | number)[][]
+  typedPayloadLeaves?: (string | number)[][],
+  // go-to-k/cdkd#7400: the restored record's own request StackId, which the
+  // record it is rebuilt from carries; absent keeps the legacy value.
+  customResourceStackId?: string
 ): CreateContext {
   return {
     ...REPLAYING_STATE_CREATE_CONTEXT,
     maskSecrets: createSecretMasker(secrets),
     ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+    ...(customResourceStackId !== undefined && { customResourceStackId }),
   };
 }
 

@@ -7,7 +7,7 @@ import {
   IntrinsicResolutionRefusalError,
 } from '../../utils/error-handler.js';
 import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
-import { isSensitiveAttributeName, stringifyAttributeForLog } from '../../utils/stringify.js';
+import { isLogRedactedAttribute, stringifyAttributeForLog } from '../../utils/stringify.js';
 import {
   type AwsAccountInfo,
   type ResolverContext,
@@ -237,7 +237,8 @@ export function serveHealedAttribute(
   logicalId: string,
   attributeName: string,
   value: unknown,
-  context: ResolverContext
+  context: ResolverContext,
+  resourceType: string
 ): unknown {
   // Through the same note as every value served from the recorded bag. A
   // healer is contracted to drop masked keys and `usableHealedAttribute`
@@ -247,7 +248,7 @@ export function serveHealedAttribute(
   // log line (go-to-k/cdkd#3659), as every serving branch is.
   const noted = noteAttributeSecrecy(resolver, logicalId, attributeName, value, context);
   resolver.logger.debug(
-    `Resolved Fn::GetAtt from a re-read of AWS (the state record lacked it): ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context)), context, { structured: isStructured(value), redacted: isSensitiveAttributeName(attributeName) })}`
+    `Resolved Fn::GetAtt from a re-read of AWS (the state record lacked it): ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resourceType, attributeName) })}`
   );
   return noted;
 }
@@ -318,7 +319,14 @@ export async function constructWithStaleRecordHeal(
       resource.resourceType
     );
     if (readValue !== undefined) {
-      return serveHealedAttribute(resolver, logicalId, attributeName, readValue, context);
+      return serveHealedAttribute(
+        resolver,
+        logicalId,
+        attributeName,
+        readValue,
+        context,
+        resource.resourceType
+      );
     }
     return constructGuardedAttribute(
       resolver,
@@ -333,7 +341,14 @@ export async function constructWithStaleRecordHeal(
   };
   const healed = usableHealedAttribute(resolver, outcome, attributeName, resource.resourceType);
   if (healed !== undefined) {
-    return serveHealedAttribute(resolver, logicalId, attributeName, healed, context);
+    return serveHealedAttribute(
+      resolver,
+      logicalId,
+      attributeName,
+      healed,
+      context,
+      resource.resourceType
+    );
   }
   return constructGuardedAttribute(
     resolver,
@@ -561,7 +576,14 @@ export function healStaleShapeAttribute(
     if (healed !== undefined) {
       return {
         kind: 'served' as const,
-        value: serveHealedAttribute(resolver, logicalId, attributeName, healed, context),
+        value: serveHealedAttribute(
+          resolver,
+          logicalId,
+          attributeName,
+          healed,
+          context,
+          resource.resourceType
+        ),
       };
     }
     // Only Multi-AZ's secondary zone is proven stale by its absence; any
@@ -602,6 +624,13 @@ export function healMaskedOwnIdAttribute(
     const healed = usableHealedAttribute(resolver, outcome, attributeName);
     const producer = context.producerSecrets?.(logicalId);
     if (!isMaskedOwnIdCopy(resource, attributeName, stored, healed, producer)) return undefined;
-    return serveHealedAttribute(resolver, logicalId, attributeName, healed, context);
+    return serveHealedAttribute(
+      resolver,
+      logicalId,
+      attributeName,
+      healed,
+      context,
+      resource.resourceType
+    );
   })();
 }

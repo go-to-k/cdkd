@@ -127,6 +127,8 @@ const KNOWN_SCENARIOS: Record<string, string> = {
     'Cross-REGION `Fn::GetStackOutput` (cdkd-specific): a CONSUMER stack deployed in region Y reads a PRODUCER stack output from region X via the `Region` argument. Works same-account because the cdkd state bucket is account-scoped (not region-scoped) — the resolver reads `cdkd/{Producer}/{regionX}/state.json` from the same bucket the consumer state lives in. No CFn equivalent (CFn Exports are region-scoped).',
   'destroy-manifest-dependents':
     'Destroy along the cloud assembly\'s stack dependencies (issue #6115): a dependency that is NOT an `Fn::ImportValue` -- a `crossRegionReferences` strong reference (CDK\'s `Custom::CrossRegionExportWriter` / `Reader`) or an explicit `addDependency()` -- widens `cdkd destroy <producer>` to the deployed dependents and destroys them first; `-e` / `--exclusively` keeps to the named stacks, and two named stacks are destroyed dependent first.',
+  'destroy-targeted-region':
+    'Destroy acts only in the region it targets (issue #7430): a stack pinned to `env.region`, or an env-agnostic stack with a named `--region`, whose name has state only in ANOTHER region is skipped with a warning and that deployment is left untouched, as `cdk destroy` finds no stack there; destroying from the deployed region still removes it.',
   'multi-stack-importvalue-strong-ref':
     'Cross-stack `Fn::ImportValue` strong-reference + persistent exports index (schema v4 imports[]).',
   'cfn-fallback-cross-stack':

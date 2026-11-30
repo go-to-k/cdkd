@@ -331,6 +331,16 @@ nothing, use `cdkd state destroy '<child>'`.
   but is not a stack of this app (a nested stack, or another app's stack that
   shares the bucket) gets its own warning and is skipped. This applies when you
   pass it beside names that did match.
+- **A record of the name in another region.** A stack is destroyed only in the
+  region it targets: its `env.region`, or for an env-agnostic stack the region
+  you name with `--region` or `AWS_REGION`. When the name's only state is in
+  another region, that state belongs to another deployment (the same app
+  deployed per region, or a stack whose `env.region` you changed), so cdkd warns
+  and skips the stack without touching it, as `cdk destroy` finds no stack
+  there. To destroy that deployment, run destroy from an app targeting its
+  region, or use `cdkd state destroy <stack> --stack-region <region>`. An
+  env-agnostic stack with an inferred region (your profile or
+  `AWS_DEFAULT_REGION`) still destroys the name's only record wherever it is.
 
 ## Confirmation
 

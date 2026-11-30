@@ -16,7 +16,11 @@ import {
   type DeferredReadinessEntry,
   type ReadinessWait,
 } from '../../../src/provisioning/deferred-readiness.js';
-import { isInterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  isInterruptedWaitError,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { ProvisioningError, ResourceTimeoutError } from '../../../src/utils/error-handler.js';
 
 /**
@@ -30,6 +34,7 @@ const quietLogger = () => ({ info: vi.fn<LogFn>(), debug: vi.fn<LogFn>() });
 function makeRun(
   overrides: {
     interrupted?: () => boolean;
+    interruptCause?: () => 'user' | 'sibling-failure' | null;
     timeoutMs?: number;
     mask?: (logicalId: string, text: string) => string;
   } = {}
@@ -43,6 +48,7 @@ function makeRun(
       return { warnAfterMs: timeoutMs / 2, timeoutMs };
     },
     interrupted: overrides.interrupted ?? (() => false),
+    ...(overrides.interruptCause && { interruptCause: overrides.interruptCause }),
     ...(overrides.mask && { mask: overrides.mask }),
   });
   return { run, logger };
@@ -143,6 +149,60 @@ describe('DeferredReadinessRun (#6940)', () => {
     const error = await ready.catch((e: unknown) => e);
     expect(isInterruptedWaitError(error)).toBe(true);
     expect(seen?.aborted).toBe(true);
+  });
+
+  // go-to-k/cdkd#7404: the class stays an interrupt (the engine classifies
+  // both alike); the message names the cause.
+  it.each([
+    ['sibling-failure', /^Readiness wait for Lb aborted after another resource failed$/],
+    ['user', /^Readiness wait for Lb interrupted by user \(SIGINT\)$/],
+    [null, /^Readiness wait for Lb interrupted by user \(SIGINT\)$/],
+  ] as const)('an engine interrupt with cause %s is reported as such', async (cause, message) => {
+    deferredReadinessPoll.intervalMs = 5;
+    let interrupted = false;
+    const { run } = makeRun({ interrupted: () => interrupted, interruptCause: () => cause });
+    run.record(
+      'Lb',
+      'AWS::ElasticLoadBalancingV2::LoadBalancer',
+      'CREATE',
+      one(() => new Promise(() => undefined))
+    );
+    const ready = run.awaitReady('Lb', 'needed')!;
+    interrupted = true;
+    const error = await ready.catch((e: unknown) => e);
+    expect(isInterruptedWaitError(error)).toBe(true);
+    expect((error as Error).message).toMatch(message);
+  });
+
+  it('a Ctrl-C wins over a sibling-failure cause the engine recorded first', async () => {
+    deferredReadinessPoll.intervalMs = 5;
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    const baseline = process.listeners('SIGINT');
+    try {
+      let interrupted = false;
+      const { run } = makeRun({
+        interrupted: () => interrupted,
+        interruptCause: () => 'sibling-failure',
+      });
+      run.record(
+        'Lb',
+        'AWS::ElasticLoadBalancingV2::LoadBalancer',
+        'CREATE',
+        one(() => new Promise(() => undefined))
+      );
+      const ready = run.awaitReady('Lb', 'needed')!;
+      // The sibling failed first (cause latched), then the user pressed Ctrl-C.
+      interrupted = true;
+      for (const listener of process.listeners('SIGINT').filter((l) => !baseline.includes(l))) {
+        (listener as unknown as () => void)();
+      }
+      const error = await ready.catch((e: unknown) => e);
+      expect(isInterruptedWaitError(error)).toBe(true);
+      expect((error as Error).message).toMatch(/^Readiness wait for Lb interrupted by user \(SIGINT\)$/);
+    } finally {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+    }
   });
 
   it('is bounded by the resource type deadline', async () => {

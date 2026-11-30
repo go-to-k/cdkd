@@ -52,6 +52,7 @@ export async function recreateDestroyThenCreate(
     updateSecrets,
     recreateViaCcApi,
     typedPayloadLeaves,
+    customResourceStackId,
     sameStackDependents = [],
   }: ReplacementArmInput & {
     recreateViaCcApi: boolean;
@@ -143,6 +144,7 @@ export async function recreateDestroyThenCreate(
             recordedNoEchoLeaves: currentResource.noEchoLeaves,
             // go-to-k/cdkd#6309: a custom resource's Delete payload types.
             recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
+            recordedCustomResourceStackId: currentResource.customResourceStackId, // #7400
             ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
             // go-to-k/cdkd#2007: the bag the call logs under and the delete
             // error below is masked with.
@@ -302,6 +304,7 @@ export async function recreateDestroyThenCreate(
                 replaceProvider.create(logicalId, resourceType, replaceProps, {
                   maskSecrets: createSecretMasker(updateSecrets),
                   ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+                  ...(customResourceStackId !== undefined && { customResourceStackId }),
                 })
               ),
             logicalId,

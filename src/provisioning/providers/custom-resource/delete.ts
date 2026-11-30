@@ -256,7 +256,10 @@ export async function deleteImpl(
         ResourceProperties: this.stringifyProperties(payload, context?.recordedTypedPayloadLeaves),
       }),
       // See deletePathMasker (go-to-k/cdkd#2007, go-to-k/cdkd#4682).
-      deleteMask
+      deleteMask,
+      undefined,
+      // go-to-k/cdkd#7400: the StackId the resource was created with.
+      context?.recordedCustomResourceStackId
     );
 
     // Issue #2054: the handler RAN and said it did not delete. This arm used

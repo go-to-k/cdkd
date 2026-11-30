@@ -1397,6 +1397,10 @@ describe('provider secret-mask critic — CI wiring', () => {
       'needs a local AWS CLI source checkout (`--aws-root`), which no CI runner has',
     ],
     [
+      'audit:credential-attributes:check',
+      'a pure staleness check: CI already regenerates the table through `gen:all-matrices` and fails on the diff',
+    ],
+    [
       'audit:getatt-attributes:check',
       'a pure staleness check: CI already regenerates the table through `gen:all-matrices` and fails on the diff',
     ],

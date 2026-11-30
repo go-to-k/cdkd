@@ -100,7 +100,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **lambda-late-log-delivery.ts** - An invoked function's late log delivery re-creates its log group (#7272): `invokeLambda` opens a 15 s window for `/aws/lambda/<name>`, a deleted function carries it to its `LoggingConfig.LogGroup`, and that group's delete re-deletes a Lambda-shaped re-creation (no retention, no KMS) inside it. No window, no wait and no account lookup. Process-wide, keyed by account + region + name. A LEAF.
 
-- **delete-gone-wait.ts** - The wait after an accepted delete whose resource holds its NAME while deleting (Kinesis, Firehose, DynamoDB, RDS proxy/endpoint; #3872). The delete was ACCEPTED, so a cap, Ctrl-C or unreadable status warns and RETURNS; only a caller-named TERMINAL status (Firehose `DELETING_FAILED`) throws (marked abandoned, record kept) — never on a first read alone.
+- **delete-gone-wait.ts** - The wait after an accepted delete whose resource holds its NAME while deleting (Kinesis stream/consumer, Firehose, DynamoDB, RDS proxy/endpoint, a state machine still executing; #3872, #7420). A cap, Ctrl-C or unreadable status warns and RETURNS; only a caller-named TERMINAL status (Firehose `DELETING_FAILED`) throws (marked abandoned, record kept).
 
 - **unsupported-types.ts** + **.generated.ts** - Pre-flight unsupported-type rejection; the generated half is the Tier 3 set (`NON_PROVISIONABLE`) from the provider-coverage JSON. `--allow-unsupported-types` routes named types through CC. Hand-written `SDK_PROVIDER_NON_PROVISIONABLE_TYPES` lists the REGISTERED `NON_PROVISIONABLE` types the audit drops from Tier 3; the CC auto-route reads both, per TYPE, via `hasNoCloudControlHandlers` (#3871).
 

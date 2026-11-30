@@ -85,7 +85,16 @@ export async function replaceDeleteFirstAndRecreate(
    * name it. A type replaced delete-first on a plain deploy
    * (`replacesDeleteFirst`) is no `--replace` fallback.
    */
-  order = 'the --replace delete-first fallback'
+  order = 'the --replace delete-first fallback',
+  /**
+   * The new resource's custom-resource Create inputs, which the caller records
+   * on the new record: go-to-k/cdkd#6309's typed positions and
+   * go-to-k/cdkd#7400's request StackId. Absent for any other type.
+   */
+  newResource: {
+    typedPayloadLeaves?: (string | number)[][] | undefined;
+    customResourceStackId?: string | undefined;
+  } = {}
 ): Promise<Awaited<ReturnType<ResourceProvider['create']>>> {
   // go-to-k/cdkd#5638: before the delete, which is what would lose the source.
   refuseRestoreFromItself(resourceType, replaceProps, currentResource.physicalId, logicalId, {
@@ -104,7 +113,15 @@ export async function replaceDeleteFirstAndRecreate(
     region: deps.stackRegion,
     provider: () => deps.providerRegistry().getProvider(resourceType),
   });
-  const createContext: CreateContext = { maskSecrets: createSecretMasker(secrets) };
+  const createContext: CreateContext = {
+    maskSecrets: createSecretMasker(secrets),
+    ...(newResource.typedPayloadLeaves !== undefined && {
+      typedPayloadLeaves: newResource.typedPayloadLeaves,
+    }),
+    ...(newResource.customResourceStackId !== undefined && {
+      customResourceStackId: newResource.customResourceStackId,
+    }),
+  };
   // go-to-k/cdkd#2007: the bag this deploy resolved plus the name bag, which
   // covers a physical id derived from a secret: the old resource's delete and
   // its final snapshot's lines log under it.
@@ -151,6 +168,7 @@ export async function replaceDeleteFirstAndRecreate(
           recordedNoEchoLeaves: currentResource.noEchoLeaves,
           // go-to-k/cdkd#6309: a custom resource's Delete payload types.
           recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
+          recordedCustomResourceStackId: currentResource.customResourceStackId, // #7400
           ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
           // go-to-k/cdkd#2007: the bag this deploy resolved, which the call
           // also logs under; the physical id can be a name it derives.

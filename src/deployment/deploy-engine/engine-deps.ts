@@ -66,6 +66,7 @@ export function rebaseline(
     region: this.stackRegion,
     budget: (resourceType, operation) => resourceDeadlineBudget(this, resourceType, operation),
     interrupted: () => this.interrupted,
+    interruptCause: () => this.interruptCause,
     // Read at wait time: `secretsRun` is replaced per deploy.
     mask: (logicalId, text) => maskForResource(this.secretsRun, logicalId, text),
   });

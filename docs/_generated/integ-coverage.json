@@ -12037,6 +12037,7 @@
         "destroy-failed-delete-keeps-dependencies",
         "destroy-interrupt",
         "destroy-manifest-deps",
+        "destroy-targeted-region",
         "diff-fail-on-destructive",
         "docdb-neptune",
         "drift-cc-read-only-props",
@@ -12269,6 +12270,9 @@
         "destroy-manifest-deps": [
           "l2",
           "literal"
+        ],
+        "destroy-targeted-region": [
+          "l2"
         ],
         "diff-fail-on-destructive": [
           "l2",

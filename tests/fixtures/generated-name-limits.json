@@ -312,6 +312,11 @@
       "apiMaxLength": 255,
       "apiSource": "CreateWorkflow Name"
     },
+    "AWS::ApiGateway::Stage": {
+      "nameProperty": "StageName",
+      "apiMaxLength": 128,
+      "apiSource": "CreateStage stageName (128 accepted, 129 refused: 'Stage name must be under 128 characters', measured 2026-12-01)"
+    },
     "AWS::KinesisFirehose::DeliveryStream": {
       "nameProperty": "DeliveryStreamName",
       "schemaMaxLength": 64,

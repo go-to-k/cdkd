@@ -1,7 +1,6 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
-import { canonicalizeRegion, derivePartitionAndUrlSuffix } from '../../../utils/aws-partition.js';
-import { LEGACY_STACK_ID_TAIL } from '../../../state/stack-id-tail.js';
-import { markNonRetryable } from '../../retryable-errors.js';
+import { derivePartitionAndUrlSuffix } from '../../../utils/aws-partition.js';
+import { stackIdArn } from '../stack-id-arn.js';
 import {
   AWS_NO_VALUE,
   type ResolverContext,
@@ -55,24 +54,14 @@ export async function resolvePseudoParameter(
       // stating, because the fold's own comment calls itself exhaustive and
       // that is true only WITHIN `constructAttribute`.
       //
-      // The tail is a UUID derived from the stack's instance id on a stack
-      // first written with schema v16+, as CloudFormation's is a per-stack
-      // UUID, and `cdkd` on every older record (go-to-k/cdkd#6170).
-      //
-      // go-to-k/cdkd#6705: a stack with a CloudFormation signal receiver
-      // answers that stack's real ARN instead.
-      const override = context?.stackIdOverride?.();
-      if (override !== undefined) return override;
-      const info = await getAccountInfo(resolver.resolverRegion);
-      // A refusal over a damaged record (a marker without a well-formed id)
-      // cannot change on a retry (#1889).
-      let tail: string;
-      try {
-        tail = context?.stackIdTail?.() ?? LEGACY_STACK_ID_TAIL;
-      } catch (error) {
-        throw error instanceof Error ? markNonRetryable(error) : error;
-      }
-      return `arn:${info.partition}:cloudformation:${canonicalizeRegion(info.region)}:${info.accountId}:stack/${context?.stackName ?? 'UnknownStack'}/${tail}`;
+      // The tail, the signal-receiver override and the refusal live in
+      // `stackIdArn`, shared with a custom resource's request `StackId`
+      // (go-to-k/cdkd#7400).
+      return stackIdArn(resolver, {
+        stackName: context?.stackName,
+        stackIdTail: context?.stackIdTail,
+        stackIdOverride: context?.stackIdOverride,
+      });
     }
 
     case 'AWS::URLSuffix':

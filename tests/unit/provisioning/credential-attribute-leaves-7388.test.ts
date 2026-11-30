@@ -52,10 +52,14 @@ describe('credentialAttributeLeavesOf (go-to-k/cdkd#7388)', () => {
       attributes: { Value: 'sk_us-east-1_streamkeyvalue', Arn: 'arn:aws:ivs:x' },
     };
     expect(credentialAttributeLeavesOf(record)).toEqual(['sk_us-east-1_streamkeyvalue']);
-    // A type-declared attribute counts at every depth, with the short floor.
+    // Below a type-declared attribute a member counts too, but only from the
+    // name-judged floor: it can be any value (go-to-k/cdkd#7391).
     expect(
-      credentialAttributeLeavesOf({ resourceType: 'AWS::IVS::StreamKey', attributes: { Value: { Part: ['abcd'] } } })
-    ).toEqual(['abcd']);
+      credentialAttributeLeavesOf({
+        resourceType: 'AWS::IVS::StreamKey',
+        attributes: { Value: { Part: ['abcd', 'nested-stream-key-0001'] } },
+      })
+    ).toEqual(['nested-stream-key-0001']);
   });
 
   it('skips the mask, short values and malformed containers', () => {

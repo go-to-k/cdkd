@@ -385,9 +385,10 @@ export class CustomResourceProvider implements ResourceProvider {
   resolveSyntheticStackId(
     logicalId: string,
     operation: string,
-    watch: InterruptWatch
+    watch: InterruptWatch,
+    recorded?: string
   ): Promise<string> {
-    return resolveSyntheticStackId.call(this, logicalId, operation, watch);
+    return resolveSyntheticStackId.call(this, logicalId, operation, watch, recorded);
   }
 
   wrapCaughtError(
@@ -475,7 +476,8 @@ export class CustomResourceProvider implements ResourceProvider {
     referenced?: {
       properties: Record<string, unknown>;
       previousProperties?: Record<string, unknown>;
-    }
+    },
+    recordedStackId?: string
   ): Promise<CfnCustomResourceResponse> {
     return invokeCustomResourceWithRetry.call(
       this,
@@ -484,7 +486,8 @@ export class CustomResourceProvider implements ResourceProvider {
       operation,
       buildRequest,
       mask,
-      referenced
+      referenced,
+      recordedStackId
     );
   }
 

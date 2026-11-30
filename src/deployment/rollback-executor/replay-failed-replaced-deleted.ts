@@ -250,7 +250,11 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
             op.logicalId,
             oldType,
             createProps(),
-            replayingStateCreateContext(secrets, prev.typedPayloadLeaves)
+            replayingStateCreateContext(
+              secrets,
+              prev.typedPayloadLeaves,
+              prev.customResourceStackId
+            )
           )
         )
       ),

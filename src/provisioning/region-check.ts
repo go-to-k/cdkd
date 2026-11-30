@@ -278,6 +278,14 @@ export interface DeleteContext extends SecretMaskingContext {
   recordedTypedPayloadLeaves?: readonly (readonly (string | number)[])[] | undefined;
 
   /**
+   * The record's `customResourceStackId` (go-to-k/cdkd#7400): the `StackId`
+   * a custom resource's `Create` was sent, which its `Delete` sends again.
+   * Threaded beside `recordedTypedPayloadLeaves`. ABSENT (a record an earlier
+   * cdkd wrote) sends the legacy synthetic `StackId` it was created under.
+   */
+  recordedCustomResourceStackId?: string | undefined;
+
+  /**
    * Today's values at the record's masked `recordedNoEchoLeaves`
    * coordinates (go-to-k/cdkd#4682), from a caller that holds the template:
    * `cdkd destroy` with the app, and a deploy's replacement delete of a

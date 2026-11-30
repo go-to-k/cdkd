@@ -410,6 +410,7 @@ export async function replaceFallbackFor(
           recordedNoEchoLeaves: currentResource.noEchoLeaves,
           // go-to-k/cdkd#6309: a custom resource's Delete payload types.
           recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
+          recordedCustomResourceStackId: currentResource.customResourceStackId, // #7400
           ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
           // go-to-k/cdkd#2007: the bag this deploy resolved, which the call
           // also logs under; the physical id can be a name it derives.
@@ -512,6 +513,8 @@ export async function replaceFallbackFor(
             deleteProvisionedBy: updateDecision.provisionedBy,
             deleteProperties: currentProps,
             secrets: updateSecrets,
+            // go-to-k/cdkd#7400: the rebuilt record CARRIES the old one's.
+            customResourceStackId: currentResource.customResourceStackId,
             change: fallbackNameChange,
             equalIdIsSameResource: !equalIdNamesDifferentResources({
               resourceType,
@@ -545,6 +548,10 @@ export async function replaceFallbackFor(
                   withCurrentResourceSecrets(updateSecrets, () =>
                     replProvider.create(logicalId, resourceType, replProps, {
                       maskSecrets: createSecretMasker(updateSecrets),
+                      // go-to-k/cdkd#7400: the rebuilt record CARRIES the old one's.
+                      ...(currentResource.customResourceStackId !== undefined && {
+                        customResourceStackId: currentResource.customResourceStackId,
+                      }),
                     })
                   ),
                 logicalId,

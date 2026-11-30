@@ -72,6 +72,7 @@ interface ResourceState {
   nameGenerationHigh?: number; // v13+: set by a rollback
   unsettledProperties?: string[]; // v14+: names a failed update had started changing (#5380)
   unsettledItems?: Record<string, string[]>; // v15+: item names its ACCEPTED calls added, per path under an unsettled name (#5498)
+  customResourceStackId?: string; // no bump: CR Create's StackId, re-sent; absent = legacy; unsafe to downgrade pre-v1 (#7400, #6441)
 }
 ```
 
@@ -117,11 +118,8 @@ Routing matrix (`ProviderRegistry.getProviderFor`):
 
 1. `Custom::*`, `AWS::CloudFormation::CustomResource` -> Custom Resource provider, `'sdk'`.
 2. Recorded `'cc-api'` (sticky) -> Cloud Control, UNLESS `wouldReturnToSdkProvider` lets it leave: rules 3-7 decide, flipping to `'sdk'`.
-3. SDK Provider, no SDK-unwired property after the `--allow-unsupported-properties` filter -> SDK Provider.
-4. SDK Provider, an SDK-unwired property NOT allowed -> Cloud Control.
-5. SDK Provider, every SDK-unwired property allowed -> SDK Provider (warn).
-6. No SDK Provider, Cloud Control supports the type -> Cloud Control.
-7. `--allow-unsupported-types` -> Cloud Control.
+3. SDK Provider -> it, unless (4) `--allow-unsupported-properties` leaves an SDK-unwired key -> Cloud Control; (5) allowed: warn.
+6. No SDK Provider -> Cloud Control if CC supports the type, or (7) `--allow-unsupported-types` names it.
 
 **Sticky**: no SDK Provider backfill moves a `'cc-api'` resource back. Exemptions, `--pin-cc-api`: [provisioning-sticky-routing.md](provisioning-sticky-routing.md). `--recreate-via-*` migrate by destroy + recreate.
 
