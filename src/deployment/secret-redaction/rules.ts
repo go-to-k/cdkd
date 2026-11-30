@@ -421,6 +421,16 @@ export interface PathSourceRules {
    * ABSENT means "no".
    */
   sourceIsTemplate?: boolean;
+  /**
+   * Is the bag known to be an OLDER generation than the source
+   * (go-to-k/cdkd#7441)? A record a failure or the automatic rollback left at
+   * the previous generation: a whole-token source leaf is then never written
+   * over a plain bag leaf (that is how a reference this deploy did not apply
+   * gets reported as applied); the leaf takes the value scan instead. Every
+   * other arm, the template-literal keep included, is unchanged.
+   * ABSENT means "no".
+   */
+  bagIsPreviousGeneration?: boolean;
 }
 
 /**
@@ -437,6 +447,15 @@ export const TEMPLATE_DERIVED_RULES: PathSourceRules = {
   trustAnyExpression: false,
   sourceIsSameGeneration: false,
   sourceIsTemplate: true,
+};
+
+/**
+ * {@link TEMPLATE_DERIVED_RULES} for a bag known to be the PREVIOUS generation
+ * of the template it is walked against (go-to-k/cdkd#7441).
+ */
+export const TEMPLATE_PREVIOUS_GENERATION_RULES: PathSourceRules = {
+  ...TEMPLATE_DERIVED_RULES,
+  bagIsPreviousGeneration: true,
 };
 
 /**

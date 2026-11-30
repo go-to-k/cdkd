@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { recordResolvedPair } from '../../../src/deployment/secret-redaction.js';
+import { markWrittenFromDeployedTemplate } from '../../../src/deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
@@ -276,11 +277,11 @@ describe('DeployEngine - a record the automatic rollback restored keeps its own 
         .deploy(stackName, { Resources: { Param: { Type: TYPE, Properties: desired } } })
         .catch(() => undefined);
 
+      expect(mockProvider.update, `noRollback=${noRollback}`).toHaveBeenCalled();
       const saved = mockStateBackend.saveState!.mock.calls.at(-1)?.[2] as StackState | undefined;
-      if (saved !== undefined) {
-        expect(saved.resources['Param']!.properties['Value'], `noRollback=${noRollback}`).toBe(OLD);
-        expect(JSON.stringify(saved)).not.toContain(SECRET);
-      }
+      expect(saved, `noRollback=${noRollback}`).toBeDefined();
+      expect(saved!.resources['Param']!.properties['Value'], `noRollback=${noRollback}`).toBe(OLD);
+      expect(JSON.stringify(saved)).not.toContain(SECRET);
     }
   });
 
@@ -304,6 +305,114 @@ describe('DeployEngine - a record the automatic rollback restored keeps its own 
 
     expect(mockProvider.update).toHaveBeenCalledTimes(2);
     expect(saved.resources['Param']!.properties['Value']).toBe(`port:${PIN_EXPR}`);
+  });
+
+  it('a template literal equal to a secret value stays as written on a record left at the previous generation', async () => {
+    // go-to-k/cdkd#6303 / #7037: a plain template literal coinciding with a
+    // secret's text is kept, never rewritten into the secret's reference (an
+    // RDS `Engine: postgres` beside the generated username `postgres`). That
+    // holds on the failure and rollback saves too.
+    const literals = { Description: `doc-${SECRET}`, Tier: SECRET };
+    for (const failUpdate of [false, true]) {
+      mockProvider.update!.mockReset();
+      if (failUpdate) mockProvider.update!.mockRejectedValue(new Error('AWS rejected the UPDATE'));
+      else mockProvider.update!.mockResolvedValue({ physicalId: 'param-phys', wasReplaced: false });
+      mockStateBackend.saveState!.mockClear();
+
+      const saved = await deployIntoReference(
+        { Name: '/hunt/p', Type: 'String', Value: OLD, ...literals },
+        { Name: '/hunt/p', Type: 'String', Value: EXPR, ...literals }
+      );
+
+      const props = saved.resources['Param']!.properties;
+      expect(props['Value'], `failUpdate=${failUpdate}`).toBe(OLD);
+      expect(props['Description'], `failUpdate=${failUpdate}`).toBe(`doc-${SECRET}`);
+      expect(props['Tier'], `failUpdate=${failUpdate}`).toBe(SECRET);
+    }
+  });
+
+  it('a record of a replayed id whose bag THIS deploy wrote is still positioned (a revert that failed)', async () => {
+    // The forward record stays when its revert fails; its bag is this deploy's
+    // resolution of the template, so a whole-token leaf takes the reference
+    // even where its plaintext is no needle of the map.
+    const engine = makeEngine();
+    engine.secretsRun.perResourceTemplateProps.set('Param', { Value: EXPR });
+    engine.secretsRun.perResourceResolvedType.set('Param', TYPE);
+    engine.secretsRun.perResourceSecrets.set('Param', new Map<string, string>());
+    engine.secretsRun.previousGenerationIds.add('Param');
+    const state = priorState({});
+    state.resources['Param']!.properties = markWrittenFromDeployedTemplate({
+      Value: 'resolved-elsewhere',
+    });
+
+    const persisted = engine.redactStateForPersist(state);
+
+    expect(persisted.resources['Param']!.properties['Value']).toBe(EXPR);
+  });
+
+  it('a kept orphan this deploy did not write keeps its own value', async () => {
+    const engine = makeEngine();
+    engine.secretsRun.perResourceTemplateProps.set('Param', {
+      Name: '/hunt/p',
+      Type: 'String',
+      Value: EXPR,
+    });
+    engine.secretsRun.perResourceResolvedType.set('Param', TYPE);
+    const secrets = new Map<string, string>([[SECRET, EXPR]]);
+    recordResolvedPair(secrets, EXPR, SECRET);
+    engine.secretsRun.perResourceSecrets.set('Param', secrets);
+    const state: StackState = {
+      ...priorState({ Name: '/hunt/p', Type: 'String', Value: SECRET }),
+      orphans: [
+        {
+          logicalId: 'Param',
+          orphanedAt: 1,
+          state: {
+            physicalId: 'param-kept',
+            resourceType: TYPE,
+            properties: { Name: '/hunt/p-kept', Type: 'String', Value: OLD },
+          },
+        },
+      ],
+    };
+
+    const persisted = engine.redactStateForPersist(state);
+
+    expect(persisted.orphans?.[0]?.state.properties['Value']).toBe(OLD);
+    expect(JSON.stringify(persisted)).not.toContain(SECRET);
+  });
+
+  it('a superseded OLD copy keeps its own value; the live record of the same id is still positioned', async () => {
+    // The replaced old copy is the previous generation whatever this deploy
+    // resolved for its logical id; a rollback taking it back restores it.
+    const engine = makeEngine();
+    const desired = { Name: '/hunt/p', Type: 'String', Value: EXPR };
+    engine.secretsRun.perResourceTemplateProps.set('Param', desired);
+    engine.secretsRun.perResourceResolvedType.set('Param', TYPE);
+    const secrets = new Map<string, string>([[SECRET, EXPR]]);
+    recordResolvedPair(secrets, EXPR, SECRET);
+    engine.secretsRun.perResourceSecrets.set('Param', secrets);
+    const state: StackState = {
+      ...priorState({ Name: '/hunt/p', Type: 'String', Value: SECRET }),
+      supersededResources: [
+        {
+          logicalId: 'Param',
+          supersededAt: 1,
+          state: {
+            physicalId: 'param-old',
+            resourceType: TYPE,
+            properties: { Name: '/hunt/p-old', Type: 'String', Value: OLD },
+          },
+        },
+      ],
+    };
+
+    const persisted = engine.redactStateForPersist(state);
+
+    expect(persisted.supersededResources?.[0]?.state.properties['Value']).toBe(OLD);
+    // The live record still takes the reference by position.
+    expect(persisted.resources['Param']!.properties['Value']).toBe(EXPR);
+    expect(JSON.stringify(persisted)).not.toContain(SECRET);
   });
 
   it('a successful update into the reference still persists the reference, never the plaintext', async () => {

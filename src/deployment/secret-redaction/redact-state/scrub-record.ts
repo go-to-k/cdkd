@@ -17,6 +17,12 @@ export interface ScrubGenerationClaims {
    * into `aurora-{{resolve:...}}ql` again.
    */
   readonly propertiesPositioned?: boolean;
+  /**
+   * `properties` is the PREVIOUS generation of `sourceProperties` (a record a
+   * failure or the automatic rollback left behind; go-to-k/cdkd#7441): it is
+   * positioned without a source reference written over a plain leaf.
+   */
+  readonly propertiesPreviousGeneration?: boolean;
 }
 
 /**
@@ -83,7 +89,9 @@ export function scrubResourceRecord<
             record.properties,
             secrets,
             sourceProperties,
-            'template-derived',
+            claims.propertiesPreviousGeneration === true
+              ? 'template-previous-generation'
+              : 'template-derived',
             propertiesClaimed
           );
   if (record.attributes) {

@@ -61,10 +61,27 @@ export class RollbackRegeneratedSecretStack extends cdk.Stack {
       },
     });
 
+    // A NAMED secret read by name: the parameter's template value is then the
+    // whole `{{resolve:secretsmanager:<name>:...}}` string, the shape #7441's
+    // save spelled over the restored value (a `Ref`-built `Fn::Join` is not).
+    // Created in every mode, so it exists before the parameter moves to it.
+    new secretsmanager.Secret(this, 'HoldSec', {
+      secretName: 'CdkdRollbackRegeneratedSecret-hold',
+      generateSecretString: {
+        secretStringTemplate: JSON.stringify({ username: 'hold' }),
+        generateStringKey: 'password',
+        excludePunctuation: true,
+      },
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
     const intoRef = mode === 'into-ref' || mode === 'into-ref-ok';
     const hold = new ssm.StringParameter(this, 'Hold', {
       parameterName: '/CdkdRollbackRegeneratedSecret/hold',
-      stringValue: intoRef ? secret.secretValueFromJson('password').unsafeUnwrap() : 'plain-v1',
+      stringValue: intoRef
+        ? cdk.SecretValue.secretsManager('CdkdRollbackRegeneratedSecret-hold', {
+            jsonField: 'password',
+          }).unsafeUnwrap()
+        : 'plain-v1',
     });
 
     if (mode === 'reader') {

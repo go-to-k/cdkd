@@ -90,6 +90,12 @@ hold_state_value() { # the Value the state record of the Hold parameter holds
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=Object.entries(JSON.parse(s).resources).find(([id,v])=>id.startsWith("Hold")&&v.resourceType==="AWS::SSM::Parameter");process.stdout.write(r?String(r[1].properties.Value):"")})'
 }
+hold_secret_password() { # the named Hold secret's password (kept in a variable, never printed)
+  local raw
+  raw="$(aws secretsmanager get-secret-value --secret-id CdkdRollbackRegeneratedSecret-hold --region "${REGION}" \
+    --query SecretString --output text)" || return 1
+  node -e 'process.stdout.write(JSON.parse(process.argv[1]).password)' "${raw}"
+}
 function_pw() { # the function's PW variable (kept in a variable, never printed)
   aws lambda get-function-configuration --function-name "${FN_NAME}" --region "${REGION}" \
     --query 'Environment.Variables.PW' --output text
@@ -101,6 +107,8 @@ cleanup() {
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws ssm delete-parameter --name "/CdkdRollbackRegeneratedSecret/hold" --region "${REGION}" >/dev/null 2>&1
+  aws secretsmanager delete-secret --secret-id CdkdRollbackRegeneratedSecret-hold \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   [ -n "${FN_NAME}" ] && aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${SECRET_ARN}" ] && aws secretsmanager delete-secret --secret-id "${SECRET_ARN}" \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
@@ -265,24 +273,30 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 echo "    OK: v4 deploy failed (rc=${DEPLOY_RC})"
-V4_PW="$(secret_password)"
+V4_PW="$(hold_secret_password)"
 if grep -qF -- "${V4_PW}" "${LOG_DIR}/deploy-v4.log"; then
   echo "FAIL: the deploy log carries the secret's plaintext" >&2
   exit 1
 fi
-# The premise: the forward update reached the parameter, and the rollback put
-# the plain value back.
+# The premise: the rollback restored the Hold parameter, which it does only
+# for an update that completed.
 if ! grep -qE 'Rollback: Hold[A-Za-z0-9]* restored successfully' "${LOG_DIR}/deploy-v4.log"; then
   echo "FAIL: premise not reproduced: the rollback did not restore the Hold parameter" >&2
   exit 1
 fi
-expect_eq "rolled-back Hold value in AWS" "$(hold_value)" "plain-v1"
-expect_eq "rolled-back Hold value in state (go-to-k/cdkd#7441)" "$(hold_state_value)" "plain-v1"
+# Plaintext checks first, and the value comparisons below print only
+# plain-v1 or yes/no: a regression must not print the secret.
 if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | grep -qF -- "${V4_PW}"; then
   echo "FAIL: the state record carries the secret's plaintext" >&2
   exit 1
 fi
 echo "    OK: state carries no plaintext"
+HOLD_LIVE="$(hold_value)"
+expect_eq "rolled-back Hold value in AWS is plain-v1" \
+  "$([ "${HOLD_LIVE}" = "plain-v1" ] && echo yes || echo no)" "yes"
+HOLD_STATE="$(hold_state_value)"
+expect_eq "rolled-back Hold value in state is plain-v1 (go-to-k/cdkd#7441)" \
+  "$([ "${HOLD_STATE}" = "plain-v1" ] && echo yes || echo no)" "yes"
 
 echo "==> Phase 4: the same change without the failing queue reaches AWS"
 ROLLBACK_SECRET_FAIL=into-ref-ok node "${LOCAL_DIST}" deploy "${STACK}" \
