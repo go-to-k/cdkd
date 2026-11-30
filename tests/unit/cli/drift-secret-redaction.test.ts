@@ -418,6 +418,40 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
     expect(output).not.toContain(SECRET_MASK);
   });
 
+  it('shows a declared literal that CONTAINS the secret text as written (issue #7351)', async () => {
+    // `properties` keeps the template's literal (#6303) and the observed
+    // baseline keeps the readback's copy of it, as the deploy persists them
+    // (measured: RDS `EnableCloudwatchLogsExports: ["postgresql"]` beside the
+    // generated username `postgres`). The report re-spelled both sides.
+    const literal = `${SECRET_PLAINTEXT}-suffix`;
+    const resource = lambdaResource({
+      FunctionName: 'fn',
+      LogTypes: [`${SECRET_PLAINTEXT}-suffix`],
+      Environment: { Variables: { SECRET_PASSWORD: SECRET_EXPR, PLAIN: 'ok' } },
+    });
+    resource.properties = { ...resource.properties, LogTypes: [literal] };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Consumer: resource }));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({
+        ...awsEnv(),
+        LogTypes: [literal, `${SECRET_PLAINTEXT}-edited`],
+      }),
+    });
+
+    const { output } = await runDrift(['TestStack', '--json']);
+
+    const payload = JSON.parse(output) as Array<{
+      drifted: Array<{ changes: Array<{ path: string; stateValue: unknown; awsValue: unknown }> }>;
+    }>;
+    expect(payload[0]!.drifted).toHaveLength(1);
+    const change = payload[0]!.drifted[0]!.changes.find((c) => c.path === 'LogTypes');
+    expect(change?.stateValue).toEqual([literal]);
+    // The readback's copy of the literal is shown; its other text is no
+    // recorded literal and is still redacted.
+    expect(change?.awsValue).toEqual([literal, `${SECRET_EXPR}-edited`]);
+  });
+
   it('treats a SecureString ssm reference as secret and a String one as public (issue #1901)', async () => {
     // Both references have the SAME spelling, so nothing but the resolver's
     // TYPE verdict can separate them — and drift has to inherit it on both
@@ -589,6 +623,37 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
   });
 
   // --- Defect 3: --accept --------------------------------------------------
+
+  it('--accept keeps a declared literal containing the secret text and records it (issue #7351)', async () => {
+    // The readback list no longer pairs with `properties`, so the
+    // `state-baseline` walk value-scans it: the literal used to be written as
+    // `{{resolve:...}}-suffix` and the accept warned that it was NOT recorded.
+    const literal = `${SECRET_PLAINTEXT}-suffix`;
+    const resource = lambdaResource({
+      FunctionName: 'fn',
+      LogTypes: [literal],
+      Environment: { Variables: { SECRET_PASSWORD: SECRET_EXPR, PLAIN: 'ok' } },
+    });
+    resource.properties = { ...resource.properties, LogTypes: [literal] };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Consumer: resource }));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({
+        ...awsEnv(),
+        LogTypes: [literal, 'upgrade', `${SECRET_PLAINTEXT}-edited`],
+      }),
+    });
+
+    await runDrift(['TestStack', '--accept', '--yes']);
+
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
+    const saved = mockSaveState.mock.calls[0]![2];
+    const observed = saved.resources['Consumer']!.observedProperties as { LogTypes: unknown };
+    expect(observed.LogTypes).toEqual([literal, 'upgrade', `${SECRET_EXPR}-edited`]);
+    expect(JSON.stringify(saved)).not.toContain(`${SECRET_PLAINTEXT}-edited`);
+    const warned = warnSpy.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(warned).not.toContain('was NOT recorded');
+  });
 
   it('--accept persists the {{resolve:...}} expression, never the AWS-current plaintext', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);

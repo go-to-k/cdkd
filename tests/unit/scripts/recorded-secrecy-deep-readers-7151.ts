@@ -68,6 +68,22 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "collects a tainted record's strings as log-mask needles, skipping only the mask itself: a wider `masked` would add fewer needles and mask LESS",
   },
+  "src/cli/commands/drift/redaction.ts#collect#mentionsDynamicReference(node)": {
+    count: 1,
+    why: "go-to-k/cdkd#7351: a hit EXCLUDES the string from the literals a report may put back, so a wider `masked` would only restore fewer",
+  },
+  "src/cli/commands/drift/redaction.ts#collect#mentionsMask(node)": {
+    count: 1,
+    why: "go-to-k/cdkd#7351: a hit EXCLUDES the string from the literals a report may put back; every NoEcho position holds the mask in `properties`, so none is ever a literal",
+  },
+  "src/cli/commands/drift/redaction.ts#restoreRecordedLiterals#mentionsDynamicReference(redacted)": {
+    count: 1,
+    why: "the value scan's OUTPUT, not a record: a hit lets a leaf back only when its original equals a plain string `properties` already holds at that path",
+  },
+  "src/cli/commands/drift/redaction.ts#restoreRecordedLiterals#mentionsMask(redacted)": {
+    count: 1,
+    why: "the value scan's OUTPUT, not a record: a hit keeps the mask, so a mask is never undone",
+  },
   "src/cli/commands/drift/redaction.ts#partitionMarkedMaskChanges#holdsMaskLeaf(change.stateValue)": {
     count: 1,
     why: "BOTH: reads the record's `noEchoLeaves` and `observedMaskedLeaves` coordinates already; the text narrows the split to changes whose state side is the mask, and the rest are still redacted",

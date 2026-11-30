@@ -616,7 +616,8 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     partitioned.kept,
     secrets,
     secretResolutionFailed ? seededSecretPaths : secretPaths,
-    maskSecretPaths
+    maskSecretPaths,
+    resource.properties ?? {}
   );
   // ONE field where issues #1914 / #2108 carried two booleans, and the
   // ordering is what the old `comparisonRefused = secretResolutionFailed`
