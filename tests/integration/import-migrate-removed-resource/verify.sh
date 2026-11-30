@@ -243,9 +243,11 @@ if [ -z "${SUMMARY}" ]; then
   exit 1
 fi
 echo "[verify] import ${SUMMARY}"
-if ! grep -q '^Summary: 6 imported (4 of them removed from the code' <<<"${SUMMARY}" \
+# Seven root rows: the two kept resources, the `Inner` nested-stack row and the
+# four removed ones (the nested child's rows are written with its own state).
+if ! grep -q '^Summary: 7 imported (4 of them removed from the code' <<<"${SUMMARY}" \
     || ! grep -q ' 0 not found' <<<"${SUMMARY}" || ! grep -q ' 0 failed' <<<"${SUMMARY}"; then
-  echo "[verify] FAIL: the import did not adopt the four removed resources beside the two kept ones (issue #7402)"
+  echo "[verify] FAIL: the import did not adopt the four removed resources beside the two kept ones and the nested stack row (issue #7402)"
   exit 1
 fi
 REMOVED_ROWS="$(grep -c "removed from the code after the last 'cdk deploy'" <<<"${PLAIN_IMPORT}" | tr -d '[:space:]' || true)"
