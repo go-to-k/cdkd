@@ -2144,6 +2144,11 @@
       "scenarios": []
     },
     {
+      "name": "lambda-vpc-pending-consumers",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "lambda-vpc-update-while-pending",
       "annotated": false,
       "scenarios": []
@@ -4692,6 +4697,7 @@
     "lambda-network-connector",
     "lambda-reserved-concurrency",
     "lambda-runtime-config",
+    "lambda-vpc-pending-consumers",
     "lambda-vpc-update-while-pending",
     "lambda-web-function-revision-replace",
     "launchtemplate-asg-inplace",

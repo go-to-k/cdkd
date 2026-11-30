@@ -51,6 +51,7 @@ import type {
 } from './types.js';
 import { isReplacementOrphan } from './plan.js';
 import type { ReplayFailedOperationsOptions } from './replay-failed-checks.js';
+import { awaitPendingLambdaFunctionsReferencedBy } from '../../provisioning/lambda-pending-functions.js';
 
 /** What both arms read from `replayFailedOperations`' iteration. */
 export interface ReplacedDeletedScope {
@@ -238,6 +239,8 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
       ? applyDefaultNameForFallback(op.logicalId, oldType, resolvedPrevProps)
       : resolvedPrevProps),
   });
+  // go-to-k/cdkd#7376: a Lambda function this process left Pending.
+  await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());
   const createResult = await createWithRollbackRetry(
     provider,
     () =>

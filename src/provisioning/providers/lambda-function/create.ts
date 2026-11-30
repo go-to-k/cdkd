@@ -39,6 +39,7 @@ import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadl
 import { generatedNameFor } from '../../resource-name.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
+import { notePendingLambdaFunction } from '../../lambda-pending-functions.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { functionAttributes } from './attributes.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -396,6 +397,18 @@ export async function create(
     // immediately before the synchronous Invoke). See PR #121 for the
     // bug report this addresses and the follow-up that moved the wait.
     // The TargetGroup's wait lives in `ELBv2Provider.waitForLambdaTargetsActive`.
+    //
+    // go-to-k/cdkd#7376: every other consumer AWS refuses while `Pending`
+    // (`AWS::Lambda::Version`, `AWS::Logs::SubscriptionFilter`, and any type
+    // not measured to accept it) waits in the deploy engine, through this note.
+    if (response.State === 'Pending') {
+      notePendingLambdaFunction(
+        this.lambdaClient,
+        logicalId,
+        createdFunctionName,
+        response.FunctionArn
+      );
+    }
     log.debug(`Successfully created Lambda function ${logicalId}: ${log.value(functionName)}`);
 
     return {
