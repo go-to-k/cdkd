@@ -7402,6 +7402,66 @@ describe('cdkd import', () => {
         }
       });
 
+      it('warns, never refuses, for a replaced removed row left because it references one that failed (#7402)', async () => {
+        const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-nested-settled-'));
+        try {
+          setupNestedReplacement(
+            tmpdirPath,
+            vi.fn(async (args: { logicalId: string; knownPhysicalId?: string }) => {
+              if (args.logicalId === 'Failer') throw new Error('AccessDenied');
+              return { physicalId: args.knownPhysicalId ?? 'none', attributes: {} };
+            })
+          );
+          writeFileSync(join(tmpdirPath, 'Child.nested.template.json'), JSON.stringify({ Resources: {} }));
+          // Doc (replaced, imports by its new id) names Failer, whose import fails.
+          mockGetCfnResourceTree.mockReset();
+          const tree = (docId: string): CfnStackResourceTree => ({
+            stackName: 'P',
+            physicalId: 'P',
+            resources: new Map([['Child', 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid']]),
+            nested: new Map([
+              [
+                'Child',
+                {
+                  stackName: 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid',
+                  physicalId: 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid',
+                  resources: new Map([
+                    ['Doc', docId],
+                    ['Failer', 'failer-id'],
+                  ]),
+                  nested: new Map(),
+                },
+              ],
+            ]),
+          });
+          mockGetCfnResourceTree
+            .mockResolvedValueOnce(tree('Child-Doc-OLD'))
+            .mockResolvedValueOnce(tree('Child-Doc-NEW'));
+          mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+            String(args[1]).includes(':stack/Child/')
+              ? {
+                  Resources: {
+                    Doc: { Type: 'AWS::SSM::Document', Properties: { Content: { Ref: 'Failer' } } },
+                    Failer: { Type: 'AWS::SNS::Topic' },
+                  },
+                }
+              : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+          );
+
+          await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+          const child = (
+            mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, unknown> }][]
+          ).find((c) => c[0] === 'P~Child')!;
+          expect(Object.keys(child[2].resources)).toEqual([]);
+          const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+          expect(warned).toContain('Doc (AWS::SSM::Document, Child-Doc-NEW) in P~Child was removed from the code');
+          expect(mockDeleteRetiredStack).toHaveBeenCalledWith('P', expect.anything(), 2);
+        } finally {
+          rmSync(tmpdirPath, { recursive: true, force: true });
+        }
+      });
+
       it('refuses the same way for a nested child row the code REMOVED (#7402)', async () => {
         const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-nested-replaced-'));
         try {

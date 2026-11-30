@@ -509,3 +509,64 @@ describe('dropRecordsHeldElsewhere (a resource moved between stacks)', () => {
     expect(String(d.logger.warn.mock.calls[0]![0])).toContain("'cdkd state orphan' and its --resource flag");
   });
 });
+
+describe('dropRecordsHeldElsewhere: which records it touches', () => {
+  const run = async (idx: ReturnType<typeof newMigrationRecordIndex>, state: unknown = { resources: { Old: {} } }) => {
+    const saveState = vi.fn(async () => '"e2"');
+    const lockManager = { acquireLock: vi.fn(async () => true), releaseLock: vi.fn(async () => undefined) };
+    const stateBackend = { getState: vi.fn(async () => state), saveState };
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    await dropRecordsHeldElsewhere({
+      index: idx,
+      rootStackName: 'P',
+      region: 'r',
+      stateBackend: stateBackend as never,
+      lockManager: lockManager as never,
+      owner: 'me',
+      logger: logger as never,
+    });
+    return { saveState, lockManager, logger };
+  };
+  const bucket = (logicalId: string): ImportRow => ({
+    logicalId,
+    resourceType: 'AWS::S3::Bucket',
+    outcome: 'imported',
+    physicalId: 'data',
+  });
+
+  it('leaves a record the same stack holds alone (the in-stack dedupe owns that)', async () => {
+    const idx = newMigrationRecordIndex();
+    registerStackRecords(idx, 'P~A', [bucket('New'), bucket('Old')], new Set(['Old']));
+    const { saveState, logger } = await run(idx, { state: { resources: { Old: {}, New: {} } }, etag: '"e1"' });
+    expect(saveState).not.toHaveBeenCalled();
+    expect(logger.info).not.toHaveBeenCalled();
+  });
+
+  it('keeps the FIRST stack that recorded a resource as its holder', async () => {
+    const idx = newMigrationRecordIndex();
+    registerStackRecords(idx, 'P~A', [bucket('New')], new Set());
+    // A later stack recording the same resource twice must not become the holder.
+    registerStackRecords(idx, 'P~B', [bucket('Also'), bucket('Old')], new Set(['Old']));
+    const { saveState } = await run(idx, { state: { resources: { Old: {}, Also: {} } }, etag: '"e1"' });
+    expect(saveState).toHaveBeenCalledWith('P~B', 'r', { resources: { Also: {} } }, { expectedEtag: '"e1"' });
+  });
+
+  it("rewrites the ROOT's record under the caller's lock, taking none", async () => {
+    const idx = newMigrationRecordIndex();
+    registerStackRecords(idx, 'P', [bucket('Old')], new Set(['Old']));
+    registerStackRecords(idx, 'P~Child', [bucket('New')], new Set());
+    const { saveState, lockManager } = await run(idx, { state: { resources: { Old: {} } }, etag: '"e1"' });
+    expect(lockManager.acquireLock).not.toHaveBeenCalled();
+    expect(lockManager.releaseLock).not.toHaveBeenCalled();
+    expect(saveState).toHaveBeenCalledWith('P', 'r', { resources: {} }, { expectedEtag: '"e1"' });
+  });
+
+  it('warns when the record to rewrite is gone', async () => {
+    const idx = newMigrationRecordIndex();
+    registerStackRecords(idx, 'P', [bucket('Old')], new Set(['Old']));
+    registerStackRecords(idx, 'P~Child', [bucket('New')], new Set());
+    const { saveState, logger } = await run(idx, null);
+    expect(saveState).not.toHaveBeenCalled();
+    expect(String(logger.warn.mock.calls[0]![0])).toContain('its state record is gone');
+  });
+});
