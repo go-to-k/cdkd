@@ -6,9 +6,10 @@
 #      MaxRetries / ExecutionProperty.MaxConcurrentRuns are synthed as STRINGS
 #      in the template; the provider must coerce them to numbers so the Glue
 #      SDK accepts them. Asserted via `aws glue get-job` returning real numbers.
-#   2. Crawler running-state delete handling (issue #6752, Phase 3a): a crawl
-#      is started right before the destroy and must be RUNNING; the destroy
-#      must stop it (the provider's debug line) and delete the crawler.
+#   2. Crawler running-state delete handling (issue #6752, Phase 3a): a
+#      background driver starts a crawl once the destroy takes the stack lock
+#      and must see it RUNNING before the delete reaches the crawler; the
+#      destroy must stop it (the provider's debug line) and delete the crawler.
 #   3. Trigger state-machine (unit-tested; the ON_DEMAND trigger create+delete
 #      is exercised here).
 #   4. Workflow Tags from a MAP shape reaching AWS — asserted via
@@ -164,13 +165,21 @@ PIPE_DB_TABLE_NAME="${LOWER}-in-pipe-db"
 # Assertion 13 (issue #4073): the tagged log group's name, as the stack sets it.
 TAGGED_LG_NAME="/cdkd-integ/${STACK}-tagged"
 # Phase 3a (issue #6752): the database the crawler writes to, which a crawl
-# creates outside the stack, and the destroy's --verbose log.
+# creates outside the stack, the destroy's --verbose log, and the crawl
+# driver's event log and PID (issue #7398).
 CRAWLER_DB_NAME="${LOWER}-crawler-db"
 DESTROY_LOG="${TMPDIR:-/tmp}/cdkd-6752-glue-destroy.$$.log"
+CRAWL_EVENTS="${TMPDIR:-/tmp}/cdkd-7398-glue-crawl.$$.log"
+CRAWL_DRIVER_PID=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  if [ -n "${CRAWL_DRIVER_PID}" ]; then
+    kill "${CRAWL_DRIVER_PID}" 2>/dev/null
+    wait "${CRAWL_DRIVER_PID}" 2>/dev/null
+    CRAWL_DRIVER_PID=""
+  fi
   local t
   for t in "${PIPE_TABLE_NAME}" "${DECOY_TABLE_NAME}" "${RENAME_TO}" "${SEP_TABLE_NAME}"; do
     aws glue delete-table --database-name "${TABLE_DB_NAME}" --name "${t}" \
@@ -215,7 +224,7 @@ cleanup() {
       echo "WARN: teardown sweep refused: STACK '${STACK}' is not this fixture's stack" >&2
       ;;
   esac
-  rm -f "${DESTROY_LOG}"
+  rm -f "${DESTROY_LOG}" "${CRAWL_EVENTS}"
   if [ -n "${STATE_BUCKET:-}" ] && [ "${destroy_rc}" -eq 0 ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -1107,41 +1116,64 @@ echo "    OK: removed Workflow / Trigger properties cleared in place, tags and a
 
 # --- Phase 3a: a RUNNING crawler at destroy time (go-to-k/cdkd#6752) -----
 # DeleteCrawler refuses a crawler mid-run (CrawlerRunningException); the
-# provider stops it, waits it out and retries. Start a crawl right before the
-# destroy and require it RUNNING, so the destroy meets that refusal.
-echo "==> Phase 3a: start the crawler so the destroy meets it RUNNING (issue #6752)"
-aws glue start-crawler --name "${CRAWLER_NAME}" --region "${REGION}"
-CRAWLER_STATE=""
-for _ in $(seq 1 30); do
-  CRAWLER_STATE="$(aws glue get-crawler --name "${CRAWLER_NAME}" --region "${REGION}" \
-    --query 'Crawler.State' --output text)"
-  [ "${CRAWLER_STATE}" = "RUNNING" ] && break
-  sleep 2
-done
-if [ "${CRAWLER_STATE}" != "RUNNING" ]; then
-  echo "FAIL: crawler ${CRAWLER_NAME} is '${CRAWLER_STATE}' after start-crawler, expected RUNNING" >&2
-  exit 1
-fi
-echo "    OK: crawler ${CRAWLER_NAME} is RUNNING as the destroy begins"
+# provider stops it, waits it out and retries. The destroy must meet that
+# refusal, so the crawl has to be RUNNING when the delete reaches the crawler.
+#
+# Issue #7398: a crawl started BEFORE the destroy raced it. The destroy spends
+# a variable time listing the shared state bucket's stacks before its first
+# delete (97 s in a run that FAILED, the tiny DynamoDB crawl having finished),
+# so the crawl is started by a background driver instead, once the destroy
+# prints its lock line. After that line it still re-reads state and runs one
+# more listing before the crawler (the first delete level) is reached: measured
+# 22 s and 55 s, while the passing run's crawl was still RUNNING 79 s after it
+# was confirmed. Should a
+# listing outlast the crawl, the driver starts it again whenever it reads
+# READY, until the delete's own debug line appears; then it stops, so it never
+# restarts a crawl the provider has just stopped.
+#
+# The driver writes one line per event to CRAWL_EVENTS (UTC times, comparable
+# with the destroy log's): `hook`, each crawler state it reads when the state
+# changes (suffixed `after-delete` if the delete line was already in the log
+# when the read returned), each start-crawler, and `delete-reached`.
+crawl_keepalive_driver() { # $1=destroy log  $2=hook line  $3=delete line  $4=event log
+  local log="$1" hook="$2" sentinel="$3" events="$4"
+  local state="" last="" err=""
+  until [ -s "${log}" ] && grep -qF "${hook}" "${log}"; do
+    sleep 0.5
+  done
+  printf '%s hook\n' "$(date -u +%H:%M:%S)" >>"${events}"
+  until grep -qF "${sentinel}" "${log}"; do
+    if state="$(aws glue get-crawler --name "${CRAWLER_NAME}" --region "${REGION}" \
+      --query 'Crawler.State' --output text 2>&1)"; then
+      if [ "${state}" != "${last}" ]; then
+        # Checked AFTER the read returned: no delete line here means the state
+        # was read before the destroy issued DeleteCrawler.
+        if grep -qF "${sentinel}" "${log}"; then
+          printf '%s %s after-delete\n' "$(date -u +%H:%M:%S)" "${state}" >>"${events}"
+        else
+          printf '%s %s\n' "$(date -u +%H:%M:%S)" "${state}" >>"${events}"
+        fi
+        last="${state}"
+      fi
+      if [ "${state}" = "READY" ]; then
+        if err="$(aws glue start-crawler --name "${CRAWLER_NAME}" --region "${REGION}" 2>&1 >/dev/null)"; then
+          printf '%s start-crawler\n' "$(date -u +%H:%M:%S)" >>"${events}"
+        else
+          printf '%s start-crawler refused: %s\n' "$(date -u +%H:%M:%S)" "${err}" >>"${events}"
+        fi
+      fi
+    else
+      printf '%s get-crawler failed: %s\n' "$(date -u +%H:%M:%S)" "${state}" >>"${events}"
+    fi
+    sleep 1
+  done
+  printf '%s delete-reached\n' "$(date -u +%H:%M:%S)" >>"${events}"
+  return 0
+}
 
-# --- Phase 3: destroy -------------------------------------------------
-# `--verbose` is load-bearing for Phase 3a's assertions: the stop is announced
-# at debug level.
-echo "==> Phase 3: destroy"
-DESTROY_RC=0
-node "${LOCAL_DIST}" destroy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" \
-  --force --verbose >"${DESTROY_LOG}" 2>&1 || DESTROY_RC=$?
-cat "${DESTROY_LOG}"
-DESTROY_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${DESTROY_LOG}")"
-if [ "${DESTROY_RC}" -ne 0 ]; then
-  echo "FAIL: destroy exited ${DESTROY_RC}; CrawlerRunningException lines in the log: $(grep -cF 'CrawlerRunningException' <<<"${DESTROY_PLAIN}" || true)" >&2
-  exit 1
-fi
-# The crawl was still running when the delete reached it, and the provider
-# stopped it. The sentinel (the delete's own first line) proves the debug
-# channel was captured, so a missing needle is never a quiet log.
+# The sentinel (the delete's own first debug line) is both the driver's stop
+# signal and, below, the proof that the debug channel was captured, so a
+# missing needle is never a quiet log.
 CRAWLER_LID="$(jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::Glue::Crawler") | .key] | if length == 1 then .[0] else empty end' <<<"${STATE}")"
 if [ -z "${CRAWLER_LID}" ]; then
   echo "FAIL: the deploy-time state holds no single AWS::Glue::Crawler record" >&2
@@ -1149,12 +1181,57 @@ if [ -z "${CRAWLER_LID}" ]; then
 fi
 CRAWLER_DELETE_SENTINEL="Deleting Glue Crawler ${CRAWLER_LID}: ${CRAWLER_NAME}"
 CRAWLER_STOP_NEEDLE="Glue Crawler ${CRAWLER_NAME} is running; stopping before delete and retrying"
+CRAWL_HOOK_LINE="Acquiring lock for stack ${STACK}"
+CRAWLER_STATE="$(aws glue get-crawler --name "${CRAWLER_NAME}" --region "${REGION}" \
+  --query 'Crawler.State' --output text)"
+if [ "${CRAWLER_STATE}" != "READY" ]; then
+  echo "FAIL: crawler ${CRAWLER_NAME} is '${CRAWLER_STATE}' before the destroy, expected READY (nothing has started it yet)" >&2
+  exit 1
+fi
+echo "==> Phase 3a: the crawl driver starts the crawler once the destroy takes the stack lock (issues #6752, #7398)"
+
+# --- Phase 3: destroy -------------------------------------------------
+# `--verbose` is load-bearing for Phase 3a: the driver keys on the delete's
+# debug line, and the stop is announced at debug level.
+echo "==> Phase 3: destroy"
+: >"${DESTROY_LOG}"
+: >"${CRAWL_EVENTS}"
+crawl_keepalive_driver "${DESTROY_LOG}" "${CRAWL_HOOK_LINE}" "${CRAWLER_DELETE_SENTINEL}" "${CRAWL_EVENTS}" &
+CRAWL_DRIVER_PID=$!
+DESTROY_RC=0
+node "${LOCAL_DIST}" destroy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force --verbose >"${DESTROY_LOG}" 2>&1 || DESTROY_RC=$?
+# Kill rather than wait: a driver still looping here never saw its hook or the
+# delete line, which the assertions below report.
+kill "${CRAWL_DRIVER_PID}" 2>/dev/null || true
+wait "${CRAWL_DRIVER_PID}" 2>/dev/null || true
+CRAWL_DRIVER_PID=""
+cat "${DESTROY_LOG}"
+echo "    crawl driver events (UTC):"
+sed 's/^/      /' "${CRAWL_EVENTS}"
+DESTROY_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${DESTROY_LOG}")"
+if [ "${DESTROY_RC}" -ne 0 ]; then
+  echo "FAIL: destroy exited ${DESTROY_RC}; CrawlerRunningException lines in the log: $(grep -cF 'CrawlerRunningException' <<<"${DESTROY_PLAIN}" || true)" >&2
+  exit 1
+fi
 if ! grep -qF "${CRAWLER_DELETE_SENTINEL}" <<<"${DESTROY_PLAIN}"; then
   echo "FAIL: the --verbose destroy log has no '${CRAWLER_DELETE_SENTINEL}' line: debug output was not captured or its wording changed" >&2
   exit 1
 fi
+if ! grep -qE '^[0-9:]+ hook$' "${CRAWL_EVENTS}"; then
+  echo "FAIL: issue #7398 — the destroy log has no '${CRAWL_HOOK_LINE}' line, so the crawl driver never started the crawl (the lock line was reworded)" >&2
+  exit 1
+fi
+if ! grep -qE '^[0-9:]+ RUNNING$' "${CRAWL_EVENTS}"; then
+  echo "FAIL: issue #7398 — the crawl driver never read the crawler RUNNING before the destroy reached it (see its events above): a fixture timing miss, not a verdict on the provider" >&2
+  exit 1
+fi
+# The crawl was still running when the delete reached it, and the provider
+# stopped it.
 if ! grep -qF "${CRAWLER_STOP_NEEDLE}" <<<"${DESTROY_PLAIN}"; then
-  echo "FAIL: issue #6752 — DeleteCrawler was not refused as running: the crawl ended before the destroy reached the crawler, so this arm did not meet the running-crawl blocker (or the stop line was reworded)" >&2
+  echo "FAIL: issue #6752 — DeleteCrawler was not refused as running: the destroy's delete went through without stopping a crawl (the driver's events above show the last state it read before the delete), or the stop line was reworded" >&2
   exit 1
 fi
 echo "    OK: the destroy stopped the running crawler and deleted it (issue #6752)"
