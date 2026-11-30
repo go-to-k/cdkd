@@ -297,6 +297,22 @@ assert_eq "Kinesis status after the redeploy" "ACTIVE" "$(kinesis_status)"
 assert_eq "Kinesis consumer status after the redeploy" "ACTIVE" "$(consumer_status)"
 echo "    both streams and the stream consumer ACTIVE again under the same names"
 
+# --- Phase 3a: remove the consumer, then re-add the same name at once (#7420)
+# A deregistered consumer stays DELETING for a few seconds and keeps its name
+# on the stream; RegisterStreamConsumer of that name is refused with
+# `already exists`. delete() must return only once it is gone.
+echo "==> Phase 3a: redeploy without the stream consumer"
+CDKD_SRD_PHASE=b CDKD_SRD_NO_CONSUMER=1 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_gone "Kinesis consumer ${NAME} still present (DELETING) when the removal deploy returned" \
+  aws kinesis describe-stream-consumer --stream-arn "$(stream_arn)" \
+  --consumer-name "${NAME}" --region "${REGION}"
+echo "==> Phase 3a: immediate redeploy re-adding the same consumer name"
+CDKD_SRD_PHASE=b node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_eq "Kinesis consumer status after the re-add" "ACTIVE" "$(consumer_status)"
+echo "    consumer was gone when the removal returned, and the same name re-registered"
+
 # --- Phase 3b: an in-place delivery stream update (issue #2613) ----------
 # Only the delivery stream's tag changes, so the redeploy reaches the Firehose
 # provider's update() and its recorded-region guard. CreateTimestamp pins that

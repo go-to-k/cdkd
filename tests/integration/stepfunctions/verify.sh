@@ -107,10 +107,17 @@ echo "==> Step 2: locate the state machine + Lambda"
 # field only, then take the first non-empty line with awk (exits 0 on no match
 # so pipefail does not abort the legitimate "not found" case).
 SM_ARN=$(aws stepfunctions list-state-machines --region "${REGION}" \
-  --query "stateMachines[?contains(name, '${STACK}')].stateMachineArn" \
+  --query "stateMachines[?contains(name, '${STACK}') && contains(name, 'ProcessorStateMachine')].stateMachineArn" \
   --output text | tr '\t' '\n' | awk 'NF{print; exit}')
 if [ -z "${SM_ARN}" ]; then
   echo "FAIL: no state machine found for ${STACK}" >&2
+  exit 1
+fi
+LONG_SM_ARN=$(aws stepfunctions list-state-machines --region "${REGION}" \
+  --query "stateMachines[?contains(name, '${STACK}') && contains(name, 'LongRunStateMachine')].stateMachineArn" \
+  --output text | tr '\t' '\n' | awk 'NF{print; exit}')
+if [ -z "${LONG_SM_ARN}" ]; then
+  echo "FAIL: no LongRunStateMachine found for ${STACK}" >&2
   exit 1
 fi
 FN_NAME=$(aws lambda list-functions --region "${REGION}" \
@@ -142,6 +149,18 @@ case "${SM_ROLE}" in
     ;;
 esac
 
+echo "==> Step 3b: start an execution that is still RUNNING when the destroy begins (issue #7420)"
+aws stepfunctions start-execution --state-machine-arn "${LONG_SM_ARN}" \
+  --region "${REGION}" --query executionArn --output text </dev/null
+EXEC_STATUS=$(aws stepfunctions list-executions --state-machine-arn "${LONG_SM_ARN}" \
+  --region "${REGION}" --status-filter RUNNING --query 'executions[].executionArn' --output text </dev/null \
+  | tr '\t' '\n' | awk 'NF' | wc -l | tr -d ' ')
+if [ "${EXEC_STATUS}" != "1" ]; then
+  echo "FAIL: expected 1 RUNNING execution on ${LONG_SM_ARN}, got '${EXEC_STATUS}'" >&2
+  exit 1
+fi
+echo "    OK: 1 RUNNING execution (a 90 s Wait)"
+
 echo "==> Step 4: destroy"
 set +e
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -154,6 +173,19 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   exit 1
 fi
 echo "    OK: destroy exited 0"
+
+# LOAD-BEARING (issue #7420): the destroy noticed the running execution and
+# waited, so the long-run state machine is ALREADY gone when destroy returns
+# (one probe, no polling window). Before the fix it sat DELETING for the rest
+# of the 90 s Wait while destroy reported it deleted and removed its role.
+if ! grep -q 'has running executions; waiting for it to be deleted' "${DEPLOY_LOG}"; then
+  echo "FAIL: destroy did not report waiting out the running execution" >&2
+  grep -n 'LongRunStateMachine' "${DEPLOY_LOG}" >&2 || true
+  exit 1
+fi
+assert_gone "LongRunStateMachine ${LONG_SM_ARN} still present (DELETING) when destroy returned" \
+  aws stepfunctions describe-state-machine --state-machine-arn "${LONG_SM_ARN}" --region "${REGION}"
+echo "    OK: destroy waited for the running execution; the state machine was gone on return"
 
 echo "==> Step 5: assert 0 orphans"
 assert_gone "state file still exists after destroy" \
