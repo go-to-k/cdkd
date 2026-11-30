@@ -10923,7 +10923,6 @@
           "literal"
         ],
         "import-migrate-removed-resource": [
-          "l1",
           "literal"
         ],
         "noecho-named-producer": [
@@ -11873,6 +11872,7 @@
         "cross-stack-secret-import",
         "drift-verbatim-readback",
         "iam-propagation-stress",
+        "import-migrate-removed-resource",
         "local-aws-emulator",
         "migrate-from-cfn",
         "replaced-queue-topic-failed-rollback",
@@ -11889,6 +11889,9 @@
           "literal"
         ],
         "iam-propagation-stress": [
+          "literal"
+        ],
+        "import-migrate-removed-resource": [
           "literal"
         ],
         "local-aws-emulator": [

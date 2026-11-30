@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as subs from 'aws-cdk-lib/aws-sns-subscriptions';
 import type { Construct } from 'constructs';
 
 /**
@@ -10,21 +11,24 @@ import type { Construct } from 'constructs';
  *
  * `cdk deploy` runs WITHOUT `CDKD_TEST_UPDATE` (v1): every resource below. The
  * migration and everything after it run WITH `CDKD_TEST_UPDATE=true` (v2), which
- * drops three of them, as the next `cdk deploy` would have deleted:
+ * drops four of them, as the next `cdk deploy` would have deleted:
  *
  *  - `RemovedTopic`, a plain topic (`DeletionPolicy` absent): the next deploy
  *    deletes it;
- *  - `RemovedSubscription`, which `Ref`s `KeptTopic` and `GetAtt`s `KeptQueue`,
- *    two resources v2 still declares: its deployed properties resolve against
- *    them, and the next deploy deletes it;
+ *  - an `SqsSubscription` of `KeptQueue` to `KeptTopic`: CDK emits the
+ *    `AWS::SNS::Subscription` (which `Ref`s the kept topic and `GetAtt`s the
+ *    kept queue, so its deployed properties resolve against them) and an
+ *    `AWS::SQS::QueuePolicy` it `DependsOn` -- two removed rows depending on
+ *    each other, which the next deploy deletes in that order;
  *  - `RetainedQueue`, `RemovalPolicy.RETAIN`: the next deploy drops its record
  *    and keeps it in AWS.
  *
- * The migration must adopt all three with their deployed definitions.
+ * The migration must adopt all four with their deployed definitions.
  *
  * covers: AWS::SNS::Topic
  * covers: AWS::SNS::Subscription
  * covers: AWS::SQS::Queue
+ * covers: AWS::SQS::QueuePolicy
  */
 export class ImportMigrateRemovedResourceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -41,11 +45,7 @@ export class ImportMigrateRemovedResourceStack extends cdk.Stack {
 
     if (!removed) {
       new sns.Topic(this, 'RemovedTopic', { topicName: name('plain') });
-      new sns.CfnSubscription(this, 'RemovedSubscription', {
-        topicArn: keptTopic.topicArn,
-        protocol: 'sqs',
-        endpoint: keptQueue.queueArn,
-      });
+      keptTopic.addSubscription(new subs.SqsSubscription(keptQueue));
       new sqs.Queue(this, 'RetainedQueue', {
         queueName: name('retained'),
         removalPolicy: cdk.RemovalPolicy.RETAIN,

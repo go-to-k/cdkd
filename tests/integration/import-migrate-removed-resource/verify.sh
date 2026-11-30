@@ -9,15 +9,18 @@
 #   1. Build cdkd; install the fixture's pinned aws-cdk.
 #   2. Pre-flight: no CloudFormation stack, no cdkd state, no named resource.
 #   3. `cdk deploy` WITHOUT CDKD_TEST_UPDATE (v1): two kept resources plus a
-#      topic, a subscription and a RETAIN queue the v2 code removes.
+#      topic, an SqsSubscription (subscription + queue policy it DependsOn)
+#      and a RETAIN queue the v2 code removes.
 #   4. `cdkd import --migrate-from-cloudformation --yes` WITH
-#      CDKD_TEST_UPDATE=true (v2). State must hold all five, the three removed
-#      ones with their DEPLOYED DeletionPolicy, and the run must name them as
-#      removed from the code and claim every resource for cdkd.
-#   5. `cdkd diff --json` shows exactly the three removals: the topic and the
-#      subscription WILL_DESTROY, the queue WILL_ORPHAN.
-#   6. `cdkd deploy`: the topic and subscription are gone from AWS, the queue
-#      still exists, none of the three is in state; the next diff is clean.
+#      CDKD_TEST_UPDATE=true (v2). State must hold all six, the four removed
+#      ones with their DEPLOYED DeletionPolicy and the subscription depending
+#      on the queue policy, and the run must name them as removed from the
+#      code and claim every resource for cdkd.
+#   5. `cdkd diff --json` shows exactly the four removals: the topic, the
+#      subscription and the queue policy WILL_DESTROY, the queue WILL_ORPHAN.
+#   6. `cdkd deploy`: the topic, subscription and queue policy are gone from
+#      AWS, the retained queue still exists, none of the four is in state; the
+#      next diff is clean.
 #   7. Delete the retained queue by API, `cdkd destroy --force`, and gone-probe
 #      every resource, the state file and the CloudFormation stack.
 set -euo pipefail
@@ -162,6 +165,24 @@ rows = json.load(open(sys.argv[1]))["StackResources"]
 subs = [r["PhysicalResourceId"] for r in rows if r["ResourceType"] == "AWS::SNS::Subscription"]
 print(subs[0] if len(subs) == 1 else "EXPECTED-ONE-SUBSCRIPTION-GOT-%d" % len(subs))
 ' "${WORK}/cfn-resources.json")"
+QUEUE_POLICY_ID="$(python3 -c '
+import json, sys
+rows = json.load(open(sys.argv[1]))["StackResources"]
+ids = [r["PhysicalResourceId"] for r in rows if r["ResourceType"] == "AWS::SQS::QueuePolicy"]
+print(ids[0] if len(ids) == 1 else "EXPECTED-ONE-QUEUE-POLICY-GOT-%d" % len(ids))
+' "${WORK}/cfn-resources.json")"
+case "${QUEUE_POLICY_ID}" in
+  EXPECTED-*) echo "[verify] FAIL: ${QUEUE_POLICY_ID}"; exit 1 ;;
+esac
+KEPT_QUEUE_URL="$(aws sqs get-queue-url --queue-name "${KEPT_QUEUE_NAME}" --region "${REGION}" --query QueueUrl --output text)"
+kept_queue_policy() {
+  aws sqs get-queue-attributes --queue-url "${KEPT_QUEUE_URL}" --attribute-names Policy \
+    --region "${REGION}" --query 'Attributes.Policy' --output text
+}
+if [ "$(kept_queue_policy)" = "None" ]; then
+  echo "[verify] FAIL: after cdk deploy the kept queue has no policy; the SqsSubscription premise does not hold"
+  exit 1
+fi
 case "${SUBSCRIPTION_ARN}" in
   arn:*:sns:*) ;;
   *) echo "[verify] FAIL: the subscription's physical id is '${SUBSCRIPTION_ARN}', expected an SNS subscription ARN"; exit 1 ;;
@@ -195,14 +216,14 @@ if [ -z "${SUMMARY}" ]; then
   exit 1
 fi
 echo "[verify] import ${SUMMARY}"
-if ! grep -q '^Summary: 5 imported (3 of them removed from the code' <<<"${SUMMARY}" \
+if ! grep -q '^Summary: 6 imported (4 of them removed from the code' <<<"${SUMMARY}" \
     || ! grep -q ' 0 not found' <<<"${SUMMARY}" || ! grep -q ' 0 failed' <<<"${SUMMARY}"; then
-  echo "[verify] FAIL: the import did not adopt the three removed resources beside the two kept ones (issue #7402)"
+  echo "[verify] FAIL: the import did not adopt the four removed resources beside the two kept ones (issue #7402)"
   exit 1
 fi
 REMOVED_ROWS="$(grep -c "removed from the code after the last 'cdk deploy'" <<<"${PLAIN_IMPORT}" | tr -d '[:space:]' || true)"
-if [ "${REMOVED_ROWS}" != "3" ]; then
-  echo "[verify] FAIL: the import plan marked ${REMOVED_ROWS} row(s) as removed from the code, expected 3"
+if [ "${REMOVED_ROWS}" != "4" ]; then
+  echo "[verify] FAIL: the import plan marked ${REMOVED_ROWS} row(s) as removed from the code, expected 4"
   exit 1
 fi
 if grep -q 'cdkd cannot adopt it' <<<"${PLAIN_IMPORT}"; then
@@ -229,8 +250,15 @@ expected = {
     sys.argv[4]: ("AWS::SQS::Queue", "Retain"),
 }
 problems = []
-if len(resources) != 5:
-    problems.append("state holds %d resources, expected 5" % len(resources))
+if len(resources) != 6:
+    problems.append("state holds %d resources, expected 6" % len(resources))
+policies = [k for k, v in resources.items() if v.get("resourceType") == "AWS::SQS::QueuePolicy"]
+if len(policies) != 1:
+    problems.append("expected one queue policy record, got %d" % len(policies))
+elif policies[0] not in by_id.get(sys.argv[3], (None, {}))[1].get("dependencies", []):
+    problems.append("the subscription record does not depend on the queue policy %s" % policies[0])
+elif resources[policies[0]].get("deletionPolicy") is not None:
+    problems.append("the queue policy records DeletionPolicy %r" % resources[policies[0]].get("deletionPolicy"))
 for physical_id, (resource_type, policy) in expected.items():
     if physical_id not in by_id:
         problems.append("no record for %s" % physical_id)
@@ -250,9 +278,9 @@ if [ "${STATE_VERDICT}" != "ok" ]; then
   echo "[verify] FAIL: ${STATE_VERDICT} (issue #7402)"
   exit 1
 fi
-echo "[verify] step 4 ok: state records the three removed resources with their deployed policies"
+echo "[verify] step 4 ok: state records the four removed resources with their deployed policies"
 
-echo "[verify] step 5: cdkd diff shows the three removals"
+echo "[verify] step 5: cdkd diff shows the four removals"
 set +e
 (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --json) > "${WORK}/diff1.json" 2>"${WORK}/diff1.err"
@@ -278,7 +306,7 @@ impacts = sorted(
 )
 print(" ".join(changes) + " | " + " ".join(impacts))
 ' "${WORK}/diff1.json")"
-EXPECTED_DIFF1="AWS::SNS::Subscription:DELETE AWS::SNS::Topic:DELETE AWS::SQS::Queue:DELETE | AWS::SNS::Subscription:WILL_DESTROY AWS::SNS::Topic:WILL_DESTROY AWS::SQS::Queue:WILL_ORPHAN"
+EXPECTED_DIFF1="AWS::SNS::Subscription:DELETE AWS::SNS::Topic:DELETE AWS::SQS::Queue:DELETE AWS::SQS::QueuePolicy:DELETE | AWS::SNS::Subscription:WILL_DESTROY AWS::SNS::Topic:WILL_DESTROY AWS::SQS::Queue:WILL_ORPHAN AWS::SQS::QueuePolicy:WILL_DESTROY"
 if [ "${DIFF1}" != "${EXPECTED_DIFF1}" ]; then
   tail -20 "${WORK}/diff1.err" >&2 || true
   echo "[verify] FAIL: after the migration cdkd diff reported '${DIFF1}' (exit ${DIFF_RC}); expected '${EXPECTED_DIFF1}' (issue #7402)"
@@ -293,6 +321,10 @@ assert_gone "removed topic ${REMOVED_TOPIC_ARN} still exists after cdkd deploy (
   aws sns get-topic-attributes --topic-arn "${REMOVED_TOPIC_ARN}" --region "${REGION}"
 assert_gone "removed subscription ${SUBSCRIPTION_ARN} still exists after cdkd deploy (issue #7402)" \
   aws sns get-subscription-attributes --subscription-arn "${SUBSCRIPTION_ARN}" --region "${REGION}"
+if [ "$(kept_queue_policy)" != "None" ]; then
+  echo "[verify] FAIL: the kept queue still holds the removed queue policy after cdkd deploy (issue #7402)"
+  exit 1
+fi
 if gone_probe aws sqs get-queue-url --queue-name "${RETAINED_QUEUE_NAME}" --region "${REGION}"; then
   echo "[verify] FAIL: cdkd deploy deleted the RETAIN queue ${RETAINED_QUEUE_NAME}; its deployed DeletionPolicy keeps it"
   exit 1
@@ -324,7 +356,7 @@ if [ "${DIFF2_COUNT}" != "0" ]; then
   echo "[verify] FAIL: after the deploy cdkd diff reported ${DIFF2_COUNT} change(s), expected none"
   exit 1
 fi
-echo "[verify] step 6 ok: topic and subscription deleted, retained queue kept, diff clean"
+echo "[verify] step 6 ok: topic, subscription and queue policy deleted, retained queue kept, diff clean"
 
 echo "[verify] step 7: delete the retained queue by API, then cdkd destroy --force"
 aws sqs delete-queue --queue-url "${RETAINED_QUEUE_URL}" --region "${REGION}"

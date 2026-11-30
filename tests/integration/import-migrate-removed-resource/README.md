@@ -16,20 +16,23 @@ next `cdkd deploy` deletes it, or keeps it in AWS when its deployed
 - Kept in both versions: an SNS topic and an SQS queue (fixed names
   `cdkd-integ-mig-removed-kept-<region>`).
 - Removed by `CDKD_TEST_UPDATE=true`: an SNS topic
-  (`cdkd-integ-mig-removed-plain-<region>`), an SNS subscription from the kept
-  topic to the kept queue, and an SQS queue with `RemovalPolicy.RETAIN`
+  (`cdkd-integ-mig-removed-plain-<region>`), an `SqsSubscription` of the kept
+  queue to the kept topic (a subscription and the queue policy it
+  `DependsOn`), and an SQS queue with `RemovalPolicy.RETAIN`
   (`cdkd-integ-mig-removed-retained-<region>`).
 
 ## Flow
 
-1. `cdk deploy` without `CDKD_TEST_UPDATE` (all five resources).
+1. `cdk deploy` without `CDKD_TEST_UPDATE` (all six resources).
 2. `cdkd import --migrate-from-cloudformation --yes` with
-   `CDKD_TEST_UPDATE=true`. State must hold all five, the removed queue with
-   `deletionPolicy: Retain`, and the plan must mark the three as removed.
-3. `cdkd diff --json` shows exactly three removals: the topic and the
-   subscription `WILL_DESTROY`, the queue `WILL_ORPHAN`.
-4. `cdkd deploy`: the topic and subscription are gone from AWS, the queue
-   still exists, and state holds only the kept two; the next diff is clean.
+   `CDKD_TEST_UPDATE=true`. State must hold all six, the removed queue with
+   `deletionPolicy: Retain`, the subscription depending on the queue policy,
+   and the plan must mark the four as removed.
+3. `cdkd diff --json` shows exactly four removals: the topic, the
+   subscription and the queue policy `WILL_DESTROY`, the queue `WILL_ORPHAN`.
+4. `cdkd deploy`: the topic, subscription and queue policy are gone from AWS,
+   the retained queue still exists, and state holds only the kept two; the
+   next diff is clean.
 5. The retained queue is deleted by API, then `cdkd destroy --force`; every
    resource, the state file and the CloudFormation stack are gone.
 
