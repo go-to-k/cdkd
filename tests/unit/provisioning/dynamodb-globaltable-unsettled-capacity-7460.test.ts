@@ -117,6 +117,8 @@ interface Live {
   localIndex?: { read: number; write: number };
   /** The us-west-2 index read is auto-scaled in its own region. */
   remoteIndexReadAutoScaled?: boolean;
+  /** A second live index `byH` the template declares no replica override for. */
+  undeclaredIndex?: boolean;
 }
 
 function serve(live: Live = {}): void {
@@ -136,6 +138,15 @@ function serve(live: Live = {}): void {
                   IndexStatus: 'ACTIVE',
                   ProvisionedThroughput: { ReadCapacityUnits: 2, WriteCapacityUnits: 1 },
                 },
+                ...(live.undeclaredIndex === true
+                  ? [
+                      {
+                        IndexName: 'byH',
+                        IndexStatus: 'ACTIVE',
+                        ProvisionedThroughput: { ReadCapacityUnits: 3, WriteCapacityUnits: 1 },
+                      },
+                    ]
+                  : []),
               ],
               DeletionProtectionEnabled: false,
             },
@@ -166,6 +177,17 @@ function serve(live: Live = {}): void {
                   WriteCapacityUnits: localIndex.write,
                 },
               },
+              ...(live.undeclaredIndex === true
+                ? [
+                    {
+                      IndexName: 'byH',
+                      IndexStatus: 'ACTIVE',
+                      KeySchema: [{ AttributeName: 'h', KeyType: 'HASH' }],
+                      Projection: { ProjectionType: 'ALL' },
+                      ProvisionedThroughput: { ReadCapacityUnits: 3, WriteCapacityUnits: 1 },
+                    },
+                  ]
+                : []),
             ],
             Replicas: [
               {
@@ -277,6 +299,30 @@ describe('GlobalTable unsettled capacity on a PROVISIONED table (go-to-k/cdkd#74
     expect(byRegion(live['Replicas'])['us-west-2']!['GlobalSecondaryIndexes']).toEqual(
       remote['GlobalSecondaryIndexes']
     );
+  });
+
+  it('readUnsettled reports only the replica indexes the record or template declares, and warns about none', async () => {
+    // A hand-written template declaring a replica override for byG only: byH
+    // is a real index, and the convergence must not tell the user to delete it.
+    serve({ undeclaredIndex: true });
+    const declared = structuredClone(RECORD);
+    (declared['GlobalSecondaryIndexes'] as unknown[]).push({
+      IndexName: 'byH',
+      KeySchema: [{ AttributeName: 'h', KeyType: 'HASH' }],
+      Projection: { ProjectionType: 'ALL' },
+      WriteProvisionedThroughputSettings: { WriteCapacityAutoScalingSettings: WRITE_AUTOSCALING },
+    });
+    const live = (await provider.readUnsettled(
+      TABLE,
+      'T',
+      TYPE,
+      new Set(['Replicas']),
+      declared,
+      declared
+    )) as Record<string, unknown>;
+
+    expect(byRegion(live['Replicas'])).toEqual(byRegion(RECORD['Replicas']));
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/byH|neither/);
   });
 
   it('the plain readCurrentState keeps the reported mode only: no capacity a written baseline lacks', async () => {

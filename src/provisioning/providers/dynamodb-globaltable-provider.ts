@@ -95,9 +95,9 @@ import {
   readTableIdIfExists,
   getAttribute,
   readUnsettled,
-  unsettledInTransition,
   readCurrentState,
 } from './dynamodb-globaltable/read.js';
+import { unsettledInTransition } from './dynamodb-globaltable/unsettled-transition.js';
 import {
   readReplicaSubSpecs,
   readReplicaPolicies,
