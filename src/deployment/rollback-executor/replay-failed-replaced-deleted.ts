@@ -43,7 +43,13 @@ import { refuseMarkedNoEchoRecreate } from './replay-noecho.js';
 import { createWithRollbackRetry, recordedPropertiesAfterReplayCreate } from './replay-retry.js';
 import { redactRollbackRecord, type ReplayResolvers } from './replay-secrets.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
-import type { FailedOperation, FailedOpReplayResult, RollbackExecutorContext } from './types.js';
+import type {
+  FailedOperation,
+  FailedOpActionKind,
+  FailedOpReplayResult,
+  RollbackExecutorContext,
+} from './types.js';
+import { isReplacementOrphan } from './plan.js';
 import type { ReplayFailedOperationsOptions } from './replay-failed-checks.js';
 
 /** What both arms read from `replayFailedOperations`' iteration. */
@@ -68,6 +74,54 @@ export interface ReplacedDeletedScope {
   newCopy: 'none' | 'pending' | 'left';
   /** Keeps `op` in the journal for a re-run. */
   keepPending: () => void;
+}
+
+/**
+ * go-to-k/cdkd#7340: the replacement orphans a failed-op replay deleted (or
+ * found gone), read by the failed UPDATE that re-creates their old resource.
+ * An orphan is journaled after its UPDATE, so the newest-first replay meets
+ * it first; one not met yet counts as pending.
+ */
+export class NewCopyTracker {
+  private readonly cleared = new Set<FailedOperation>();
+  private readonly failedOps: readonly FailedOperation[];
+  private readonly pending: ReadonlySet<FailedOperation>;
+
+  constructor(failedOps: readonly FailedOperation[], pending: ReadonlySet<FailedOperation>) {
+    this.failedOps = failedOps;
+    this.pending = pending;
+  }
+
+  /** After each op's arm: a replacement orphan its delete arm settled. */
+  noteOutcome(op: FailedOperation, action: FailedOpActionKind, skipped: boolean): void {
+    if (
+      (action === 'delete-failed-create' ||
+        action === 'delete-failed-create-with-final-snapshot') &&
+      isReplacementOrphan(op) &&
+      !this.pending.has(op) &&
+      !skipped
+    ) {
+      this.cleared.add(op);
+    }
+  }
+
+  /** What became of the new copy `op`'s replacement left. */
+  of(op: FailedOperation): ReplacedDeletedScope['newCopy'] {
+    const copies = this.failedOps.filter(
+      (s) =>
+        s !== op &&
+        isReplacementOrphan(s) &&
+        s.logicalId === op.logicalId &&
+        s.replacedPhysicalId === op.physicalId &&
+        !this.cleared.has(s)
+    );
+    if (copies.length === 0) return 'none';
+    return copies.some(
+      (s) => this.pending.has(s) || this.failedOps.indexOf(s) < this.failedOps.indexOf(op)
+    )
+      ? 'pending'
+      : 'left';
+  }
 }
 
 /** The replay's arm for either action. */
@@ -112,7 +166,7 @@ export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?:
   // resource that is gone.
   s.ctx.logger.warn(
     safeMsg`  Rollback: Skipping failed UPDATE of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — its replacement deleted the old resource ${mask(String(displayPhysicalId(op.previousState?.resourceType ?? op.resourceType, op.physicalId)))} before the new one's create failed, so there is nothing to revert` +
-      (keptNewCopy === undefined ? '' : ` (${keptNewCopy})`) +
+      (keptNewCopy === undefined ? '' : safeMsg` (${keptNewCopy})`) +
       (s.options.forDestroy === true
         ? '; the destroy drops its record with the stack'
         : '; state still records it, and a deploy whose template still replaces it creates it again')
