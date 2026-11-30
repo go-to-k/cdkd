@@ -847,7 +847,7 @@ describe('IAMRoleProvider', () => {
         ).rejects.toThrow(
           // go-to-k/cdkd#7360: a deploy leaves the role NO_CHANGE, so the
           // remedy re-creates it.
-          /Path cannot be reverted to \/other\/ .*never replaces the role MyStack-my-role\. Nothing was changed; re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again\.$/
+          /Path cannot be reverted to \/other\/ .*never replaces the role MyStack-my-role\. Nothing was changed; re-create it by deploying the stack without it and then with it again \(anything that references it has to come out with it\), or by destroying and re-deploying the stack \(which deletes every resource in the stack, with its data\)\.$/
         );
         expect(mockSend).not.toHaveBeenCalled();
       });

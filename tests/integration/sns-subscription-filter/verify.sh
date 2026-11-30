@@ -445,7 +445,7 @@ grep -q 'a drift revert never replaces a resource' <<<"${REFUSAL}" || { echo "FA
 # go-to-k/cdkd#7360: the remedy re-creates the resource. `cdkd deploy --replace`
 # changes nothing here (the template still matches state, so the deploy plans
 # no change for it), so neither the refusal nor the summary may name it.
-REMEDY='re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again'
+REMEDY='re-create it by deploying the stack without it and then with it again (anything that references it has to come out with it), or by destroying and re-deploying the stack (which deletes every resource in the stack, with its data)'
 grep -qF "${REMEDY}" <<<"${REFUSAL}" || { echo "FAIL: the refusal does not name the re-create remedy: ${REFUSAL}" >&2; exit 1; }
 [ -n "${REMEDY_SUMMARY}" ] || { echo "FAIL: the revert printed no 'cannot be reverted in place' summary line" >&2; exit 1; }
 grep -qF "${REMEDY}" <<<"${REMEDY_SUMMARY}" || { echo "FAIL: the summary does not name the re-create remedy: ${REMEDY_SUMMARY}" >&2; exit 1; }

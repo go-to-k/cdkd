@@ -28,11 +28,13 @@ import type { UpdateContext } from '../types/resource.js';
  * rejects (`deploy-engine/update-in-place.ts`). `--recreate-via-sdk-provider`
  * refuses a record not on Cloud Control and `--recreate-via-cc-api` would move
  * an SDK record onto Cloud Control (`recreate-targets/validate.ts`), so neither
- * re-creates it on its own route. Worded as the Cloud Control no-update-handler
- * arm in `cli/commands/drift/revert-apply.ts` words it.
+ * re-creates it on its own route. The one-resource remedy comes first: a
+ * stack destroy deletes every resource in the stack, data included.
  */
 export const REVERT_RECREATE_REMEDY =
-  're-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again';
+  're-create it by deploying the stack without it and then with it again (anything that references it ' +
+  'has to come out with it), or by destroying and re-deploying the stack (which deletes every resource in ' +
+  'the stack, with its data)';
 
 /** Whether this `update()` call is a `cdkd drift --revert`. */
 export function isDriftRevert(context: Pick<UpdateContext, 'desiredFromAwsReadback'> | undefined) {

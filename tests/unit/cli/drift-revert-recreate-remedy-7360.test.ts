@@ -154,7 +154,7 @@ const text = (spy: ReturnType<typeof vi.fn>): string =>
   spy.mock.calls.map((c) => renderLikeLogger(c)).join('\n');
 
 const REMEDY =
-  're-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again';
+  're-create it by deploying the stack without it and then with it again (anything that references it has to come out with it), or by destroying and re-deploying the stack (which deletes every resource in the stack, with its data)';
 
 describe('cdkd drift --revert names a remedy that re-creates an unrevertable resource (go-to-k/cdkd#7360)', () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;

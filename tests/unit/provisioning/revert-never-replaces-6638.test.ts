@@ -93,8 +93,9 @@ async function expectRefusal(
   // template still matches; the refusal names a remedy that re-creates it.
   expect(message).not.toContain('--replace');
   expect(message).toContain(
-    'Nothing was changed; re-create it by destroying and re-deploying the stack, ' +
-      'or by deploying the stack without it and then with it again'
+    'Nothing was changed; re-create it by deploying the stack without it and then with it again ' +
+      '(anything that references it has to come out with it), or by destroying and re-deploying ' +
+      'the stack (which deletes every resource in the stack, with its data)'
   );
 }
 
