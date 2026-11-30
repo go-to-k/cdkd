@@ -71,6 +71,8 @@ function withSandbox<T>(fn: (dir: string, run: (body: string) => number | null) 
         `    cat "$D/state" ;;\n` +
         `  start-crawler)\n` +
         `    echo start >>"$D/calls"\n` +
+        // instant-crawl: every crawl ends at once, so each read is READY again.
+        `    if [ -e "$D/instant-crawl" ]; then exit 0; fi\n` +
         `    if [ "$(cat "$D/state")" = READY ]; then echo RUNNING >"$D/state"\n` +
         `    else echo 'CrawlerRunningException' >&2; exit 254; fi ;;\n` +
         `esac\n`
@@ -264,13 +266,19 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
         // The harness exits at once, as a SIGKILLed verify.sh would, without
         // touching the stop file; the hook is already in the log, so a driver
         // that does not notice would start the crawler every second.
+        // Every crawl ends at once, so a driver that keeps going would start
+        // it on every iteration.
         writeFileSync(join(dir, 'log'), `x ${HOOK}...\n`);
+        writeFileSync(join(dir, 'instant-crawl'), '');
         const rc = run(
           `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" >/dev/null 2>&1 &\n` +
             `echo $! >"$D/pid"\n`
         );
         expect(rc).toBe(0);
         expect(awaitExit(dir, 10_000)).toBe(true);
+        // At most the one start a driver mid-iteration can still issue: it
+        // must not keep re-starting the crawler every second.
+        expect(startCalls(dir)).toBeLessThanOrEqual(1);
         expect(events(dir).at(-1)).toMatch(/ parent-gone$/);
       }),
     60_000

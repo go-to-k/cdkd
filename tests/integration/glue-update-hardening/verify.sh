@@ -184,7 +184,7 @@ stop_crawl_driver() {
       kill -0 "${CRAWL_DRIVER_PID}" 2>/dev/null || break
       sleep 0.5
     done
-    kill "${CRAWL_DRIVER_PID}" 2>/dev/null
+    kill -0 "${CRAWL_DRIVER_PID}" 2>/dev/null && kill "${CRAWL_DRIVER_PID}" 2>/dev/null
     exit 0 )
   wait "${CRAWL_DRIVER_PID:-0}" 2>/dev/null || true
 }
