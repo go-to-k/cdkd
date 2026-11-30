@@ -11,8 +11,11 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { planDeployedOnlyResources } from '../../../src/cli/commands/import/deployed-only.js';
 import {
   deployedPropertiesBlocker,
+  migrationNoEchoSources,
   overlayDeployedProperties,
+  readsMigrationNoEchoSource,
 } from '../../../src/cli/commands/import/deployed-properties.js';
+import { readsNoEchoSource } from '../../../src/deployment/secret-redaction.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ConsoleLogger } from '../../../src/utils/logger.js';
 
@@ -91,6 +94,30 @@ describe('the printed physical id of a deployed-only row (#7422)', () => {
   });
 });
 
+describe('echoing attributes read through a cycle (#7422, review round 1)', () => {
+  it('masks a row reading an attribute whose only route to the secret runs through an attribute read before it', () => {
+    const ssm = (value: unknown) => ({ Type: 'AWS::SSM::Parameter', Properties: { Value: value } });
+    const topic = (target: string) => ({
+      Type: 'AWS::SNS::Topic',
+      Properties: { TopicName: { 'Fn::GetAtt': [target, 'Value'] } },
+    });
+    const deployed = tpl({
+      ReadsA: topic('A'),
+      ReadsB: topic('B'),
+      A: ssm({ 'Fn::Join': ['-', [{ 'Fn::GetAtt': ['B', 'Value'] }, { 'Fn::GetAtt': ['C', 'Value'] }]] }),
+      B: ssm({ 'Fn::GetAtt': ['A', 'Value'] }),
+      C: ssm({ Ref: 'Secret' }),
+    });
+    const plan = planDeployedOnlyResources(
+      tpl({}, { Parameters: { Secret: { Type: 'String', NoEcho: true } } }),
+      deployed,
+      new Map(['ReadsA', 'ReadsB', 'A', 'B', 'C'].map((id) => [id, `${id}-${SECRET}`]))
+    );
+    const masked = Object.fromEntries(plan.adoptable.map((r) => [r.logicalId, r.idFromSecret]));
+    expect(masked).toEqual({ ReadsA: true, ReadsB: true, A: true, B: true, C: true });
+  });
+});
+
 describe('the deployed overlay over a NoEcho source (#7431)', () => {
   const base = tpl(
     {
@@ -139,6 +166,81 @@ describe('the deployed overlay over a NoEcho source (#7431)', () => {
         base
       )
     ).toBeUndefined();
+  });
+
+  it.each([
+    ['a moved list element', { L: ['a', { Ref: 'DbPassword' }] }, { L: [SECRET] }, 'L.1'],
+    [
+      'a renamed key',
+      { Variables: { PASSWORD_V2: { Ref: 'DbPassword' } } },
+      { Variables: { PASSWORD: SECRET } },
+      'Variables.PASSWORD_V2',
+    ],
+  ])('refuses %s whose deployed literal the code now reads from a NoEcho source', (_label, synthBag, deployedBag, path) => {
+    const reason = deployedPropertiesBlocker(deployedBag, synthBag, base, base);
+    expect(reason).toBe(
+      `the synthesized properties read a NoEcho value at ${path} where the deployed ones hold something else`
+    );
+  });
+
+  it.each([
+    [
+      'an edited Fn::Join around the same custom resource attribute',
+      { Url: { 'Fn::Join': ['', ['https://', { 'Fn::GetAtt': ['Cr', 'Endpoint'] }, '/v1']] } },
+      { Url: { 'Fn::Join': ['', ['https://', { 'Fn::GetAtt': ['Cr', 'Endpoint'] }, '/v2']] } },
+    ],
+    [
+      'another NoEcho read',
+      { V: { 'Fn::GetAtt': ['CrOld', 'Value'] } },
+      { V: { 'Fn::GetAtt': ['Cr', 'Value'] } },
+    ],
+    ['a read of an ordinary parameter', { V: { Ref: 'Stage' } }, { V: { Ref: 'DbPassword' } }],
+  ])('admits %s where the code now reads a NoEcho source: no literal to record', (_label, deployedBag, synthBag) => {
+    const deployed = tpl(
+      {
+        ...base.Resources,
+        CrOld: { Type: 'Custom::SecretMaker', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+      },
+      { Parameters: (base as unknown as { Parameters: unknown }).Parameters }
+    );
+    expect(deployedPropertiesBlocker(deployedBag, synthBag, base, deployed, new Set(['CrOld']))).toBeUndefined();
+  });
+
+  it('still refuses a dynamic reference inside a NoEcho read the code added', () => {
+    expect(
+      deployedPropertiesBlocker(
+        { Env: {} },
+        { Env: { X: { 'Fn::Sub': '{{resolve:secretsmanager:s}}-${DbPassword}' } } },
+        base,
+        base
+      )
+    ).toBe(
+      'the synthesized properties hold a dynamic reference at Env.X.Fn::Sub where the deployed ones do not'
+    );
+  });
+
+  it('reads a bag too deep to walk as a NoEcho source (fail-closed)', () => {
+    let deep: unknown = { Ref: 'Stage' };
+    for (let i = 0; i < 20000; i++) deep = { 'Fn::Join': ['', [deep]] };
+    const sources = migrationNoEchoSources(base, base);
+    expect(() => readsNoEchoSource(deep, sources)).toThrow(RangeError);
+    expect(readsMigrationNoEchoSource(deep, sources)).toBe(true);
+    expect(deployedPropertiesBlocker({ N: SECRET }, { N: deep }, base, base)).toBe(
+      'the synthesized properties read a NoEcho value at N where the deployed ones hold something else'
+    );
+  });
+
+  it('refuses a deployed literal nested deeper than the literal scan reads (fail-closed)', () => {
+    let deployedValue: unknown = SECRET;
+    for (let i = 0; i < 300; i++) deployedValue = { 'Fn::Join': ['', [deployedValue]] };
+    expect(
+      deployedPropertiesBlocker(
+        { N: deployedValue },
+        { N: { 'Fn::Join': ['', [{ Ref: 'DbPassword' }]] } },
+        base,
+        base
+      )
+    ).toBe('the synthesized properties read a NoEcho value at N where the deployed ones hold something else');
   });
 
   it("keeps a nested-stack row's synthesized Parameters, warned, when the deployed row passed a literal", () => {

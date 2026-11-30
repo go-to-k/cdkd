@@ -350,6 +350,9 @@ export function migrationNoEchoSources(
 ): NoEchoPositionSources {
   const rows = [section(synthTemplate, 'Resources'), section(deployedTemplate, 'Resources')];
   const visiting = new Set<string>();
+  // A verdict is final when it is true, or when no other attribute was being
+  // read (a cycle cut short below it reads false only on that path).
+  const known = new Map<string, boolean>();
   const sources: NoEchoPositionSources = {
     parameters: new Set([
       ...noEchoParameterNamesOf(synthTemplate),
@@ -370,17 +373,22 @@ export function migrationNoEchoSources(
         if (!hasOwn(properties as Record<string, unknown>, attribute)) continue;
         // A cycle between rows reads nothing more.
         const key = `${logicalId}\u0000${attribute}`;
-        if (visiting.has(key)) continue;
+        const verdict = known.get(key);
+        if (verdict === true) return true;
+        if (verdict === false || visiting.has(key)) continue;
+        const outermost = visiting.size === 0;
         visiting.add(key);
+        let reads: boolean;
         try {
-          if (
-            readsMigrationNoEchoSource((properties as Record<string, unknown>)[attribute], sources)
-          ) {
-            return true;
-          }
+          reads = readsMigrationNoEchoSource(
+            (properties as Record<string, unknown>)[attribute],
+            sources
+          );
         } finally {
           visiting.delete(key);
         }
+        if (reads || outermost) known.set(key, reads);
+        if (reads) return true;
       }
       return false;
     },
@@ -404,14 +412,68 @@ function isIntrinsicNode(node: object): boolean {
 }
 
 /**
+ * The literal strings a template node holds: every string leaf, apart from
+ * the names an intrinsic looks up (a `Ref` target, `Fn::GetAtt` operands, an
+ * `Fn::If` condition) and an `Fn::Sub` string's `${...}` variables. What a
+ * deployed bag could hold a pasted-in secret as.
+ */
+function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0): Set<string> {
+  if (depth > 256) {
+    // Fail-closed: a bag too deep to read holds a literal no other bag does.
+    out.add('\u0000unreadable');
+    return out;
+  }
+  if (typeof node === 'string') {
+    out.add(node);
+    return out;
+  }
+  if (node === null || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) literalStringsOf(item, out, depth + 1);
+    return out;
+  }
+  const record = node as Record<string, unknown>;
+  if (isIntrinsicNode(record)) {
+    const key = Object.keys(record)[0]!;
+    const arg = record[key];
+    if (key === 'Ref' || key === 'Fn::GetAtt') return out;
+    if (key === 'Fn::Sub') {
+      const [text, variables] = Array.isArray(arg) ? arg : [arg, undefined];
+      if (typeof text === 'string') out.add(text.replace(/\$\{[^}!][^}]*\}/g, '${}'));
+      else literalStringsOf(text, out, depth + 1);
+      literalStringsOf(variables, out, depth + 1);
+      return out;
+    }
+    if (key === 'Fn::If' && Array.isArray(arg)) {
+      literalStringsOf(arg.slice(1), out, depth + 1);
+      return out;
+    }
+    literalStringsOf(arg, out, depth + 1);
+    return out;
+  }
+  for (const value of Object.values(record)) literalStringsOf(value, out, depth + 1);
+  return out;
+}
+
+/** Whether `deployed` holds a literal string `synth` does not. */
+function holdsNewLiteral(deployed: unknown, synth: unknown): boolean {
+  const known = literalStringsOf(synth);
+  for (const literal of literalStringsOf(deployed)) if (!known.has(literal)) return true;
+  return false;
+}
+
+/**
  * The first path (`A.B.0`) at which the synthesized bag holds a secret where
- * the deployed one holds something else, or `undefined`. Paths only, never
- * values. A secret is:
+ * the deployed one may hold its value as a literal, or `undefined`. Paths
+ * only, never values. A secret is:
  *
  *  - a string spelling a dynamic reference, unless `deployed` spells one too;
- *  - an intrinsic reading a `NoEcho` source (go-to-k/cdkd#7431), unless
- *    `deployed` holds the same intrinsic or nothing (a value the code added,
- *    which the record then lacks and the next deploy sends).
+ *  - an intrinsic reading a `NoEcho` source (go-to-k/cdkd#7431), where the
+ *    deployed node there holds a literal string the synthesized one does not
+ *    and reads no `NoEcho` source itself (a `Fn::Join` around the same
+ *    custom-resource attribute is template text, not a pasted secret); or
+ *    where nothing is deployed there (a renamed key, a shifted list) and the
+ *    deployed parent holds such a literal.
  */
 function secretDowngradePath(
   synth: unknown,
@@ -426,17 +488,28 @@ function secretDowngradePath(
       : { path: path || '(the whole bag)', kind: 'dynamic-reference' };
   }
   if (synth === null || typeof synth !== 'object') return undefined;
-  if (isIntrinsicNode(synth) && readsMigrationNoEchoSource(synth, sources)) {
-    // Nothing deployed there records nothing there: the next deploy adds it.
-    return deployed === undefined || isDeepStrictEqual(synth, deployed)
-      ? undefined
-      : { path: path || '(the whole bag)', kind: 'noecho' };
+  const readsNoEcho = (node: unknown): boolean =>
+    node !== null &&
+    typeof node === 'object' &&
+    isIntrinsicNode(node) &&
+    readsMigrationNoEchoSource(node, sources);
+  if (
+    readsNoEcho(synth) &&
+    deployed !== undefined &&
+    !isDeepStrictEqual(synth, deployed) &&
+    !readsMigrationNoEchoSource(deployed, sources) &&
+    holdsNewLiteral(deployed, synth)
+  ) {
+    return { path: path || '(the whole bag)', kind: 'noecho' };
   }
   const deployedNode =
     deployed !== null && typeof deployed === 'object' ? (deployed as Record<string, unknown>) : {};
   for (const [key, child] of Object.entries(synth as Record<string, unknown>)) {
     const childPath = path ? `${path}.${key}` : key;
     const next = hasOwn(deployedNode, key) ? deployedNode[key] : undefined;
+    if (next === undefined && readsNoEcho(child) && holdsNewLiteral(deployed, synth)) {
+      return { path: childPath, kind: 'noecho' };
+    }
     const found = secretDowngradePath(child, next, childPath, sources);
     if (found !== undefined) return found;
   }
@@ -481,7 +554,9 @@ export function deployedPropertiesBlocker(
    * Resources only the deployed template declares that the migration adopts
    * too (go-to-k/cdkd#7402): a reference to one resolves from its record.
    */
-  adoptedDeployedOnly: ReadonlySet<string> = new Set()
+  adoptedDeployedOnly: ReadonlySet<string> = new Set(),
+  /** {@link migrationNoEchoSources} of the two templates, built once by a caller looping over rows. */
+  noEchoSources: NoEchoPositionSources = migrationNoEchoSources(synthTemplate, deployedTemplate)
 ): string | undefined {
   // A dynamic reference the code now spells where the deployed template held
   // something else (a literal, typically a secret pasted in before): recording
@@ -492,12 +567,7 @@ export function deployedPropertiesBlocker(
   // go-to-k/cdkd#7431: the same for a value the code now reads from a
   // `NoEcho` parameter or attribute: the import positions its mask from the
   // recorded bag, which would hold the deployed literal there.
-  const downgraded = secretDowngradePath(
-    synthProperties,
-    deployedProperties,
-    '',
-    migrationNoEchoSources(synthTemplate, deployedTemplate)
-  );
+  const downgraded = secretDowngradePath(synthProperties, deployedProperties, '', noEchoSources);
   if (downgraded?.kind === 'dynamic-reference') {
     return safeMsg`the synthesized properties hold a dynamic reference at ${downgraded.path} where the deployed ones do not`;
   }
@@ -629,6 +699,7 @@ export function overlayDeployedProperties(
   adoptedDeployedOnly: ReadonlySet<string> = new Set()
 ): DeployedPropertiesOverlay {
   const deployedResources = section(deployedTemplate, 'Resources');
+  const noEchoSources = migrationNoEchoSources(synthTemplate, deployedTemplate);
   const resources: Record<string, TemplateResource> = {};
   const pending: string[] = [];
   for (const [logicalId, resource] of Object.entries(synthTemplate.Resources)) {
@@ -649,7 +720,8 @@ export function overlayDeployedProperties(
             synthProperties,
             synthTemplate,
             deployedTemplate,
-            adoptedDeployedOnly
+            adoptedDeployedOnly,
+            noEchoSources
           );
     if (blocker !== undefined) {
       logger.warn(

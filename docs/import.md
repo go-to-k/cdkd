@@ -187,7 +187,7 @@ template:
 | They use a condition or mapping your template defines differently | A `Conditions` entry you edited |
 | The resource's type changed | A logical ID now used by another type |
 | Your code spells a dynamic reference where the deployed template held a value | A `{{resolve:secretsmanager:...}}` replacing a pasted-in literal |
-| Your code reads a `NoEcho` parameter or attribute where the deployed template held something else | A `Ref` to a `NoEcho` parameter replacing a pasted-in literal |
+| Your code reads a `NoEcho` parameter or attribute where the deployed template held a literal value | A `Ref` to a `NoEcho` parameter replacing a pasted-in literal |
 
 For such a resource, `cdkd diff` does not show your change. Compare the
 resource in AWS with your template before you rely on the record.

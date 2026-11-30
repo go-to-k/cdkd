@@ -226,7 +226,8 @@ export function planDeployedOnlyResources(
         {},
         synthTemplate,
         deployedTemplate,
-        ids
+        ids,
+        noEchoSources
       );
       if (blocker === undefined) continue;
       candidates.delete(logicalId);
@@ -335,6 +336,7 @@ export function settleDeployedOnly(
   }
   const blocked = [...plan.blocked];
   const dropped = new Set<string>();
+  const noEchoSources = migrationNoEchoSources(synthTemplate, deployedTemplate);
   let changed = true;
   while (changed) {
     changed = false;
@@ -345,7 +347,8 @@ export function settleDeployedOnly(
         {},
         synthTemplate,
         deployedTemplate,
-        ids
+        ids,
+        noEchoSources
       );
       if (blocker === undefined) continue;
       standing.delete(logicalId);
