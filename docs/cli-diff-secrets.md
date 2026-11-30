@@ -139,6 +139,17 @@ it says so when it contains `Secret`, `Password` or `Credential` and does not
 end in `Arn`, `Id`, `Name`, `Url`, `Alias` or `Status`. A plural list name
 (`SecretArns`) does not end in one of those, so its values are masked too.
 
+The credential stays masked after it leaves its stack through an Output:
+
+- A nested child's Output built from it, read by the parent through
+  `Fn::GetAtt` on the child's `Outputs.<Key>`, prints `***` in the parent's
+  diff. A deploy records which outputs of the child hold a credential on the
+  parent's nested-stack row. For a row recorded before that, the diff reads
+  the child's state once to find out.
+- A producer's export or output holding it, read by a consumer through
+  `Fn::ImportValue` or `Fn::GetStackOutput`, prints `***` in the consumer's
+  diff. The diff reads each producer's state once for this.
+
 One case prints a credential in clear text. It applies when the diff reads an
 attribute from AWS because the state record lacks it, and the attribute is
 itself a credential that AWS returns unmasked. A Cognito user pool client's

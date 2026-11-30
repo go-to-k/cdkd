@@ -10,12 +10,14 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   recordAttributeIdCopy,
   recoverMaskedOutput,
+  wholeStringLeavesOf,
 } from '../../../deployment/secret-redaction.js';
 import {
   ambientCredentialConfig,
   credentialFingerprint,
 } from '../../../utils/ambient-client-defaults.js';
 import { displayIdent, displayStackName } from '../../../utils/display-safe.js';
+import { displaySecretSegmentsOfState } from '../../secret-physical-id.js';
 import { runAccountOf } from './shared.js';
 
 export async function getAttribute(
@@ -169,7 +171,52 @@ export async function readChildOutputsAsAttributes(
     childResources !== null && typeof childResources === 'object'
       ? secretNamedAttributeNamesOf(attributes, childResources, rowSecrets)
       : [];
+  // go-to-k/cdkd#7409: and the outputs carrying one of the child's
+  // credentials (an `AWS::IAM::AccessKey`'s `SecretAccessKey`, a typed
+  // credential attribute, a grandchild's marked output), judged from the same
+  // records, so the parent's diff, `cdkd state` and `cdkd local` treat
+  // `Outputs.<Key>` as they treat the child's own attribute. Same field, so
+  // every reader of it needs no change; KEYS only.
+  for (const name of credentialOutputAttributeNamesOf(attributes, childStateData.state)) {
+    if (!secretNamedAttributeNames.includes(name)) secretNamedAttributeNames.push(name);
+  }
+  secretNamedAttributeNames.sort();
   return { attributes, noEchoAttributeNames, secretNamedAttributeNames };
+}
+
+/**
+ * Shortest credential a `Outputs.<Key>` value is judged to EMBED (go-to-k/cdkd#7409);
+ * a shorter one counts only as the whole value. The cut keeps a short typed
+ * credential from marking every output that happens to contain its text.
+ */
+const EMBEDDED_CREDENTIAL_FLOOR = 16;
+
+/**
+ * Which of `attributes` (a nested row's `Outputs.<Key>`) carry one of the
+ * child state's credentials ({@link displaySecretSegmentsOfState}): a string
+ * leaf equal to one, or embedding one of at least
+ * {@link EMBEDDED_CREDENTIAL_FLOOR} characters. KEYS only, never a value.
+ */
+export function credentialOutputAttributeNamesOf(
+  attributes: Readonly<Record<string, unknown>>,
+  childState: unknown
+): string[] {
+  const needles = [...new Set(displaySecretSegmentsOfState(childState))].filter(
+    (needle) => needle !== ''
+  );
+  if (needles.length === 0) return [];
+  const names: string[] = [];
+  for (const [name, value] of Object.entries(attributes)) {
+    const leaves = [...wholeStringLeavesOf(value)];
+    const carries = leaves.some((leaf) =>
+      needles.some(
+        (needle) =>
+          leaf === needle || (needle.length >= EMBEDDED_CREDENTIAL_FLOOR && leaf.includes(needle))
+      )
+    );
+    if (carries) names.push(name);
+  }
+  return names;
 }
 
 /**

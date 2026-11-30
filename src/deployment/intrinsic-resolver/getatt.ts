@@ -53,6 +53,7 @@ import {
   refuseUnexposedRecordedIdentity,
 } from './getatt-refusals.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
+import { recordProducerCredentialNeedles } from './cross-stack/producer-credentials.js';
 import { lookupResourceRecord } from './refs.js';
 import { noteAttributeSecrecy, recordSecretNamedRead } from './getatt/secrecy.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
@@ -342,6 +343,28 @@ export async function resolveGetAtt(
         resource.resourceType === NESTED_STACK_RESOURCE_TYPE &&
         attributeName.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX) &&
         carriesDynamicReference(flatValue);
+      // go-to-k/cdkd#7409: a child output holding one of the child's
+      // credentials, on a row recorded before `secretNamedAttributes` marked
+      // it (a diff opts in with the sink; one memoized read of the child).
+      if (
+        resource.resourceType === NESTED_STACK_RESOURCE_TYPE &&
+        attributeName.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX) &&
+        context.producerCredentialSink !== undefined &&
+        !(
+          Array.isArray(resource.secretNamedAttributes) &&
+          resource.secretNamedAttributes.includes(attributeName)
+        ) &&
+        typeof context.stackName === 'string' &&
+        context.stackName !== ''
+      ) {
+        await recordProducerCredentialNeedles(context, flatValue, {
+          stackName: `${context.stackName}~${logicalId}`,
+          region:
+            nestedStackChildRegionFromLocalArn(resource.physicalId) ??
+            resolver.resolverRegion ??
+            '',
+        });
+      }
       // Noted BEFORE the log line (go-to-k/cdkd#3659): the note is what puts
       // a `NoEcho` value into the CONSUMER's bag, and the line masks against
       // that bag, so logging first printed the plaintext at `--verbose`.

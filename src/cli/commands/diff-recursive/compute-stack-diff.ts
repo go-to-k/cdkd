@@ -375,6 +375,9 @@ export async function computeStackDiff(
           liveNamingJudge(currentState.resources)
         ),
         secretNameSink: derivedNames,
+        // go-to-k/cdkd#7409: a producer's or nested child's credential read
+        // through an export or an `Outputs.<Key>`, masked like the rest.
+        producerCredentialSink: derivedNames,
         ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
         ...(secretStandInTokens && { secretStandInTokens }),
         template: effectiveTemplate,

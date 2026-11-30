@@ -590,6 +590,18 @@ secret's `SecretString`). An attribute counts as a credential as
 [`cdkd diff` decides](cli-diff-secrets.md#an-attribute-that-is-a-credential).
 The record keeps the full value.
 
+A nested child's Output that holds one of the child's credentials is masked
+on the parent's nested-stack row too, and wherever the parent copied it. The
+parent's deploy records which outputs hold one when it creates or updates
+that row. A row last deployed by an older cdkd is masked only under
+`state show --show-nested`, which reads the child, until the row next
+updates.
+
+A consumer stack's record holding a credential it read from another stack
+through `Fn::ImportValue` or `Fn::GetStackOutput` is not masked by
+`cdkd state`: the command reads only the consumer's state, which does not
+say the value is a credential. `cdkd diff` of the consumer masks it.
+
 ## `cdkd state browse`
 
 Pick a stack from the state bucket with the keyboard, then view it, without

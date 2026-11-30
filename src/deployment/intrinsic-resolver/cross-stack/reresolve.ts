@@ -30,6 +30,7 @@ import {
 } from '../../secret-redaction.js';
 import { physicalIdsOf, producerStateOnce } from './producer-state.js';
 import { noteCrossStackReadResolution } from './read-resolutions.js';
+import { recordProducerCredentialNeedles } from './producer-credentials.js';
 
 /**
  * Re-resolve the dynamic references in a value read out of a PRODUCER
@@ -278,6 +279,14 @@ export async function reresolveCrossStackValue(
         if (ids.has(leaf)) recordPhysicalNameCopy(context.recordedSecretValues, leaf);
       }
     }
+  }
+  // go-to-k/cdkd#7409: a diff's consumer printing a producer's credential.
+  if (producerOutput !== undefined && producerOutput.crossAccount !== true) {
+    await recordProducerCredentialNeedles(context, value, {
+      stackName: producerOutput.stackName,
+      region: producerOutput.region || resolver.resolverRegion || '',
+      state: producerOutput.state,
+    });
   }
   if (!carriesDynamicReference(value)) return value;
 
