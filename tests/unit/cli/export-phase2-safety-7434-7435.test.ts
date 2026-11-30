@@ -504,6 +504,32 @@ describe('publishAssetsForExport (go-to-k/cdkd#7435)', () => {
     expect(publisher.executeNode).not.toHaveBeenCalled();
   });
 
+  it('checks the bucket the publisher writes: placeholders take the stack region, the probe the destination\'s', async () => {
+    const { path } = manifest({
+      x: {
+        displayName: 'X',
+        source: { path: 'asset.x', packaging: 'zip' },
+        destinations: {
+          d: {
+            bucketName: 'cdk-hnb659fds-assets-${AWS::AccountId}-${AWS::Region}',
+            objectKey: 'x.zip',
+            region: 'eu-west-1',
+          },
+        },
+      },
+    });
+    const assertBucketOwner = vi.fn(async () => {});
+    await publishAssetsForExport(stackWith(path), {
+      region: 'us-east-1',
+      accountId: async () => '123456789012',
+      publisher: fakePublisher(),
+      assertBucketOwner,
+    });
+    expect(assertBucketOwner.mock.calls).toEqual([
+      ['cdk-hnb659fds-assets-123456789012-us-east-1', '123456789012', 'eu-west-1'],
+    ]);
+  });
+
   it('refuses naming the assets when the account lookup fails', async () => {
     const { path } = manifest(siteAsset);
     await expect(

@@ -114,9 +114,9 @@ export function describeManifestAssets(
     const where = Object.values(asset.destinations).map(
       (d) =>
         's3://' +
-        flattenAssetPlaceholders(d.bucketName, accountId, d.region ?? region) +
+        flattenAssetPlaceholders(d.bucketName, accountId, region) +
         '/' +
-        flattenAssetPlaceholders(d.objectKey, accountId, d.region ?? region)
+        flattenAssetPlaceholders(d.objectKey, accountId, region)
     );
     lines.push(
       `${quotedOrNotShown(asset.displayName || hash)} → ${where.map(quotedOrNotShown).join(', ')}`
@@ -124,8 +124,7 @@ export function describeManifestAssets(
   }
   for (const [hash, asset] of Object.entries(manifest.dockerImages ?? {})) {
     const where = Object.values(asset.destinations).map(
-      (d) =>
-        flattenAssetPlaceholders(d.repositoryName, accountId, d.region ?? region) + ':' + d.imageTag
+      (d) => flattenAssetPlaceholders(d.repositoryName, accountId, region) + ':' + d.imageTag
     );
     lines.push(
       `${quotedOrNotShown(asset.displayName || hash)} → ${where.map(quotedOrNotShown).join(', ')}`
@@ -144,8 +143,10 @@ export function fileDestinationBuckets(
   for (const asset of Object.values(manifest.files ?? {})) {
     if (isCfnTemplateAssetPath(asset.source.path)) continue;
     for (const d of Object.values(asset.destinations)) {
+      // The name as the publisher spells it (placeholders take the STACK
+      // region); `r` is only where the bucket is asked.
       const r = d.region ? flattenAssetPlaceholders(d.region, accountId, region) : region;
-      out.set(flattenAssetPlaceholders(d.bucketName, accountId, r), r);
+      out.set(flattenAssetPlaceholders(d.bucketName, accountId, region), r);
     }
   }
   return out;

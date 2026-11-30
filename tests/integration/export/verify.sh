@@ -471,7 +471,10 @@ print(" ".join(r["physicalId"] for k, r in rs.items() if k.startswith("Bucket") 
       echo "[verify] FAIL: expected exactly one fixture bucket in cdkd state, got '${SITE_BUCKET_BEFORE}'"
       exit 1
     fi
-    aws s3api delete-object --bucket "${SITE_BUCKET_BEFORE}" --key site/index.html --region "${REGION}" >/dev/null
+    if ! aws s3api delete-object --bucket "${SITE_BUCKET_BEFORE}" --key site/index.html --region "${REGION}" >/dev/null; then
+      echo "[verify] FAIL: could not delete s3://${SITE_BUCKET_BEFORE}/site/index.html before the export"
+      exit 1
+    fi
     if ! gone_probe aws s3api head-object --bucket "${SITE_BUCKET_BEFORE}" --key site/index.html --region "${REGION}"; then
       echo "[verify] FAIL: site/index.html still present after its delete"
       exit 1
