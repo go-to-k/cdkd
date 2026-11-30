@@ -130,7 +130,7 @@ describe('the child parameters a parent row fills from a secret source (#7449)',
   it('reads a value too deep to walk as a secret, fail-closed', () => {
     let deep: unknown = { Ref: 'Open' };
     for (let i = 0; i < 20_000; i++) deep = [deep];
-    expect(fed(row({ Fed: deep }))).toEqual(['Fed']);
+    expect(both(row({ Fed: deep }))).toEqual({ secret: ['Fed'], positioned: ['Fed'] });
     // One that cannot be serialized (a cycle; no parsed template holds one).
     const cyclic: Record<string, unknown> = { Ref: 'Open' };
     const holder: Record<string, unknown> = { 'Fn::Join': ['-', [cyclic]] };

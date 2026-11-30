@@ -203,7 +203,8 @@ In a nested stack, a parameter the parent's nested stack resource fills from a
 `NoEcho` parameter, a dynamic reference, or an attribute that may be `NoEcho`
 counts as a `NoEcho` parameter for this row and for the masked id of a removed
 resource below. Where a resource reads one, state holds `***` only when the
-parent fills it from a `NoEcho` parameter, as `cdkd deploy` writes it.
+parent fills it from a `NoEcho` parameter (or from an attribute echoing one,
+such as an SSM parameter's `Value`), as `cdkd deploy` writes it.
 
 A resource your code added after the last deploy has nothing in the deployed
 template, so it records your current properties, as before.
