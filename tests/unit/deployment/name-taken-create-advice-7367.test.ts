@@ -35,7 +35,10 @@ import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import type { DeploymentEvent } from '../../../src/types/deployment-events.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { awsSdkError, ccAlreadyExistsError } from '../_aws-sdk-error.js';
-import { REVERSE_REPLACEMENT_NAME_KEYS } from '../../../src/deployment/replacement-name-holder/name-keys.js';
+import {
+  REVERSE_REPLACEMENT_NAME_KEYS,
+  SENT_NAME_REWRITTEN,
+} from '../../../src/deployment/replacement-name-holder/name-keys.js';
 import { settleReportedCreates } from '../../../src/deployment/deploy-engine/execute/helpers.js';
 import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
 
@@ -439,4 +442,78 @@ it('settleReportedCreates clears the name-taken verdict when it records the repo
     segments: [{ timestamp: 1, reason: 'deploy-failed', initialDeploy: false, operations: [], failedOperations: [failedOp] }],
   });
   expect(() => parseRollbackJournal(body, 'S')).not.toThrow();
+});
+
+/** `nameHeldBy` for a create of `resourceType` sending `sent`, beside one sibling record. */
+function holderFor(resourceType: string, sent: Record<string, unknown>, held: Record<string, unknown>, physicalId = NAME): string | undefined {
+  const cause = COLLISIONS[0]![1]();
+  return nameTakenCreateFields({
+    error: markCreateNameTaken(
+      new ProvisioningError(`Failed to create resource ${ID}`, resourceType, ID, undefined, cause),
+      cause,
+      ID,
+      'CREATE'
+    ),
+    logicalId: ID,
+    resourceType,
+    recordsNoResource: true,
+    attemptedProperties: sent,
+    resources: { Holder: { physicalId, resourceType, properties: held, attributes: {}, dependencies: [] } },
+  }).nameHeldBy;
+}
+
+// go-to-k/cdkd#7367 final review (M2): a provider that derives the name it
+// SENDS (a stack prefix, an ELBv2 shortening) makes the declared names no
+// proof: a record declaring `R` (sent as `MyStack-R`) is no holder of a
+// create declaring `R` under another prefix choice. Never a holder.
+describe('a type whose provider rewrites the sent name never has a holder', () => {
+  const types = Object.entries(SENT_NAME_REWRITTEN);
+  it('covers the IAM and ELBv2 rewritten-name types', () => {
+    expect(types.map(([t]) => t)).toEqual(expect.arrayContaining(['AWS::IAM::Role', 'AWS::ElasticLoadBalancingV2::TargetGroup']));
+  });
+  it.each(types)('%s', (resourceType, { property }) => {
+    const bag = { [property]: 'R' };
+    expect(holderFor(resourceType, bag, bag, 'R')).toBeUndefined();
+    expect(holderFor(resourceType, bag, bag, 'MyStack-R')).toBeUndefined();
+  });
+  it('control: an unrewritten type with the same shape does have a holder', () => {
+    expect(holderFor(TYPE, { TableName: NAME }, { TableName: NAME })).toBe('Holder');
+  });
+});
+
+// go-to-k/cdkd#7367 final review (M3): a scope PRESENT but unreadable (masked,
+// a `{{resolve:` reference, a non-string) may name any scope; only an ABSENT
+// scope reads as its default. Either side unreadable: no holder.
+describe('an unreadable scope never reads as the default', () => {
+  const scopedTypes = Object.entries(REVERSE_REPLACEMENT_NAME_KEYS).filter(([, key]) => (key.scope ?? []).length > 0);
+  const UNREADABLE: ReadonlyArray<[string, unknown]> = [
+    ['masked', '***'],
+    ['a resolve reference', '{{resolve:ssm:/bus/name}}'],
+    ['a non-string', 42],
+  ];
+  it.each(scopedTypes)('%s', (resourceType, key) => {
+    const namePath = key.name[0]!;
+    const scopes = key.scope!;
+    for (const [i, path] of scopes.entries()) {
+      const fallback = key.scopeDefaults?.[i];
+      // The other scopes agree; scope i is the subject.
+      const agreed = (value: unknown): Record<string, unknown> => {
+        const bag = bagWith([[namePath, NAME], ...scopes.flatMap((p, j) => (j === i ? [] : [[p, `scope-${j}`] as [readonly string[], string]]))]);
+        let cursor = bag;
+        for (const segment of path.slice(0, -1)) {
+          cursor[segment] ??= {};
+          cursor = cursor[segment] as Record<string, unknown>;
+        }
+        cursor[path[path.length - 1]!] = value;
+        return bag;
+      };
+      const readable = fallback ?? `scope-${i}`;
+      // Control: both sides readable and equal.
+      expect(holderFor(resourceType, agreed(readable), agreed(readable)), `${path.join('.')} control`).toBe('Holder');
+      for (const [label, value] of UNREADABLE) {
+        expect(holderFor(resourceType, agreed(readable), agreed(value)), `${path.join('.')} ${label} on the holder`).toBeUndefined();
+        expect(holderFor(resourceType, agreed(value), agreed(readable)), `${path.join('.')} ${label} on the create`).toBeUndefined();
+      }
+    }
+  });
 });

@@ -3,7 +3,11 @@ import type { ResourceState } from '../../../types/state.js';
 import { isNameCollisionErrorFrom } from '../../retryable-errors.js';
 import { nameKeyFor } from '../../replacement-name-holder/holder-probe.js';
 import { usableRecordedName } from '../../secret-redaction/recorded-secrecy.js';
-import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
+import {
+  SENT_NAME_REWRITTEN,
+  ownEntry,
+  samePhysicalId,
+} from '../../replacement-name-holder/name-keys.js';
 
 const CREATE_NAME_TAKEN = Symbol.for('cdkd.createNameTaken');
 
@@ -80,19 +84,42 @@ export function nameTakenCreateFields(input: {
     : { nameTakenAtCreate: true, nameHeldBy: holder };
 }
 
+/** Whether `bag` has a value at `path`, and that value as it is. */
+function rawAt(
+  bag: Record<string, unknown> | undefined,
+  path: readonly string[]
+): { present: boolean; value: unknown } {
+  let current: unknown = bag;
+  for (const segment of path) {
+    if (current === null || typeof current !== 'object' || !Object.hasOwn(current, segment)) {
+      return { present: false, value: undefined };
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return { present: true, value: current };
+}
+
 /** The usable string at `path` of `bag`, or `undefined`. */
 function valueAt(
   bag: Record<string, unknown> | undefined,
   path: readonly string[]
 ): string | undefined {
-  let current: unknown = bag;
-  for (const segment of path) {
-    if (current === null || typeof current !== 'object' || !Object.hasOwn(current, segment)) {
-      return undefined;
-    }
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return usableRecordedName(current);
+  return usableRecordedName(rawAt(bag, path).value);
+}
+
+/**
+ * The scope at `path`: the usable string there, `fallback` ONLY when the key
+ * is absent, and `undefined` for a present value cdkd cannot read (masked, a
+ * `{{resolve:` reference, a non-string): that value may name any scope, so it
+ * never reads as the default.
+ */
+function scopeAt(
+  bag: Record<string, unknown> | undefined,
+  path: readonly string[],
+  fallback: string | undefined
+): string | undefined {
+  const raw = rawAt(bag, path);
+  return raw.present ? usableRecordedName(raw.value) : fallback;
 }
 
 /**
@@ -103,7 +130,8 @@ function valueAt(
  * an ECS service in another cluster) is another resource, and a scope either
  * side leaves unreadable is no proof, so either is no holder: the advice then
  * asks to confirm the holder instead of saying nothing was created. The
- * physical id stands in for the name only for an unscoped type.
+ * physical id stands in for the name only for an unscoped type. A type whose
+ * provider rewrites the name it sends (`SENT_NAME_REWRITTEN`) never has one.
  */
 function stackRecordHoldingSentName(input: {
   logicalId: string;
@@ -111,6 +139,10 @@ function stackRecordHoldingSentName(input: {
   attemptedProperties: Record<string, unknown> | undefined;
   resources: Record<string, ResourceState>;
 }): string | undefined {
+  // A provider that derives the name it SENDS (a stack prefix, a shortened
+  // ELBv2 name) leaves the declared names no proof of the sent one: two
+  // records declaring `R` can hold different names, so no holder is read.
+  if (ownEntry(SENT_NAME_REWRITTEN, input.resourceType) !== undefined) return undefined;
   const key = nameKeyFor(input.resourceType);
   if (key === undefined) return undefined;
   const firstName = (bag: Record<string, unknown> | undefined): string | undefined => {
@@ -129,8 +161,8 @@ function stackRecordHoldingSentName(input: {
     if (typeof held !== 'string' || !samePhysicalId(input.resourceType, held, sent)) return false;
     return (key.scope ?? []).every((path, i) => {
       const fallback = key.scopeDefaults?.[i];
-      const want = valueAt(input.attemptedProperties, path) ?? fallback;
-      const got = valueAt(record.properties, path) ?? fallback;
+      const want = scopeAt(input.attemptedProperties, path, fallback);
+      const got = scopeAt(record.properties, path, fallback);
       return want !== undefined && want === got;
     });
   });
