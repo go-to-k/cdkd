@@ -179,8 +179,9 @@ kept_queue_policy() {
   aws sqs get-queue-attributes --queue-url "${KEPT_QUEUE_URL}" --attribute-names Policy \
     --region "${REGION}" --query 'Attributes.Policy' --output text
 }
-if [ "$(kept_queue_policy)" = "None" ]; then
-  echo "[verify] FAIL: after cdk deploy the kept queue has no policy; the SqsSubscription premise does not hold"
+PREMISE_POLICY="$(kept_queue_policy)"
+if [ -z "${PREMISE_POLICY}" ] || [ "${PREMISE_POLICY}" = "None" ]; then
+  echo "[verify] FAIL: after cdk deploy the kept queue has no policy ('${PREMISE_POLICY}'); the SqsSubscription premise does not hold"
   exit 1
 fi
 case "${SUBSCRIPTION_ARN}" in
@@ -321,8 +322,15 @@ assert_gone "removed topic ${REMOVED_TOPIC_ARN} still exists after cdkd deploy (
   aws sns get-topic-attributes --topic-arn "${REMOVED_TOPIC_ARN}" --region "${REGION}"
 assert_gone "removed subscription ${SUBSCRIPTION_ARN} still exists after cdkd deploy (issue #7402)" \
   aws sns get-subscription-attributes --subscription-arn "${SUBSCRIPTION_ARN}" --region "${REGION}"
-if [ "$(kept_queue_policy)" != "None" ]; then
-  echo "[verify] FAIL: the kept queue still holds the removed queue policy after cdkd deploy (issue #7402)"
+# SQS documents up to 60 s for an attribute change to read back.
+POLICY_AFTER=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+  POLICY_AFTER="$(kept_queue_policy)"
+  [ "${POLICY_AFTER}" = "None" ] && break
+  sleep 5
+done
+if [ "${POLICY_AFTER}" != "None" ]; then
+  echo "[verify] FAIL: the kept queue still holds the removed queue policy 65 s after cdkd deploy (issue #7402)"
   exit 1
 fi
 if gone_probe aws sqs get-queue-url --queue-name "${RETAINED_QUEUE_NAME}" --region "${REGION}"; then

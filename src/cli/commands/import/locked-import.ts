@@ -40,6 +40,11 @@ import {
   type DeployedOnlyPlan,
 } from './deployed-only.js';
 import {
+  dropRecordsHeldElsewhere,
+  newMigrationRecordIndex,
+  registerStackRecords,
+} from './deployed-only-cross-stack.js';
+import {
   deployedPropertiesOf,
   overlayDeployedProperties,
   migratedNestedStackTags,
@@ -749,6 +754,10 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   );
   await stateBackend.saveState(stackInfo.stackName, targetRegion, stackState, saveOptions);
   logger.info(`✓ State written: ${stackInfo.stackName} (${targetRegion})`);
+  // go-to-k/cdkd#7402: what the root records, for the nested walk below to
+  // find a resource the code moved between the root and a nested stack.
+  const recordIndex = newMigrationRecordIndex();
+  registerStackRecords(recordIndex, stackInfo.stackName, rows, deployedOnlyIds);
   // go-to-k/cdkd#4705: the stack now has a record here, so it claims its
   // stack registry marker (record first, then marker).
   await claimRegistryMarkerAfterImport(stateBackend, stackInfo.stackName, targetRegion, logger);
@@ -791,6 +800,16 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       logger,
       assetRedirect,
       cfnClient: regionClients.cloudFormation,
+      recordIndex,
+    });
+    await dropRecordsHeldElsewhere({
+      index: recordIndex,
+      rootStackName: stackInfo.stackName,
+      region: targetRegion,
+      stateBackend,
+      lockManager,
+      owner,
+      logger,
     });
   }
 

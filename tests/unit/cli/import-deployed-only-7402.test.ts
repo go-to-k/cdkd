@@ -17,6 +17,11 @@ import {
   withRemovedFromCodeNote,
 } from '../../../src/cli/commands/import/deployed-only.js';
 import { overlayDeployedProperties } from '../../../src/cli/commands/import/deployed-properties.js';
+import {
+  dropRecordsHeldElsewhere,
+  newMigrationRecordIndex,
+  registerStackRecords,
+} from '../../../src/cli/commands/import/deployed-only-cross-stack.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ConsoleLogger } from '../../../src/utils/logger.js';
 import type { ImportRow } from '../../../src/cli/commands/import/types.js';
@@ -377,6 +382,15 @@ describe('warnUnadoptedDeployedOnly', () => {
     expect(lines.join('\n')).not.toContain('Bucket');
   });
 
+  it('counts, without repeating, what an earlier call already warned about (a re-dispatch)', () => {
+    const warn = vi.fn();
+    const warned = new Set<string>();
+    warnUnadoptedDeployedOnly({ warn } as unknown as ConsoleLogger, plan, rows, 'S', warned);
+    warn.mockClear();
+    expect(warnUnadoptedDeployedOnly({ warn } as unknown as ConsoleLogger, plan, rows, 'S', warned)).toBe(4);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('warns about nothing when every deployed-only resource was adopted', () => {
     const warn = vi.fn();
     const adoptedOnly = { adoptable: plan.adoptable.filter((r) => r.logicalId === 'Adopted'), blocked: [] };
@@ -416,5 +430,80 @@ describe('overlayDeployedProperties with adopted deployed-only rows', () => {
     expect(String(warn.mock.calls[0]![0])).toContain(
       'OldTopic, which the synthesized template does not declare'
     );
+  });
+});
+
+describe('dropRecordsHeldElsewhere (a resource moved between stacks)', () => {
+  const index = (): ReturnType<typeof newMigrationRecordIndex> => {
+    const idx = newMigrationRecordIndex();
+    registerStackRecords(
+      idx,
+      'P~A',
+      [
+        { logicalId: 'Old', resourceType: 'AWS::S3::Bucket', outcome: 'imported', physicalId: 'data' },
+        { logicalId: 'Keep', resourceType: 'AWS::S3::Bucket', outcome: 'imported', physicalId: 'other' },
+      ],
+      new Set(['Old'])
+    );
+    registerStackRecords(
+      idx,
+      'P~B',
+      [{ logicalId: 'New', resourceType: 'AWS::S3::Bucket', outcome: 'imported', physicalId: 'data' }],
+      new Set()
+    );
+    return idx;
+  };
+  const deps = (acquired: boolean) => {
+    const saveState = vi.fn(async () => '"e2"');
+    const lockManager = { acquireLock: vi.fn(async () => acquired), releaseLock: vi.fn(async () => undefined) };
+    const stateBackend = {
+      getState: vi.fn(async () => ({
+        state: { resources: { Old: { physicalId: 'data' }, Keep: { physicalId: 'other' } } },
+        etag: '"e1"',
+      })),
+      saveState,
+    };
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    return { saveState, lockManager, stateBackend, logger };
+  };
+
+  it("rewrites an earlier stack's record under that stack's own lock", async () => {
+    const d = deps(true);
+    await dropRecordsHeldElsewhere({
+      index: index(),
+      rootStackName: 'P',
+      region: 'us-east-1',
+      stateBackend: d.stateBackend as never,
+      lockManager: d.lockManager as never,
+      owner: 'me',
+      logger: d.logger as never,
+    });
+    expect(d.lockManager.acquireLock).toHaveBeenCalledWith('P~A', 'us-east-1', 'me', 'import');
+    expect(d.saveState).toHaveBeenCalledWith(
+      'P~A',
+      'us-east-1',
+      { resources: { Keep: { physicalId: 'other' } } },
+      { expectedEtag: '"e1"' }
+    );
+    expect(d.lockManager.releaseLock).toHaveBeenCalledWith('P~A', 'us-east-1');
+    expect(d.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('warns with the remedy when the record cannot be rewritten', async () => {
+    const d = deps(false);
+    await dropRecordsHeldElsewhere({
+      index: index(),
+      rootStackName: 'P',
+      region: 'us-east-1',
+      stateBackend: d.stateBackend as never,
+      lockManager: d.lockManager as never,
+      owner: 'me',
+      logger: d.logger as never,
+    });
+    expect(d.saveState).not.toHaveBeenCalled();
+    expect(String(d.logger.warn.mock.calls[0]![0])).toContain(
+      "the record of Old in P~A could not be dropped"
+    );
+    expect(String(d.logger.warn.mock.calls[0]![0])).toContain("'cdkd state orphan' and its --resource flag");
   });
 });

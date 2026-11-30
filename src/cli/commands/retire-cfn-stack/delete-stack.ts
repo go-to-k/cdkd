@@ -46,7 +46,7 @@ export async function deleteRetiredCloudFormationStack(
   }
   if (leftUnmanaged > 0) {
     logger.warn(
-      safeMsg`✓ CloudFormation stack ${displaySafe(cfnStackName)} retired. ${leftUnmanaged} resource(s) it held ` +
+      safeMsg`✓ CloudFormation stack '${cfnStackName}' retired. ${leftUnmanaged} resource(s) it held ` +
         `have no cdkd record (warned above) and are managed by neither CloudFormation nor ` +
         `cdkd; every other AWS resource is now solely managed by cdkd.`
     );

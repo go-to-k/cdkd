@@ -219,13 +219,14 @@ its type cannot be imported, or when its import fails. The same applies to one
 whose deployed properties reference such a resource. cdkd then warns before
 the confirmation, naming the resource, its type and its physical id; a nested
 stack's are warned when that nested stack is written, after the confirmation.
-If you continue, it stays in AWS and neither tool manages it.
+If you continue, it stays in AWS and neither tool manages it. The last line of
+the run then says how many resources were left that way instead of claiming
+that cdkd manages every resource.
 
-When your code renamed a resource and the import finds the same AWS resource
-under the new logical ID (with `--resource`, or by its name), cdkd records it
-once, under the new ID, and the next deploy does not delete it. The last line of the
-run then says how many resources were left that way instead of claiming that
-cdkd manages every resource.
+When your code renamed a resource, or moved it between the stack and a nested
+stack, and the import finds the same AWS resource under the new logical ID
+(with `--resource`, or by its name), cdkd records it once, under the new ID,
+and the next deploy does not delete it.
 
 The plain `cdkd import --dry-run` preview does not list such a resource: only
 the migration adopts it.

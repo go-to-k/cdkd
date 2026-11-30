@@ -1363,6 +1363,116 @@ describe('cdkd import', () => {
     }
   });
 
+  describe('a resource the code MOVED between the root and a nested stack (#7402)', () => {
+    const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+    function setupMove(dir: string, from: 'root' | 'child'): void {
+      const childTemplatePath = join(dir, 'Child.nested.template.json');
+      const bucket = { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'data' } };
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({ Resources: from === 'root' ? { NewBucket: bucket } : {} })
+      );
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo(
+              'P',
+              template({
+                Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} },
+                ...(from === 'child' ? { NewBucket: bucket } : {}),
+              })
+            ),
+            nestedTemplates: { Child: childTemplatePath },
+          },
+        ],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      // The new row has no CloudFormation id: the provider finds it by its name.
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+          physicalId: input.knownPhysicalId ?? 'data',
+          attributes: {},
+        })),
+      });
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([
+          ['Child', childArn],
+          ...(from === 'root' ? ([['OldBucket', 'data']] as [string, string][]) : []),
+        ]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map(from === 'child' ? [['OldBucket', 'data']] : []),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? { Resources: from === 'child' ? { OldBucket: bucket } : {} }
+          : {
+              Resources: {
+                Child: { Type: 'AWS::CloudFormation::Stack' },
+                ...(from === 'root' ? { OldBucket: bucket } : {}),
+              },
+            }
+      );
+      // A re-read of a record returns what was last saved for it.
+      mockGetState.mockImplementation(async (stack: string) => {
+        const last = [...mockSaveState.mock.calls].reverse().find((c) => (c as unknown[])[0] === stack);
+        return last ? { state: (last as unknown[])[2], etag: '"e1"' } : null;
+      });
+    }
+    const lastSaved = (stack: string): Record<string, unknown> =>
+      (
+        [...mockSaveState.mock.calls].reverse().find((c) => (c as unknown[])[0] === stack) as unknown as [
+          string,
+          string,
+          { resources: Record<string, unknown> },
+        ]
+      )[2].resources;
+
+    it('drops the root\'s removal record once the nested stack records the same resource', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-move-root-'));
+      try {
+        setupMove(dir, 'root');
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        expect(Object.keys(lastSaved('P~Child'))).toEqual(['NewBucket']);
+        // Written first with it, then re-saved without it, under the run's lock.
+        expect(Object.keys(lastSaved('P'))).toEqual(['Child']);
+        const rootSaves = mockSaveState.mock.calls.filter((c) => (c as unknown[])[0] === 'P');
+        expect(rootSaves).toHaveLength(2);
+        expect((rootSaves[1] as unknown[])[3]).toEqual({ expectedEtag: '"e1"' });
+        expect(infoSpy.mock.calls.flat().join('\n')).toContain(
+          'OldBucket (AWS::S3::Bucket) in P, which the code removed, is the same AWS resource as NewBucket in P~Child'
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('never records the nested stack\'s removed row when the root records the same resource', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-move-child-'));
+      try {
+        setupMove(dir, 'child');
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        expect(Object.keys(lastSaved('P')).sort()).toEqual(['Child', 'NewBucket']);
+        expect(Object.keys(lastSaved('P~Child'))).toEqual([]);
+        expect(infoSpy.mock.calls.flat().join('\n')).toContain(
+          'OldBucket (AWS::S3::Bucket) in P~Child, which the code removed, is the same AWS resource as NewBucket in P'
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
   it("refuses a nested child whose deployed template cannot be read, before its save and the DeleteStack (#6840)", async () => {
     const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-fail-'));
     try {

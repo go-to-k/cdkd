@@ -5,6 +5,7 @@ import { defineOwnKey } from '../../../utils/own-keys.js';
 import { shouldRetainResource } from '../../../types/state/helpers.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { deployedPropertiesBlocker } from './deployed-properties.js';
+import { recordKey } from './deployed-only-cross-stack.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../types/resource.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { ImportOutcome, ImportRow } from './types.js';
@@ -274,26 +275,33 @@ export function settleDeployedOnly(
  * (a `--resource` value, or a lookup by its name). Recording it twice would
  * make the next deploy delete, as a removal, the resource the new id still
  * manages. Each dropped row is named at info level; it is not unmanaged.
+ * `elsewhere` holds what the stacks walked before this one recorded
+ * (`deployed-only-cross-stack.ts`): the code may have MOVED the resource
+ * between a stack and a nested stack.
  */
 export function withoutRowsHeldByTemplateRows(
   logger: Pick<ConsoleLogger, 'info'>,
   rows: readonly ImportRow[],
   deployedOnlyIds: ReadonlySet<string>,
-  stackLabel: string
+  stackLabel: string,
+  elsewhere: ReadonlyMap<string, { stackName: string; logicalId: string }> = new Map()
 ): ImportRow[] {
   const held = new Map<string, string>();
+  for (const [key, holder] of elsewhere) {
+    held.set(key, `${logicalIdShown(holder.logicalId)} in ${holder.stackName}`);
+  }
   for (const row of rows) {
     if (row.outcome !== 'imported' || row.physicalId === undefined) continue;
     if (deployedOnlyIds.has(row.logicalId)) continue;
-    held.set(`${row.resourceType}\u0000${row.physicalId}`, row.logicalId);
+    held.set(recordKey(row.resourceType, row.physicalId), logicalIdShown(row.logicalId));
   }
   return rows.filter((row) => {
     if (!deployedOnlyIds.has(row.logicalId) || row.outcome !== 'imported') return true;
-    const holder = held.get(`${row.resourceType}\u0000${row.physicalId ?? ''}`);
+    const holder = held.get(recordKey(row.resourceType, row.physicalId ?? ''));
     if (holder === undefined) return true;
     logger.info(
       safeMsg`--migrate-from-cloudformation: ${logicalIdShown(row.logicalId)} (${resourceTypeShown(row.resourceType)}) ` +
-        safeMsg`in ${stackLabel}, which the code removed, is the same AWS resource as ${logicalIdShown(holder)}, ` +
+        safeMsg`in ${stackLabel}, which the code removed, is the same AWS resource as ${holder}, ` +
         `so cdkd records it once, under the logical id the code declares, and the next deploy does not delete it.`
     );
     return false;

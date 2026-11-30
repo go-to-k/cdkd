@@ -66,6 +66,7 @@ import {
   withDeployedOnlyResources,
   withRemovedFromCodeNote,
 } from './deployed-only.js';
+import { registerStackRecords, type MigrationRecordIndex } from './deployed-only-cross-stack.js';
 
 /**
  * Synthesize the cdkd-local ARN that `NestedStackProvider.create` would write
@@ -269,6 +270,11 @@ export async function importNestedStackChildrenRecursive(args: {
    * parent's `Stack.Properties.Parameters` needs no plumbing of its own.
    */
   cfnClient: CloudFormationClient;
+  /**
+   * What the stacks walked so far record (go-to-k/cdkd#7402): a removed row a
+   * template row of an earlier stack holds is not recorded again.
+   */
+  recordIndex: MigrationRecordIndex;
 }): Promise<number> {
   // The resources this walk left with no record, each warned about (by count
   // or by name), for the retirement's closing line (go-to-k/cdkd#7402).
@@ -452,7 +458,8 @@ export async function importNestedStackChildrenRecursive(args: {
           logger,
           dispatched,
           childDeployedOnlyIds,
-          displaySafe(childStackName)
+          displaySafe(childStackName),
+          args.recordIndex.held
         ),
         childStateTemplate,
         childDeployedTemplate
@@ -483,6 +490,11 @@ export async function importNestedStackChildrenRecursive(args: {
       const childImported = new Set(
         rows.filter((r) => r.outcome === 'imported').map((r) => r.logicalId)
       );
+      // A replaced row is LOST only when its import failed: one settled out
+      // above (it references a removed row that failed) is warned instead.
+      const childDispatchedImported = new Set(
+        dispatched.filter((r) => r.outcome === 'imported').map((r) => r.logicalId)
+      );
       refuseLostReplacedRows(
         args.replaced
           .filter(
@@ -490,7 +502,7 @@ export async function importNestedStackChildrenRecursive(args: {
               r.nestedPath.length === childPath.length &&
               r.nestedPath.every((p, i) => p === childPath[i]) &&
               (childTemplateLogicalIds.has(r.logicalId) || childDeployedOnlyIds.has(r.logicalId)) &&
-              !childImported.has(r.logicalId)
+              !childDispatchedImported.has(r.logicalId)
           )
           .map((r) => r.logicalId),
         safeMsg`cdkd state for nested stack ${displaySafe(childStackName)} was not written ` +
@@ -606,6 +618,7 @@ export async function importNestedStackChildrenRecursive(args: {
         logger
       );
       await stateBackend.saveState(childStackName, childRegion, childStackState);
+      registerStackRecords(args.recordIndex, childStackName, rows, childDeployedOnlyIds);
       logger.info(
         `✓ Nested stack state written: ${childStackName} (${childRegion}) — ` +
           `${rows.filter((r) => r.outcome === 'imported').length} resource(s) imported.`
@@ -648,6 +661,7 @@ export async function importNestedStackChildrenRecursive(args: {
           logger,
           assetRedirect,
           cfnClient: args.cfnClient,
+          recordIndex: args.recordIndex,
         });
       }
     } finally {
