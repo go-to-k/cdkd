@@ -27,7 +27,7 @@ and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
 (§8-d says when it follows instead) → rebase → integ → marker (an hour-long
 probe stales the base, #5475). A UNIT-test-only fix round may overlap an
-integ in its tree, whoever runs either; a `src/**` one, even unpushed, takes
+integ in the integ's tree, whoever runs either; a `src/**` one, even unpushed, takes
 ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427 re-ran twice).
 Brief the lane: no build, `/check` or `/verify-pr` there (a build rewrites the
 live fixture's `dist/`), no rebase or install, never the live fixture's
