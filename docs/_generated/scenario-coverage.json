@@ -1476,6 +1476,11 @@
       "scenarios": []
     },
     {
+      "name": "ecs-service-default-desired-count",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ecs-service-gateway-connectors",
       "annotated": false,
       "scenarios": []
@@ -4602,6 +4607,7 @@
     "ecs-gateway-role-propagation",
     "ecs-schedule-targets",
     "ecs-service-circuit-breaker-rollback",
+    "ecs-service-default-desired-count",
     "ecs-service-gateway-connectors",
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",

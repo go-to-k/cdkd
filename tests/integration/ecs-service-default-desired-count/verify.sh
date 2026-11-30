@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# verify.sh — cdkd ECS Service created without DesiredCount (issue #7365).
+#
+# `@aws-cdk/aws-ecs:removeDefaultDesiredCount` (on in every `cdk init` app)
+# synthesizes a service with no `desiredCount` without `DesiredCount`.
+# CloudFormation creates it with 1; cdkd sent none and the ECS API refused the
+# create ("DesiredCount is missing").
+#
+# Phases:
+#   1. Deploy. Assert the synthesized service declares no DesiredCount
+#      (sentinel: the fixture still exercises the omitted case) and the live
+#      service was created with desiredCount 1, and `cdkd diff --fail` is clean.
+#   2. Set the desired count to 2 out of band (as Application Auto Scaling
+#      would), then deploy a new task definition revision with DesiredCount
+#      still omitted. Assert the service moved to the new revision and kept 2.
+#   3. Destroy + assert the cluster and the cdkd state are gone.
+#
+# Required env vars:
+#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
+#   AWS_REGION   — defaults to us-east-1
+
+set -euo pipefail
+
+# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
+# gone_probe returns 0 when the probe fails with a not-found error (resource
+# confirmed gone), 1 when the probe succeeds (resource still exists), and
+# hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+# ---------------------------------------------------------------------------
+
+cd "$(dirname "$0")"
+
+STACK="CdkdEcsServiceDefaultDesiredCountExample"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+CLUSTER="cdkd-ecs-default-dc-test"
+
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+
+cleanup() {
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
+    if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+      node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
+    fi
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  fi
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1 || true
+  fi
+  set -eu
+}
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+if [ -z "${STATE_BUCKET:-}" ]; then
+  echo "FAIL: STATE_BUCKET env var is required" >&2
+  exit 1
+fi
+
+if [ ! -f "${LOCAL_DIST}" ]; then
+  echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2
+  exit 1
+fi
+
+echo "==> Installing fixture deps"
+if [ ! -d node_modules ]; then
+  npm install
+fi
+
+echo "==> Pre-run cleanup"
+cleanup
+
+service_arn() {
+  aws ecs list-services --cluster "${CLUSTER}" --region "${REGION}" \
+    --query 'serviceArns[0]' --output text
+}
+# "<desiredCount>|<task definition family:revision>"
+service_shape() {
+  aws ecs describe-services --cluster "${CLUSTER}" --services "$1" --region "${REGION}" \
+    --query 'services[0].[desiredCount, taskDefinition]' --output text \
+    | sed -E 's#\t.*task-definition/#|#'
+}
+
+# --- Phase 1: create without DesiredCount --------------------------------
+echo "==> Phase 1: deploy a service whose template omits DesiredCount"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+
+TEMPLATE="cdk.out/${STACK}.template.json"
+DECLARED="$(node -e '
+const t = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const svcs = Object.values(t.Resources).filter((r) => r.Type === "AWS::ECS::Service");
+if (svcs.length !== 1) { console.log("services=" + svcs.length); process.exit(0); }
+console.log("DesiredCount" in svcs[0].Properties ? "declared" : "omitted");
+' "${TEMPLATE}")"
+if [ "${DECLARED}" != "omitted" ]; then
+  echo "FAIL: the synthesized service must omit DesiredCount for this fixture to exercise #7365, got '${DECLARED}'" >&2
+  exit 1
+fi
+
+SVC="$(service_arn)"
+if [ -z "${SVC}" ] || [ "${SVC}" = "None" ]; then
+  echo "FAIL: no service in cluster ${CLUSTER} after Phase 1" >&2
+  exit 1
+fi
+SHAPE_P1="$(service_shape "${SVC}")"
+echo "    desiredCount|taskDefinition (Phase 1): ${SHAPE_P1}"
+COUNT_P1="${SHAPE_P1%%|*}"
+TD_P1="${SHAPE_P1#*|}"
+if [ "${COUNT_P1}" != "1" ]; then
+  echo "FAIL: a service created without DesiredCount must start at CloudFormation's default 1, got '${COUNT_P1}'" >&2
+  exit 1
+fi
+# The record keeps the template's bag (no DesiredCount), so the unchanged
+# template diffs clean: the default sent on create is not a change.
+if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" --fail \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
+  echo "FAIL: cdkd diff reports a change for the unchanged template after the create" >&2
+  exit 1
+fi
+
+# --- Phase 2: an update omitting DesiredCount keeps the live count -------
+echo "==> Phase 2: set desiredCount 2 out of band, then deploy a new task definition"
+aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --desired-count 2 \
+  --region "${REGION}" --query 'service.desiredCount' --output text
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+SHAPE_P2="$(service_shape "${SVC}")"
+echo "    desiredCount|taskDefinition (Phase 2): ${SHAPE_P2}"
+if [ "${SHAPE_P2#*|}" = "${TD_P1}" ]; then
+  echo "FAIL: the update did not move the service to a new task definition revision (still ${TD_P1})" >&2
+  exit 1
+fi
+if [ "${SHAPE_P2%%|*}" != "2" ]; then
+  echo "FAIL: an update omitting DesiredCount must keep the live count 2 (CloudFormation parity), got '${SHAPE_P2%%|*}'" >&2
+  exit 1
+fi
+
+# --- Phase 3: destroy ----------------------------------------------------
+echo "==> Phase 3: destroy"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+
+STATUS="$(aws ecs describe-clusters --clusters "${CLUSTER}" --region "${REGION}" --query 'clusters[0].status' --output text)"
+if [ "${STATUS}" != "INACTIVE" ] && [ "${STATUS}" != "None" ]; then
+  echo "FAIL: cluster ${CLUSTER} is still '${STATUS}' after destroy" >&2
+  exit 1
+fi
+echo "    cluster ${CLUSTER} deleted (${STATUS})"
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+echo "    cdkd state removed"
+
+echo "[verify] PASS — a service whose template omits DesiredCount is created with 1, and an update omitting it keeps the live count"

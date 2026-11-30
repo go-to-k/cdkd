@@ -52,6 +52,20 @@ import {
 
 // ─── AWS::ECS::Service ──────────────────────────────────────────
 
+/**
+ * go-to-k/cdkd#7365: the `desiredCount` a CreateService sends. CloudFormation
+ * creates a service whose template omits `DesiredCount` with 1, while the ECS
+ * API refuses a `REPLICA` service without one ("DesiredCount is missing").
+ * CDK omits it under `@aws-cdk/aws-ecs:removeDefaultDesiredCount`, which
+ * `cdk init` turns on. A `DAEMON` service takes none. Create only: an update
+ * that omits it keeps the live count, as CloudFormation does.
+ */
+export function createDesiredCount(properties: Record<string, unknown>): number | undefined {
+  const declared = properties['DesiredCount'];
+  if (declared !== undefined && declared !== null) return declared as number;
+  return properties['SchedulingStrategy'] === 'DAEMON' ? undefined : 1;
+}
+
 export async function createService(
   this: ECSProvider,
   logicalId: string,
@@ -122,7 +136,7 @@ export async function createService(
         cluster: properties['Cluster'] as string | undefined,
         serviceName,
         taskDefinition: properties['TaskDefinition'] as string | undefined,
-        desiredCount: properties['DesiredCount'] as number | undefined,
+        desiredCount: createDesiredCount(properties),
         launchType: properties['LaunchType'] as LaunchType | undefined,
         networkConfiguration: this.convertNetworkConfiguration(
           properties['NetworkConfiguration'] as Record<string, unknown> | undefined
