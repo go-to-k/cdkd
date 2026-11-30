@@ -50,6 +50,8 @@ its earlier object versions. cdkd cannot recognise every secret, and
   [Import Existing Resources](import.md) describes this case.
 - A credential that a provider records in `attributes` so that `Fn::GetAtt`
   can return it, such as the `SecretAccessKey` of an `AWS::IAM::AccessKey`.
+  `cdkd diff`, `cdkd state show` and `cdkd state resources` mask it, but the
+  record holds it in the clear.
 - A physical id that is itself a credential: an `AWS::AppSync::ApiKey`'s id
   `<apiId>|<apiKeyId>` holds the API key. cdkd's log lines and `cdkd state`
   output mask the key segment, but the record stores it whole.

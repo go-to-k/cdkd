@@ -69,6 +69,7 @@ import {
 } from './refusals.js';
 import {
   standInTokensOf,
+  credentialAttributeNeedles,
   diffPrintingSecrets,
   createDiffPrintingMasker,
   maskResourceChangeForDisplay,
@@ -236,8 +237,9 @@ export async function computeStackDiff(
   // from a secret, recorded by the resolver as print-only needles. A bag of
   // its OWN, like `splitPieces`: this node's masker reads it, and its corpus
   // (a nested child's inherited bag) leaves it out, so no child's export
-  // preview moves.
-  const derivedNames: RecordedSecretValues = new Map();
+  // preview moves. Seeded with the recorded credential attributes (#7388), so
+  // the resolver's lines and an encoding of one (`Fn::Base64`) mask too.
+  const derivedNames: RecordedSecretValues = credentialAttributeNeedles(currentState);
   const splitDelimiters = literalSplitDelimitersOf(
     template,
     new Set(

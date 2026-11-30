@@ -751,10 +751,10 @@ export async function buildDiffTree(args: {
         recordLogOnlyValue(passedSecretNeedles, value);
       }
     }
-    // The parent's own secret-named records too (go-to-k/cdkd#3869): the
-    // child's stored values can hold a name a row USED to pass down.
+    // The parent's own secret-named records (#3869: a name a row USED to pass down) and its
+    // node needles, a superset of the inherited ones (#7388: a credential attribute passed down).
     const childDerivedNames = diffPrintingSecrets([
-      inheritedDerivedNames,
+      nodeDerivedNames,
       rowDerivedNames,
       nodeStateNames,
       passedSecretNeedles,

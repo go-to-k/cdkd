@@ -12,7 +12,23 @@ import {
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
+import { credentialAttributeLeavesOfState } from '../../../provisioning/secret-physical-id.js';
 import type { SecretTokensByParameter } from './types.js';
+
+/**
+ * A mask-only bag of every credential attribute `state` records
+ * (go-to-k/cdkd#7388): an `AWS::IAM::AccessKey`'s `SecretAccessKey`, a
+ * custom resource's `ClientSecret`. A consumer's recorded property holds it
+ * resolved (the old side), and the new side resolves `Fn::GetAtt` to it, so
+ * both print `***`. Log-only needles, so no resolver verdict reads them; the
+ * cross-stack preview's `holdsSecret` does, and so masks an output carrying one
+ * in a consumer's diff too.
+ */
+export function credentialAttributeNeedles(state: unknown): RecordedSecretValues {
+  const bag: RecordedSecretValues = new Map();
+  for (const leaf of credentialAttributeLeavesOfState(state)) recordLogOnlyValue(bag, leaf);
+  return bag;
+}
 
 /**
  * Every token of a {@link SecretTokensByParameter}, merged BY SPELLING, as a

@@ -18,7 +18,7 @@ import type { LockInfo, StackState, ResourceState } from '../../../types/state.j
 import { withStackInstanceIdWithheld } from '../../../state/stack-instance-id.js';
 import {
   displayPhysicalId,
-  secretSegmentsOfState,
+  displaySecretSegmentsOfState,
   withSecretPhysicalIdsMaskedInState,
 } from '../../../provisioning/secret-physical-id.js';
 import { formatStackRefSafe, legacyRecordRefusal, resolveSingleRegion } from './refs.js';
@@ -179,7 +179,7 @@ export async function printStackShow(
     renderRecovery(options, setup)
   );
   process.stdout.write(
-    `${renderStateBlock(stateResult.state, lockInfo, true, secretSegmentsOfState(stateResult.state)).join('\n')}\n`
+    `${renderStateBlock(stateResult.state, lockInfo, true, displaySecretSegmentsOfState(stateResult.state)).join('\n')}\n`
   );
 }
 
@@ -202,7 +202,7 @@ function renderStateBlock(
   // passes `true`, so a default would only hide which mode a call is in.
   withLegend: boolean,
   /**
-   * go-to-k/cdkd#5868: the keys to mask (`secretSegmentsOfState`, or a
+   * go-to-k/cdkd#5868: the keys to mask (`displaySecretSegmentsOfState`, or a
    * nested tree's union). An id that IS a bearer credential, and every value
    * it was copied to, renders as `****last4` (stdout reaches no log masker);
    * the record keeps it whole.
@@ -580,7 +580,7 @@ function treeToShowJson(
  */
 function treeSecretSegments(node: CdkdStateStackTreeWithLock): string[] {
   return [
-    ...secretSegmentsOfState(node.state),
+    ...displaySecretSegmentsOfState(node.state),
     ...node.children.flatMap((child) => treeSecretSegments(child)),
   ];
 }
