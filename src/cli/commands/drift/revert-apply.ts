@@ -504,14 +504,14 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // (the summary line's `--replace` remedy: go-to-k/cdkd#7360).
     if (isUpdateUnsupportedError(err, outcome.logicalId)) {
       tally.totalUnsupported++;
+      const remedy = maskSecretsInText(
+        `${outcome.resourceType} has no in-place update in Cloud Control (the type ships no UPDATE handler), ` +
+          `so reverting it would replace the resource, which a drift revert never does: ` +
+          `re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again.`,
+        secrets
+      );
       logger.warn(
-        `  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ` +
-          maskSecretsInText(
-            `${outcome.resourceType} has no in-place update in Cloud Control (the type ships no UPDATE handler), ` +
-              `so reverting it would replace the resource, which a drift revert never does: ` +
-              `re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again.`,
-            secrets
-          )
+        safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${remedy}`
       );
       return;
     }
