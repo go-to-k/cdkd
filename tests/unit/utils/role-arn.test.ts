@@ -10,7 +10,11 @@ vi.mock('@aws-sdk/client-sts', async () => {
   );
   return {
     ...actual,
+    // `config.region` rejects as a client with no resolvable region does, so a
+    // region-less case reaches the us-east-1 fallback through the probe's real
+    // "nothing configured" arm rather than a TypeError.
     STSClient: vi.fn(() => ({
+      config: { region: () => Promise.reject(new Error('Region is missing')) },
       send: mockStsSend,
       destroy: vi.fn(),
     })),
@@ -554,6 +558,36 @@ describe('applyRoleArnIfSet', () => {
       await applyRoleArnIfSet({ roleArn: ROLE, region: 'us-west-2' });
 
       expect(sentRegion()).toBe('us-west-2');
+    });
+
+    it('skips an EMPTY AWS_REGION and uses AWS_DEFAULT_REGION', async () => {
+      process.env['AWS_REGION'] = '';
+      process.env['AWS_DEFAULT_REGION'] = 'ap-northeast-1';
+      primeCredentials();
+
+      await applyRoleArnIfSet({ roleArn: ROLE, region: undefined });
+
+      expect(sentRegion()).toBe('ap-northeast-1');
+    });
+
+    it('sends the canonical (lower-case) spelling of a named region', async () => {
+      primeCredentials();
+
+      await applyRoleArnIfSet({ roleArn: ROLE, region: 'US-WEST-2' });
+
+      expect(sentRegion()).toBe('us-west-2');
+    });
+
+    it('does not refuse an aws-cn role ARN when the SDK chain names a region', async () => {
+      chainAnswers('cn-north-1');
+      primeCredentials();
+
+      await applyRoleArnIfSet({
+        roleArn: 'arn:aws-cn:iam::123456789012:role/x',
+        region: undefined,
+      });
+
+      expect(sentRegion()).toBe('cn-north-1');
     });
 
     it("uses the SDK chain's region (the profile) when no variable is set", async () => {

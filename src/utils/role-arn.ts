@@ -486,8 +486,15 @@ async function resolveAssumeRoleRegion(
   try {
     const fromChain = canonicalizeRegion(await probe.config.region());
     if (fromChain) return fromChain;
-  } catch {
-    // A client with no resolvable region REJECTS: "nothing configured".
+  } catch (err) {
+    // A client with no resolvable region REJECTS: "nothing configured". Any
+    // other rejection (an unreadable config file) lands here too, so it is
+    // named at debug level rather than hidden behind the fallback.
+    getLogger()
+      .child('role-arn')
+      .debug(
+        `The SDK chain resolved no region: ${displayAwsMessage(err instanceof Error ? err.message : String(err))}`
+      );
   } finally {
     probe.destroy();
   }

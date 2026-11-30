@@ -111,11 +111,17 @@ sweep() {
   if [ "${ROLE_CREATED}" -eq 1 ]; then
     ROLE_CREATED=0
     echo "==> Cleanup: deleting IAM role ${ROLE_NAME}"
-    aws iam detach-role-policy --role-name "${ROLE_NAME}" \
-      --policy-arn "arn:aws:iam::aws:policy/AdministratorAccess"
-    aws iam delete-role --role-name "${ROLE_NAME}"
-    if [ "$?" -ne 0 ]; then
-      echo "FAIL: could not delete IAM role ${ROLE_NAME}" >&2
+    # Retried: an admin role trusting the account must not outlive the run on a
+    # transient detach failure (delete-role then fails with DeleteConflict).
+    for _ in 1 2 3 4 5 6; do
+      aws iam detach-role-policy --role-name "${ROLE_NAME}" \
+        --policy-arn "arn:aws:iam::aws:policy/AdministratorAccess" 2>/dev/null
+      aws iam delete-role --role-name "${ROLE_NAME}" && break
+      sleep 5
+    done
+    ROLE_PROBE="$(aws iam get-role --role-name "${ROLE_NAME}" 2>&1 >/dev/null)"
+    if ! grep -qiE 'NoSuchEntity|cannot be found' <<<"${ROLE_PROBE}"; then
+      echo "FAIL: IAM role ${ROLE_NAME} (AdministratorAccess, trusts this account) was not deleted: ${ROLE_PROBE:-it still exists}" >&2
       SWEEP_RC=1
     fi
   fi
