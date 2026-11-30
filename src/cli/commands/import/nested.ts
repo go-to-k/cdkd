@@ -69,7 +69,7 @@ import {
   unmanagedTemplateRows,
 } from './deployed-only.js';
 import { registerStackRecords, type MigrationRecordIndex } from './deployed-only-cross-stack.js';
-import { migrationNoEchoFedChildParameters } from './nested-noecho.js';
+import { migrationNoEchoFedChildParameters, type ParentFedParameters } from './nested-noecho.js';
 
 /**
  * Synthesize the cdkd-local ARN that `NestedStackProvider.create` would write
@@ -242,8 +242,8 @@ export async function importNestedStackChildrenRecursive(args: {
    * say which child parameters carry a secret (go-to-k/cdkd#7449).
    */
   parentSynthTemplate: CloudFormationTemplate;
-  /** The parent's own parent-fed secret parameters; empty at the root (go-to-k/cdkd#7449). */
-  parentInheritedNoEchoParameters: ReadonlySet<string>;
+  /** The parent's own parent-fed parameters; none at the root (go-to-k/cdkd#7449). */
+  parentInheritedNoEchoParameters: ParentFedParameters;
   /** Nested-stack logical ids from the root down to the PARENT; `[]` at the root. */
   nestedPath: string[];
   /**
@@ -408,13 +408,13 @@ export async function importNestedStackChildrenRecursive(args: {
       // root's are. A child's walk runs after the root's confirmation, so its
       // unadoptable ones are warned here, beside its partial-import warning.
       // go-to-k/cdkd#7449: the child parameters the parent's row fills from a
-      // secret source, each a `NoEcho` parameter of the child's migration (its
-      // overlay blocker, deployed-only id mask and positional arm), as the
-      // deploy's `inheritedNoEchoParameters` are.
-      const childNoEchoParameters = migrationNoEchoFedChildParameters({
+      // secret source, `NoEcho` parameters of the child's migration: `secret`
+      // for its overlay blocker and deployed-only id mask, `positioned` (the
+      // deploy's `inheritedNoEchoParameters` rule) for its positional arm.
+      const childParentFed = migrationNoEchoFedChildParameters({
         parentSynthTemplate: args.parentSynthTemplate,
         parentDeployedTemplate: args.parentDeployedTemplate,
-        parentInheritedNoEchoParameters: args.parentInheritedNoEchoParameters,
+        parentInherited: args.parentInheritedNoEchoParameters,
         childLogicalId,
         childTemplates: [childStateTemplate, childDeployedTemplate],
       });
@@ -422,7 +422,7 @@ export async function importNestedStackChildrenRecursive(args: {
         childStateTemplate,
         childDeployedTemplate,
         childTreeNode.resources,
-        childNoEchoParameters
+        childParentFed.secret
       );
       for (const { logicalId, physicalId } of childDeployedOnly.adoptable) {
         childOverrides.set(logicalId, physicalId);
@@ -437,7 +437,7 @@ export async function importNestedStackChildrenRecursive(args: {
         logger,
         displaySafe(childStackName),
         childDeployedOnlyIds,
-        childNoEchoParameters
+        childParentFed.secret
       );
       // go-to-k/cdkd#6887: this child's stack tags (the parent's plus its
       // row's literal own, never a value CloudFormation resolved), merged into
@@ -512,7 +512,7 @@ export async function importNestedStackChildrenRecursive(args: {
               logger,
               displaySafe(childStackName),
               settled.adopted,
-              childNoEchoParameters
+              childParentFed.secret
             ).template,
             settled.plan.adoptable.filter((r) => settled.adopted.has(r.logicalId))
           ),
@@ -633,7 +633,7 @@ export async function importNestedStackChildrenRecursive(args: {
           stateBackend,
           logger,
           childDeployedParameters,
-          childNoEchoParameters
+          childParentFed.positioned
         )
       );
       await captureObservedForImportedResources(
@@ -691,7 +691,7 @@ export async function importNestedStackChildrenRecursive(args: {
           parentStackTags: childStackTags,
           parentDeployedTemplate: childDeployedTemplate,
           parentSynthTemplate: childStateTemplate,
-          parentInheritedNoEchoParameters: childNoEchoParameters,
+          parentInheritedNoEchoParameters: childParentFed,
           nestedPath: [...args.nestedPath, childLogicalId],
           replaced: args.replaced,
           stateBackend,

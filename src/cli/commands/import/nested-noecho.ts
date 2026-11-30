@@ -4,45 +4,76 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 
 const NO_RESOURCES = { Resources: {} } as CloudFormationTemplate;
 
+/** A nested child's parent-fed parameters, as two sets (go-to-k/cdkd#7449). */
+export interface ParentFedParameters {
+  /**
+   * Fed from anything a migration counts as secret: the child's overlay
+   * blocker (#7431) and deployed-only id mask (#7422) treat each as `NoEcho`.
+   */
+  readonly secret: ReadonlySet<string>;
+  /**
+   * Fed by the deploy's own rule: the child's positional arm writes `***` for
+   * each, so the record matches what the next deploy positions.
+   */
+  readonly positioned: ReadonlySet<string>;
+}
+
+/** What the root passes: nothing inherited. */
+export const NO_PARENT_FED_PARAMETERS: ParentFedParameters = {
+  secret: new Set(),
+  positioned: new Set(),
+};
+
 /**
  * go-to-k/cdkd#7449: the parameters of nested child `childLogicalId` that its
  * parent's row fills from a secret source, for a `--migrate-from-cloudformation`
  * import. The child declares them plain (CDK's `referenceto...` parameters
- * carry no `NoEcho`), so the child's migration counts each as a `NoEcho`
- * parameter: its overlay blocker (#7431), its deployed-only id mask (#7422)
- * and its positional arm (`positionImportedNoEcho`).
+ * carry no `NoEcho`).
  *
- * The deploy's rule (`recordPassedNoEchoParameters`, `cdkd diff`'s
- * `noEchoFedChildParameters`): a `Parameters` entry whose value reads a
- * `NoEcho` source. A migration reads it with the sources it uses everywhere
- * ({@link migrationNoEchoSources}: either template's `NoEcho` parameters, any
- * attribute a producer could declare `NoEcho`, the parent's own inherited
- * ones), and an entry naming a dynamic reference counts as well, as the
- * migration treats one at the root: a child holds that value only as the
- * deploy's inherited secret, which a migration never resolves.
+ * Both sets apply the deploy's rule (`recordPassedNoEchoParameters`, `cdkd
+ * diff`'s `noEchoFedChildParameters`: a `Parameters` entry whose value reads a
+ * `NoEcho` source), read off BOTH parent templates (either may have passed the
+ * secret), an `Fn::If` on both branches, the parent's own inherited set
+ * included. They differ in what counts as a source:
  *
- * Read off BOTH parent templates, the synthesized row and the one
- * CloudFormation last deployed (either may have passed the secret). An
- * `Fn::If` counts on both branches. A row whose `Parameters` is not a literal
- * map (an intrinsic builds it) names every parameter either child template
- * declares, fail-closed.
+ * - `secret`, fail-closed, as the migration reads every bag
+ *   ({@link migrationNoEchoSources}): any custom-resource attribute and nested
+ *   `Outputs.<Key>` too, an entry naming a dynamic reference, and every
+ *   parameter either child template declares for a row whose `Parameters` an
+ *   intrinsic builds. A wrong guess only keeps a synthesized bag or masks a
+ *   printed id.
+ * - `positioned`: `NoEcho` parameters and the attributes the import's own
+ *   positional arm declares (one echoing a property that reads a `NoEcho`
+ *   source). A position written `***` that the next deploy does not position
+ *   is a stale coordinate that deploy reads back from AWS, a create-only one
+ *   warned on every deploy, so a CDK sibling reference
+ *   (`Fn::GetAtt [Sibling, Outputs.VpcId]`) must not become one. At import no
+ *   producer attribute holds a value to mask anyway, and the child binds a
+ *   dynamic reference's parameter only to its `Default`.
  */
 export function migrationNoEchoFedChildParameters(args: {
   parentSynthTemplate: CloudFormationTemplate;
   parentDeployedTemplate: CloudFormationTemplate | undefined;
-  /** The parent's own parent-fed parameters (`[]` at the root). */
-  parentInheritedNoEchoParameters: ReadonlySet<string>;
+  /** The parent's own parent-fed parameters ({@link NO_PARENT_FED_PARAMETERS} at the root). */
+  parentInherited: ParentFedParameters;
   childLogicalId: string;
   /** The child's synthesized and deployed templates, for the fail-closed answer. */
   childTemplates: readonly (CloudFormationTemplate | undefined)[];
-}): Set<string> {
+}): ParentFedParameters {
   const deployed = args.parentDeployedTemplate ?? NO_RESOURCES;
-  const sources = migrationNoEchoSources(
+  const secretSources = migrationNoEchoSources(
     args.parentSynthTemplate,
     deployed,
-    args.parentInheritedNoEchoParameters
+    args.parentInherited.secret
   );
-  const fed = new Set<string>();
+  const positionSources = migrationNoEchoSources(
+    args.parentSynthTemplate,
+    deployed,
+    args.parentInherited.positioned,
+    false
+  );
+  const secret = new Set<string>();
+  const positioned = new Set<string>();
   for (const template of [args.parentSynthTemplate, deployed]) {
     const row = ownObject(ownObject(template, 'Resources'), args.childLogicalId);
     const properties = ownObject(row, 'Properties');
@@ -51,20 +82,21 @@ export function migrationNoEchoFedChildParameters(args: {
     if (passed === undefined) continue;
     if (!isParameterMap(passed)) {
       for (const child of args.childTemplates) {
-        for (const name of Object.keys(ownObject(child, 'Parameters') ?? {})) fed.add(name);
+        for (const name of Object.keys(ownObject(child, 'Parameters') ?? {})) secret.add(name);
       }
       continue;
     }
     for (const [name, value] of Object.entries(passed)) {
       if (
         mentionsDynamicReferenceOrUnreadable(value) ||
-        readsMigrationNoEchoSource(value, sources)
+        readsMigrationNoEchoSource(value, secretSources)
       ) {
-        fed.add(name);
+        secret.add(name);
       }
+      if (readsMigrationNoEchoSource(value, positionSources)) positioned.add(name);
     }
   }
-  return fed;
+  return { secret, positioned };
 }
 
 /** {@link valueMentionsDynamicReference}, a value too deep to serialize reading as one. */

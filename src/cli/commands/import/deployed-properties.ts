@@ -345,11 +345,15 @@ function collectNames(value: unknown, out: ReferencedNames): void {
  * Fail-closed: a bag too deep to walk reads as a source. A nested child also
  * counts the parameters its parent's row fills from a secret source
  * (`inheritedNoEchoParameters`, go-to-k/cdkd#7449; `nested-noecho.ts`).
+ * `producerAttributes: false` drops the first two attribute arms, leaving the
+ * attributes the import's positional arm itself declares (#7449: what the
+ * next deploy will also find declared).
  */
 export function migrationNoEchoSources(
   synthTemplate: CloudFormationTemplate,
   deployedTemplate: CloudFormationTemplate,
-  inheritedNoEchoParameters: ReadonlySet<string> = new Set()
+  inheritedNoEchoParameters: ReadonlySet<string> = new Set(),
+  producerAttributes = true
 ): NoEchoPositionSources {
   const rows = [section(synthTemplate, 'Resources'), section(deployedTemplate, 'Resources')];
   const visiting = new Set<string>();
@@ -368,8 +372,12 @@ export function migrationNoEchoSources(
         if (!hasOwn(resources, logicalId)) continue;
         const row = resources[logicalId] as { Type?: unknown; Properties?: unknown } | null;
         if (row === null || typeof row !== 'object') continue;
-        if (isCustomResourceType(row.Type)) return true;
-        if (row.Type === NESTED_STACK_RESOURCE_TYPE && attribute.startsWith('Outputs.'))
+        if (producerAttributes && isCustomResourceType(row.Type)) return true;
+        if (
+          producerAttributes &&
+          row.Type === NESTED_STACK_RESOURCE_TYPE &&
+          attribute.startsWith('Outputs.')
+        )
           return true;
         const properties = row.Properties;
         if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) {

@@ -39,41 +39,47 @@ const parameters = {
   Parameters: { Pw: { Type: 'String', NoEcho: true }, Open: { Type: 'String' } },
 };
 
-function fed(
+function both(
   synthRow: unknown,
   deployedRow: unknown = undefined,
   inherited: ReadonlySet<string> = new Set(),
   childTemplates: CloudFormationTemplate[] = []
-): string[] {
+): { secret: string[]; positioned: string[] } {
   const synth = tpl(
     { ...producers, ...(synthRow !== undefined && { Child: synthRow }) },
     { Parameters: { ...parameters.Parameters, Inherited: { Type: 'String' } } }
   );
   const deployed =
     deployedRow === undefined ? undefined : tpl({ ...producers, Child: deployedRow }, parameters);
-  return [
-    ...migrationNoEchoFedChildParameters({
-      parentSynthTemplate: synth,
-      parentDeployedTemplate: deployed,
-      parentInheritedNoEchoParameters: inherited,
-      childLogicalId: 'Child',
-      childTemplates,
-    }),
-  ].sort();
+  const answer = migrationNoEchoFedChildParameters({
+    parentSynthTemplate: synth,
+    parentDeployedTemplate: deployed,
+    parentInherited: { secret: inherited, positioned: inherited },
+    childLogicalId: 'Child',
+    childTemplates,
+  });
+  return { secret: [...answer.secret].sort(), positioned: [...answer.positioned].sort() };
 }
+
+/** The `secret` set: what the child's overlay blocker and id mask read. */
+const fed = (...args: Parameters<typeof both>): string[] => both(...args).secret;
 
 describe('the child parameters a parent row fills from a secret source (#7449)', () => {
   it.each([
-    ['a NoEcho parameter', { Ref: 'Pw' }],
-    ['a NoEcho parameter inside Fn::Join', { 'Fn::Join': ['-', ['a', { Ref: 'Pw' }]] }],
-    ['a NoEcho parameter on either Fn::If branch', { 'Fn::If': ['C', 'plain', { Ref: 'Pw' }] }],
-    ['a custom resource attribute', { 'Fn::GetAtt': ['Cr', 'Token'] }],
-    ['a nested stack output', { 'Fn::GetAtt': ['Other', 'Outputs.Token'] }],
-    ['an attribute echoing a NoEcho-fed property', { 'Fn::GetAtt': ['Echo', 'Value'] }],
-    ['a secretsmanager dynamic reference', '{{resolve:secretsmanager:db:SecretString:pw}}'],
-    ['an ssm-secure dynamic reference', 'x-{{resolve:ssm-secure:/p}}'],
-  ])('names a parameter fed %s', (_label, value) => {
-    expect(fed(row({ Fed: value, Open: 'plain' }))).toEqual(['Fed']);
+    ['a NoEcho parameter', { Ref: 'Pw' }, true],
+    ['a NoEcho parameter inside Fn::Join', { 'Fn::Join': ['-', ['a', { Ref: 'Pw' }]] }, true],
+    ['a NoEcho parameter on either Fn::If branch', { 'Fn::If': ['C', 'plain', { Ref: 'Pw' }] }, true],
+    ['an attribute echoing a NoEcho-fed property', { 'Fn::GetAtt': ['Echo', 'Value'] }, true],
+    // Secret, but not positioned: the deploy positions neither (review round 1).
+    ['a custom resource attribute', { 'Fn::GetAtt': ['Cr', 'Token'] }, false],
+    ['a nested stack output', { 'Fn::GetAtt': ['Other', 'Outputs.Token'] }, false],
+    ['a secretsmanager dynamic reference', '{{resolve:secretsmanager:db:SecretString:pw}}', false],
+    ['an ssm-secure dynamic reference', 'x-{{resolve:ssm-secure:/p}}', false],
+  ])('names a parameter fed %s', (_label, value, positioned) => {
+    expect(both(row({ Fed: value, Open: 'plain' }))).toEqual({
+      secret: ['Fed'],
+      positioned: positioned ? ['Fed'] : [],
+    });
   });
 
   it.each([
@@ -82,13 +88,26 @@ describe('the child parameters a parent row fills from a secret source (#7449)',
     ['an ordinary attribute', { 'Fn::GetAtt': ['Plain', 'Value'] }],
     ['a nested stack attribute that is not an output', { 'Fn::GetAtt': ['Other', 'Arn'] }],
   ])('leaves a parameter fed %s', (_label, value) => {
-    expect(fed(row({ Fed: value }))).toEqual([]);
+    expect(both(row({ Fed: value }))).toEqual({ secret: [], positioned: [] });
   });
 
   it("names one only the deployed parent row fed a secret, and one only the parent's own parent fed", () => {
-    expect(fed(row({ Fed: 'now-plain' }), row({ Fed: { Ref: 'Pw' } }))).toEqual(['Fed']);
-    expect(fed(row({ Fed: { Ref: 'Inherited' } }))).toEqual([]);
-    expect(fed(row({ Fed: { Ref: 'Inherited' } }), undefined, new Set(['Inherited']))).toEqual(['Fed']);
+    const fedBoth = { secret: ['Fed'], positioned: ['Fed'] };
+    expect(both(row({ Fed: 'now-plain' }), row({ Fed: { Ref: 'Pw' } }))).toEqual(fedBoth);
+    expect(both(row({ Fed: { Ref: 'Inherited' } }))).toEqual({ secret: [], positioned: [] });
+    expect(both(row({ Fed: { Ref: 'Inherited' } }), undefined, new Set(['Inherited']))).toEqual(fedBoth);
+  });
+
+  it("positions a parameter only from the parent's own positioned ones", () => {
+    const answer = migrationNoEchoFedChildParameters({
+      parentSynthTemplate: tpl({ Child: row({ FromSecret: { Ref: 'S' }, FromPositioned: { Ref: 'P' } }) }),
+      parentDeployedTemplate: undefined,
+      parentInherited: { secret: new Set(['S', 'P']), positioned: new Set(['P']) },
+      childLogicalId: 'Child',
+      childTemplates: [],
+    });
+    expect([...answer.secret].sort()).toEqual(['FromPositioned', 'FromSecret']);
+    expect([...answer.positioned]).toEqual(['FromPositioned']);
   });
 
   it('names every child parameter when the row builds its Parameters with an intrinsic, fail-closed', () => {
@@ -99,6 +118,8 @@ describe('the child parameters a parent row fills from a secret source (#7449)',
     ).toEqual(['A', 'B']);
     expect(fed(row('not-a-map'), undefined, new Set(), [child])).toEqual(['A']);
     expect(fed(row({ Ref: 'Open' }), undefined, new Set(), [child])).toEqual(['A']);
+    // Positioned by no guess: the deploy positions what it resolves the row to.
+    expect(both(row('not-a-map'), undefined, new Set(), [child]).positioned).toEqual([]);
   });
 
   it('reads nothing from a row without Parameters, or no row', () => {

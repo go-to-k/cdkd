@@ -1824,7 +1824,10 @@ describe('cdkd import', () => {
       if (grandchild) writeFileSync(grandTemplatePath, JSON.stringify(leafSynth));
       const parentWith = (parameters: unknown) =>
         ({
-          ...template({ Child: nestedRow(parameters) }),
+          ...template({
+            Child: nestedRow(parameters),
+            Cr: { Type: 'Custom::Maker', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123:function:f' } },
+          }),
           Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'root-default' } },
         }) as CloudFormationTemplate;
       const parentTemplate = parentWith(options.rowParameters ?? { Fed: rowValue });
@@ -1852,7 +1855,10 @@ describe('cdkd import', () => {
       mockGetCfnResourceTree.mockResolvedValue({
         stackName: 'P',
         physicalId: 'P',
-        resources: new Map([['Child', childArn]]),
+        resources: new Map([
+          ['Child', childArn],
+          ['Cr', 'cr-id'],
+        ]),
         nested: new Map([
           [
             'Child',
@@ -1888,11 +1894,14 @@ describe('cdkd import', () => {
         .join('\n');
 
     it.each([
-      ['a NoEcho parameter', { Ref: 'Pw' }],
-      ['a NoEcho parameter inside Fn::Sub', { 'Fn::Sub': 'p-${Pw}' }],
-      ['a NoEcho parameter on one Fn::If branch', { 'Fn::If': ['C', { Ref: 'Pw' }, 'plain'] }],
-      ['a dynamic reference', '{{resolve:secretsmanager:db:SecretString:password}}'],
-    ])('treats the child parameter as NoEcho when the row passes %s', async (_label, rowValue) => {
+      ['a NoEcho parameter', { Ref: 'Pw' }, true],
+      ['a NoEcho parameter inside Fn::Sub', { 'Fn::Sub': 'p-${Pw}' }, true],
+      ['a NoEcho parameter on one Fn::If branch', { 'Fn::If': ['C', { Ref: 'Pw' }, 'plain'] }, true],
+      // Secret for the overlay and the id, but positioned only as the deploy
+      // positions it (review round 1): neither of these is.
+      ['a dynamic reference', '{{resolve:secretsmanager:db:SecretString:password}}', false],
+      ['a custom resource attribute', { 'Fn::GetAtt': ['Cr', 'Token'] }, false],
+    ])('treats the child parameter as NoEcho when the row passes %s', async (_label, rowValue, positioned) => {
       const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7449-'));
       try {
         setup(dir, rowValue);
@@ -1900,15 +1909,25 @@ describe('cdkd import', () => {
         const child = lastSaved('P~Child');
         // #7431 one level down: the deployed literal never reaches state.
         expect(JSON.stringify(child)).not.toContain(SECRET);
-        // The synthesized bag is recorded, masked at the position reading it.
-        expect(child['Sink']!['properties']).toEqual({ Name: '/n', Type: 'String', Value: '***' });
+        // The synthesized bag is recorded (bound to the parameter's Default),
+        // masked at the position reading it where the deploy positions it.
+        expect(child['Sink']!['properties']).toEqual({
+          Name: '/n',
+          Type: 'String',
+          Value: positioned ? '***' : 'bound-default',
+        });
         expect(printed()).toContain('the synthesized properties read a NoEcho value at Value');
         // #7422 one level down: the deployed-only row's id is printed masked.
         expect(printed()).not.toContain(SECRET);
         expect(printed()).toContain('Gone');
-        // The positional arm: the bound value is masked at its position.
-        expect(child['Both']!['properties']).toEqual({ Name: '/n', Type: 'String', Value: '***' });
-        expect(child['Both']!['noEchoLeaves']).toEqual([['Value']]);
+        // The positional arm: the bound value is masked at its position, or
+        // left for the deploy, which writes no stale `***` it reads back.
+        expect(child['Both']!['properties']).toEqual({
+          Name: '/n',
+          Type: 'String',
+          Value: positioned ? '***' : 'x-bound-default',
+        });
+        expect(child['Both']!['noEchoLeaves']).toEqual(positioned ? [['Value']] : []);
         // The nested row records no `Outputs.<Key>`: the import's positional
         // arm keeps the deploy's attribute rule only while this holds.
         expect(lastSaved('P')['Child']!['attributes'] ?? {}).toEqual({});

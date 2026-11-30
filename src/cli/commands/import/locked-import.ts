@@ -31,6 +31,7 @@ import {
   readNestedDeployedTemplates,
   synthesizeNestedStackArn,
 } from './nested.js';
+import { NO_PARENT_FED_PARAMETERS } from './nested-noecho.js';
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
@@ -814,7 +815,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         parentStackTags: recordStackTags ?? {},
         parentDeployedTemplate: deployedTemplate,
         parentSynthTemplate: stateTemplate,
-        parentInheritedNoEchoParameters: new Set(),
+        parentInheritedNoEchoParameters: NO_PARENT_FED_PARAMETERS,
         nestedPath: [],
         replaced: nestedReplaced,
         stateBackend,
