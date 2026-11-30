@@ -132,6 +132,12 @@ run "legacy + gh pr merge blocks"         legacy "gh pr merge 5 --squash" 2
 run "foreign owners + git commit passes with notice"   dir "git commit -m x" 0 "[bughunt-clean-gate notice]"
 run "foreign owners + gh pr create passes with notice" dir "gh pr create --fill"    0 "[bughunt-clean-gate notice]"
 run "foreign owners + gh pr merge blocks"              dir "gh pr merge 5 --squash" 2
+# A merge held only by OTHER owners' stacks is told to wait, never handed the
+# destroy / clear remediation for stacks it does not own.
+run "foreign owners + gh pr merge says wait"           dir "gh pr merge 5 --squash" 2 "Wait for the owning hunt to finish"
+run "own owner + gh pr merge names the remediation"    owndir "gh pr merge 5 --squash" 2 "bughunt-track.sh clear"
+run "foreign owners + gh -R <slug> pr merge blocks"    dir "gh -R go-to-k/cdkd pr merge 5 --squash" 2
+run "foreign owners + pr --repo <slug> create passes"  dir "gh pr --repo go-to-k/cdkd create --fill" 0 "[bughunt-clean-gate notice]"
 
 # A chained command takes the merge path whenever it merges.
 run "foreign owners + commit && pr create passes"      dir "git commit -m x && gh pr create --fill" 0
