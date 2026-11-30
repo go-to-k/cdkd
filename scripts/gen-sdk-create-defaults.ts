@@ -88,8 +88,12 @@
  *   property is present.
  * - The candidate column holds the default VALUE, normalized
  *   ({@link defaultValueOf}), never the documentation sentence, so a spec bump
- *   that only rewords it leaves the table unchanged. A new SDK member or a
- *   changed default still moves the table: a dependabot PR bumping the SDK or
+ *   that only rewords it leaves the table unchanged. A changed default moves
+ *   the table only where {@link defaultValueOf} extracts a value; a cell that
+ *   reads `(documented)` (the sentence states a default in no form those
+ *   rules read) moves only when the sentence stops or starts stating one, so
+ *   a changed default behind it is a BOUND of this list. A new SDK member
+ *   moves the table too: a dependabot PR bumping the SDK or
  *   `@aws-cdk/aws-service-spec` regenerates it through `gen:all-matrices`, as
  *   it does `gen-getatt-attributes`'s.
  * - The classification is about the PROVIDER's code; whether the value it
@@ -216,24 +220,27 @@ export const CREATE_PATH_VERBS = /^(Create|Run|Register|Allocate|Request|Import|
 /**
  * Operations a provider sends with a {@link CREATE_PATH_VERBS} verb that do not
  * create the resource itself: a follow-up the create sends only when its own
- * source property is present, or an update-path call.
+ * source property is present, or an update-path call. Keyed `<unit> <Operation>`,
+ * so an exemption covers that one unit: another unit sending the same
+ * operation as its own create is still flagged.
  */
 export const NOT_A_CREATE_PATH: ReadonlyMap<string, string> = new Map([
-  ['CreateAssociation', 'EC2 instance SsmAssociations follow-up'],
-  ['CreateBucketMetadataConfiguration', 'S3 MetadataConfiguration follow-up'],
-  ['CreateCommit', 'CodeCommit Code follow-up'],
-  ['CreateLoginProfile', 'IAM user LoginProfile follow-up'],
-  ['CreateNotification', 'Budgets NotificationsWithSubscribers follow-up'],
-  ['CreateOrUpdateTags', 'Auto Scaling tag follow-up'],
-  ['CreatePolicyVersion', 'IAM managed policy update path'],
-  ['CreateQueryLoggingConfig', 'Route 53 QueryLoggingConfig follow-up'],
-  ['CreateSubscriber', 'Budgets subscriber follow-up'],
-  ['CreateTags', 'EC2 tag follow-up'],
-  ['CreateWebhook', 'CodeBuild Triggers follow-up'],
-  ['PublishVersion', 'Lambda version follow-up'],
-  ['RegisterScalableTarget', 'DynamoDB global table auto scaling follow-up'],
-  ['RegisterTargets', 'ELBv2 target group Targets follow-up'],
-  ['Subscribe', 'SNS topic Subscription follow-up (AWS::SNS::Subscription maps it as its own create)'],
+  ['src/provisioning/providers/ec2-provider.ts CreateAssociation', 'EC2 instance SsmAssociations follow-up'],
+  ['src/provisioning/providers/s3-bucket-provider.ts CreateBucketMetadataConfiguration', 'S3 MetadataConfiguration follow-up'],
+  ['src/provisioning/providers/codecommit-repository-provider.ts CreateCommit', 'CodeCommit Code follow-up'],
+  ['src/provisioning/providers/iam-user-group-provider.ts CreateLoginProfile', 'IAM user LoginProfile follow-up'],
+  ['src/provisioning/providers/budgets-budget-provider.ts CreateNotification', 'Budgets NotificationsWithSubscribers follow-up'],
+  ['src/provisioning/providers/asg-provider.ts CreateOrUpdateTags', 'Auto Scaling tag follow-up'],
+  ['src/provisioning/providers/iam-managed-policy-provider.ts CreatePolicyVersion', 'IAM managed policy update path'],
+  ['src/provisioning/providers/route53-provider.ts CreateQueryLoggingConfig', 'Route 53 QueryLoggingConfig follow-up'],
+  ['src/provisioning/providers/budgets-budget-provider.ts CreateSubscriber', 'Budgets subscriber follow-up'],
+  ['src/provisioning/providers/ec2-provider.ts CreateTags', 'EC2 tag follow-up'],
+  ['src/provisioning/providers/ec2-vpc-endpoint-provider.ts CreateTags', 'EC2 tag follow-up'],
+  ['src/provisioning/providers/codebuild-provider.ts CreateWebhook', 'CodeBuild Triggers follow-up'],
+  ['src/provisioning/providers/lambda-function-provider.ts PublishVersion', 'Lambda version follow-up'],
+  ['src/provisioning/providers/dynamodb-globaltable-provider.ts RegisterScalableTarget', 'DynamoDB global table auto scaling follow-up'],
+  ['src/provisioning/providers/elbv2-provider.ts RegisterTargets', 'ELBv2 target group Targets follow-up'],
+  ['src/provisioning/providers/sns-topic-provider.ts Subscribe', 'SNS topic Subscription follow-up (AWS::SNS::Subscription maps it as its own create)'],
 ]);
 
 export type SiteKind = 'constant' | 'derived' | 'cfn-required' | 'unmeasured';
@@ -974,16 +981,16 @@ export function createOperationsFor(
       withExtras.filter((m) => m.unit === u.unit).flatMap((m) => m.operations.map((o) => o.operation))
     );
     for (const op of u.sends.keys()) {
-      sentAnywhere.add(op);
-      if (CREATE_PATH_VERBS.test(op) && !named.has(op) && !notCreate.has(op)) {
+      sentAnywhere.add(`${u.unit} ${op}`);
+      if (CREATE_PATH_VERBS.test(op) && !named.has(op) && !notCreate.has(`${u.unit} ${op}`)) {
         errors.push(
           `${u.unit} sends ${op}, which no create mapping names: add it to EXTRA_CREATE_OPERATIONS, or to NOT_A_CREATE_PATH when it is a follow-up`
         );
       }
     }
   }
-  for (const op of notCreate.keys()) {
-    if (!sentAnywhere.has(op)) errors.push(`NOT_A_CREATE_PATH ${op}: no provider sends it`);
+  for (const key of notCreate.keys()) {
+    if (!sentAnywhere.has(key)) errors.push(`NOT_A_CREATE_PATH ${key}: that unit does not send it`);
   }
   withExtras.sort((a, b) => a.type.localeCompare(b.type));
   return { mappings: withExtras, errors };
@@ -1095,22 +1102,25 @@ export interface Report {
 export const DEFAULT_VALUE_PHRASE =
   /\b(default (value )?(is|of|was)\b|defaults? to\b|default:|(is|are) (the|used as the) default\b|is used by default|by default, (the|a|it)\b|if (you )?(do not|don't|omit)\b|if (it is |this (field|property|parameter) is )?not (specified|provided|set)\b|if no value)/i;
 
-/** A spec property's CloudFormation default: `defaultValue`, else a documentation sentence naming one. */
 /**
  * The value a documentation sentence states as the default, normalized so a
  * reworded sentence with the same value leaves the table unchanged: the first
  * code span after the default phrase (`1`, `OFF`), else the word that follows
- * it (`false`, `60`), else `(documented)` when the sentence names no value
- * ("If you omit this, the default event bus is used.").
+ * it (`false`, `60`), else the sentence's first code span (`missing` in "the
+ * default behavior of `missing` is used"), else `(documented)` when the
+ * sentence names no value in a form these rules read ("If you omit this, the
+ * default event bus is used.").
  */
 export function defaultValueOf(sentence: string): string {
   const after = /\b(?:default(?: value)?(?: of this property)?(?: is| of| was|:)|defaults? to)\s*(.*)$/i.exec(sentence)?.[1];
-  if (after === undefined) return '(documented)';
-  const span = /^[^`]{0,40}?`([^`]+)`/.exec(after)?.[1];
-  if (span !== undefined) return span.trim();
-  const word = /^([A-Za-z0-9_.:/-]+?)[.,;]?(?:\s|$)/.exec(after)?.[1];
-  if (word !== undefined && !/^(the|a|an|to|is|not)$/i.test(word)) return word;
-  return '(documented)';
+  if (after !== undefined) {
+    const span = /^[^`]{0,40}?`([^`]+)`/.exec(after)?.[1];
+    if (span !== undefined) return span.trim();
+    const word = /^([A-Za-z0-9_.:/-]+?)[.,;]?(?:\s|$)/.exec(after)?.[1];
+    if (word !== undefined && !/^(the|a|an|to|is|not)$/i.test(word)) return word;
+  }
+  const anySpan = /`([^`]+)`/.exec(sentence)?.[1];
+  return anySpan !== undefined ? anySpan.trim() : '(documented)';
 }
 
 /**

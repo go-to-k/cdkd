@@ -313,6 +313,9 @@ describe('cfnDocumentedDefault', () => {
     ['For new services, if a desired count is not specified, a default value of `1` is used.', '1'],
     ['If not specified, the default is `PROVISIONED` .', 'PROVISIONED'],
     ['If you omit this, the default event bus is used.', '(documented)'],
+    // The phrase rule finds no value: the sentence's first code span is the fallback.
+    ['If you omit this parameter, the default behavior of `missing` is used.', 'missing'],
+    ['By default, the scope is set to `Global` if no value is provided.', 'Global'],
   ])('%j states %j', (doc, value) => {
     expect(cfnDocumentedDefault({ documentation: doc })).toBe(value);
   });
@@ -367,13 +370,31 @@ describe('create paths beyond the main operation (extra operations)', () => {
     expect(errors).toEqual([expect.stringMatching(/sends RestoreThingFromSnapshot, which no create mapping names/)]);
   });
 
-  it('a declared follow-up passes; one no provider sends is stale', () => {
+  const UNIT = 'src/provisioning/providers/thing-provider.ts';
+
+  it('a declared follow-up passes; one its unit does not send is stale', () => {
     expect(
-      ops([unit('', sends)], new Map(), new Map(), new Map([['RestoreThingFromSnapshot', 'f']])).errors
+      ops([unit('', sends)], new Map(), new Map(), new Map([[`${UNIT} RestoreThingFromSnapshot`, 'f']])).errors
     ).toEqual([]);
     expect(
-      ops([unit('', { CreateThing: 'svc' })], new Map(), new Map(), new Map([['CreateGone', 'f']])).errors
-    ).toEqual([expect.stringMatching(/^NOT_A_CREATE_PATH CreateGone: no provider sends it/)]);
+      ops([unit('', { CreateThing: 'svc' })], new Map(), new Map(), new Map([[`${UNIT} CreateGone`, 'f']])).errors
+    ).toEqual([expect.stringMatching(/^NOT_A_CREATE_PATH .*thing-provider\.ts CreateGone: that unit does not send it/)]);
+  });
+
+  it("a follow-up exemption covers its own unit only: another unit's same operation is flagged", () => {
+    const other: ProviderUnit = {
+      ...unit('', { CreateWidget: 'svc', RestoreThingFromSnapshot: 'svc' }, ['AWS::Svc::Widget']),
+      unit: 'src/provisioning/providers/widget-provider.ts',
+    };
+    const { errors } = ops(
+      [unit('', sends), other],
+      new Map(),
+      new Map(),
+      new Map([[`${UNIT} RestoreThingFromSnapshot`, 'f']])
+    );
+    expect(errors).toEqual([
+      expect.stringMatching(/widget-provider\.ts sends RestoreThingFromSnapshot, which no create mapping names/),
+    ]);
   });
 
   it('an extra operation the unit does not send fails', () => {

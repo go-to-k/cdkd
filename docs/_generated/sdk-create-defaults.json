@@ -3405,7 +3405,7 @@
       "operation": "CreateApi",
       "member": "RouteKey",
       "cfnProperty": "RouteKey",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "routeKey",
       "settled": ""
     },
     {
@@ -3450,7 +3450,7 @@
       "operation": "CreateGraphqlApi",
       "member": "introspectionConfig",
       "cfnProperty": "IntrospectionConfig",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "ENABLED",
       "settled": ""
     },
     {
@@ -3477,7 +3477,7 @@
       "operation": "CreateGraphqlApi",
       "member": "visibility",
       "cfnProperty": "Visibility",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "Global",
       "settled": ""
     },
     {
@@ -3522,7 +3522,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "HealthCheckType",
       "cfnProperty": "HealthCheckType",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "EC2",
       "settled": ""
     },
     {
@@ -3531,7 +3531,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "LaunchConfigurationName",
       "cfnProperty": "LaunchConfigurationName",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "LaunchTemplate",
       "settled": ""
     },
     {
@@ -3540,7 +3540,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "LaunchTemplate",
       "cfnProperty": "LaunchTemplate",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "MixedInstancesPolicy",
       "settled": ""
     },
     {
@@ -3630,7 +3630,7 @@
       "operation": "PutMetricAlarm",
       "member": "DatapointsToAlarm",
       "cfnProperty": "DatapointsToAlarm",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "EvaluationPeriods",
       "settled": ""
     },
     {
@@ -3639,7 +3639,7 @@
       "operation": "PutMetricAlarm",
       "member": "EvaluationWindow",
       "cfnProperty": "EvaluationWindow",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "EvaluationWindow",
       "settled": ""
     },
     {
@@ -3648,7 +3648,7 @@
       "operation": "PutMetricAlarm",
       "member": "TreatMissingData",
       "cfnProperty": "TreatMissingData",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "missing",
       "settled": ""
     },
     {
@@ -3756,7 +3756,7 @@
       "operation": "CreateDBCluster",
       "member": "EngineVersion",
       "cfnProperty": "EngineVersion",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "--engine-version",
       "settled": ""
     },
     {
@@ -3765,7 +3765,7 @@
       "operation": "CreateDBCluster",
       "member": "MasterUserSecretKmsKeyId",
       "cfnProperty": "MasterUserSecretKmsKeyId",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "MasterUserSecretKmsKeyId",
       "settled": ""
     },
     {
@@ -3783,7 +3783,7 @@
       "operation": "CreateDBCluster",
       "member": "PreferredMaintenanceWindow",
       "cfnProperty": "PreferredMaintenanceWindow",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "ddd:hh24:mi-ddd:hh24:mi",
       "settled": ""
     },
     {
@@ -3810,7 +3810,7 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "EngineVersion",
       "cfnProperty": "EngineVersion",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "--engine-version",
       "settled": ""
     },
     {
@@ -3837,7 +3837,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "RestoreType",
       "cfnProperty": "RestoreType",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "RestoreType",
       "settled": ""
     },
     {
@@ -3882,7 +3882,7 @@
       "operation": "CreateDBInstance",
       "member": "PreferredMaintenanceWindow",
       "cfnProperty": "PreferredMaintenanceWindow",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "ddd:hh24:mi-ddd:hh24:mi",
       "settled": ""
     },
     {
@@ -4143,7 +4143,7 @@
       "operation": "CreateFileSystem",
       "member": "Encrypted",
       "cfnProperty": "Encrypted",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "/aws/elasticfilesystem",
       "settled": ""
     },
     {
@@ -4179,7 +4179,7 @@
       "operation": "CreateMountTarget",
       "member": "IpAddress",
       "cfnProperty": "IpAddress",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "IpAddress",
       "settled": ""
     },
     {
@@ -4188,7 +4188,7 @@
       "operation": "CreateMountTarget",
       "member": "Ipv6Address",
       "cfnProperty": "Ipv6Address",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "Ipv6Address",
       "settled": ""
     },
     {
@@ -4224,7 +4224,7 @@
       "operation": "CreateCacheCluster",
       "member": "SnapshotWindow",
       "cfnProperty": "SnapshotWindow",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "05:00-09:00",
       "settled": ""
     },
     {
@@ -4521,7 +4521,7 @@
       "operation": "CreateDeliveryStream",
       "member": "Tags",
       "cfnProperty": "Tags",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "AccessDeniedException",
       "settled": ""
     },
     {
@@ -4683,7 +4683,7 @@
       "operation": "CreateFunctionUrlConfig",
       "member": "InvokeMode",
       "cfnProperty": "InvokeMode",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "BUFFERED",
       "settled": ""
     },
     {
@@ -4800,7 +4800,7 @@
       "operation": "CreateDBCluster",
       "member": "PerformanceInsightsKMSKeyId",
       "cfnProperty": "PerformanceInsightsKmsKeyId",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "PerformanceInsightsKMSKeyId",
       "settled": ""
     },
     {
@@ -4827,7 +4827,7 @@
       "operation": "CreateDBCluster",
       "member": "PreferredMaintenanceWindow",
       "cfnProperty": "PreferredMaintenanceWindow",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "ddd:hh24:mi-ddd:hh24:mi",
       "settled": ""
     },
     {
@@ -4845,7 +4845,7 @@
       "operation": "CreateDBCluster",
       "member": "StorageEncrypted",
       "cfnProperty": "StorageEncrypted",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -4917,7 +4917,7 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "PerformanceInsightsKMSKeyId",
       "cfnProperty": "PerformanceInsightsKmsKeyId",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "PerformanceInsightsKMSKeyId",
       "settled": ""
     },
     {
@@ -5007,7 +5007,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "PerformanceInsightsKMSKeyId",
       "cfnProperty": "PerformanceInsightsKmsKeyId",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "PerformanceInsightsKMSKeyId",
       "settled": ""
     },
     {
@@ -5043,7 +5043,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "RestoreType",
       "cfnProperty": "RestoreType",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "RestoreType",
       "settled": ""
     },
     {
@@ -5106,7 +5106,7 @@
       "operation": "CreateDBInstance",
       "member": "DBParameterGroupName",
       "cfnProperty": "DBParameterGroupName",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "DBParameterGroupName",
       "settled": ""
     },
     {
@@ -5151,7 +5151,7 @@
       "operation": "CreateDBInstance",
       "member": "PerformanceInsightsKMSKeyId",
       "cfnProperty": "PerformanceInsightsKMSKeyId",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "PerformanceInsightsKMSKeyId",
       "settled": ""
     },
     {
@@ -5178,7 +5178,7 @@
       "operation": "CreateDBInstance",
       "member": "PreferredMaintenanceWindow",
       "cfnProperty": "PreferredMaintenanceWindow",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "ddd:hh24:mi-ddd:hh24:mi",
       "settled": ""
     },
     {
@@ -5232,7 +5232,7 @@
       "operation": "CreateDBInstanceReadReplica",
       "member": "DBParameterGroupName",
       "cfnProperty": "DBParameterGroupName",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "DBParameterGroupName",
       "settled": ""
     },
     {
@@ -5259,7 +5259,7 @@
       "operation": "CreateDBInstanceReadReplica",
       "member": "PerformanceInsightsKMSKeyId",
       "cfnProperty": "PerformanceInsightsKMSKeyId",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "PerformanceInsightsKMSKeyId",
       "settled": ""
     },
     {
@@ -5295,7 +5295,7 @@
       "operation": "CreateDBInstanceReadReplica",
       "member": "SourceDBInstanceIdentifier",
       "cfnProperty": "SourceDBInstanceIdentifier",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "VPCSecurityGroups",
       "settled": ""
     },
     {
@@ -5349,7 +5349,7 @@
       "operation": "RestoreDBInstanceFromDBSnapshot",
       "member": "DBParameterGroupName",
       "cfnProperty": "DBParameterGroupName",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "DBParameterGroupName",
       "settled": ""
     },
     {
@@ -5358,7 +5358,7 @@
       "operation": "RestoreDBInstanceFromDBSnapshot",
       "member": "DBSnapshotIdentifier",
       "cfnProperty": "DBSnapshotIdentifier",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "DBSnapshotIdentifier",
       "settled": ""
     },
     {
@@ -5439,7 +5439,7 @@
       "operation": "RestoreDBInstanceToPointInTime",
       "member": "DBParameterGroupName",
       "cfnProperty": "DBParameterGroupName",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "DBParameterGroupName",
       "settled": ""
     },
     {
@@ -5475,7 +5475,7 @@
       "operation": "RestoreDBInstanceToPointInTime",
       "member": "SourceDBInstanceIdentifier",
       "cfnProperty": "SourceDBInstanceIdentifier",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "VPCSecurityGroups",
       "settled": ""
     },
     {
@@ -5511,7 +5511,7 @@
       "operation": "CreateHostedZone",
       "member": "HostedZoneConfig",
       "cfnProperty": "HostedZoneConfig",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "HostedZoneConfig",
       "settled": ""
     },
     {
@@ -5520,7 +5520,7 @@
       "operation": "CreateSecret",
       "member": "KmsKeyId",
       "cfnProperty": "KmsKeyId",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "aws/secretsmanager",
       "settled": ""
     },
     {
@@ -5529,7 +5529,7 @@
       "operation": "CreateSecret",
       "member": "SecretString",
       "cfnProperty": "SecretString",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "GenerateSecretString",
       "settled": ""
     },
     {
@@ -5547,7 +5547,7 @@
       "operation": "CreateStateMachine",
       "member": "loggingConfiguration",
       "cfnProperty": "LoggingConfiguration",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "level",
       "settled": ""
     },
     {
@@ -5556,7 +5556,7 @@
       "operation": "CreateWebACL",
       "member": "CaptchaConfig",
       "cfnProperty": "CaptchaConfig",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "CaptchaConfig",
       "settled": ""
     },
     {
@@ -5565,7 +5565,7 @@
       "operation": "CreateWebACL",
       "member": "ChallengeConfig",
       "cfnProperty": "ChallengeConfig",
-      "cfnDefault": "(documented)",
+      "cfnDefault": "ChallengeConfig",
       "settled": ""
     },
     {
