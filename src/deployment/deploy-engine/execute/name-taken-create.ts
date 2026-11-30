@@ -75,6 +75,13 @@ export function nameTakenCreateFields(input: {
   attemptedProperties: Record<string, unknown> | undefined;
   /** The stack's records while the deploy runs. */
   resources: Record<string, ResourceState>;
+  /**
+   * Logical ids this deploy has a write in flight for, an unsettled mark on,
+   * or an update started and not settled: their records may no longer say
+   * what AWS holds (an in-place rename X -> Y still records X), so none is a
+   * holder.
+   */
+  unsettledIds?: ReadonlySet<string>;
 }): Pick<FailedOperation, 'nameTakenAtCreate' | 'nameHeldBy'> {
   if (!input.recordsNoResource || !createNameTaken(input.error, input.logicalId)) {
     return {};
@@ -131,6 +138,7 @@ function stackRecordHoldingSentName(input: {
   resourceType: string;
   attemptedProperties: Record<string, unknown> | undefined;
   resources: Record<string, ResourceState>;
+  unsettledIds?: ReadonlySet<string>;
 }): string | undefined {
   // A provider that derives the name it SENDS (a stack prefix, a shortened
   // ELBv2 name) leaves the declared names no proof of the sent one: two
@@ -158,6 +166,7 @@ function stackRecordHoldingSentName(input: {
   const keyProperties = [...key.name, ...(key.scope ?? [])].map((path) => path[0]!);
   const holder = Object.entries(input.resources).find(([otherId, record]) => {
     if (otherId === input.logicalId || record.resourceType !== input.resourceType) return false;
+    if (input.unsettledIds?.has(otherId) === true) return false;
     const unsettled = unsettledPropertiesOf(record);
     if (keyProperties.some((property) => unsettled.has(property))) return false;
     const recorded = firstName(record.properties);

@@ -591,3 +591,23 @@ describe('a record whose name or scope is unsettled is no holder', () => {
     expect(holderWithUnsettled('AWS::Glue::Database', bag, [])).toBe('Holder');
   });
 });
+
+// go-to-k/cdkd#7367 review (N6): a sibling this deploy is still writing (an
+// in-place rename X -> Y in flight still records X), or one with an unsettled
+// mark, is no holder.
+it('a sibling with a write in flight or an unsettled mark in this deploy is no holder', () => {
+  const cause = COLLISIONS[0]![1]();
+  const fieldsWith = (unsettledIds: ReadonlySet<string> | undefined) =>
+    nameTakenCreateFields({
+      error: markCreateNameTaken(new ProvisioningError(`Failed to create resource ${ID}`, TYPE, ID, undefined, cause), cause, ID, 'CREATE'),
+      logicalId: ID,
+      resourceType: TYPE,
+      recordsNoResource: true,
+      attemptedProperties: { TableName: NAME },
+      resources: Object.fromEntries([rec('TableA')]),
+      ...(unsettledIds !== undefined && { unsettledIds }),
+    });
+  expect(fieldsWith(new Set(['TableA']))).toEqual({ nameTakenAtCreate: true });
+  // Control: another id in flight leaves the holder.
+  expect(fieldsWith(new Set(['Other']))).toEqual({ nameTakenAtCreate: true, nameHeldBy: 'TableA' });
+});
