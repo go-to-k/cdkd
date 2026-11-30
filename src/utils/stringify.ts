@@ -1,3 +1,5 @@
+import { CREDENTIAL_GETATT_ATTRIBUTES } from './credential-attributes.generated.ts';
+
 /**
  * Attribute names whose VALUES must never reach a log line, even at debug
  * level. `Fn::GetAtt` resolution debug-logs the resolved value, and some
@@ -28,33 +30,27 @@ export function isSensitiveAttributeName(attributeName: string): boolean {
 }
 
 /**
- * Attributes whose recorded VALUE is a secret although their NAME does not
- * pass `isSensitiveAttributeName` — so the name rule cannot see them. Keyed by
- * resource type, read by own key. `AWS::AppSync::ApiKey`'s `ApiKey` is the
- * `x-api-key` value itself, recorded in plaintext at create, and so is
- * `ApiKeyId`, CloudFormation's other attribute for the same value (#6238).
- * `AWS::EC2::IpamExternalResourceVerificationToken`'s `TokenValue` is a
- * credential Cloud Control records in plaintext (`cloud-control-provider.ts`);
- * that type has no `getAttribute`, so every read of it reaches `--force`'s
- * cache fallback. `AWS::IVS::StreamKey`'s `Value` is the stream key itself
- * (Cloud-Control-routed; `docs/_generated/provider-coverage.json` lists it).
- */
-const SECRET_VALUED_ATTRIBUTES: ReadonlyMap<string, readonly string[]> = new Map([
-  ['AWS::AppSync::ApiKey', ['ApiKey', 'ApiKeyId']],
-  ['AWS::EC2::IpamExternalResourceVerificationToken', ['TokenValue']],
-  ['AWS::IVS::StreamKey', ['Value']],
-]);
-
-/**
- * Whether `attribute` of `resourceType` records a secret VALUE under a name
- * {@link isSensitiveAttributeName} cannot see (see the map above).
+ * Whether `attribute` of `resourceType` records a secret VALUE, per the
+ * service spec's `Fn::GetAtt` attributes as classified in
+ * `scripts/credential-attribute-classification.ts` (go-to-k/cdkd#7391): an
+ * AppSync `ApiKey`, an IVS `StreamKey`, an IAM `SecretAccessKey`, ... — most
+ * under a name {@link isSensitiveAttributeName} cannot see. A dotted
+ * `attribute` matches a credential path, an attribute nested under one, or a
+ * container holding one (its whole value is then treated as the credential).
+ * The table is generated and closed: a custom resource's `Data` keys have no
+ * row, so readers keep the name rule for those.
  */
 export function isSecretValuedAttribute(
   resourceType: string | undefined,
   attribute: string
 ): boolean {
-  if (resourceType === undefined) return false;
-  return SECRET_VALUED_ATTRIBUTES.get(resourceType)?.includes(attribute) === true;
+  if (resourceType === undefined || !Object.hasOwn(CREDENTIAL_GETATT_ATTRIBUTES, resourceType)) {
+    return false;
+  }
+  return CREDENTIAL_GETATT_ATTRIBUTES[resourceType]!.some(
+    (path) =>
+      path === attribute || path.startsWith(`${attribute}.`) || attribute.startsWith(`${path}.`)
+  );
 }
 
 /**
