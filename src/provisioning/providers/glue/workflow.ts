@@ -35,6 +35,7 @@ import {
   previousNamePairs,
 } from './names.js';
 import { desiredGlueTags, coerceNumber, applyGlueTagDiff } from './shared.js';
+import { generatedNameFor } from '../../resource-name.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function workflowWrapMaskedError(
@@ -77,14 +78,11 @@ export async function workflowCreate(
   const { value: v } = log;
   log.debug(`Creating Glue Workflow ${logicalId}`);
 
-  const name = properties['Name'] as string | undefined;
-  if (!name) {
-    throw new ProvisioningError(
-      `Name is required for Glue Workflow ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
+  // go-to-k/cdkd#7366: `Name` is optional; CloudFormation generates one, as
+  // the sibling Job / Crawler / Trigger do.
+  const name =
+    (properties['Name'] as string | undefined) ??
+    generatedNameFor('AWS::Glue::Workflow', logicalId);
 
   // Glue Workflow Tags may arrive as a CFn tag map OR a `{Key,Value}[]` list;
   // a malformed one is refused before any call (go-to-k/cdkd#4073). The key

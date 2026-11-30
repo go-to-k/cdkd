@@ -467,12 +467,6 @@ const WORKFLOW_CASE: TypeCase = {
         MaxConcurrentRuns: 2,
         Tags: TAGS,
       },
-      expectedRemovalThrows: {
-        'create:Name': REQUIRED(
-          'Name is required: create() refuses a workflow without it before any call (glue/workflow.ts)',
-          /Name is required for Glue Workflow/
-        ),
-      },
     },
   ],
 };
