@@ -397,6 +397,60 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     "logical id. Do not delete or import that resource: it is already this stack's. Keep the construct's " +
     'old logical id, or give the new resource another name.';
 
+  // go-to-k/cdkd#7367 review (N6), through the engine's own wiring: a sibling
+  // holder this deploy left an unsettled mark on (seeded while the deploy
+  // runs, as a failed update of it would) is no holder. The case below,
+  // without the mark, is the control.
+  it('a create refused for a name a sibling with an unsettled mark holds journals no nameHeldBy', async () => {
+    const tableChange = {
+      logicalId: 'TableB',
+      changeType: 'CREATE',
+      resourceType: 'AWS::DynamoDB::Table',
+      desiredProperties: { TableName: 'my-named-table' },
+      propertyChanges: [],
+    } as unknown as ResourceChange;
+    let engineRef: { unsettledMarks: Map<string, Set<string>> } | undefined;
+    const engine = buildEngine({
+      changes: new Map([['TableB', tableChange]]),
+      deps: { TableB: [] },
+      failOn: new Set(['TableB']),
+      failWith: (logicalId) => {
+        engineRef!.unsettledMarks.set('TableA', new Set(['TableName']));
+        return new ProvisioningError(
+          `Failed to create DynamoDB table ${logicalId}: ResourceInUseException. AWS reports that it already exists.`,
+          'AWS::DynamoDB::Table',
+          logicalId,
+          undefined,
+          Object.assign(new Error('Table already exists: my-named-table'), {
+            name: 'ResourceInUseException',
+            $metadata: { httpStatusCode: 400 },
+          })
+        );
+      },
+      currentEtag: 'e0',
+      currentResources: {
+        TableA: {
+          physicalId: 'my-named-table',
+          resourceType: 'AWS::DynamoDB::Table',
+          properties: { TableName: 'my-named-table' },
+          attributes: {},
+          dependencies: [],
+        } as ResourceState,
+      },
+    });
+    engineRef = engine as unknown as { unsettledMarks: Map<string, Set<string>> };
+    await expect(engine.deploy(stackName, template)).rejects.toThrow();
+    const failed = journal.appendRollbackJournalSegment.mock.calls
+      .map((c) => c[2])
+      .flatMap((seg: { failedOperations: FailedOperation[] }) => seg.failedOperations)
+      .filter((op: FailedOperation) => op.logicalId === 'TableB');
+    expect(failed.length).toBeGreaterThan(0);
+    for (const op of failed) {
+      expect(op.nameTakenAtCreate).toBe(true);
+      expect(op).not.toHaveProperty('nameHeldBy');
+    }
+  });
+
   it('a create AWS refused for a name the stack\'s own record holds journals the verdict and names the holder', async () => {
     const tableChange = {
       logicalId: 'TableB',
