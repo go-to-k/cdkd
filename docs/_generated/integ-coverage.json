@@ -1131,7 +1131,8 @@
         "rollback-nested-cross-region-secret",
         "scrub-nested-child",
         "secret-derived-immutable-names",
-        "ssm-generated-name-grant"
+        "ssm-generated-name-grant",
+        "template-rules"
       ],
       "signals": {
         "created-before-failure-revert": [
@@ -1204,6 +1205,9 @@
           "literal"
         ],
         "ssm-generated-name-grant": [
+          "literal"
+        ],
+        "template-rules": [
           "literal"
         ]
       }
@@ -12146,6 +12150,7 @@
         "stale-attribute-heal",
         "state-info-command",
         "tags-propagation",
+        "template-rules",
         "termination-protection",
         "throttle-wide-dag",
         "type-change-replacement",
@@ -12656,6 +12661,10 @@
           "l2"
         ],
         "tags-propagation": [
+          "l2",
+          "literal"
+        ],
+        "template-rules": [
           "l2",
           "literal"
         ],

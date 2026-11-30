@@ -30,8 +30,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 /**
  * The CDK default synthesizer emits a `BootstrapVersion` SSM-typed parameter
- * referenced ONLY by the `Rules.CheckBootstrapVersion` assertion (which cdkd
- * never evaluates). Resolving it eagerly makes every deploy require
+ * referenced ONLY by the `Rules.CheckBootstrapVersion` assertion (the one rule
+ * cdkd skips, issue #7438). Resolving it eagerly makes every deploy require
  * `cdk bootstrap` in the target region — GetParameter throws
  * ParameterNotFound in a never-bootstrapped region — defeating cdkd-owned
  * asset storage (issue #1002). These tests pin the skip-unreferenced rule.
@@ -59,9 +59,8 @@ describe('resolveParameters - unreferenced SSM parameter skip', () => {
         Bucket: { Type: 'AWS::S3::Bucket', Properties: {} },
       },
       // The real template also carries Rules.CheckBootstrapVersion referencing
-      // the parameter — cdkd never evaluates Rules, so it must not count as a
-      // reference. (Rules is not part of the CloudFormationTemplate type;
-      // parsed JSON carries it as an extra field.)
+      // the parameter — the one rule cdkd skips (issue #7438), so it must not
+      // count as a reference.
       Rules: {
         CheckBootstrapVersion: {
           Assertions: [
@@ -78,6 +77,32 @@ describe('resolveParameters - unreferenced SSM parameter skip', () => {
     const parameters = await resolver.resolveParameters(template);
 
     expect(mockSsmSend).not.toHaveBeenCalled();
+    expect(parameters).not.toHaveProperty('BootstrapVersion');
+  });
+
+  it('resolves an SSM parameter referenced only by a user rule (issue #7438)', async () => {
+    const template = {
+      Parameters: {
+        Stage: { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/my/stage' },
+        BootstrapVersion: bootstrapVersionParam,
+      },
+      Resources: { Bucket: { Type: 'AWS::S3::Bucket', Properties: {} } },
+      Rules: {
+        OnlyProd: {
+          Assertions: [{ Assert: { 'Fn::Equals': [{ Ref: 'Stage' }, 'prod'] } }],
+        },
+        CheckBootstrapVersion: {
+          Assertions: [
+            { Assert: { 'Fn::Not': [{ 'Fn::Contains': [['1'], { Ref: 'BootstrapVersion' }] }] } },
+          ],
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+
+    const parameters = await resolver.resolveParameters(template);
+
+    expect(mockSsmSend).toHaveBeenCalledTimes(1);
+    expect(parameters['Stage']).toBe('resolved-ssm-value');
     expect(parameters).not.toHaveProperty('BootstrapVersion');
   });
 

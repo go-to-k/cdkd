@@ -916,6 +916,52 @@ describe('DeployEngine records the outputs it skipped (issue #2740)', () => {
     }
   );
 
+  // Issue #7438: CloudFormation evaluates the template's `Rules` before it
+  // touches anything. The rule functions are pinned in
+  // `template-rules.test.ts`; this case pins the WIRING.
+  it('a template rule whose assertion fails is refused BEFORE provisioning (issue #7438)', async () => {
+    const { engine, provider, stateBackend } = buildEngine({ creates: ['BucketB'] });
+    const tpl = template();
+    tpl.Rules = {
+      Guard: {
+        Assertions: [{ Assert: { 'Fn::Equals': ['a', 'b'] }, AssertDescription: 'not here' }],
+      },
+    };
+    await expect(engine.deploy(stackName, tpl)).rejects.toThrow(
+      /^Rule Guard: assertion error: not here\. CloudFormation refuses the deploy/
+    );
+    expect(provider['create']).not.toHaveBeenCalled();
+    expect(stateBackend.saveState).not.toHaveBeenCalled();
+  });
+
+  it('a parameter default outside its AllowedValues is refused BEFORE provisioning (issue #7438)', async () => {
+    const { engine, provider, stateBackend } = buildEngine({ creates: ['BucketB'] });
+    const tpl = template();
+    tpl.Parameters = { Env: { Type: 'String', Default: 'prod', AllowedValues: ['dev'] } };
+    await expect(engine.deploy(stackName, tpl)).rejects.toThrow(
+      /^Parameter 'Env' must be one of AllowedValues\. CloudFormation refuses a parameter value/
+    );
+    expect(provider['create']).not.toHaveBeenCalled();
+    expect(stateBackend.saveState).not.toHaveBeenCalled();
+  });
+
+  it('a rule reads a Number parameter as its raw spelling, not the coerced number (issue #7438)', async () => {
+    const { engine, provider } = buildEngine({ creates: ['BucketB'] });
+    const tpl = template();
+    tpl.Parameters = { Ver: { Type: 'Number', Default: '1.0' } };
+    tpl.Rules = { Guard: { Assertions: [{ Assert: { 'Fn::Equals': [{ Ref: 'Ver' }, '1.0'] } }] } };
+    await engine.deploy(stackName, tpl);
+    expect(provider['create']).toHaveBeenCalled();
+  });
+
+  it('CONTROL: the same template whose rule assertion holds provisions (issue #7438)', async () => {
+    const { engine, provider } = buildEngine({ creates: ['BucketB'] });
+    const tpl = template();
+    tpl.Rules = { Guard: { Assertions: [{ Assert: { 'Fn::Equals': ['a', 'a'] } }] } };
+    await engine.deploy(stackName, tpl);
+    expect(provider['create']).toHaveBeenCalled();
+  });
+
   it('--strict-getatt: an output that resolves to a value is not refused (the refusal keys on `undefined`, not on the flag alone)', async () => {
     const { engine, stateBackend } = buildEngine({
       creates: ['BucketA'],
