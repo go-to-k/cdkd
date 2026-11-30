@@ -124,7 +124,7 @@ export async function dropRecordsHeldElsewhere(params: {
         logger.warn(
           safeMsg`--migrate-from-cloudformation: the record of ${logicalIdShown(id)} in ${stackName} could not be ` +
             safeMsg`dropped (${describeAwsFailure(err).detail}), and it names the same AWS resource another ` +
-            `stack records. Remove that record with ${cdkdRemedy('cdkd state orphan')} (naming it ` +
+            safeMsg`stack records. Remove that record with ${cdkdRemedy('cdkd state orphan')} (naming it ` +
             `with --resource) before the next deploy, or that deploy deletes the resource.`
         );
       }
