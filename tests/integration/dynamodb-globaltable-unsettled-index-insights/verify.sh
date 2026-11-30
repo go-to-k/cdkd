@@ -14,8 +14,9 @@
 #   2. CDKD_TEST_UPDATE=badtag (a 300-char tag value TagResource refuses) with
 #      --no-rollback: the deploy MUST fail, and the record MUST name Replicas
 #      unsettled (otherwise the premise of this fixture is gone).
-#   3. CDKD_TEST_UPDATE=fixed: deploy succeeds and the record names nothing
-#      unsettled.
+#   3. CDKD_TEST_UPDATE=fixed twice: both succeed, and after the second the
+#      record names nothing unsettled (the first may keep it for one deploy
+#      while the tags it re-sent are still settling).
 #   4. CDKD_TEST_UPDATE=fixed again: "No changes detected" and no
 #      "does not yet show the template's" warning.
 #   5. Destroy; assert the table and the state are gone.
@@ -103,7 +104,7 @@ cleanup() {
   CLEANED_UP=1
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  rm -f "${BADTAG_LOG}" "${FIXED_LOG}" "${NOOP_LOG}"
+  rm -f "${BADTAG_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}"
   reap_table "${TABLE}"
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
@@ -198,18 +199,30 @@ case ",${UNSETTLED_P2}," in
     ;;
 esac
 
-# --- Phase 3: the next successful deploy settles it ------------------------
-echo "==> Phase 3: CDKD_TEST_UPDATE=fixed (must succeed and settle Replicas)"
+# --- Phase 3: the fixed deploy, then the one after it settles Replicas ------
+# The fixed deploy re-sends every template tag (an unsettled Replicas converges
+# from the template), and ListTagsOfResource can lag that write, so its own
+# proof may keep Replicas for one more deploy -- the documented "converges again
+# on the next deploy". The deploy after it reads settled tags, so it must settle
+# Replicas; before the fix the never-read replica index insights kept it forever.
+echo "==> Phase 3: CDKD_TEST_UPDATE=fixed (must succeed)"
 CDKD_TEST_UPDATE=fixed node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${FIXED_LOG}" 2>&1 || {
   echo "FAIL: the fixed deploy failed" >&2
   cat "${FIXED_LOG}" >&2
   exit 1
 }
+echo "==> Phase 3b: CDKD_TEST_UPDATE=fixed again (must settle Replicas)"
+CDKD_TEST_UPDATE=fixed node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${FIXED_LOG}.settle" 2>&1 || {
+  echo "FAIL: the settling fixed deploy failed" >&2
+  cat "${FIXED_LOG}.settle" >&2
+  exit 1
+}
 UNSETTLED_P3="$(table_unsettled)"
 if [ -n "${UNSETTLED_P3}" ]; then
-  echo "FAIL (go-to-k/cdkd#7453): after the fixed deploy the record still names unsettled: '${UNSETTLED_P3}'" >&2
-  cat "${FIXED_LOG}" >&2
+  echo "FAIL (go-to-k/cdkd#7453): two successful deploys later the record still names unsettled: '${UNSETTLED_P3}'" >&2
+  cat "${FIXED_LOG}.settle" >&2
   exit 1
 fi
 if [ "$(table_record_count)" != "1" ]; then
@@ -258,5 +271,5 @@ assert_gone "table ${TABLE} still exists after destroy" aws dynamodb describe-ta
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
-rm -f "${BADTAG_LOG}" "${FIXED_LOG}" "${NOOP_LOG}"
+rm -f "${BADTAG_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}"
 echo "PASS: go-to-k/cdkd#7453 — Replicas settle after a failed update and the next deploy plans no change"
