@@ -381,20 +381,20 @@ export async function create(
 
     // Apart from the two waits above, a create does NOT wait for State=Active. CreateFunction
     // returns synchronously while the function is still in `Pending`,
-    // but the deploy-time consumers that actually break against a
-    // Pending function are a synchronous Lambda Invoke (Custom Resources)
-    // and an ELBv2 TargetGroup registering the function as a `lambda`
-    // target (go-to-k/cdkd#5002).
-    // Other downstream resources — EventSourceMapping, AddPermission,
-    // FunctionUrlConfig — accept the function in Pending state and
-    // either succeed immediately or auto-progress once the function
-    // transitions. Blocking the entire deploy DAG behind every Lambda's
+    // and the consumers AWS refuses while it is Pending wait instead: a
+    // synchronous Lambda Invoke (Custom Resources), an ELBv2 TargetGroup
+    // registering it as a `lambda` target (go-to-k/cdkd#5002), and every
+    // type not measured to accept a Pending function, through the note
+    // below (go-to-k/cdkd#7376: `AWS::Lambda::Version`,
+    // `AWS::Logs::SubscriptionFilter`, ...). The measured ones —
+    // EventSourceMapping, AddPermission, FunctionUrlConfig and others in
+    // `PENDING_TOLERANT_TYPES` — do not wait. Blocking the entire deploy DAG behind every Lambda's
     // Active transition (which can take 5–10 minutes for VPC-attached
     // functions) more than doubled deploy time in benchmark stacks.
     //
-    // The Active wait now lives in `CustomResourceProvider.sendRequest`,
-    // gated to the only path that needs it (`waitUntilFunctionActiveV2`
-    // immediately before the synchronous Invoke). See PR #121 for the
+    // The invoke's Active wait lives in `CustomResourceProvider.sendRequest`
+    // (`waitUntilFunctionActiveV2` immediately before the synchronous
+    // Invoke). See PR #121 for the
     // bug report this addresses and the follow-up that moved the wait.
     // The TargetGroup's wait lives in `ELBv2Provider.waitForLambdaTargetsActive`.
     //
