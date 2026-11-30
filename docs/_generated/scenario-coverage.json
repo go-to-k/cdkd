@@ -1824,6 +1824,11 @@
       "scenarios": []
     },
     {
+      "name": "iam-policy-foreign-holder",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "iam-profile-policy-fix-forward-orphan",
       "annotated": false,
       "scenarios": []
@@ -4730,6 +4735,7 @@
     "held-key-rename",
     "iam-managed-policy",
     "iam-managed-policy-outside-principal",
+    "iam-policy-foreign-holder",
     "iam-profile-policy-fix-forward-orphan",
     "iam-recreate-reattach",
     "iam-role-fix-forward-orphan",
