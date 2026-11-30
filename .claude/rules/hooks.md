@@ -75,8 +75,9 @@ refused for any commit**, and a merge waits on the six contexts.
 - **`bughunt-clean-gate.sh`** — blocks `git commit`, `gh pr create` and
   `gh pr merge` while `/hunt-bugs` has un-destroyed AWS resources in its
   sentinel; only `bughunt-track.sh clear`, after destroy + orphan-zero
-  verification, releases it. Sentinels are per-owner: `git commit` blocks on the
-  CALLER's file alone, the `gh` verbs on all of them.
+  verification, releases it. Sentinels are per-owner, and every verb blocks on
+  the CALLER's file alone (or a tree it is nested in: a hunt's lane worktree);
+  another owner's stacks only print a notice.
 
 ## Another session's work
 

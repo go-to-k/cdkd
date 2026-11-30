@@ -6,8 +6,8 @@
 # a structural guarantee (not a matter of remembering), every deployed stack is
 # tracked in a gitignored sentinel. The `bughunt-clean` markgate gate
 # (.claude/hooks/bughunt-clean-gate.sh) blocks `git commit` / `gh pr create` /
-# `gh pr merge` while ANY tracked stack remains — so a bug-hunt session cannot
-# land any commit until its resources are destroyed and verified gone.
+# `gh pr merge` while the CALLER's tracked stacks remain — so a bug-hunt session
+# cannot land any commit until its resources are destroyed and verified gone.
 #
 # PARALLEL-SAFE DESIGN (per-owner files):
 #   The sentinel is NOT a single shared file. It is a directory
@@ -17,10 +17,9 @@
 #     * `add` / `verify` / `clear` operate ONLY on the caller's own owner file,
 #       so one agent's `clear` can NEVER release another agent's pending
 #       resources (the old single-file `rm -f` wiped everyone's — a real SPOF).
-#     * The gate blocks while ANY owner file is non-empty (conservative: a
-#       shared repo should not accept a commit while any hunt has live
-#       resources). So if owners cross-contend, the failure mode is over-block
-#       (safe), never premature release (dangerous).
+#     * The gate blocks a caller while ITS OWN owner file (or that of a tree
+#       it is nested in) is non-empty; another owner's file only prints a
+#       notice, since its stacks are not the caller's to clean up.
 #   No file locking is needed: each owner writes only its own file, and append
 #   (`>>`) is atomic for the small writes involved. This also dodges the macOS
 #   lack of `flock` (see feedback_macos_bsd_grep_date_portability).
