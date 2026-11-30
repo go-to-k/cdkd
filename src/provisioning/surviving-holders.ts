@@ -154,7 +154,10 @@ export async function settleSharedPolicyTarget(input: {
     case 'conflict':
       input.logger.warn(
         safeMsg`${label} ${logicalId}: ${noun} ${target} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the ${noun} was left as it is: set it to what this stack declares by hand` +
-          (input.remedy === undefined ? '.' : `, then drop this record with ${input.remedy}.`)
+          (input.remedy === undefined
+            ? ''
+            : safeMsg`, then drop this record with ${input.remedy}`) +
+          '.'
       );
       return 'conflict';
   }
