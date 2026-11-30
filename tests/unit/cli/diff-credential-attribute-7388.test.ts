@@ -9,10 +9,16 @@
 
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-vi.mock('../../../src/utils/logger.js', () => {
+const debugLines = vi.hoisted(() => [] as string[]);
+// Each line through the sink masker `ConsoleLogger` applies, as printed.
+vi.mock('../../../src/utils/logger.js', async () => {
+  const { currentLogLineMasker: sink } = await import('../../../src/utils/log-line-masker.js');
   const fns = {
     setLevel: vi.fn(),
-    debug: vi.fn(),
+    debug: (...args: unknown[]) => {
+      const line = args.map(String).join(' ');
+      debugLines.push(sink()?.(line) ?? line);
+    },
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
@@ -234,6 +240,28 @@ describe('cdkd diff masks a credential attribute read through Fn::GetAtt (go-to-
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('masks the --verbose resolver lines and an Fn::Base64 encoding of the credential', async () => {
+    const encoded = Buffer.from(KEY_SECRET).toString('base64');
+    debugLines.length = 0;
+    const result = await diff(
+      accessKeyState(encoded),
+      accessKeyTemplate(1, {
+        'Fn::Base64': { 'Fn::Join': ['', ['aws_secret_access_key=', GETATT_KEY]] },
+      })
+    );
+    const row = result.changes.get('S')?.propertyChanges?.find((pc) => pc.path === 'SecretString');
+    // Premise: the row is rendered (the recorded encoding differs from the new one).
+    expect(row).toBeDefined();
+    expect(shownRows(result)).not.toContain(KEY_SECRET);
+    expect(shownRows(result)).not.toContain(
+      Buffer.from(`aws_secret_access_key=${KEY_SECRET}`).toString('base64')
+    );
+    const joinLines = debugLines.filter((l) => l.includes('Fn::Join'));
+    // Premise: the resolver logged the join over the credential.
+    expect(joinLines.length).toBeGreaterThan(0);
+    expect(debugLines.join('\n')).not.toContain(KEY_SECRET);
   });
 
   it('leaves a non-credential attribute value visible', async () => {

@@ -237,8 +237,9 @@ export async function computeStackDiff(
   // from a secret, recorded by the resolver as print-only needles. A bag of
   // its OWN, like `splitPieces`: this node's masker reads it, and its corpus
   // (a nested child's inherited bag) leaves it out, so no child's export
-  // preview moves.
-  const derivedNames: RecordedSecretValues = new Map();
+  // preview moves. Seeded with the recorded credential attributes (#7388), so
+  // the resolver's lines and an encoding of one (`Fn::Base64`) mask too.
+  const derivedNames: RecordedSecretValues = credentialAttributeNeedles(currentState);
   const splitDelimiters = literalSplitDelimitersOf(
     template,
     new Set(
@@ -337,18 +338,17 @@ export async function computeStackDiff(
     new Map(),
     currentState.outputs
   );
-  // ONE cached masker for the `--verbose` replacement line and the final pass below; it
-  // re-reads the bags when they grow, as they do mid-walk. The Outputs pass records into a
-  // bag of its OWN (go-to-k/cdkd#4043), the twin of the deploy's: which `NoEcho` values it
-  // holds decides which export aliases the deploy refuses (each `Export.Name`'s bag shares its
-  // log-only set and forwards its entries into it); printing reads it for an encoding an output
-  // derives from one (`Fn::Base64`). A recorded credential attribute masks too (#7388).
+  // ONE cached masker for the `--verbose` replacement line and the final pass
+  // below; it re-reads the bags when they grow, as they do mid-walk.
+  // The Outputs pass records into a bag of its OWN (go-to-k/cdkd#4043), the
+  // twin of the deploy's outputs-pass bag: which `NoEcho` values it holds
+  // decides which export aliases the deploy refuses (each `Export.Name`'s bag
+  // shares its log-only set and forwards its entries into it). Printing reads
+  // it too, for an encoding an output derives from one (`Fn::Base64`).
   const outputsPassSecrets: RecordedSecretValues = new Map();
-  const credentialNeedles = credentialAttributeNeedles(currentState);
   const printing = createDiffPrintingMasker(
     [diffSecrets, inheritedForResolver, outputsPassSecrets],
     [
-      credentialNeedles,
       splitPieces,
       derivedNames,
       stateNames,
@@ -975,7 +975,7 @@ export async function computeStackDiff(
     deployRefusals: shownDeployRefusals,
     effectiveTemplate,
     printingSecrets,
-    derivedNames: diffPrintingSecrets([derivedNames, inheritedDerivedNames, credentialNeedles]),
+    derivedNames: diffPrintingSecrets([derivedNames, inheritedDerivedNames]),
     secretNamedRecords: secretNamedRecordNeedles(
       stateForDiff.resources,
       noEchoJudge(stateForDiff.resources)

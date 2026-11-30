@@ -128,10 +128,12 @@ wherever its value appears, on both sides, and still reports the change:
           new: {"Fn::GetAtt":["Key","SecretAccessKey"]} (known after deploy)
 ```
 
-An attribute counts as a credential when its name says so (`Secret`,
-`Password` or `Credential` in it, but not a name ending in `Arn`, `Id`,
-`Name`, `Url`, `Alias` or `Status`) and its value has at least 16 characters,
-or when cdkd knows the type's attribute holds one (such as an AppSync API key).
+An attribute counts as a credential when its name says so and its value has at
+least 16 characters, or when cdkd knows the type's attribute holds one (such as
+an AppSync API key). The name is read with its path (`MasterUserSecret.SecretArn`):
+it says so when it contains `Secret`, `Password` or `Credential` and does not
+end in `Arn`, `Id`, `Name`, `Url`, `Alias` or `Status`. A plural list name
+(`SecretArns`) does not end in one of those, so its values are masked too.
 
 One case prints a credential in clear text. It applies when the diff reads an
 attribute from AWS because the state record lacks it, and the attribute is
