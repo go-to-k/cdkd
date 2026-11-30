@@ -17,6 +17,7 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markDeleteStarted } from '../delete-started.js';
+import { membersHeldBySurvivors } from '../surviving-holders.js';
 import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
@@ -38,6 +39,11 @@ const TYPE = 'AWS::ElasticLoadBalancingV2::ListenerCertificate';
 
 /** The SDK's name for ELBv2's `ListenerNotFound` answer. */
 const LISTENER_NOT_FOUND = 'ListenerNotFoundException';
+
+/** One certificate on one listener. */
+function certificateKey(listenerArn: string, certificateArn: string): string {
+  return JSON.stringify([listenerArn, certificateArn]);
+}
 
 /**
  * The `CertificateArn`s of a `Certificates` list, in order and de-duplicated,
@@ -321,9 +327,29 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
       return { outcome: 'skipped', reason: LISTENER_CERTIFICATE_UNADDRESSABLE_SKIP_REASON };
     }
     this.logger.debug(safeMsg`Deleting ListenerCertificate ${logicalId}`);
+    // go-to-k/cdkd#7372: `AddListenerCertificates` succeeds on a certificate
+    // the listener already holds, so a construct renamed (its new logical id
+    // created before this one is deleted) leaves two records of one
+    // certificate. A certificate a surviving record names stays.
+    const held = membersHeldBySurvivors(resourceType, logicalId, (record) => {
+      const listener = record.properties?.['ListenerArn'];
+      if (typeof listener !== 'string') return [];
+      return (readCertificateArns(record.properties?.['Certificates']) ?? []).map((arn) =>
+        certificateKey(listener, arn)
+      );
+    });
     let removedAny = false;
     try {
       for (const certificateArn of certificates) {
+        const holder = held.get(certificateKey(listenerArn, certificateArn));
+        if (holder !== undefined) {
+          this.logger.info(
+            maskerOrIdentity(context?.maskSecrets)(
+              safeMsg`ListenerCertificate ${logicalId}: ${holder} of this stack also adds ${certificateArn} to the listener, so it was left in place`
+            )
+          );
+          continue;
+        }
         await this.removeCertificate(listenerArn, certificateArn);
         removedAny = true;
       }

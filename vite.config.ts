@@ -525,6 +525,18 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-sdk-attr-coverage.ts --check',
         cache: false,
       },
+      // go-to-k/cdkd#7366: what each SDK provider's create sends for an omitted
+      // property the SDK requires and CloudFormation fills. Offline (installed
+      // SDK models + schema fixtures + aws-service-spec); `:check` fails on an
+      // unmapped site and on stale output.
+      'gen:sdk-create-defaults': {
+        command: 'node --experimental-strip-types scripts/gen-sdk-create-defaults.ts',
+        cache: false,
+      },
+      'audit:sdk-create-defaults:check': {
+        command: 'node --experimental-strip-types scripts/gen-sdk-create-defaults.ts --check',
+        cache: false,
+      },
       // Issue #3735: the Fn::GetAtt names that are also writable properties,
       // from the pinned `@aws-cdk/aws-service-spec` devDependency. Offline, so
       // it is chained into `gen:all-matrices` (CI's staleness guard); `:check`
@@ -655,6 +667,16 @@ export default defineConfig({
       },
       'audit:rollback-outcomes:check': {
         command: 'node --experimental-strip-types scripts/gen-rollback-outcomes.ts --check',
+        cache: false,
+      },
+      // go-to-k/cdkd#7372: what every SDK provider's create does on a key another
+      // record of the stack holds; a create landing on a held object needs a guard.
+      'gen:held-key-creates': {
+        command: 'node --experimental-strip-types scripts/gen-held-key-creates.ts',
+        cache: false,
+      },
+      'audit:held-key-creates:check': {
+        command: 'node --experimental-strip-types scripts/gen-held-key-creates.ts --check',
         cache: false,
       },
       // Re-captures tests/fixtures/cfn-primary-identifiers.json from AWS's
@@ -819,6 +841,7 @@ export default defineConfig({
           'vp run format',
           'vp run gen:enrichment-coverage',
           'vp run gen:sdk-attr-coverage',
+          'vp run gen:sdk-create-defaults',
           'vp run gen:update-wrap-coverage',
           'vp run gen:update-path-coverage',
           'vp run gen:drift-readback-coverage',
@@ -826,6 +849,7 @@ export default defineConfig({
           'vp run gen:ref-segment-coverage',
           'vp run gen:provider-replace-branches',
           'vp run gen:rollback-outcomes',
+          'vp run gen:held-key-creates',
           'vp run gen:nested-key-coverage',
           'vp run gen:getatt-attributes',
           'vp run gen:in-place-attr-coverage',

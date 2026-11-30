@@ -630,6 +630,38 @@ describe('renderDiffTree', () => {
     expect(lines.join('\n')).not.toContain('Topic1|2');
   });
 
+  it('keeps the keys reading a changing resource on the old side of a known-after-deploy row (go-to-k/cdkd#7403)', () => {
+    const url = 'https://sqs.us-east-1.amazonaws.com/123/q1';
+    const template = { Variables: { QUEUE: { Ref: 'Q' }, MODE: 'b' } };
+    const root = leaf('P', 'P', [
+      {
+        logicalId: 'Fn',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::Lambda::Function',
+        propertyChanges: [
+          {
+            path: 'Environment',
+            oldValue: { Variables: { QUEUE: url, MODE: 'a' } },
+            // Resolved against the queue before its replacement: QUEUE is
+            // unchanged here, which pruned it from the old side.
+            newValue: { Variables: { QUEUE: url, MODE: 'b' } },
+            requiresReplacement: false,
+            newValueKnownAfterDeploy: true,
+            newValueTemplate: template,
+          },
+        ],
+      },
+    ]);
+    const lines: string[] = [];
+    renderDiffTree(root, true, (m) => lines.push(m));
+    const text = lines.join('\n');
+
+    expect(text).toContain('      - Environment: [reads a resource this deploy changes]');
+    expect(text).toContain(`"QUEUE": "${url}"`);
+    expect(text).toContain('"MODE": "a"');
+    expect(lines).toContain(`          new: ${JSON.stringify(template)} (known after deploy)`);
+  });
+
   it('annotates an in-place-propagated change as [attribute propagated] (go-to-k/cdkd#3662)', () => {
     const root = leaf('P', 'P', [
       {

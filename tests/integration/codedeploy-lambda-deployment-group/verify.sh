@@ -17,6 +17,10 @@
 #      never reuses version numbers for a function name, even across delete +
 #      re-create, so N is 1 only on the account's very first run), the
 #      DeploymentGroup routed via cc-api, and the group has no deployment.
+#   1b. (go-to-k/cdkd#7412) The group declares two alarms, so two rollback
+#      events: five `cdkd drift` runs on the untouched group are clean (CodeDeploy
+#      reorders both lists on read), an alarm removed out of band is drift, and
+#      `drift --revert` restores it.
 #   2. --update-policy, CDKD_TEST_UPDATE=true (code v1 -> v2, a NEW
 #      Lambda::Version logical id): the alias's CodeDeployLambdaAliasUpdate
 #      shifts it through ONE CodeDeploy deployment (the fixture's canary,
@@ -233,6 +237,11 @@ cleanup() {
     CdkdCodedeployLambdaDeploymentGroupExample)
       for r in ${cleanup_roles}; do
         case "${r}" in "${STACK}"-?*) delete_role "${r}" ;; esac
+      done
+      # The two CloudWatch alarms (#7412), named under the stack's prefix.
+      for a in $(aws cloudwatch describe-alarms --alarm-name-prefix "${STACK}-" \
+          --region "${REGION}" --query 'MetricAlarms[].AlarmName' --output text 2>/dev/null); do
+        case "${a}" in "${STACK}"-?*) aws cloudwatch delete-alarms --alarm-names "${a}" --region "${REGION}" >/dev/null 2>&1 ;; esac
       done ;;
     *) echo "WARN: teardown sweep refused: unexpected STACK '${STACK}' for the IAM role sweep" >&2 ;;
   esac
@@ -317,6 +326,69 @@ if [ "${BASE_DEPLOYMENTS}" != "0" ]; then
   exit 1
 fi
 echo "    No CodeDeploy deployment after the create"
+
+# --- Phase 1b: drift compares the group's events and alarms as sets (#7412) --
+# CodeDeploy reads AutoRollbackConfiguration.Events back in a different order
+# on each read and AlarmConfiguration.Alarms in an order other than the one
+# sent. Five clean drift runs on the untouched group: before #7412 about half
+# of them reported Events drift (exit 1).
+echo "==> Phase 1b: cdkd drift on the untouched group, five times"
+EVENTS_N="$(aws deploy get-deployment-group --application-name "${APP_NAME}" \
+  --deployment-group-name "${DG_NAME}" --region "${REGION}" \
+  --query 'length(deploymentGroupInfo.autoRollbackConfiguration.events)' --output text)"
+ALARMS="$(aws deploy get-deployment-group --application-name "${APP_NAME}" \
+  --deployment-group-name "${DG_NAME}" --region "${REGION}" \
+  --query 'deploymentGroupInfo.alarmConfiguration.alarms[].name' --output text)"
+if [ "${EVENTS_N}" != "2" ] || [ "$(wc -w <<<"${ALARMS}" | tr -d ' ')" != "2" ]; then
+  echo "FAIL: premise: expected 2 rollback events and 2 alarms, got ${EVENTS_N} / '${ALARMS}'" >&2
+  exit 1
+fi
+for i in 1 2 3 4 5; do
+  set +e
+  DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+  DRIFT_RC=$?
+  set -e
+  if [ "${DRIFT_RC}" != "0" ]; then
+    echo "FAIL: drift run ${i} on the untouched group exited ${DRIFT_RC}:" >&2
+    printf '%s\n' "${DRIFT_OUT}" >&2
+    exit 1
+  fi
+done
+echo "    Five drift runs clean"
+
+# A real change is still drift: drop one alarm out of band, then revert it.
+FIRST_ALARM="$(awk '{print $1}' <<<"${ALARMS}")"
+aws deploy update-deployment-group --application-name "${APP_NAME}" \
+  --current-deployment-group-name "${DG_NAME}" --region "${REGION}" \
+  --alarm-configuration "enabled=true,ignorePollAlarmFailure=false,alarms=[{name=${FIRST_ALARM}}]" >/dev/null
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" != "1" ] || ! grep -q 'AlarmConfiguration.Alarms' <<<"${DRIFT_OUT}"; then
+  echo "FAIL: expected drift (exit 1) on AlarmConfiguration.Alarms after removing an alarm, got ${DRIFT_RC}:" >&2
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+ALARMS_AFTER="$(aws deploy get-deployment-group --application-name "${APP_NAME}" \
+  --deployment-group-name "${DG_NAME}" --region "${REGION}" \
+  --query "join(' ', sort(deploymentGroupInfo.alarmConfiguration.alarms[].name || \`[]\`))" --output text)"
+ALARMS_SORTED="$(tr '\t ' '\n\n' <<<"${ALARMS}" | grep . | LC_ALL=C sort | paste -sd' ' -)"
+if [ "${ALARMS_AFTER}" != "${ALARMS_SORTED}" ]; then
+  echo "FAIL: drift --revert did not restore both alarms: '${ALARMS_AFTER}' (want '${ALARMS_SORTED}')" >&2
+  exit 1
+fi
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" != "0" ]; then
+  echo "FAIL: drift after the revert exited ${DRIFT_RC}:" >&2
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  exit 1
+fi
+echo "    An alarm removed out of band is drift; --revert restored both, then drift is clean"
 
 LOG_DIR="$(mktemp -d)"
 
@@ -547,6 +619,14 @@ assert_gone "CodeDeploy deployment group still exists after destroy" aws deploy 
 assert_gone "Lambda function still exists after destroy" aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
 assert_gone "hook Lambda function still exists after destroy" aws lambda get-function --function-name "${HOOK_NAME}" --region "${REGION}"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+# DescribeAlarms answers an unknown name with an empty list, never not-found,
+# so count by name with the read's own rc (#7412's two alarms).
+LEFT_ALARMS="$(aws cloudwatch describe-alarms --alarm-names ${ALARMS} --region "${REGION}" \
+  --query 'length(MetricAlarms)' --output text)"
+if [ "${LEFT_ALARMS}" != "0" ]; then
+  echo "FAIL: ${LEFT_ALARMS} of the deployment group's alarms still exist after destroy: ${ALARMS}" >&2
+  exit 1
+fi
 for r in ${STACK_ROLES}; do
   assert_gone "IAM role ${r} still exists after destroy" aws iam get-role --role-name "${r}"
 done

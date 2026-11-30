@@ -210,6 +210,12 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
       tags: isUpdate ? UPDATED_TAG_MAP : BASE_TAG_MAP,
     });
 
+    // 17. go-to-k/cdkd#7366: a workflow WITHOUT a name. CloudFormation
+    // generates one; cdkd refused the create before the fix.
+    const unnamedWorkflow = new glue.CfnWorkflow(this, 'UnnamedWorkflow', {
+      description: 'cdkd #7366: no name declared',
+    });
+
     // Glue Connection (issue #4639): a live `CreateConnection` through the
     // provider's dedicated create client. Glue does not dial the URL at create,
     // so the host is a reserved `.invalid` name and the credentials are inert.
@@ -439,6 +445,7 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'JobName', { value: job.name! });
     new cdk.CfnOutput(this, 'WorkflowName', { value: `${this.stackName}-workflow`.toLowerCase() });
+    new cdk.CfnOutput(this, 'UnnamedWorkflowName', { value: unnamedWorkflow.ref });
     new cdk.CfnOutput(this, 'CrawlerName', { value: `${this.stackName}-crawler`.toLowerCase() });
     new cdk.CfnOutput(this, 'CrawlerTableName', { value: crawlerTable.tableName });
     new cdk.CfnOutput(this, 'TriggerName', { value: `${this.stackName}-trigger`.toLowerCase() });

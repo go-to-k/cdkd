@@ -287,6 +287,25 @@ PERM_DB_NAME="${LOWER}-perm-db"
 
 echo "    Using job '${JOB_NAME}', workflow '${WORKFLOW_NAME}', crawler '${CRAWLER_NAME}', trigger '${TRIGGER_NAME}', crawler table '${CRAWLER_TABLE_NAME}'"
 
+# --- Assertion 17: a workflow without Name is created under a generated name (#7366) ---
+# CloudFormation generates the name; cdkd refused the create before #7366, so
+# a pre-fix run fails at the deploy above. The Ref output is the physical id.
+UNNAMED_WORKFLOW_NAME=$(echo "${STATE}" | jq -r '.outputs.UnnamedWorkflowName // empty')
+case "${UNNAMED_WORKFLOW_NAME}" in
+  "${STACK}-UnnamedWorkflow"?*) ;;
+  *)
+    echo "FAIL: issue #7366 — the unnamed workflow's Ref is '${UNNAMED_WORKFLOW_NAME}', not a name generated from ${STACK}-UnnamedWorkflow" >&2
+    exit 1
+    ;;
+esac
+UNNAMED_WF_LIVE=$(aws glue get-workflow --name "${UNNAMED_WORKFLOW_NAME}" --region "${REGION}" \
+  --query 'Workflow.Name' --output text) || { echo "FAIL: get-workflow ${UNNAMED_WORKFLOW_NAME} failed" >&2; exit 1; }
+if [ "${UNNAMED_WF_LIVE}" != "${UNNAMED_WORKFLOW_NAME}" ]; then
+  echo "FAIL: issue #7366 — get-workflow returned '${UNNAMED_WF_LIVE}', not '${UNNAMED_WORKFLOW_NAME}'" >&2
+  exit 1
+fi
+echo "    OK: the unnamed workflow exists as ${UNNAMED_WORKFLOW_NAME} (issue #7366)"
+
 # --- Assertion 1: Job numeric props reached AWS as NUMBERS ------------
 # The provider's numeric-coercion fix sends real numbers to the Glue SDK.
 # `aws glue get-job` returns JSON numbers — jq `type` confirms they are numbers
@@ -1146,6 +1165,7 @@ for chk in \
   "get-trigger --name ${TRIGGER_NAME}" \
   "get-trigger --name ${EVENT_TRIGGER_NAME}" \
   "get-workflow --name ${WORKFLOW_NAME}" \
+  "get-workflow --name ${UNNAMED_WORKFLOW_NAME}" \
   "get-connection --name ${CONNECTION_NAME}" \
   "get-table --database-name ${SKEWED_DB_NAME} --name ${SKEWED_TABLE_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${RENAME_TO}" \
@@ -1194,4 +1214,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> glue-update-hardening test passed (numeric coercion + MAP tags + DynamoDB scan tuning + Table SkewedInfo + Database TargetDatabase/CreateTableDefaultPermissions + TableInput.Name rename refusal + Database CatalogId move refusal + DatabaseInput template-path refusal + '|'-named Table deploy/Ref/update + Table in a '|'-named Database deploy/Ref/update + Workflow/Job/log group Tags update + Workflow/Trigger property removal + Crawler property keep-on-removal + running-Crawler destroy + clean destroy)"
+echo "==> glue-update-hardening test passed (numeric coercion + MAP tags + DynamoDB scan tuning + Table SkewedInfo + Database TargetDatabase/CreateTableDefaultPermissions + TableInput.Name rename refusal + Database CatalogId move refusal + DatabaseInput template-path refusal + '|'-named Table deploy/Ref/update + Table in a '|'-named Database deploy/Ref/update + Workflow/Job/log group Tags update + Workflow/Trigger property removal + unnamed Workflow (#7366) + Crawler property keep-on-removal + running-Crawler destroy + clean destroy)"

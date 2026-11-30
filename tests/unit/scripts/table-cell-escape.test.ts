@@ -440,6 +440,8 @@ const FREE_TEXT_SITES_BY_FILE: Readonly<Record<string, number>> = {
   'gen-nested-key-coverage.ts': 3,
   'gen-provider-replace-branches.ts': 1,
   'gen-ref-segment-coverage.ts': 1,
+  // TWO: the site `note` and the create-operation `note` (#7366).
+  'gen-sdk-create-defaults.ts': 2,
   'gen-update-path-coverage.ts': 1,
   'gen-update-wrap-coverage.ts': 1,
 };

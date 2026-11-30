@@ -188,6 +188,11 @@ jobs:
 
       - run: vp run audit:sdk-attr-coverage:check
 
+      # go-to-k/cdkd#7366 — a create-input member the SDK requires and
+      # CloudFormation leaves optional must be classified (what the provider
+      # sends when the template omits it).
+      - run: vp run audit:sdk-create-defaults:check
+
       - run: vp run audit:update-wrap-coverage:check
 
       # go-to-k/cdkd#6611 — a handled property that update() never reads and
@@ -227,6 +232,11 @@ jobs:
       # row in scripts/rollback-outcomes.ts saying what the replay leaves in the
       # record and the journal; the invariant test runs each row.
       - run: vp run audit:rollback-outcomes:check
+
+      # go-to-k/cdkd#7372 — every SDK provider's create is classified by what it
+      # does on a key another record of the stack holds; one that lands on the
+      # held object needs a guard, or deleting either record removes it.
+      - run: vp run audit:held-key-creates:check
 
       # go-to-k/cdkd#6713 — a replaced resource's old copy is deleted only in the
       # deploy's cleanup phase (`deferToCleanupPhase`), or at a site on the

@@ -736,6 +736,22 @@ document earlier has that document put back instead of the slot cleared; one
 whose document is redacted in state is reported and left (issue
 [#7371](https://github.com/go-to-k/cdkd/issues/7371)).
 
+Every SDK provider's create is classified by what it does on such a held key
+— refuses, adopts the same physical id, upserts under another id, or always
+makes a new object — in the generated
+[held-key create table](_generated/held-key-creates.md); a new provider fails
+CI until it has a row, and one whose create lands on a held object names the
+guard its delete uses (issue
+[#7372](https://github.com/go-to-k/cdkd/issues/7372)):
+
+| Kind of create | Types | What the delete leaves |
+| --- | --- | --- |
+| Same object, same id | Listener, ECS service (same cluster), VPN gateway attachment | the object a surviving record names |
+| Upsert keyed on the id | Lambda EventInvokeConfig, CloudWatch AnomalyDetector | the slot, or the surviving record's settings put back |
+| Member added | VPN route propagation, listener certificate, IAM group membership | each member a surviving record adds |
+| Subnet association | SubnetNetworkAclAssociation | the subnet on the ACL a surviving record declares |
+| Cloud Control | any type | a resource whose identifier another surviving Cloud Control record carries |
+
 `S3BucketProvider.assertExistingBucketRegion` is the create-side twin of
 `assertRegionMatch`. It reads the bucket's region from the
 `x-amz-bucket-region` header on the 409 itself — no extra call, no extra IAM —
@@ -2592,7 +2608,7 @@ Path matching uses the same shared `matchesPathPrefix` rule as `getDriftUnknownP
 
 Four element shapes are sorted, each only when the array is **homogeneous** in it: every element a plain string (sorted lexically), every element a finite number (sorted numerically, issue [#7271](https://github.com/go-to-k/cdkd/issues/7271)), every element an array (an array of arrays, by canonical JSON, issue [#7279](https://github.com/go-to-k/cdkd/issues/7279)), or every element a plain object (sorted by a key-order-independent canonical JSON — issue [#1620](https://github.com/go-to-k/cdkd/issues/1620)). Key order deliberately does not participate: AWS's readback order for an object's own keys is no more guaranteed than its order for the list, so sorting on a raw `JSON.stringify` would reintroduce the phantom drift the pass exists to remove. A MIXED array is left alone, so a mis-declared path can never reorder a heterogeneous list; an inner list of an array of arrays is reached only by an `<item>` entry.
 
-**A list the registry schema marks `"insertionOrder": false` needs no declaration, on either route** (issues [#7271](https://github.com/go-to-k/cdkd/issues/7271), [#7274](https://github.com/go-to-k/cdkd/issues/7274)): `calculateResourceDrift` adds every such array of the record's type to the provider's own declarations, and `CloudControlProvider.getDriftUnorderedPaths` answers the same list. Each path is leaf-only and comes from a committed snapshot (`src/provisioning/unordered-paths-snapshot.generated.ts`, rendered by `vp run gen:unordered-paths` from `tests/fixtures/cfn-registry-unordered-paths.json`, which the weekly schema refresh re-captures), so drift makes no `DescribeType` call for it. A list the schema marks `insertionOrder: true`, or leaves unmarked (the registry default), stays positional, which is how CloudFormation drift detection reads the keyword. Two segment tokens name what a dotted path cannot ([#7279](https://github.com/go-to-k/cdkd/issues/7279)). `<key>` matches any map key, as one segment even when the key holds a `.`. `<item>` names the inner lists of an array of arrays. A plain entry never reaches an inner list. To keep a schema-unordered list positional on purpose (AWS acts on its order), add its path to `ORDER_SIGNIFICANT_ID_ARRAY_PATHS` in `src/analyzer/drift-normalize.ts`, which keeps it out of every sort; your provider's `getDriftUnorderedPaths` only adds paths.
+**A list the registry schema marks `"insertionOrder": false` needs no declaration, on either route** (issues [#7271](https://github.com/go-to-k/cdkd/issues/7271), [#7274](https://github.com/go-to-k/cdkd/issues/7274)): `calculateResourceDrift` adds every such array of the record's type to the provider's own declarations, and `CloudControlProvider.getDriftUnorderedPaths` answers the same list. Each path is leaf-only and comes from a committed snapshot (`src/provisioning/unordered-paths-snapshot.generated.ts`, rendered by `vp run gen:unordered-paths` from `tests/fixtures/cfn-registry-unordered-paths.json`, which the weekly schema refresh re-captures), so drift makes no `DescribeType` call for it. A list the schema marks `insertionOrder: true`, or leaves unmarked (the registry default), stays positional, which is how CloudFormation drift detection reads the keyword, except for an unmarked list measured live to come back in AWS's own order (`MEASURED_UNORDERED_PATHS` in `src/provisioning/registry-unordered-paths.ts`, issue [#7412](https://github.com/go-to-k/cdkd/issues/7412)): add one only with a read showing the reorder, since `uniqueItems: true` is no evidence (a Lambda `ImageConfig.Command` carries it). Two segment tokens name what a dotted path cannot ([#7279](https://github.com/go-to-k/cdkd/issues/7279)). `<key>` matches any map key, as one segment even when the key holds a `.`. `<item>` names the inner lists of an array of arrays. A plain entry never reaches an inner list. To keep a schema-unordered list positional on purpose (AWS acts on its order), add its path to `ORDER_SIGNIFICANT_ID_ARRAY_PATHS` in `src/analyzer/drift-normalize.ts`, which keeps it out of every sort; your provider's `getDriftUnorderedPaths` only adds paths.
 
 `ElasticLoadBalancingV2::TargetGroup.Targets` is the object-array case. It also shows the two things a readback of an unordered set has to get right that no amount of sorting fixes.
 

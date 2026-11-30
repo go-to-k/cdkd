@@ -1,0 +1,5581 @@
+{
+  "schemaVersion": 1,
+  "summary": {
+    "types": 151,
+    "typesWithoutCreateCall": 5,
+    "createOperations": 162,
+    "requiredMembersCfnRequired": 174,
+    "sites": 135,
+    "constant": 12,
+    "derived": 85,
+    "cfnRequired": 22,
+    "unmeasured": 16,
+    "unmapped": 0,
+    "candidates": 247
+  },
+  "types": [
+    {
+      "type": "AWS::ApiGateway::Account",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "api-gateway",
+          "operation": "UpdateAccount"
+        }
+      ],
+      "note": "a per-region singleton: create is an update"
+    },
+    {
+      "type": "AWS::ApiGateway::Authorizer",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "api-gateway",
+          "operation": "CreateAuthorizer"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGateway::Deployment",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "api-gateway",
+          "operation": "CreateDeployment"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGateway::Method",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "api-gateway",
+          "operation": "PutMethod"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGateway::Resource",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "api-gateway",
+          "operation": "CreateResource"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGateway::RestApi",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "api-gateway",
+          "operation": "CreateRestApi"
+        },
+        {
+          "client": "api-gateway",
+          "operation": "ImportRestApi"
+        },
+        {
+          "client": "api-gateway",
+          "operation": "PutRestApi"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGateway::Stage",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "api-gateway",
+          "operation": "CreateStage"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Api",
+      "unit": "src/provisioning/providers/apigatewayv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "apigatewayv2",
+          "operation": "CreateApi"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Authorizer",
+      "unit": "src/provisioning/providers/apigatewayv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "apigatewayv2",
+          "operation": "CreateAuthorizer"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Integration",
+      "unit": "src/provisioning/providers/apigatewayv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "apigatewayv2",
+          "operation": "CreateIntegration"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Route",
+      "unit": "src/provisioning/providers/apigatewayv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "apigatewayv2",
+          "operation": "CreateRoute"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Stage",
+      "unit": "src/provisioning/providers/apigatewayv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "apigatewayv2",
+          "operation": "CreateStage"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::AppConfig::Environment",
+      "unit": "src/provisioning/providers/appconfig-environment-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "appconfig",
+          "operation": "CreateEnvironment"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::AppSync::ApiKey",
+      "unit": "src/provisioning/providers/appsync-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "appsync",
+          "operation": "CreateApiKey"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::AppSync::DataSource",
+      "unit": "src/provisioning/providers/appsync-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "appsync",
+          "operation": "CreateDataSource"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::AppSync::GraphQLApi",
+      "unit": "src/provisioning/providers/appsync-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "appsync",
+          "operation": "CreateGraphqlApi"
+        }
+      ],
+      "note": "SDK spells Graphql"
+    },
+    {
+      "type": "AWS::AppSync::GraphQLSchema",
+      "unit": "src/provisioning/providers/appsync-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "appsync",
+          "operation": "StartSchemaCreation"
+        }
+      ],
+      "note": "schema creation is a start"
+    },
+    {
+      "type": "AWS::AppSync::Resolver",
+      "unit": "src/provisioning/providers/appsync-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "appsync",
+          "operation": "CreateResolver"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "unit": "src/provisioning/providers/asg-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "auto-scaling",
+          "operation": "CreateAutoScalingGroup"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Browser",
+      "unit": "src/provisioning/providers/agentcore-browser-provider.ts",
+      "mapping": "none",
+      "operations": [],
+      "note": "adopts the account default browser; no create call"
+    },
+    {
+      "type": "AWS::BedrockAgentCore::CodeInterpreter",
+      "unit": "src/provisioning/providers/agentcore-code-interpreter-provider.ts",
+      "mapping": "none",
+      "operations": [],
+      "note": "adopts the account default code interpreter; no create call"
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Evaluator",
+      "unit": "src/provisioning/providers/agentcore-evaluator-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "bedrock-agentcore-control",
+          "operation": "CreateEvaluator"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "unit": "src/provisioning/providers/agentcore-runtime-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "bedrock-agentcore-control",
+          "operation": "CreateAgentRuntime"
+        }
+      ],
+      "note": "SDK prefixes Agent"
+    },
+    {
+      "type": "AWS::Budgets::Budget",
+      "unit": "src/provisioning/providers/budgets-budget-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "budgets",
+          "operation": "CreateBudget"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::CertificateManager::Certificate",
+      "unit": "src/provisioning/providers/acm-certificate-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "acm",
+          "operation": "RequestCertificate"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::CloudFormation::Stack",
+      "unit": "src/provisioning/providers/nested-stack-provider.ts",
+      "mapping": "none",
+      "operations": [],
+      "note": "a nested stack is deployed by cdkd itself, not by one SDK call"
+    },
+    {
+      "type": "AWS::CloudFormation::WaitCondition",
+      "unit": "src/provisioning/providers/wait-condition-provider.ts",
+      "mapping": "none",
+      "operations": [],
+      "note": "resolved in-process; no AWS call"
+    },
+    {
+      "type": "AWS::CloudFormation::WaitConditionHandle",
+      "unit": "src/provisioning/providers/wait-condition-handle-provider.ts",
+      "mapping": "none",
+      "operations": [],
+      "note": "resolved in-process; no AWS call"
+    },
+    {
+      "type": "AWS::CloudFront::CloudFrontOriginAccessIdentity",
+      "unit": "src/provisioning/providers/cloudfront-oai-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudfront",
+          "operation": "CreateCloudFrontOriginAccessIdentity"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::CloudFront::Distribution",
+      "unit": "src/provisioning/providers/cloudfront-distribution-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudfront",
+          "operation": "CreateDistribution"
+        },
+        {
+          "client": "cloudfront",
+          "operation": "CreateDistributionWithTags"
+        }
+      ],
+      "note": "extra: the create when Tags are declared"
+    },
+    {
+      "type": "AWS::CloudFront::OriginAccessControl",
+      "unit": "src/provisioning/providers/cloudfront-oac-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudfront",
+          "operation": "CreateOriginAccessControl"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::CloudTrail::Trail",
+      "unit": "src/provisioning/providers/cloudtrail-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudtrail",
+          "operation": "CreateTrail"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "unit": "src/provisioning/providers/cloudwatch-alarm-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "cloudwatch",
+          "operation": "PutMetricAlarm"
+        }
+      ],
+      "note": "SDK names the metric alarm"
+    },
+    {
+      "type": "AWS::CloudWatch::AnomalyDetector",
+      "unit": "src/provisioning/providers/cloudwatch-anomaly-detector-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudwatch",
+          "operation": "PutAnomalyDetector"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::CodeBuild::Project",
+      "unit": "src/provisioning/providers/codebuild-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "codebuild",
+          "operation": "CreateProject"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::CodeCommit::Repository",
+      "unit": "src/provisioning/providers/codecommit-repository-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "codecommit",
+          "operation": "CreateRepository"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Cognito::UserPool",
+      "unit": "src/provisioning/providers/cognito-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cognito-identity-provider",
+          "operation": "CreateUserPool"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Connect::Instance",
+      "unit": "src/provisioning/providers/connect-instance-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "connect",
+          "operation": "CreateInstance"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::DLM::LifecyclePolicy",
+      "unit": "src/provisioning/providers/dlm-lifecycle-policy-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "dlm",
+          "operation": "CreateLifecyclePolicy"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "docdb",
+          "operation": "CreateDBCluster"
+        },
+        {
+          "client": "docdb",
+          "operation": "RestoreDBClusterFromSnapshot"
+        },
+        {
+          "client": "docdb",
+          "operation": "RestoreDBClusterToPointInTime"
+        }
+      ],
+      "note": "extra: SnapshotIdentifier / RestoreType"
+    },
+    {
+      "type": "AWS::DocDB::DBInstance",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "docdb",
+          "operation": "CreateDBInstance"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::DocDB::DBSubnetGroup",
+      "unit": "src/provisioning/providers/docdb-subnet-group-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "docdb",
+          "operation": "CreateDBSubnetGroup"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::DynamoDB::GlobalTable",
+      "unit": "src/provisioning/providers/dynamodb-globaltable-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "dynamodb",
+          "operation": "CreateTable"
+        }
+      ],
+      "note": "a global table is a table with replicas"
+    },
+    {
+      "type": "AWS::DynamoDB::Table",
+      "unit": "src/provisioning/providers/dynamodb-table-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "dynamodb",
+          "operation": "CreateTable"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::EIP",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "AllocateAddress"
+        }
+      ],
+      "note": "SDK names it an address"
+    },
+    {
+      "type": "AWS::EC2::Instance",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "RunInstances"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::InternetGateway",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateInternetGateway"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::NatGateway",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateNatGateway"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::NetworkAcl",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateNetworkAcl"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::NetworkAclEntry",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateNetworkAclEntry"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::Route",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateRoute"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::RouteTable",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateRouteTable"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::SecurityGroup",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateSecurityGroup"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::SecurityGroupIngress",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "AuthorizeSecurityGroupIngress"
+        }
+      ],
+      "note": "an ingress rule is an authorize"
+    },
+    {
+      "type": "AWS::EC2::Subnet",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateSubnet"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EC2::SubnetNetworkAclAssociation",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "ReplaceNetworkAclAssociation"
+        }
+      ],
+      "note": "association is a replace"
+    },
+    {
+      "type": "AWS::EC2::SubnetRouteTableAssociation",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "AssociateRouteTable"
+        }
+      ],
+      "note": "association verb"
+    },
+    {
+      "type": "AWS::EC2::VPC",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateVpc"
+        }
+      ],
+      "note": "SDK spells Vpc"
+    },
+    {
+      "type": "AWS::EC2::VPCEndpoint",
+      "unit": "src/provisioning/providers/ec2-vpc-endpoint-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateVpcEndpoint"
+        }
+      ],
+      "note": "SDK spells Vpc"
+    },
+    {
+      "type": "AWS::EC2::VPCGatewayAttachment",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "AttachInternetGateway"
+        },
+        {
+          "client": "ec2",
+          "operation": "AttachVpnGateway"
+        }
+      ],
+      "note": "one attach per gateway kind"
+    },
+    {
+      "type": "AWS::EC2::VPNGatewayRoutePropagation",
+      "unit": "src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "EnableVgwRoutePropagation"
+        }
+      ],
+      "note": "propagation is an enable"
+    },
+    {
+      "type": "AWS::ECR::Repository",
+      "unit": "src/provisioning/providers/ecr-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ecr",
+          "operation": "CreateRepository"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ECS::Cluster",
+      "unit": "src/provisioning/providers/ecs-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ecs",
+          "operation": "CreateCluster"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ECS::Service",
+      "unit": "src/provisioning/providers/ecs-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ecs",
+          "operation": "CreateService"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ECS::TaskDefinition",
+      "unit": "src/provisioning/providers/ecs-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ecs",
+          "operation": "RegisterTaskDefinition"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EFS::AccessPoint",
+      "unit": "src/provisioning/providers/efs-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "efs",
+          "operation": "CreateAccessPoint"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EFS::FileSystem",
+      "unit": "src/provisioning/providers/efs-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "efs",
+          "operation": "CreateFileSystem"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EFS::MountTarget",
+      "unit": "src/provisioning/providers/efs-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "efs",
+          "operation": "CreateMountTarget"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ElastiCache::CacheCluster",
+      "unit": "src/provisioning/providers/elasticache-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "elasticache",
+          "operation": "CreateCacheCluster"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ElastiCache::SubnetGroup",
+      "unit": "src/provisioning/providers/elasticache-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "elasticache",
+          "operation": "CreateCacheSubnetGroup"
+        }
+      ],
+      "note": "SDK prefixes Cache"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::Listener",
+      "unit": "src/provisioning/providers/elbv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "elastic-load-balancing-v2",
+          "operation": "CreateListener"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+      "unit": "src/provisioning/providers/elbv2-listener-certificate-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "elastic-load-balancing-v2",
+          "operation": "AddListenerCertificates"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "unit": "src/provisioning/providers/elbv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "elastic-load-balancing-v2",
+          "operation": "CreateLoadBalancer"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "unit": "src/provisioning/providers/elbv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "elastic-load-balancing-v2",
+          "operation": "CreateTargetGroup"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::EMR::Cluster",
+      "unit": "src/provisioning/providers/emr-cluster-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "emr",
+          "operation": "RunJobFlow"
+        }
+      ],
+      "note": "SDK names a cluster a job flow"
+    },
+    {
+      "type": "AWS::EMR::InstanceFleetConfig",
+      "unit": "src/provisioning/providers/emr-instance-fleet-config-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "emr",
+          "operation": "AddInstanceFleet"
+        }
+      ],
+      "note": "SDK drops Config"
+    },
+    {
+      "type": "AWS::EMR::InstanceGroupConfig",
+      "unit": "src/provisioning/providers/emr-instance-group-config-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "emr",
+          "operation": "AddInstanceGroups"
+        }
+      ],
+      "note": "SDK drops Config"
+    },
+    {
+      "type": "AWS::Events::Archive",
+      "unit": "src/provisioning/providers/eventbridge-archive-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "eventbridge",
+          "operation": "CreateArchive"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Events::EventBus",
+      "unit": "src/provisioning/providers/eventbridge-bus-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "eventbridge",
+          "operation": "CreateEventBus"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Events::Rule",
+      "unit": "src/provisioning/providers/eventbridge-rule-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "eventbridge",
+          "operation": "PutRule"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::FSx::FileSystem",
+      "unit": "src/provisioning/providers/fsx-filesystem-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "fsx",
+          "operation": "CreateFileSystem"
+        },
+        {
+          "client": "fsx",
+          "operation": "CreateFileSystemFromBackup"
+        }
+      ],
+      "note": "extra: BackupId"
+    },
+    {
+      "type": "AWS::Glue::Connection",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "glue",
+          "operation": "CreateConnection"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Glue::Crawler",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "glue",
+          "operation": "CreateCrawler"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Glue::Database",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "glue",
+          "operation": "CreateDatabase"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Glue::Job",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "glue",
+          "operation": "CreateJob"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Glue::SecurityConfiguration",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "glue",
+          "operation": "CreateSecurityConfiguration"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Glue::Table",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "glue",
+          "operation": "CreateTable"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Glue::Trigger",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "glue",
+          "operation": "CreateTrigger"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Glue::Workflow",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "glue",
+          "operation": "CreateWorkflow"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::IAM::AccessKey",
+      "unit": "src/provisioning/providers/iam-access-key-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "iam",
+          "operation": "CreateAccessKey"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::IAM::Group",
+      "unit": "src/provisioning/providers/iam-user-group-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "iam",
+          "operation": "CreateGroup"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::IAM::InstanceProfile",
+      "unit": "src/provisioning/providers/iam-instance-profile-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "iam",
+          "operation": "CreateInstanceProfile"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::IAM::ManagedPolicy",
+      "unit": "src/provisioning/providers/iam-managed-policy-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "iam",
+          "operation": "CreatePolicy"
+        }
+      ],
+      "note": "SDK drops Managed"
+    },
+    {
+      "type": "AWS::IAM::Policy",
+      "unit": "src/provisioning/providers/iam-policy-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "iam",
+          "operation": "PutGroupPolicy"
+        },
+        {
+          "client": "iam",
+          "operation": "PutRolePolicy"
+        },
+        {
+          "client": "iam",
+          "operation": "PutUserPolicy"
+        }
+      ],
+      "note": "one inline put per principal kind"
+    },
+    {
+      "type": "AWS::IAM::Role",
+      "unit": "src/provisioning/providers/iam-role-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "iam",
+          "operation": "CreateRole"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::IAM::User",
+      "unit": "src/provisioning/providers/iam-user-group-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "iam",
+          "operation": "CreateUser"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::IAM::UserToGroupAddition",
+      "unit": "src/provisioning/providers/iam-user-group-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "iam",
+          "operation": "AddUserToGroup"
+        }
+      ],
+      "note": "one add per user"
+    },
+    {
+      "type": "AWS::Kinesis::Stream",
+      "unit": "src/provisioning/providers/kinesis-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "kinesis",
+          "operation": "CreateStream"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Kinesis::StreamConsumer",
+      "unit": "src/provisioning/providers/kinesis-streamconsumer-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "kinesis",
+          "operation": "RegisterStreamConsumer"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::KinesisFirehose::DeliveryStream",
+      "unit": "src/provisioning/providers/firehose-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "firehose",
+          "operation": "CreateDeliveryStream"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::KMS::Alias",
+      "unit": "src/provisioning/providers/kms-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "kms",
+          "operation": "CreateAlias"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::KMS::Key",
+      "unit": "src/provisioning/providers/kms-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "kms",
+          "operation": "CreateKey"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lambda::EventInvokeConfig",
+      "unit": "src/provisioning/providers/lambda-event-invoke-config-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "lambda",
+          "operation": "PutFunctionEventInvokeConfig"
+        }
+      ],
+      "note": "SDK prefixes Function"
+    },
+    {
+      "type": "AWS::Lambda::EventSourceMapping",
+      "unit": "src/provisioning/providers/lambda-eventsource-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lambda",
+          "operation": "CreateEventSourceMapping"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lambda::Function",
+      "unit": "src/provisioning/providers/lambda-function-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lambda",
+          "operation": "CreateFunction"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lambda::LayerVersion",
+      "unit": "src/provisioning/providers/lambda-layer-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lambda",
+          "operation": "PublishLayerVersion"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lambda::MicrovmImage",
+      "unit": "src/provisioning/providers/lambda-microvm-image-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lambda-microvms",
+          "operation": "CreateMicrovmImage"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lambda::NetworkConnector",
+      "unit": "src/provisioning/providers/lambda-network-connector-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lambda-core",
+          "operation": "CreateNetworkConnector"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lambda::Permission",
+      "unit": "src/provisioning/providers/lambda-permission-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lambda",
+          "operation": "AddPermission"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lambda::Url",
+      "unit": "src/provisioning/providers/lambda-url-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "lambda",
+          "operation": "CreateFunctionUrlConfig"
+        }
+      ],
+      "note": "SDK names a function URL config"
+    },
+    {
+      "type": "AWS::Lambda::WebFunctionEndpoint",
+      "unit": "src/provisioning/providers/lambda-web-function-endpoint-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lambda-web",
+          "operation": "CreateWebFunctionEndpoint"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lambda::WebFunctionRevision",
+      "unit": "src/provisioning/providers/lambda-web-function-revision-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lambda-web",
+          "operation": "CreateWebFunctionRevision"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Lightsail::Alarm",
+      "unit": "src/provisioning/providers/lightsail-alarm-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "lightsail",
+          "operation": "PutAlarm"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Logs::Delivery",
+      "unit": "src/provisioning/providers/logs-delivery-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudwatch-logs",
+          "operation": "CreateDelivery"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Logs::DeliveryDestination",
+      "unit": "src/provisioning/providers/logs-delivery-destination-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudwatch-logs",
+          "operation": "PutDeliveryDestination"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Logs::DeliverySource",
+      "unit": "src/provisioning/providers/logs-delivery-source-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudwatch-logs",
+          "operation": "PutDeliverySource"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Logs::LogGroup",
+      "unit": "src/provisioning/providers/logs-loggroup-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "cloudwatch-logs",
+          "operation": "CreateLogGroup"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "neptune",
+          "operation": "CreateDBCluster"
+        },
+        {
+          "client": "neptune",
+          "operation": "RestoreDBClusterFromSnapshot"
+        },
+        {
+          "client": "neptune",
+          "operation": "RestoreDBClusterToPointInTime"
+        }
+      ],
+      "note": "extra: SnapshotIdentifier / RestoreType"
+    },
+    {
+      "type": "AWS::Neptune::DBInstance",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "neptune",
+          "operation": "CreateDBInstance"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Neptune::DBSubnetGroup",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "neptune",
+          "operation": "CreateDBSubnetGroup"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Pipes::Pipe",
+      "unit": "src/provisioning/providers/pipes-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "pipes",
+          "operation": "CreatePipe"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "rds",
+          "operation": "CreateDBCluster"
+        },
+        {
+          "client": "rds",
+          "operation": "RestoreDBClusterFromSnapshot"
+        },
+        {
+          "client": "rds",
+          "operation": "RestoreDBClusterToPointInTime"
+        }
+      ],
+      "note": "extra: SnapshotIdentifier / RestoreType"
+    },
+    {
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "rds",
+          "operation": "CreateDBInstance"
+        },
+        {
+          "client": "rds",
+          "operation": "CreateDBInstanceReadReplica"
+        },
+        {
+          "client": "rds",
+          "operation": "RestoreDBInstanceFromDBSnapshot"
+        },
+        {
+          "client": "rds",
+          "operation": "RestoreDBInstanceToPointInTime"
+        }
+      ],
+      "note": "extra: SourceDBInstanceIdentifier / DBSnapshotIdentifier / RestoreTime"
+    },
+    {
+      "type": "AWS::RDS::DBProxy",
+      "unit": "src/provisioning/providers/rds-dbproxy-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "rds",
+          "operation": "CreateDBProxy"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::RDS::DBProxyEndpoint",
+      "unit": "src/provisioning/providers/rds-dbproxy-endpoint-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "rds",
+          "operation": "CreateDBProxyEndpoint"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::RDS::DBProxyTargetGroup",
+      "unit": "src/provisioning/providers/rds-dbproxy-targetgroup-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "rds",
+          "operation": "RegisterDBProxyTargets"
+        }
+      ],
+      "note": "the default group exists; create registers targets"
+    },
+    {
+      "type": "AWS::RDS::DBSubnetGroup",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "rds",
+          "operation": "CreateDBSubnetGroup"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Route53::HostedZone",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "route-53",
+          "operation": "CreateHostedZone"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Route53::RecordSet",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "route-53",
+          "operation": "ChangeResourceRecordSets"
+        }
+      ],
+      "note": "a record set is a change batch"
+    },
+    {
+      "type": "AWS::Route53::RecordSetGroup",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "route-53",
+          "operation": "ChangeResourceRecordSets"
+        }
+      ],
+      "note": "a record set is a change batch"
+    },
+    {
+      "type": "AWS::S3::Bucket",
+      "unit": "src/provisioning/providers/s3-bucket-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "s3",
+          "operation": "CreateBucket"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::S3::BucketPolicy",
+      "unit": "src/provisioning/providers/s3-bucket-policy-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "s3",
+          "operation": "PutBucketPolicy"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::S3Express::DirectoryBucket",
+      "unit": "src/provisioning/providers/s3-directory-bucket-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "s3",
+          "operation": "CreateBucket"
+        }
+      ],
+      "note": "SDK names it a bucket"
+    },
+    {
+      "type": "AWS::S3Tables::Namespace",
+      "unit": "src/provisioning/providers/s3-tables-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "s3tables",
+          "operation": "CreateNamespace"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::S3Tables::Table",
+      "unit": "src/provisioning/providers/s3-tables-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "s3tables",
+          "operation": "CreateTable"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::S3Tables::TableBucket",
+      "unit": "src/provisioning/providers/s3-tables-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "s3tables",
+          "operation": "CreateTableBucket"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::S3Vectors::VectorBucket",
+      "unit": "src/provisioning/providers/s3-vectors-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "s3vectors",
+          "operation": "CreateVectorBucket"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::Scheduler::Schedule",
+      "unit": "src/provisioning/providers/scheduler-schedule-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "scheduler",
+          "operation": "CreateSchedule"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::SecretsManager::Secret",
+      "unit": "src/provisioning/providers/secretsmanager-secret-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "secrets-manager",
+          "operation": "CreateSecret"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ServiceDiscovery::HttpNamespace",
+      "unit": "src/provisioning/providers/servicediscovery-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "servicediscovery",
+          "operation": "CreateHttpNamespace"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ServiceDiscovery::PrivateDnsNamespace",
+      "unit": "src/provisioning/providers/servicediscovery-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "servicediscovery",
+          "operation": "CreatePrivateDnsNamespace"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ServiceDiscovery::PublicDnsNamespace",
+      "unit": "src/provisioning/providers/servicediscovery-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "servicediscovery",
+          "operation": "CreatePublicDnsNamespace"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::ServiceDiscovery::Service",
+      "unit": "src/provisioning/providers/servicediscovery-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "servicediscovery",
+          "operation": "CreateService"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::SNS::Subscription",
+      "unit": "src/provisioning/providers/sns-subscription-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "sns",
+          "operation": "Subscribe"
+        }
+      ],
+      "note": "SDK verb only"
+    },
+    {
+      "type": "AWS::SNS::Topic",
+      "unit": "src/provisioning/providers/sns-topic-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "sns",
+          "operation": "CreateTopic"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::SNS::TopicPolicy",
+      "unit": "src/provisioning/providers/sns-topic-policy-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "sns",
+          "operation": "SetTopicAttributes"
+        }
+      ],
+      "note": "the policy is a topic attribute"
+    },
+    {
+      "type": "AWS::SQS::Queue",
+      "unit": "src/provisioning/providers/sqs-queue-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "sqs",
+          "operation": "CreateQueue"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::SQS::QueuePolicy",
+      "unit": "src/provisioning/providers/sqs-queue-policy-provider.ts",
+      "mapping": "override",
+      "operations": [
+        {
+          "client": "sqs",
+          "operation": "SetQueueAttributes"
+        }
+      ],
+      "note": "the policy is a queue attribute"
+    },
+    {
+      "type": "AWS::SSM::Parameter",
+      "unit": "src/provisioning/providers/ssm-parameter-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ssm",
+          "operation": "PutParameter"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::StepFunctions::StateMachine",
+      "unit": "src/provisioning/providers/stepfunctions-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "sfn",
+          "operation": "CreateStateMachine"
+        }
+      ],
+      "note": ""
+    },
+    {
+      "type": "AWS::WAFv2::WebACL",
+      "unit": "src/provisioning/providers/wafv2-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "wafv2",
+          "operation": "CreateWebACL"
+        }
+      ],
+      "note": ""
+    }
+  ],
+  "sites": [
+    {
+      "key": "AWS::ApiGateway::Method PutMethod.authorizationType",
+      "type": "AWS::ApiGateway::Method",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "operation": "PutMethod",
+      "member": "authorizationType",
+      "cfnProperty": "AuthorizationType",
+      "classification": "constant",
+      "evidence": "properties['AuthorizationType'], 'NONE'",
+      "note": "NONE, CloudFormation's documented default"
+    },
+    {
+      "key": "AWS::ApiGateway::RestApi CreateRestApi.name",
+      "type": "AWS::ApiGateway::RestApi",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "operation": "CreateRestApi",
+      "member": "name",
+      "cfnProperty": "Name",
+      "classification": "cfn-required",
+      "evidence": "typeof properties['Name'] === 'string' ? properties['Name'] : undefined",
+      "note": "CFn: a name is required unless the API is based on an OpenAPI Body / BodyS3Location (ImportRestApi then)"
+    },
+    {
+      "key": "AWS::ApiGateway::RestApi ImportRestApi.body",
+      "type": "AWS::ApiGateway::RestApi",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "operation": "ImportRestApi",
+      "member": "body",
+      "cfnProperty": "Body",
+      "classification": "derived",
+      "evidence": "resolveRestApiBody.call(",
+      "note": "sent only when Body / BodyS3Location is set"
+    },
+    {
+      "key": "AWS::ApiGateway::RestApi PutRestApi.body",
+      "type": "AWS::ApiGateway::RestApi",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "operation": "PutRestApi",
+      "member": "body",
+      "cfnProperty": "Body",
+      "classification": "derived",
+      "evidence": "resolveRestApiBody.call(",
+      "note": "sent only when Body / BodyS3Location is set"
+    },
+    {
+      "key": "AWS::ApiGateway::RestApi PutRestApi.restApiId",
+      "type": "AWS::ApiGateway::RestApi",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "operation": "PutRestApi",
+      "member": "restApiId",
+      "cfnProperty": "RestApiId",
+      "classification": "derived",
+      "evidence": "restApiId: physicalId",
+      "note": "the API's own id"
+    },
+    {
+      "key": "AWS::ApiGateway::Stage CreateStage.deploymentId",
+      "type": "AWS::ApiGateway::Stage",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "operation": "CreateStage",
+      "member": "deploymentId",
+      "cfnProperty": "DeploymentId",
+      "classification": "unmeasured",
+      "evidence": "RestApiId, StageName, and DeploymentId are required for API Gateway Stage",
+      "note": "refused before any call; the CFn docs mark it optional"
+    },
+    {
+      "key": "AWS::ApiGateway::Stage CreateStage.stageName",
+      "type": "AWS::ApiGateway::Stage",
+      "unit": "src/provisioning/providers/apigateway-provider.ts",
+      "operation": "CreateStage",
+      "member": "stageName",
+      "cfnProperty": "StageName",
+      "classification": "unmeasured",
+      "evidence": "RestApiId, StageName, and DeploymentId are required for API Gateway Stage",
+      "note": "refused before any call; the CFn docs mark it optional"
+    },
+    {
+      "key": "AWS::ApiGatewayV2::Api CreateApi.Name",
+      "type": "AWS::ApiGatewayV2::Api",
+      "unit": "src/provisioning/providers/apigatewayv2-provider.ts",
+      "operation": "CreateApi",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "cfn-required",
+      "evidence": "Name and ProtocolType are required for API Gateway V2 Api",
+      "note": "CFn: required unless Body / BodyS3Location, which route the API through Cloud Control"
+    },
+    {
+      "key": "AWS::ApiGatewayV2::Api CreateApi.ProtocolType",
+      "type": "AWS::ApiGatewayV2::Api",
+      "unit": "src/provisioning/providers/apigatewayv2-provider.ts",
+      "operation": "CreateApi",
+      "member": "ProtocolType",
+      "cfnProperty": "ProtocolType",
+      "classification": "cfn-required",
+      "evidence": "Name and ProtocolType are required for API Gateway V2 Api",
+      "note": "CFn: required unless Body / BodyS3Location, which route the API through Cloud Control"
+    },
+    {
+      "key": "AWS::ApiGatewayV2::Authorizer CreateAuthorizer.IdentitySource",
+      "type": "AWS::ApiGatewayV2::Authorizer",
+      "unit": "src/provisioning/providers/apigatewayv2-provider.ts",
+      "operation": "CreateAuthorizer",
+      "member": "IdentitySource",
+      "cfnProperty": "IdentitySource",
+      "classification": "unmeasured",
+      "evidence": "IdentitySource: (properties['IdentitySource'] as string | string[] | undefined)",
+      "note": "CFn: optional for a REQUEST authorizer; cdkd sends none"
+    },
+    {
+      "key": "AWS::AppSync::GraphQLSchema StartSchemaCreation.definition",
+      "type": "AWS::AppSync::GraphQLSchema",
+      "unit": "src/provisioning/providers/appsync-provider.ts",
+      "operation": "StartSchemaCreation",
+      "member": "definition",
+      "cfnProperty": "Definition",
+      "classification": "unmeasured",
+      "evidence": "definitionS3Location !== undefined",
+      "note": "with neither Definition nor DefinitionS3Location cdkd starts no schema creation"
+    },
+    {
+      "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.AutoScalingGroupName",
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "unit": "src/provisioning/providers/asg-provider.ts",
+      "operation": "CreateAutoScalingGroup",
+      "member": "AutoScalingGroupName",
+      "cfnProperty": "AutoScalingGroupName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::AutoScaling::AutoScalingGroup', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Budgets::Budget CreateBudget.AccountId",
+      "type": "AWS::Budgets::Budget",
+      "unit": "src/provisioning/providers/budgets-budget-provider.ts",
+      "operation": "CreateBudget",
+      "member": "AccountId",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "await this.resolveAccountId()",
+      "note": "the deploying account"
+    },
+    {
+      "key": "AWS::CloudFront::Distribution CreateDistributionWithTags.DistributionConfigWithTags",
+      "type": "AWS::CloudFront::Distribution",
+      "unit": "src/provisioning/providers/cloudfront-distribution-provider.ts",
+      "operation": "CreateDistributionWithTags",
+      "member": "DistributionConfigWithTags",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "DistributionConfigWithTags: { DistributionConfig: sdkConfig",
+      "note": "wraps the CFn-required DistributionConfig and the declared Tags"
+    },
+    {
+      "key": "AWS::CloudTrail::Trail CreateTrail.Name",
+      "type": "AWS::CloudTrail::Trail",
+      "unit": "src/provisioning/providers/cloudtrail-provider.ts",
+      "operation": "CreateTrail",
+      "member": "Name",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::CloudTrail::Trail', logicalId",
+      "note": "a generated physical name when the template names none (CFn TrailName)"
+    },
+    {
+      "key": "AWS::CloudWatch::Alarm PutMetricAlarm.AlarmName",
+      "type": "AWS::CloudWatch::Alarm",
+      "unit": "src/provisioning/providers/cloudwatch-alarm-provider.ts",
+      "operation": "PutMetricAlarm",
+      "member": "AlarmName",
+      "cfnProperty": "AlarmName",
+      "classification": "derived",
+      "evidence": "this.generatedCreateName(resourceType, logicalId, properties)",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::CodeBuild::Project CreateProject.name",
+      "type": "AWS::CodeBuild::Project",
+      "unit": "src/provisioning/providers/codebuild-provider.ts",
+      "operation": "CreateProject",
+      "member": "name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::CodeBuild::Project', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Cognito::UserPool CreateUserPool.PoolName",
+      "type": "AWS::Cognito::UserPool",
+      "unit": "src/provisioning/providers/cognito-provider.ts",
+      "operation": "CreateUserPool",
+      "member": "PoolName",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Cognito::UserPool', logicalId",
+      "note": "a generated physical name when the template names none (CFn UserPoolName)"
+    },
+    {
+      "key": "AWS::Connect::Instance CreateInstance.InboundCallsEnabled",
+      "type": "AWS::Connect::Instance",
+      "unit": "src/provisioning/providers/connect-instance-provider.ts",
+      "operation": "CreateInstance",
+      "member": "InboundCallsEnabled",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "InboundCallsEnabled: attributes.get('InboundCalls') === true",
+      "note": "from the CFn-required Attributes.InboundCalls"
+    },
+    {
+      "key": "AWS::Connect::Instance CreateInstance.OutboundCallsEnabled",
+      "type": "AWS::Connect::Instance",
+      "unit": "src/provisioning/providers/connect-instance-provider.ts",
+      "operation": "CreateInstance",
+      "member": "OutboundCallsEnabled",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "OutboundCallsEnabled: attributes.get('OutboundCalls') === true",
+      "note": "from the CFn-required Attributes.OutboundCalls"
+    },
+    {
+      "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.Description",
+      "type": "AWS::DLM::LifecyclePolicy",
+      "unit": "src/provisioning/providers/dlm-lifecycle-policy-provider.ts",
+      "operation": "CreateLifecyclePolicy",
+      "member": "Description",
+      "cfnProperty": "Description",
+      "classification": "unmeasured",
+      "evidence": "...this.toSdkFields(properties)",
+      "note": "sent only when present; CFn leaves it optional (a default policy)"
+    },
+    {
+      "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.ExecutionRoleArn",
+      "type": "AWS::DLM::LifecyclePolicy",
+      "unit": "src/provisioning/providers/dlm-lifecycle-policy-provider.ts",
+      "operation": "CreateLifecyclePolicy",
+      "member": "ExecutionRoleArn",
+      "cfnProperty": "ExecutionRoleArn",
+      "classification": "unmeasured",
+      "evidence": "...this.toSdkFields(properties)",
+      "note": "sent only when present; CFn leaves it optional (a default policy)"
+    },
+    {
+      "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.State",
+      "type": "AWS::DLM::LifecyclePolicy",
+      "unit": "src/provisioning/providers/dlm-lifecycle-policy-provider.ts",
+      "operation": "CreateLifecyclePolicy",
+      "member": "State",
+      "cfnProperty": "State",
+      "classification": "unmeasured",
+      "evidence": "...this.toSdkFields(properties)",
+      "note": "sent only when present; CFn leaves it optional (a default policy)"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.DBClusterIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "CreateDBCluster",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::DocDB::DBCluster', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.Engine",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "CreateDBCluster",
+      "member": "Engine",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "Engine: 'docdb'",
+      "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "const sharedInput = { DBClusterIdentifier: dbClusterIdentifier,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.Engine",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "Engine",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "Engine: 'docdb'",
+      "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "SnapshotIdentifier",
+      "cfnProperty": "SnapshotIdentifier",
+      "classification": "derived",
+      "evidence": "SnapshotIdentifier: restore.snapshotIdentifier",
+      "note": "the path runs only when SnapshotIdentifier is set"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "const sharedInput = { DBClusterIdentifier: dbClusterIdentifier,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.SourceDBClusterIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "SourceDBClusterIdentifier",
+      "cfnProperty": "SourceDBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "SourceDBClusterIdentifier: restore.sourceDBClusterIdentifier",
+      "note": "the path runs only when SourceDBClusterIdentifier is set"
+    },
+    {
+      "key": "AWS::DocDB::DBInstance CreateDBInstance.DBInstanceIdentifier",
+      "type": "AWS::DocDB::DBInstance",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "CreateDBInstance",
+      "member": "DBInstanceIdentifier",
+      "cfnProperty": "DBInstanceIdentifier",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::DocDB::DBInstance', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::DocDB::DBInstance CreateDBInstance.Engine",
+      "type": "AWS::DocDB::DBInstance",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "CreateDBInstance",
+      "member": "Engine",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "Engine: 'docdb'",
+      "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::DocDB::DBSubnetGroup CreateDBSubnetGroup.DBSubnetGroupName",
+      "type": "AWS::DocDB::DBSubnetGroup",
+      "unit": "src/provisioning/providers/docdb-subnet-group-provider.ts",
+      "operation": "CreateDBSubnetGroup",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::DocDB::DBSubnetGroup', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::DynamoDB::GlobalTable CreateTable.TableName",
+      "type": "AWS::DynamoDB::GlobalTable",
+      "unit": "src/provisioning/providers/dynamodb-globaltable-provider.ts",
+      "operation": "CreateTable",
+      "member": "TableName",
+      "cfnProperty": "TableName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::DynamoDB::GlobalTable', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::DynamoDB::Table CreateTable.TableName",
+      "type": "AWS::DynamoDB::Table",
+      "unit": "src/provisioning/providers/dynamodb-table-provider.ts",
+      "operation": "CreateTable",
+      "member": "TableName",
+      "cfnProperty": "TableName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::DynamoDB::Table', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.MaxCount",
+      "type": "AWS::EC2::Instance",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "operation": "RunInstances",
+      "member": "MaxCount",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "MaxCount: 1",
+      "note": "one instance per resource"
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.MinCount",
+      "type": "AWS::EC2::Instance",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "operation": "RunInstances",
+      "member": "MinCount",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "MinCount: 1",
+      "note": "one instance per resource"
+    },
+    {
+      "key": "AWS::EC2::NetworkAclEntry CreateNetworkAclEntry.Egress",
+      "type": "AWS::EC2::NetworkAclEntry",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "operation": "CreateNetworkAclEntry",
+      "member": "Egress",
+      "cfnProperty": "Egress",
+      "classification": "constant",
+      "evidence": "(properties['Egress'] as boolean) ?? false",
+      "note": "false, CloudFormation's documented default"
+    },
+    {
+      "key": "AWS::EC2::SecurityGroup CreateSecurityGroup.Description",
+      "type": "AWS::EC2::SecurityGroup",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "operation": "CreateSecurityGroup",
+      "member": "Description",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "GroupDescription is required for SecurityGroup",
+      "note": "from the CFn-required GroupDescription"
+    },
+    {
+      "key": "AWS::EC2::SecurityGroup CreateSecurityGroup.GroupName",
+      "type": "AWS::EC2::SecurityGroup",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "operation": "CreateSecurityGroup",
+      "member": "GroupName",
+      "cfnProperty": "GroupName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::EC2::SecurityGroup', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::EC2::SubnetNetworkAclAssociation ReplaceNetworkAclAssociation.AssociationId",
+      "type": "AWS::EC2::SubnetNetworkAclAssociation",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "operation": "ReplaceNetworkAclAssociation",
+      "member": "AssociationId",
+      "cfnProperty": "AssociationId",
+      "classification": "derived",
+      "evidence": "currentAssociationId = assoc.NetworkAclAssociationId",
+      "note": "the subnet's current association, read from EC2"
+    },
+    {
+      "key": "AWS::EC2::VPCGatewayAttachment AttachInternetGateway.InternetGatewayId",
+      "type": "AWS::EC2::VPCGatewayAttachment",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "operation": "AttachInternetGateway",
+      "member": "InternetGatewayId",
+      "cfnProperty": "InternetGatewayId",
+      "classification": "cfn-required",
+      "evidence": "exactly one of InternetGatewayId / VpnGatewayId are required",
+      "note": "CFn requires one of the two gateways"
+    },
+    {
+      "key": "AWS::EC2::VPCGatewayAttachment AttachVpnGateway.VpnGatewayId",
+      "type": "AWS::EC2::VPCGatewayAttachment",
+      "unit": "src/provisioning/providers/ec2-provider.ts",
+      "operation": "AttachVpnGateway",
+      "member": "VpnGatewayId",
+      "cfnProperty": "VpnGatewayId",
+      "classification": "cfn-required",
+      "evidence": "exactly one of InternetGatewayId / VpnGatewayId are required",
+      "note": "CFn requires one of the two gateways"
+    },
+    {
+      "key": "AWS::EC2::VPNGatewayRoutePropagation EnableVgwRoutePropagation.GatewayId",
+      "type": "AWS::EC2::VPNGatewayRoutePropagation",
+      "unit": "src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts",
+      "operation": "EnableVgwRoutePropagation",
+      "member": "GatewayId",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "properties['VpnGatewayId']",
+      "note": "from the CFn-required VpnGatewayId"
+    },
+    {
+      "key": "AWS::EC2::VPNGatewayRoutePropagation EnableVgwRoutePropagation.RouteTableId",
+      "type": "AWS::EC2::VPNGatewayRoutePropagation",
+      "unit": "src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts",
+      "operation": "EnableVgwRoutePropagation",
+      "member": "RouteTableId",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "readRouteTableIds(properties['RouteTableIds'])",
+      "note": "one call per entry of the CFn-required RouteTableIds"
+    },
+    {
+      "key": "AWS::ECR::Repository CreateRepository.repositoryName",
+      "type": "AWS::ECR::Repository",
+      "unit": "src/provisioning/providers/ecr-provider.ts",
+      "operation": "CreateRepository",
+      "member": "repositoryName",
+      "cfnProperty": "RepositoryName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::ECR::Repository', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::ECS::Service CreateService.serviceName",
+      "type": "AWS::ECS::Service",
+      "unit": "src/provisioning/providers/ecs-provider.ts",
+      "operation": "CreateService",
+      "member": "serviceName",
+      "cfnProperty": "ServiceName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::ECS::Service', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::ECS::TaskDefinition RegisterTaskDefinition.containerDefinitions",
+      "type": "AWS::ECS::TaskDefinition",
+      "unit": "src/provisioning/providers/ecs-provider.ts",
+      "operation": "RegisterTaskDefinition",
+      "member": "containerDefinitions",
+      "cfnProperty": "ContainerDefinitions",
+      "classification": "unmeasured",
+      "evidence": "containerDefinitions: this.convertContainerDefinitions(",
+      "note": "the converter returns undefined for an absent list, so cdkd sends none"
+    },
+    {
+      "key": "AWS::ECS::TaskDefinition RegisterTaskDefinition.family",
+      "type": "AWS::ECS::TaskDefinition",
+      "unit": "src/provisioning/providers/ecs-provider.ts",
+      "operation": "RegisterTaskDefinition",
+      "member": "family",
+      "cfnProperty": "Family",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::ECS::TaskDefinition', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::ElastiCache::CacheCluster CreateCacheCluster.CacheClusterId",
+      "type": "AWS::ElastiCache::CacheCluster",
+      "unit": "src/provisioning/providers/elasticache-provider.ts",
+      "operation": "CreateCacheCluster",
+      "member": "CacheClusterId",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::ElastiCache::CacheCluster', logicalId",
+      "note": "a generated physical name when the template names none (CFn ClusterName)"
+    },
+    {
+      "key": "AWS::ElastiCache::SubnetGroup CreateCacheSubnetGroup.CacheSubnetGroupDescription",
+      "type": "AWS::ElastiCache::SubnetGroup",
+      "unit": "src/provisioning/providers/elasticache-provider.ts",
+      "operation": "CreateCacheSubnetGroup",
+      "member": "CacheSubnetGroupDescription",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "(properties['Description'] as string | undefined)",
+      "note": "from the CFn-required Description"
+    },
+    {
+      "key": "AWS::ElastiCache::SubnetGroup CreateCacheSubnetGroup.CacheSubnetGroupName",
+      "type": "AWS::ElastiCache::SubnetGroup",
+      "unit": "src/provisioning/providers/elasticache-provider.ts",
+      "operation": "CreateCacheSubnetGroup",
+      "member": "CacheSubnetGroupName",
+      "cfnProperty": "CacheSubnetGroupName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::ElastiCache::SubnetGroup', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::LoadBalancer CreateLoadBalancer.Name",
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "unit": "src/provisioning/providers/elbv2-provider.ts",
+      "operation": "CreateLoadBalancer",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "sentElbv2Name(properties, logicalId)",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.Name",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "unit": "src/provisioning/providers/elbv2-provider.ts",
+      "operation": "CreateTargetGroup",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "sentElbv2Name(properties, logicalId)",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::EMR::InstanceFleetConfig AddInstanceFleet.InstanceFleet",
+      "type": "AWS::EMR::InstanceFleetConfig",
+      "unit": "src/provisioning/providers/emr-instance-fleet-config-provider.ts",
+      "operation": "AddInstanceFleet",
+      "member": "InstanceFleet",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "this.toInstanceFleetConfig(properties)",
+      "note": "built from the CFn-required InstanceFleetType and its siblings"
+    },
+    {
+      "key": "AWS::EMR::InstanceGroupConfig AddInstanceGroups.InstanceGroups",
+      "type": "AWS::EMR::InstanceGroupConfig",
+      "unit": "src/provisioning/providers/emr-instance-group-config-provider.ts",
+      "operation": "AddInstanceGroups",
+      "member": "InstanceGroups",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "InstanceGroups: [group]",
+      "note": "built from the CFn-required InstanceRole, InstanceType, InstanceCount"
+    },
+    {
+      "key": "AWS::Events::Archive CreateArchive.ArchiveName",
+      "type": "AWS::Events::Archive",
+      "unit": "src/provisioning/providers/eventbridge-archive-provider.ts",
+      "operation": "CreateArchive",
+      "member": "ArchiveName",
+      "cfnProperty": "ArchiveName",
+      "classification": "derived",
+      "evidence": "ArchiveName: name, EventSourceArn: sourceArn",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Events::Archive CreateArchive.EventSourceArn",
+      "type": "AWS::Events::Archive",
+      "unit": "src/provisioning/providers/eventbridge-archive-provider.ts",
+      "operation": "CreateArchive",
+      "member": "EventSourceArn",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "ArchiveName: name, EventSourceArn: sourceArn",
+      "note": "from the CFn-required SourceArn"
+    },
+    {
+      "key": "AWS::Events::Rule PutRule.Name",
+      "type": "AWS::Events::Rule",
+      "unit": "src/provisioning/providers/eventbridge-rule-provider.ts",
+      "operation": "PutRule",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Events::Rule', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.BackupId",
+      "type": "AWS::FSx::FileSystem",
+      "unit": "src/provisioning/providers/fsx-filesystem-provider.ts",
+      "operation": "CreateFileSystemFromBackup",
+      "member": "BackupId",
+      "cfnProperty": "BackupId",
+      "classification": "derived",
+      "evidence": "BackupId: backupId",
+      "note": "the path runs only when BackupId is set"
+    },
+    {
+      "key": "AWS::Glue::Crawler CreateCrawler.Name",
+      "type": "AWS::Glue::Crawler",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "operation": "CreateCrawler",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Glue::Crawler', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Glue::Job CreateJob.Name",
+      "type": "AWS::Glue::Job",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "operation": "CreateJob",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Glue::Job', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Glue::Trigger CreateTrigger.Name",
+      "type": "AWS::Glue::Trigger",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "operation": "CreateTrigger",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Glue::Trigger', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Glue::Workflow CreateWorkflow.Name",
+      "type": "AWS::Glue::Workflow",
+      "unit": "src/provisioning/providers/glue-provider.ts",
+      "operation": "CreateWorkflow",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Glue::Workflow', logicalId",
+      "note": "a generated physical name when the template names none (#7366: refused before)"
+    },
+    {
+      "key": "AWS::IAM::Group CreateGroup.GroupName",
+      "type": "AWS::IAM::Group",
+      "unit": "src/provisioning/providers/iam-user-group-provider.ts",
+      "operation": "CreateGroup",
+      "member": "GroupName",
+      "cfnProperty": "GroupName",
+      "classification": "derived",
+      "evidence": "groupName = generateResourceNameWithFallback( properties['GroupName']",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::IAM::InstanceProfile CreateInstanceProfile.InstanceProfileName",
+      "type": "AWS::IAM::InstanceProfile",
+      "unit": "src/provisioning/providers/iam-instance-profile-provider.ts",
+      "operation": "CreateInstanceProfile",
+      "member": "InstanceProfileName",
+      "cfnProperty": "InstanceProfileName",
+      "classification": "derived",
+      "evidence": "instanceProfileName = generateResourceNameWithFallback( properties['InstanceProfileName']",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::IAM::ManagedPolicy CreatePolicy.PolicyName",
+      "type": "AWS::IAM::ManagedPolicy",
+      "unit": "src/provisioning/providers/iam-managed-policy-provider.ts",
+      "operation": "CreatePolicy",
+      "member": "PolicyName",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "policyName = generateResourceNameWithFallback( properties['ManagedPolicyName']",
+      "note": "a generated physical name when the template names none (CFn ManagedPolicyName)"
+    },
+    {
+      "key": "AWS::IAM::Policy PutGroupPolicy.GroupName",
+      "type": "AWS::IAM::Policy",
+      "unit": "src/provisioning/providers/iam-policy-provider.ts",
+      "operation": "PutGroupPolicy",
+      "member": "GroupName",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "for (const groupName of groups)",
+      "note": "one call per Groups entry, none without"
+    },
+    {
+      "key": "AWS::IAM::Policy PutRolePolicy.RoleName",
+      "type": "AWS::IAM::Policy",
+      "unit": "src/provisioning/providers/iam-policy-provider.ts",
+      "operation": "PutRolePolicy",
+      "member": "RoleName",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "for (const roleName of roles)",
+      "note": "one call per Roles entry, none without"
+    },
+    {
+      "key": "AWS::IAM::Policy PutUserPolicy.UserName",
+      "type": "AWS::IAM::Policy",
+      "unit": "src/provisioning/providers/iam-policy-provider.ts",
+      "operation": "PutUserPolicy",
+      "member": "UserName",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "for (const userName of users)",
+      "note": "one call per Users entry, none without"
+    },
+    {
+      "key": "AWS::IAM::Role CreateRole.RoleName",
+      "type": "AWS::IAM::Role",
+      "unit": "src/provisioning/providers/iam-role-provider.ts",
+      "operation": "CreateRole",
+      "member": "RoleName",
+      "cfnProperty": "RoleName",
+      "classification": "derived",
+      "evidence": "roleName = generateResourceNameWithFallback( properties['RoleName']",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::IAM::User CreateUser.UserName",
+      "type": "AWS::IAM::User",
+      "unit": "src/provisioning/providers/iam-user-group-provider.ts",
+      "operation": "CreateUser",
+      "member": "UserName",
+      "cfnProperty": "UserName",
+      "classification": "derived",
+      "evidence": "userName = generateResourceNameWithFallback( properties['UserName']",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::IAM::UserToGroupAddition AddUserToGroup.UserName",
+      "type": "AWS::IAM::UserToGroupAddition",
+      "unit": "src/provisioning/providers/iam-user-group-provider.ts",
+      "operation": "AddUserToGroup",
+      "member": "UserName",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "for (const userName of users)",
+      "note": "one call per entry of the CFn-required Users"
+    },
+    {
+      "key": "AWS::Kinesis::Stream CreateStream.StreamName",
+      "type": "AWS::Kinesis::Stream",
+      "unit": "src/provisioning/providers/kinesis-provider.ts",
+      "operation": "CreateStream",
+      "member": "StreamName",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Kinesis::Stream', logicalId",
+      "note": "a generated physical name when the template names none (CFn Name)"
+    },
+    {
+      "key": "AWS::KinesisFirehose::DeliveryStream CreateDeliveryStream.DeliveryStreamName",
+      "type": "AWS::KinesisFirehose::DeliveryStream",
+      "unit": "src/provisioning/providers/firehose-provider.ts",
+      "operation": "CreateDeliveryStream",
+      "member": "DeliveryStreamName",
+      "cfnProperty": "DeliveryStreamName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::KinesisFirehose::DeliveryStream', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Lambda::Function CreateFunction.FunctionName",
+      "type": "AWS::Lambda::Function",
+      "unit": "src/provisioning/providers/lambda-function-provider.ts",
+      "operation": "CreateFunction",
+      "member": "FunctionName",
+      "cfnProperty": "FunctionName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Lambda::Function', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Lambda::LayerVersion PublishLayerVersion.LayerName",
+      "type": "AWS::Lambda::LayerVersion",
+      "unit": "src/provisioning/providers/lambda-layer-provider.ts",
+      "operation": "PublishLayerVersion",
+      "member": "LayerName",
+      "cfnProperty": "LayerName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Lambda::LayerVersion', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Lambda::NetworkConnector CreateNetworkConnector.Name",
+      "type": "AWS::Lambda::NetworkConnector",
+      "unit": "src/provisioning/providers/lambda-network-connector-provider.ts",
+      "operation": "CreateNetworkConnector",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Lambda::NetworkConnector', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Lambda::Permission AddPermission.StatementId",
+      "type": "AWS::Lambda::Permission",
+      "unit": "src/provisioning/providers/lambda-permission-provider.ts",
+      "operation": "AddPermission",
+      "member": "StatementId",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "permissionStatementId(logicalId)",
+      "note": "from the logical id"
+    },
+    {
+      "key": "AWS::Lambda::Url CreateFunctionUrlConfig.FunctionName",
+      "type": "AWS::Lambda::Url",
+      "unit": "src/provisioning/providers/lambda-url-provider.ts",
+      "operation": "CreateFunctionUrlConfig",
+      "member": "FunctionName",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "FunctionName: targetFunctionArn",
+      "note": "from the CFn-required TargetFunctionArn"
+    },
+    {
+      "key": "AWS::Logs::DeliverySource PutDeliverySource.logType",
+      "type": "AWS::Logs::DeliverySource",
+      "unit": "src/provisioning/providers/logs-delivery-source-provider.ts",
+      "operation": "PutDeliverySource",
+      "member": "logType",
+      "cfnProperty": "LogType",
+      "classification": "unmeasured",
+      "evidence": "reader.requiredString('LogType')",
+      "note": "refused before any call; the CFn schema leaves it optional"
+    },
+    {
+      "key": "AWS::Logs::DeliverySource PutDeliverySource.resourceArn",
+      "type": "AWS::Logs::DeliverySource",
+      "unit": "src/provisioning/providers/logs-delivery-source-provider.ts",
+      "operation": "PutDeliverySource",
+      "member": "resourceArn",
+      "cfnProperty": "ResourceArn",
+      "classification": "unmeasured",
+      "evidence": "reader.requiredString('ResourceArn')",
+      "note": "refused before any call; the CFn schema leaves it optional"
+    },
+    {
+      "key": "AWS::Logs::LogGroup CreateLogGroup.logGroupName",
+      "type": "AWS::Logs::LogGroup",
+      "unit": "src/provisioning/providers/logs-loggroup-provider.ts",
+      "operation": "CreateLogGroup",
+      "member": "logGroupName",
+      "cfnProperty": "LogGroupName",
+      "classification": "derived",
+      "evidence": "this.generatedCreateName(resourceType, logicalId, properties)",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster CreateDBCluster.DBClusterIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "CreateDBCluster",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Neptune::DBCluster', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster CreateDBCluster.Engine",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "CreateDBCluster",
+      "member": "Engine",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "Engine: 'neptune'",
+      "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "const restoreInput = { ...sharedInput,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.Engine",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "Engine",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "Engine: 'neptune'",
+      "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "SnapshotIdentifier",
+      "cfnProperty": "SnapshotIdentifier",
+      "classification": "derived",
+      "evidence": "SnapshotIdentifier: restore.snapshotIdentifier",
+      "note": "the path runs only when SnapshotIdentifier is set"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "const restoreInput = { ...sharedInput,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterToPointInTime.SourceDBClusterIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "SourceDBClusterIdentifier",
+      "cfnProperty": "SourceDBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "SourceDBClusterIdentifier: restore.sourceDBClusterIdentifier",
+      "note": "the path runs only when SourceDBClusterIdentifier is set"
+    },
+    {
+      "key": "AWS::Neptune::DBInstance CreateDBInstance.DBClusterIdentifier",
+      "type": "AWS::Neptune::DBInstance",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "CreateDBInstance",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "unmeasured",
+      "evidence": "DBClusterIdentifier: properties['DBClusterIdentifier'] as string",
+      "note": "cdkd sends none; Neptune instances belong to a cluster"
+    },
+    {
+      "key": "AWS::Neptune::DBInstance CreateDBInstance.DBInstanceIdentifier",
+      "type": "AWS::Neptune::DBInstance",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "CreateDBInstance",
+      "member": "DBInstanceIdentifier",
+      "cfnProperty": "DBInstanceIdentifier",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Neptune::DBInstance', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Neptune::DBInstance CreateDBInstance.Engine",
+      "type": "AWS::Neptune::DBInstance",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "CreateDBInstance",
+      "member": "Engine",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "Engine: 'neptune'",
+      "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::Neptune::DBSubnetGroup CreateDBSubnetGroup.DBSubnetGroupName",
+      "type": "AWS::Neptune::DBSubnetGroup",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "CreateDBSubnetGroup",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Neptune::DBSubnetGroup', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Pipes::Pipe CreatePipe.Name",
+      "type": "AWS::Pipes::Pipe",
+      "unit": "src/provisioning/providers/pipes-provider.ts",
+      "operation": "CreatePipe",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Pipes::Pipe', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.DBClusterIdentifier",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "CreateDBCluster",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::RDS::DBCluster', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.Engine",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "CreateDBCluster",
+      "member": "Engine",
+      "cfnProperty": "Engine",
+      "classification": "unmeasured",
+      "evidence": "Engine: properties['Engine'] as string,",
+      "note": "cdkd sends none outside a restore; the CFn schema leaves it optional for the restore paths"
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "DBClusterIdentifier: dbClusterIdentifier, SnapshotIdentifier: restore.snapshotIdentifier,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.Engine",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "Engine",
+      "cfnProperty": "Engine",
+      "classification": "unmeasured",
+      "evidence": "Engine: string('Engine'),",
+      "note": "cdkd sends none when Engine is omitted; the RDS API requires it for a snapshot restore"
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "SnapshotIdentifier",
+      "cfnProperty": "SnapshotIdentifier",
+      "classification": "derived",
+      "evidence": "SnapshotIdentifier: restore.snapshotIdentifier",
+      "note": "the path runs only when SnapshotIdentifier is set"
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "pointInTimeRestoreInput( properties, restore, dbClusterIdentifier,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.DBInstanceClass",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "CreateDBInstance",
+      "member": "DBInstanceClass",
+      "cfnProperty": "DBInstanceClass",
+      "classification": "unmeasured",
+      "evidence": "DBInstanceClass: properties['DBInstanceClass'] as string,",
+      "note": "cdkd sends none outside a restore"
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.DBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "CreateDBInstance",
+      "member": "DBInstanceIdentifier",
+      "cfnProperty": "DBInstanceIdentifier",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::RDS::DBInstance', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.Engine",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "CreateDBInstance",
+      "member": "Engine",
+      "cfnProperty": "Engine",
+      "classification": "cfn-required",
+      "evidence": "Engine: properties['Engine'] as string,",
+      "note": "CFn: \"This property is required when creating a DB instance\""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.DBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "DBInstanceIdentifier",
+      "cfnProperty": "DBInstanceIdentifier",
+      "classification": "derived",
+      "evidence": "identifier: dbInstanceIdentifier, source: replicaSource,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBInstanceIdentifier",
+      "cfnProperty": "DBInstanceIdentifier",
+      "classification": "derived",
+      "evidence": "identifier: dbInstanceIdentifier, restore: snapshotRestore,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.TargetDBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "TargetDBInstanceIdentifier",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "identifier: dbInstanceIdentifier, restore: pointInTime,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBSubnetGroup CreateDBSubnetGroup.DBSubnetGroupName",
+      "type": "AWS::RDS::DBSubnetGroup",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "CreateDBSubnetGroup",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::RDS::DBSubnetGroup', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Route53::HostedZone CreateHostedZone.CallerReference",
+      "type": "AWS::Route53::HostedZone",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "operation": "CreateHostedZone",
+      "member": "CallerReference",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "CallerReference: callerReferenceToken.value",
+      "note": "an idempotency token"
+    },
+    {
+      "key": "AWS::Route53::HostedZone CreateHostedZone.Name",
+      "type": "AWS::Route53::HostedZone",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "operation": "CreateHostedZone",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "unmeasured",
+      "evidence": "Name is required for hosted zone",
+      "note": "refused before any call; the CFn schema leaves it optional"
+    },
+    {
+      "key": "AWS::Route53::RecordSet ChangeResourceRecordSets.ChangeBatch",
+      "type": "AWS::Route53::RecordSet",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "operation": "ChangeResourceRecordSets",
+      "member": "ChangeBatch",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "Action: 'CREATE'",
+      "note": "built from the CFn-required Name and Type"
+    },
+    {
+      "key": "AWS::Route53::RecordSet ChangeResourceRecordSets.HostedZoneId",
+      "type": "AWS::Route53::RecordSet",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "operation": "ChangeResourceRecordSets",
+      "member": "HostedZoneId",
+      "cfnProperty": "HostedZoneId",
+      "classification": "cfn-required",
+      "evidence": "this.resolveHostedZoneId(",
+      "note": "CFn requires HostedZoneId or HostedZoneName"
+    },
+    {
+      "key": "AWS::Route53::RecordSetGroup ChangeResourceRecordSets.ChangeBatch",
+      "type": "AWS::Route53::RecordSetGroup",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "operation": "ChangeResourceRecordSets",
+      "member": "ChangeBatch",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "Action: 'CREATE'",
+      "note": "built from each RecordSets entry"
+    },
+    {
+      "key": "AWS::Route53::RecordSetGroup ChangeResourceRecordSets.HostedZoneId",
+      "type": "AWS::Route53::RecordSetGroup",
+      "unit": "src/provisioning/providers/route53-provider.ts",
+      "operation": "ChangeResourceRecordSets",
+      "member": "HostedZoneId",
+      "cfnProperty": "HostedZoneId",
+      "classification": "cfn-required",
+      "evidence": "this.resolveHostedZoneId(",
+      "note": "CFn requires HostedZoneId or HostedZoneName"
+    },
+    {
+      "key": "AWS::S3::Bucket CreateBucket.Bucket",
+      "type": "AWS::S3::Bucket",
+      "unit": "src/provisioning/providers/s3-bucket-provider.ts",
+      "operation": "CreateBucket",
+      "member": "Bucket",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "(properties['BucketName'] as string | undefined) ||",
+      "note": "a generated physical name when the template names none (CFn BucketName)"
+    },
+    {
+      "key": "AWS::S3::BucketPolicy PutBucketPolicy.Policy",
+      "type": "AWS::S3::BucketPolicy",
+      "unit": "src/provisioning/providers/s3-bucket-policy-provider.ts",
+      "operation": "PutBucketPolicy",
+      "member": "Policy",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "serializeResourcePolicy(policyDocument",
+      "note": "from the CFn-required PolicyDocument"
+    },
+    {
+      "key": "AWS::S3Express::DirectoryBucket CreateBucket.Bucket",
+      "type": "AWS::S3Express::DirectoryBucket",
+      "unit": "src/provisioning/providers/s3-directory-bucket-provider.ts",
+      "operation": "CreateBucket",
+      "member": "Bucket",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::S3Express::DirectoryBucket', logicalId",
+      "note": "a generated physical name when the template names none (CFn BucketName)"
+    },
+    {
+      "key": "AWS::S3Tables::Table CreateTable.format",
+      "type": "AWS::S3Tables::Table",
+      "unit": "src/provisioning/providers/s3-tables-provider.ts",
+      "operation": "CreateTable",
+      "member": "format",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "format: format as 'ICEBERG'",
+      "note": "from the CFn-required OpenTableFormat"
+    },
+    {
+      "key": "AWS::S3Tables::Table CreateTable.name",
+      "type": "AWS::S3Tables::Table",
+      "unit": "src/provisioning/providers/s3-tables-provider.ts",
+      "operation": "CreateTable",
+      "member": "name",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "(properties['TableName'] as string | undefined)",
+      "note": "from the CFn-required TableName"
+    },
+    {
+      "key": "AWS::S3Tables::TableBucket CreateTableBucket.name",
+      "type": "AWS::S3Tables::TableBucket",
+      "unit": "src/provisioning/providers/s3-tables-provider.ts",
+      "operation": "CreateTableBucket",
+      "member": "name",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "properties['TableBucketName'] as string | undefined",
+      "note": "from the CFn-required TableBucketName"
+    },
+    {
+      "key": "AWS::S3Vectors::VectorBucket CreateVectorBucket.vectorBucketName",
+      "type": "AWS::S3Vectors::VectorBucket",
+      "unit": "src/provisioning/providers/s3-vectors-provider.ts",
+      "operation": "CreateVectorBucket",
+      "member": "vectorBucketName",
+      "cfnProperty": "VectorBucketName",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::S3Vectors::VectorBucket', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::Scheduler::Schedule CreateSchedule.Name",
+      "type": "AWS::Scheduler::Schedule",
+      "unit": "src/provisioning/providers/scheduler-schedule-provider.ts",
+      "operation": "CreateSchedule",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::Scheduler::Schedule', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::SecretsManager::Secret CreateSecret.Name",
+      "type": "AWS::SecretsManager::Secret",
+      "unit": "src/provisioning/providers/secretsmanager-secret-provider.ts",
+      "operation": "CreateSecret",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::SecretsManager::Secret', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::ServiceDiscovery::PrivateDnsNamespace CreatePrivateDnsNamespace.Vpc",
+      "type": "AWS::ServiceDiscovery::PrivateDnsNamespace",
+      "unit": "src/provisioning/providers/servicediscovery-provider.ts",
+      "operation": "CreatePrivateDnsNamespace",
+      "member": "Vpc",
+      "cfnProperty": "Vpc",
+      "classification": "unmeasured",
+      "evidence": "properties['Vpc'] as string",
+      "note": "cdkd sends none; the CFn schema leaves it optional"
+    },
+    {
+      "key": "AWS::ServiceDiscovery::Service CreateService.Name",
+      "type": "AWS::ServiceDiscovery::Service",
+      "unit": "src/provisioning/providers/servicediscovery-provider.ts",
+      "operation": "CreateService",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::ServiceDiscovery::Service', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::SNS::Topic CreateTopic.Name",
+      "type": "AWS::SNS::Topic",
+      "unit": "src/provisioning/providers/sns-topic-provider.ts",
+      "operation": "CreateTopic",
+      "member": "Name",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "this.generatedCreateName(resourceType, logicalId, properties)",
+      "note": "a generated physical name when the template names none (CFn TopicName)"
+    },
+    {
+      "key": "AWS::SNS::TopicPolicy SetTopicAttributes.AttributeName",
+      "type": "AWS::SNS::TopicPolicy",
+      "unit": "src/provisioning/providers/sns-topic-policy-provider.ts",
+      "operation": "SetTopicAttributes",
+      "member": "AttributeName",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "AttributeName: 'Policy'",
+      "note": "the policy attribute"
+    },
+    {
+      "key": "AWS::SNS::TopicPolicy SetTopicAttributes.TopicArn",
+      "type": "AWS::SNS::TopicPolicy",
+      "unit": "src/provisioning/providers/sns-topic-policy-provider.ts",
+      "operation": "SetTopicAttributes",
+      "member": "TopicArn",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "for (const topicArn of topics)",
+      "note": "one call per entry of the CFn-required Topics"
+    },
+    {
+      "key": "AWS::SQS::Queue CreateQueue.QueueName",
+      "type": "AWS::SQS::Queue",
+      "unit": "src/provisioning/providers/sqs-queue-provider.ts",
+      "operation": "CreateQueue",
+      "member": "QueueName",
+      "cfnProperty": "QueueName",
+      "classification": "derived",
+      "evidence": "this.generatedCreateName(resourceType, logicalId, properties)",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::SQS::QueuePolicy SetQueueAttributes.Attributes",
+      "type": "AWS::SQS::QueuePolicy",
+      "unit": "src/provisioning/providers/sqs-queue-policy-provider.ts",
+      "operation": "SetQueueAttributes",
+      "member": "Attributes",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "Policy: policyDoc ?? ''",
+      "note": "from the CFn-required PolicyDocument"
+    },
+    {
+      "key": "AWS::SQS::QueuePolicy SetQueueAttributes.QueueUrl",
+      "type": "AWS::SQS::QueuePolicy",
+      "unit": "src/provisioning/providers/sqs-queue-policy-provider.ts",
+      "operation": "SetQueueAttributes",
+      "member": "QueueUrl",
+      "cfnProperty": null,
+      "classification": "cfn-required",
+      "evidence": "for (const queueUrl of queues)",
+      "note": "one call per entry of the CFn-required Queues"
+    },
+    {
+      "key": "AWS::SSM::Parameter PutParameter.Name",
+      "type": "AWS::SSM::Parameter",
+      "unit": "src/provisioning/providers/ssm-parameter-provider.ts",
+      "operation": "PutParameter",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::SSM::Parameter', logicalId",
+      "note": "a generated physical name when the template names none"
+    },
+    {
+      "key": "AWS::StepFunctions::StateMachine CreateStateMachine.definition",
+      "type": "AWS::StepFunctions::StateMachine",
+      "unit": "src/provisioning/providers/stepfunctions-provider.ts",
+      "operation": "CreateStateMachine",
+      "member": "definition",
+      "cfnProperty": "Definition",
+      "classification": "constant",
+      "evidence": "return '{}';",
+      "note": "'{}' without Definition / DefinitionString / DefinitionS3Location, which AWS refuses"
+    },
+    {
+      "key": "AWS::StepFunctions::StateMachine CreateStateMachine.name",
+      "type": "AWS::StepFunctions::StateMachine",
+      "unit": "src/provisioning/providers/stepfunctions-provider.ts",
+      "operation": "CreateStateMachine",
+      "member": "name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "this.generatedCreateName(resourceType, logicalId, properties)",
+      "note": "a generated physical name when the template names none (CFn StateMachineName)"
+    },
+    {
+      "key": "AWS::WAFv2::WebACL CreateWebACL.Name",
+      "type": "AWS::WAFv2::WebACL",
+      "unit": "src/provisioning/providers/wafv2-provider.ts",
+      "operation": "CreateWebACL",
+      "member": "Name",
+      "cfnProperty": "Name",
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::WAFv2::WebACL', logicalId",
+      "note": "a generated physical name when the template names none"
+    }
+  ],
+  "candidates": [
+    {
+      "key": "AWS::ApiGateway::Authorizer CreateAuthorizer.authorizerResultTtlInSeconds",
+      "type": "AWS::ApiGateway::Authorizer",
+      "operation": "CreateAuthorizer",
+      "member": "authorizerResultTtlInSeconds",
+      "cfnProperty": "AuthorizerResultTtlInSeconds",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGateway::RestApi CreateRestApi.binaryMediaTypes",
+      "type": "AWS::ApiGateway::RestApi",
+      "operation": "CreateRestApi",
+      "member": "binaryMediaTypes",
+      "cfnProperty": "BinaryMediaTypes",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGateway::RestApi ImportRestApi.failOnWarnings",
+      "type": "AWS::ApiGateway::RestApi",
+      "operation": "ImportRestApi",
+      "member": "failOnWarnings",
+      "cfnProperty": "FailOnWarnings",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGateway::RestApi PutRestApi.failOnWarnings",
+      "type": "AWS::ApiGateway::RestApi",
+      "operation": "PutRestApi",
+      "member": "failOnWarnings",
+      "cfnProperty": "FailOnWarnings",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGateway::RestApi PutRestApi.mode",
+      "type": "AWS::ApiGateway::RestApi",
+      "operation": "PutRestApi",
+      "member": "mode",
+      "cfnProperty": "Mode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGatewayV2::Api CreateApi.RouteKey",
+      "type": "AWS::ApiGatewayV2::Api",
+      "operation": "CreateApi",
+      "member": "RouteKey",
+      "cfnProperty": "RouteKey",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGatewayV2::Api CreateApi.RouteSelectionExpression",
+      "type": "AWS::ApiGatewayV2::Api",
+      "operation": "CreateApi",
+      "member": "RouteSelectionExpression",
+      "cfnProperty": "RouteSelectionExpression",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGatewayV2::Authorizer CreateAuthorizer.EnableSimpleResponses",
+      "type": "AWS::ApiGatewayV2::Authorizer",
+      "operation": "CreateAuthorizer",
+      "member": "EnableSimpleResponses",
+      "cfnProperty": "EnableSimpleResponses",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGatewayV2::Integration CreateIntegration.ConnectionType",
+      "type": "AWS::ApiGatewayV2::Integration",
+      "operation": "CreateIntegration",
+      "member": "ConnectionType",
+      "cfnProperty": "ConnectionType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ApiGatewayV2::Stage CreateStage.AutoDeploy",
+      "type": "AWS::ApiGatewayV2::Stage",
+      "operation": "CreateStage",
+      "member": "AutoDeploy",
+      "cfnProperty": "AutoDeploy",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AppSync::GraphQLApi CreateGraphqlApi.introspectionConfig",
+      "type": "AWS::AppSync::GraphQLApi",
+      "operation": "CreateGraphqlApi",
+      "member": "introspectionConfig",
+      "cfnProperty": "IntrospectionConfig",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AppSync::GraphQLApi CreateGraphqlApi.queryDepthLimit",
+      "type": "AWS::AppSync::GraphQLApi",
+      "operation": "CreateGraphqlApi",
+      "member": "queryDepthLimit",
+      "cfnProperty": "QueryDepthLimit",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AppSync::GraphQLApi CreateGraphqlApi.resolverCountLimit",
+      "type": "AWS::AppSync::GraphQLApi",
+      "operation": "CreateGraphqlApi",
+      "member": "resolverCountLimit",
+      "cfnProperty": "ResolverCountLimit",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AppSync::GraphQLApi CreateGraphqlApi.visibility",
+      "type": "AWS::AppSync::GraphQLApi",
+      "operation": "CreateGraphqlApi",
+      "member": "visibility",
+      "cfnProperty": "Visibility",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AppSync::Resolver CreateResolver.kind",
+      "type": "AWS::AppSync::Resolver",
+      "operation": "CreateResolver",
+      "member": "kind",
+      "cfnProperty": "Kind",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.DefaultInstanceWarmup",
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "operation": "CreateAutoScalingGroup",
+      "member": "DefaultInstanceWarmup",
+      "cfnProperty": "DefaultInstanceWarmup",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.DesiredCapacity",
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "operation": "CreateAutoScalingGroup",
+      "member": "DesiredCapacity",
+      "cfnProperty": "DesiredCapacity",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.HealthCheckGracePeriod",
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "operation": "CreateAutoScalingGroup",
+      "member": "HealthCheckGracePeriod",
+      "cfnProperty": "HealthCheckGracePeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.HealthCheckType",
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "operation": "CreateAutoScalingGroup",
+      "member": "HealthCheckType",
+      "cfnProperty": "HealthCheckType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.LaunchConfigurationName",
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "operation": "CreateAutoScalingGroup",
+      "member": "LaunchConfigurationName",
+      "cfnProperty": "LaunchConfigurationName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.LaunchTemplate",
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "operation": "CreateAutoScalingGroup",
+      "member": "LaunchTemplate",
+      "cfnProperty": "LaunchTemplate",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.MaxInstanceLifetime",
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "operation": "CreateAutoScalingGroup",
+      "member": "MaxInstanceLifetime",
+      "cfnProperty": "MaxInstanceLifetime",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CertificateManager::Certificate RequestCertificate.CertificateAuthorityArn",
+      "type": "AWS::CertificateManager::Certificate",
+      "operation": "RequestCertificate",
+      "member": "CertificateAuthorityArn",
+      "cfnProperty": "CertificateAuthorityArn",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CertificateManager::Certificate RequestCertificate.KeyAlgorithm",
+      "type": "AWS::CertificateManager::Certificate",
+      "operation": "RequestCertificate",
+      "member": "KeyAlgorithm",
+      "cfnProperty": "KeyAlgorithm",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CertificateManager::Certificate RequestCertificate.ValidationMethod",
+      "type": "AWS::CertificateManager::Certificate",
+      "operation": "RequestCertificate",
+      "member": "ValidationMethod",
+      "cfnProperty": "ValidationMethod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CloudTrail::Trail CreateTrail.EnableLogFileValidation",
+      "type": "AWS::CloudTrail::Trail",
+      "operation": "CreateTrail",
+      "member": "EnableLogFileValidation",
+      "cfnProperty": "EnableLogFileValidation",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CloudTrail::Trail CreateTrail.IsMultiRegionTrail",
+      "type": "AWS::CloudTrail::Trail",
+      "operation": "CreateTrail",
+      "member": "IsMultiRegionTrail",
+      "cfnProperty": "IsMultiRegionTrail",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CloudTrail::Trail CreateTrail.IsOrganizationTrail",
+      "type": "AWS::CloudTrail::Trail",
+      "operation": "CreateTrail",
+      "member": "IsOrganizationTrail",
+      "cfnProperty": "IsOrganizationTrail",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CloudTrail::Trail CreateTrail.RecursiveLogging",
+      "type": "AWS::CloudTrail::Trail",
+      "operation": "CreateTrail",
+      "member": "RecursiveLogging",
+      "cfnProperty": "RecursiveLogging",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CloudWatch::Alarm PutMetricAlarm.ActionsEnabled",
+      "type": "AWS::CloudWatch::Alarm",
+      "operation": "PutMetricAlarm",
+      "member": "ActionsEnabled",
+      "cfnProperty": "ActionsEnabled",
+      "cfnDefault": "true",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CloudWatch::Alarm PutMetricAlarm.DatapointsToAlarm",
+      "type": "AWS::CloudWatch::Alarm",
+      "operation": "PutMetricAlarm",
+      "member": "DatapointsToAlarm",
+      "cfnProperty": "DatapointsToAlarm",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CloudWatch::Alarm PutMetricAlarm.EvaluationWindow",
+      "type": "AWS::CloudWatch::Alarm",
+      "operation": "PutMetricAlarm",
+      "member": "EvaluationWindow",
+      "cfnProperty": "EvaluationWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CloudWatch::Alarm PutMetricAlarm.TreatMissingData",
+      "type": "AWS::CloudWatch::Alarm",
+      "operation": "PutMetricAlarm",
+      "member": "TreatMissingData",
+      "cfnProperty": "TreatMissingData",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CodeBuild::Project CreateProject.encryptionKey",
+      "type": "AWS::CodeBuild::Project",
+      "operation": "CreateProject",
+      "member": "encryptionKey",
+      "cfnProperty": "EncryptionKey",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CodeBuild::Project CreateProject.sourceVersion",
+      "type": "AWS::CodeBuild::Project",
+      "operation": "CreateProject",
+      "member": "sourceVersion",
+      "cfnProperty": "SourceVersion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::CodeBuild::Project CreateProject.timeoutInMinutes",
+      "type": "AWS::CodeBuild::Project",
+      "operation": "CreateProject",
+      "member": "timeoutInMinutes",
+      "cfnProperty": "TimeoutInMinutes",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Cognito::UserPool CreateUserPool.UserPoolTier",
+      "type": "AWS::Cognito::UserPool",
+      "operation": "CreateUserPool",
+      "member": "UserPoolTier",
+      "cfnProperty": "UserPoolTier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.CopyTags",
+      "type": "AWS::DLM::LifecyclePolicy",
+      "operation": "CreateLifecyclePolicy",
+      "member": "CopyTags",
+      "cfnProperty": "CopyTags",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.CreateInterval",
+      "type": "AWS::DLM::LifecyclePolicy",
+      "operation": "CreateLifecyclePolicy",
+      "member": "CreateInterval",
+      "cfnProperty": "CreateInterval",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.CrossRegionCopyTargets",
+      "type": "AWS::DLM::LifecyclePolicy",
+      "operation": "CreateLifecyclePolicy",
+      "member": "CrossRegionCopyTargets",
+      "cfnProperty": "CrossRegionCopyTargets",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.ExtendDeletion",
+      "type": "AWS::DLM::LifecyclePolicy",
+      "operation": "CreateLifecyclePolicy",
+      "member": "ExtendDeletion",
+      "cfnProperty": "ExtendDeletion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.RetainInterval",
+      "type": "AWS::DLM::LifecyclePolicy",
+      "operation": "CreateLifecyclePolicy",
+      "member": "RetainInterval",
+      "cfnProperty": "RetainInterval",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.BackupRetentionPeriod",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.CopyTagsToSnapshot",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.EngineVersion",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "EngineVersion",
+      "cfnProperty": "EngineVersion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.MasterUserSecretKmsKeyId",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "MasterUserSecretKmsKeyId",
+      "cfnProperty": "MasterUserSecretKmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.PreferredBackupWindow",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "PreferredBackupWindow",
+      "cfnProperty": "PreferredBackupWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.PreferredMaintenanceWindow",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "PreferredMaintenanceWindow",
+      "cfnProperty": "PreferredMaintenanceWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster CreateDBCluster.StorageType",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.CopyTagsToSnapshot",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.EngineVersion",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "EngineVersion",
+      "cfnProperty": "EngineVersion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.StorageType",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.CopyTagsToSnapshot",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.RestoreType",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "RestoreType",
+      "cfnProperty": "RestoreType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.StorageType",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.UseLatestRestorableTime",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "UseLatestRestorableTime",
+      "cfnProperty": "UseLatestRestorableTime",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBInstance CreateDBInstance.AutoMinorVersionUpgrade",
+      "type": "AWS::DocDB::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "AutoMinorVersionUpgrade",
+      "cfnProperty": "AutoMinorVersionUpgrade",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBInstance CreateDBInstance.AvailabilityZone",
+      "type": "AWS::DocDB::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "AvailabilityZone",
+      "cfnProperty": "AvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBInstance CreateDBInstance.PreferredMaintenanceWindow",
+      "type": "AWS::DocDB::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "PreferredMaintenanceWindow",
+      "cfnProperty": "PreferredMaintenanceWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DynamoDB::GlobalTable CreateTable.BillingMode",
+      "type": "AWS::DynamoDB::GlobalTable",
+      "operation": "CreateTable",
+      "member": "BillingMode",
+      "cfnProperty": "BillingMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DynamoDB::Table CreateTable.BillingMode",
+      "type": "AWS::DynamoDB::Table",
+      "operation": "CreateTable",
+      "member": "BillingMode",
+      "cfnProperty": "BillingMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.BlockDeviceMappings",
+      "type": "AWS::EC2::Instance",
+      "operation": "RunInstances",
+      "member": "BlockDeviceMappings",
+      "cfnProperty": "BlockDeviceMappings",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.CreditSpecification",
+      "type": "AWS::EC2::Instance",
+      "operation": "RunInstances",
+      "member": "CreditSpecification",
+      "cfnProperty": "CreditSpecification",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.DisableApiTermination",
+      "type": "AWS::EC2::Instance",
+      "operation": "RunInstances",
+      "member": "DisableApiTermination",
+      "cfnProperty": "DisableApiTermination",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.EbsOptimized",
+      "type": "AWS::EC2::Instance",
+      "operation": "RunInstances",
+      "member": "EbsOptimized",
+      "cfnProperty": "EbsOptimized",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.InstanceInitiatedShutdownBehavior",
+      "type": "AWS::EC2::Instance",
+      "operation": "RunInstances",
+      "member": "InstanceInitiatedShutdownBehavior",
+      "cfnProperty": "InstanceInitiatedShutdownBehavior",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.KeyName",
+      "type": "AWS::EC2::Instance",
+      "operation": "RunInstances",
+      "member": "KeyName",
+      "cfnProperty": "KeyName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::Instance RunInstances.SecurityGroups",
+      "type": "AWS::EC2::Instance",
+      "operation": "RunInstances",
+      "member": "SecurityGroups",
+      "cfnProperty": "SecurityGroups",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::NatGateway CreateNatGateway.AvailabilityZoneAddresses",
+      "type": "AWS::EC2::NatGateway",
+      "operation": "CreateNatGateway",
+      "member": "AvailabilityZoneAddresses",
+      "cfnProperty": "AvailabilityZoneAddresses",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::NatGateway CreateNatGateway.ConnectivityType",
+      "type": "AWS::EC2::NatGateway",
+      "operation": "CreateNatGateway",
+      "member": "ConnectivityType",
+      "cfnProperty": "ConnectivityType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::NatGateway CreateNatGateway.PrivateIpAddress",
+      "type": "AWS::EC2::NatGateway",
+      "operation": "CreateNatGateway",
+      "member": "PrivateIpAddress",
+      "cfnProperty": "PrivateIpAddress",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::SecurityGroup CreateSecurityGroup.VpcId",
+      "type": "AWS::EC2::SecurityGroup",
+      "operation": "CreateSecurityGroup",
+      "member": "VpcId",
+      "cfnProperty": "VpcId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::VPCEndpoint CreateVpcEndpoint.PrivateDnsEnabled",
+      "type": "AWS::EC2::VPCEndpoint",
+      "operation": "CreateVpcEndpoint",
+      "member": "PrivateDnsEnabled",
+      "cfnProperty": "PrivateDnsEnabled",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::VPCEndpoint CreateVpcEndpoint.SecurityGroupIds",
+      "type": "AWS::EC2::VPCEndpoint",
+      "operation": "CreateVpcEndpoint",
+      "member": "SecurityGroupIds",
+      "cfnProperty": "SecurityGroupIds",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EC2::VPCEndpoint CreateVpcEndpoint.VpcEndpointType",
+      "type": "AWS::EC2::VPCEndpoint",
+      "operation": "CreateVpcEndpoint",
+      "member": "VpcEndpointType",
+      "cfnProperty": "VpcEndpointType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::Cluster CreateCluster.clusterName",
+      "type": "AWS::ECS::Cluster",
+      "operation": "CreateCluster",
+      "member": "clusterName",
+      "cfnProperty": "ClusterName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::Service CreateService.availabilityZoneRebalancing",
+      "type": "AWS::ECS::Service",
+      "operation": "CreateService",
+      "member": "availabilityZoneRebalancing",
+      "cfnProperty": "AvailabilityZoneRebalancing",
+      "cfnDefault": "ENABLED",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::Service CreateService.cluster",
+      "type": "AWS::ECS::Service",
+      "operation": "CreateService",
+      "member": "cluster",
+      "cfnProperty": "Cluster",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::Service CreateService.desiredCount",
+      "type": "AWS::ECS::Service",
+      "operation": "CreateService",
+      "member": "desiredCount",
+      "cfnProperty": "DesiredCount",
+      "cfnDefault": "(documented)",
+      "settled": "#7365: sends 1 for a REPLICA service"
+    },
+    {
+      "key": "AWS::ECS::Service CreateService.healthCheckGracePeriodSeconds",
+      "type": "AWS::ECS::Service",
+      "operation": "CreateService",
+      "member": "healthCheckGracePeriodSeconds",
+      "cfnProperty": "HealthCheckGracePeriodSeconds",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::Service CreateService.platformVersion",
+      "type": "AWS::ECS::Service",
+      "operation": "CreateService",
+      "member": "platformVersion",
+      "cfnProperty": "PlatformVersion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::Service CreateService.propagateTags",
+      "type": "AWS::ECS::Service",
+      "operation": "CreateService",
+      "member": "propagateTags",
+      "cfnProperty": "PropagateTags",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::Service CreateService.schedulingStrategy",
+      "type": "AWS::ECS::Service",
+      "operation": "CreateService",
+      "member": "schedulingStrategy",
+      "cfnProperty": "SchedulingStrategy",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::TaskDefinition RegisterTaskDefinition.enableFaultInjection",
+      "type": "AWS::ECS::TaskDefinition",
+      "operation": "RegisterTaskDefinition",
+      "member": "enableFaultInjection",
+      "cfnProperty": "EnableFaultInjection",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::TaskDefinition RegisterTaskDefinition.ipcMode",
+      "type": "AWS::ECS::TaskDefinition",
+      "operation": "RegisterTaskDefinition",
+      "member": "ipcMode",
+      "cfnProperty": "IpcMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::TaskDefinition RegisterTaskDefinition.networkMode",
+      "type": "AWS::ECS::TaskDefinition",
+      "operation": "RegisterTaskDefinition",
+      "member": "networkMode",
+      "cfnProperty": "NetworkMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ECS::TaskDefinition RegisterTaskDefinition.pidMode",
+      "type": "AWS::ECS::TaskDefinition",
+      "operation": "RegisterTaskDefinition",
+      "member": "pidMode",
+      "cfnProperty": "PidMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EFS::FileSystem CreateFileSystem.Encrypted",
+      "type": "AWS::EFS::FileSystem",
+      "operation": "CreateFileSystem",
+      "member": "Encrypted",
+      "cfnProperty": "Encrypted",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EFS::FileSystem CreateFileSystem.KmsKeyId",
+      "type": "AWS::EFS::FileSystem",
+      "operation": "CreateFileSystem",
+      "member": "KmsKeyId",
+      "cfnProperty": "KmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EFS::FileSystem CreateFileSystem.PerformanceMode",
+      "type": "AWS::EFS::FileSystem",
+      "operation": "CreateFileSystem",
+      "member": "PerformanceMode",
+      "cfnProperty": "PerformanceMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EFS::FileSystem CreateFileSystem.ThroughputMode",
+      "type": "AWS::EFS::FileSystem",
+      "operation": "CreateFileSystem",
+      "member": "ThroughputMode",
+      "cfnProperty": "ThroughputMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EFS::MountTarget CreateMountTarget.IpAddress",
+      "type": "AWS::EFS::MountTarget",
+      "operation": "CreateMountTarget",
+      "member": "IpAddress",
+      "cfnProperty": "IpAddress",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EFS::MountTarget CreateMountTarget.Ipv6Address",
+      "type": "AWS::EFS::MountTarget",
+      "operation": "CreateMountTarget",
+      "member": "Ipv6Address",
+      "cfnProperty": "Ipv6Address",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElastiCache::CacheCluster CreateCacheCluster.PreferredAvailabilityZone",
+      "type": "AWS::ElastiCache::CacheCluster",
+      "operation": "CreateCacheCluster",
+      "member": "PreferredAvailabilityZone",
+      "cfnProperty": "PreferredAvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElastiCache::CacheCluster CreateCacheCluster.PreferredAvailabilityZones",
+      "type": "AWS::ElastiCache::CacheCluster",
+      "operation": "CreateCacheCluster",
+      "member": "PreferredAvailabilityZones",
+      "cfnProperty": "PreferredAvailabilityZones",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElastiCache::CacheCluster CreateCacheCluster.SnapshotRetentionLimit",
+      "type": "AWS::ElastiCache::CacheCluster",
+      "operation": "CreateCacheCluster",
+      "member": "SnapshotRetentionLimit",
+      "cfnProperty": "SnapshotRetentionLimit",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElastiCache::CacheCluster CreateCacheCluster.SnapshotWindow",
+      "type": "AWS::ElastiCache::CacheCluster",
+      "operation": "CreateCacheCluster",
+      "member": "SnapshotWindow",
+      "cfnProperty": "SnapshotWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::LoadBalancer CreateLoadBalancer.EnablePrefixForIpv6SourceNat",
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "operation": "CreateLoadBalancer",
+      "member": "EnablePrefixForIpv6SourceNat",
+      "cfnProperty": "EnablePrefixForIpv6SourceNat",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::LoadBalancer CreateLoadBalancer.Scheme",
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "operation": "CreateLoadBalancer",
+      "member": "Scheme",
+      "cfnProperty": "Scheme",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::LoadBalancer CreateLoadBalancer.Type",
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "operation": "CreateLoadBalancer",
+      "member": "Type",
+      "cfnProperty": "Type",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.HealthCheckIntervalSeconds",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "HealthCheckIntervalSeconds",
+      "cfnProperty": "HealthCheckIntervalSeconds",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.HealthCheckPath",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "HealthCheckPath",
+      "cfnProperty": "HealthCheckPath",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.HealthCheckPort",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "HealthCheckPort",
+      "cfnProperty": "HealthCheckPort",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.HealthCheckProtocol",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "HealthCheckProtocol",
+      "cfnProperty": "HealthCheckProtocol",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.HealthCheckTimeoutSeconds",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "HealthCheckTimeoutSeconds",
+      "cfnProperty": "HealthCheckTimeoutSeconds",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.HealthyThresholdCount",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "HealthyThresholdCount",
+      "cfnProperty": "HealthyThresholdCount",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.IpAddressType",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "IpAddressType",
+      "cfnProperty": "IpAddressType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.TargetType",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "TargetType",
+      "cfnProperty": "TargetType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::ElasticLoadBalancingV2::TargetGroup CreateTargetGroup.UnhealthyThresholdCount",
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "operation": "CreateTargetGroup",
+      "member": "UnhealthyThresholdCount",
+      "cfnProperty": "UnhealthyThresholdCount",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EMR::Cluster RunJobFlow.ScaleDownBehavior",
+      "type": "AWS::EMR::Cluster",
+      "operation": "RunJobFlow",
+      "member": "ScaleDownBehavior",
+      "cfnProperty": "ScaleDownBehavior",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EMR::Cluster RunJobFlow.StepConcurrencyLevel",
+      "type": "AWS::EMR::Cluster",
+      "operation": "RunJobFlow",
+      "member": "StepConcurrencyLevel",
+      "cfnProperty": "StepConcurrencyLevel",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::EMR::Cluster RunJobFlow.VisibleToAllUsers",
+      "type": "AWS::EMR::Cluster",
+      "operation": "RunJobFlow",
+      "member": "VisibleToAllUsers",
+      "cfnProperty": "VisibleToAllUsers",
+      "cfnDefault": "(documented)",
+      "settled": "#7366: not an instance; the EMR API ignores false (the SDK model: no longer supported, always true), so both routes create true"
+    },
+    {
+      "key": "AWS::Events::Archive CreateArchive.KmsKeyIdentifier",
+      "type": "AWS::Events::Archive",
+      "operation": "CreateArchive",
+      "member": "KmsKeyIdentifier",
+      "cfnProperty": "KmsKeyIdentifier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Events::Archive CreateArchive.RetentionDays",
+      "type": "AWS::Events::Archive",
+      "operation": "CreateArchive",
+      "member": "RetentionDays",
+      "cfnProperty": "RetentionDays",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Events::EventBus CreateEventBus.KmsKeyIdentifier",
+      "type": "AWS::Events::EventBus",
+      "operation": "CreateEventBus",
+      "member": "KmsKeyIdentifier",
+      "cfnProperty": "KmsKeyIdentifier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Events::Rule PutRule.EventBusName",
+      "type": "AWS::Events::Rule",
+      "operation": "PutRule",
+      "member": "EventBusName",
+      "cfnProperty": "EventBusName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::FSx::FileSystem CreateFileSystem.FileSystemTypeVersion",
+      "type": "AWS::FSx::FileSystem",
+      "operation": "CreateFileSystem",
+      "member": "FileSystemTypeVersion",
+      "cfnProperty": "FileSystemTypeVersion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::FSx::FileSystem CreateFileSystem.StorageType",
+      "type": "AWS::FSx::FileSystem",
+      "operation": "CreateFileSystem",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.FileSystemTypeVersion",
+      "type": "AWS::FSx::FileSystem",
+      "operation": "CreateFileSystemFromBackup",
+      "member": "FileSystemTypeVersion",
+      "cfnProperty": "FileSystemTypeVersion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.StorageType",
+      "type": "AWS::FSx::FileSystem",
+      "operation": "CreateFileSystemFromBackup",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Glue::Job CreateJob.GlueVersion",
+      "type": "AWS::Glue::Job",
+      "operation": "CreateJob",
+      "member": "GlueVersion",
+      "cfnProperty": "GlueVersion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Glue::Job CreateJob.MaxCapacity",
+      "type": "AWS::Glue::Job",
+      "operation": "CreateJob",
+      "member": "MaxCapacity",
+      "cfnProperty": "MaxCapacity",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Glue::Job CreateJob.Timeout",
+      "type": "AWS::Glue::Job",
+      "operation": "CreateJob",
+      "member": "Timeout",
+      "cfnProperty": "Timeout",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::IAM::Group CreateGroup.Path",
+      "type": "AWS::IAM::Group",
+      "operation": "CreateGroup",
+      "member": "Path",
+      "cfnProperty": "Path",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::IAM::InstanceProfile CreateInstanceProfile.Path",
+      "type": "AWS::IAM::InstanceProfile",
+      "operation": "CreateInstanceProfile",
+      "member": "Path",
+      "cfnProperty": "Path",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::IAM::ManagedPolicy CreatePolicy.Path",
+      "type": "AWS::IAM::ManagedPolicy",
+      "operation": "CreatePolicy",
+      "member": "Path",
+      "cfnProperty": "Path",
+      "cfnDefault": "/",
+      "settled": ""
+    },
+    {
+      "key": "AWS::IAM::Role CreateRole.MaxSessionDuration",
+      "type": "AWS::IAM::Role",
+      "operation": "CreateRole",
+      "member": "MaxSessionDuration",
+      "cfnProperty": "MaxSessionDuration",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::IAM::Role CreateRole.Path",
+      "type": "AWS::IAM::Role",
+      "operation": "CreateRole",
+      "member": "Path",
+      "cfnProperty": "Path",
+      "cfnDefault": "/",
+      "settled": ""
+    },
+    {
+      "key": "AWS::IAM::User CreateUser.Path",
+      "type": "AWS::IAM::User",
+      "operation": "CreateUser",
+      "member": "Path",
+      "cfnProperty": "Path",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::KinesisFirehose::DeliveryStream CreateDeliveryStream.Tags",
+      "type": "AWS::KinesisFirehose::DeliveryStream",
+      "operation": "CreateDeliveryStream",
+      "member": "Tags",
+      "cfnProperty": "Tags",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::KMS::Key CreateKey.BypassPolicyLockoutSafetyCheck",
+      "type": "AWS::KMS::Key",
+      "operation": "CreateKey",
+      "member": "BypassPolicyLockoutSafetyCheck",
+      "cfnProperty": "BypassPolicyLockoutSafetyCheck",
+      "cfnDefault": "false",
+      "settled": ""
+    },
+    {
+      "key": "AWS::KMS::Key CreateKey.KeySpec",
+      "type": "AWS::KMS::Key",
+      "operation": "CreateKey",
+      "member": "KeySpec",
+      "cfnProperty": "KeySpec",
+      "cfnDefault": "SYMMETRIC_DEFAULT",
+      "settled": ""
+    },
+    {
+      "key": "AWS::KMS::Key CreateKey.KeyUsage",
+      "type": "AWS::KMS::Key",
+      "operation": "CreateKey",
+      "member": "KeyUsage",
+      "cfnProperty": "KeyUsage",
+      "cfnDefault": "ENCRYPT_DECRYPT",
+      "settled": ""
+    },
+    {
+      "key": "AWS::KMS::Key CreateKey.MultiRegion",
+      "type": "AWS::KMS::Key",
+      "operation": "CreateKey",
+      "member": "MultiRegion",
+      "cfnProperty": "MultiRegion",
+      "cfnDefault": "false",
+      "settled": ""
+    },
+    {
+      "key": "AWS::KMS::Key CreateKey.Origin",
+      "type": "AWS::KMS::Key",
+      "operation": "CreateKey",
+      "member": "Origin",
+      "cfnProperty": "Origin",
+      "cfnDefault": "AWS_KMS",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.BisectBatchOnFunctionError",
+      "type": "AWS::Lambda::EventSourceMapping",
+      "operation": "CreateEventSourceMapping",
+      "member": "BisectBatchOnFunctionError",
+      "cfnProperty": "BisectBatchOnFunctionError",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.Enabled",
+      "type": "AWS::Lambda::EventSourceMapping",
+      "operation": "CreateEventSourceMapping",
+      "member": "Enabled",
+      "cfnProperty": "Enabled",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.MaximumRecordAgeInSeconds",
+      "type": "AWS::Lambda::EventSourceMapping",
+      "operation": "CreateEventSourceMapping",
+      "member": "MaximumRecordAgeInSeconds",
+      "cfnProperty": "MaximumRecordAgeInSeconds",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.MaximumRetryAttempts",
+      "type": "AWS::Lambda::EventSourceMapping",
+      "operation": "CreateEventSourceMapping",
+      "member": "MaximumRetryAttempts",
+      "cfnProperty": "MaximumRetryAttempts",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.ParallelizationFactor",
+      "type": "AWS::Lambda::EventSourceMapping",
+      "operation": "CreateEventSourceMapping",
+      "member": "ParallelizationFactor",
+      "cfnProperty": "ParallelizationFactor",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.Tags",
+      "type": "AWS::Lambda::EventSourceMapping",
+      "operation": "CreateEventSourceMapping",
+      "member": "Tags",
+      "cfnProperty": "Tags",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::Function CreateFunction.Architectures",
+      "type": "AWS::Lambda::Function",
+      "operation": "CreateFunction",
+      "member": "Architectures",
+      "cfnProperty": "Architectures",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::Function CreateFunction.EphemeralStorage",
+      "type": "AWS::Lambda::Function",
+      "operation": "CreateFunction",
+      "member": "EphemeralStorage",
+      "cfnProperty": "EphemeralStorage",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::Function CreateFunction.KMSKeyArn",
+      "type": "AWS::Lambda::Function",
+      "operation": "CreateFunction",
+      "member": "KMSKeyArn",
+      "cfnProperty": "KmsKeyArn",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::Function CreateFunction.MemorySize",
+      "type": "AWS::Lambda::Function",
+      "operation": "CreateFunction",
+      "member": "MemorySize",
+      "cfnProperty": "MemorySize",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::Function CreateFunction.Tags",
+      "type": "AWS::Lambda::Function",
+      "operation": "CreateFunction",
+      "member": "Tags",
+      "cfnProperty": "Tags",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::Function CreateFunction.Timeout",
+      "type": "AWS::Lambda::Function",
+      "operation": "CreateFunction",
+      "member": "Timeout",
+      "cfnProperty": "Timeout",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Lambda::Url CreateFunctionUrlConfig.InvokeMode",
+      "type": "AWS::Lambda::Url",
+      "operation": "CreateFunctionUrlConfig",
+      "member": "InvokeMode",
+      "cfnProperty": "InvokeMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Logs::LogGroup CreateLogGroup.deletionProtectionEnabled",
+      "type": "AWS::Logs::LogGroup",
+      "operation": "CreateLogGroup",
+      "member": "deletionProtectionEnabled",
+      "cfnProperty": "DeletionProtectionEnabled",
+      "cfnDefault": "false",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Logs::LogGroup CreateLogGroup.kmsKeyId",
+      "type": "AWS::Logs::LogGroup",
+      "operation": "CreateLogGroup",
+      "member": "kmsKeyId",
+      "cfnProperty": "KmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Logs::LogGroup CreateLogGroup.logGroupClass",
+      "type": "AWS::Logs::LogGroup",
+      "operation": "CreateLogGroup",
+      "member": "logGroupClass",
+      "cfnProperty": "LogGroupClass",
+      "cfnDefault": "STANDARD",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Neptune::DBCluster CreateDBCluster.BackupRetentionPeriod",
+      "type": "AWS::Neptune::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterToPointInTime.RestoreType",
+      "type": "AWS::Neptune::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "RestoreType",
+      "cfnProperty": "RestoreType",
+      "cfnDefault": "full-copy",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.BacktrackWindow",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "BacktrackWindow",
+      "cfnProperty": "BacktrackWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.CopyTagsToSnapshot",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.DatabaseName",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "DatabaseName",
+      "cfnProperty": "DatabaseName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.EnableHttpEndpoint",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "EnableHttpEndpoint",
+      "cfnProperty": "EnableHttpEndpoint",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.MonitoringInterval",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "MonitoringInterval",
+      "cfnProperty": "MonitoringInterval",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.PerformanceInsightsKMSKeyId",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "PerformanceInsightsKMSKeyId",
+      "cfnProperty": "PerformanceInsightsKmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.PerformanceInsightsRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "PerformanceInsightsRetentionPeriod",
+      "cfnProperty": "PerformanceInsightsRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.Port",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.PreferredMaintenanceWindow",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "PreferredMaintenanceWindow",
+      "cfnProperty": "PreferredMaintenanceWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.PubliclyAccessible",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "PubliclyAccessible",
+      "cfnProperty": "PubliclyAccessible",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.StorageEncrypted",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "StorageEncrypted",
+      "cfnProperty": "StorageEncrypted",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster CreateDBCluster.StorageType",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "CreateDBCluster",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.BacktrackWindow",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "BacktrackWindow",
+      "cfnProperty": "BacktrackWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.CopyTagsToSnapshot",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.DatabaseName",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "DatabaseName",
+      "cfnProperty": "DatabaseName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.MonitoringInterval",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "MonitoringInterval",
+      "cfnProperty": "MonitoringInterval",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.PerformanceInsightsKMSKeyId",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "PerformanceInsightsKMSKeyId",
+      "cfnProperty": "PerformanceInsightsKmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.PerformanceInsightsRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "PerformanceInsightsRetentionPeriod",
+      "cfnProperty": "PerformanceInsightsRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.Port",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.PubliclyAccessible",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "PubliclyAccessible",
+      "cfnProperty": "PubliclyAccessible",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.StorageType",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BacktrackWindow",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "BacktrackWindow",
+      "cfnProperty": "BacktrackWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.CopyTagsToSnapshot",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.MonitoringInterval",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "MonitoringInterval",
+      "cfnProperty": "MonitoringInterval",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PerformanceInsightsKMSKeyId",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "PerformanceInsightsKMSKeyId",
+      "cfnProperty": "PerformanceInsightsKmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PerformanceInsightsRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "PerformanceInsightsRetentionPeriod",
+      "cfnProperty": "PerformanceInsightsRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.Port",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PubliclyAccessible",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "PubliclyAccessible",
+      "cfnProperty": "PubliclyAccessible",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.RestoreType",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "RestoreType",
+      "cfnProperty": "RestoreType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.StorageType",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.UseLatestRestorableTime",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "UseLatestRestorableTime",
+      "cfnProperty": "UseLatestRestorableTime",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.AvailabilityZone",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "AvailabilityZone",
+      "cfnProperty": "AvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.BackupTarget",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "BackupTarget",
+      "cfnProperty": "BackupTarget",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.DBName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "DBName",
+      "cfnProperty": "DBName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.DBParameterGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "DBParameterGroupName",
+      "cfnProperty": "DBParameterGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.DBSubnetGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.DBSystemId",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "DBSystemId",
+      "cfnProperty": "DBSystemId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.MonitoringInterval",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "MonitoringInterval",
+      "cfnProperty": "MonitoringInterval",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.PerformanceInsightsKMSKeyId",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "PerformanceInsightsKMSKeyId",
+      "cfnProperty": "PerformanceInsightsKMSKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.PerformanceInsightsRetentionPeriod",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "PerformanceInsightsRetentionPeriod",
+      "cfnProperty": "PerformanceInsightsRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.Port",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.PreferredMaintenanceWindow",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "PreferredMaintenanceWindow",
+      "cfnProperty": "PreferredMaintenanceWindow",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.PromotionTier",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "PromotionTier",
+      "cfnProperty": "PromotionTier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.StorageEncrypted",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "StorageEncrypted",
+      "cfnProperty": "StorageEncrypted",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstance.StorageType",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstance",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.AvailabilityZone",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "AvailabilityZone",
+      "cfnProperty": "AvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.BackupTarget",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "BackupTarget",
+      "cfnProperty": "BackupTarget",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.DBParameterGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "DBParameterGroupName",
+      "cfnProperty": "DBParameterGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.DBSubnetGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.MonitoringInterval",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "MonitoringInterval",
+      "cfnProperty": "MonitoringInterval",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.PerformanceInsightsKMSKeyId",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "PerformanceInsightsKMSKeyId",
+      "cfnProperty": "PerformanceInsightsKMSKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.PerformanceInsightsRetentionPeriod",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "PerformanceInsightsRetentionPeriod",
+      "cfnProperty": "PerformanceInsightsRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.Port",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.ReplicaMode",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "ReplicaMode",
+      "cfnProperty": "ReplicaMode",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.SourceDBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "SourceDBInstanceIdentifier",
+      "cfnProperty": "SourceDBInstanceIdentifier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.StorageType",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.AvailabilityZone",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "AvailabilityZone",
+      "cfnProperty": "AvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupTarget",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "BackupTarget",
+      "cfnProperty": "BackupTarget",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBName",
+      "cfnProperty": "DBName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBParameterGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBParameterGroupName",
+      "cfnProperty": "DBParameterGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBSnapshotIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBSnapshotIdentifier",
+      "cfnProperty": "DBSnapshotIdentifier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBSubnetGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.Port",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.StorageType",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.AvailabilityZone",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "AvailabilityZone",
+      "cfnProperty": "AvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupTarget",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "BackupTarget",
+      "cfnProperty": "BackupTarget",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.DBName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "DBName",
+      "cfnProperty": "DBName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.DBParameterGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "DBParameterGroupName",
+      "cfnProperty": "DBParameterGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.DBSubnetGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.Port",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "SourceDBInstanceIdentifier",
+      "cfnProperty": "SourceDBInstanceIdentifier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.StorageType",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.UseLatestRestorableTime",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "UseLatestRestorableTime",
+      "cfnProperty": "UseLatestRestorableTime",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBProxyEndpoint CreateDBProxyEndpoint.VpcSecurityGroupIds",
+      "type": "AWS::RDS::DBProxyEndpoint",
+      "operation": "CreateDBProxyEndpoint",
+      "member": "VpcSecurityGroupIds",
+      "cfnProperty": "VpcSecurityGroupIds",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Route53::HostedZone CreateHostedZone.HostedZoneConfig",
+      "type": "AWS::Route53::HostedZone",
+      "operation": "CreateHostedZone",
+      "member": "HostedZoneConfig",
+      "cfnProperty": "HostedZoneConfig",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::SecretsManager::Secret CreateSecret.KmsKeyId",
+      "type": "AWS::SecretsManager::Secret",
+      "operation": "CreateSecret",
+      "member": "KmsKeyId",
+      "cfnProperty": "KmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::SecretsManager::Secret CreateSecret.SecretString",
+      "type": "AWS::SecretsManager::Secret",
+      "operation": "CreateSecret",
+      "member": "SecretString",
+      "cfnProperty": "SecretString",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::SSM::Parameter PutParameter.DataType",
+      "type": "AWS::SSM::Parameter",
+      "operation": "PutParameter",
+      "member": "DataType",
+      "cfnProperty": "DataType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::StepFunctions::StateMachine CreateStateMachine.loggingConfiguration",
+      "type": "AWS::StepFunctions::StateMachine",
+      "operation": "CreateStateMachine",
+      "member": "loggingConfiguration",
+      "cfnProperty": "LoggingConfiguration",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::WAFv2::WebACL CreateWebACL.CaptchaConfig",
+      "type": "AWS::WAFv2::WebACL",
+      "operation": "CreateWebACL",
+      "member": "CaptchaConfig",
+      "cfnProperty": "CaptchaConfig",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::WAFv2::WebACL CreateWebACL.ChallengeConfig",
+      "type": "AWS::WAFv2::WebACL",
+      "operation": "CreateWebACL",
+      "member": "ChallengeConfig",
+      "cfnProperty": "ChallengeConfig",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::WAFv2::WebACL CreateWebACL.TokenDomains",
+      "type": "AWS::WAFv2::WebACL",
+      "operation": "CreateWebACL",
+      "member": "TokenDomains",
+      "cfnProperty": "TokenDomains",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    }
+  ]
+}

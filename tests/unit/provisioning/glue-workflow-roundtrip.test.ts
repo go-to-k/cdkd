@@ -91,10 +91,14 @@ describe('GlueWorkflowProvider', () => {
     expect(call![0].input).toEqual({ Name: 'my-wf' });
   });
 
-  it('create() requires Name', async () => {
-    await expect(
-      provider.create('L', 'AWS::Glue::Workflow', { Description: 'desc' })
-    ).rejects.toThrow(/Name is required/);
+  // go-to-k/cdkd#7366: Name is optional, as in CloudFormation, which generates
+  // one (glue-workflow-generated-name-7366.test.ts pins the generated shape).
+  it('create() without Name generates one instead of refusing', async () => {
+    mockSend.mockResolvedValueOnce({});
+    const result = await provider.create('L', 'AWS::Glue::Workflow', { Description: 'desc' });
+    const call = mockSend.mock.calls.find((c) => c[0] instanceof CreateWorkflowCommand);
+    expect(call![0].input.Name).toBe(result.physicalId);
+    expect(result.physicalId).not.toBe('');
   });
 
   it('update() forwards full UpdateWorkflow input including empty placeholders (truthy-gate guard)', async () => {

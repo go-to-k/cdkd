@@ -17,6 +17,7 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
+import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import type {
   ResourceCreateResult,
   ResourceUpdateResult,
@@ -474,6 +475,18 @@ export async function deleteListener(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting Listener ${logicalId}: ${physicalId}`);
+
+  // go-to-k/cdkd#7372: on identical settings `CreateListener` hands back the
+  // listener already on the port, so a construct renamed (its new logical id
+  // created before this one is deleted) leaves two records of one listener.
+  // Deleting it would remove the listener the surviving record describes.
+  const holder = survivingHolderOfPhysicalId(resourceType, logicalId, physicalId);
+  if (holder !== undefined) {
+    this.logger.info(
+      safeMsg`Listener ${logicalId}: ${holder[0]} of this stack names the same listener, so it was left in place`
+    );
+    return;
+  }
 
   try {
     await this.getClient().send(new DeleteListenerCommand({ ListenerArn: physicalId }));

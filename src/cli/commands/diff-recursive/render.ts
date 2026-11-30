@@ -297,7 +297,16 @@ export function renderChangeLines(
               propChange.oldValue,
               propChange.newValue
             );
-            const oldStr = renderDiffValue(propChange.oldValue, oldFiltered, indent, false);
+            // go-to-k/cdkd#7403: a known-after-deploy row prints the template
+            // value in full, and `newValue` was resolved against the resource
+            // before this deploy changes it, so pruning against it dropped
+            // exactly the keys that read that resource from the old side.
+            const oldStr = renderDiffValue(
+              propChange.oldValue,
+              propChange.newValueKnownAfterDeploy === true ? propChange.oldValue : oldFiltered,
+              indent,
+              false
+            );
             // go-to-k/cdkd#6078: `newValue` was resolved against the resource
             // this deploy replaces or updates, so print the template value.
             const newStr =
