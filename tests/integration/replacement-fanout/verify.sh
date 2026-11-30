@@ -235,6 +235,23 @@ if [ -z "${OWN_NEW}" ] || grep -qF "${TOPIC_ARN_A}" <<<"${OWN_NEW}" || ! grep -q
   exit 1
 fi
 echo "    OwnChangeDependent preview: template value, known after deploy (no stale phase-a ARN)"
+# go-to-k/cdkd#7403: the object-valued row's old side keeps the key that
+# reads the replaced topic (the phase-a ARN), beside the full template value.
+OBJ_BLOCK=$(printf '%s\n' "${DIFF_OUT}" | awk '/\[~\] OwnChangeObjectDependent/{f=1; print; next} f && /^  \[/{f=0} f')
+# Sentinel: the row must parse with its marker, or a wording drift would read
+# as "old side unchanged".
+if ! grep -qF -- '- EventPattern: [reads a resource this deploy changes]' <<<"${OBJ_BLOCK}"; then
+  echo "FAIL: cdkd diff printed no OwnChangeObjectDependent EventPattern row with '[reads a resource this deploy changes]'; got:" >&2
+  printf '%s\n' "${DIFF_OUT}" >&2
+  exit 1
+fi
+OBJ_OLD=$(printf '%s\n' "${OBJ_BLOCK}" | awk '/ old: /{f=1} / new: /{f=0} f')
+if ! grep -qF "${TOPIC_ARN_A}" <<<"${OBJ_OLD}" || ! grep -qF '"phase"' <<<"${OBJ_OLD}"; then
+  echo "FAIL: OwnChangeObjectDependent's old side must keep the recorded arn (${TOPIC_ARN_A}) beside phase; got:" >&2
+  printf '%s\n' "${OBJ_BLOCK}" >&2
+  exit 1
+fi
+echo "    OwnChangeObjectDependent preview: old side keeps the recorded topic ARN"
 
 # --- Phase b: redeploy (-c phase=b) -> base REPLACED ------------------
 echo "==> Phase b: redeploy with -c phase=b (forces base topic replacement)"

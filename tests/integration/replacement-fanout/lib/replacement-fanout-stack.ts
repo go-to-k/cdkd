@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as events from 'aws-cdk-lib/aws-events';
 
 /**
  * Replacement FAN-OUT example stack (issue #807, fan-out scale).
@@ -80,6 +81,17 @@ export class ReplacementFanoutStack extends cdk.Stack {
       stringValue: `arn=${topic.topicArn}|phase=${phase}`,
     });
     new cdk.CfnOutput(this, 'OwnChangeDependentName', { value: ownChange.parameterName });
+
+    // go-to-k/cdkd#7403: the OBJECT-valued twin of OwnChangeDependent. Its
+    // EventPattern changes on its own (`phase`) AND reads the replaced topic
+    // (`arn`); the preview's old side must keep the `arn` key it records.
+    new events.CfnRule(this, 'OwnChangeObjectDependent', {
+      state: 'DISABLED',
+      eventPattern: {
+        source: ['cdkd.replacement-fanout'],
+        detail: { arn: [topic.topicArn], phase: [phase] },
+      },
+    });
 
     const topicPolicy = new sns.TopicPolicy(this, 'BaseTopicPolicy', {
       topics: [topic],

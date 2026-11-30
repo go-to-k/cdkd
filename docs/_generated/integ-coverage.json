@@ -7073,6 +7073,7 @@
         "partial-create-handback",
         "perf-cross-backend-check",
         "rename-refactor",
+        "replacement-fanout",
         "replacement-immutable-name",
         "scheduled-task",
         "ssm-secure-dynamic-ref"
@@ -7122,6 +7123,9 @@
         "rename-refactor": [
           "l2",
           "literal"
+        ],
+        "replacement-fanout": [
+          "l1"
         ],
         "replacement-immutable-name": [
           "l2",
