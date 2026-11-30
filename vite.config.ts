@@ -657,6 +657,16 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-rollback-outcomes.ts --check',
         cache: false,
       },
+      // go-to-k/cdkd#7372: what every SDK provider's create does on a key another
+      // record of the stack holds; a create landing on a held object needs a guard.
+      'gen:held-key-creates': {
+        command: 'node --experimental-strip-types scripts/gen-held-key-creates.ts',
+        cache: false,
+      },
+      'audit:held-key-creates:check': {
+        command: 'node --experimental-strip-types scripts/gen-held-key-creates.ts --check',
+        cache: false,
+      },
       // Re-captures tests/fixtures/cfn-primary-identifiers.json from AWS's
       // public schema bundle (network, no AWS identity). NOT in CI or
       // gen:all-matrices: the capture is the oracle the critic reads.
@@ -826,6 +836,7 @@ export default defineConfig({
           'vp run gen:ref-segment-coverage',
           'vp run gen:provider-replace-branches',
           'vp run gen:rollback-outcomes',
+          'vp run gen:held-key-creates',
           'vp run gen:nested-key-coverage',
           'vp run gen:getatt-attributes',
           'vp run gen:in-place-attr-coverage',

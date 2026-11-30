@@ -18,6 +18,7 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markDeleteStarted } from '../delete-started.js';
+import { membersHeldBySurvivors } from '../surviving-holders.js';
 import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -378,9 +379,27 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
       physicalId
     );
     this.logger.debug(safeMsg`Deleting VPNGatewayRoutePropagation ${logicalId}`);
+    // go-to-k/cdkd#7372: `EnableVgwRoutePropagation` succeeds on a table that
+    // already propagates the gateway (measured), so a construct renamed (its
+    // new logical id created before this one is deleted) leaves two records
+    // of one propagation. A table a surviving record names keeps it.
+    const held = membersHeldBySurvivors(resourceType, logicalId, (record) => {
+      const gateway = record.properties?.['VpnGatewayId'];
+      if (typeof gateway !== 'string') return [];
+      return (readRouteTableIds(record.properties?.['RouteTableIds']) ?? []).map((table) =>
+        propagationKey(gateway, table)
+      );
+    });
     let disabledAny = false;
     try {
       for (const routeTableId of routeTableIds) {
+        const holder = held.get(propagationKey(gatewayId, routeTableId));
+        if (holder !== undefined) {
+          this.logger.info(
+            safeMsg`VPNGatewayRoutePropagation ${logicalId}: ${holder} of this stack also propagates the gateway to ${routeTableId}, so it was left in place`
+          );
+          continue;
+        }
         await this.disable(gatewayId, routeTableId);
         disabledAny = true;
       }
@@ -462,6 +481,11 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
       RouteTableIds: await this.propagatingTables(gatewayId, recorded),
     };
   }
+}
+
+/** One gateway's propagation to one route table. */
+function propagationKey(gatewayId: string, routeTableId: string): string {
+  return `${gatewayId}\u0000${routeTableId}`;
 }
 
 /** The fixed skip reason of a delete whose record addresses no propagation. */

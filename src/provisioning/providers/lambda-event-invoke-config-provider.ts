@@ -22,6 +22,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { markNotGone } from '../not-gone.js';
+import { settleSharedSlot } from '../surviving-holders.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { replayWarn, requireConfigString } from '../config-shape.js';
 import { packCompositeId, type CompositeIdOptions } from '../composite-id.js';
@@ -511,10 +512,31 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
     logicalId: string,
     physicalId: string,
     resourceType: string,
-    _properties?: Record<string, unknown>,
+    properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void> {
     this.logger.debug(`Deleting Lambda EventInvokeConfig ${logicalId}: ${physicalId}`);
+
+    // go-to-k/cdkd#7372: `PutFunctionEventInvokeConfig` upserts the one
+    // configuration of a function + qualifier, so a construct renamed (its new
+    // logical id created before this one is deleted) leaves two records of
+    // one configuration. Deleting it would remove what the surviving record
+    // describes.
+    const settled = await settleSharedSlot({
+      label: 'Lambda EventInvokeConfig',
+      logicalId,
+      physicalId,
+      resourceType,
+      deletedProperties: properties,
+      putBack: async (held) => {
+        const log = this.operationSinks(context?.maskSecrets, []);
+        await this.lambdaClient.send(
+          new PutFunctionEventInvokeConfigCommand(this.buildPutInput(held, log))
+        );
+      },
+      logger: this.logger,
+    });
+    if (settled !== 'delete') return;
 
     const { functionName, qualifier } = this.parsePhysicalId(physicalId);
     const deleteInput: import('@aws-sdk/client-lambda').DeleteFunctionEventInvokeConfigCommandInput =

@@ -42,6 +42,7 @@ import {
 } from '../settle-after-own-write.js';
 import { maskDeep, maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { markNotGone } from '../not-gone.js';
+import { settleSharedSlot } from '../surviving-holders.js';
 import {
   redactedDeleteAddressFields,
   redactedDeleteAddressSkip,
@@ -310,6 +311,28 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
       context
     );
     if (skip) return skip;
+
+    // go-to-k/cdkd#7372: `PutAnomalyDetector` upserts the one model of a
+    // metric descriptor, which the physical id encodes, so a construct renamed
+    // (its new logical id created before this one is deleted) leaves two
+    // records of one model. Deleting it would remove what the surviving
+    // record describes.
+    const settled = await settleSharedSlot({
+      label: 'CloudWatch anomaly detector',
+      logicalId,
+      physicalId,
+      resourceType,
+      deletedProperties: properties,
+      putBack: async (held) => {
+        await this.cloudWatchClient.send(
+          new PutAnomalyDetectorCommand(
+            buildPutParams(held, maskerOrIdentity(context?.maskSecrets))
+          )
+        );
+      },
+      logger: this.logger,
+    });
+    if (settled !== 'delete') return;
 
     try {
       await this.cloudWatchClient.send(

@@ -10,6 +10,7 @@ import type { DeleteContext } from '../../region-check.js';
 import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import { markDeleteStarted } from '../../delete-started.js';
+import { membersHeldBySurvivors } from '../../surviving-holders.js';
 import { diffPrincipalNames, readPrincipalLists } from '../../iam-policy-targets.js';
 import {
   isResolvableSecretPrincipalList,
@@ -54,6 +55,10 @@ const MEMBERSHIP_OWNER: PolicyOwner = {
   resourceType: 'AWS::IAM::UserToGroupAddition',
   membership: true,
 };
+/** One user in one group; IAM names are case-insensitive. */
+const membershipKey = (group: string, user: string): string =>
+  `${group.toLowerCase()}\u0000${user.toLowerCase()}`;
+
 const membership = (group: string, user: string): MembershipPrincipals => [
   ['group', group],
   ['user', user],
@@ -428,6 +433,29 @@ export async function deleteUserToGroupAddition(
   // go-to-k/cdkd#4946: each removal is part of the delete itself, so a
   // refusal after one leaves a partial membership, never a whole survivor.
   let removedAny = false;
+  // go-to-k/cdkd#7372: `AddUserToGroup` succeeds for a member already in the
+  // group (measured), so a construct renamed (its new logical id created
+  // before this one is deleted) leaves two records of one membership. A
+  // membership a surviving record names stays. IAM names are
+  // case-insensitive.
+  const held = membersHeldBySurvivors(resourceType, logicalId, (record) => {
+    const group = record.properties?.['GroupName'];
+    const listed = readPrincipalLists({ Users: record.properties?.['Users'] });
+    if (typeof group !== 'string' || 'malformed' in listed) return [];
+    return (listed.lists.Users ?? []).map((user) => membershipKey(group, user));
+  });
+  const keptFor = (user: string): string | undefined => held.get(membershipKey(groupName, user));
+  for (const user of users ?? []) {
+    const holder = keptFor(user);
+    if (holder !== undefined) {
+      this.logger.info(
+        mask(
+          safeMsg`UserToGroupAddition ${logicalId}: ${holder} of this stack also adds ${user} to ${groupName}, so the membership was left in place`
+        )
+      );
+    }
+  }
+  users = users?.filter((user) => keptFor(user) === undefined);
   try {
     // go-to-k/cdkd#6722: a group or user of this stack whose name another
     // principal now holds refuses the delete before any removal (the record

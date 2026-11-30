@@ -23,6 +23,7 @@ import type {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import { isEc2NotFoundCode, isNamedError } from './common.js';
 import {
   EC2_VPC_GATEWAY_ATTACHMENT_ID_FORMAT,
@@ -702,6 +703,22 @@ export async function deleteVpcGatewayAttachment(
     gatewayId: recordedGatewayId,
     vpcId,
   } = this.parseVpcGatewayAttachmentId(logicalId, physicalId, resourceType);
+
+  // go-to-k/cdkd#7372: `AttachVpnGateway` succeeds on a gateway already
+  // attached to the same VPC (measured), so a construct renamed (its new
+  // logical id created before this one is deleted) leaves two records of one
+  // attachment. Detaching would remove what the surviving record describes.
+  // Only an id naming its gateway is compared: a token record's id does not.
+  const holder =
+    recordedGatewayId === undefined
+      ? undefined
+      : survivingHolderOfPhysicalId(resourceType, logicalId, physicalId);
+  if (holder !== undefined) {
+    this.logger.info(
+      safeMsg`VPCGatewayAttachment ${logicalId}: ${holder[0]} of this stack names the same attachment, so it was left in place`
+    );
+    return;
+  }
 
   try {
     const gatewayId =

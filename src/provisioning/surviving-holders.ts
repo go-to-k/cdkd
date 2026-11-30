@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { getStackRecords } from '../deployment/stack-records-scope.js';
 import type { ResourceState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -26,6 +27,141 @@ export function otherSurvivingRecordsOfType(
     if (entry[0] !== logicalId && entry[1].resourceType === resourceType) out.push(entry);
   }
   return out;
+}
+
+/**
+ * go-to-k/cdkd#7372: the first other surviving record of `resourceType` whose
+ * physical id is `physicalId`, for a type whose create hands back the object
+ * a held key already names (`PutAnomalyDetector`, an idempotent
+ * `CreateListener`): both records then carry one id, and the delete of
+ * either would remove what the other describes. `accept` narrows the holders
+ * (a Cloud Control record only, where the id is the type's primary
+ * identifier). No AWS call.
+ */
+export function survivingHolderOfPhysicalId(
+  resourceType: string,
+  logicalId: string,
+  physicalId: string,
+  accept: (record: ResourceState) => boolean = () => true
+): readonly [string, ResourceState] | undefined {
+  return otherSurvivingRecordsOfType(resourceType, logicalId).find(
+    ([, record]) => record.physicalId === physicalId && accept(record)
+  );
+}
+
+/**
+ * go-to-k/cdkd#7372: the members (a group membership, a route table's
+ * propagation, a listener's certificate) other surviving records of
+ * `resourceType` also add, for a type whose create adds members another
+ * record may add too (`AddUserToGroup`, `EnableVgwRoutePropagation`,
+ * `AddListenerCertificates` succeed on a member already there). A delete
+ * removes only the members no survivor adds. `members` reads a record's
+ * member keys (empty for one it cannot read). No AWS call.
+ */
+export function membersHeldBySurvivors(
+  resourceType: string,
+  logicalId: string,
+  members: (record: ResourceState) => readonly string[]
+): Map<string, string> {
+  const held = new Map<string, string>();
+  for (const [holder, record] of otherSurvivingRecordsOfType(resourceType, logicalId)) {
+    for (const key of members(record)) if (!held.has(key)) held.set(key, holder);
+  }
+  return held;
+}
+
+/** What a delete does with a slot a surviving record of the same id holds. */
+export type SharedSlot =
+  | { kind: 'delete' }
+  | { kind: 'leave'; holder: string }
+  | { kind: 'restore'; holder: string; properties: Record<string, unknown> }
+  | { kind: 'conflict'; holder: string };
+
+/**
+ * go-to-k/cdkd#7372: whether a delete of the slot `physicalId` names (an
+ * upsert keyed on it, such as `PutFunctionEventInvokeConfig`) may remove it,
+ * given the other surviving records naming the same slot. The rules of
+ * {@link sharedPolicyTarget}, over the whole property bag:
+ *
+ * - No holder: `delete`.
+ * - A holder recording the deleted record's properties, or written by this
+ *   very deploy (its write came last): `leave`.
+ * - Otherwise the slot may carry the deleted record's write (a rollback
+ *   deleting the CREATE that overwrote it): `restore` the holder's recorded
+ *   properties, unless they hold an unresolved or redacted value or holders
+ *   disagree: `conflict`, which the caller reports and leaves.
+ */
+export function sharedSlot(
+  resourceType: string,
+  logicalId: string,
+  physicalId: string,
+  deletedProperties: Record<string, unknown> | undefined
+): SharedSlot {
+  const holding = otherSurvivingRecordsOfType(resourceType, logicalId).filter(
+    ([, record]) => record.physicalId === physicalId
+  );
+  if (holding.length === 0) return { kind: 'delete' };
+  for (const [holder, record] of holding) {
+    if (isDeepStrictEqual(record.properties ?? {}, deletedProperties ?? {})) {
+      return { kind: 'leave', holder };
+    }
+  }
+  const fresh = getStackRecords()?.writtenFreshThisRun;
+  for (const [holder] of holding) {
+    if (fresh?.(holder) === true) return { kind: 'leave', holder };
+  }
+  const [holder, record] = holding[0]!;
+  const properties = record.properties ?? {};
+  const agree = holding.every(([, other]) => isDeepStrictEqual(other.properties ?? {}, properties));
+  return !agree || holdsUnresolvedValue(properties)
+    ? { kind: 'conflict', holder }
+    : { kind: 'restore', holder, properties };
+}
+
+/**
+ * go-to-k/cdkd#7372: settle the slot a delete would remove when other
+ * surviving records name it too ({@link sharedSlot}). `delete`: no holder,
+ * the caller deletes. `left`: the slot is the holder's. `restored`: it was
+ * put back to the holder's recorded properties (`putBack`). `conflict`:
+ * nothing was written, and a warning names the remedy. The lines name logical
+ * ids only: a physical id can spell a secret-derived name.
+ */
+export async function settleSharedSlot(input: {
+  label: string;
+  logicalId: string;
+  physicalId: string;
+  resourceType: string;
+  deletedProperties: Record<string, unknown> | undefined;
+  putBack: (properties: Record<string, unknown>) => Promise<void>;
+  logger: { info(message: string): void; warn(message: string): void };
+}): Promise<'delete' | 'left' | 'restored' | 'conflict'> {
+  const slot = sharedSlot(
+    input.resourceType,
+    input.logicalId,
+    input.physicalId,
+    input.deletedProperties
+  );
+  const { label, logicalId } = input;
+  switch (slot.kind) {
+    case 'delete':
+      return 'delete';
+    case 'leave':
+      input.logger.info(
+        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, so it was left in place`
+      );
+      return 'left';
+    case 'restore':
+      await input.putBack(slot.properties);
+      input.logger.info(
+        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, so it was put back to what ${slot.holder} declares`
+      );
+      return 'restored';
+    case 'conflict':
+      input.logger.warn(
+        safeMsg`${label} ${logicalId}: ${slot.holder} of this stack names the same ${label}, but its recorded properties are redacted or differ from another holder's, so it was left as it is: set it to what this stack declares by hand.`
+      );
+      return 'conflict';
+  }
 }
 
 /** What a delete does with a target (a queue, a topic) other records may hold. */

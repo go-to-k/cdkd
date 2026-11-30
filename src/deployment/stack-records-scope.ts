@@ -32,7 +32,12 @@ import { shouldRetainResource, type ResourceState } from '../types/state.js';
  *   `AWS::SQS::QueuePolicy` deletes (`provisioning/surviving-holders.ts`,
  *   go-to-k/cdkd#7371): a construct renamed leaves two records of ONE
  *   subscription ARN, or of one queue's / topic's policy, and the delete of
- *   either leaves what a surviving record holds.
+ *   either leaves what a surviving record holds. The same holds for every
+ *   create that lands on a held key (go-to-k/cdkd#7372,
+ *   `docs/_generated/held-key-creates.md`): the deletes of a Listener, an
+ *   ECS service, an EventInvokeConfig, an AnomalyDetector, a VPN gateway
+ *   attachment, a route propagation, a listener certificate, a group
+ *   membership, and a Cloud Control record.
  * - `AWS::IAM::Role` / `AWS::IAM::Group` deletes that may strip their holders
  *   (`stack-own-holders.ts`, go-to-k/cdkd#6808): the stack's own instance
  *   profiles and member users, the only holders they remove.

@@ -1,0 +1,938 @@
+{
+  "counts": {
+    "refuses": 85,
+    "adopts-same-id": 23,
+    "upserts-other-id": 6,
+    "unique": 37
+  },
+  "rows": [
+    {
+      "type": "AWS::ApiGateway::Account",
+      "verdict": "adopts-same-id",
+      "create": "UpdateAccount overwrites the one account setting; fixed id ApiGatewayAccount",
+      "guard": "#7322: its delete sends nothing, so no record removes the shared object"
+    },
+    {
+      "type": "AWS::ApiGateway::Authorizer",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGateway::Deployment",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGateway::Method",
+      "verdict": "refuses",
+      "create": "PutMethod answers ConflictException for a method the resource has",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGateway::Resource",
+      "verdict": "refuses",
+      "create": "CreateResource answers ConflictException for a path part the parent has",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGateway::RestApi",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGateway::Stage",
+      "verdict": "refuses",
+      "create": "CreateStage: a key its parent already holds is refused (conflict)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Api",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Authorizer",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Integration",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Route",
+      "verdict": "refuses",
+      "create": "CreateRoute: a key its parent already holds is refused (conflict) (route key)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ApiGatewayV2::Stage",
+      "verdict": "refuses",
+      "create": "CreateStage: a key its parent already holds is refused (conflict)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::AppConfig::Environment",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::AppSync::ApiKey",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::AppSync::DataSource",
+      "verdict": "refuses",
+      "create": "CreateDataSource: a key its parent already holds is refused (conflict) (name)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::AppSync::GraphQLApi",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::AppSync::GraphQLSchema",
+      "verdict": "adopts-same-id",
+      "create": "StartSchemaCreation replaces the one schema of the API; the id is the API id",
+      "guard": "schema deleted with its API: its delete sends nothing, so no record removes the shared object"
+    },
+    {
+      "type": "AWS::AppSync::Resolver",
+      "verdict": "refuses",
+      "create": "CreateResolver: a key its parent already holds is refused (conflict) (type and field)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "verdict": "refuses",
+      "create": "CreateAutoScalingGroup: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Browser",
+      "verdict": "adopts-same-id",
+      "create": "reads the AWS-managed default browser; nothing is created",
+      "guard": "AWS-managed default: its delete sends nothing, so no record removes the shared object"
+    },
+    {
+      "type": "AWS::BedrockAgentCore::CodeInterpreter",
+      "verdict": "adopts-same-id",
+      "create": "reads the AWS-managed default code interpreter; nothing is created",
+      "guard": "AWS-managed default: its delete sends nothing, so no record removes the shared object"
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Evaluator",
+      "verdict": "refuses",
+      "create": "CreateEvaluator: a taken name is refused (already-exists) (ConflictException, SDK model)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "verdict": "refuses",
+      "create": "CreateAgentRuntime: a taken name is refused (ConflictException); a template-declared ClientToken reused inside the service idempotency window is answered with the runtime it made, as CloudFormation sends it too",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Budgets::Budget",
+      "verdict": "refuses",
+      "create": "CreateBudget: a taken name is refused (already-exists) (DuplicateRecordException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CertificateManager::Certificate",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create (the idempotency token is per create)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CloudFormation::Stack",
+      "verdict": "unique",
+      "create": "a cdkd child stack keyed on the parent and the logical id",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CloudFormation::WaitCondition",
+      "verdict": "unique",
+      "create": "a cdkd id with a random part per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CloudFormation::WaitConditionHandle",
+      "verdict": "unique",
+      "create": "a signal URL with a random key per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CloudFront::CloudFrontOriginAccessIdentity",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create (a fresh CallerReference)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CloudFront::Distribution",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create (a fresh CallerReference); a taken alias is refused",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CloudFront::OriginAccessControl",
+      "verdict": "refuses",
+      "create": "CreateOriginAccessControl: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CloudTrail::Trail",
+      "verdict": "refuses",
+      "create": "CreateTrail: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "verdict": "adopts-same-id",
+      "create": "PutMetricAlarm overwrites the alarm of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::CloudWatch::AnomalyDetector",
+      "verdict": "adopts-same-id",
+      "create": "PutAnomalyDetector upserts the model of a metric descriptor, which the id encodes (measured)",
+      "guard": "delete asks the surviving records (src/provisioning/providers/cloudwatch-anomaly-detector-provider.ts)"
+    },
+    {
+      "type": "AWS::CodeBuild::Project",
+      "verdict": "refuses",
+      "create": "CreateProject: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::CodeCommit::Repository",
+      "verdict": "refuses",
+      "create": "CreateRepository: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Cognito::UserPool",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Connect::Instance",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create; a taken InstanceAlias is refused",
+      "guard": ""
+    },
+    {
+      "type": "AWS::DLM::LifecyclePolicy",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create; a second default policy of a resource type is refused",
+      "guard": ""
+    },
+    {
+      "type": "AWS::DocDB::DBCluster",
+      "verdict": "refuses",
+      "create": "CreateDBCluster: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::DocDB::DBInstance",
+      "verdict": "refuses",
+      "create": "CreateDBInstance: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::DocDB::DBSubnetGroup",
+      "verdict": "refuses",
+      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::DynamoDB::GlobalTable",
+      "verdict": "refuses",
+      "create": "CreateTable: a taken name is refused (already-exists) (ResourceInUseException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::DynamoDB::Table",
+      "verdict": "refuses",
+      "create": "CreateTable: a taken name is refused (already-exists) (ResourceInUseException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::EIP",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::Instance",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::InternetGateway",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::NatGateway",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::NetworkAcl",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::NetworkAclEntry",
+      "verdict": "refuses",
+      "create": "CreateNetworkAclEntry refuses a rule number the ACL has",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::Route",
+      "verdict": "refuses",
+      "create": "CreateRoute answers RouteAlreadyExists",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::RouteTable",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::SecurityGroup",
+      "verdict": "refuses",
+      "create": "CreateSecurityGroup: a taken name is refused (already-exists) (InvalidGroup.Duplicate); a generated name carries the logical id",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::SecurityGroupIngress",
+      "verdict": "adopts-same-id",
+      "create": "an identical rule is shared: the create meets InvalidPermission.Duplicate and adopts the rule a stack record holds",
+      "guard": "#4492: its delete leaves a rule a surviving record of the stack holds"
+    },
+    {
+      "type": "AWS::EC2::Subnet",
+      "verdict": "refuses",
+      "create": "CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::SubnetNetworkAclAssociation",
+      "verdict": "upserts-other-id",
+      "create": "ReplaceNetworkAclAssociation moves the subnet and mints a new association id",
+      "guard": "retired association id: the replace retires the association id the old record holds, so its delete addresses nothing (not found)"
+    },
+    {
+      "type": "AWS::EC2::SubnetRouteTableAssociation",
+      "verdict": "refuses",
+      "create": "AssociateRouteTable answers Resource.AlreadyAssociated",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::VPC",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::VPCEndpoint",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EC2::VPCGatewayAttachment",
+      "verdict": "adopts-same-id",
+      "create": "AttachVpnGateway succeeds on a gateway attached to the same VPC (measured); AttachInternetGateway answers Resource.AlreadyAssociated (measured)",
+      "guard": "delete asks the surviving records (src/provisioning/providers/ec2/gateway-attachment.ts)"
+    },
+    {
+      "type": "AWS::EC2::VPNGatewayRoutePropagation",
+      "verdict": "upserts-other-id",
+      "create": "EnableVgwRoutePropagation succeeds on a table already propagating the gateway (measured)",
+      "guard": "delete asks the surviving records (src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts)"
+    },
+    {
+      "type": "AWS::ECR::Repository",
+      "verdict": "refuses",
+      "create": "CreateRepository: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ECS::Cluster",
+      "verdict": "adopts-same-id",
+      "create": "CreateCluster hands back the cluster of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::ECS::Service",
+      "verdict": "adopts-same-id",
+      "create": "CreateService with identical parameters hands back the ACTIVE service of that name",
+      "guard": "delete asks the surviving records (src/provisioning/providers/ecs/service-delete.ts)"
+    },
+    {
+      "type": "AWS::ECS::TaskDefinition",
+      "verdict": "unique",
+      "create": "RegisterTaskDefinition mints a new revision",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EFS::AccessPoint",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create (the client token carries the logical id)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EFS::FileSystem",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create (the creation token carries the logical id)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EFS::MountTarget",
+      "verdict": "refuses",
+      "create": "CreateMountTarget answers MountTargetConflict for an AZ the file system has one in",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ElastiCache::CacheCluster",
+      "verdict": "refuses",
+      "create": "CreateCacheCluster: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ElastiCache::SubnetGroup",
+      "verdict": "refuses",
+      "create": "CreateCacheSubnetGroup: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::Listener",
+      "verdict": "adopts-same-id",
+      "create": "CreateListener with identical settings hands back the listener on the port; other settings answer DuplicateListener",
+      "guard": "delete asks the surviving records (src/provisioning/providers/elbv2/listener.ts)"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
+      "verdict": "upserts-other-id",
+      "create": "AddListenerCertificates succeeds on a certificate the listener holds",
+      "guard": "delete asks the surviving records (src/provisioning/providers/elbv2-listener-certificate-provider.ts)"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "verdict": "adopts-same-id",
+      "create": "CreateLoadBalancer with identical settings hands back the load balancer of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "verdict": "adopts-same-id",
+      "create": "CreateTargetGroup with identical settings hands back the target group of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::EMR::Cluster",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EMR::InstanceFleetConfig",
+      "verdict": "refuses",
+      "create": "AddInstanceFleet refuses a second fleet of a type",
+      "guard": ""
+    },
+    {
+      "type": "AWS::EMR::InstanceGroupConfig",
+      "verdict": "refuses",
+      "create": "AddInstanceGroups refuses a second MASTER / CORE group; a TASK group is new each time",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Events::Archive",
+      "verdict": "refuses",
+      "create": "CreateArchive: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Events::EventBus",
+      "verdict": "refuses",
+      "create": "CreateEventBus: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Events::Rule",
+      "verdict": "adopts-same-id",
+      "create": "PutRule overwrites the rule of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::FSx::FileSystem",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create (the client token carries the logical id)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Glue::Connection",
+      "verdict": "refuses",
+      "create": "CreateConnection: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Glue::Crawler",
+      "verdict": "refuses",
+      "create": "CreateCrawler: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Glue::Database",
+      "verdict": "refuses",
+      "create": "CreateDatabase: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Glue::Job",
+      "verdict": "refuses",
+      "create": "CreateJob: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Glue::SecurityConfiguration",
+      "verdict": "refuses",
+      "create": "CreateSecurityConfiguration: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Glue::Table",
+      "verdict": "refuses",
+      "create": "CreateTable: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Glue::Trigger",
+      "verdict": "refuses",
+      "create": "CreateTrigger: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Glue::Workflow",
+      "verdict": "refuses",
+      "create": "CreateWorkflow: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::IAM::AccessKey",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::IAM::Group",
+      "verdict": "refuses",
+      "create": "CreateGroup: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::IAM::InstanceProfile",
+      "verdict": "refuses",
+      "create": "CreateInstanceProfile: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::IAM::ManagedPolicy",
+      "verdict": "refuses",
+      "create": "CreatePolicy: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::IAM::Policy",
+      "verdict": "adopts-same-id",
+      "create": "Put*Policy overwrites an inline policy of an explicit name on a shared principal",
+      "guard": "#4156: its delete keeps a policy name another resource of the deploy has written"
+    },
+    {
+      "type": "AWS::IAM::Role",
+      "verdict": "refuses",
+      "create": "CreateRole: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::IAM::User",
+      "verdict": "refuses",
+      "create": "CreateUser: a taken name is refused (already-exists) (EntityAlreadyExists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::IAM::UserToGroupAddition",
+      "verdict": "upserts-other-id",
+      "create": "AddUserToGroup succeeds for a member of the group (measured); the id is the logical id",
+      "guard": "delete asks the surviving records (src/provisioning/providers/iam-user-group/user-to-group-addition.ts)"
+    },
+    {
+      "type": "AWS::Kinesis::Stream",
+      "verdict": "refuses",
+      "create": "CreateStream: a taken name is refused (already-exists) (ResourceInUseException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Kinesis::StreamConsumer",
+      "verdict": "refuses",
+      "create": "RegisterStreamConsumer: a taken name is refused (already-exists) (ResourceInUseException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::KinesisFirehose::DeliveryStream",
+      "verdict": "refuses",
+      "create": "CreateDeliveryStream: a taken name is refused (already-exists) (ResourceInUseException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::KMS::Alias",
+      "verdict": "refuses",
+      "create": "CreateAlias: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::KMS::Key",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::EventInvokeConfig",
+      "verdict": "adopts-same-id",
+      "create": "PutFunctionEventInvokeConfig upserts the configuration of a function + qualifier, which the id names",
+      "guard": "delete asks the surviving records (src/provisioning/providers/lambda-event-invoke-config-provider.ts)"
+    },
+    {
+      "type": "AWS::Lambda::EventSourceMapping",
+      "verdict": "refuses",
+      "create": "an AWS-minted id per create; a second mapping of one source and function is refused (ResourceConflictException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::Function",
+      "verdict": "refuses",
+      "create": "CreateFunction: a taken name is refused (already-exists) (ResourceConflictException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::LayerVersion",
+      "verdict": "unique",
+      "create": "PublishLayerVersion mints a new version",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::MicrovmImage",
+      "verdict": "refuses",
+      "create": "CreateMicrovmImage: a taken name is refused (already-exists) (ConflictException, SDK model)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::NetworkConnector",
+      "verdict": "refuses",
+      "create": "CreateNetworkConnector: a taken name is refused (already-exists) (conflict)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::Permission",
+      "verdict": "unique",
+      "create": "the statement id carries the logical id",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::Url",
+      "verdict": "refuses",
+      "create": "CreateFunctionUrlConfig refuses a function that has one (ResourceConflictException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::WebFunctionEndpoint",
+      "verdict": "refuses",
+      "create": "CreateWebFunctionEndpoint: a key its parent already holds is refused (conflict) (ConflictException, SDK model)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lambda::WebFunctionRevision",
+      "verdict": "unique",
+      "create": "CreateWebFunctionRevision mints a new revision",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Lightsail::Alarm",
+      "verdict": "adopts-same-id",
+      "create": "PutAlarm overwrites the alarm of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::Logs::Delivery",
+      "verdict": "refuses",
+      "create": "CreateDelivery refuses a source and destination pair that has one (ConflictException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Logs::DeliveryDestination",
+      "verdict": "refuses",
+      "create": "PutDeliveryDestination would upsert, so cdkd reads the name first and refuses a taken one",
+      "guard": "refuseExisting: its create refuses a name any resource holds"
+    },
+    {
+      "type": "AWS::Logs::DeliverySource",
+      "verdict": "refuses",
+      "create": "PutDeliverySource would upsert, so cdkd reads the name first and refuses a taken one",
+      "guard": "refuseExisting: its create refuses a name any resource holds"
+    },
+    {
+      "type": "AWS::Logs::LogGroup",
+      "verdict": "adopts-same-id",
+      "create": "CreateLogGroup refuses a taken name itself (#6655); kept in the set for the create-time question",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::Neptune::DBCluster",
+      "verdict": "refuses",
+      "create": "CreateDBCluster: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Neptune::DBInstance",
+      "verdict": "refuses",
+      "create": "CreateDBInstance: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Neptune::DBSubnetGroup",
+      "verdict": "refuses",
+      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Pipes::Pipe",
+      "verdict": "refuses",
+      "create": "CreatePipe: a taken name is refused (already-exists) (ConflictException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::RDS::DBCluster",
+      "verdict": "refuses",
+      "create": "CreateDBCluster: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::RDS::DBInstance",
+      "verdict": "refuses",
+      "create": "CreateDBInstance: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::RDS::DBProxy",
+      "verdict": "refuses",
+      "create": "CreateDBProxy: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::RDS::DBProxyEndpoint",
+      "verdict": "refuses",
+      "create": "CreateDBProxyEndpoint: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::RDS::DBProxyTargetGroup",
+      "verdict": "refuses",
+      "create": "RegisterDBProxyTargets refuses a target the proxy has (DBProxyTargetAlreadyRegisteredFault, SDK model); a group declaring no target registers and deregisters nothing",
+      "guard": ""
+    },
+    {
+      "type": "AWS::RDS::DBSubnetGroup",
+      "verdict": "refuses",
+      "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Route53::HostedZone",
+      "verdict": "unique",
+      "create": "an AWS-minted id per create (the CallerReference carries the logical id)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Route53::RecordSet",
+      "verdict": "refuses",
+      "create": "ChangeResourceRecordSets CREATE refuses a record that exists",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Route53::RecordSetGroup",
+      "verdict": "refuses",
+      "create": "ChangeResourceRecordSets CREATE refuses a record that exists",
+      "guard": ""
+    },
+    {
+      "type": "AWS::S3::Bucket",
+      "verdict": "adopts-same-id",
+      "create": "CreateBucket answers BucketAlreadyOwnedByYou for a bucket of this account",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::S3::BucketPolicy",
+      "verdict": "refuses",
+      "create": "another record holding the bucket policy is refused before PutBucketPolicy",
+      "guard": "#6109: its create refuses a bucket whose policy another record holds"
+    },
+    {
+      "type": "AWS::S3Express::DirectoryBucket",
+      "verdict": "refuses",
+      "create": "CreateBucket: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::S3Tables::Namespace",
+      "verdict": "refuses",
+      "create": "CreateNamespace: a key its parent already holds is refused (conflict)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::S3Tables::Table",
+      "verdict": "refuses",
+      "create": "CreateTable: a key its parent already holds is refused (conflict)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::S3Tables::TableBucket",
+      "verdict": "refuses",
+      "create": "CreateTableBucket: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::S3Vectors::VectorBucket",
+      "verdict": "refuses",
+      "create": "CreateVectorBucket: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::Scheduler::Schedule",
+      "verdict": "refuses",
+      "create": "CreateSchedule: a taken name is refused (already-exists) (ConflictException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::SecretsManager::Secret",
+      "verdict": "refuses",
+      "create": "CreateSecret: a taken name is refused (already-exists) (ResourceExistsException)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ServiceDiscovery::HttpNamespace",
+      "verdict": "refuses",
+      "create": "CreateHttpNamespace: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ServiceDiscovery::PrivateDnsNamespace",
+      "verdict": "refuses",
+      "create": "CreatePrivateDnsNamespace: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ServiceDiscovery::PublicDnsNamespace",
+      "verdict": "refuses",
+      "create": "CreatePublicDnsNamespace: a taken name is refused (already-exists)",
+      "guard": ""
+    },
+    {
+      "type": "AWS::ServiceDiscovery::Service",
+      "verdict": "refuses",
+      "create": "CreateService: a taken name is refused (already-exists) in the namespace",
+      "guard": ""
+    },
+    {
+      "type": "AWS::SNS::Subscription",
+      "verdict": "adopts-same-id",
+      "create": "Subscribe hands back the subscription of a topic + endpoint (#7371)",
+      "guard": "delete asks the surviving records (src/provisioning/providers/sns-subscription-provider.ts)"
+    },
+    {
+      "type": "AWS::SNS::Topic",
+      "verdict": "adopts-same-id",
+      "create": "CreateTopic hands back the topic of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::SNS::TopicPolicy",
+      "verdict": "upserts-other-id",
+      "create": "SetTopicAttributes overwrites the one policy of each topic (#7371)",
+      "guard": "delete asks the surviving records (src/provisioning/providers/sns-topic-policy-provider.ts)"
+    },
+    {
+      "type": "AWS::SQS::Queue",
+      "verdict": "adopts-same-id",
+      "create": "CreateQueue hands back the queue of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::SQS::QueuePolicy",
+      "verdict": "upserts-other-id",
+      "create": "SetQueueAttributes overwrites the one policy of each queue (#7371)",
+      "guard": "delete asks the surviving records (src/provisioning/providers/sqs-queue-policy-provider.ts)"
+    },
+    {
+      "type": "AWS::SSM::Parameter",
+      "verdict": "refuses",
+      "create": "PutParameter with Overwrite false answers ParameterAlreadyExists",
+      "guard": ""
+    },
+    {
+      "type": "AWS::StepFunctions::StateMachine",
+      "verdict": "adopts-same-id",
+      "create": "CreateStateMachine hands back an identical state machine of that name",
+      "guard": "an explicit name any resource holds is refused before the create (#4180)"
+    },
+    {
+      "type": "AWS::WAFv2::WebACL",
+      "verdict": "refuses",
+      "create": "CreateWebACL: a taken name is refused (already-exists) (WAFDuplicateItemException)",
+      "guard": ""
+    }
+  ],
+  "cloudControl": [
+    {
+      "type": "AWS::EC2::VPCDHCPOptionsAssociation",
+      "verdict": "adopts-same-id",
+      "create": "the create answers SUCCESS with the held identifier, and a delete puts the VPC back on the default options (measured)"
+    },
+    {
+      "type": "AWS::EC2::EIPAssociation",
+      "verdict": "refuses",
+      "create": "the create answers AlreadyExists for an address already associated (measured)"
+    },
+    {
+      "type": "AWS::ECS::ClusterCapacityProviderAssociations",
+      "verdict": "refuses",
+      "create": "the create answers AlreadyExists for a cluster that has associations (measured)"
+    },
+    {
+      "type": "AWS::Logs::ResourcePolicy",
+      "verdict": "refuses",
+      "create": "the create answers AlreadyExists for a taken PolicyName (measured)"
+    }
+  ]
+}
