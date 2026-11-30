@@ -397,6 +397,14 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
     legacy: { sdk: 'logicalId', cloudControl: 'none' },
     notAdopted: true,
   },
+  // go-to-k/cdkd#7366: the SDK provider refused a workflow without `Name`
+  // (CloudFormation generates one), so it has no legacy SDK name to keep.
+  'AWS::Glue::Workflow': {
+    nameProperty: 'Name',
+    options: { maxLength: 255 },
+    legacy: { cloudControl: 'none' },
+    notAdopted: true,
+  },
   // 1-64 characters of `[a-zA-Z0-9._-]`.
   'AWS::KinesisFirehose::DeliveryStream': {
     nameProperty: 'DeliveryStreamName',

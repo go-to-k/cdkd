@@ -93,7 +93,9 @@ export async function create(
       EbsRootVolumeIops: toNumber(properties['EbsRootVolumeIops']),
       EbsRootVolumeThroughput: toNumber(properties['EbsRootVolumeThroughput']),
       StepConcurrencyLevel: toNumber(properties['StepConcurrencyLevel']),
-      VisibleToAllUsers: toBoolean(properties['VisibleToAllUsers']),
+      // go-to-k/cdkd#7366: absent is `false`, CloudFormation's documented
+      // default for this resource; the EMR API's own default is `true`.
+      VisibleToAllUsers: toBoolean(properties['VisibleToAllUsers']) ?? false,
       Applications: properties['Applications'] as
         | import('@aws-sdk/client-emr').Application[]
         | undefined,

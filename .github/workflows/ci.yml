@@ -188,6 +188,11 @@ jobs:
 
       - run: vp run audit:sdk-attr-coverage:check
 
+      # go-to-k/cdkd#7366 — a create-input member the SDK requires and
+      # CloudFormation leaves optional must be classified (what the provider
+      # sends when the template omits it).
+      - run: vp run audit:sdk-create-defaults:check
+
       - run: vp run audit:update-wrap-coverage:check
 
       # go-to-k/cdkd#6611 — a handled property that update() never reads and
