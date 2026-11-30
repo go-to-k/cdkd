@@ -1200,7 +1200,11 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
   });
 
   describe('a property reading a resource Phase 1A / 1B leaves out (go-to-k/cdkd#7445)', () => {
-    function fixture(child2Parameters: Record<string, unknown>, parentTagsRecorded = true) {
+    function fixture(
+      child2Parameters: Record<string, unknown>,
+      parentTagsRecorded = true,
+      dryRun = false
+    ) {
       const childPath = writeFixture('Child.nested.template.json', {
         Resources: {
           ChildBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'child-bucket-456' } },
@@ -1312,7 +1316,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
             publishAssets: async () => 0,
             ssmClient: UNUSED_SSM,
           },
-          options: { dryRun: false, yes: true, includeNonImportable: true, recreateImportUnsupported: true },
+          options: { dryRun, yes: true, includeNonImportable: true, recreateImportUnsupported: true },
         });
       return { run, calls, seedName };
     }
@@ -1340,6 +1344,20 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
         { Key: 'child', Value: { 'Fn::GetAtt': ['Child', 'Outputs.Out'] } },
       ]);
       expect(bodies[2]!.Resources['Child2']!.Properties!['Parameters']).toEqual({ P: seedName });
+    });
+
+    it('lists the positions on --dry-run, never the values, and submits nothing', async () => {
+      const { run, calls } = fixture({ Parameters: { P: 'seed-name' } }, true, true);
+      await run();
+      expect(calls.filter((c) => c.name === 'CreateChangeSet')).toEqual([]);
+      const listed = infoSpy.mock.calls
+        .map((c) => String(c[0]))
+        .filter((l) => l.includes('writes the value cdkd state records'));
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toContain("['Root'] Phase 1 writes the value cdkd state records in place of 3 reference(s)");
+      expect(listed[0]).toContain('ParentBucket: Tags[0].Value (reads Seed.DestinationBucketArn)');
+      expect(listed[0]).toContain('Child2: Parameters.P (reads Seed.DestinationBucketArn)');
+      expect(listed[0]).not.toContain('seed-name');
     });
 
     it("refuses before any changeset when a parent leaf's reference has no recorded value", async () => {
