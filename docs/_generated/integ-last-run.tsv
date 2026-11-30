@@ -286,9 +286,9 @@ import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph cl
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-pending-change	2026-11-30T17:30:45Z	PASS	135	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
-import-migrate-removed-resource	2026-11-30T17:30:45Z	PASS	246	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
+import-migrate-removed-resource	2026-11-30T19:48:41Z	PASS	256	verify.sh	#7402 PR #7406 at 30f01e02d (merged base); own state bucket; rc ok, orph clean
 import-migrate-vpc	2026-11-30T17:30:45Z	PASS	331	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
-import-nested-stack	2026-11-30T17:30:45Z	PASS	150	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
+import-nested-stack	2026-11-30T19:48:41Z	PASS	150	verify.sh	#7402 PR #7406 at 30f01e02d (merged base); own state bucket; rc ok, orph clean
 import-noecho-parameter	2026-11-29T11:40:35Z	PASS	132	verify.sh	rc ok, orph clean; #7208 full sweep
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 import-retain-destroy	2026-11-29T12:30:19Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -388,7 +388,7 @@ logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 s
 lost-child-after-failed-deploy	2026-11-28T18:52:45Z	PASS	127	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 macro-expansion	2026-11-29T12:54:32Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 microservices	2026-11-29T17:44:20Z	PASS	85	standard	deploy+destroy 0 errors, orph clean (#7298)
-migrate-from-cfn	2026-11-30T17:30:45Z	PASS	406	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
+migrate-from-cfn	2026-11-30T19:48:41Z	PASS	401	verify.sh	#7402 PR #7406 at 30f01e02d (merged base); own state bucket; rc ok, orph clean
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
