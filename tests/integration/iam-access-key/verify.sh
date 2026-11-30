@@ -209,9 +209,14 @@ echo "    OK: secret holds a resolved 40-char SecretAccessKey"
 # recorded attribute) and in `cdkd state show` / `state resources`. Each output
 # must carry the change (sentinel: the SecretString row) and no secret.
 echo "==> Phase 1c: cdkd diff / state output must not print the SecretAccessKey"
-assert_no_key() { # usage: assert_no_key <label> <file>
+assert_no_key() { # usage: assert_no_key <label> <file> <rc>
   if grep -qF -- "${SECRET_VALUE_1}" "$2"; then
     echo "FAIL: $1 printed the SecretAccessKey in clear text" >&2
+    exit 1
+  fi
+  if [ "$3" -ne 0 ]; then
+    echo "FAIL: $1 exited $3:" >&2
+    cat "$2" >&2
     exit 1
   fi
 }
@@ -219,21 +224,26 @@ DIFF_OUT=$(mktemp)
 for mode in ROTATE SECRET_SUFFIX; do
   for fmt in text json; do
     extra=()
+    rc=0
     [ "${fmt}" = json ] && extra=(--json)
     env -u CDKD_TEST_UPDATE "CDKD_TEST_${mode}=true" node "${LOCAL_DIST}" diff "${STACK}" \
-      --state-bucket "${STATE_BUCKET}" --region "${REGION}" ${extra[@]+"${extra[@]}"} >"${DIFF_OUT}" 2>&1
-    assert_no_key "cdkd diff (${mode}, ${fmt})" "${DIFF_OUT}"
+      --state-bucket "${STATE_BUCKET}" --region "${REGION}" ${extra[@]+"${extra[@]}"} >"${DIFF_OUT}" 2>&1 || rc=$?
+    assert_no_key "cdkd diff (${mode}, ${fmt})" "${DIFF_OUT}" "${rc}"
     grep -q 'SecretString' "${DIFF_OUT}" || { echo "FAIL: cdkd diff (${mode}, ${fmt}) reported no SecretString change" >&2; cat "${DIFF_OUT}" >&2; exit 1; }
   done
 done
+rc=0
 env -u CDKD_TEST_UPDATE CDKD_TEST_SECRET_SUFFIX=true node "${LOCAL_DIST}" diff "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_OUT}" 2>&1
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_OUT}" 2>&1 || rc=$?
+assert_no_key "cdkd diff (SECRET_SUFFIX, text)" "${DIFF_OUT}" "${rc}"
 grep -qF 'new: "***-x"' "${DIFF_OUT}" || { echo "FAIL: the suffixed SecretString's new side is not shown as \"***-x\"" >&2; exit 1; }
-node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_OUT}" 2>&1
-assert_no_key "cdkd state show" "${DIFF_OUT}"
+rc=0
+node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_OUT}" 2>&1 || rc=$?
+assert_no_key "cdkd state show" "${DIFF_OUT}" "${rc}"
 grep -qF "SecretAccessKey: ****${SECRET_VALUE_1: -4}" "${DIFF_OUT}" || { echo "FAIL: cdkd state show does not render the SecretAccessKey masked" >&2; exit 1; }
-node "${LOCAL_DIST}" state resources "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DIFF_OUT}" 2>&1
-assert_no_key "cdkd state resources --json" "${DIFF_OUT}"
+rc=0
+node "${LOCAL_DIST}" state resources "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DIFF_OUT}" 2>&1 || rc=$?
+assert_no_key "cdkd state resources --json" "${DIFF_OUT}" "${rc}"
 grep -qF '"SecretAccessKey"' "${DIFF_OUT}" || { echo "FAIL: cdkd state resources --json lists no SecretAccessKey attribute" >&2; exit 1; }
 rm -f "${DIFF_OUT}"
 echo "    OK: diff (rotation and suffix, text and --json) and state commands print the key masked"

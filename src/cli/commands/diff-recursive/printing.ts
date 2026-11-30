@@ -20,7 +20,9 @@ import type { SecretTokensByParameter } from './types.js';
  * (go-to-k/cdkd#7388): an `AWS::IAM::AccessKey`'s `SecretAccessKey`, a
  * custom resource's `ClientSecret`. A consumer's recorded property holds it
  * resolved (the old side), and the new side resolves `Fn::GetAtt` to it, so
- * both print `***`. Log-only needles: nothing the diff DECIDES reads them.
+ * both print `***`. Log-only needles, so no resolver verdict reads them; the
+ * cross-stack preview's `holdsSecret` does, and so masks an output carrying one
+ * in a consumer's diff too.
  */
 export function credentialAttributeNeedles(state: unknown): RecordedSecretValues {
   const bag: RecordedSecretValues = new Map();

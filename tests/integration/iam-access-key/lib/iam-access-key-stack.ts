@@ -69,9 +69,7 @@ export class IamAccessKeyStack extends cdk.Stack {
       secretName: 'cdkd-iam-access-key-secret',
       secretStringValue:
         process.env.CDKD_TEST_SECRET_SUFFIX === 'true'
-          ? cdk.SecretValue.resourceAttribute(
-              cdk.Fn.join('', [key.secretAccessKey.unsafeUnwrap(), '-x'])
-            )
+          ? cdk.SecretValue.unsafePlainText(cdk.Fn.join('', [key.secretAccessKey.unsafeUnwrap(), '-x']))
           : key.secretAccessKey,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });

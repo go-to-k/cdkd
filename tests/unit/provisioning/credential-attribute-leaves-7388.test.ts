@@ -37,10 +37,11 @@ describe('credentialAttributeLeavesOf (go-to-k/cdkd#7388)', () => {
         },
         'UserPoolClient.ClientSecret': 'client-secret-value-0123456789',
         Nested: { Password: 'nested-password-value', PasswordPolicy: 'strict' },
+        ClientSecrets: ['client-secret-in-a-list-0001'],
       },
     };
     expect(credentialAttributeLeavesOf(record).sort()).toEqual(
-      ['client-secret-value-0123456789', 'nested-password-value'].sort()
+      ['client-secret-value-0123456789', 'nested-password-value', 'client-secret-in-a-list-0001'].sort()
     );
   });
 
@@ -50,12 +51,20 @@ describe('credentialAttributeLeavesOf (go-to-k/cdkd#7388)', () => {
       attributes: { Value: 'sk_us-east-1_streamkeyvalue', Arn: 'arn:aws:ivs:x' },
     };
     expect(credentialAttributeLeavesOf(record)).toEqual(['sk_us-east-1_streamkeyvalue']);
+    // A type-declared attribute counts at every depth, with the short floor.
+    expect(
+      credentialAttributeLeavesOf({ resourceType: 'AWS::IVS::StreamKey', attributes: { Value: { Part: ['abcd'] } } })
+    ).toEqual(['abcd']);
   });
 
   it('skips the mask, short values and malformed containers', () => {
     expect(credentialAttributeLeavesOf({ attributes: { ClientSecret: '***' } })).toEqual([]);
     expect(credentialAttributeLeavesOf({ attributes: { ClientSecret: 'ab' } })).toEqual([]);
     expect(credentialAttributeLeavesOf({ attributes: { SecretEnabled: 'true-ish-15char' } })).toEqual([]);
+    // The name floor is 16: exactly 16 counts, 15 does not.
+    expect(credentialAttributeLeavesOf({ attributes: { ClientSecret: 'a'.repeat(16) } })).toEqual([
+      'a'.repeat(16),
+    ]);
     expect(credentialAttributeLeavesOf({ attributes: ['x'] })).toEqual([]);
     expect(credentialAttributeLeavesOf(null)).toEqual([]);
   });

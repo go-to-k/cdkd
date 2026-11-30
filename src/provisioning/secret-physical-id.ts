@@ -212,7 +212,8 @@ export function credentialAttributeLeavesOf(record: unknown): string[] {
       const credential = typed || isSensitiveAttributeName(path);
       if (credential && value.length >= floor && value !== '***') leaves.push(value);
     } else if (Array.isArray(value)) {
-      value.forEach((v, i) => pending.push({ path: `${path}.${i}`, value: v, typed }));
+      // An element keeps its list's path, so `SecretArns` stays an ARN list.
+      for (const v of value) pending.push({ path, value: v, typed });
     } else if (value !== null && typeof value === 'object') {
       for (const [k, v] of Object.entries(value))
         pending.push({ path: `${path}.${k}`, value: v, typed });

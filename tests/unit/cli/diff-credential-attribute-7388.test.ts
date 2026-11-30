@@ -37,7 +37,10 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
   };
 });
 
-import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildDiffTree, computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { printingCorpusOf } from '../../../src/deployment/secret-redaction.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -164,6 +167,73 @@ describe('cdkd diff masks a credential attribute read through Fn::GetAtt (go-to-
     expect(row?.oldValue).toBe('***');
     expect(row?.newValue).toBe('***-x');
     expect(shownRows(result)).not.toContain(CLIENT_SECRET);
+  });
+
+  it("masks the credential in a live nested child's rows, passed down as a parameter", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cdkd-7388-'));
+    try {
+      const childPath = join(dir, 'child.json');
+      writeFileSync(
+        childPath,
+        JSON.stringify({
+          Parameters: { Key: { Type: 'String' } },
+          Resources: {
+            S: {
+              Type: 'AWS::SecretsManager::Secret',
+              Properties: { SecretString: { 'Fn::Join': ['', [{ Ref: 'Key' }, '-x']] } },
+            },
+          },
+        })
+      );
+      const parent = accessKeyState(KEY_SECRET);
+      parent.resources['Child'] = {
+        physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/S-Child/1',
+        resourceType: 'AWS::CloudFormation::Stack',
+        properties: { Parameters: { Key: KEY_SECRET } },
+        attributes: {},
+        dependencies: ['K'],
+      };
+      const tpl = accessKeyTemplate(1, GETATT_KEY) as unknown as {
+        Resources: Record<string, unknown>;
+      };
+      tpl.Resources['Child'] = {
+        Type: 'AWS::CloudFormation::Stack',
+        Metadata: { 'aws:asset:path': 'child.json' },
+        Properties: { Parameters: { Key: GETATT_KEY } },
+      };
+      const child: StackState = stateWith({
+        S: {
+          physicalId: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:child-AbC',
+          resourceType: 'AWS::SecretsManager::Secret',
+          properties: { SecretString: KEY_SECRET },
+          attributes: {},
+          dependencies: [],
+        },
+      });
+      const states: Record<string, StackState> = { S: parent, 'S~Child': child };
+      const tree = await buildDiffTree({
+        stackName: 'S',
+        displayName: 'S',
+        region: 'us-east-1',
+        template: tpl as unknown as CloudFormationTemplate,
+        nestedTemplates: { Child: childPath },
+        recursive: true,
+        stateBackend: {
+          getState: async (name: string) => (states[name] ? { state: states[name], etag: 'e' } : null),
+        } as unknown as S3StateBackend,
+        diffCalculator: new DiffCalculator(),
+        isNestedChild: false,
+      });
+      const childNode = tree.children.find((c) => c.stackName === 'S~Child');
+      const row = childNode?.changes.get('S')?.propertyChanges?.find((pc) => pc.path === 'SecretString');
+      // Premise: the child's row is rendered.
+      expect(row).toBeDefined();
+      expect(row?.oldValue).toBe('***');
+      expect(row?.newValue).toBe('***-x');
+      expect(shownRows(childNode!)).not.toContain(KEY_SECRET);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('leaves a non-credential attribute value visible', async () => {
