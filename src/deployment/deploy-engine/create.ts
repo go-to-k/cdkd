@@ -35,6 +35,7 @@ import { buildObservedCaptureSiblings } from './observed-capture.js';
 import { displayAwsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { getLiveRenderer } from '../../utils/live-renderer.js';
+import { awaitPendingLambdaFunctionsReferencedBy } from '../../provisioning/lambda-pending-functions.js';
 import {
   cdkdRemedy,
   pasteableCommand,
@@ -333,6 +334,9 @@ export async function provisionCreate(
       stateResources,
     });
 
+    // go-to-k/cdkd#7376: a Lambda function this deploy left Pending that the
+    // bag names, for a type not measured to accept a Pending function.
+    await awaitPendingLambdaFunctionsReferencedBy(logicalId, resourceType, resolvedProps);
     // go-to-k/cdkd#4705: which intents the deploy's end keeps (a create sent
     // whose outcome is unknown) and drops (not sent, returned, or rejected).
     engine.generatedNameGuard?.noteSent(logicalId);

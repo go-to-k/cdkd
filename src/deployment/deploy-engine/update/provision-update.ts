@@ -24,6 +24,7 @@ import {
   type ResourceState,
 } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
 import {
   type FreshNoEchoCeilingVerdict,
   grantSentence,
@@ -70,6 +71,14 @@ export async function provisionUpdate(
     template,
     parameterValues,
     conditions
+  );
+  // go-to-k/cdkd#7376: a Lambda function this deploy left Pending that the
+  // bag names, for a type not measured to accept a Pending function (an
+  // in-place update, or the create of its replacement).
+  await awaitPendingLambdaFunctionsReferencedBy(
+    logicalId,
+    resolved.resourceType,
+    resolved.resolvedProps
   );
   const {
     resourceType,

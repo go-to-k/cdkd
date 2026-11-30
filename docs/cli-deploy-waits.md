@@ -331,9 +331,24 @@ for the function to be `Active` and sends the change again. The wait takes at
 most 10 minutes and happens only after that refusal. A Lambda Managed Instances function is
 the other wait every mode keeps, on create, update and delete: the version it
 publishes launches its capacity, and AWS refuses the next call until that
-settles. A Lambda function in a VPC that
-nothing invokes therefore does not hold the deploy for the 5 to 10 minutes its
-network interface takes to attach.
+settles.
+
+A resource whose properties name a function the deploy created and left
+`Pending` waits for the function to be `Active` before cdkd creates or
+updates it, as CloudFormation does: AWS refuses some such calls until then,
+for example publishing an `AWS::Lambda::Version` or creating an
+`AWS::Logs::SubscriptionFilter` that delivers to the function. Only the types
+known to accept a `Pending` function skip that wait:
+
+| Accepts a `Pending` function | Types |
+| --- | --- |
+| Lambda | `Permission`, `Url`, `EventInvokeConfig`, `EventSourceMapping` |
+| Event sources and APIs | `AWS::Events::Rule`, `AWS::SNS::Subscription`, `AWS::ApiGateway::Method`, `AWS::ApiGatewayV2::Integration`, `AWS::Cognito::UserPool`, `AWS::StepFunctions::StateMachine` |
+| Other | `AWS::CloudWatch::Alarm`, `AWS::IAM::Policy`, `AWS::IAM::ManagedPolicy`, `AWS::IAM::Role` |
+
+So a Lambda function in a VPC whose dependents are all of those types does
+not hold the deploy for the 5 to 10 minutes its network interface takes to
+attach.
 
 An `AWS::RDS::DBProxy` and an `AWS::RDS::DBProxyEndpoint` wait in every mode
 too. A create returns only once the proxy or endpoint is `available`, and so

@@ -36,6 +36,7 @@ import type { ReplayOpScope } from '../replay-scope.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { deleteMarkedRecreate, embeddedFailureText, stampRedacted } from './failures.js';
 import type { ReverseReplacementScope } from './scope.js';
+import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
 
 /**
  * `replayReverseReplacement`'s re-create of the OLD resource: delete-new-first
@@ -142,6 +143,8 @@ export async function recreateOldResource(
 
   // Re-creates the old resource once the new one is gone.
   const recreateAfterNewDeleted = async (): Promise<ResourceCreateResult> => {
+    // go-to-k/cdkd#7376: a Lambda function this process left Pending.
+    await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, replayCreateProps());
     try {
       // Issue #2032, same two-loop shape as the create-first attempt
       // below. The outer classifier widens to collision-or-cooldown here
@@ -267,6 +270,8 @@ export async function recreateOldResource(
     deletedNewFirst = true;
     createResult = await recreateAfterNewDeleted();
   } else {
+    // go-to-k/cdkd#7376: a Lambda function this process left Pending.
+    await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, replayCreateProps());
     try {
       // The initial create-first attempt retries ONLY the SQS name
       // cooldown (issue #1206): the forward replacement deleted the OLD

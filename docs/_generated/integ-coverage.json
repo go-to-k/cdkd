@@ -2048,6 +2048,7 @@
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
@@ -2299,6 +2300,9 @@
         "lambda-esm-documentdb": [
           "l2"
         ],
+        "lambda-vpc-pending-consumers": [
+          "l2"
+        ],
         "lambda-vpc-update-while-pending": [
           "l2"
         ],
@@ -2496,6 +2500,7 @@
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
@@ -2732,6 +2737,9 @@
         "lambda-esm-documentdb": [
           "l2"
         ],
+        "lambda-vpc-pending-consumers": [
+          "l2"
+        ],
         "lambda-vpc-update-while-pending": [
           "l2"
         ],
@@ -2964,6 +2972,7 @@
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
@@ -3210,6 +3219,9 @@
         "lambda-esm-documentdb": [
           "l2"
         ],
+        "lambda-vpc-pending-consumers": [
+          "l2"
+        ],
         "lambda-vpc-update-while-pending": [
           "l2"
         ],
@@ -3404,6 +3416,7 @@
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
@@ -3652,6 +3665,9 @@
           "l2"
         ],
         "lambda-esm-documentdb": [
+          "l2"
+        ],
+        "lambda-vpc-pending-consumers": [
           "l2"
         ],
         "lambda-vpc-update-while-pending": [
@@ -4202,6 +4218,7 @@
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "list-parameters",
@@ -4482,6 +4499,9 @@
         "lambda-esm-documentdb": [
           "l2"
         ],
+        "lambda-vpc-pending-consumers": [
+          "l2"
+        ],
         "lambda-vpc-update-while-pending": [
           "l2",
           "literal"
@@ -4717,6 +4737,7 @@
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
@@ -4955,6 +4976,9 @@
         "lambda-esm-documentdb": [
           "l2"
         ],
+        "lambda-vpc-pending-consumers": [
+          "l2"
+        ],
         "lambda-vpc-update-while-pending": [
           "l2"
         ],
@@ -5158,6 +5182,7 @@
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "list-parameters",
@@ -5468,6 +5493,9 @@
         "lambda-esm-documentdb": [
           "l2"
         ],
+        "lambda-vpc-pending-consumers": [
+          "l2"
+        ],
         "lambda-vpc-update-while-pending": [
           "l2",
           "literal"
@@ -5726,6 +5754,7 @@
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
@@ -5976,6 +6005,9 @@
           "l2"
         ],
         "lambda-esm-documentdb": [
+          "l2"
+        ],
+        "lambda-vpc-pending-consumers": [
           "l2"
         ],
         "lambda-vpc-update-while-pending": [
@@ -8776,6 +8808,7 @@
         "lambda-snapstart",
         "lambda-url-authtype-replay",
         "lambda-versioning",
+        "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
         "legacy-synthesizer-assets",
         "local-aws-emulator",
@@ -9137,6 +9170,9 @@
         "lambda-versioning": [
           "l2",
           "literal"
+        ],
+        "lambda-vpc-pending-consumers": [
+          "l2"
         ],
         "lambda-vpc-update-while-pending": [
           "l2",
@@ -9677,6 +9713,7 @@
         "generated-name-lifecycle",
         "getatt-rds-docdb-attributes",
         "glue-update-hardening",
+        "lambda-vpc-pending-consumers",
         "local-start-alb-from-state",
         "log-pipeline",
         "loggroup-class-guard",
@@ -9794,6 +9831,9 @@
         ],
         "glue-update-hardening": [
           "l1"
+        ],
+        "lambda-vpc-pending-consumers": [
+          "l2"
         ],
         "local-start-alb-from-state": [
           "l2",
