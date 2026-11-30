@@ -159,7 +159,7 @@ assert_baseline_role() { # usage: assert_baseline_role <what> <prev RoleId>
   # No new copy under the failing path (IAM names are unique across paths,
   # so this also proves the live role is the only one).
   expect_eq "${what}: roles under ${FAIL_PATH}" \
-    "$(aws iam list-roles --path-prefix "${FAIL_PATH}" --query 'length(Roles)' --output text)" "0"
+    "$(aws iam list-roles --path-prefix "${FAIL_PATH}" --query 'Roles[].RoleName' --output text | wc -w | tr -d ' ')" "0"
   printf '%s' "${role_id}"
 }
 

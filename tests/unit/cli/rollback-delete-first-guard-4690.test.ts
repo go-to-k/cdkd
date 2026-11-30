@@ -237,6 +237,9 @@ describe('cdkd rollback feeds the delete-first guard the failed ops it strips (g
   it('keeps the handled delete-first UPDATE in the journal, so a re-run still blocks', async () => {
     install([Y_UPDATE, Y_ORPHAN]);
     await rollbackCommand(STACK, opts(true)).catch(() => undefined);
+    // go-to-k/cdkd#7340: the orphan `y-made` is left (nothing proves it is
+    // the one Y made), so it may hold Y's name: no re-create, a warned skip.
+    expect(calls).not.toContain('create Y');
     const persisted = backend['setRollbackJournalFailedOperations']!.mock.calls.at(-1)?.[2] as
       | Array<Record<string, unknown>>
       | undefined;
@@ -247,8 +250,8 @@ describe('cdkd rollback feeds the delete-first guard the failed ops it strips (g
     await rollbackCommand(STACK, opts(true)).catch(() => undefined);
     expect(firstOnX()).toBe('create X');
     expect(calls).not.toContain('delete X x-new');
-    // The kept UPDATE re-classifies as the same re-create (go-to-k/cdkd#7340):
-    // the re-run retries it, and nothing else touches Y.
+    // The kept UPDATE meets no orphan now, so it re-creates Y (and nothing
+    // else touches Y).
     expect(calls.filter((c) => / Y( |$)/.test(c))).toEqual(['create Y']);
   });
 

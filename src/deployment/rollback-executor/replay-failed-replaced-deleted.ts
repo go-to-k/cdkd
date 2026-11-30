@@ -5,15 +5,16 @@
  * file-size cap.
  *
  * - `skip-failed-replaced-deleted` (go-to-k/cdkd#4604): warned, nothing done.
- * - `recreate-failed-replaced-deleted` (go-to-k/cdkd#6958): a type a plain
- *   deploy replaces delete-first (`replacesDeleteFirst`) re-creates the old
- *   resource from its journaled record, as CloudFormation's UPDATE_ROLLBACK
- *   does, so the VPC gets its gateway and the subnet its route table back.
+ * - `recreate-failed-replaced-deleted` (go-to-k/cdkd#6958, any type since
+ *   #7340): re-creates the old resource from its journaled record, as
+ *   CloudFormation's UPDATE_ROLLBACK does, so the VPC gets its gateway and
+ *   the subnet its route table back, and a custom-named resource `--replace`
+ *   deleted first returns under its name.
  */
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { applyDefaultNameForFallback } from '../../provisioning/resource-name.js';
 import { acceptedCreateOnlyDropsEvidence } from '../../provisioning/property-coverage.js';
-import { withNameGenerationReached } from '../../state/name-generation.js';
+import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
@@ -32,7 +33,11 @@ import {
   replayingStateCreateContext,
   shownLogicalId,
 } from './messages.js';
-import { ABSENT_BASELINE_SKIP_CAUSE, requireRestorableBaseline } from './names.js';
+import {
+  ABSENT_BASELINE_SKIP_CAUSE,
+  replayPrefixScope,
+  requireRestorableBaseline,
+} from './names.js';
 import { refuseMaskedReplayBaseline, resolveReplayProps } from './replay-props.js';
 import { refuseMarkedNoEchoRecreate } from './replay-noecho.js';
 import { createWithRollbackRetry, recordedPropertiesAfterReplayCreate } from './replay-retry.js';
@@ -53,6 +58,16 @@ export interface ReplacedDeletedScope {
   secrets: RecordedSecretValues;
   resolver: ReplayResolvers;
   options: Pick<ReplayFailedOperationsOptions, 'forDestroy' | 'isInterrupted' | 'afterOp'>;
+  /**
+   * go-to-k/cdkd#7340: what became of the new copy the replacement left (its
+   * journaled orphan), which may hold the old resource's name. `none`: no
+   * orphan, or this replay deleted it (or found it gone). `pending`: its
+   * delete failed or was kept for a re-run. `left`: kept for good (`Retain`,
+   * a warned skip).
+   */
+  newCopy: 'none' | 'pending' | 'left';
+  /** Keeps `op` in the journal for a re-run. */
+  keepPending: () => void;
 }
 
 /** The replay's arm for either action. */
@@ -65,11 +80,30 @@ export async function replayReplacedDeleted(
   // next): it takes the skip, whose line says the destroy drops the record.
   if (action === 'skip-failed-replaced-deleted' || s.options.forDestroy === true) {
     skipFailedReplacedDeleted(s);
-  } else await recreateFailedReplacedDeleted(s);
+    return;
+  }
+  // go-to-k/cdkd#7340: a new copy still there may hold the old name, so the
+  // re-create would only collide. One whose delete a re-run retries keeps this
+  // op beside it; one kept for good leaves the warned skip.
+  if (s.newCopy === 'pending') {
+    s.ctx.logger.warn(
+      safeMsg`  Rollback: not re-creating ${shownLogicalId(s.op.logicalId)} (${refusalResourceType(s.op.resourceType)}) yet — the new copy its replacement left was not deleted, and may hold its name; re-running the rollback retries both`
+    );
+    s.keepPending();
+    return;
+  }
+  if (s.newCopy === 'left') {
+    skipFailedReplacedDeleted(
+      s,
+      'the new copy its replacement left is kept, and may hold its name'
+    );
+    return;
+  }
+  await recreateFailedReplacedDeleted(s);
 }
 
 /** `skip-failed-replaced-deleted`: warned, nothing reverted (go-to-k/cdkd#4604). */
-export function skipFailedReplacedDeleted(s: ReplacedDeletedScope): void {
+export function skipFailedReplacedDeleted(s: ReplacedDeletedScope, keptNewCopy?: string): void {
   const { op, mask } = s;
   // A delete-first replacement removed the old resource before its create
   // failed. Nothing is reverted (there is nothing to revert onto); the record
@@ -78,6 +112,7 @@ export function skipFailedReplacedDeleted(s: ReplacedDeletedScope): void {
   // resource that is gone.
   s.ctx.logger.warn(
     safeMsg`  Rollback: Skipping failed UPDATE of ${shownLogicalId(op.logicalId)} (${refusalResourceType(op.resourceType)}) — its replacement deleted the old resource ${mask(String(displayPhysicalId(op.previousState?.resourceType ?? op.resourceType, op.physicalId)))} before the new one's create failed, so there is nothing to revert` +
+      (keptNewCopy === undefined ? '' : ` (${keptNewCopy})`) +
       (s.options.forDestroy === true
         ? '; the destroy drops its record with the stack'
         : '; state still records it, and a deploy whose template still replaces it creates it again')
@@ -125,23 +160,41 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
   // a masked value is refused before the create, not sent.
   refuseMarkedNoEchoRecreate(resolvedPrevProps, noEchoLeavesOf(prev), op.logicalId);
   refuseMaskedReplayBaseline(resolvedPrevProps, op.logicalId);
+  // go-to-k/cdkd#7340, as the reverse replacement's re-create (#4024): the
+  // prefix flag and name generation the OLD resource was created under, which
+  // a type rewriting even an explicit name (IAM, ELBv2) derives it from.
+  const inOriginalPrefix = replayPrefixScope(
+    {
+      resourceType: oldType,
+      properties: resolvedPrevProps,
+      logicalId: op.logicalId,
+      physicalId: prev.physicalId,
+      via: provisionedBy,
+      nameGeneration: nameGenerationOf(prev, op.logicalId),
+    },
+    logger,
+    mask,
+    true
+  );
   // go-to-k/cdkd#3199, as the reverse replacement's re-create: a Cloud
-  // Control create gets the name the engine's create sites fill. A copy, so
-  // the recorded bag below never holds it.
-  const createProps = {
+  // Control create gets the name the engine's create sites fill, derived in
+  // that scope. A copy, so the recorded bag below never holds it.
+  const createProps = (): Record<string, unknown> => ({
     ...(provisionedBy === 'cc-api'
       ? applyDefaultNameForFallback(op.logicalId, oldType, resolvedPrevProps)
       : resolvedPrevProps),
-  };
+  });
   const createResult = await createWithRollbackRetry(
     provider,
     () =>
-      withCurrentResourceSecrets(secrets, () =>
-        provider.create(
-          op.logicalId,
-          oldType,
-          createProps,
-          replayingStateCreateContext(secrets, prev.typedPayloadLeaves)
+      inOriginalPrefix(() =>
+        withCurrentResourceSecrets(secrets, () =>
+          provider.create(
+            op.logicalId,
+            oldType,
+            createProps(),
+            replayingStateCreateContext(secrets, prev.typedPayloadLeaves)
+          )
         )
       ),
     op.logicalId,
@@ -205,8 +258,8 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
         noEcho: { substituted: [] },
         mask,
         logger,
-        // The create above ran outside any prefix scope, so its readback does.
-        inScope: (fn) => fn(),
+        // The readback runs in the scope the create above ran in.
+        inScope: inOriginalPrefix,
         capture: ctx.captureObservedState,
         publicTokens: new Set([ctx.region, s.stackName]),
         recreated: true,

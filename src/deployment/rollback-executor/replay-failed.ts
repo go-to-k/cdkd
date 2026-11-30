@@ -31,6 +31,7 @@ import {
   deepEqual,
   classifyFailedOp,
   failedOpOwnRecord,
+  isReplacementOrphan,
   recordUnderIdIsNotOwn,
   recheckMismatchedFailedCreate,
 } from './plan.js';
@@ -118,6 +119,25 @@ export async function replayFailedOperationsUnbound(
   // has nothing left to act on and its warning was already shown once) is
   // considered handled and drops out of the journal.
   const pending = new Set<FailedOperation>();
+  // go-to-k/cdkd#7340: the replacement orphans this replay deleted (or found
+  // gone), read by the failed UPDATE that re-creates their old resource. An
+  // orphan is journaled after its UPDATE, so this newest-first loop meets it
+  // first.
+  const clearedOrphans = new Set<FailedOperation>();
+  const newCopyOf = (op: FailedOperation): 'none' | 'pending' | 'left' => {
+    const copies = failedOps.filter(
+      (s) =>
+        s !== op &&
+        isReplacementOrphan(s) &&
+        s.logicalId === op.logicalId &&
+        s.replacedPhysicalId === op.physicalId &&
+        !clearedOrphans.has(s)
+    );
+    if (copies.length === 0) return 'none';
+    return copies.some((s) => pending.has(s) || failedOps.indexOf(s) < failedOps.indexOf(op))
+      ? 'pending'
+      : 'left';
+  };
 
   for (let i = failedOps.length - 1; i >= 0; i--) {
     if (options.isInterrupted?.()) {
@@ -201,7 +221,15 @@ export async function replayFailedOperationsUnbound(
 
         case 'skip-failed-replaced-deleted':
         case 'recreate-failed-replaced-deleted': {
-          await replayReplacedDeleted(action, { ...skipScope, op, secrets, resolver, options });
+          await replayReplacedDeleted(action, {
+            ...skipScope,
+            op,
+            secrets,
+            resolver,
+            options,
+            newCopy: newCopyOf(op),
+            keepPending: () => pending.add(op),
+          });
           break;
         }
 
@@ -949,6 +977,15 @@ export async function replayFailedOperationsUnbound(
       }
     }
     if (result.skipped > skippedBefore) result.skippedOps!.push(op);
+    if (
+      (action === 'delete-failed-create' ||
+        action === 'delete-failed-create-with-final-snapshot') &&
+      isReplacementOrphan(op) &&
+      !pending.has(op) &&
+      result.skipped === skippedBefore
+    ) {
+      clearedOrphans.add(op);
+    }
     inlinePolicyWriters.noteOutcome(
       op,
       // `skip-failed-mismatch` (go-to-k/cdkd#4552) settles like the no-op it

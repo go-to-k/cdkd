@@ -119,8 +119,8 @@ export function classifyFailedOp(
   }
   // UPDATE
   if (!current || !op.previousState) return 'skip-failed-absent';
-  // go-to-k/cdkd#6958: the old link a plain deploy deleted first is
-  // re-created, as CloudFormation's UPDATE_ROLLBACK does, while the record
+  // go-to-k/cdkd#6958 / #7340: the old resource the replacement deleted first
+  // is re-created, as CloudFormation's UPDATE_ROLLBACK does, while the record
   // still names it; its replacement's orphan, if any, is deleted first.
   if (recreatesDeletedOld(op) && current.physicalId === op.physicalId) {
     return 'recreate-failed-replaced-deleted';
@@ -154,11 +154,14 @@ export function classifyFailedOp(
  * resource before the new one's create failed. Its rollback re-creates the
  * old resource (a destroy's replay still skips it), as CloudFormation's
  * UPDATE_ROLLBACK does for a type it replaces delete-first.
- * go-to-k/cdkd#7340: whatever the type. A create-first type gets here only
- * through `--replace`'s delete-first fallback for a custom name, which
- * CloudFormation refuses outright, keeping the old resource; re-creating it
- * ends the rollback where CloudFormation's does, under the same name and
- * pre-deploy properties (its data went with the delete `--replace` allowed).
+ * go-to-k/cdkd#7340: whatever the type. A create-first type gets here through
+ * a delete-first route cdkd took on request or by fallback: `--replace` for a
+ * custom name (which CloudFormation refuses, keeping the old resource),
+ * `--recreate-via-*`, the update-unsupported fallback, or a parent re-created
+ * under the same id. Re-creating it ends the rollback where the completed
+ * op's reversal ends (#4690), under the same name and pre-deploy properties;
+ * its data went with the delete. The arm waits for, or skips past, a new copy
+ * still holding the name (`replayReplacedDeleted`).
  */
 export function recreatesDeletedOld(op: FailedOperation): boolean {
   return (
