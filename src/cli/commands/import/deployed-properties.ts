@@ -342,11 +342,14 @@ function collectNames(value: unknown, out: ReferencedNames): void {
  *    `NoEcho` source (an SSM parameter's `Value`), as the import's positional
  *    arm declares it.
  *
- * Fail-closed: a bag too deep to walk reads as a source.
+ * Fail-closed: a bag too deep to walk reads as a source. A nested child also
+ * counts the parameters its parent's row fills from a secret source
+ * (`inheritedNoEchoParameters`, go-to-k/cdkd#7449; `nested-noecho.ts`).
  */
 export function migrationNoEchoSources(
   synthTemplate: CloudFormationTemplate,
-  deployedTemplate: CloudFormationTemplate
+  deployedTemplate: CloudFormationTemplate,
+  inheritedNoEchoParameters: ReadonlySet<string> = new Set()
 ): NoEchoPositionSources {
   const rows = [section(synthTemplate, 'Resources'), section(deployedTemplate, 'Resources')];
   const visiting = new Set<string>();
@@ -358,6 +361,7 @@ export function migrationNoEchoSources(
     parameters: new Set([
       ...noEchoParameterNamesOf(synthTemplate),
       ...noEchoParameterNamesOf(deployedTemplate),
+      ...inheritedNoEchoParameters,
     ]),
     attributeIsNoEcho: (logicalId, attribute) => {
       for (const [index, resources] of rows.entries()) {
@@ -871,10 +875,16 @@ export function overlayDeployedProperties(
   deployedTemplate: CloudFormationTemplate,
   logger: ConsoleLogger,
   stackLabel: string,
-  adoptedDeployedOnly: ReadonlySet<string> = new Set()
+  adoptedDeployedOnly: ReadonlySet<string> = new Set(),
+  /** A nested child's parent-fed secret parameters (go-to-k/cdkd#7449). */
+  inheritedNoEchoParameters: ReadonlySet<string> = new Set()
 ): DeployedPropertiesOverlay {
   const deployedResources = section(deployedTemplate, 'Resources');
-  const noEchoSources = migrationNoEchoSources(synthTemplate, deployedTemplate);
+  const noEchoSources = migrationNoEchoSources(
+    synthTemplate,
+    deployedTemplate,
+    inheritedNoEchoParameters
+  );
   const resources: Record<string, TemplateResource> = {};
   const pending: string[] = [];
   for (const [logicalId, resource] of Object.entries(synthTemplate.Resources)) {

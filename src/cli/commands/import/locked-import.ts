@@ -813,6 +813,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         parentTree: migrationTree,
         parentStackTags: recordStackTags ?? {},
         parentDeployedTemplate: deployedTemplate,
+        parentSynthTemplate: stateTemplate,
+        parentInheritedNoEchoParameters: new Set(),
         nestedPath: [],
         replaced: nestedReplaced,
         stateBackend,

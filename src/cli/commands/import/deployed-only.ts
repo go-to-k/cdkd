@@ -155,12 +155,18 @@ function withRecordedDependsOn(
 export function planDeployedOnlyResources(
   synthTemplate: CloudFormationTemplate,
   deployedTemplate: CloudFormationTemplate,
-  cfnMapping: ReadonlyMap<string, string>
+  cfnMapping: ReadonlyMap<string, string>,
+  /** A nested child's parent-fed secret parameters (go-to-k/cdkd#7449). */
+  inheritedNoEchoParameters: ReadonlySet<string> = new Set()
 ): DeployedOnlyPlan {
   const synthResources = section(synthTemplate, 'Resources');
   const synthParameters = section(synthTemplate, 'Parameters');
   const deployedResources = section(deployedTemplate, 'Resources');
-  const noEchoSources = migrationNoEchoSources(synthTemplate, deployedTemplate);
+  const noEchoSources = migrationNoEchoSources(
+    synthTemplate,
+    deployedTemplate,
+    inheritedNoEchoParameters
+  );
   const injected = policiesLookInjected(deployedTemplate);
   const blocked: BlockedDeployedOnlyResource[] = [];
   const candidates = new Map<string, DeployedOnlyResource>();

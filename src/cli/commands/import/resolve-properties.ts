@@ -247,7 +247,12 @@ export async function resolveImportedProperties(
    * is then no deployed-parameter source at all, and the arm does not run.
    * COMPARISON-ONLY: never bound into the resolve below.
    */
-  deployedParameters?: DeployedParameters
+  deployedParameters?: DeployedParameters,
+  /**
+   * A nested child's parameters its parent's row fills from a secret source
+   * (go-to-k/cdkd#7449), positioned as `NoEcho` parameters.
+   */
+  inheritedNoEchoParameters?: ReadonlySet<string>
 ): Promise<ObservedBaselineRefusals> {
   const unsafeObservedBaselineLogicalIds = new ObservedBaselineRefusals();
   unsafeObservedBaselineLogicalIds.hadDeployedParameterSource = deployedParameters !== undefined;
@@ -738,7 +743,8 @@ export async function resolveImportedProperties(
     template,
     conditions,
     unsafeObservedBaselineLogicalIds,
-    logger
+    logger,
+    inheritedNoEchoParameters
   );
 
   await recordCrossStackReadNodes(

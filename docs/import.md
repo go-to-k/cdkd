@@ -199,6 +199,12 @@ element you removed (an IAM policy statement, say), in the same change that adds
 a `NoEcho` read beside it cannot be told apart from a renamed key or a moved
 element, so that resource keeps its synthesized properties too.
 
+In a nested stack, a parameter the parent's nested stack resource fills from a
+`NoEcho` parameter, a dynamic reference, or an attribute that may be `NoEcho`
+counts as a `NoEcho` parameter, as `cdkd deploy` treats it: for this row, for
+the masked id of a removed resource below, and for the `***` written where a
+resource reads it.
+
 A resource your code added after the last deploy has nothing in the deployed
 template, so it records your current properties, as before.
 
