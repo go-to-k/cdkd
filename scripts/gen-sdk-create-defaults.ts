@@ -874,11 +874,11 @@ export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, s
   ],
   [
     'AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.BackupRetentionPeriod',
-    '#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore 1 from a source with 3',
+    '#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore BackupRetentionPeriod 1 from a source with 3',
   ],
   [
     'AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.Port',
-    '#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore the source\'s port (3307), not the CFn docs\' 3306',
+    '#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore Port 3306 from a source on 3307',
   ],
   [
     'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BackupRetentionPeriod',

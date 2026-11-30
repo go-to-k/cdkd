@@ -343,14 +343,14 @@ on the others the API documentation names the same default or none.
 | AWS::RDS::DBCluster | `CreateDBCluster.StorageEncrypted` | StorageEncrypted | (documented) |  |
 | AWS::RDS::DBCluster | `CreateDBCluster.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.BacktrackWindow` | BacktrackWindow | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | 1 | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore 1 from a source with 3 |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | 1 | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore BackupRetentionPeriod 1 from a source with 3 |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.DatabaseName` | DatabaseName | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.MonitoringInterval` | MonitoringInterval | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PerformanceInsightsKMSKeyId` | PerformanceInsightsKmsKeyId | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore the source's port (3307), not the CFn docs' 3306 |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Port` | Port | (documented) | #7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore Port 3306 from a source on 3307 |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PubliclyAccessible` | PubliclyAccessible | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BacktrackWindow` | BacktrackWindow | (documented) |  |

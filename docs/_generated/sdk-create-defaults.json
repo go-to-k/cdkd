@@ -4875,7 +4875,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "1",
-      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore 1 from a source with 3"
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore BackupRetentionPeriod 1 from a source with 3"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.CopyTagsToSnapshot",
@@ -4938,7 +4938,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore the source's port (3307), not the CFn docs' 3306"
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore Port 3306 from a source on 3307"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.PubliclyAccessible",
