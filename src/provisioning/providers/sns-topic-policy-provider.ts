@@ -37,7 +37,15 @@ import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import { markNonRetryable, markRedactedCause } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
-import { otherSurvivingRecordsOfType, sharedPolicyTarget } from '../surviving-holders.js';
+import { settleSharedPolicyTarget, type SharedPolicySettlement } from '../surviving-holders.js';
+import {
+  isSnsTopicArnList,
+  splitTopicArns,
+  listedTopics,
+  canonicalJson,
+  arnPartition,
+  canonicalPolicy,
+} from './sns-topic-policy/topic-arns.js';
 import {
   defaultTopicPolicy,
   defaultTopicPolicyOrThrow,
@@ -73,7 +81,7 @@ export const TOPIC_POLICY_MISMATCH_LEFT_REASON =
  * cannot be put back.
  */
 export const TOPIC_POLICY_SHARED_TOPIC_SKIP_REASON =
-  "another TopicPolicy of this stack also wrote a topic it holds, and its document is redacted or differs from another holder's, so that topic was left as it is";
+  'another TopicPolicy of this stack also wrote a topic it holds, and its document is redacted or differs from that of another holder, so that topic was left as it is';
 export const TOPIC_POLICY_NOT_COMPARED_LEFT_REASON =
   'the document it attempted is missing, masked, or references a secret that does not exist or cannot be used, so none of its topics was reset';
 
@@ -490,7 +498,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     for (const topicArn of named) {
       // go-to-k/cdkd#7371: the failed create of a renamed construct wrote the
       // topic another surviving record holds.
-      let shared: Awaited<ReturnType<typeof this.settleSharedTopic>>;
+      let shared: SharedPolicySettlement;
       try {
         shared = await this.settleSharedTopic(
           topicArn,
@@ -628,64 +636,40 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     return failure.redacted && cause !== undefined ? markRedactedCause(wrapped) : wrapped;
   }
 
-  /**
-   * go-to-k/cdkd#7371: what to do with `topicArn` when another surviving
-   * TopicPolicy record of the stack wrote it too (`sharedPolicyTarget`).
-   * `clear`: no holder, the caller resets it. `left`: the topic is the
-   * holder's (same document, or written this deploy). `restored`: it was put
-   * back to the holder's recorded document. `conflict`: the holder's document
-   * is redacted, or holders disagree, so nothing was written; a warning names
-   * the remedy.
-   */
+  /** go-to-k/cdkd#7371: {@link settleSharedPolicyTarget} for one topic. */
   private async settleSharedTopic(
     topicArn: string,
     logicalId: string,
     resourceType: string,
     deletedDocument: unknown,
     context: DeleteContext | undefined,
-    /** A failed create's entry has no state record to orphan. */
     recordRemedy = true
-  ): Promise<'clear' | 'left' | 'restored' | 'conflict'> {
-    const holders = otherSurvivingRecordsOfType(resourceType, logicalId);
-    if (holders.length === 0) return 'clear';
-    const shared = sharedPolicyTarget({
+  ): Promise<SharedPolicySettlement> {
+    return settleSharedPolicyTarget({
+      label: 'SNS topic policy',
+      noun: 'topic',
       target: topicArn,
-      holders,
-      written: (record) =>
-        typeof record.physicalId === 'string'
-          ? splitTopicArns(record.physicalId).filter((arn) => isSnsTopicArn(arn))
-          : [],
+      logicalId,
+      resourceType,
       deletedDocument,
-      partition: arnPartition(topicArn),
-    });
-    switch (shared.kind) {
-      case 'clear':
-        return 'clear';
-      case 'leave':
-        this.logger.info(
-          safeMsg`SNS topic policy ${logicalId}: topic ${topicArn} is also held by ${shared.holder} of this stack, so its policy was left in place`
-        );
-        return 'left';
-      case 'restore':
-        await this.resetTopicPolicy(
+      written: (r) =>
+        typeof r.physicalId === 'string'
+          ? splitTopicArns(r.physicalId).filter((arn) => isSnsTopicArn(arn))
+          : [],
+      partition: () => Promise.resolve(arnPartition(topicArn)),
+      putBack: (document, holder) =>
+        this.resetTopicPolicy(
           topicArn,
           resourceType,
           logicalId,
           context?.expectedRegion,
           'not-found',
           undefined,
-          serializeResourcePolicy(shared.document, resourceType, shared.holder)
-        );
-        this.logger.info(
-          safeMsg`SNS topic policy ${logicalId}: topic ${topicArn} is also held by ${shared.holder} of this stack, so its policy was put back to the one ${shared.holder} declares`
-        );
-        return 'restored';
-      case 'conflict':
-        this.logger.warn(
-          safeMsg`SNS topic policy ${logicalId}: topic ${topicArn} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the topic was neither reset nor put back: set it to what this stack declares by hand${recordRemedy ? `, then drop this record with ${stateOrphanRecordRemedy(context, logicalId)}` : ''}.`
-        );
-        return 'conflict';
-    }
+          serializeResourcePolicy(document, resourceType, holder)
+        ),
+      logger: this.logger,
+      remedy: recordRemedy ? stateOrphanRecordRemedy(context, logicalId) : undefined,
+    });
   }
 
   /**
@@ -1009,79 +993,5 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
         AttributeValue: policyDoc,
       })
     );
-  }
-}
-
-/**
- * Recognize a comma-joined list of SNS topic ARNs. cdkd's `create()`
- * records `topics.join(',')` as the `physicalId`, so a single ARN
- * (`arn:aws:sns:us-east-1:123456789012:my-topic`) is also accepted.
- * Every comma-separated segment must be a valid SNS topic ARN — a CFn
- * generated name like `MyStack-MyTopicPolicy-XXX` is correctly rejected
- * because it does not match the ARN prefix, and a partially-valid
- * mixture (one literal ARN + one CFn name) is also rejected so we fall
- * back to the properties-based resolution rather than baking a half-bad
- * list into state.
- */
-function isSnsTopicArnList(value: string): boolean {
-  const segments = value.split(',');
-  if (segments.length === 0) return false;
-  return segments.every((s) => isSnsTopicArn(s));
-}
-
-/** The topic ARNs a physical id names. */
-function splitTopicArns(physicalId: string): string[] {
-  return physicalId.split(',').filter((arn) => arn.length > 0);
-}
-
-/** A bag's `Topics` entries that are single literal topic ARNs, deduplicated. */
-function listedTopics(bag: Record<string, unknown>): string[] {
-  const listed = bag['Topics'];
-  if (!Array.isArray(listed)) return [];
-  const out: string[] = [];
-  for (const entry of listed) {
-    if (typeof entry === 'string' && isSnsTopicArn(entry) && !out.includes(entry)) {
-      out.push(entry);
-    }
-  }
-  return out;
-}
-
-/** A JSON value with object keys sorted at every depth, serialized; array order kept. */
-function canonicalJson(value: unknown): string {
-  const sortKeys = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sortKeys);
-    if (v !== null && typeof v === 'object') {
-      // Null prototype: a `__proto__` member stays an own key and is compared.
-      const out = Object.create(null) as Record<string, unknown>;
-      for (const key of Object.keys(v).sort()) {
-        out[key] = sortKeys((v as Record<string, unknown>)[key]);
-      }
-      return out;
-    }
-    return v;
-  };
-  return JSON.stringify(sortKeys(value));
-}
-
-/**
- * The partition an ARN names (`arn:<partition>:...`), or `undefined` for text
- * that is no ARN: the policy key then compares no partition.
- */
-function arnPartition(arn: string): string | undefined {
-  const m = /^arn:([a-z-]+):/.exec(arn);
-  return m ? m[1] : undefined;
-}
-
-/**
- * A policy string's content key: its canonical JSON, or — when it does not
- * parse — the raw text under a prefix no canonical form can produce, so
- * unparseable text matches only itself.
- */
-function canonicalPolicy(text: string): string {
-  try {
-    return canonicalJson(JSON.parse(text) as unknown);
-  } catch {
-    return `raw:${text}`;
   }
 }

@@ -1,5 +1,6 @@
 import { getStackRecords } from '../deployment/stack-records-scope.js';
 import type { ResourceState } from '../types/state.js';
+import { safeMsg } from '../utils/display-safe.js';
 import { holdsUnresolvedValue, policyContentKey } from './policy-document-content.js';
 
 /**
@@ -97,4 +98,64 @@ function documentKey(document: unknown, partition: string | undefined): string |
     return undefined;
   }
   return policyContentKey(document, partition);
+}
+
+/** What {@link settleSharedPolicyTarget} did with a target. */
+export type SharedPolicySettlement = 'clear' | 'left' | 'restored' | 'conflict';
+
+/**
+ * go-to-k/cdkd#7371: settle one queue / topic a policy delete would clear,
+ * when other surviving records of the stack wrote it too
+ * ({@link sharedPolicyTarget}). `clear`: no holder, the caller clears it.
+ * `left`: the slot is the holder's (same document, or written this deploy).
+ * `restored`: it was put back to the holder's recorded document (`putBack`,
+ * which handles a gone queue / topic as the clear does). `conflict`: the
+ * holder's document is redacted, or holders disagree, so nothing was
+ * written; a warning names the remedy (`remedy`, absent for a failed
+ * create's entry, which has no state record).
+ */
+export async function settleSharedPolicyTarget(input: {
+  label: string;
+  noun: string;
+  target: string;
+  logicalId: string;
+  resourceType: string;
+  deletedDocument: unknown;
+  written: (record: ResourceState) => readonly string[];
+  partition: () => Promise<string | undefined>;
+  putBack: (document: unknown, holder: string) => Promise<void>;
+  logger: { info(message: string): void; warn(message: string): void };
+  remedy: string | undefined;
+}): Promise<SharedPolicySettlement> {
+  const holders = otherSurvivingRecordsOfType(input.resourceType, input.logicalId);
+  if (holders.length === 0) return 'clear';
+  const shared = sharedPolicyTarget({
+    target: input.target,
+    holders,
+    written: input.written,
+    deletedDocument: input.deletedDocument,
+    partition: await input.partition(),
+  });
+  const { label, noun, target, logicalId } = input;
+  switch (shared.kind) {
+    case 'clear':
+      return 'clear';
+    case 'leave':
+      input.logger.info(
+        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${shared.holder} of this stack, so its policy was left in place`
+      );
+      return 'left';
+    case 'restore':
+      await input.putBack(shared.document, shared.holder);
+      input.logger.info(
+        safeMsg`${label} ${logicalId}: ${noun} ${target} is also held by ${shared.holder} of this stack, so its policy was put back to the one ${shared.holder} declares`
+      );
+      return 'restored';
+    case 'conflict':
+      input.logger.warn(
+        safeMsg`${label} ${logicalId}: ${noun} ${target} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the ${noun} was left as it is: set it to what this stack declares by hand` +
+          (input.remedy === undefined ? '.' : `, then drop this record with ${input.remedy}.`)
+      );
+      return 'conflict';
+  }
 }
