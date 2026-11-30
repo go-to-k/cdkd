@@ -72,7 +72,7 @@ describes.
 | `AWS::EC2::SecurityGroup` | refuses | CreateSecurityGroup: a taken name is refused (already-exists) (InvalidGroup.Duplicate); a generated name carries the logical id |  |
 | `AWS::EC2::SecurityGroupIngress` | adopts-same-id | an identical rule is shared: the create meets InvalidPermission.Duplicate and adopts the rule a stack record holds | #4492: its delete leaves a rule a surviving record of the stack holds |
 | `AWS::EC2::Subnet` | refuses | CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict) |  |
-| `AWS::EC2::SubnetNetworkAclAssociation` | upserts-other-id | ReplaceNetworkAclAssociation moves the subnet and mints a new association id | retired association id: the replace retires the association id the old record holds, so its delete addresses nothing (not found) |
+| `AWS::EC2::SubnetNetworkAclAssociation` | upserts-other-id | ReplaceNetworkAclAssociation moves the subnet whatever association it is on, and mints a new association id | delete asks the surviving records (src/provisioning/providers/ec2/network-acl.ts) |
 | `AWS::EC2::SubnetRouteTableAssociation` | refuses | AssociateRouteTable answers Resource.AlreadyAssociated |  |
 | `AWS::EC2::VPC` | unique | an AWS-minted id per create |  |
 | `AWS::EC2::VPCEndpoint` | unique | an AWS-minted id per create |  |

@@ -38,6 +38,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import {
   deployStackRecordsView,
+  destroyStackRecordsView,
   replayStackRecordsView,
   withStackRecords,
   type StackRecordsView,
@@ -228,6 +229,18 @@ describe('same-id creates: Listener, ECS service, VPN gateway attachment, Cloud 
     expect(sentNames()[0]).toBe('UpdateServiceCommand');
   });
 
+  it('deletes a service whose recorded Cluster is redacted, which names no cluster to compare', async () => {
+    const records = {
+      SvcA: record(sType, SERVICE, { Cluster: '***' }),
+      SvcB: record(sType, SERVICE, { Cluster: '***' }),
+    };
+    stopAtFirstCall();
+    await withStackRecords(cleanupView(records, 'SvcA'), () =>
+      ecs().delete('SvcA', SERVICE, sType, { Cluster: '***' }).catch(() => undefined)
+    );
+    expect(sentNames()[0]).toBe('UpdateServiceCommand');
+  });
+
   const aType = 'AWS::EC2::VPCGatewayAttachment';
   const ATTACH = 'vgw-0123|vpc-0123';
 
@@ -320,6 +333,203 @@ describe('member adds: VPN route propagation, listener certificates, group membe
     );
     expect(sent('RemoveUserFromGroupCommand').map((c) => (c as { input: unknown }).input)).toEqual([
       { GroupName: 'devs', UserName: 'bob' },
+    ]);
+  });
+});
+
+describe('what is not the same object (review round 1)', () => {
+  const eicType = 'AWS::Lambda::EventInvokeConfig';
+  const EIC_ID = 'fn|$LATEST';
+  const eic = (retries: number) => ({ FunctionName: 'fn', Qualifier: '$LATEST', MaximumRetryAttempts: retries });
+
+  it('leaves the slot on a rollback when the survivor records the same properties', async () => {
+    const records = { CfgA: record(eicType, EIC_ID, eic(1)), CfgB: record(eicType, EIC_ID, eic(1)) };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      new LambdaEventInvokeConfigProvider().delete('CfgB', EIC_ID, eicType, eic(1))
+    );
+    expect(sentNames()).toEqual([]);
+  });
+
+  it('writes nothing when two survivors of the slot disagree', async () => {
+    const records = {
+      CfgA: record(eicType, EIC_ID, eic(1)),
+      CfgC: record(eicType, EIC_ID, eic(3)),
+      CfgB: record(eicType, EIC_ID, eic(2)),
+    };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      new LambdaEventInvokeConfigProvider().delete('CfgB', EIC_ID, eicType, eic(2))
+    );
+    expect(sentNames()).toEqual([]);
+  });
+
+  it('wraps a failed put-back as the delete failure, never as already deleted', async () => {
+    const records = { CfgA: record(eicType, EIC_ID, eic(1)), CfgB: record(eicType, EIC_ID, eic(2)) };
+    send.mockImplementation(async () => {
+      throw Object.assign(new Error('Function not found: fn'), { name: 'ResourceNotFoundException' });
+    });
+    await expect(
+      withStackRecords(replayStackRecordsView(records), () =>
+        new LambdaEventInvokeConfigProvider().delete('CfgB', EIC_ID, eicType, eic(2))
+      )
+    ).rejects.toThrow(/Failed to delete Lambda EventInvokeConfig CfgB: putting back/);
+  });
+
+  it('deletes an anomaly detector whose same-spelled id names another descriptor', async () => {
+    const type = 'AWS::CloudWatch::AnomalyDetector';
+    const ID = '123456789012:ns:m:Average:A=x,B=y';
+    const mine = { Namespace: 'ns', MetricName: 'm', Stat: 'Average', Dimensions: [{ Name: 'A', Value: 'x,B=y' }] };
+    const other = {
+      Namespace: 'ns',
+      MetricName: 'm',
+      Stat: 'Average',
+      Dimensions: [
+        { Name: 'A', Value: 'x' },
+        { Name: 'B', Value: 'y' },
+      ],
+    };
+    const records = { DetA: record(type, ID, mine), DetB: record(type, ID, other) };
+    await withStackRecords(cleanupView(records, 'DetA', ['DetB']), () =>
+      new CloudWatchAnomalyDetectorProvider().delete('DetA', ID, type, mine)
+    );
+    expect(sentNames()).toEqual(['DeleteAnomalyDetectorCommand']);
+  });
+
+  it('deletes a listener while a survivor names another listener, and leaves one a retained record names on a destroy', async () => {
+    const type = 'AWS::ElasticLoadBalancingV2::Listener';
+    const L1 = 'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/lb/1/2';
+    const L2 = 'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/lb/1/3';
+    const p = new ELBv2Provider();
+    vi.spyOn(p, 'getClient').mockReturnValue(fakeClient as never);
+    await withStackRecords(cleanupView({ A: record(type, L1), B: record(type, L2) }, 'A', ['B']), () =>
+      p.delete('A', L1, type, {})
+    );
+    expect(sentNames()).toEqual(['DeleteListenerCommand']);
+
+    send.mockClear();
+    const retained = { ...record(type, L1), deletionPolicy: 'Retain' } as ResourceState;
+    await withStackRecords(destroyStackRecordsView({ A: record(type, L1), B: retained }), () =>
+      p.delete('A', L1, type, {})
+    );
+    expect(sentNames()).toEqual([]);
+
+    await withStackRecords(destroyStackRecordsView({ A: record(type, L1), B: record(type, L1) }), () =>
+      p.delete('A', L1, type, {})
+    );
+    expect(sentNames()).toEqual(['DeleteListenerCommand']);
+  });
+
+  it('detaches while a survivor names another VPC, or when the ids name no gateway', async () => {
+    const type = 'AWS::EC2::VPCGatewayAttachment';
+    stopAtFirstCall();
+    await withStackRecords(
+      cleanupView({ A: record(type, 'vgw-0123|vpc-0123'), B: record(type, 'vgw-0123|vpc-0999') }, 'A'),
+      () => new EC2Provider().delete('A', 'vgw-0123|vpc-0123', type, { VpcId: 'vpc-0123', VpnGatewayId: 'vgw-0123' }).catch(() => undefined)
+    );
+    expect(sentNames()).toContain('DetachVpnGatewayCommand');
+
+    send.mockClear();
+    const props = { VpcId: 'vpc-0123', VpnGatewayId: 'vgw-0123' };
+    await withStackRecords(cleanupView({ A: record(type, 'VGW|vpc-0123', props), B: record(type, 'VGW|vpc-0123', props) }, 'A'), () =>
+      new EC2Provider().delete('A', 'VGW|vpc-0123', type, props).catch(() => undefined)
+    );
+    expect(sentNames()).not.toEqual([]);
+  });
+
+  it('deletes through Cloud Control while a survivor carries another identifier', async () => {
+    const type = 'AWS::EC2::VPCDHCPOptionsAssociation';
+    stopAtFirstCall();
+    await withStackRecords(
+      cleanupView({ A: record(type, 'dopt-1|vpc-1', {}, 'cc-api'), B: record(type, 'dopt-2|vpc-1', {}, 'cc-api') }, 'A'),
+      () => new CloudControlProvider().delete('A', 'dopt-1|vpc-1', type, {}).catch(() => undefined)
+    );
+    expect(sentNames()).toContain('DeleteResourceCommand');
+  });
+
+  it('removes a certificate a survivor adds to another listener', async () => {
+    const type = 'AWS::ElasticLoadBalancingV2::ListenerCertificate';
+    const L1 = 'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/lb/1/2';
+    const L2 = 'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/lb/1/3';
+    const mine = { ListenerArn: L1, Certificates: [{ CertificateArn: 'arn:cert1' }] };
+    const provider = new ELBv2ListenerCertificateProvider();
+    (provider as unknown as { getClient: () => unknown }).getClient = () => fakeClient;
+    await withStackRecords(
+      cleanupView(
+        { A: record(type, 'A-1', mine), B: record(type, 'B-1', { ListenerArn: L2, Certificates: [{ CertificateArn: 'arn:cert1' }] }) },
+        'A'
+      ),
+      () => provider.delete('A', 'A-1', type, mine)
+    );
+    expect(sentNames()).toEqual(['RemoveListenerCertificatesCommand']);
+  });
+
+  it('removes a user a survivor adds to another group, and reads past a survivor whose Users is not a list', async () => {
+    const type = 'AWS::IAM::UserToGroupAddition';
+    const mine = { GroupName: 'devs', Users: ['alice'] };
+    const records = {
+      A: record(type, 'A', mine),
+      B: record(type, 'B', { GroupName: 'ops', Users: ['alice'] }),
+      C: record(type, 'C', { GroupName: 'devs', Users: 'alice' }),
+    };
+    await withStackRecords(cleanupView(records, 'A'), () => new IAMUserGroupProvider().delete('A', 'A', type, mine));
+    expect(sent('RemoveUserFromGroupCommand').map((c) => (c as { input: unknown }).input)).toEqual([
+      { GroupName: 'devs', UserName: 'alice' },
+    ]);
+  });
+});
+
+describe('AWS::EC2::SubnetNetworkAclAssociation with a surviving record of the same subnet', () => {
+  const type = 'AWS::EC2::SubnetNetworkAclAssociation';
+  const props = (acl: string) => ({ SubnetId: 'subnet-1', NetworkAclId: acl });
+  /** DescribeNetworkAcls answers the subnet on `acl` under `assoc`. */
+  function subnetOn(acl: string, assoc: string): void {
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DescribeNetworkAclsCommand'
+        ? {
+            NetworkAcls: [
+              { NetworkAclId: acl, VpcId: 'vpc-1', IsDefault: false, Associations: [{ SubnetId: 'subnet-1', NetworkAclAssociationId: assoc }] },
+            ],
+          }
+        : {}
+    );
+  }
+
+  it("leaves the subnet on the deploy's cleanup of the id whose association the rename retired", async () => {
+    subnetOn('acl-x', 'aclassoc-b');
+    const records = { A: record(type, 'aclassoc-a', props('acl-x')), B: record(type, 'aclassoc-b', props('acl-x')) };
+    await withStackRecords(cleanupView(records, 'A', ['B']), () =>
+      new EC2Provider().delete('A', 'aclassoc-a', type, props('acl-x'))
+    );
+    expect(sent('ReplaceNetworkAclAssociationCommand')).toEqual([]);
+  });
+
+  it("moves the subnet to the survivor's ACL when a rollback deletes the CREATE that replaced it", async () => {
+    subnetOn('acl-y', 'aclassoc-b');
+    const records = { A: record(type, 'aclassoc-a', props('acl-x')), B: record(type, 'aclassoc-b', props('acl-y')) };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      new EC2Provider().delete('B', 'aclassoc-b', type, props('acl-y'))
+    );
+    expect(sent('ReplaceNetworkAclAssociationCommand').map((c) => (c as { input: unknown }).input)).toEqual([
+      { AssociationId: 'aclassoc-b', NetworkAclId: 'acl-x' },
+    ]);
+  });
+
+  it('returns the subnet to the default ACL alone, through its live association when the recorded one was retired', async () => {
+    send.mockImplementation(async (cmd: { constructor: { name: string }; input: { Filters?: Array<{ Name: string }> } }) => {
+      if (cmd.constructor.name !== 'DescribeNetworkAclsCommand') return {};
+      const filters = (cmd.input.Filters ?? []).map((f) => f.Name);
+      if (filters.includes('association.association-id')) return { NetworkAcls: [] };
+      if (filters.includes('default')) return { NetworkAcls: [{ NetworkAclId: 'acl-default' }] };
+      return {
+        NetworkAcls: [
+          { NetworkAclId: 'acl-x', VpcId: 'vpc-1', IsDefault: false, Associations: [{ SubnetId: 'subnet-1', NetworkAclAssociationId: 'aclassoc-live' }] },
+        ],
+      };
+    });
+    await withStackRecords(cleanupView({ A: record(type, 'aclassoc-a', props('acl-x')) }, 'A'), () =>
+      new EC2Provider().delete('A', 'aclassoc-a', type, props('acl-x'))
+    );
+    expect(sent('ReplaceNetworkAclAssociationCommand').map((c) => (c as { input: unknown }).input)).toEqual([
+      { AssociationId: 'aclassoc-live', NetworkAclId: 'acl-default' },
     ]);
   });
 });

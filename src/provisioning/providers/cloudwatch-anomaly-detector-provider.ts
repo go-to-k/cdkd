@@ -15,6 +15,7 @@ import {
   type Dimension,
 } from '@aws-sdk/client-cloudwatch';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../utils/logger.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -316,19 +317,49 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     // metric descriptor, which the physical id encodes, so a construct renamed
     // (its new logical id created before this one is deleted) leaves two
     // records of one model. Deleting it would remove what the surviving
-    // record describes.
+    // record describes. The id's separators are unescaped, so a holder must
+    // address the same descriptor too.
+    const descriptor = buildDeleteParams(properties);
     const settled = await settleSharedSlot({
       label: 'CloudWatch anomaly detector',
       logicalId,
       physicalId,
       resourceType,
       deletedProperties: properties,
+      sameSlot: (record) =>
+        record.properties !== undefined &&
+        isDeepStrictEqual(buildDeleteParams(record.properties), descriptor),
       putBack: async (held) => {
-        await this.cloudWatchClient.send(
-          new PutAnomalyDetectorCommand(
-            buildPutParams(held, maskerOrIdentity(context?.maskSecrets))
-          )
+        const mask = maskerOrIdentity(context?.maskSecrets);
+        assertRegionMatch(
+          await this.cloudWatchClient.config.region(),
+          context?.expectedRegion,
+          resourceType,
+          logicalId,
+          physicalId
         );
+        try {
+          await this.cloudWatchClient.send(
+            new PutAnomalyDetectorCommand(buildPutParams(held, mask))
+          );
+        } catch (error) {
+          const cause = error instanceof Error ? error : undefined;
+          const thrown = this.wrapCaughtError(
+            mask,
+            error,
+            (text) =>
+              new ProvisioningError(
+                `Failed to delete CloudWatch anomaly detector ${logicalId}: putting back the surviving record's settings: ${text}`,
+                resourceType,
+                logicalId,
+                physicalId,
+                cause
+              )
+          );
+          throw error instanceof Error && error.name.includes('NotFound')
+            ? markNotGone(thrown)
+            : thrown;
+        }
       },
       logger: this.logger,
     });

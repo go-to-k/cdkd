@@ -339,8 +339,8 @@
     {
       "type": "AWS::EC2::SubnetNetworkAclAssociation",
       "verdict": "upserts-other-id",
-      "create": "ReplaceNetworkAclAssociation moves the subnet and mints a new association id",
-      "guard": "retired association id: the replace retires the association id the old record holds, so its delete addresses nothing (not found)"
+      "create": "ReplaceNetworkAclAssociation moves the subnet whatever association it is on, and mints a new association id",
+      "guard": "delete asks the surviving records (src/provisioning/providers/ec2/network-acl.ts)"
     },
     {
       "type": "AWS::EC2::SubnetRouteTableAssociation",

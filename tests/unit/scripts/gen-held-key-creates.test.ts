@@ -97,6 +97,15 @@ describe('gen-held-key-creates (#7372)', () => {
     ]);
   });
 
+  it('fails on a holder-check file that imports a helper but never calls it, or does not exist', () => {
+    const importOnly = `import { membersHeldBySurvivors } from '../surviving-holders.js';`;
+    expect(analyze(host({ [HOLDER_FILE]: importOnly }), ROWS).brokenGuards).toEqual([
+      `AWS::B::Upsert: ${HOLDER_FILE} calls no helper of src/provisioning/surviving-holders.ts`,
+    ]);
+    const moved = { ...ROWS, 'AWS::B::Upsert': { ...ROWS['AWS::B::Upsert']!, guard: { kind: 'holder-check' as const, file: 'gone.ts' } } };
+    expect(analyze(host(), moved).brokenGuards).toEqual(['AWS::B::Upsert: gone.ts does not exist']);
+  });
+
   it('fails on a name-refusal type missing from NAME_ADOPTING_SDK_CREATE_TYPES', () => {
     const f = analyze(host({ [NAME_ADOPTING_FILE]: `const NAME_ADOPTING_SDK_CREATE_TYPES = new Set([]);` }), ROWS);
     expect(f.brokenGuards).toEqual([`AWS::C::Named: not in NAME_ADOPTING_SDK_CREATE_TYPES (${NAME_ADOPTING_FILE})`]);
@@ -138,9 +147,9 @@ describe('the real tree (#7372)', () => {
     expect(count((r) => r.verdict === 'unique')).toBeGreaterThanOrEqual(30);
     expect(count((r) => r.verdict === 'adopts-same-id')).toBeGreaterThanOrEqual(20);
     expect(count((r) => r.verdict === 'upserts-other-id')).toBeGreaterThanOrEqual(6);
-    expect(count((r) => r.guard?.kind === 'holder-check')).toBeGreaterThanOrEqual(11);
+    expect(count((r) => r.guard?.kind === 'holder-check')).toBeGreaterThanOrEqual(12);
     expect(count((r) => r.guard?.kind === 'name-refusal')).toBeGreaterThanOrEqual(11);
-    expect(count((r) => r.guard?.kind === 'recorded')).toBeGreaterThanOrEqual(9);
+    expect(count((r) => r.guard?.kind === 'recorded')).toBeGreaterThanOrEqual(8);
     expect(nameAdoptingTypes(disk(NAME_ADOPTING_FILE)).size).toBeGreaterThanOrEqual(11);
   });
 

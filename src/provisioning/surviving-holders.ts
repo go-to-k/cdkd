@@ -78,7 +78,8 @@ export type SharedSlot =
   | { kind: 'conflict'; holder: string };
 
 /**
- * go-to-k/cdkd#7372: whether a delete of the slot `physicalId` names (an
+ * go-to-k/cdkd#7372: whether a delete of the slot `physicalId` names (and
+ * `sameSlot` confirms, where the id is not a lossless key) (an
  * upsert keyed on it, such as `PutFunctionEventInvokeConfig`) may remove it,
  * given the other surviving records naming the same slot. The rules of
  * {@link sharedPolicyTarget}, over the whole property bag:
@@ -95,10 +96,11 @@ export function sharedSlot(
   resourceType: string,
   logicalId: string,
   physicalId: string,
-  deletedProperties: Record<string, unknown> | undefined
+  deletedProperties: Record<string, unknown> | undefined,
+  sameSlot: (record: ResourceState) => boolean = () => true
 ): SharedSlot {
   const holding = otherSurvivingRecordsOfType(resourceType, logicalId).filter(
-    ([, record]) => record.physicalId === physicalId
+    ([, record]) => record.physicalId === physicalId && sameSlot(record)
   );
   if (holding.length === 0) return { kind: 'delete' };
   for (const [holder, record] of holding) {
@@ -134,12 +136,15 @@ export async function settleSharedSlot(input: {
   deletedProperties: Record<string, unknown> | undefined;
   putBack: (properties: Record<string, unknown>) => Promise<void>;
   logger: { info(message: string): void; warn(message: string): void };
+  /** Narrows the same-id holders where the id is not a lossless key. */
+  sameSlot?: (record: ResourceState) => boolean;
 }): Promise<'delete' | 'left' | 'restored' | 'conflict'> {
   const slot = sharedSlot(
     input.resourceType,
     input.logicalId,
     input.physicalId,
-    input.deletedProperties
+    input.deletedProperties,
+    input.sameSlot
   );
   const { label, logicalId } = input;
   switch (slot.kind) {

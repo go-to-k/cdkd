@@ -349,6 +349,17 @@ describe('AWS::SNS::TopicPolicy delete with a surviving record of the same topic
     expect(sentCommands(snsSend, 'SetTopicAttributesCommand')).toHaveLength(0);
   });
 
+  it('leaves the topic when the survivor is recorded under a policy name, reading its Topics (#7372)', async () => {
+    const records = {
+      TPolA: record(type, 'MyStack-TPolA-1A2B3C', props(DOC)),
+      TPolB: record(type, TOPIC, props(DOC)),
+    };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      new SNSTopicPolicyProvider().delete('TPolB', TOPIC, type, props(DOC))
+    );
+    expect(sentCommands(snsSend, 'SetTopicAttributesCommand')).toHaveLength(0);
+  });
+
   it("puts the survivor's document back when it differs and was written earlier", async () => {
     const records = { TPolA: record(type, TOPIC, props(DOC)), TPolB: record(type, TOPIC, props(OTHER_DOC)) };
     const result = await withStackRecords(replayStackRecordsView(records), () =>

@@ -42,6 +42,7 @@ import {
   isSnsTopicArnList,
   splitTopicArns,
   listedTopics,
+  writtenTopicArns,
   canonicalJson,
   arnPartition,
   canonicalPolicy,
@@ -336,14 +337,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     // failed create's mark is always that shape, so it never widens. Any
     // other id (a policy NAME) falls back to the literal topic ARNs its
     // Topics lists.
-    const topicArns = named.every((arn) => isSnsTopicArn(arn))
-      ? named
-      : [
-          ...new Set([
-            ...named.filter((arn) => isSnsTopicArn(arn)),
-            ...listedTopics(properties ?? {}),
-          ]),
-        ];
+    const topicArns = writtenTopicArns(physicalId, properties ?? {});
     // Refuse before any write when nothing is addressable: returning normally
     // reads as DELETED, and the policy may still be on its topics.
     if (topicArns.length === 0) {
@@ -652,10 +646,10 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       logicalId,
       resourceType,
       deletedDocument,
+      // go-to-k/cdkd#7372: a holder whose id is a policy NAME wrote the topics
+      // its Topics lists, as the delete reads its own written set.
       written: (r) =>
-        typeof r.physicalId === 'string'
-          ? splitTopicArns(r.physicalId).filter((arn) => isSnsTopicArn(arn))
-          : [],
+        typeof r.physicalId === 'string' ? writtenTopicArns(r.physicalId, r.properties ?? {}) : [],
       partition: () => Promise.resolve(arnPartition(topicArn)),
       putBack: (document, holder) =>
         this.resetTopicPolicy(

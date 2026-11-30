@@ -37,7 +37,8 @@ import { shouldRetainResource, type ResourceState } from '../types/state.js';
  *   `docs/_generated/held-key-creates.md`): the deletes of a Listener, an
  *   ECS service, an EventInvokeConfig, an AnomalyDetector, a VPN gateway
  *   attachment, a route propagation, a listener certificate, a group
- *   membership, and a Cloud Control record.
+ *   membership, a subnet's network ACL association, and a Cloud Control
+ *   record.
  * - `AWS::IAM::Role` / `AWS::IAM::Group` deletes that may strip their holders
  *   (`stack-own-holders.ts`, go-to-k/cdkd#6808): the stack's own instance
  *   profiles and member users, the only holders they remove.

@@ -530,9 +530,35 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
       deletedProperties: properties,
       putBack: async (held) => {
         const log = this.operationSinks(context?.maskSecrets, []);
-        await this.lambdaClient.send(
-          new PutFunctionEventInvokeConfigCommand(this.buildPutInput(held, log))
+        assertRegionMatch(
+          await this.lambdaClient.config.region(),
+          context?.expectedRegion,
+          resourceType,
+          logicalId,
+          physicalId
         );
+        try {
+          await this.lambdaClient.send(
+            new PutFunctionEventInvokeConfigCommand(this.buildPutInput(held, log))
+          );
+        } catch (error) {
+          const cause = error instanceof Error ? error : undefined;
+          const thrown = this.wrapCaughtError(
+            log.mask,
+            error,
+            (text) =>
+              new ProvisioningError(
+                `Failed to delete Lambda EventInvokeConfig ${logicalId}: putting back the surviving record's configuration: ${text}`,
+                resourceType,
+                logicalId,
+                physicalId,
+                cause
+              )
+          );
+          throw error instanceof Error && error.name.includes('NotFound')
+            ? markNotGone(thrown)
+            : thrown;
+        }
       },
       logger: this.logger,
     });

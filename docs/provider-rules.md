@@ -736,6 +736,22 @@ document earlier has that document put back instead of the slot cleared; one
 whose document is redacted in state is reported and left (issue
 [#7371](https://github.com/go-to-k/cdkd/issues/7371)).
 
+Every SDK provider's create is classified by what it does on such a held key
+— refuses, adopts the same physical id, upserts under another id, or always
+makes a new object — in the generated
+[held-key create table](_generated/held-key-creates.md); a new provider fails
+CI until it has a row, and one whose create lands on a held object names the
+guard its delete uses (issue
+[#7372](https://github.com/go-to-k/cdkd/issues/7372)):
+
+| Kind of create | Types | What the delete leaves |
+| --- | --- | --- |
+| Same object, same id | Listener, ECS service (same cluster), VPN gateway attachment | the object a surviving record names |
+| Upsert keyed on the id | Lambda EventInvokeConfig, CloudWatch AnomalyDetector | the slot, or the surviving record's settings put back |
+| Member added | VPN route propagation, listener certificate, IAM group membership | each member a surviving record adds |
+| Subnet association | SubnetNetworkAclAssociation | the subnet on the ACL a surviving record declares |
+| Cloud Control | any type | a resource whose identifier another surviving Cloud Control record carries |
+
 `S3BucketProvider.assertExistingBucketRegion` is the create-side twin of
 `assertRegionMatch`. It reads the bucket's region from the
 `x-amz-bucket-region` header on the 409 itself — no extra call, no extra IAM —

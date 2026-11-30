@@ -344,7 +344,9 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
         const holder = held.get(certificateKey(listenerArn, certificateArn));
         if (holder !== undefined) {
           this.logger.info(
-            safeMsg`ListenerCertificate ${logicalId}: ${holder} of this stack also adds ${certificateArn} to the listener, so it was left in place`
+            maskerOrIdentity(context?.maskSecrets)(
+              safeMsg`ListenerCertificate ${logicalId}: ${holder} of this stack also adds ${certificateArn} to the listener, so it was left in place`
+            )
           );
           continue;
         }
