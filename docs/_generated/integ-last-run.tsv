@@ -204,6 +204,7 @@ ecs-fargate	2026-11-29T10:22:09Z	PASS	426	verify.sh	rc ok, orph clean; #7208 ful
 ecs-gateway-role-propagation	2026-11-29T12:52:37Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-service-circuit-breaker-rollback	2026-11-29T10:48:51Z	PASS	160	verify.sh	rc ok, orph clean; own state bucket (cdkd rollback), #7278
+ecs-service-default-desired-count	2026-11-30T08:06:53Z	PASS	411	verify.sh	rc ok, orph clean
 ecs-service-gateway-connectors	2026-11-28T19:04:50Z	PASS	672	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 ecs-service-update-props	2026-11-29T10:48:51Z	PASS	967	verify.sh	rc ok, orph clean; #7278 ECS service update path
 ecs-taskdef-tags-launch-type	2026-11-29T11:40:40Z	PASS	143	verify.sh	rc ok, orph clean; #7208 full sweep
