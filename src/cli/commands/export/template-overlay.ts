@@ -6,7 +6,7 @@ import { type ImportPlanEntry } from './plan-types.js';
 import { plainOrNotShown, quotedOrNotShown, rowIdent, showRecordValue } from './render.js';
 import {
   omittedFromPhase1,
-  renderPhase1ReferenceRefusal,
+  phase1ReferenceRefusalMessage,
   renderPhase1Substitution,
   substitutePhase1References,
   type Phase1Substitution,
@@ -140,9 +140,9 @@ function withPhase1References(
     isOmitted
   );
   if (outcome.refusals.length > 0) {
-    const type = typeof r['Type'] === 'string' ? r['Type'] : '';
+    const resourceType = typeof r['Type'] === 'string' ? r['Type'] : '';
     throw new Error(
-      outcome.refusals.map((refusal) => renderPhase1ReferenceRefusal(refusal, type)).join('\n')
+      phase1ReferenceRefusalMessage(outcome.refusals.map((x) => ({ ...x, resourceType })))
     );
   }
   if (outcome.substitutions.length === 0) return resource;

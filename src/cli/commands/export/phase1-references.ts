@@ -84,6 +84,16 @@ function isIntrinsic(value: unknown): boolean {
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
 }
 
+/**
+ * A list element that may resolve to nothing (`Fn::If` choosing
+ * `AWS::NoValue`, or `AWS::NoValue` itself), shifting the recorded list's
+ * indexes against the template's.
+ */
+function mayVanish(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  return Object.hasOwn(value, 'Fn::If') || value['Ref'] === 'AWS::NoValue';
+}
+
 /** Every `${X}` / `${X.attr}` placeholder of an `Fn::Sub` string, `${!...}` literals excepted. */
 function subPlaceholders(text: string): Phase1Reference[] {
   const out: Phase1Reference[] = [];
@@ -210,8 +220,8 @@ interface WalkOutcome {
  * intrinsic that reads an omitted resource replaced by the recorded value at
  * the same position. An object descends key by key; a list descends element
  * by element only when the record holds a list of the same length and no
- * element is itself an intrinsic (an `Fn::If` element may have resolved to
- * nothing and shifted the record's indexes), else it is replaced whole.
+ * element may have resolved to nothing ({@link mayVanish}), else it is
+ * replaced whole.
  */
 export function substitutePhase1References(
   logicalId: string,
@@ -261,7 +271,7 @@ export function substitutePhase1References(
         recorded.present &&
         Array.isArray(list) &&
         list.length === template.length &&
-        !template.some(isIntrinsic)
+        !template.some(mayVanish)
       ) {
         return template.map((item, i) =>
           walk(item, { present: true, value: list[i] }, [...path, i])
@@ -306,13 +316,13 @@ function renderReference(ref: Phase1Reference): string {
     : `${rowIdent(ref.target)}.${displayIdent(ref.attribute)}`;
 }
 
+/** A refusal beside the template `Type` of its resource. */
+export type TypedPhase1ReferenceRefusal = Phase1ReferenceRefusal & { resourceType: string };
+
 /** One line per refusal, for the plan's refusal block. */
-export function renderPhase1ReferenceRefusal(
-  refusal: Phase1ReferenceRefusal,
-  resourceType: string
-): string {
+export function renderPhase1ReferenceRefusal(refusal: TypedPhase1ReferenceRefusal): string {
   return (
-    `  - ${rowIdent(refusal.logicalId)} (${rowIdent(resourceType)}): ` +
+    `  - ${rowIdent(refusal.logicalId)} (${rowIdent(refusal.resourceType)}): ` +
     `${renderPropertyPath(refusal.path)} reads ` +
     `${refusal.references.map(renderReference).join(', ')}, which the phase-1 IMPORT template ` +
     `leaves out, and cdkd cannot write the recorded value in its place: ${refusal.reason}`
@@ -350,10 +360,10 @@ export function phase1ReferenceRefusals(
   importedLogicalIds: readonly string[],
   records: Records,
   nestedRowLogicalIds: readonly string[] = []
-): Array<Phase1ReferenceRefusal & { resourceType: string }> {
+): TypedPhase1ReferenceRefusal[] {
   const resources = template['Resources'];
   if (!isPlainObject(resources)) return [];
-  const out: Array<Phase1ReferenceRefusal & { resourceType: string }> = [];
+  const out: TypedPhase1ReferenceRefusal[] = [];
   const judge = (logicalIds: readonly string[], kept: ReadonlySet<string>): void => {
     const isOmitted = omittedFromPhase1(template, kept);
     for (const logicalId of logicalIds) {
@@ -378,11 +388,11 @@ export function phase1ReferenceRefusals(
 
 /** The refusal block {@link phase1ReferenceRefusals} found, as one error message. */
 export function phase1ReferenceRefusalMessage(
-  refusals: ReadonlyArray<Phase1ReferenceRefusal & { resourceType: string }>
+  refusals: readonly TypedPhase1ReferenceRefusal[]
 ): string {
   return (
     `${refusals.length} property reference(s) block migration:\n` +
-    refusals.map((r) => renderPhase1ReferenceRefusal(r, r.resourceType)).join('\n') +
+    refusals.map(renderPhase1ReferenceRefusal).join('\n') +
     '\nThe phase-1 IMPORT template cannot name a resource phase 2 creates, so cdkd writes the ' +
     'value its state records there instead, and it cannot here. Remove the reference from the ' +
     'resource (or pass the value another way, such as a parameter or a dynamic reference), ' +

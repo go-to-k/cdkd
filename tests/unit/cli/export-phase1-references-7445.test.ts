@@ -125,7 +125,9 @@ describe('the phase-1 template writes the recorded value for a reference to an o
         resourceType: 'AWS::Lambda::Function',
         properties: {
           Environment: { Variables: { SUB: 'arn:a/x', DOT: 'a', BOUND: 'v' } },
-          Layers: ['layer-a', 'pol'],
+          // A recorded neighbour that differs shows the list was walked
+          // element by element, not replaced whole.
+          Layers: ['layer-a-recorded', 'pol'],
         },
       },
     });
@@ -238,7 +240,7 @@ describe('a position cdkd cannot write is refused before the lock', () => {
       references: [{ target: 'Deployment', attribute: 'DestinationBucketArn' }],
       reason: 'cdkd state records no value at this position',
     });
-    const message = phase1ReferenceRefusalMessage([{ ...refusal, resourceType: 'AWS::Lambda::Function' }]);
+    const message = phase1ReferenceRefusalMessage([refusal]);
     expect(message).toContain(
       'Fn (AWS::Lambda::Function): Environment.Variables.BUCKET reads Deployment.DestinationBucketArn'
     );
@@ -304,6 +306,30 @@ describe('a position cdkd cannot write is refused before the lock', () => {
     expect(
       refuse(credential, records({ KEY: 'k' })).reason
     ).toBe('the attribute is credential-bearing');
+  });
+
+  it("when the referenced resource's identifier is a credential", () => {
+    const t = {
+      Resources: {
+        Site: { Type: 'AWS::S3::Bucket', Properties: {} },
+        Handle: { Type: 'AWS::CloudFormation::WaitConditionHandle', Properties: {} },
+        Fn: {
+          Type: 'AWS::Lambda::Function',
+          Properties: { Environment: { Variables: { URL: { Ref: 'Handle' } } } },
+        },
+      },
+    };
+    const rec = records(
+      { URL: 'https://signal.example/x?Signature=abc' },
+      {
+        Handle: {
+          physicalId: 'https://signal.example/x?Signature=abc',
+          resourceType: 'AWS::CloudFormation::WaitConditionHandle',
+          properties: {},
+        },
+      }
+    );
+    expect(refuse(t, rec).reason).toBe("the referenced resource's identifier is a credential");
   });
 
   it('when the referenced resource has no record', () => {
