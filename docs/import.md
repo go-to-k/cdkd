@@ -194,6 +194,12 @@ resource in AWS with your template before you rely on the record.
 A resource your code added after the last deploy has nothing in the deployed
 template, so it records your current properties, as before.
 
+A nested stack row records its deployed `TemplateURL` too. When your code
+changed the nested stack after the last deploy, the row shows as an update in
+the next `cdkd diff`, and `cdkd deploy` runs the nested stack, as the next
+`cdk deploy` would have. Pass `--recursive` to `cdkd diff` to see the nested
+stack's own changes.
+
 #### A resource your code removed after the last `cdk deploy`
 
 The CloudFormation stack still holds such a resource, and the next `cdk deploy`

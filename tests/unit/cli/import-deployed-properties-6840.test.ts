@@ -293,7 +293,7 @@ describe('overlayDeployedProperties', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("keeps a nested-stack row's synthesized Properties", () => {
+  it("records a nested-stack row's DEPLOYED Properties, so a child changed since is an UPDATE (#7402)", () => {
     const nested = (url: string) => ({
       Type: 'AWS::CloudFormation::Stack',
       Properties: { TemplateURL: url },
@@ -305,7 +305,8 @@ describe('overlayDeployedProperties', () => {
       log,
       'S'
     );
-    expect(out.template.Resources['Child']!.Properties).toEqual({ TemplateURL: 'synth' });
+    expect(out.template.Resources['Child']!.Properties).toEqual({ TemplateURL: 'deployed' });
+    expect(out.overlaid.has('Child')).toBe(true);
   });
 
   it('keeps the synthesized Properties and WARNS when the type changed', () => {

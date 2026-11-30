@@ -6,7 +6,7 @@ import {
   type CloudFormationClient,
 } from '@aws-sdk/client-cloudformation';
 import { parseCfnTemplate } from '../../yaml-cfn.js';
-import { NESTED_STACK_RESOURCE_TYPE, cfnFailureText } from '../retire-cfn-stack.js';
+import { cfnFailureText } from '../retire-cfn-stack.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
@@ -505,12 +505,16 @@ export function deployedPropertiesBlocker(
  * resource's `Properties` replaced by the ones `deployedTemplate` holds for the
  * same logical id. Pure apart from the log lines; neither input is mutated.
  *
+ * An `AWS::CloudFormation::Stack` row records its DEPLOYED properties too
+ * (go-to-k/cdkd#7402): its `TemplateURL` names the child template's content,
+ * so when the code changed the child after the last deploy the row diffs as an
+ * UPDATE and the next deploy runs the child, as the next `cdk deploy` would
+ * update the nested stack. Recording the synthesized one made the row
+ * `NO_CHANGE`, and the deploy never reached the child's changes.
+ *
  * Kept as the synthesized properties, by design:
  *  - a resource the deployed template does not hold (it was added to the code
  *    after the last deploy, so nothing in AWS is CloudFormation's for it);
- *  - an `AWS::CloudFormation::Stack` row: its properties are the child's
- *    template location and parameters, and a migrated child records its own
- *    resources' deployed properties in its own state;
  *  - a resource whose type changed, or whose deployed properties
  *    {@link deployedPropertiesBlocker} cannot vouch for — both WARNED, naming
  *    the resource, because the record then claims the synthesized
@@ -535,7 +539,6 @@ export function overlayDeployedProperties(
     // Own-key writes: a logical id is template text, and `__proto__` assigned
     // with `=` would become the bag's prototype.
     defineOwnKey(resources, logicalId, resource);
-    if (resource.Type === NESTED_STACK_RESOURCE_TYPE) continue;
     if (!hasOwn(deployedResources, logicalId)) continue;
     const deployed = deployedResources[logicalId] as Partial<TemplateResource> | null;
     if (deployed === null || typeof deployed !== 'object') continue;

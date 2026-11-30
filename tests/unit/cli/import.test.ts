@@ -1063,7 +1063,7 @@ describe('cdkd import', () => {
     }
   });
 
-  it("records a nested child's properties from the CHILD's deployed template, and the parent's nested row from the synthesized one (#6840)", async () => {
+  it("records a nested child's properties from the CHILD's deployed template, and the parent's nested row from the parent's (#6840, #7402)", async () => {
     const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-'));
     try {
       const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
@@ -1143,7 +1143,9 @@ describe('cdkd import', () => {
       ][];
       const parent = saves.find((c) => c[0] === 'P')!;
       const child = saves.find((c) => c[0] === 'P~Child')!;
-      expect(parent[2].resources['Child']!.properties['TemplateURL']).toBe('synth-url');
+      // go-to-k/cdkd#7402: the deployed location, so a child the code changed
+      // since is an UPDATE the next deploy runs (as the next cdk deploy would).
+      expect(parent[2].resources['Child']!.properties['TemplateURL']).toBe('deployed-url');
       expect(child[2].resources['ChildPolicy']!.properties['Description']).toBe('deployed');
       // The child's dispatch reads the deployed definition too.
       const childCall = childImport.mock.calls.find((c) => c[0].logicalId === 'ChildPolicy');

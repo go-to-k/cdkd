@@ -332,7 +332,7 @@ echo "[verify] step 4 ok: state records the four removed resources and the neste
 echo "[verify] step 5: cdkd diff shows the four removals"
 set +e
 (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} diff "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --json) > "${WORK}/diff1.json" 2>"${WORK}/diff1.err"
+  --state-bucket "${STATE_BUCKET}" --recursive --json) > "${WORK}/diff1.json" 2>"${WORK}/diff1.err"
 DIFF_RC=$?
 set -e
 DIFF1="$(python3 -c '
@@ -411,7 +411,7 @@ if [ "${STATE2_TYPES}" != "AWS::CloudFormation::Stack AWS::SNS::Topic AWS::SQS::
 fi
 set +e
 (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} diff "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --json) > "${WORK}/diff2.json" 2>"${WORK}/diff2.err"
+  --state-bucket "${STATE_BUCKET}" --recursive --json) > "${WORK}/diff2.json" 2>"${WORK}/diff2.err"
 set -e
 DIFF2_COUNT="$(python3 -c '
 import json, sys
