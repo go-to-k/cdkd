@@ -359,7 +359,7 @@ export function migrationNoEchoSources(
       ...noEchoParameterNamesOf(deployedTemplate),
     ]),
     attributeIsNoEcho: (logicalId, attribute) => {
-      for (const resources of rows) {
+      for (const [index, resources] of rows.entries()) {
         if (!hasOwn(resources, logicalId)) continue;
         const row = resources[logicalId] as { Type?: unknown; Properties?: unknown } | null;
         if (row === null || typeof row !== 'object') continue;
@@ -372,7 +372,8 @@ export function migrationNoEchoSources(
         }
         if (!hasOwn(properties as Record<string, unknown>, attribute)) continue;
         // A cycle between rows reads nothing more.
-        const key = JSON.stringify([logicalId, attribute]);
+        // Per template: the other template's row is read too (either declares it).
+        const key = JSON.stringify([index, logicalId, attribute]);
         const verdict = known.get(key);
         if (verdict === true) return true;
         if (verdict === false || visiting.has(key)) continue;
@@ -418,10 +419,12 @@ function isIntrinsicNode(node: object): boolean {
  * `Fn::If` condition) and an `Fn::Sub` string's `${...}` variables. What a
  * deployed bag could hold a pasted-in secret as.
  */
+const UNREADABLE = '\u0000unreadable';
+
 function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0): Set<string> {
   if (depth > 256) {
     // Fail-closed: a bag too deep to read holds a literal no other bag does.
-    out.add('\u0000unreadable');
+    out.add(UNREADABLE);
     return out;
   }
   if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') {
@@ -460,8 +463,11 @@ function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0
 
 /** Whether `deployed` holds a literal `synth` does not. */
 function holdsNewLiteral(deployed: unknown, synth: unknown): boolean {
+  const held = literalStringsOf(deployed);
+  // A deployed bag too deep to read may hold anything (fail-closed).
+  if (held.has(UNREADABLE)) return true;
   const known = literalStringsOf(synth);
-  for (const literal of literalStringsOf(deployed)) if (!known.has(literal)) return true;
+  for (const literal of held) if (!known.has(literal)) return true;
   return false;
 }
 
@@ -473,8 +479,9 @@ function holdsNewLiteral(deployed: unknown, synth: unknown): boolean {
  *  - a string spelling a dynamic reference, unless `deployed` spells one too;
  *  - an intrinsic reading a `NoEcho` source (go-to-k/cdkd#7431), where the
  *    deployed node there holds a literal string the synthesized one does not
- *    and reads no `NoEcho` source itself (a `Fn::Join` around the same
- *    custom-resource attribute is template text, not a pasted secret); or
+ *    and is not itself an intrinsic reading a `NoEcho` source (a `Fn::Join`
+ *    around the same custom-resource attribute is template text, not a
+ *    pasted secret; a plain object beside such a read is not); or
  *    where nothing is deployed there (a renamed key, a shifted list) and the
  *    deployed parent holds such a literal: under a key the code no longer
  *    spells, or anywhere in a list or a parent of another kind.
@@ -501,7 +508,7 @@ function secretDowngradePath(
     readsNoEcho(synth) &&
     deployed !== undefined &&
     !isDeepStrictEqual(synth, deployed) &&
-    !readsMigrationNoEchoSource(deployed, sources) &&
+    !readsNoEcho(deployed) &&
     holdsNewLiteral(deployed, synth)
   ) {
     return { path: path || '(the whole bag)', kind: 'noecho' };

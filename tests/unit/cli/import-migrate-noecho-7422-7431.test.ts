@@ -121,6 +121,21 @@ describe('echoing attributes read through a cycle (#7422, review round 1)', () =
   });
 });
 
+describe('an echoing attribute either template feeds from a NoEcho source (#7422, review round 3)', () => {
+  it('masks a row reading it when only the DEPLOYED row reads the source', () => {
+    const parameters = { Parameters: { Secret: { Type: 'String', NoEcho: true } } };
+    const plan = planDeployedOnlyResources(
+      tpl({ Ssm: { Type: 'AWS::SSM::Parameter', Properties: { Value: 'plain' } } }, parameters),
+      tpl({
+        Ssm: { Type: 'AWS::SSM::Parameter', Properties: { Value: { Ref: 'Secret' } } },
+        Gone: { Type: 'AWS::SNS::Topic', Properties: { TopicName: { 'Fn::GetAtt': ['Ssm', 'Value'] } } },
+      }),
+      new Map([['Gone', SECRET]])
+    );
+    expect(plan.adoptable.map((r) => [r.logicalId, r.idFromSecret])).toEqual([['Gone', true]]);
+  });
+});
+
 describe('the deployed overlay over a NoEcho source (#7431)', () => {
   const base = tpl(
     {
@@ -256,6 +271,29 @@ describe('the deployed overlay over a NoEcho source (#7431)', () => {
         base
       )
     ).toBe('the synthesized properties read a NoEcho value at N where the deployed ones hold something else');
+  });
+
+  it('refuses a literal beside a NoEcho read in a deployed object where the code reads the source', () => {
+    expect(
+      deployedPropertiesBlocker(
+        { V: { A: { Ref: 'DbPassword' }, B: SECRET } },
+        { V: { 'Fn::Sub': '${DbPassword}' } },
+        base,
+        base
+      )
+    ).toBe('the synthesized properties read a NoEcho value at V where the deployed ones hold something else');
+  });
+
+  it('refuses a deployed bag too deep to scan even when the synthesized one is too', () => {
+    let deployedValue: unknown = SECRET;
+    let synthValue: unknown = { Ref: 'DbPassword' };
+    for (let i = 0; i < 300; i++) {
+      deployedValue = { 'Fn::Join': ['', [deployedValue]] };
+      synthValue = { 'Fn::Join': ['', [synthValue]] };
+    }
+    expect(deployedPropertiesBlocker({ N: deployedValue }, { N: synthValue }, base, base)).toBe(
+      'the synthesized properties read a NoEcho value at N where the deployed ones hold something else'
+    );
   });
 
   it("keeps a nested-stack row's synthesized Parameters, warned, when the deployed row passed a literal", () => {
