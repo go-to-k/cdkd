@@ -96,7 +96,12 @@ export async function assertNoForeignInlinePolicy(args: {
       }
       // Anything else (a throttle, a 5xx) is left to the engine's retry, as a
       // put failure is; nothing was sent, so the attempt is no evidence.
-      throw markRefusedBeforeApplying(markHolderReadFailure(error));
+      // Unless an earlier put of this dispatch may have landed: its bag is the
+      // next deploy's only evidence of that write.
+      const readFailure = markHolderReadFailure(error);
+      throw getPriorAttempts(logicalId)?.possiblyLanded() === true
+        ? readFailure
+        : markRefusedBeforeApplying(readFailure);
     }
     const held = read.value;
     if (held === ABSENT) continue;

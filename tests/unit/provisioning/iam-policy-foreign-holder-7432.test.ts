@@ -167,6 +167,19 @@ describe('AWS::IAM::Policy create on a held inline-policy name (go-to-k/cdkd#743
     expect(lookup.possiblyLanded()).toBe(false);
     expect(error.message).not.toContain('already exists');
 
+    // After a put of this dispatch that may have landed, the bag stays evidence.
+    mockSend.mockReset();
+    answer({
+      'ext-role': Object.assign(new Error('Rate exceeded'), {
+        name: 'Throttling',
+        $metadata: { httpStatusCode: 400 },
+      }),
+    });
+    const landedLookup = priorAttemptLookup('P', () => Promise.resolve([]));
+    landedLookup.notePossiblyLanded();
+    const landedError = await withPriorAttempts(landedLookup, () => createError());
+    expect(isRefusedBeforeApplying(landedError, 'P')).toBe(false);
+
     // An ambiguous-looking read failure is still not a write that may have landed.
     mockSend.mockReset();
     answer({ 'ext-role': Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }) });
