@@ -38,6 +38,7 @@ describe('credentialAttributeLeavesOf (go-to-k/cdkd#7388)', () => {
         'UserPoolClient.ClientSecret': 'client-secret-value-0123456789',
         Nested: { Password: 'nested-password-value', PasswordPolicy: 'strict' },
         ClientSecrets: ['client-secret-in-a-list-0001'],
+        SecretArn: ['arn:aws:secretsmanager:us-east-1:1:secret:list-AbC'],
       },
     };
     expect(credentialAttributeLeavesOf(record).sort()).toEqual(

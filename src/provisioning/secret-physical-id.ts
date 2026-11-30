@@ -212,7 +212,7 @@ export function credentialAttributeLeavesOf(record: unknown): string[] {
       const credential = typed || isSensitiveAttributeName(path);
       if (credential && value.length >= floor && value !== '***') leaves.push(value);
     } else if (Array.isArray(value)) {
-      // An element keeps its list's path, so `SecretArns` stays an ARN list.
+      // An element keeps its list's path: an index would defeat the `Arn` / `Id` suffix of a list named `SecretArn`.
       for (const v of value) pending.push({ path, value: v, typed });
     } else if (value !== null && typeof value === 'object') {
       for (const [k, v] of Object.entries(value))
