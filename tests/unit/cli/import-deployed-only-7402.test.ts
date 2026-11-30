@@ -68,7 +68,7 @@ describe('planDeployedOnlyResources', () => {
       {
         logicalId: 'Topic',
         physicalId: 'arn:aws:sns:us-east-1:111122223333:t',
-        shownPhysicalId: 'arn:aws:sns:us-east-1:111122223333:t',
+        idFromSecret: false,
         resource: {
           Type: 'AWS::SNS::Topic',
           Properties: {
@@ -170,7 +170,7 @@ describe('planDeployedOnlyResources', () => {
         logicalId: 'Stage',
         resourceType: 'AWS::SNS::Topic',
         physicalId: 't',
-        shownPhysicalId: 't',
+        idFromSecret: false,
         reason: 'the synthesized template now declares a parameter of that name',
       },
     ]);
@@ -214,7 +214,7 @@ describe('planDeployedOnlyResources: DependsOn and malformed rows', () => {
         logicalId: 'NoType',
         resourceType: '(none)',
         physicalId: 'x',
-        shownPhysicalId: 'x',
+        idFromSecret: false,
         reason: 'its deployed definition has no Type',
       },
     ]);
@@ -260,7 +260,7 @@ describe('settleDeployedOnly', () => {
         logicalId: 'Sub',
         resourceType: 'AWS::SNS::Subscription',
         physicalId: 's',
-        shownPhysicalId: 's',
+        idFromSecret: false,
         reason: 'they reference Topic, which the synthesized template does not declare',
       },
     ]);
@@ -326,7 +326,7 @@ describe('removedFromCodeNote', () => {
       logicalId: 'T',
       resource: { Type: 'AWS::SNS::Topic' },
       physicalId: 't',
-      shownPhysicalId: 't',
+      idFromSecret: false,
     };
     const imported: ImportRow = { logicalId: 'T', resourceType: 'AWS::SNS::Topic', outcome: 'imported', physicalId: 't' };
     const notFound: ImportRow = {
@@ -609,8 +609,8 @@ describe('the printed physical id (round 4)', () => {
         ['Plain', 'arn:aws:sns:us-east-1:1:plain'],
       ])
     );
-    const shown = Object.fromEntries(plan.adoptable.map((r) => [r.logicalId, r.shownPhysicalId]));
-    expect(shown).toEqual({ Dyn: '***', NoEcho: '***', Plain: 'arn:aws:sns:us-east-1:1:plain' });
+    const masked = Object.fromEntries(plan.adoptable.map((r) => [r.logicalId, r.idFromSecret]));
+    expect(masked).toEqual({ Dyn: true, NoEcho: true, Plain: false });
 
     const warn = vi.fn();
     const rows: ImportRow[] = plan.adoptable.map((r) => ({

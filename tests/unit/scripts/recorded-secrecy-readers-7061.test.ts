@@ -1085,6 +1085,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'asks whether a mask sits OUTSIDE the noEchoLeaves coordinates, which no provenance field answers',
   },
+  'src/cli/commands/import/deployed-only.ts#idReadsSecret#valueMentionsDynamicReference(properties)': {
+    count: 1,
+    why: 'a CloudFormation deployed template row, not a record: no provenance field is in hand (go-to-k/cdkd#7402)',
+  },
   'src/cli/commands/import/stack-state.ts#reimportedAttributes#holdsMaskLeaf(attributes[key])': { count: 1, why: BOTH },
   'src/cli/commands/import/stack-state.ts#withDeclaredNoEchoMasked#holdsMaskLeaf(attributes[name])': { count: 1, why: INVERSE },
   'src/cli/commands/import/stack-state.ts#noEchoAttributeNamesCarried#holdsMaskLeaf(attributes[name])': { count: 1, why: BOTH },

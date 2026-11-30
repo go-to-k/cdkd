@@ -5,8 +5,9 @@ import { defineOwnKey } from '../../../utils/own-keys.js';
 import { shouldRetainResource } from '../../../types/state/helpers.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { deployedPropertiesBlocker, referencedTargets } from './deployed-properties.js';
-import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho.js';
+import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
 import { recordKey } from './deployed-only-cross-stack.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../types/resource.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -36,8 +37,8 @@ export interface DeployedOnlyResource {
   /** Its deployed definition, as the migration records it. */
   resource: TemplateResource;
   physicalId: string;
-  /** How a line prints `physicalId` ({@link shownPhysicalIdOf}). */
-  shownPhysicalId: string;
+  /** A line prints `physicalId` as the mask ({@link idReadsSecret}). */
+  idFromSecret: boolean;
   /**
    * The deployed template carries cdkd's injected Retain on every row (a re-run
    * after an earlier migration's Retain update), so the recorded `Retain` may
@@ -51,8 +52,8 @@ export interface BlockedDeployedOnlyResource {
   logicalId: string;
   resourceType: string;
   physicalId: string;
-  /** How a line prints `physicalId` ({@link shownPhysicalIdOf}). */
-  shownPhysicalId: string;
+  /** A line prints `physicalId` as the mask ({@link idReadsSecret}). */
+  idFromSecret: boolean;
   reason: string;
 }
 
@@ -73,21 +74,17 @@ function section(template: CloudFormationTemplate, name: string): Record<string,
 }
 
 /**
- * How a line names a deployed-only resource's physical id: `***` when its
- * deployed properties read a dynamic reference or a `NoEcho` parameter (its
- * name may be built from either, and CloudFormation's id spells it resolved),
- * otherwise as {@link displayPhysicalId} prints it.
+ * Whether a line must print a deployed-only resource's physical id as the
+ * mask: its deployed properties read a dynamic reference or a `NoEcho`
+ * parameter, so its name may be built from either, and CloudFormation's id
+ * spells it resolved. Otherwise a line prints it as {@link displayPhysicalId}
+ * does.
  */
-function shownPhysicalIdOf(
-  resourceType: string,
-  physicalId: string,
-  properties: unknown,
-  noEchoParameters: ReadonlySet<string>
-): string {
-  const readsSecret =
-    mentionsDynamicReference(JSON.stringify(properties ?? {})) ||
-    [...referencedTargets(properties)].some((target) => noEchoParameters.has(target));
-  return readsSecret ? '***' : String(displayPhysicalId(resourceType, physicalId));
+function idReadsSecret(properties: unknown, noEchoParameters: ReadonlySet<string>): boolean {
+  return (
+    valueMentionsDynamicReference(properties) ||
+    [...referencedTargets(properties)].some((target) => noEchoParameters.has(target))
+  );
 }
 
 /**
@@ -172,12 +169,7 @@ export function planDeployedOnlyResources(
     if (row === null || typeof row !== 'object' || Array.isArray(row)) continue;
     const deployed = row as Partial<TemplateResource> & Record<string, unknown>;
     const resourceType = typeof deployed.Type === 'string' ? deployed.Type : '';
-    const shownPhysicalId = shownPhysicalIdOf(
-      resourceType,
-      physicalId,
-      deployed.Properties,
-      noEchoParameters
-    );
+    const idFromSecret = idReadsSecret(deployed.Properties, noEchoParameters);
     if (resourceType === 'AWS::CDK::Metadata' || resourceType === NESTED_STACK_RESOURCE_TYPE) {
       continue;
     }
@@ -186,7 +178,7 @@ export function planDeployedOnlyResources(
         logicalId,
         resourceType: '(none)',
         physicalId,
-        shownPhysicalId,
+        idFromSecret,
         reason: 'its deployed definition has no Type',
       });
       continue;
@@ -196,7 +188,7 @@ export function planDeployedOnlyResources(
         logicalId,
         resourceType,
         physicalId,
-        shownPhysicalId,
+        idFromSecret,
         reason: 'the synthesized template now declares a parameter of that name',
       });
       continue;
@@ -215,7 +207,7 @@ export function planDeployedOnlyResources(
       logicalId,
       resource,
       physicalId,
-      shownPhysicalId,
+      idFromSecret,
       ...(injected && { policyMayBeInjected: true as const }),
     });
   }
@@ -240,7 +232,7 @@ export function planDeployedOnlyResources(
         logicalId,
         resourceType: candidate.resource.Type,
         physicalId: candidate.physicalId,
-        shownPhysicalId: candidate.shownPhysicalId,
+        idFromSecret: candidate.idFromSecret,
         reason: blocker,
       });
       changed = true;
@@ -306,7 +298,7 @@ export function withRemovedFromCodeNote(row: ImportRow, entry: DeployedOnlyResou
       ...row,
       note: removedFromCodeNote(entry),
       deployedOnly: true,
-      ...(entry.shownPhysicalId === '***' && { physicalIdShown: '***' }),
+      ...(entry.idFromSecret && { physicalIdShown: SECRET_MASK }),
     };
   }
   return { ...row, reason: `removed from the code; ${UNADOPTED_REASON[row.outcome]}` };
@@ -360,7 +352,7 @@ export function settleDeployedOnly(
         logicalId,
         resourceType: candidate.resource.Type,
         physicalId: candidate.physicalId,
-        shownPhysicalId: candidate.shownPhysicalId,
+        idFromSecret: candidate.idFromSecret,
         reason: blocker,
       });
       changed = true;
@@ -436,25 +428,26 @@ export function warnUnadoptedDeployedOnly(
   alreadyWarned: Set<string> = new Set()
 ): number {
   const left: BlockedDeployedOnlyResource[] = [...plan.blocked];
-  for (const { logicalId, resource, physicalId, shownPhysicalId } of plan.adoptable) {
+  for (const { logicalId, resource, physicalId, idFromSecret } of plan.adoptable) {
     const row = rows.find((r) => r.logicalId === logicalId);
     if (row === undefined || row.outcome === 'imported') continue;
     left.push({
       logicalId,
       resourceType: resource.Type,
       physicalId,
-      shownPhysicalId,
+      idFromSecret,
       // Never the row's own reason: a not-found row's offers `--resource`,
       // which refuses a logical id the synthesized template does not declare.
       reason: UNADOPTED_REASON[row.outcome],
     });
   }
-  for (const { logicalId, resourceType, shownPhysicalId, reason } of left) {
+  for (const { logicalId, resourceType, physicalId, idFromSecret, reason } of left) {
     if (alreadyWarned.has(logicalId)) continue;
     alreadyWarned.add(logicalId);
     logger.warn(
       safeMsg`--migrate-from-cloudformation: ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}, ` +
-        safeMsg`${shownPhysicalId}) in ${stackLabel} was removed from the code ` +
+        safeMsg`${idFromSecret ? SECRET_MASK : String(displayPhysicalId(resourceType, physicalId))}) ` +
+        safeMsg`in ${stackLabel} was removed from the code ` +
         safeMsg`after the last 'cdk deploy', and cdkd cannot adopt it because ${reason}. The next 'cdk deploy' ` +
         `would have deleted it; after the CloudFormation stack is retired it stays in AWS, managed by ` +
         `neither CloudFormation nor cdkd. Delete it yourself if you no longer need it.`
