@@ -71,10 +71,9 @@ export function filterTemplateForImport(
   for (const [logicalId, resource] of Object.entries(original)) {
     const entry = allow.get(logicalId);
     if (!entry) continue;
-    filteredResources[logicalId] = overlayResourceIdentifierOnProperties(
-      resource,
-      entry,
-      warnOnRewrite
+    filteredResources[logicalId] = withoutDependsOnOutside(
+      overlayResourceIdentifierOnProperties(resource, entry, warnOnRewrite),
+      allow
     );
   }
 
@@ -89,6 +88,31 @@ export function filterTemplateForImport(
   delete result['Outputs'];
 
   return result;
+}
+
+/**
+ * The phase-1 copy of a resource without the `DependsOn` entries that name a
+ * resource the IMPORT template does not carry (go-to-k/cdkd#7434). CDK puts
+ * `DependsOn: [<Fn>ServiceRoleDefaultPolicy…]` on every Lambda function whose
+ * role was granted something, and that `AWS::IAM::Policy` (or a `Custom::*`
+ * resource) is created by phase 2, so CloudFormation refuses the IMPORT
+ * template with "Unresolved resource dependencies". Phase 2 submits the full
+ * template, which puts every entry back. The key is dropped when nothing is
+ * left; the template's own object is never mutated, since phase 2 reads it.
+ */
+function withoutDependsOnOutside(resource: unknown, kept: ReadonlyMap<string, unknown>): unknown {
+  if (!resource || typeof resource !== 'object' || Array.isArray(resource)) return resource;
+  const r = resource as Record<string, unknown>;
+  const dependsOn = r['DependsOn'];
+  if (dependsOn === undefined) return resource;
+  const names = Array.isArray(dependsOn) ? dependsOn : [dependsOn];
+  // A non-string entry is not a logical id CloudFormation could resolve
+  // either; it is left for CloudFormation to report, as before.
+  const remaining = names.filter((n) => typeof n !== 'string' || kept.has(n));
+  if (remaining.length === names.length) return resource;
+  const { DependsOn: _dropped, ...rest } = r;
+  if (remaining.length === 0) return rest;
+  return { ...rest, DependsOn: Array.isArray(dependsOn) ? remaining : remaining[0] };
 }
 
 /**

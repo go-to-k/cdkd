@@ -1,10 +1,13 @@
 import * as cdk from 'aws-cdk-lib';
+import * as path from 'node:path';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as apigwv2_integ from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import { Construct } from 'constructs';
 
@@ -195,6 +198,39 @@ export class ExportStack extends cdk.Stack {
       },
     });
 
+    // ── A granted Lambda and a BucketDeployment (go-to-k/cdkd#7434, #7435) ──
+    // `bucket.grantRead(worker)` gives the function's auto-created role a
+    // `WorkerServiceRoleDefaultPolicy` (an `AWS::IAM::Policy`, pre-deleted and
+    // re-CREATEd by phase 2), and CDK puts `DependsOn` on that policy onto the
+    // function: the phase-1 IMPORT template must drop it, or CloudFormation
+    // refuses it as an unresolved dependency (#7434). The BucketDeployment's
+    // handler has the same shape. Its `Custom::CDKBucketDeployment` is
+    // CREATEd by phase 2 and copies its asset from the location the template
+    // names (the CDK bootstrap bucket), so the export must publish the asset
+    // there before it changes anything — else phase 2 fails after the inline
+    // policies were removed (#7435). verify.sh step 4e asserts both the
+    // role's inline policy and the deployed object after the export.
+    const worker = new lambda.Function(this, 'Worker', {
+      runtime: lambda.Runtime.NODEJS_20_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => 1;'),
+    });
+    bucket.grantRead(worker);
+    new s3deploy.BucketDeployment(this, 'Site', {
+      sources: [s3deploy.Source.asset(path.join(import.meta.dirname, '..', 'site'))],
+      destinationBucket: bucket,
+      destinationKeyPrefix: 'site/',
+      // Its delete handler empties the prefix, so the CFn delete-stack at
+      // the end (and `cdkd destroy` on the dry-run arm) can delete the bucket.
+      retainOnDelete: false,
+      // The handler runs on every deploy: a stack-owned group, not a leaked
+      // `/aws/lambda/*` one.
+      logGroup: new logs.LogGroup(this, 'SiteHandlerLogs', {
+        retention: logs.RetentionDays.ONE_DAY,
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      }),
+    });
+
     // ── HTTP API (composite-id splitters) ──
     // Minimal HttpApi → 1 ApiGwV2::Api (single-key import), 1
     // ApiGwV2::Stage ($default, composite import — issue #1772), 1
@@ -347,6 +383,7 @@ export class ExportStack extends cdk.Stack {
     // sibling stack here, so the scan returns empty — exercises the
     // empty-case path).
     new cdk.CfnOutput(this, 'BucketName', { value: bucket.bucketName });
+    new cdk.CfnOutput(this, 'WorkerRoleName', { value: worker.role!.roleName });
     new cdk.CfnOutput(this, 'TopicArn', { value: topic.topicArn });
     new cdk.CfnOutput(this, 'HttpApiUrl', { value: httpApi.apiEndpoint });
     // Surfaces the CfnParameter value so the synth template references

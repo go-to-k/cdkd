@@ -660,6 +660,44 @@ for lid in sorted(deleted):
     fi
     echo "[verify] step 4d ok: CreatedDate unchanged (${STAGE_CREATED_AFTER})"
 
+    # go-to-k/cdkd#7434 / #7435: the granted Worker function's role holds its
+    # inline policy again (phase 2 re-CREATEd it after the pre-delete), and the
+    # BucketDeployment's object exists (phase 2's Custom::CDKBucketDeployment
+    # copied the asset from the location the template names, which the export
+    # published to first). Before #7434 the export refused at phase 1 on the
+    # Worker's DependsOn; before #7435 phase 2 failed on the asset copy and left
+    # the role with no inline policy at all.
+    echo "[verify] step 4e: the Worker role's inline policy and the deployed object exist (go-to-k/cdkd#7434, #7435)"
+    if ! OUTPUTS_JSON="$(aws cloudformation describe-stacks --stack-name "${CFN_STACK}" --region "${REGION}" \
+      --query 'Stacks[0].Outputs' --output json)"; then
+      echo "[verify] FAIL: could not read the CFn stack outputs (probe failed, result undetermined)"
+      exit 1
+    fi
+    WORKER_ROLE="$(node -e 'const o=JSON.parse(process.argv[1])||[];const r=o.find((x)=>x.OutputKey==="WorkerRoleName");process.stdout.write(r?r.OutputValue:"")' "${OUTPUTS_JSON}")"
+    SITE_BUCKET="$(node -e 'const o=JSON.parse(process.argv[1])||[];const r=o.find((x)=>x.OutputKey==="BucketName");process.stdout.write(r?r.OutputValue:"")' "${OUTPUTS_JSON}")"
+    if [ -z "${WORKER_ROLE}" ] || [ -z "${SITE_BUCKET}" ]; then
+      echo "[verify] FAIL: the CFn stack outputs lack WorkerRoleName / BucketName (got '${WORKER_ROLE}' / '${SITE_BUCKET}')"
+      exit 1
+    fi
+    if ! WORKER_POLICIES="$(aws iam list-role-policies --role-name "${WORKER_ROLE}" --query 'PolicyNames' --output text)"; then
+      echo "[verify] FAIL: could not list ${WORKER_ROLE}'s inline policies (probe failed, result undetermined)"
+      exit 1
+    fi
+    if [ -z "${WORKER_POLICIES}" ] || [ "${WORKER_POLICIES}" = "None" ]; then
+      echo "[verify] FAIL: role ${WORKER_ROLE} has NO inline policy after the export (go-to-k/cdkd#7435)"
+      exit 1
+    fi
+    if ! aws s3api head-object --bucket "${SITE_BUCKET}" --key site/index.html --region "${REGION}" >/dev/null; then
+      echo "[verify] FAIL: s3://${SITE_BUCKET}/site/index.html is missing after the export (go-to-k/cdkd#7435)"
+      exit 1
+    fi
+    # Sentinel: the export announced the asset publish (its wording is what this greps).
+    if ! grep -qE "Publishing [0-9]+ asset\(s\) of 'CdkdExportExample' to the locations its template references" /tmp/verify-export.log; then
+      echo "[verify] FAIL: the export log does not show the asset publish before phase 1 (log wording changed?)"
+      exit 1
+    fi
+    echo "[verify] step 4e ok: ${WORKER_ROLE} holds ${WORKER_POLICIES}; site/index.html deployed"
+
     echo "[verify] step 5: verify cdkd state is GONE"
     STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
     assert_gone "cdkd state still present at s3://${STATE_BUCKET}/${STATE_KEY}" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"

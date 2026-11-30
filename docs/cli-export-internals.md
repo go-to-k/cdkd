@@ -178,6 +178,22 @@ while phase 2 re-attaches the policy to the principals the template names.
 The pre-delete is fatal on failure, because phase 2 would otherwise collide
 with the still-present AWS resource.
 
+### Putting the policies back
+
+Before each per-principal delete, the pre-delete reads the inline policy's live
+document (`Get{Role,User,Group}Policy`, URL-decoded) into a journal. A denied
+read falls back to the recorded `PolicyDocument` unless it holds the redaction
+mask or a `{{resolve:...}}` reference; with neither, the pre-delete stops before
+that delete. A principal that does not hold the policy journals nothing.
+
+When a later pre-delete or phase 2 fails, cdkd replays the journal with
+`Put{Role,User,Group}Policy`, each put independent of the others. After a
+phase-2 failure it first polls `DescribeStacks` until the status is neither
+`*_IN_PROGRESS` nor `UPDATE_FAILED` (at most 30 minutes): the rollback deletes
+the policies CloudFormation created under the same names, so a put during it
+would be undone. A stack still changing, or one that reached `UPDATE_COMPLETE`
+after all, is left alone. The single-stack and nested paths share this code.
+
 ## Nested-stack changesets
 
 cdkd walks the cdkd state tree recursively and submits one IMPORT changeset per
