@@ -59,6 +59,8 @@ describe('ECS Service DesiredCount default on create (#7365)', () => {
   it.each([
     ['omitted', {}, 1],
     ['omitted, explicit REPLICA strategy', { SchedulingStrategy: 'REPLICA' }, 1],
+    // CloudFormation reads a null property as absent.
+    ['null', { DesiredCount: null }, 1],
     ['declared 0', { DesiredCount: 0 }, 0],
     ['declared 3', { DesiredCount: 3 }, 3],
   ])('sends desiredCount when DesiredCount is %s', async (_label, extra, expected) => {

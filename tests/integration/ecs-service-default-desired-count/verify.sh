@@ -9,7 +9,7 @@
 # Phases:
 #   1. Deploy. Assert the synthesized service declares no DesiredCount
 #      (sentinel: the fixture still exercises the omitted case) and the live
-#      service was created with desiredCount 1.
+#      service was created with desiredCount 1, and `cdkd diff --fail` is clean.
 #   2. Set the desired count to 2 out of band (as Application Auto Scaling
 #      would), then deploy a new task definition revision with DesiredCount
 #      still omitted. Assert the service moved to the new revision and kept 2.
@@ -140,6 +140,13 @@ COUNT_P1="${SHAPE_P1%%|*}"
 TD_P1="${SHAPE_P1#*|}"
 if [ "${COUNT_P1}" != "1" ]; then
   echo "FAIL: a service created without DesiredCount must start at CloudFormation's default 1, got '${COUNT_P1}'" >&2
+  exit 1
+fi
+# The record keeps the template's bag (no DesiredCount), so the unchanged
+# template diffs clean: the default sent on create is not a change.
+if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" --fail \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
+  echo "FAIL: cdkd diff reports a change for the unchanged template after the create" >&2
   exit 1
 fi
 
