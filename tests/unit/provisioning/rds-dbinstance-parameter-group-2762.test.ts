@@ -424,6 +424,88 @@ describe('RDSProvider DBInstance DBParameterGroupName (go-to-k/cdkd#2762)', () =
       expect(sleeps).toBe(1);
     });
 
+    describe('storage-optimization (go-to-k/cdkd#7399)', () => {
+      afterEach(() => {
+        delete process.env['CDKD_FULL_WAIT'];
+      });
+
+      // A storage change in the same update holds the instance in
+      // `storage-optimization` for hours; RDS serves meanwhile.
+      const growStorage = () =>
+        update(
+          { ...BASE, DBParameterGroupName: 'pg-a', AllocatedStorage: '25' },
+          { ...BASE, DBParameterGroupName: 'pg-a' }
+        );
+
+      it('a group applying a dynamic edit settles in-sync during storage-optimization, with no reboot', async () => {
+        arm([
+          read('pg-a', 'applying', 'modifying'),
+          read('pg-a', 'applying', 'modifying'),
+          read('pg-a', 'in-sync', 'storage-optimization'),
+        ]);
+        await growStorage();
+        expect(modify()).toMatchObject({ AllocatedStorage: 25 });
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(0);
+        expect(sleeps).toBe(1);
+      });
+
+      it('a reboot applied during storage-optimization counts as applied', async () => {
+        arm([
+          read('pg-a', 'pending-reboot', 'storage-optimization'),
+          read('pg-a', 'pending-reboot', 'storage-optimization'),
+          read('pg-a', 'in-sync', 'storage-optimization'),
+        ]);
+        await growStorage();
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(1);
+        expect(sleeps).toBe(0);
+      });
+
+      it('a swapped group is settled, rebooted and applied while the instance stays in storage-optimization (measured: it returns there after the reboot)', async () => {
+        arm([
+          read('pg-a', 'in-sync', 'modifying'),
+          read('pg-b', 'pending-reboot', 'storage-optimization'),
+          read('pg-b', 'in-sync', 'storage-optimization'),
+        ]);
+        await update(
+          { ...BASE, DBParameterGroupName: 'pg-b', AllocatedStorage: '25' },
+          { ...BASE, DBParameterGroupName: 'pg-a' }
+        );
+        expect(modify()).toMatchObject({ DBParameterGroupName: 'pg-b', AllocatedStorage: 25 });
+        expect(order().filter((name) => name !== 'DescribeDBInstancesCommand')).toEqual([
+          'ModifyDBInstanceCommand',
+          'RebootDBInstanceCommand',
+        ]);
+        expect(sleeps).toBe(0);
+      });
+
+      it('--full-wait waits for `available`, as CloudFormation does', async () => {
+        process.env['CDKD_FULL_WAIT'] = 'true';
+        arm([
+          read('pg-a', 'applying', 'modifying'),
+          read('pg-a', 'in-sync', 'storage-optimization'),
+          read('pg-a', 'in-sync', 'storage-optimization'),
+          read('pg-a', 'in-sync'),
+        ]);
+        await growStorage();
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(0);
+        expect(sleeps).toBe(2);
+      });
+
+      it('--full-wait also waits for `available` after the reboot', async () => {
+        process.env['CDKD_FULL_WAIT'] = 'true';
+        arm([
+          read('pg-a', 'pending-reboot'),
+          read('pg-a', 'pending-reboot'),
+          read('pg-a', 'in-sync', 'storage-optimization'),
+          read('pg-a', 'in-sync', 'storage-optimization'),
+          read('pg-a', 'in-sync'),
+        ]);
+        await growStorage();
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(1);
+        expect(sleeps).toBe(2);
+      });
+    });
+
     it('a terminal status during the wait fails the update at once', async () => {
       arm([read('pg-b', 'applying', 'incompatible-parameters')]);
       await expect(

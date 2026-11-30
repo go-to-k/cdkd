@@ -603,7 +603,8 @@ export async function modifyReplicaAfterCreate(
   });
   const group = properties['DBParameterGroupName'];
   if (typeof group === 'string' && group !== '') {
-    await this.rebootForPendingParameterGroup(logicalId, dbInstanceIdentifier, group, false);
+    // go-to-k/cdkd#7399: `available` only, like the arm below.
+    await this.rebootForPendingParameterGroup(logicalId, dbInstanceIdentifier, group, false, false);
   } else if (process.env['CDKD_NO_WAIT'] !== 'true') {
     await this.waitForInstanceAvailable(
       logicalId,

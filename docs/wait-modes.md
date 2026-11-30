@@ -51,14 +51,16 @@ Take a stack with a NAT gateway and a CloudFront distribution:
 - With `--full-wait`, the deploy also waits until the distribution is
   `Deployed`, as CloudFormation does.
 
-The default skips three waits: a CloudFront distribution propagating to the
+The default skips four waits: a CloudFront distribution propagating to the
 edge, which takes 3 to 15 minutes, a Multi-AZ RDS DB cluster optimizing its
 storage after an instance class or storage change, which can take hours while
-the cluster already serves on its new class and storage, and a Route 53 change
+the cluster already serves on its new class and storage, an RDS DB instance
+optimizing its storage while its parameter group settles or reboots, and a Route 53 change
 propagating to every DNS server, which takes 30 to 80 seconds. With `--full-wait`,
 raise that cluster's limit for a long optimization, such as
 `--resource-timeout AWS::RDS::DBCluster=6h`: the wait otherwise ends at the
-90-minute limit and fails the update. Every other wait stays in the
+90-minute limit and fails the update. Raise `AWS::RDS::DBInstance` the same way
+for an instance. Every other wait stays in the
 default, because a later step needs the finished resource or because the wait
 is how a failure gets reported.
 

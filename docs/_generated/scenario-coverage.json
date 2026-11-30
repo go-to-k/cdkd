@@ -2799,6 +2799,11 @@
       "scenarios": []
     },
     {
+      "name": "rds-dbinstance-param-group-storage-optimization",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rds-dbinstance-processor-features",
       "annotated": false,
       "scenarios": []
@@ -4775,6 +4780,7 @@
     "rds-dbinstance-backup-replication",
     "rds-dbinstance-charset-timezone",
     "rds-dbinstance-getatt-attributes",
+    "rds-dbinstance-param-group-storage-optimization",
     "rds-dbinstance-processor-features",
     "rds-dbinstance-snapshot-restore",
     "rds-express-cluster",

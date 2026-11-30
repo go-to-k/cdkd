@@ -120,14 +120,16 @@ export class RDSProviderBase {
     logicalId: string,
     physicalId: string,
     sentGroup: string | undefined,
-    caRotationRestarts: boolean
+    caRotationRestarts: boolean,
+    acceptStorageOptimization: boolean
   ): Promise<DBInstance> {
     return rebootForPendingParameterGroup.call(
       this,
       logicalId,
       physicalId,
       sentGroup,
-      caRotationRestarts
+      caRotationRestarts,
+      acceptStorageOptimization
     );
   }
   waitForInstanceState(
