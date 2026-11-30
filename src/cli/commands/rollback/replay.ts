@@ -36,6 +36,7 @@ import {
 } from '../../../deployment/nested-child-journal.js';
 import { withSkipPrefix, withStackScope } from '../../../provisioning/resource-name.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
+import { recordForReplay } from './first-deploy-record.js';
 import {
   nameScopeOf,
   retiredAfterRollback,
@@ -92,8 +93,6 @@ import {
   stackRegionShown,
   stackRegionIsPlain,
   stackRegionDescribedNote,
-  safe,
-  safeStack,
   safeRoleArn,
   displacedOpLabel,
   failedOpsToReplay,
@@ -266,26 +265,23 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       (message) => logger.warn(message),
       (message) => logger.info(message)
     );
-    if (!stateData) {
-      throw new Error(
-        `Rollback journal exists for ${safeStack(stackName)} (${safe(region)}) but its state.json is missing ` +
-          // Rendered SEGMENT BY SEGMENT, not as one pre-joined string: this
-          // key is the operator's only route to the record the sentence says
-          // is corrupted, and joining first put the whole path under the
-          // 255-code-point identifier default -- cutting it mid-path for
-          // exactly the deep nested-stack names this file widens the cap for.
-          `(keys: ${safe(setup.prefix)}/${safeStack(stackName)}/${safe(region)}/state.json ` +
-          `and .../rollback-journal.json). ` +
-          `State appears corrupted — inspect the bucket manually.`
-      );
-    }
+    // go-to-k/cdkd#7421: a first deploy force-quit before its first save has
+    // only the journal; anything else without a record is refused as corrupted.
+    const record = await recordForReplay(
+      setup.stateBackend,
+      stateData,
+      journal,
+      stackName,
+      region,
+      setup.prefix
+    );
     // go-to-k/cdkd#1710: before the plan and every replay, so a proven
     // failed-CREATE orphan later activity may own is skipped with a warning,
     // never deleted. A non-array `orphans` is refused below
     // (`refuseMalformedOrphans`) before anything acts on this verdict.
     demoteSupersededOrphans(
       journal.segments,
-      Array.isArray(stateData.state.orphans) ? stateData.state.orphans : []
+      Array.isArray(record.state.orphans) ? record.state.orphans : []
     );
     // Issue #3754: a nested child whose OWN deploy failed in a segment's run
     // left its completed ops in its journal, and only `--revert-failed`
@@ -323,7 +319,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         }
       }
     }
-    const baseState = stateData.state;
+    const baseState = record.state;
     // `cdkd rollback` replays journal segments and SAVES after each one, and
     // a spread of a null bag yields `{}` silently -- so without this the
     // command would replace an unreadable resource map with a well-formed
@@ -358,7 +354,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       baseState,
       stackName,
       region,
-      stateData.divergentBodyRegion,
+      record.divergentBodyRegion,
       // go-to-k/cdkd#4584: a plain rollback deletes them too.
       journal.segments
         .flatMap((seg) => seg.failedOperations ?? [])
@@ -441,8 +437,9 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       fn: () => Promise<T>
     ): Promise<T> =>
       withSkipPrefix(segment.skipPrefix ?? legacySkipPrefix(), () =>
-        withStackScope(nameScopeOf(stackName, stackInstanceId, stateData?.state), () =>
-          withCreateTokenLedger(createTokenLedger, fn)
+        withStackScope(
+          nameScopeOf(stackName, record.state.stackInstanceId ?? stackInstanceId, record.state),
+          () => withCreateTokenLedger(createTokenLedger, fn)
         )
       );
 
@@ -550,7 +547,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     // conflict we re-read the fresh ETag and retry once (mirrors the deploy
     // engine's post-rollback save) so a single transient blip cannot cascade
     // every remaining op into a 412. `afterOp` therefore never throws.
-    let currentEtag = stateData.etag;
+    let currentEtag = record.etag;
     const saveState = async (): Promise<void> => {
       // Once a save declined a divergent rewrite, no later op's save may land
       // on that record either. Not left to the stale ETag alone: an explicit

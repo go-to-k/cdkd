@@ -1110,6 +1110,11 @@
       "scenarios": []
     },
     {
+      "name": "deploy-first-force-quit",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "deploy-force-quit-rollback",
       "annotated": false,
       "scenarios": []
@@ -4621,6 +4626,7 @@
     "custom-resource-service-token-change",
     "datasync-location-role",
     "depends-on-flip",
+    "deploy-first-force-quit",
     "deploy-force-quit-rollback",
     "destroy-cr-provider-log-group",
     "destroy-failed-delete-keeps-dependencies",

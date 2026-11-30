@@ -240,9 +240,7 @@ export const nestedCaptureOrders = new AsyncLocalStorage<WeakMap<object, number>
  * runs at `deploy-engine.ts`'s worst moment: after every resource has been
  * created in AWS, before the final `saveState`, with the S3 lock held and its
  * heartbeat pushing `expiresAt` forward. An unbounded wait there costs a deploy
- * its state and its lock, and on a FIRST deploy (`currentEtag` undefined, so
- * the incremental saves were no-ops) every created resource becomes invisible
- * to cdkd. Nothing else bounds it: `withRetry` caps ATTEMPTS not duration, no
+ * its final state save and its lock. Nothing else bounds it: `withRetry` caps ATTEMPTS not duration, no
  * `requestTimeout` is configured, and `withResourceDeadline` wraps
  * `provisionResourceBody` — which does bound the resource path, property
  * resolution included, but not the outputs pass. So once a rejection is

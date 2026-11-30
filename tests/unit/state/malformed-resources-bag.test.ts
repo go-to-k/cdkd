@@ -307,6 +307,8 @@ const ROLLBACK_ORDER = [
   'options.ts',
   'guards.ts',
   'command.ts',
+  // go-to-k/cdkd#7421: the record `replay.ts` replays over, split out ahead of its first read.
+  'first-deploy-record.ts',
   'replay.ts',
   'deferred-readers.ts',
   'preview.ts',
