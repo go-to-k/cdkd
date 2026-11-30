@@ -354,7 +354,7 @@ on the others the API documentation names the same default or none.
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PubliclyAccessible` | PubliclyAccessible | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BacktrackWindow` | BacktrackWindow | (documented) |  |
-| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | 1 | #7366: a point-in-time restore inherits the source's setting; the CFn docs' 1 describes a plain create (documentation reading 2026-11-30, not measured) |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | 1 | #7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30) |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
 | AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.MonitoringInterval` | MonitoringInterval | (documented) |  |
@@ -388,28 +388,28 @@ on the others the API documentation names the same default or none.
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.MonitoringInterval` | MonitoringInterval | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.PerformanceInsightsKMSKeyId` | PerformanceInsightsKMSKeyId | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | (documented) |  |
-| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.Port` | Port | (documented) | #7366: a read replica inherits the source's port; the CFn docs' engine default describes a plain create (documentation reading 2026-11-30, not measured) |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.Port` | Port | (documented) | #7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30) |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.ReplicaMode` | ReplicaMode | (documented) | #7366: the API names no default; RDS creates an Oracle replica open-read-only when the mode is omitted, the CFn docs' default (documentation reading 2026-11-30, not measured) |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.SourceDBInstanceIdentifier` | SourceDBInstanceIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.AvailabilityZone` | AvailabilityZone | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) | #7366: a snapshot restore inherits the source's setting; the CFn docs' 1 describes a plain create (documentation reading 2026-11-30, not measured) |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) | #7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30) |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupTarget` | BackupTarget | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBName` | DBName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBSnapshotIdentifier` | DBSnapshotIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.Port` | Port | (documented) | #7366: a snapshot restore inherits the source's port; the CFn docs' engine default describes a plain create (documentation reading 2026-11-30, not measured) |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.Port` | Port | (documented) | #7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30) |
 | AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.AvailabilityZone` | AvailabilityZone | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) | #7366: a point-in-time restore inherits the source's setting; the CFn docs' 1 describes a plain create (documentation reading 2026-11-30, not measured) |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | (documented) | #7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30) |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupTarget` | BackupTarget | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBName` | DBName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.EngineLifecycleSupport` | EngineLifecycleSupport | (documented) |  |
-| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.Port` | Port | (documented) | #7366: a point-in-time restore inherits the source's port; the CFn docs' engine default describes a plain create (documentation reading 2026-11-30, not measured) |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.Port` | Port | (documented) | #7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30) |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier` | SourceDBInstanceIdentifier | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.StorageType` | StorageType | (documented) |  |
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.UseLatestRestorableTime` | UseLatestRestorableTime | (documented) |  |

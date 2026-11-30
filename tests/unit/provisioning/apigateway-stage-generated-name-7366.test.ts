@@ -65,6 +65,8 @@ describe('ApiGatewayProvider Stage create without StageName (#7366)', () => {
     expect(result.physicalId).toBe('prod');
   });
 
+  // Refused before the fix too. The Cloud Control route's fill treats `''` as
+  // unset (as for every rule type); CloudFormation's handling is unmeasured.
   it('a declared empty StageName is refused before any call', async () => {
     await expect(
       v13(() => new ApiGatewayProvider().create('S', TYPE, { ...BASE, StageName: '' }))

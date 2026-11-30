@@ -882,7 +882,7 @@ export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, s
   ],
   [
     'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BackupRetentionPeriod',
-    '#7366: a point-in-time restore inherits the source\'s setting; the CFn docs\' 1 describes a plain create (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
   ],
   [
     'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.Port',
@@ -890,7 +890,7 @@ export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, s
   ],
   [
     'AWS::RDS::DBInstance CreateDBInstanceReadReplica.Port',
-    '#7366: a read replica inherits the source\'s port; the CFn docs\' engine default describes a plain create (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
   ],
   [
     'AWS::RDS::DBInstance CreateDBInstanceReadReplica.ReplicaMode',
@@ -898,19 +898,19 @@ export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, s
   ],
   [
     'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod',
-    '#7366: a snapshot restore inherits the source\'s setting; the CFn docs\' 1 describes a plain create (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
   ],
   [
     'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.Port',
-    '#7366: a snapshot restore inherits the source\'s port; the CFn docs\' engine default describes a plain create (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
   ],
   [
     'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupRetentionPeriod',
-    '#7366: a point-in-time restore inherits the source\'s setting; the CFn docs\' 1 describes a plain create (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
   ],
   [
     'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.Port',
-    '#7366: a point-in-time restore inherits the source\'s port; the CFn docs\' engine default describes a plain create (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
   ],
 ]);
 
