@@ -405,6 +405,16 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
     legacy: { cloudControl: 'none' },
     notAdopted: true,
   },
+  // go-to-k/cdkd#7366: the SDK provider refused a stage without `StageName`
+  // (CloudFormation generates one), so it has no legacy SDK name to keep.
+  // CreateStage takes `[a-zA-Z0-9_-]` up to 128 characters (128 accepted, 129
+  // refused, measured 2026-12-01); the default `allowedPattern` emits a subset.
+  'AWS::ApiGateway::Stage': {
+    nameProperty: 'StageName',
+    options: { maxLength: 128 },
+    legacy: { cloudControl: 'none' },
+    notAdopted: true,
+  },
   // 1-64 characters of `[a-zA-Z0-9._-]`.
   'AWS::KinesisFirehose::DeliveryStream': {
     nameProperty: 'DeliveryStreamName',

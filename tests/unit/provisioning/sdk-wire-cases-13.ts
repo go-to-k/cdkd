@@ -354,9 +354,9 @@ const APIGW_STAGE_CASE: TypeCase = {
       },
       expectedRemovalThrows: {
         ...apigwRequired(
-          ['RestApiId', 'StageName', 'DeploymentId'],
+          ['RestApiId', 'DeploymentId'],
           'stage.ts',
-          /RestApiId, StageName, and DeploymentId are required for API Gateway Stage/
+          /RestApiId and DeploymentId are required for API Gateway Stage/
         ),
         ...TAG_THROWS(APIGW_ALL_DIRECTIONS, 2),
       },

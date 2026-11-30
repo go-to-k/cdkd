@@ -16,6 +16,9 @@
 #      clear), CanarySetting kept with PercentTraffic 10 -> 25 and the
 #      StageVariableOverrides key dropped (per-key remove). Assert each
 #      removal/change reached AWS and drift is clean.
+#   1b. A stage declaring no StageName (#7366) is created under a name
+#      generated from the stack name and logical id, through the SDK
+#      provider; phase 2 asserts the redeploy keeps that name.
 #   2b. Out-of-band ApiKeyRequired on the method and the stage's declared tag changed:
 #      drift reports both (#6696; the readbacks returned neither before).
 #   3. Destroy + assert the REST API, client certificate, and log group are
@@ -178,6 +181,31 @@ if [ -z "${CERT_ID_LIVE}" ]; then
 fi
 echo "    clientCertificateId delivered (${CERT_ID_LIVE})"
 
+# --- Phase 1b: a stage without StageName gets a generated name (#7366) --------
+# CloudFormation generates the name; cdkd refused the create before #7366
+# ("RestApiId, StageName, and DeploymentId are required"), so a pre-fix run
+# fails at the deploy above. The Ref output is the physical id.
+unnamed_stage_record() { # prints "<output name> <physicalId> <provisionedBy>"
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const r=(j.resources||{}).UnnamedStage||{};process.stdout.write([(j.outputs||{}).UnnamedStageName||"<none>",r.physicalId||"<none>",r.provisionedBy||"<absent>"].join(" "))})'
+}
+read -r UNNAMED_STAGE UNNAMED_PHYSICAL UNNAMED_BY <<<"$(unnamed_stage_record)"
+if ! [[ "${UNNAMED_STAGE}" =~ ^${STACK}-UnnamedStage-[0-9a-f]{12}$ ]]; then
+  echo "FAIL: issue #7366 — the unnamed stage's Ref is '${UNNAMED_STAGE}', not a name generated as ${STACK}-UnnamedStage-<12 hex>" >&2
+  exit 1
+fi
+if [ "${UNNAMED_PHYSICAL}" != "${UNNAMED_STAGE}" ] || [ "${UNNAMED_BY}" != "sdk" ]; then
+  echo "FAIL: issue #7366 — the unnamed stage's record is physicalId='${UNNAMED_PHYSICAL}' provisionedBy='${UNNAMED_BY}', expected '${UNNAMED_STAGE}' via sdk" >&2
+  exit 1
+fi
+UNNAMED_LIVE="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name "${UNNAMED_STAGE}" --query stageName --output text)" \
+  || { echo "FAIL: get-stage ${UNNAMED_STAGE} failed" >&2; exit 1; }
+if [ "${UNNAMED_LIVE}" != "${UNNAMED_STAGE}" ]; then
+  echo "FAIL: issue #7366 — get-stage returned '${UNNAMED_LIVE}', not '${UNNAMED_STAGE}'" >&2
+  exit 1
+fi
+echo "    unnamed stage created as ${UNNAMED_STAGE} via the SDK provider (issue #7366)"
+
 echo "==> Phase 1: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after deploy"
@@ -215,6 +243,16 @@ if [ -n "${CANARY_OVERRIDE_P2}" ]; then
   exit 1
 fi
 echo "    canary updated in place (percentTraffic=25, override key removed)"
+
+read -r UNNAMED_STAGE_P2 _ _ <<<"$(unnamed_stage_record)"
+if [ "${UNNAMED_STAGE_P2}" != "${UNNAMED_STAGE}" ]; then
+  echo "FAIL: issue #7366 — the redeploy moved the unnamed stage's name '${UNNAMED_STAGE}' -> '${UNNAMED_STAGE_P2}'" >&2
+  exit 1
+fi
+aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name "${UNNAMED_STAGE}" >/dev/null \
+  || { echo "FAIL: issue #7366 — the unnamed stage ${UNNAMED_STAGE} is gone after the redeploy" >&2; exit 1; }
+echo "    unnamed stage kept its generated name across the redeploy"
 
 echo "==> Phase 2: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
@@ -285,4 +323,4 @@ echo "    REST API, client certificate, and log group all gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — ApiGateway Stage backfilled props: create delivery, removal semantics (block remove + scalar clear + per-key remove), drift read-back, and destroy all verified"
+echo "[verify] PASS — ApiGateway Stage backfilled props: create delivery, unnamed stage generated name (#7366), removal semantics (block remove + scalar clear + per-key remove), drift read-back, and destroy all verified"

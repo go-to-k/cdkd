@@ -198,6 +198,8 @@ const LEGACY_DIVERGENT: Record<string, { sdk: string; cc: string | undefined }> 
   'AWS::Events::Archive': { sdk: 'MyStack-Resource', cc: undefined },
   // go-to-k/cdkd#7366: the SDK provider refused it; the handler named it.
   'AWS::Glue::Workflow': { sdk: 'MyStack-Resource', cc: undefined },
+  // go-to-k/cdkd#7366: the same, for an API Gateway stage.
+  'AWS::ApiGateway::Stage': { sdk: 'MyStack-Resource', cc: undefined },
 };
 
 /**
@@ -214,6 +216,8 @@ const SDK_NAMED_SINCE: readonly string[] = [
   'AWS::Lightsail::Alarm',
   // go-to-k/cdkd#7366: the same, for a Glue workflow.
   'AWS::Glue::Workflow',
+  // go-to-k/cdkd#7366: the same, for an API Gateway stage.
+  'AWS::ApiGateway::Stage',
 ];
 
 const sdkGeneratedTypes = [...Object.keys(OLD_SDK), ...SDK_NAMED_SINCE];
@@ -401,6 +405,7 @@ describe("a legacy stack's names do not move (#5095)", () => {
       'AWS::ServiceDiscovery::Service',
       'AWS::Events::Archive',
       'AWS::Glue::Workflow',
+      'AWS::ApiGateway::Stage',
       // go-to-k/cdkd#6555: Cloud Control only.
       'AWS::CloudWatch::MetricStream',
     ]) {
