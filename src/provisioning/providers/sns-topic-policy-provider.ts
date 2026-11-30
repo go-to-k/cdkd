@@ -490,13 +490,28 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     for (const topicArn of named) {
       // go-to-k/cdkd#7371: the failed create of a renamed construct wrote the
       // topic another surviving record holds.
-      const shared = await this.settleSharedTopic(
-        topicArn,
-        logicalId,
-        resourceType,
-        attempted.document,
-        context
-      );
+      let shared: Awaited<ReturnType<typeof this.settleSharedTopic>>;
+      try {
+        shared = await this.settleSharedTopic(
+          topicArn,
+          logicalId,
+          resourceType,
+          attempted.document,
+          context,
+          false
+        );
+      } catch (error) {
+        throw error instanceof ProvisioningError
+          ? error
+          : this.wrapOperationError(
+              'delete',
+              logicalId,
+              resourceType,
+              physicalId,
+              error,
+              context.maskSecrets
+            );
+      }
       if (shared === 'conflict') {
         mismatched = true;
         continue;
@@ -627,7 +642,9 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     logicalId: string,
     resourceType: string,
     deletedDocument: unknown,
-    context: DeleteContext | undefined
+    context: DeleteContext | undefined,
+    /** A failed create's entry has no state record to orphan. */
+    recordRemedy = true
   ): Promise<'clear' | 'left' | 'restored' | 'conflict'> {
     const holders = otherSurvivingRecordsOfType(resourceType, logicalId);
     if (holders.length === 0) return 'clear';
@@ -665,7 +682,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
         return 'restored';
       case 'conflict':
         this.logger.warn(
-          safeMsg`SNS topic policy ${logicalId}: topic ${topicArn} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the topic was neither reset nor put back: set it to what this stack declares by hand, then drop this record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+          safeMsg`SNS topic policy ${logicalId}: topic ${topicArn} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the topic was neither reset nor put back: set it to what this stack declares by hand${recordRemedy ? `, then drop this record with ${stateOrphanRecordRemedy(context, logicalId)}` : ''}.`
         );
         return 'conflict';
     }

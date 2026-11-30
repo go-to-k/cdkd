@@ -295,6 +295,31 @@ describe('AWS::SQS::QueuePolicy delete with a surviving record of the same queue
     expect(sentCommands(sqsSend, 'SetQueueAttributesCommand')).toHaveLength(0);
   });
 
+  it("puts the survivor's document back on a rollback's delete of a FAILED create with another document", async () => {
+    const records = { QPolA: record(type, Q1, props(OTHER_DOC)) };
+    const result = await withStackRecords(replayStackRecordsView(records), () =>
+      new SQSQueuePolicyProvider().delete('QPolB', Q1, type, props(DOC), {
+        failedCreateOrphan: true,
+      })
+    );
+    expect(result).not.toMatchObject({ outcome: 'skipped' });
+    const sent = sentCommands(sqsSend, 'SetQueueAttributesCommand') as Array<{
+      input: { Attributes: { Policy: string } };
+    }>;
+    expect(sent.map((c) => JSON.parse(c.input.Attributes.Policy))).toEqual([OTHER_DOC]);
+  });
+
+  it("writes nothing on a rollback's delete of a FAILED create when the survivor's document is masked", async () => {
+    const masked = { ...DOC, Statement: [{ ...DOC.Statement[0], Resource: '***' }] };
+    const records = { QPolA: record(type, Q1, props(masked)) };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      new SQSQueuePolicyProvider().delete('QPolB', Q1, type, props(DOC), {
+        failedCreateOrphan: true,
+      })
+    );
+    expect(sentCommands(sqsSend, 'SetQueueAttributesCommand')).toHaveLength(0);
+  });
+
   it('clears the queue when no other record holds it', async () => {
     const records = { QPolA: record(type, Q1, props(DOC)), QPolB: record(type, Q2, props(DOC)) };
     await withStackRecords(cleanupView(records, 'QPolA'), () =>
@@ -355,6 +380,30 @@ describe('AWS::SNS::TopicPolicy delete with a surviving record of the same topic
       })
     );
     expect(result).not.toMatchObject({ outcome: 'skipped' });
+    expect(sentCommands(snsSend, 'SetTopicAttributesCommand')).toHaveLength(0);
+  });
+
+  it("puts the survivor's document back on a rollback's delete of a FAILED create with another document", async () => {
+    const records = { TPolA: record(type, TOPIC, props(OTHER_DOC)) };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      new SNSTopicPolicyProvider().delete('TPolB', TOPIC, type, props(DOC), {
+        failedCreateOrphan: true,
+      })
+    );
+    const sent = sentCommands(snsSend, 'SetTopicAttributesCommand') as Array<{
+      input: { AttributeValue: string };
+    }>;
+    expect(sent.map((c) => JSON.parse(c.input.AttributeValue))).toEqual([OTHER_DOC]);
+  });
+
+  it("writes nothing on a rollback's delete of a FAILED create when the survivor's document is redacted", async () => {
+    const ref = { ...DOC, Statement: [{ ...DOC.Statement[0], Resource: '{{resolve:ssm:/x}}' }] };
+    const records = { TPolA: record(type, TOPIC, props(ref)) };
+    await withStackRecords(replayStackRecordsView(records), () =>
+      new SNSTopicPolicyProvider().delete('TPolB', TOPIC, type, props(DOC), {
+        failedCreateOrphan: true,
+      })
+    );
     expect(sentCommands(snsSend, 'SetTopicAttributesCommand')).toHaveLength(0);
   });
 

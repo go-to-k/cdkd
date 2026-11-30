@@ -469,13 +469,28 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     for (const queueUrl of named) {
       // go-to-k/cdkd#7371: the failed create of a renamed construct wrote the
       // queue another surviving record holds.
-      const shared = await this.settleSharedQueue(
-        queueUrl,
-        logicalId,
-        resourceType,
-        attempted.document,
-        context
-      );
+      let shared: Awaited<ReturnType<typeof this.settleSharedQueue>>;
+      try {
+        shared = await this.settleSharedQueue(
+          queueUrl,
+          logicalId,
+          resourceType,
+          attempted.document,
+          context,
+          false
+        );
+      } catch (error) {
+        throw error instanceof ProvisioningError
+          ? error
+          : this.wrapOperationError(
+              'delete',
+              logicalId,
+              resourceType,
+              physicalId,
+              error,
+              context.maskSecrets
+            );
+      }
       if (shared === 'conflict') {
         mismatched = true;
         continue;
@@ -597,7 +612,9 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     logicalId: string,
     resourceType: string,
     deletedDocument: unknown,
-    context: DeleteContext | undefined
+    context: DeleteContext | undefined,
+    /** A failed create's entry has no state record to orphan. */
+    recordRemedy = true
   ): Promise<'clear' | 'left' | 'restored' | 'conflict'> {
     const holders = otherSurvivingRecordsOfType(resourceType, logicalId);
     if (holders.length === 0) return 'clear';
@@ -634,7 +651,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
         return 'restored';
       case 'conflict':
         this.logger.warn(
-          safeMsg`SQS queue policy ${logicalId}: queue ${queueUrl} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the queue was neither cleared nor put back: set it to what this stack declares by hand, then drop this record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+          safeMsg`SQS queue policy ${logicalId}: queue ${queueUrl} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the queue was neither cleared nor put back: set it to what this stack declares by hand${recordRemedy ? `, then drop this record with ${stateOrphanRecordRemedy(context, logicalId)}` : ''}.`
         );
         return 'conflict';
     }
