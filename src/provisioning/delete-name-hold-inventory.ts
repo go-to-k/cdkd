@@ -638,7 +638,7 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
 
   // --- covered: a brief hold no reachable path collides with ---
   'AWS::SecretsManager::Secret': covered(
-    "the ordinary-create retry on 'scheduled for deletion' (the generic table in src/deployment/retryable-errors/patterns.ts). Name is the only create-only property, so no update replaces it under the same name; the delete-then-re-create paths (--recreate-via-cc-api / --recreate-via-sdk-provider, the --replace delete-first fallback) leave that text out of their retry on purpose (the exclusions in the same file), and a --recreate-via-cc-api --force-stateful-recreation of a named secret, deleted then re-created under the same name, succeeded (18.6 s, us-east-1, measured for #7424)",
+    "the ordinary-create retry on 'scheduled for deletion' (the generic table in src/deployment/retryable-errors/patterns.ts). Name is the only create-only property, so no update replaces it under the same name; the delete-then-re-create paths (--recreate-via-cc-api / --recreate-via-sdk-provider, the --replace delete-first fallback) leave that text out of their retry on purpose (the exclusions in the same file), yet both recreate flags on a named secret, deleted then re-created under the same name, succeeded (--recreate-via-cc-api 18.6 s, --recreate-via-sdk-provider 12.4 s, us-east-1, measured for #7424: the provider's create runs past the window); --replace is not reachable, as no in-place update of a secret is refused",
     'measured, us-east-1 (#7424): after DeleteSecret with ForceDeleteWithoutRecovery, a same-name CreateSecret was refused "already scheduled for deletion" for about 1-3 s, until DescribeSecret read not-found'
   ),
   'AWS::Lambda::EventSourceMapping': covered(
