@@ -191,7 +191,8 @@ unnamed_stage_record() { # prints "<output name> <physicalId> <provisionedBy>"
     || { echo "FAIL: issue #7366 — could not read the state file ${STATE_KEY}" >&2; exit 1; }
   printf '%s' "${state_json}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const r=(j.resources||{}).UnnamedStage||{};process.stdout.write([(j.outputs||{}).UnnamedStageName||"<none>",r.physicalId||"<none>",r.provisionedBy||"<absent>"].join(" "))})'
 }
-read -r UNNAMED_STAGE UNNAMED_PHYSICAL UNNAMED_BY <<<"$(unnamed_stage_record)"
+UNNAMED_REC="$(unnamed_stage_record)" || exit 1
+read -r UNNAMED_STAGE UNNAMED_PHYSICAL UNNAMED_BY <<<"${UNNAMED_REC}"
 if ! [[ "${UNNAMED_STAGE}" =~ ^${STACK}-UnnamedStage-[0-9a-f]{12}$ ]]; then
   echo "FAIL: issue #7366 — the unnamed stage's Ref is '${UNNAMED_STAGE}', not a name generated as ${STACK}-UnnamedStage-<12 hex>" >&2
   exit 1
@@ -247,7 +248,8 @@ if [ -n "${CANARY_OVERRIDE_P2}" ]; then
 fi
 echo "    canary updated in place (percentTraffic=25, override key removed)"
 
-read -r UNNAMED_STAGE_P2 _ _ <<<"$(unnamed_stage_record)"
+UNNAMED_REC_P2="$(unnamed_stage_record)" || exit 1
+read -r UNNAMED_STAGE_P2 _ _ <<<"${UNNAMED_REC_P2}"
 if [ "${UNNAMED_STAGE_P2}" != "${UNNAMED_STAGE}" ]; then
   echo "FAIL: issue #7366 — the redeploy moved the unnamed stage's name '${UNNAMED_STAGE}' -> '${UNNAMED_STAGE_P2}'" >&2
   exit 1
