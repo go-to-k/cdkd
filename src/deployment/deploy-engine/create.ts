@@ -14,6 +14,8 @@ import type { ProvisionCounts, ResourceOutcomeSignal } from '../deploy-engine.js
 import type { ProvisionedBy } from '../../provisioning/provider-registry.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
+import { customResourceStackIdFor } from './custom-resource-stack-id.js';
+import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
 import { resumeAbandonedCreate } from './resume-abandoned-create.js';
 import {
@@ -291,6 +293,8 @@ export async function provisionCreate(
     conditions,
     stateResources
   );
+  // go-to-k/cdkd#7400: a custom resource's request StackId, sent and recorded.
+  const customResourceStackId = await customResourceStackIdFor(engine, resourceType, stackName);
 
   // go-to-k/cdkd#3252: an earlier run's CREATE of this logical id that cdkd
   // stopped waiting for, and that completed in AWS, is TAKEN OVER instead of
@@ -358,6 +362,7 @@ export async function provisionCreate(
                 maskSecrets: createSecretMasker(createSecrets),
                 // go-to-k/cdkd#6309: which values keep their JSON type.
                 ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+                ...(customResourceStackId !== undefined && { customResourceStackId }),
               })
             )
           ),
@@ -432,6 +437,7 @@ export async function provisionCreate(
     ...templateAttrs,
     provisionedBy: createDecision.provisionedBy,
     ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+    ...customResourceStackIdField(customResourceStackId),
   };
   // go-to-k/cdkd#5511: state now holds the resource, so no failure after
   // this point journals it as an orphan.

@@ -25,6 +25,12 @@ import type { CompletedOperation } from '../../../src/deployment/rollback-execut
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
 const printed = vi.hoisted(() => ({ info: [] as string[], warn: [] as string[] }));
+// go-to-k/cdkd#7400: a custom resource's create builds its request StackId
+// from the account, which this file's stubbed AWS cannot name; not the subject.
+vi.mock('../../../src/deployment/deploy-engine/custom-resource-stack-id.js', () => ({
+  customResourceStackIdFor: vi.fn(async () => undefined),
+}));
+
 vi.mock('../../../src/utils/logger.js', async () => {
   const sink = (level: 'info' | 'warn') =>
     vi.fn((message: unknown) => {

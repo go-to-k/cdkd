@@ -68,6 +68,7 @@ export async function replaceCreateFirst(
     updateReplacePolicy,
     updateSecrets,
     typedPayloadLeaves,
+    customResourceStackId,
     lostWithParent,
     nameChange,
     awaitInService,
@@ -137,7 +138,8 @@ export async function replaceCreateFirst(
       updateReplacePolicy,
       oldDeleteRoute.provisionedBy,
       noEchoDeleteValues,
-      'the delete-first replacement'
+      'the delete-first replacement',
+      { typedPayloadLeaves, customResourceStackId }
     );
   }
   engine.logger.info(safeMsg`  Creating new ${logicalId}...`);
@@ -172,6 +174,7 @@ export async function replaceCreateFirst(
               replaceProvider.create(logicalId, resourceType, replaceProps, {
                 maskSecrets: createSecretMasker(updateSecrets),
                 ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+                ...(customResourceStackId !== undefined && { customResourceStackId }),
                 ...(awaitInService === true && { awaitInService: true }),
               })
             ),
@@ -417,7 +420,9 @@ export async function replaceCreateFirst(
       updateSecrets,
       updateReplacePolicy,
       oldDeleteRoute.provisionedBy,
-      noEchoDeleteValues
+      noEchoDeleteValues,
+      undefined,
+      { typedPayloadLeaves, customResourceStackId }
     );
   }
 
@@ -463,6 +468,7 @@ export async function replaceCreateFirst(
       replaceProvider,
       replaceProps,
       updateSecrets,
+      customResourceStackId,
     });
     if (updateReplacePolicy === 'Retain') {
       throw new CdkdError(
@@ -522,7 +528,9 @@ export async function replaceCreateFirst(
       updateSecrets,
       updateReplacePolicy,
       oldDeleteRoute.provisionedBy,
-      noEchoDeleteValues
+      noEchoDeleteValues,
+      undefined,
+      { typedPayloadLeaves, customResourceStackId }
     );
   }
 
@@ -623,6 +631,8 @@ async function retireCreatedAnother(
     replaceProvider: ResourceProvider;
     replaceProps: Record<string, unknown>;
     updateSecrets: Parameters<typeof withPrintingSecrets>[0];
+    /** go-to-k/cdkd#7400: the StackId the create was handed (no record yet). */
+    customResourceStackId?: string | undefined;
   }
 ): Promise<string> {
   const { logicalId, resourceType, currentResource, createResult } = input;
@@ -653,6 +663,7 @@ async function retireCreatedAnother(
         {
           expectedRegion: engine.stackRegion,
           recordedAttributes: createdAttributes,
+          recordedCustomResourceStackId: input.customResourceStackId,
           maskSecrets: createUnionSecretMasker([
             input.updateSecrets,
             secretNameBagFor(engine.secretsRun, logicalId),

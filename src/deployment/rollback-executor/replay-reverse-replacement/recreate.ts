@@ -112,6 +112,7 @@ export async function recreateOldResource(
           recordedNoEchoLeaves: current.noEchoLeaves,
           // go-to-k/cdkd#6309: a custom resource's Delete payload types.
           recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+          recordedCustomResourceStackId: current.customResourceStackId, // #7400
           // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
           maskSecrets: mask,
         }
@@ -161,7 +162,11 @@ export async function recreateOldResource(
                 op.logicalId,
                 oldType,
                 replayCreateProps(),
-                replayingStateCreateContext(secrets, prev.typedPayloadLeaves)
+                replayingStateCreateContext(
+                  secrets,
+                  prev.typedPayloadLeaves,
+                  prev.customResourceStackId
+                )
               )
             )
           ),
@@ -293,7 +298,11 @@ export async function recreateOldResource(
                 op.logicalId,
                 oldType,
                 replayCreateProps(),
-                replayingStateCreateContext(secrets, prev.typedPayloadLeaves)
+                replayingStateCreateContext(
+                  secrets,
+                  prev.typedPayloadLeaves,
+                  prev.customResourceStackId
+                )
               )
             )
           ),

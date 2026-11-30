@@ -50,9 +50,11 @@ a `StackId`), and an `Fn::GetAtt` whose value embeds the account.
   already exists. Then it warns and leaves that attribute out of the state
   record, and the create succeeds. The attribute is filled in the next time
   the resource is updated.
-- When a custom resource is being deleted, cdkd keeps asking STS for about 17
-  seconds. If STS still does not answer, the resource is reported as skipped
-  and its state record is kept.
+- A custom resource's update or delete sends the `StackId` its state record
+  holds, with no STS call. A record without one (created by an older cdkd)
+  needs the account: on a delete, cdkd keeps asking STS for about 17 seconds.
+  If STS still does not answer, the resource is reported as skipped and its
+  state record is kept.
 
 ## "not authorized to perform: sts:AssumeRole"
 

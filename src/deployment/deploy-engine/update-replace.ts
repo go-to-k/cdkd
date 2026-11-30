@@ -32,6 +32,8 @@ import {
   customResourcePayloadLeaves,
   customResourcePayloadLeavesField,
 } from './custom-resource-payload-leaves.js';
+import { customResourceStackIdFor } from './custom-resource-stack-id.js';
+import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 
 /** A branch of `provisionUpdate` (`update/provision-update.ts`), split out of it (#4350). */
 export async function updateByReplacement(
@@ -220,6 +222,8 @@ export async function updateByReplacement(
     engine.noEchoRun.noEchoConditions,
     stateResources
   );
+  // go-to-k/cdkd#7400: the new resource's request StackId, sent and recorded.
+  const customResourceStackId = await customResourceStackIdFor(engine, resourceType, stackName);
 
   // Order: property-driven replacement (immutable prop changed)
   // creates the NEW resource first so the old survives a CREATE
@@ -320,6 +324,7 @@ export async function updateByReplacement(
       deleteProperties: currentResource.properties,
       secrets: updateSecrets,
       typedPayloadLeaves,
+      customResourceStackId,
       change: nameChange,
       equalIdIsSameResource,
       snapshotPolicy: updateReplacePolicy,
@@ -346,6 +351,7 @@ export async function updateByReplacement(
       updateSecrets,
       recreateViaCcApi,
       typedPayloadLeaves,
+      customResourceStackId,
       // go-to-k/cdkd#6589: the records that still depend on the old resource
       // and whose template definition still references it, named if AWS
       // refuses its delete because something uses it.
@@ -383,6 +389,7 @@ export async function updateByReplacement(
       updateSecrets,
       lostWithParent,
       typedPayloadLeaves,
+      customResourceStackId,
       nameChange,
       // go-to-k/cdkd#6437: the old group goes only once the new one serves.
       awaitInService: policyReplacement === true,
@@ -439,6 +446,7 @@ export async function updateByReplacement(
     // go-to-k/cdkd#6309: positions of the bag this replacement wrote, for the
     // new resource's later `Update` / `Delete` payloads.
     ...customResourcePayloadLeavesField(typedPayloadLeaves),
+    ...customResourceStackIdField(customResourceStackId),
   };
   // go-to-k/cdkd#5511: state now holds the resource, so no failure after
   // this point journals it as an orphan.

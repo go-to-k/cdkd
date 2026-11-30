@@ -22,7 +22,10 @@
 #      (the synthetic StackId is handler-visible input and appears in no cdkd
 #      output). Before #1866 it was
 #      `arn:aws:cloudformation:us-east-1:000000000000:stack/cdkd-<id>/cdkd`
-#      regardless of where the deploy ran.
+#      regardless of where the deploy ran. Since #7400 it is this stack's own
+#      `AWS::StackId` (`stack/<stack>/<uuid tail>`), recorded on the custom
+#      resource's state record. The handler writes it on Create / Update only,
+#      so what the Delete is sent is not observable here.
 #
 #   C. CDK's own `autoDeleteObjects`, which is issue #1866's OWN verification
 #      bar: a handler cdkd did not author, from the family known to read
@@ -330,7 +333,9 @@ case "${ACCOUNT_ID}" in
     ;;
 esac
 AUTODELETE_BUCKET="cdkd-integ-cr-autodelete-${ACCOUNT_ID}-${REGION}"
-EXPECTED_STACK_ID="arn:aws:cloudformation:${REGION}:${ACCOUNT_ID}:stack/cdkd-${CR_LOGICAL_ID}/cdkd"
+# The pre-#7400 value, shared by every stack whose custom resource has this
+# logical id (#7400). EXPECTED_STACK_ID is read from state after phase 1.
+LEGACY_STACK_ID="arn:aws:cloudformation:${REGION}:${ACCOUNT_ID}:stack/cdkd-${CR_LOGICAL_ID}/cdkd"
 # The value EVERY handler saw before issue #1866, in every account and region.
 FABRICATED_STACK_ID="arn:aws:cloudformation:us-east-1:000000000000:stack/cdkd-${CR_LOGICAL_ID}/cdkd"
 
@@ -459,8 +464,25 @@ fi
 echo "    OK: waiter state machine is ${SM_ARN}"
 
 # --- Assertion: issue #1866, the StackId the handler actually received ------
+# #7400: the value is this stack's own AWS::StackId (the tail is a UUID on a
+# stack first deployed with schema v16+), recorded on the record. The survivor
+# checks below compare against it: the refused Deletes left the value as is.
+EXPECTED_STACK_ID=$(printf '%s' "${STATE}" \
+  | jq -r --arg id "${CR_LOGICAL_ID}" '.resources[$id].customResourceStackId // ""')
+case "${EXPECTED_STACK_ID}" in
+  "arn:aws:cloudformation:${REGION}:${ACCOUNT_ID}:stack/${STACK}/"????????-????-????-????-????????????) ;;
+  *)
+    echo "FAIL: #7400: ${CR_LOGICAL_ID}'s record holds customResourceStackId '${EXPECTED_STACK_ID}'" >&2
+    echo "    expected this stack's AWS::StackId, arn:aws:cloudformation:${REGION}:${ACCOUNT_ID}:stack/${STACK}/<uuid>" >&2
+    exit 1
+    ;;
+esac
 OBSERVED_STACK_ID=$(aws ssm get-parameter --region "${REGION}" --name "${PARAM}" \
   --query 'Parameter.Value' --output text)
+if [ "${OBSERVED_STACK_ID}" = "${LEGACY_STACK_ID}" ]; then
+  echo "FAIL: #7400: the handler received the per-logical-id StackId another stack shares: ${OBSERVED_STACK_ID}" >&2
+  exit 1
+fi
 if [ "${OBSERVED_STACK_ID}" = "${FABRICATED_STACK_ID}" ]; then
   echo "FAIL: the handler received the pre-#1866 fabricated StackId: ${OBSERVED_STACK_ID}" >&2
   echo "    => the account (000000000000) and region (us-east-1) are both invented." >&2
@@ -468,7 +490,7 @@ if [ "${OBSERVED_STACK_ID}" = "${FABRICATED_STACK_ID}" ]; then
 fi
 if [ "${OBSERVED_STACK_ID}" != "${EXPECTED_STACK_ID}" ]; then
   echo "FAIL: the handler received StackId '${OBSERVED_STACK_ID}'" >&2
-  echo "    expected '${EXPECTED_STACK_ID}' (this deploy's real partition / region / account)" >&2
+  echo "    expected '${EXPECTED_STACK_ID}' (the value recorded on its state record)" >&2
   exit 1
 fi
 echo "    OK: handler observed the REAL StackId (${OBSERVED_STACK_ID})"

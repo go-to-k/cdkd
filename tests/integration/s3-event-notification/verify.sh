@@ -20,6 +20,11 @@
 #   2. Functional: put an object, then poll the DynamoDB table until the key
 #      appears (proves the notification delivered + the handler ran + the
 #      grant worked end-to-end).
+#   2b. Deploy a SECOND consumer whose construct ids equal the first's, so
+#      both custom resources share one logical id (issue #7400). Destroying
+#      it must leave the first consumer's notification on the shared bucket:
+#      the CDK handler deletes every configuration whose Id starts with
+#      `<StackId>-`, so the two stacks must receive different StackIds.
 #   3. Destroy the consumer, then the bucket stack + assert the buckets,
 #      queue, table and both state files are all gone.
 #
@@ -90,6 +95,9 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CONSUMER="CdkdS3EventNotificationConsumer"
 CONSUMER_STATE_KEY="cdkd/${CONSUMER}/${REGION}/state.json"
+CONSUMER2="CdkdS3EventNotificationConsumer2"
+CONSUMER2_STATE_KEY="cdkd/${CONSUMER2}/${REGION}/state.json"
+QUEUE2_NAME="cdkd-s3evt-consumer2-q"
 # A fixed name: a re-run within 60s of the previous run's queue deletion gets
 # SQS QueueDeletedRecently on the create (cdkd retries it as transient).
 QUEUE_NAME="cdkd-s3evt-consumer-q"
@@ -110,9 +118,10 @@ sweep_log_groups() {
     --query 'logGroups[].logGroupName' --output text 2>/dev/null); do
     aws logs delete-log-group --log-group-name "${lg}" --region "${REGION}" >/dev/null 2>&1 || true
   done
-  # The consumer stack's BucketNotificationsHandler (#5741).
+  # The consumer stacks' BucketNotificationsHandler (#5741, #7400): the prefix
+  # without a trailing `-` covers ${CONSUMER2} too.
   for lg in $(aws logs describe-log-groups \
-    --log-group-name-prefix "/aws/lambda/${CONSUMER}-" --region "${REGION}" \
+    --log-group-name-prefix "/aws/lambda/${CONSUMER}" --region "${REGION}" \
     --query 'logGroups[].logGroupName' --output text 2>/dev/null); do
     aws logs delete-log-group --log-group-name "${lg}" --region "${REGION}" >/dev/null 2>&1 || true
   done
@@ -122,6 +131,7 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
+    node "${LOCAL_DIST}" state destroy "${CONSUMER2}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
@@ -129,6 +139,11 @@ cleanup() {
     --query QueueUrl --output text 2>/dev/null)"
   if [ -n "${QUEUE_URL}" ] && [ "${QUEUE_URL}" != "None" ]; then
     aws sqs delete-queue --queue-url "${QUEUE_URL}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
+  QUEUE2_URL="$(aws sqs get-queue-url --queue-name "${QUEUE2_NAME}" --region "${REGION}" \
+    --query QueueUrl --output text 2>/dev/null)"
+  if [ -n "${QUEUE2_URL}" ] && [ "${QUEUE2_URL}" != "None" ]; then
+    aws sqs delete-queue --queue-url "${QUEUE2_URL}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
   if [ -n "${SHARED_BUCKET}" ]; then
     aws s3 rb "s3://${SHARED_BUCKET}" --force >/dev/null 2>&1 || true
@@ -143,6 +158,8 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${CONSUMER}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/${CONSUMER2_STATE_KEY}" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${CONSUMER2}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   rm -rf "${REVERT_DIR:-}"
   set -eu
@@ -344,6 +361,53 @@ if [ "${RECORDED}" != "${PROBE_KEY}" ]; then
   exit 1
 fi
 echo "    OK: notification fired — Lambda recorded '${PROBE_KEY}' in DynamoDB"
+
+# --- Phase 2b: a second consumer with the same logical id (#7400) ------
+echo "==> Phase 2b: a second consumer stack with the same construct ids (#7400)"
+node "${LOCAL_DIST}" deploy "${CONSUMER2}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+# The queue ARN's last segment names each consumer's queue, so a count alone
+# cannot pass with the wrong one left.
+shared_queue_names() { # the queue names the shared bucket notifies, sorted, space-separated
+  local arns
+  arns="$(aws s3api get-bucket-notification-configuration --bucket "${SHARED_BUCKET}" --region "${REGION}" \
+    --query "QueueConfigurations[].QueueArn || \`[]\`" --output text)" || return 1
+  printf '%s\n' ${arns} | awk -F: 'NF { print $NF }' | LC_ALL=C sort | paste -sd ' ' -
+}
+BOTH_QUEUES="$(printf '%s\n' "${QUEUE_NAME}" "${QUEUE2_NAME}" | LC_ALL=C sort | paste -sd ' ' -)"
+if ! SEEN="$(await_value "${BOTH_QUEUES}" shared_queue_names)"; then
+  echo "FAIL: the shared bucket does not notify both consumers' queues after the second deploy (last read: ${SEEN})" >&2
+  exit 1
+fi
+echo "    OK: the shared bucket notifies both queues: ${SEEN}"
+
+node "${LOCAL_DIST}" destroy "${CONSUMER2}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "second consumer state file ${CONSUMER2_STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER2_STATE_KEY}"
+# The first consumer's configuration must HOLD across a settle window: a stale
+# read right after the destroy could still show a configuration it deleted.
+for i in 1 2 3 4 5 6 7; do
+  LEFT="$(shared_queue_names)" || LEFT="read-error"
+  if [ "${LEFT}" != "${QUEUE_NAME}" ]; then
+    echo "FAIL: #7400: destroying ${CONSUMER2} left the shared bucket notifying [${LEFT}], want [${QUEUE_NAME}] (read ${i} of 7) -- the two stacks' custom resources were handed the same StackId" >&2
+    exit 1
+  fi
+  [ "${i}" = 7 ] || sleep 4 || true
+done
+echo "    OK: ${CONSUMER2}'s destroy removed only its own notification; ${CONSUMER}'s remains"
+# DeleteQueue is eventually consistent: get-queue-url can answer for a while.
+QUEUE2_GONE=""
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  if gone_probe aws sqs get-queue-url --queue-name "${QUEUE2_NAME}" --region "${REGION}"; then
+    QUEUE2_GONE=1
+    break
+  fi
+  sleep 5 || true
+done
+if [ -z "${QUEUE2_GONE}" ]; then
+  echo "FAIL: queue ${QUEUE2_NAME} still exists 60s after the ${CONSUMER2} destroy" >&2
+  exit 1
+fi
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy the consumer, then the bucket stack"

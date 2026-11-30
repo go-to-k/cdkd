@@ -309,6 +309,7 @@ export async function runMovedIdCleanups(
             recordedNoEchoLeaves: sent.noEchoLeaves,
             // go-to-k/cdkd#6309: a custom resource's Delete payload types.
             recordedTypedPayloadLeaves: sent.typedPayloadLeaves,
+            recordedCustomResourceStackId: sent.customResourceStackId, // #7400
             maskSecrets: mask,
           })
       );

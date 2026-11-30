@@ -103,7 +103,9 @@ export async function invokeCustomResourceWithRetry(
   referenced?: {
     properties: Record<string, unknown>;
     previousProperties?: Record<string, unknown>;
-  }
+  },
+  // go-to-k/cdkd#7400: the StackId to send (`resolveSyntheticStackId`).
+  recordedStackId?: string
 ): Promise<CfnCustomResourceResponse> {
   // One watch for the whole invocation, disposed in the `finally` below, so
   // Ctrl-C aborts a 47.75s pre-delivery backoff and the placeholder
@@ -118,7 +120,12 @@ export async function invokeCustomResourceWithRetry(
     // the account (issue #1730), before any invocation: create / update
     // fail, and delete — after a bounded re-ask — reports the resource
     // `skipped` and keeps it.
-    const stackId = await this.resolveSyntheticStackId(logicalId, operation, watch);
+    const stackId = await this.resolveSyntheticStackId(
+      logicalId,
+      operation,
+      watch,
+      recordedStackId
+    );
     // Once per call, never per attempt: a retry re-invokes the handler, not the
     // functions its properties name. Create / update only (delete passes none).
     if (referenced !== undefined) {

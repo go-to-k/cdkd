@@ -67,6 +67,8 @@ export async function createFirstThenDeleteOld(
     secrets: RecordedSecretValues;
     /** go-to-k/cdkd#6309: a custom resource's `Fn::GetAtt` positions, for its Create. */
     typedPayloadLeaves?: (string | number)[][] | undefined;
+    /** go-to-k/cdkd#7400: a custom resource's request StackId, for its Create (recorded). */
+    customResourceStackId?: string | undefined;
     change: ReplacementNameChange;
     /** An equal physical id on the two halves names the SAME resource. */
     equalIdIsSameResource: boolean;
@@ -132,6 +134,9 @@ export async function createFirstThenDeleteOld(
                 maskSecrets: createSecretMasker(secrets),
                 ...(input.typedPayloadLeaves !== undefined && {
                   typedPayloadLeaves: input.typedPayloadLeaves,
+                }),
+                ...(input.customResourceStackId !== undefined && {
+                  customResourceStackId: input.customResourceStackId,
                 }),
               })
             ),
