@@ -11,7 +11,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { recordAfterRollbackUpdate } from '../../../deployment/rollback-executor/replay-retry.js';
 import { withRetry } from '../../../deployment/retry.js';
 import { isUpdateUnsupportedError } from '../../../deployment/retryable-errors.js';
-import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
+import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import {
   revertStackRecordsView,
   withStackRecords,
@@ -496,14 +496,22 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // structured signal the deploy engine's update-failure fallback reads
     // (exception name / async code down the cause chain, anchored on this
     // logical id), never by AWS's prose.
+    //
+    // The remedy is `--recreate-via-cc-api <id>`, not `--replace`: after a
+    // drift the template still matches state, so a plain deploy plans no
+    // change for the resource, while the recreate flag promotes a NO_CHANGE
+    // target and re-creates it through Cloud Control from the template.
     if (isUpdateUnsupportedError(err, outcome.logicalId)) {
       tally.totalUnsupported++;
+      const recreate = pasteableCommand('cdkd deploy', [
+        { flag: '--recreate-via-cc-api', value: outcome.logicalId, hole: 'logical-id' },
+      ]).command;
       logger.warn(
         `  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ` +
           maskSecretsInText(
             `${outcome.resourceType} has no in-place update in Cloud Control (the type ships no UPDATE handler), ` +
               `so reverting it would replace the resource, which a drift revert never does: ` +
-              `re-deploy with ${deployReplaceCommand()}.`,
+              `re-create it from the template with ${recreate}.`,
             secrets
           )
       );

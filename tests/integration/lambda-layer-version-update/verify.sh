@@ -26,7 +26,7 @@
 #   1.6 Issue #7357: replace the layer permission's statement out of band
 #      with one granting `Principal: *` under the same statement id;
 #      `cdkd drift --revert --yes` must count it update-not-supported (a `⊘`
-#      line naming `cdkd deploy --replace`), never a failed update of an
+#      line naming `cdkd deploy --recreate-via-cc-api <id>`), never a failed update of an
 #      unsupported type. The statement is then restored by hand.
 #   2.5 Re-deploy with CDKD_TEST_REMOVAL=true as well: RefFn drops
 #      S3ObjectStorageMode together with a code change (issue #5300).
@@ -389,8 +389,8 @@ printf '%s\n' "${REVERT_OUT}" | sed 's/^/    | /'
   || { echo "FAIL: drift --revert exited 0 although the permission could not be reverted" >&2; exit 1; }
 grep -qF "⊘ ${STACK}/${PERM_ID} (AWS::Lambda::LayerVersionPermission): could not revert — " <<<"${REVERT_OUT}" \
   || { echo "FAIL: the layer permission was not reported update-not-supported (issue #7357)" >&2; exit 1; }
-grep -qF "cdkd deploy --replace" <<<"${REVERT_OUT}" \
-  || { echo "FAIL: the revert output does not name cdkd deploy --replace" >&2; exit 1; }
+grep -qF "cdkd deploy --recreate-via-cc-api ${PERM_ID}" <<<"${REVERT_OUT}" \
+  || { echo "FAIL: the revert output does not name cdkd deploy --recreate-via-cc-api ${PERM_ID}" >&2; exit 1; }
 grep -qF "1 update-not-supported" <<<"${REVERT_OUT}" \
   || { echo "FAIL: the revert summary does not count 1 update-not-supported" >&2; exit 1; }
 if grep -qF "✗ ${STACK}/${PERM_ID}" <<<"${REVERT_OUT}" || grep -qF "Please report this issue" <<<"${REVERT_OUT}"; then
