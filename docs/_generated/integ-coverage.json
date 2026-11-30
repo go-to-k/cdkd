@@ -10908,6 +10908,7 @@
         "replacement-fanout",
         "replacement-rename-onto-holder",
         "retain-orphan-redeploy",
+        "role-arn-default-region",
         "s3-lifecycle",
         "scheduled-task",
         "schema-v10-to-v11-migration",
@@ -11085,6 +11086,9 @@
         "retain-orphan-redeploy": [
           "l1",
           "literal"
+        ],
+        "role-arn-default-region": [
+          "l2"
         ],
         "s3-lifecycle": [
           "l2"

@@ -3004,6 +3004,11 @@
       "scenarios": []
     },
     {
+      "name": "role-arn-default-region",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-attribute-only-revert",
       "annotated": false,
       "scenarios": []
@@ -4774,6 +4779,7 @@
     "require-approval-broadening",
     "retain-orphan-redeploy",
     "retain-orphan-secret",
+    "role-arn-default-region",
     "rollback-attribute-only-revert",
     "rollback-command",
     "rollback-regenerated-secret",
