@@ -53,7 +53,12 @@ import { runDestroyForStack } from '../destroy-runner.js';
 import { skippedDestroyMessage } from '../destroy-skip-message.js';
 import { TemplateNoEchoReresolver } from '../../../deployment/noecho-delete-reresolution.js';
 import { selectDestroyTargets, orderDestroyTargets, type DestroyTarget } from './select-targets.js';
-import { plannedDestroyRegion, protectionNotNamed, purgeEventsAfterDestroy } from './helpers.js';
+import {
+  plannedDestroyRegion,
+  protectionNotNamed,
+  purgeEventsAfterDestroy,
+  targetedDestroyRegion,
+} from './helpers.js';
 import { refuseDestroyTargetsWithoutApp } from '../destroy-runner/emulator-custom-resources.js';
 import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 
@@ -456,6 +461,14 @@ export async function destroyCommand(
       }
       for (const t of accountPinned) if (t.synth!.account !== callerAccount) wrongAccount.add(t);
     }
+    // `--region` or `AWS_REGION` -- read off the resolution, as
+    // `exportInferredRegionForSdk` has since copied an inferred one into AWS_REGION.
+    const namedRegion =
+      effectiveRegion.source === 'flag' || effectiveRegion.source === 'env'
+        ? effectiveRegion.region
+        : undefined;
+    const targetedRegionFor = (target: DestroyTarget): string | undefined =>
+      targetedDestroyRegion(target.synth?.region, namedRegion);
     const plannedRegionFor = (target: DestroyTarget): string | undefined => {
       if (wrongAccount.has(target)) return undefined;
       const refs = stateRefsByName.get(target.stackName) ?? [];
@@ -463,7 +476,7 @@ export async function destroyCommand(
       if (strict !== undefined) return refs.some((r) => r.region === strict) ? strict : undefined;
       return plannedDestroyRegion(
         refs,
-        target.synth?.region,
+        targetedRegionFor(target),
         fallbackRegionByName.get(target.stackName) ?? region
       );
     };
@@ -504,8 +517,9 @@ export async function destroyCommand(
         continue;
       }
 
-      // Pick the region for this stack. If synth ran, prefer the synth region
-      // (so a user changing env.region targets only that region). Otherwise,
+      // Pick the region for this stack. A synthesized env.region, else a
+      // named --region, targets only that region (so a user changing
+      // env.region never destroys the old one, go-to-k/cdkd#7430). Otherwise,
       // use the unique state region; refuse with a helpful error when the
       // stack has multiple regions and the user did not pin one.
       const refs = stateRefsByName.get(stackName) ?? [];
@@ -551,6 +565,18 @@ export async function destroyCommand(
         continue;
       } else if (plannedRegion !== undefined) {
         stackTargetRegion = plannedRegion;
+      } else if (targetedRegionFor(target) !== undefined) {
+        // go-to-k/cdkd#7430: the name's records are in other regions, which
+        // are other deployments' -- never destroyed in place of this one.
+        const targeted = targetedRegionFor(target)!;
+        const elsewhere = refs
+          .map((r) => (r.region === undefined ? '(legacy)' : plainOrDescribed(r.region, 'region')))
+          .join(', ');
+        const basis = target.synth?.region ? "the app's env.region" : 'the region you named';
+        logger.warn(
+          safeMsg`No state found for stack ${describeTarget(target)} in ${targeted} (${basis}), skipping. Its name has state in ${elsewhere}, another deployment this run does not target, and nothing there was touched. To destroy that one, run destroy with its region (an app pinned to it, or --region for an env-agnostic stack), or cdkd state destroy with --stack-region.`
+        );
+        continue;
       } else {
         // Regions come from S3 KEY segments and sit beside a labelled line, so
         // each is named only when it is a plain identifier (go-to-k/cdkd#3759).

@@ -20,6 +20,7 @@ export {
   orderConsumersBeforeProducers,
   plannedDestroyRegion,
   purgeEventsAfterDestroy,
+  targetedDestroyRegion,
 } from './destroy/helpers.js';
 
 /**

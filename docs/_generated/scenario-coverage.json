@@ -109,6 +109,10 @@
       "description": "Destroy along the cloud assembly's stack dependencies (issue #6115): a dependency that is NOT an `Fn::ImportValue` -- a `crossRegionReferences` strong reference (CDK's `Custom::CrossRegionExportWriter` / `Reader`) or an explicit `addDependency()` -- widens `cdkd destroy <producer>` to the deployed dependents and destroys them first; `-e` / `--exclusively` keeps to the named stacks, and two named stacks are destroyed dependent first."
     },
     {
+      "tag": "destroy-targeted-region",
+      "description": "Destroy acts only in the region it targets (issue #7430): a stack pinned to `env.region`, or an env-agnostic stack with a named `--region`, whose name has state only in ANOTHER region is skipped with a warning and that deployment is left untouched, as `cdk destroy` finds no stack there; destroying from the deployed region still removes it."
+    },
+    {
       "tag": "docker-image-asset-ecr-publish",
       "description": "cdkd's deploy-time Docker ASSET pipeline (`DockerAssetPublisher`): `docker build` of a local Dockerfile -> ECR auth -> `docker push` to the CDK-managed container-assets repo, then an `AWS::Lambda::Function` with `PackageType=Image` pointing at the pushed image. Distinct from the local-emulation container scenarios (which never touch AWS) — this verifies the real build+push happens during `cdkd deploy`, the image runs (Lambda invoke), and the pushed image is gone after destroy."
     },
@@ -1159,6 +1163,13 @@
       "name": "destroy-network-gaps",
       "annotated": false,
       "scenarios": []
+    },
+    {
+      "name": "destroy-targeted-region",
+      "annotated": true,
+      "scenarios": [
+        "destroy-targeted-region"
+      ]
     },
     {
       "name": "diff-fail-on-destructive",
@@ -3927,6 +3938,13 @@
       "description": "Destroy along the cloud assembly's stack dependencies (issue #6115): a dependency that is NOT an `Fn::ImportValue` -- a `crossRegionReferences` strong reference (CDK's `Custom::CrossRegionExportWriter` / `Reader`) or an explicit `addDependency()` -- widens `cdkd destroy <producer>` to the deployed dependents and destroys them first; `-e` / `--exclusively` keeps to the named stacks, and two named stacks are destroyed dependent first.",
       "fixtures": [
         "destroy-manifest-deps"
+      ]
+    },
+    {
+      "scenario": "destroy-targeted-region",
+      "description": "Destroy acts only in the region it targets (issue #7430): a stack pinned to `env.region`, or an env-agnostic stack with a named `--region`, whose name has state only in ANOTHER region is skipped with a warning and that deployment is left untouched, as `cdk destroy` finds no stack there; destroying from the deployed region still removes it.",
+      "fixtures": [
+        "destroy-targeted-region"
       ]
     },
     {

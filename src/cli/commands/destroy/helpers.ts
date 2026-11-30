@@ -98,23 +98,44 @@ export function orderConsumersBeforeProducers(
  * synth / AWS-client harness.
  */
 /**
- * The region `cdkd destroy` destroys a stack in, from its state records: the
- * only one (a legacy record with no region falls back to the CLI region), or,
- * with several, the synthesized stack's region when one of them matches.
- * `undefined` when there is no record, or several and none is chosen (the
- * loop refuses). The cross-prefix pre-start (go-to-k/cdkd#4705) and the loop
- * share it, so a scan never runs for a region the run will not destroy.
+ * The region `cdkd destroy` destroys a stack in, from its state records.
+ *
+ * A TARGETED region -- the synthesized `env.region`, else a region the user
+ * named (`--region` / `AWS_REGION`) -- is the only one destroyed, as in
+ * CloudFormation: a record of the name in ANOTHER region is another
+ * deployment's (another app sharing the bucket, or the same app deployed per
+ * region), so it is never taken in its place (go-to-k/cdkd#7430). A legacy
+ * record with no region still falls back to the CLI region. With no targeted
+ * region (an env-agnostic stack, region inferred), the only record is taken
+ * whatever its region (go-to-k/cdkd#2100's hold), and several decide nothing.
+ *
+ * `undefined` when no record is taken; the loop skips a targeted stack and
+ * refuses an untargeted one. The cross-prefix pre-start (go-to-k/cdkd#4705)
+ * and the loop share it, so a scan never runs for a region the run will not
+ * destroy.
  */
 export function plannedDestroyRegion(
   refs: ReadonlyArray<{ region?: string | undefined }>,
-  synthRegion: string | undefined,
+  targetedRegion: string | undefined,
   cliRegion: string
 ): string | undefined {
-  if (refs.length === 1) return refs[0]?.region || cliRegion;
-  if (refs.length > 1 && synthRegion && refs.some((r) => r.region === synthRegion)) {
-    return synthRegion;
+  if (targetedRegion !== undefined) {
+    if (refs.some((r) => r.region === targetedRegion)) return targetedRegion;
+    return refs.length === 1 && !refs[0]?.region ? cliRegion : undefined;
   }
-  return undefined;
+  return refs.length === 1 ? refs[0]?.region || cliRegion : undefined;
+}
+
+/**
+ * The region a destroy target is pinned to: its synthesized `env.region`, else
+ * a region the user NAMED. An inferred region (profile, `AWS_DEFAULT_REGION`)
+ * targets nothing, so it yields to the stack's records (go-to-k/cdkd#2100).
+ */
+export function targetedDestroyRegion(
+  synthRegion: string | undefined,
+  namedRegion: string | undefined
+): string | undefined {
+  return synthRegion || namedRegion || undefined;
 }
 
 export async function purgeEventsAfterDestroy(
