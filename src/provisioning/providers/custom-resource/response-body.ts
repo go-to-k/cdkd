@@ -25,8 +25,10 @@ import { CR_LOG_TAIL_BOILERPLATE } from './retry-policy.js';
  * {@link AwsAccountInfo} — where `partition` is already derived FROM `region`
  * — rather than any one field.
  *
- * The stack-NAME segment stays synthetic (`cdkd-<logicalId>`): cdkd has no
- * CloudFormation stack, so there is no real value to put there.
+ * The stack-NAME segment is synthetic (`cdkd-<logicalId>`), so two stacks
+ * sharing a logical id share it: since go-to-k/cdkd#7400 this is only the
+ * LEGACY value, sent to a record an earlier cdkd created under it. A new
+ * custom resource is sent its stack's `AWS::StackId` and records it.
  *
  * Factored into one place so the rationale cannot go stale against two other
  * copies: the create / update / delete request builders all use it, through

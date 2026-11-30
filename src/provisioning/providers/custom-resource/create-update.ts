@@ -22,6 +22,7 @@ import {
 } from './delete-skip-reasons.js';
 import { DELETE_ACCOUNT_LOOKUP_RETRY_DELAYS_MS } from './retry-policy.js';
 import { syntheticStackId, respondedPhysicalId } from './response-body.js';
+import { recordedCustomResourceStackIdOf } from '../../custom-resource-stack-id.js';
 
 /**
  * Self-reported minimum per-resource timeout.
@@ -173,13 +174,22 @@ export async function ensureResponseClient(this: CustomResourceProvider): Promis
  * / `update` / `delete` rather than per invocation attempt: the value does not
  * vary between attempts, and the request builder the retry loop re-runs is
  * synchronous.
+ *
+ * go-to-k/cdkd#7400: `recorded` — the value the engine handed (a create:
+ * this stack's `AWS::StackId`; an update / delete: the record's
+ * `customResourceStackId`) — is sent as is, with no account lookup. Only its
+ * ABSENCE (a record an earlier cdkd wrote) falls back to the legacy
+ * per-logical-id value, which two stacks sharing a logical id share.
  */
 export async function resolveSyntheticStackId(
   this: CustomResourceProvider,
   logicalId: string,
   operation: string,
-  watch: InterruptWatch
+  watch: InterruptWatch,
+  recorded?: string
 ): Promise<string> {
+  const handed = recordedCustomResourceStackIdOf(recorded);
+  if (handed !== undefined) return handed;
   const retryDelays = operation === 'Delete' ? DELETE_ACCOUNT_LOOKUP_RETRY_DELAYS_MS : [];
   for (let attempt = 0; ; attempt++) {
     try {
@@ -284,7 +294,9 @@ export async function create(
       // `ResourceProperties` back, so the payload refusal masks before it
       // stringifies. Absent means unmasked.
       maskerOrIdentity(context?.maskSecrets),
-      { properties }
+      { properties },
+      // go-to-k/cdkd#7400: this stack's StackId, recorded by the caller.
+      context?.customResourceStackId
     );
 
     if (cfnResponse.Status === 'FAILED') {
@@ -396,7 +408,9 @@ export async function update(
       }),
       // Issue #2178: see `create()` — same payload refusal, same bag.
       maskerOrIdentity(context?.maskSecrets),
-      { properties, previousProperties }
+      { properties, previousProperties },
+      // go-to-k/cdkd#7400: the StackId the resource was created with.
+      context?.recordedCustomResourceStackId
     );
 
     if (cfnResponse.Status === 'FAILED') {

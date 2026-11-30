@@ -536,6 +536,7 @@ export async function replayFailedOperationsUnbound(
                     ...(failedCreateRecord?.noEchoLeaves ?? []),
                   ]),
                   recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves, // #6309
+                  recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId, // #7400
                   // go-to-k/cdkd#4612: a proven orphan, never a record's own delete.
                   // The bag is the journal's, secrets redacted: a provider that
                   // compares it with AWS re-resolves it through this, lazily.
@@ -803,6 +804,7 @@ export async function replayFailedOperationsUnbound(
                   // go-to-k/cdkd#5380: converged against AWS, cleared below only on success.
                   ...revertUnsettled,
                   typedPayloadLeaves: prev.typedPayloadLeaves, // go-to-k/cdkd#6309
+                  recordedCustomResourceStackId: current.customResourceStackId, // #7400
                   restoredObservedProperties: prev.observedProperties, // go-to-k/cdkd#6519
                   ...revertUpdatePolicyContext(op.updatePolicy),
                 },

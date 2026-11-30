@@ -218,6 +218,7 @@ export async function deleteReplacedAfterCreate(
           recordedNoEchoLeaves: currentResource.noEchoLeaves,
           // go-to-k/cdkd#6309: a custom resource's Delete payload types.
           recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
+          recordedCustomResourceStackId: currentResource.customResourceStackId, // #7400
           ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
           ...(inlinePolicyClaimed && { inlinePolicyClaimed }),
           // go-to-k/cdkd#2007: the bag the call logs under and the delete

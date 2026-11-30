@@ -438,7 +438,10 @@ the `getatt-construct-*.ts` per-type handlers, `cross-stack.ts`, `cfn-fallback.t
 - `AWS::StackId`: `arn:<partition>:cloudformation:<region>:<account>:stack/<name>/<tail>`.
   The tail is a UUID derived from the stack's `stackInstanceId` on a stack
   first deployed with state schema v16+, and the constant `cdkd` on every
-  older stack, which keeps the value its resources were named from (#6170)
+  older stack, which keeps the value its resources were named from (#6170).
+  A custom resource's request `StackId` is this value at its create, recorded
+  on its state record and re-sent verbatim on its update and delete; one an
+  older cdkd created keeps the legacy `stack/cdkd-<logicalId>/cdkd` (#7400)
 - `AWS::StackName`: From stack configuration
 - `AWS::URLSuffix`: Derived from the region (`amazonaws.com` /
   `amazonaws.com.cn` / `c2s.ic.gov` / `sc2s.sgov.gov` / `cloud.adc-e.uk` /

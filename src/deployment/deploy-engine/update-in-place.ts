@@ -45,6 +45,7 @@ import {
 } from '../../provisioning/update-removal.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { type ResourceState, hasUnverifiableParameterRefusal } from '../../types/state.js';
+import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { recordedTypedPayloadLeavesOf } from '../../provisioning/custom-resource-payload-types.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
 import { unsettledMarkSinks } from './update-in-place/unsettled-marks.js';
@@ -476,6 +477,9 @@ export async function updateInPlace(
                 typedPayloadLeaves,
                 previousTypedPayloadLeaves: recordedTypedPayloadLeavesOf(currentResource),
               }),
+              ...(currentResource.customResourceStackId !== undefined && {
+                recordedCustomResourceStackId: currentResource.customResourceStackId, // #7400
+              }),
               ...removal.context,
               changedProperties: changedForProvider,
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
@@ -888,6 +892,7 @@ export async function updateInPlace(
     provisionedBy: resultProvisionedBy,
     // go-to-k/cdkd#6309: positions of the bag this update wrote.
     ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+    ...customResourceStackIdField(currentResource.customResourceStackId), // #7400: carried
     ...(stillUnsettled.length > 0 && {
       unsettledProperties: stillUnsettled,
       // go-to-k/cdkd#5498: a key that stays unsettled keeps its attempted names.

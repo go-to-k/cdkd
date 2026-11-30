@@ -1071,6 +1071,19 @@ payload's `OldResourceProperties` and the `Delete` payload read it; ABSENT
 keeps the previous rule (every number and boolean under an object a string, a
 list passed as it is).
 
+It also carries `customResourceStackId` (issue #7400, no version bump): the
+request `StackId` its `Create` was sent, which is this stack's `AWS::StackId`
+at that moment, so two stacks whose custom resources share a logical id no
+longer share one. Its `Update` and `Delete` send the recorded value as it is,
+never a recomputed one, because a handler can key what it writes on it (CDK's
+S3 notifications handler names each configuration `<StackId>-<hash>` and
+deletes every configuration under that prefix). ABSENT, which is every record
+an older cdkd wrote, sends the legacy `stack/cdkd-<logicalId>/cdkd` value the
+resource was created under. A downgrade is not safe for such a resource: a
+record this cdkd created and an older cdkd then updates or destroys is sent
+the legacy value, so the S3 notification update can fail and a destroy can
+leave its configuration behind. This caveat goes away at v1 (#6441).
+
 #### How a deploy compares a masked value
 
 AWS still receives the real value: cdkd resolves the parameter on every deploy

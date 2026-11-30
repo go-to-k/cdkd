@@ -435,6 +435,7 @@ export async function deleteStackResource(
                         recordedNoEchoLeaves: resource.noEchoLeaves,
                         // go-to-k/cdkd#6309: a custom resource's Delete payload types.
                         recordedTypedPayloadLeaves: resource.typedPayloadLeaves,
+                        recordedCustomResourceStackId: resource.customResourceStackId, // #7400
                         ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
                         ...(ctx.noEchoReresolver !== undefined && {
                           noEchoReresolver: ctx.noEchoReresolver,

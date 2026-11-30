@@ -20,6 +20,12 @@ import type { ResourceChange, StackState } from '../../../src/types/state.js';
  * normal path) or bypasses it (the disableOuterRetry path).
  */
 
+// go-to-k/cdkd#7400: a custom resource's create builds its request StackId
+// from the account, which this file's stubbed AWS cannot name; not the subject.
+vi.mock('../../../src/deployment/deploy-engine/custom-resource-stack-id.js', () => ({
+  customResourceStackIdFor: vi.fn(async () => undefined),
+}));
+
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
     debug: vi.fn(),

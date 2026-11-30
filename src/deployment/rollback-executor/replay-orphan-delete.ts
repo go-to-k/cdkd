@@ -300,6 +300,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
         recordedNoEchoLeaves: stateResources[op.logicalId]?.noEchoLeaves,
         // go-to-k/cdkd#6309: a custom resource's Delete payload types.
         recordedTypedPayloadLeaves: stateResources[op.logicalId]?.typedPayloadLeaves,
+        recordedCustomResourceStackId: stateResources[op.logicalId]?.customResourceStackId, // #7400
         // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
         maskSecrets: mask,
       })

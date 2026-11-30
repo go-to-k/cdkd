@@ -543,6 +543,13 @@ export interface UpdateContext extends SecretMaskingContext {
    * template that wrote the previous bag.
    */
   previousTypedPayloadLeaves?: readonly (readonly (string | number)[])[] | undefined;
+  /**
+   * go-to-k/cdkd#7400: on a custom resource, the record's
+   * `customResourceStackId` — the `StackId` its `Create` was sent, sent
+   * again verbatim. ABSENT (a record an earlier cdkd wrote) sends the legacy
+   * synthetic `StackId` it was created under.
+   */
+  recordedCustomResourceStackId?: string | undefined;
 }
 
 /** A principal kind an inline policy is written onto. */
@@ -657,6 +664,14 @@ export interface CreateContext extends SecretMaskingContext {
    * ABSENT means not known, and the payload keeps the pre-#6309 rule.
    */
   typedPayloadLeaves?: readonly (readonly (string | number)[])[] | undefined;
+
+  /**
+   * go-to-k/cdkd#7400: on a custom resource, the request `StackId` to send:
+   * this stack's `AWS::StackId` (a rollback re-create: the restored record's
+   * own value). The caller records exactly this value as
+   * `customResourceStackId`. ABSENT sends the legacy synthetic `StackId`.
+   */
+  customResourceStackId?: string | undefined;
 }
 
 /** {@link UpdateContext.rollingSignals}. */
