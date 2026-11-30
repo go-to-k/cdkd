@@ -325,6 +325,26 @@ describe('cdkd orphan (per-resource)', () => {
     expect(message).toMatch(/All construct paths must reference the same stack/);
   });
 
+  it("refuses the name's only record in another region than the app pins (go-to-k/cdkd#7430)", async () => {
+    mockSynthesize.mockResolvedValue({
+      stacks: [
+        {
+          stackName: 'MyStack',
+          displayName: 'MyStack',
+          template: templateWith({ Bucket: 'MyStack/Bucket' }),
+          region: 'us-west-2',
+        },
+      ],
+    });
+    mockListStacks.mockResolvedValue([{ stackName: 'MyStack', region: 'us-east-1' }]);
+    await expect(runOrphan(['MyStack/Bucket', '--app', 'noop', '--yes'])).rejects.toThrow();
+    const message = String(errorSpy.mock.calls[0]?.[0] ?? '');
+    expect(message).toContain("No state found for stack MyStack in region us-west-2 (the app's env.region)");
+    expect(message).toContain('Its name has state in us-east-1, another deployment');
+    expect(mockGetState).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+  });
+
   it('errors when no app is configured', async () => {
     await expect(runOrphan(['MyStack/MyTable'])).rejects.toThrow();
     const message = String(errorSpy.mock.calls[0]?.[0] ?? '');
@@ -760,8 +780,12 @@ describe('cdkd orphan (per-resource)', () => {
         // `readLegacyRegion` lists a legacy key under its body's region, so a
         // `--stack-region` naming it selects the record — dropping it would
         // widen the remedy to every region holding the name.
+        // The app pins us-east-1, so the record is selected explicitly: a record
+        // in another region is never taken by default (go-to-k/cdkd#7430).
         mockListStacks.mockResolvedValue([{ stackName: 'MyStack', region: 'eu-west-1' }]);
-        await expect(runOrphan(['MyStack/Bucket', '--app', 'noop', '--yes'])).rejects.toThrow();
+        await expect(
+          runOrphan(['MyStack/Bucket', '--app', 'noop', '--yes', '--stack-region', 'eu-west-1'])
+        ).rejects.toThrow();
         const message = String(errorSpy.mock.calls[0]?.[0] ?? '');
         expect(dropCommand(message)).toBe(
           'cdkd state orphan MyStack --stack-region eu-west-1 --state-bucket test-bucket'

@@ -144,6 +144,7 @@ destroy-interrupt	2026-11-29T05:09:30Z	PASS	417	verify.sh	c8878fd02 #7208 EIP-or
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-11-29T14:29:31Z	PASS	206	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-network-gaps	2026-11-29T16:06:45Z	PASS	414	verify.sh	rc ok, orph clean; #7208 full sweep
+destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
 diff-fail-on-destructive	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

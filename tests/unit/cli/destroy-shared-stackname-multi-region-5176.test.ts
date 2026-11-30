@@ -294,8 +294,9 @@ describe('cdkd destroy over a stackName two regions share (#5176)', () => {
     expect(error).toContain('Prod/Api');
   });
 
-  it('keeps an unshared name destroying its single record wherever it is', async () => {
-    // Regression guard: the strict per-region rule is for SHARED names only.
+  it("an unshared name pinned to a region does not destroy its single record in another (#7430)", async () => {
+    // The per-region rule now holds for an UNSHARED pinned name too: the
+    // us-east-1 record is another deployment's, never this stack's.
     held.regions = ['us-east-1'];
     synthesize.mockResolvedValue({
       manifest: {},
@@ -303,7 +304,8 @@ describe('cdkd destroy over a stackName two regions share (#5176)', () => {
       stacks: [stageStack('UsWest', 'us-west-2')],
     });
     await destroySwallowingExit(['UsWest/Api', '--force']);
-    expect(destroyed()).toEqual(['Shared@us-east-1']);
+    expect(runDestroyForStack).not.toHaveBeenCalled();
+    expect(logged.warn.join('\n')).toContain('in us-west-2 (the app\'s env.region), skipping');
   });
 
   it('destroys both stacks the shared physical name itself selects', async () => {

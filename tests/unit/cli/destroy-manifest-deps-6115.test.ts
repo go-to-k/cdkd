@@ -290,6 +290,9 @@ describe('cdkd destroy widens the selection to dependents (#6115)', () => {
 
   it('says so, and destroys only the named stack, when the app does not synthesize', async () => {
     synthesize.mockRejectedValue(new Error('synth failed'));
+    // An inferred region: a NAMED one (AWS_REGION) would target only its own
+    // region's record, and Prod's is in us-west-2 (go-to-k/cdkd#7430).
+    delete process.env['AWS_REGION'];
     await destroy(['Prod', '--force']);
     expect(destroyed()).toEqual(['Prod@us-west-2']);
     expect(logged.warn.join('\n')).toContain(
