@@ -23,6 +23,8 @@
 #      assert NO update reached AWS for Param (no UPDATE event, SSM parameter
 #      Version unchanged), the Descriptions are the literal and `cdkd diff` is
 #      clean.
+#   4b. `cdkd drift` after an out-of-band Description change reports the
+#      literal as the state side (issue #7351), `--revert` restores it.
 #   5. Destroy; assert the secret and parameter are gone, the state file is
 #      removed and the state bucket's object versions are swept (the seeded
 #      state held the secret's username token; the secret is generated).
@@ -300,6 +302,26 @@ if ! grep -qE '^ +Updated: 0$' <<<"${PHASE4_OUT}"; then
   exit 1
 fi
 echo "    deploy rewrote the record without an AWS update (Version ${VERSION_1}, summary Updated 0)"
+
+# --- Phase 4b: the drift report shows the literal (issue #7351) ---------------
+# The report re-spelled the declared literal as `engine aurora-{{resolve:...}}ql`
+# though state holds it verbatim. Change the Description out of band, then the
+# report's state side must be the literal and `--revert` must restore it.
+echo "==> Phase 4b: cdkd drift shows the declared literal as written"
+PARAM_VALUE="$(aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}" --query 'Parameter.Value' --output text)"
+assert_nonempty "Phase 4b live SSM value" "${PARAM_VALUE}"
+aws ssm put-parameter --name "${PARAM_NAME}" --value "${PARAM_VALUE}" --description "edited out of band" \
+  --overwrite --region "${REGION}" >/dev/null
+assert_eq "Phase 4b live SSM Description (out of band)" "edited out of band" "$(param_live_description)"
+DRIFT_RC=0
+DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || DRIFT_RC=$?
+assert_eq "Phase 4b drift exit code (drift detected)" "1" "${DRIFT_RC}"
+DRIFT_STATE_SIDE="$(jq -r '[.[].drifted[].changes[] | select(.path == "Description")] | if length == 1 then .[0].stateValue else "MISSING-\(length)" end' <<<"${DRIFT_JSON}")"
+assert_eq "Phase 4b drift report Description (state side)" "${LITERAL}" "${DRIFT_STATE_SIDE}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+assert_eq "Phase 4b live SSM Description (after --revert)" "${LITERAL}" "$(param_live_description)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    drift reported the literal, --revert restored it, drift is clean"
 
 # --- Phase 5: destroy --------------------------------------------------------
 echo "==> Phase 5: destroy"
