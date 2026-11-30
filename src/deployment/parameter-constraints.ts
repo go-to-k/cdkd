@@ -23,7 +23,7 @@
  * parent, so those are the two paths this guards.
  */
 
-import { displayIdent, displaySafe } from '../utils/display-safe.js';
+import { displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
 import { isListParameterType } from '../utils/parameter-types.js';
 import { markNonRetryable } from './retryable-errors.js';
@@ -190,7 +190,7 @@ function violation(
       // CloudFormation's pattern dialect is Java's; one JavaScript cannot
       // compile is cdkd's limit, not a violation, so it is reported and left.
       getLogger().warn(
-        `Parameter ${label}: AllowedPattern is not a pattern cdkd can evaluate, so it is not checked`
+        safeMsg`Parameter ${name}: AllowedPattern is not a pattern cdkd can evaluate, so it is not checked`
       );
     }
     if (pattern && !values.every((value) => pattern.test(value))) {

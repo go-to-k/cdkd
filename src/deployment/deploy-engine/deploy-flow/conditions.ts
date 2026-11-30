@@ -69,7 +69,7 @@ export async function evaluateDeployConditions(
   await refuseFailedTemplateRules(
     template,
     ruleParameterValues(template, parameterValues, rawParameters, spellingUnknown),
-    (name) => engine.resolver.resolveValue({ Ref: name }, context)
+    (name) => engine.resolver.resolve({ Ref: name }, context)
   );
   // go-to-k/cdkd#4479: the verdicts `cdkd diff` cannot compute (a condition
   // over a parameter a nested child received from a secret), each with the
