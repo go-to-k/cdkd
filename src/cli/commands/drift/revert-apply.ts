@@ -5,6 +5,10 @@
 import { differingIdentityWarning } from '../../../provisioning/recorded-identity.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { ResourceUpdateNotSupportedError } from '../../../utils/error-handler.js';
+import {
+  REVERT_RECREATE_REMEDY,
+  isRevertReplacementRefusal,
+} from '../../../provisioning/revert-no-replace.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { updatePartialReason, updatePartialMessage } from '../../../deployment/update-outcome.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -480,11 +484,30 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
   } catch (err) {
     // Distinguish "the AWS update failed" from "this resource type
     // does not support in-place update at all". The latter cannot be
-    // fixed by retrying; the user has to redeploy with --replace.
+    // fixed by retrying, nor by a deploy: after a drift the template still
+    // matches state, so a deploy (`--replace` or not) plans no change for it.
     if (err instanceof ResourceUpdateNotSupportedError) {
       tally.totalUnsupported++;
+      // go-to-k/cdkd#7362: only a `revertReplacementRefusal` words the
+      // revert's remedy. Any other one (the class default, a provider's
+      // create-only refusal) names a DEPLOY-path remedy (`--replace`, a new
+      // resource version) that changes nothing here, so its text goes to the
+      // debug log and the line names the re-create.
+      let detail: string;
+      if (isRevertReplacementRefusal(err)) {
+        detail = maskSecretsInText(err.message, secrets);
+      } else {
+        logger.debug(
+          safeMsg`  ${report.stackName}/${outcome.logicalId}: the provider's refusal: ${maskSecretsInText(err.message, secrets)}`
+        );
+        detail = maskSecretsInText(
+          `${outcome.resourceType} (${outcome.logicalId}) cannot be updated in place, so reverting it would ` +
+            `replace it, and a drift revert never replaces a resource. Nothing was changed; ${REVERT_RECREATE_REMEDY}.`,
+          secrets
+        );
+      }
       logger.warn(
-        `  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${maskSecretsInText(err.message, secrets)}`
+        safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${detail}`
       );
       return;
     }
@@ -499,15 +522,12 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // No single deploy flag is the remedy: after a drift the template still
     // matches state, so a deploy (`--replace` or not) plans no change for the
     // resource, and `--recreate-via-cc-api` refuses a target already on Cloud
-    // Control (`recreate-targets/validate.ts`). Re-creating it takes a stack
-    // destroy + redeploy, or a deploy without the resource and one with it
-    // (the summary line's `--replace` remedy: go-to-k/cdkd#7360).
+    // Control (`recreate-targets/validate.ts`): `REVERT_RECREATE_REMEDY`.
     if (isUpdateUnsupportedError(err, outcome.logicalId)) {
       tally.totalUnsupported++;
       const remedy = maskSecretsInText(
         `${outcome.resourceType} has no in-place update in Cloud Control (the type ships no UPDATE handler), ` +
-          `so reverting it would replace the resource, which a drift revert never does: ` +
-          `re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again.`,
+          `so reverting it would replace the resource, which a drift revert never does: ${REVERT_RECREATE_REMEDY}.`,
         secrets
       );
       logger.warn(

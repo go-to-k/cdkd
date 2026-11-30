@@ -40,7 +40,7 @@
   "src/cli/commands/drift/command.ts": 3,
   "src/cli/commands/drift/compare.ts": 2,
   "src/cli/commands/drift/detect.ts": 3,
-  "src/cli/commands/drift/revert-apply.ts": 5,
+  "src/cli/commands/drift/revert-apply.ts": 4,
   "src/cli/commands/drift/revert-outcome.ts": 8,
   "src/cli/commands/drift/revert.ts": 5,
   "src/cli/commands/events.ts": 7,

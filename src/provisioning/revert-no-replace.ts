@@ -53,10 +53,24 @@ export function revertReplacementRefusal(
   logicalId: string,
   reason: string
 ): ResourceUpdateNotSupportedError {
-  return new ResourceUpdateNotSupportedError(
+  const refusal = new ResourceUpdateNotSupportedError(
     resourceType,
     logicalId,
     `${reason}, so reverting it would replace it, and a drift revert never replaces a ` +
       `resource. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
   );
+  revertReplacementRefusals.add(refusal);
+  return refusal;
+}
+
+/** The refusals {@link revertReplacementRefusal} built; their text already names the revert's remedy. */
+const revertReplacementRefusals = new WeakSet<Error>();
+
+/**
+ * Whether `error` came from {@link revertReplacementRefusal} (go-to-k/cdkd#7362).
+ * Any other `ResourceUpdateNotSupportedError` words a DEPLOY-path remedy
+ * (`--replace`, a new resource version), which a drift revert cannot use.
+ */
+export function isRevertReplacementRefusal(error: unknown): boolean {
+  return error instanceof Error && revertReplacementRefusals.has(error);
 }

@@ -102,7 +102,7 @@ describe('applyRevertUpdate: a Cloud Control type with no UPDATE handler (#7357)
     expect(warns[0]).toContain(`⊘ MyStack/${LOGICAL_ID} (${TYPE}): could not revert — `);
     expect(warns[0]).toContain('has no in-place update in Cloud Control');
     expect(warns[0]).toContain('which a drift revert never does');
-    expect(warns[0]).toContain('re-create it by destroying and re-deploying the stack');
+    expect(warns[0]).toContain('or by destroying and re-deploying the stack');
     // Neither flag re-creates it: a no-diff deploy ignores --replace, and
     // --recreate-via-cc-api refuses a target already on Cloud Control.
     expect(warns[0]).not.toContain('--replace');
