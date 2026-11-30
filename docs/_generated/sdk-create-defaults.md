@@ -61,7 +61,7 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::EC2::VPNGatewayRoutePropagation | `EnableVgwRoutePropagation.RouteTableId` | (none) | cfn-required | one call per entry of the CFn-required RouteTableIds |
 | AWS::ECR::Repository | `CreateRepository.repositoryName` | RepositoryName | derived | a generated physical name when the template names none |
 | AWS::ECS::Service | `CreateService.serviceName` | ServiceName | derived | a generated physical name when the template names none |
-| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.containerDefinitions` | ContainerDefinitions | unmeasured | cdkd sends none; ECS refuses a task definition without containers |
+| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.containerDefinitions` | ContainerDefinitions | unmeasured | the converter returns undefined for an absent list, so cdkd sends none |
 | AWS::ECS::TaskDefinition | `RegisterTaskDefinition.family` | Family | derived | a generated physical name when the template names none |
 | AWS::ElastiCache::CacheCluster | `CreateCacheCluster.CacheClusterId` | (none) | derived | a generated physical name when the template names none (CFn ClusterName) |
 | AWS::ElastiCache::SubnetGroup | `CreateCacheSubnetGroup.CacheSubnetGroupDescription` | (none) | cfn-required | from the CFn-required Description |
@@ -249,7 +249,7 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.UnhealthyThresholdCount` | UnhealthyThresholdCount | If the target group protocol is TCP, TCP_UDP, UDP, TLS, QUIC, TCP_QUIC, HTTP or HTTPS, the default is 2. |  |
 | AWS::EMR::Cluster | `RunJobFlow.ScaleDownBehavior` | ScaleDownBehavior | This option is only available with Amazon EMR 5.1.0 and later and is the default for clusters created using that version. |  |
 | AWS::EMR::Cluster | `RunJobFlow.StepConcurrencyLevel` | StepConcurrencyLevel | The default value is `1` . |  |
-| AWS::EMR::Cluster | `RunJobFlow.VisibleToAllUsers` | VisibleToAllUsers | However, for `AWS::EMR::Cluster` resources in CloudFormation, the default is `false` . | #7366: sends false, the default CloudFormation documents for this resource (the API defaults to true) |
+| AWS::EMR::Cluster | `RunJobFlow.VisibleToAllUsers` | VisibleToAllUsers | However, for `AWS::EMR::Cluster` resources in CloudFormation, the default is `false` . | #7366: not an instance; the EMR API ignores false (the SDK model: no longer supported, always true), so both routes create true |
 | AWS::Events::Archive | `CreateArchive.KmsKeyIdentifier` | KmsKeyIdentifier | If you do not specify a customer managed key identifier, EventBridge uses an AWS owned key to encrypt the archive. |  |
 | AWS::Events::Archive | `CreateArchive.RetentionDays` | RetentionDays | Default value is 0. |  |
 | AWS::Events::EventBus | `CreateEventBus.KmsKeyIdentifier` | KmsKeyIdentifier | If you do not specify a customer managed key identifier, EventBridge uses an AWS owned key to encrypt events on the event bus. |  |

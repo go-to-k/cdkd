@@ -41,9 +41,9 @@
  *                      a CloudFormation A/B decides it. The set is frozen by
  *                      `tests/unit/scripts/gen-sdk-create-defaults.test.ts`, so a
  *                      new one is a reviewed decision, not a way to pass the check.
- * Each row names an `evidence` literal that must appear in the provider unit's
- * source (whitespace-collapsed), so a row whose code is deleted goes stale
- * loudly. A site with no row is UNMAPPED.
+ * Each row names an `evidence` literal that must appear (whitespace-collapsed)
+ * in the provider unit's files that SEND the site's operation, so a row whose
+ * code is deleted goes stale loudly. A site with no row is UNMAPPED.
  *
  * `--check` FAILS on an UNMAPPED site, on a type whose create operation cannot
  * be found and has no {@link CREATE_OPERATION_OVERRIDES} entry, on an override
@@ -72,6 +72,13 @@
  * - The create operation is found by NAME in the provider unit (the
  *   `<name>-provider.ts` file plus its `<name>/` directory), not by walking
  *   `create()`; an operation the unit sends from another method still counts.
+ * - Evidence is a literal's PRESENCE in the sending files, not its use on this
+ *   path: a literal a sending file repeats (`Engine: 'docdb'` on the create and
+ *   the restore) keeps vouching after one copy is deleted. Pick a literal the
+ *   site's own assignment spells (`roleName = generateResourceNameWithFallback(
+ *   properties['RoleName']`), never a bare helper name.
+ * - The override's operations are trusted as the whole create: an operation
+ *   the create starts sending later is not audited until it is named there.
  * - The classification is about the PROVIDER's code; whether the value it
  *   sends equals CloudFormation's is the reviewer's reading, recorded in the
  *   row's note.
@@ -346,7 +353,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::ECS::TaskDefinition RegisterTaskDefinition.containerDefinitions',
-    { kind: 'unmeasured', evidence: 'if (!defs) return undefined;', note: 'cdkd sends none; ECS refuses a task definition without containers' },
+    { kind: 'unmeasured', evidence: 'containerDefinitions: this.convertContainerDefinitions(', note: 'the converter returns undefined for an absent list, so cdkd sends none' },
   ],
   [
     'AWS::ECS::TaskDefinition RegisterTaskDefinition.family',
@@ -655,7 +662,7 @@ export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, s
   ['AWS::ECS::Service CreateService.desiredCount', '#7365: sends 1 for a REPLICA service'],
   [
     'AWS::EMR::Cluster RunJobFlow.VisibleToAllUsers',
-    '#7366: sends false, the default CloudFormation documents for this resource (the API defaults to true)',
+    '#7366: not an instance; the EMR API ignores false (the SDK model: no longer supported, always true), so both routes create true',
   ],
 ]);
 
@@ -671,6 +678,12 @@ export interface ProviderUnit {
   readonly sends: ReadonlyMap<string, string>;
   /** The unit's source, whitespace-collapsed. */
   readonly source: string;
+  /**
+   * `<Operation>` -> the whitespace-collapsed source of the unit files that
+   * send it. A site's evidence is looked for here first, so a literal the unit
+   * repeats in another type's file cannot vouch for this one.
+   */
+  readonly sendSources?: ReadonlyMap<string, string>;
 }
 
 const collapse = (s: string): string => s.replace(/\s+/g, ' ');
@@ -683,15 +696,24 @@ export function loadProviderUnits(dir: string = PROVIDERS_DIR): ProviderUnit[] {
     const files = unitFiles(root);
     const types = new Set<string>();
     let source = '';
+    const texts = new Map<string, string>();
     for (const f of files) {
       const text = readFileSync(f, 'utf8');
+      texts.set(rel(f), text);
       source += `${text}\n`;
       for (const t of parseProviderSource(text, f).handled.keys()) types.add(t);
     }
     if (types.size === 0) continue;
     const sends = new Map<string, string>();
-    for (const s of files.flatMap(collectSendSites)) sends.set(s.operation, s.client);
-    out.push({ unit: rel(root), types: [...types].sort(), sends, source: collapse(source) });
+    const sendFiles = new Map<string, Set<string>>();
+    for (const s of files.flatMap(collectSendSites)) {
+      sends.set(s.operation, s.client);
+      sendFiles.set(s.operation, (sendFiles.get(s.operation) ?? new Set()).add(s.file));
+    }
+    const sendSources = new Map(
+      [...sendFiles].map(([op, fs]) => [op, collapse([...fs].map((f) => texts.get(f) ?? '').join('\n'))])
+    );
+    out.push({ unit: rel(root), types: [...types].sort(), sends, source: collapse(source), sendSources });
   }
   return out;
 }
@@ -934,7 +956,11 @@ export function buildReport(inputs: BuildInputs): BuildResult {
   const classification = inputs.classification ?? SITE_CLASSIFICATION;
   const settled = inputs.settled ?? SETTLED_CANDIDATES;
   const errors: string[] = [];
-  const sourceOf = new Map(inputs.units.map((u) => [u.unit, collapse(u.source)]));
+  const unitOf = new Map(inputs.units.map((u) => [u.unit, u]));
+  const evidenceScope = (unit: string, operation: string): string => {
+    const u = unitOf.get(unit);
+    return collapse(u?.sendSources?.get(operation) ?? u?.source ?? '');
+  };
   const sites: Site[] = [];
   const candidates: Candidate[] = [];
   let cfnRequiredMembers = 0;
@@ -973,8 +999,10 @@ export function buildReport(inputs: BuildInputs): BuildResult {
         const row = classification.get(key);
         if (!row) {
           errors.push(`UNMAPPED ${key} (${m.unit}): the SDK requires it, CloudFormation does not`);
-        } else if (!(sourceOf.get(m.unit) ?? '').includes(collapse(row.evidence))) {
-          errors.push(`STALE evidence for ${key}: ${m.unit} no longer contains ${JSON.stringify(row.evidence)}`);
+        } else if (!evidenceScope(m.unit, operation).includes(collapse(row.evidence))) {
+          errors.push(
+            `STALE evidence for ${key}: the ${m.unit} files sending ${operation} no longer contain ${JSON.stringify(row.evidence)}`
+          );
         }
         sites.push({
           key,

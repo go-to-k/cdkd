@@ -2282,8 +2282,8 @@
       "member": "containerDefinitions",
       "cfnProperty": "ContainerDefinitions",
       "classification": "unmeasured",
-      "evidence": "if (!defs) return undefined;",
-      "note": "cdkd sends none; ECS refuses a task definition without containers"
+      "evidence": "containerDefinitions: this.convertContainerDefinitions(",
+      "note": "the converter returns undefined for an absent list, so cdkd sends none"
     },
     {
       "key": "AWS::ECS::TaskDefinition RegisterTaskDefinition.family",
@@ -4044,7 +4044,7 @@
       "member": "VisibleToAllUsers",
       "cfnProperty": "VisibleToAllUsers",
       "cfnDefault": "However, for `AWS::EMR::Cluster` resources in CloudFormation, the default is `false` .",
-      "settled": "#7366: sends false, the default CloudFormation documents for this resource (the API defaults to true)"
+      "settled": "#7366: not an instance; the EMR API ignores false (the SDK model: no longer supported, always true), so both routes create true"
     },
     {
       "key": "AWS::Events::Archive CreateArchive.KmsKeyIdentifier",

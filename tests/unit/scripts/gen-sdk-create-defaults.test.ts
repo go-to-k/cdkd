@@ -75,7 +75,7 @@ describe('the real report', () => {
     );
   });
 
-  it('names the known instances: #7365, and the two this issue fixed', () => {
+  it('names the known instance #7365, the fixed Glue workflow and the settled EMR candidate', () => {
     const candidate = (key: string) => report.candidates.find((c) => c.key === key);
     expect(candidate('AWS::ECS::Service CreateService.desiredCount')?.settled).toMatch(/#7365/);
     expect(candidate('AWS::EMR::Cluster RunJobFlow.VisibleToAllUsers')?.settled).toMatch(/#7366/);
@@ -184,6 +184,57 @@ describe('buildReport verdicts', () => {
     rows.set('AWS::Svc::Thing CreateThing.Gone', { kind: 'constant', evidence: 'x', note: '' });
     const { errors } = run('genName(logicalId)', rows);
     expect(errors).toEqual([expect.stringMatching(/^ORPHAN classification AWS::Svc::Thing CreateThing\.Gone/)]);
+  });
+
+  it('a required member no CloudFormation property matches is a site, with no property', () => {
+    const units = [unit('genName(logicalId)', { CreateThing: 'svc' })];
+    const { mappings } = createOperationsFor(units, new Map());
+    const { report, errors } = buildReport({
+      units,
+      mappings,
+      shape: () => ({ ...SHAPE, members: [...SHAPE.members, 'Token'], required: [...SHAPE.required, 'Token'] }),
+      schema: () => SCHEMA,
+      spec: SPEC,
+      classification: ROW,
+      settled: new Map(),
+    });
+    expect(errors).toEqual([expect.stringMatching(/^UNMAPPED AWS::Svc::Thing CreateThing\.Token /)]);
+    expect(report.sites.find((x) => x.member === 'Token')?.cfnProperty).toBeNull();
+  });
+
+  it('a settled entry with no candidate is an ORPHAN', () => {
+    const units = [unit('genName(logicalId)', { CreateThing: 'svc' })];
+    const { mappings } = createOperationsFor(units, new Map());
+    const { errors } = buildReport({
+      units,
+      mappings,
+      shape: () => SHAPE,
+      schema: () => SCHEMA,
+      spec: SPEC,
+      classification: ROW,
+      settled: new Map([['AWS::Svc::Thing CreateThing.Gone', '#1']]),
+    });
+    expect(errors).toEqual([expect.stringMatching(/^ORPHAN settled candidate AWS::Svc::Thing CreateThing\.Gone/)]);
+  });
+
+  it('evidence counts only in the files that send the operation', () => {
+    const units: ProviderUnit[] = [
+      {
+        ...unit('genName(logicalId)', { CreateThing: 'svc' }),
+        sendSources: new Map([['CreateThing', 'const name = properties.Name;']]),
+      },
+    ];
+    const { mappings } = createOperationsFor(units, new Map());
+    const { errors } = buildReport({
+      units,
+      mappings,
+      shape: () => SHAPE,
+      schema: () => SCHEMA,
+      spec: SPEC,
+      classification: ROW,
+      settled: new Map(),
+    });
+    expect(errors).toEqual([expect.stringMatching(/^STALE evidence for AWS::Svc::Thing CreateThing\.Name/)]);
   });
 
   it('an SDK-optional member with a documented CloudFormation default is a candidate', () => {
