@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-26T14:28:20.672Z",
+  "generatedAt": "2026-11-30T16:28:37.321Z",
   "summary": {
-    "tier2Count": 1683,
-    "schemasRead": 1683,
-    "withCreateOnly": 1473,
+    "tier2Count": 1688,
+    "schemasRead": 1688,
+    "withCreateOnly": 1477,
     "schemasWithNoProperties": 0,
-    "candidateCount": 121,
+    "candidateCount": 122,
     "guardedCount": 90,
-    "unguardedCount": 31,
+    "unguardedCount": 32,
     "signalCounts": {
       "snapshot-or-backup": 17,
       "retention-window": 9,
       "storage-capacity": 23,
       "deletion-protection": 13,
       "encryption-at-rest": 19,
-      "data-store-noun": 68
+      "data-store-noun": 69
     }
   },
   "candidates": [
@@ -435,6 +435,16 @@
       "typeName": "AWS::EC2::TransitGatewayRouteTable",
       "createOnlyProperties": [
         "/properties/TransitGatewayId"
+      ],
+      "signals": [
+        "data-store-noun"
+      ],
+      "guarded": false
+    },
+    {
+      "typeName": "AWS::ECR::PublicPremiumRepository",
+      "createOnlyProperties": [
+        "/properties/RepositoryName"
       ],
       "signals": [
         "data-store-noun"
