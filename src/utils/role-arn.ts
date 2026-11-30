@@ -482,7 +482,7 @@ async function resolveAssumeRoleRegion(
   );
   if (named) return named;
 
-  const probe = new STSClient(awsClientDefaults({ ignoreAssumedRole: true }));
+  const probe = new STSClient({ ...awsClientDefaults({ ignoreAssumedRole: true }) });
   try {
     const fromChain = canonicalizeRegion(await probe.config.region());
     if (fromChain) return fromChain;
