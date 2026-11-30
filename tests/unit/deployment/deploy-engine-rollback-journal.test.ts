@@ -451,6 +451,107 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     }
   });
 
+  // go-to-k/cdkd#7367 review (N6), the in-flight and started-unsettled arms:
+  // the name holder TableA has an UPDATE of its own in this deploy, still
+  // running (a) or already failed (b) when TableB's create is refused. Its
+  // record may no longer say what AWS holds, so it is no holder.
+  function siblingUpdateEngine(update: () => Promise<unknown>, createDelayMs: number) {
+    const tableB = {
+      logicalId: 'TableB',
+      changeType: 'CREATE',
+      resourceType: 'AWS::DynamoDB::Table',
+      desiredProperties: { TableName: 'my-named-table' },
+      propertyChanges: [],
+    } as unknown as ResourceChange;
+    const tableA = {
+      logicalId: 'TableA',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::DynamoDB::Table',
+      desiredProperties: { TableName: 'my-named-table', BillingMode: 'PAY_PER_REQUEST' },
+      currentProperties: { TableName: 'my-named-table' },
+      propertyChanges: [{ path: 'BillingMode', requiresReplacement: false }],
+    } as unknown as ResourceChange;
+    const engine = buildEngine({
+      changes: new Map([
+        ['TableA', tableA],
+        ['TableB', tableB],
+      ]),
+      deps: { TableA: [], TableB: [] },
+      noRollback: true,
+      currentEtag: 'e0',
+      currentResources: {
+        TableA: {
+          physicalId: 'my-named-table',
+          resourceType: 'AWS::DynamoDB::Table',
+          properties: { TableName: 'my-named-table' },
+          attributes: {},
+          dependencies: [],
+        } as ResourceState,
+      },
+    });
+    const provider = (
+      engine as unknown as {
+        providerRegistry: {
+          getProviderFor: () => { provider: { create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> } };
+        };
+      }
+    ).providerRegistry.getProviderFor().provider;
+    provider.update.mockImplementation(update);
+    provider.create.mockImplementation(
+      (logicalId: string) =>
+        new Promise((_resolve, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new ProvisioningError(
+                  `Failed to create DynamoDB table ${logicalId}: ResourceInUseException. AWS reports that it already exists.`,
+                  'AWS::DynamoDB::Table',
+                  logicalId,
+                  undefined,
+                  Object.assign(new Error('Table already exists: my-named-table'), {
+                    name: 'ResourceInUseException',
+                    $metadata: { httpStatusCode: 400 },
+                  })
+                )
+              ),
+            createDelayMs
+          )
+        )
+    );
+    return engine;
+  }
+
+  async function journaledTableB(engine: DeployEngine): Promise<FailedOperation[]> {
+    await expect(engine.deploy(stackName, template)).rejects.toThrow();
+    return journal.appendRollbackJournalSegment.mock.calls
+      .map((c) => c[2])
+      .flatMap((seg: { failedOperations: FailedOperation[] }) => seg.failedOperations)
+      .filter((op: FailedOperation) => op.logicalId === 'TableB');
+  }
+
+  it("(a) a holder whose own UPDATE is still in flight when the create is refused is no holder", async () => {
+    const engine = siblingUpdateEngine(
+      () => new Promise((resolve) => setTimeout(() => resolve({ physicalId: 'my-named-table', wasReplaced: false }), 200)),
+      0
+    );
+    const failed = await journaledTableB(engine);
+    expect(failed.length).toBeGreaterThan(0);
+    for (const op of failed) {
+      expect(op.nameTakenAtCreate).toBe(true);
+      expect(op).not.toHaveProperty('nameHeldBy');
+    }
+  });
+
+  it('(b) a holder whose own UPDATE started and failed before the refusal is no holder', async () => {
+    const engine = siblingUpdateEngine(() => Promise.reject(new Error('update failed: TableA')), 100);
+    const failed = await journaledTableB(engine);
+    expect(failed.length).toBeGreaterThan(0);
+    for (const op of failed) {
+      expect(op.nameTakenAtCreate).toBe(true);
+      expect(op).not.toHaveProperty('nameHeldBy');
+    }
+  });
+
   it('a create AWS refused for a name the stack\'s own record holds journals the verdict and names the holder', async () => {
     const tableChange = {
       logicalId: 'TableB',
