@@ -345,11 +345,11 @@ export async function provisionCreateUpdateNode(
           resources: newResources,
           // A sibling this deploy is still writing, or whose update started
           // and did not settle, may no longer hold what its record says.
-          unsettledIds: new Set([
-            ...inFlightWrites.keys(),
-            ...engine.unsettledMarks.keys(),
-            ...[...startedUpdates].filter((id) => !settledUpdates.has(id)),
-          ]),
+          // Read only once a collision is stamped.
+          isUnsettled: (id) =>
+            inFlightWrites.has(id) ||
+            engine.unsettledMarks.has(id) ||
+            (startedUpdates.has(id) && !settledUpdates.has(id)),
         })),
       ...journaledUpdatePolicyField(
         change.changeType,

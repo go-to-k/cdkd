@@ -597,7 +597,7 @@ describe('a record whose name or scope is unsettled is no holder', () => {
 // mark, is no holder.
 it('a sibling with a write in flight or an unsettled mark in this deploy is no holder', () => {
   const cause = COLLISIONS[0]![1]();
-  const fieldsWith = (unsettledIds: ReadonlySet<string> | undefined) =>
+  const fieldsWith = (unsettledIds: ReadonlySet<string>) =>
     nameTakenCreateFields({
       error: markCreateNameTaken(new ProvisioningError(`Failed to create resource ${ID}`, TYPE, ID, undefined, cause), cause, ID, 'CREATE'),
       logicalId: ID,
@@ -605,7 +605,7 @@ it('a sibling with a write in flight or an unsettled mark in this deploy is no h
       recordsNoResource: true,
       attemptedProperties: { TableName: NAME },
       resources: Object.fromEntries([rec('TableA')]),
-      ...(unsettledIds !== undefined && { unsettledIds }),
+      isUnsettled: (id) => unsettledIds.has(id),
     });
   expect(fieldsWith(new Set(['TableA']))).toEqual({ nameTakenAtCreate: true });
   // Control: another id in flight leaves the holder.
