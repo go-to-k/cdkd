@@ -3025,6 +3025,13 @@ describe('a record the drain cap stopped waiting for still reaches the engine re
     );
     const redactOutputs = vi.mocked(redactOutputsFn);
     redactOutputs.mockClear();
+    // go-to-k/cdkd#7421: a first deploy's per-resource save (Res's) redacts
+    // the outputs too, and always before the outputs pass, which waits for it:
+    // forget that call so what follows counts the PASS's alone.
+    stateBackend.saveState.mockImplementationOnce(async () => {
+      redactOutputs.mockClear();
+      return 'etag-new';
+    });
 
     const literal = `lit-${valueOf(SLOW_ID)}-tail`;
     const template: CloudFormationTemplate = {
@@ -3100,6 +3107,13 @@ describe('a record the drain cap stopped waiting for still reaches the engine re
     );
     const redactOutputs = vi.mocked(redactOutputsFn);
     redactOutputs.mockClear();
+    // go-to-k/cdkd#7421: a first deploy's per-resource save (Res's) redacts
+    // the outputs too, and always before the outputs pass, which waits for it:
+    // forget that call so what follows counts the PASS's alone.
+    stateBackend.saveState.mockImplementationOnce(async () => {
+      redactOutputs.mockClear();
+      return 'etag-new';
+    });
     const needleBag = (): Map<string, string> => engine.outputsRun.outputSecrets;
 
     const literal = `lit-${valueOf(SLOW_ID)}-tail`;
@@ -3164,6 +3178,13 @@ describe('a record the drain cap stopped waiting for still reaches the engine re
     );
     const redactOutputs = vi.mocked(redactOutputsFn);
     redactOutputs.mockClear();
+    // go-to-k/cdkd#7421: a first deploy's per-resource save (Res's) redacts
+    // the outputs too, and always before the outputs pass, which waits for it:
+    // forget that call so what follows counts the PASS's alone.
+    stateBackend.saveState.mockImplementationOnce(async () => {
+      redactOutputs.mockClear();
+      return 'etag-new';
+    });
     // Only a save AFTER the outputs pass is held: the per-resource saves
     // during provisioning run before it.
     let finalSaveEntered = false;

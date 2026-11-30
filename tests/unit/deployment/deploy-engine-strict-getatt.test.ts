@@ -297,10 +297,10 @@ describe('DeployEngine - --strict-getatt output failures + fallback counter (#11
 /**
  * Review blocker on issue #1111 item 2: the `--strict-getatt` output
  * rethrow fires AFTER the rollback catch block, so it would propagate
- * through `doDeploy`'s catch-less try and skip the final `saveState`. On a
- * FIRST deploy `currentEtag === undefined` makes the incremental
- * per-resource saves no-ops too — every created resource would exist in
- * AWS with ZERO state written (invisible orphans, no rollback, re-runs
+ * through `doDeploy`'s catch-less try and skip the final `saveState`. The
+ * per-resource saves are asynchronous and best-effort (and, before
+ * go-to-k/cdkd#7421, skipped on a FIRST deploy), so created resources could
+ * exist in AWS with no state written (invisible orphans, no rollback, re-runs
  * collide with "already exists"). The engine must PERSIST STATE FIRST
  * (`persistStateAfterOutputFailure`), then rethrow. These tests exercise
  * the CHANGE path with a real provisioning loop (mocked provider) and
@@ -421,11 +421,14 @@ describe('DeployEngine - strict output failure persists provisioning state (#111
       // loose form would have removed cover from the most-travelled site.
       { maskSecrets: expect.any(Function) }
     );
-    // ...and (no prior etag → per-resource saves are no-ops, no rollback ran)
-    // the failure persist is the ONLY save — without it, ZERO state is
-    // written and ResA becomes an invisible orphan.
-    expect(stateBackend.saveState).toHaveBeenCalledTimes(1);
-    const savedState = stateBackend.saveState.mock.calls[0]![2] as StackState;
+    // ...and (no rollback ran) two saves record it: ResA's per-resource save
+    // (go-to-k/cdkd#7421: a first deploy saves per resource too) and the
+    // failure persist, the LAST save, which this test pins.
+    expect(stateBackend.saveState).toHaveBeenCalledTimes(2);
+    expect(
+      (stateBackend.saveState.mock.calls[0]![2] as StackState).resources['ResA']
+    ).toBeDefined();
+    const savedState = stateBackend.saveState.mock.calls[1]![2] as StackState;
     expect(savedState.resources['ResA']).toMatchObject({
       physicalId: 'phys-ResA',
       resourceType: 'AWS::SSM::Parameter',

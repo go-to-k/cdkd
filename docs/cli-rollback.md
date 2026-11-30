@@ -137,7 +137,12 @@ The journal is stored at
 
 - **The stack's first deploy.** If the oldest segment was the stack's first
   deploy and the state record is empty after the rollback, cdkd deletes
-  `state.json` too. `cdkd list` then no longer shows the stack.
+  `state.json` too. `cdkd list` then no longer shows the stack. A first deploy
+  stopped before it saved any state leaves a journal and no `state.json`; the
+  rollback then starts from an empty record. It refuses instead, leaving
+  everything as it is, while a create caught in flight has an unknown outcome:
+  run `cdkd deploy` again to finish the stack. A journal without `state.json`
+  that holds any later deploy is refused as corrupted.
 - **A record in the wrong region.** A state record whose own `region` field
   disagrees with the region of its S3 key is refused while it still lists
   resources. See [State Store](state-management.md).

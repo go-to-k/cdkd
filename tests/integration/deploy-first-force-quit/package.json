@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-integ-deploy-first-force-quit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Integ fixture for a FIRST deploy force-quit (#7421): an SSM parameter and an SQS queue, then a Lambda-backed custom resource that sleeps 90 s on Create, then a parameter behind it. state.json must exist mid-deploy so cdkd rollback works after a force-quit.",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

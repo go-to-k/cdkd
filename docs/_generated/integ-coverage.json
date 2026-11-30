@@ -8882,6 +8882,7 @@
         "custom-resource-service-token-change",
         "data-pipeline",
         "deep-getatt-chains",
+        "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "destroy-cr-provider-log-group",
         "destroy-interrupt",
@@ -9120,6 +9121,9 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "deploy-first-force-quit": [
+          "l2"
         ],
         "deploy-force-quit-rollback": [
           "l2"
@@ -11459,6 +11463,7 @@
         "cross-stack-secret-import",
         "data-pipeline",
         "depends-on-flip",
+        "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
@@ -11639,6 +11644,9 @@
         "depends-on-flip": [
           "l1",
           "literal"
+        ],
+        "deploy-first-force-quit": [
+          "l2"
         ],
         "deploy-force-quit-rollback": [
           "l2"
@@ -12032,6 +12040,7 @@
         "deep-getatt-chains",
         "deletion-policy-retain",
         "depends-on-flip",
+        "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "deployment-events",
         "destroy-failed-delete-keeps-dependencies",
@@ -12252,6 +12261,9 @@
         "depends-on-flip": [
           "l2",
           "literal"
+        ],
+        "deploy-first-force-quit": [
+          "l2"
         ],
         "deploy-force-quit-rollback": [
           "l2"
