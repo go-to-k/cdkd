@@ -116,6 +116,23 @@ again.
 
 ## An attribute that is a credential
 
+A property can read a credential attribute through `Fn::GetAtt`, such as an
+`AWS::IAM::AccessKey`'s `SecretAccessKey` stored into a Secrets Manager
+secret. When the state record holds that attribute, the diff prints `***`
+wherever its value appears, on both sides, and still reports the change:
+
+```text
+  [~] KeySecret (AWS::SecretsManager::Secret)
+      - SecretString: [replacement propagated]
+          old: "***"
+          new: {"Fn::GetAtt":["Key","SecretAccessKey"]} (known after deploy)
+```
+
+An attribute counts as a credential when its name says so (`Secret`,
+`Password` or `Credential` in it, but not a name ending in `Arn`, `Id`,
+`Name`, `Url`, `Alias` or `Status`) and its value has at least 16 characters,
+or when cdkd knows the type's attribute holds one (an AppSync API key).
+
 One case prints a credential in clear text. It applies when the diff reads an
 attribute from AWS because the state record lacks it, and the attribute is
 itself a credential that AWS returns unmasked. A Cognito user pool client's

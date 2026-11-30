@@ -580,6 +580,16 @@ Three things to know when you read the block:
   ask for.** An older cdkd release could record that. See
   [When a nested resource shows the wrong `provisionedBy`](cli-state-malformed.md#when-a-nested-resource-shows-the-wrong-provisionedby).
 
+### Credential attributes are masked
+
+A credential that a provider records in `attributes` so that `Fn::GetAtt`
+can read it, such as an `AWS::IAM::AccessKey`'s `SecretAccessKey`, is printed
+as `****<last 4>` by `state show` and `state resources`, in text and in
+`--json`, together with every value it was copied to (a Secrets Manager
+secret's `SecretString`). An attribute counts as a credential as
+[`cdkd diff` decides](cli-diff-secrets.md#an-attribute-that-is-a-credential).
+The record keeps the full value.
+
 ## `cdkd state browse`
 
 Pick a stack from the state bucket with the keyboard, then view it, without

@@ -11,6 +11,9 @@
 #     Active on AWS, and the Secrets Manager secret holds the key's
 #     create-time-only SecretAccessKey (Fn::GetAtt resolved from cached
 #     attributes — there is NO read-back API for it).
+#   Phase 1c (issue #7388): `cdkd diff` of a key rotation and of a changed
+#     secret value, and `cdkd state show` / `state resources`, print the
+#     SecretAccessKey masked.
 #   Phase 2 (update, CDKD_TEST_UPDATE=true): flip Status to Inactive — the
 #     only in-place-mutable property; assert the flip landed, the physical id
 #     survived, AND the secret value survived (the provider must not wipe the
@@ -199,6 +202,41 @@ if grep -q 'Fn::GetAtt\|Token' <<<"${SECRET_VALUE_1}"; then
   exit 1
 fi
 echo "    OK: secret holds a resolved 40-char SecretAccessKey"
+
+# --- Phase 1c: diff and state print no credential attribute (#7388) --------
+# A property reading the key's SecretAccessKey through Fn::GetAtt printed the
+# live secret in `cdkd diff` (old side from state, new side resolved from the
+# recorded attribute) and in `cdkd state show` / `state resources`. Each output
+# must carry the change (sentinel: the SecretString row) and no secret.
+echo "==> Phase 1c: cdkd diff / state output must not print the SecretAccessKey"
+assert_no_key() { # usage: assert_no_key <label> <file>
+  if grep -qF -- "${SECRET_VALUE_1}" "$2"; then
+    echo "FAIL: $1 printed the SecretAccessKey in clear text" >&2
+    exit 1
+  fi
+}
+DIFF_OUT=$(mktemp)
+for mode in ROTATE SECRET_SUFFIX; do
+  for fmt in text json; do
+    extra=()
+    [ "${fmt}" = json ] && extra=(--json)
+    env -u CDKD_TEST_UPDATE "CDKD_TEST_${mode}=true" node "${LOCAL_DIST}" diff "${STACK}" \
+      --state-bucket "${STATE_BUCKET}" --region "${REGION}" ${extra[@]+"${extra[@]}"} >"${DIFF_OUT}" 2>&1
+    assert_no_key "cdkd diff (${mode}, ${fmt})" "${DIFF_OUT}"
+    grep -q 'SecretString' "${DIFF_OUT}" || { echo "FAIL: cdkd diff (${mode}, ${fmt}) reported no SecretString change" >&2; cat "${DIFF_OUT}" >&2; exit 1; }
+  done
+done
+env -u CDKD_TEST_UPDATE CDKD_TEST_SECRET_SUFFIX=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_OUT}" 2>&1
+grep -qF 'new: "***-x"' "${DIFF_OUT}" || { echo "FAIL: the suffixed SecretString's new side is not shown as \"***-x\"" >&2; exit 1; }
+node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_OUT}" 2>&1
+assert_no_key "cdkd state show" "${DIFF_OUT}"
+grep -qF "SecretAccessKey: ****${SECRET_VALUE_1: -4}" "${DIFF_OUT}" || { echo "FAIL: cdkd state show does not render the SecretAccessKey masked" >&2; exit 1; }
+node "${LOCAL_DIST}" state resources "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DIFF_OUT}" 2>&1
+assert_no_key "cdkd state resources --json" "${DIFF_OUT}"
+grep -qF '"SecretAccessKey"' "${DIFF_OUT}" || { echo "FAIL: cdkd state resources --json lists no SecretAccessKey attribute" >&2; exit 1; }
+rm -f "${DIFF_OUT}"
+echo "    OK: diff (rotation and suffix, text and --json) and state commands print the key masked"
 
 # --- Phase 1b: the login profile's PasswordResetRequired is drift (#6755) ---
 # Before go-to-k/cdkd#6755 the user readback never read the login profile, so

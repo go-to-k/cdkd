@@ -69,6 +69,7 @@ import {
 } from './refusals.js';
 import {
   standInTokensOf,
+  credentialAttributeNeedles,
   diffPrintingSecrets,
   createDiffPrintingMasker,
   maskResourceChangeForDisplay,
@@ -336,17 +337,18 @@ export async function computeStackDiff(
     new Map(),
     currentState.outputs
   );
-  // ONE cached masker for the `--verbose` replacement line and the final pass
-  // below; it re-reads the bags when they grow, as they do mid-walk.
-  // The Outputs pass records into a bag of its OWN (go-to-k/cdkd#4043), the
-  // twin of the deploy's outputs-pass bag: which `NoEcho` values it holds
-  // decides which export aliases the deploy refuses (each `Export.Name`'s bag
-  // shares its log-only set and forwards its entries into it). Printing reads
-  // it too, for an encoding an output derives from one (`Fn::Base64`).
+  // ONE cached masker for the `--verbose` replacement line and the final pass below; it
+  // re-reads the bags when they grow, as they do mid-walk. The Outputs pass records into a
+  // bag of its OWN (go-to-k/cdkd#4043), the twin of the deploy's: which `NoEcho` values it
+  // holds decides which export aliases the deploy refuses (each `Export.Name`'s bag shares its
+  // log-only set and forwards its entries into it); printing reads it for an encoding an output
+  // derives from one (`Fn::Base64`). A recorded credential attribute masks too (#7388).
   const outputsPassSecrets: RecordedSecretValues = new Map();
+  const credentialNeedles = credentialAttributeNeedles(currentState);
   const printing = createDiffPrintingMasker(
     [diffSecrets, inheritedForResolver, outputsPassSecrets],
     [
+      credentialNeedles,
       splitPieces,
       derivedNames,
       stateNames,
@@ -973,7 +975,7 @@ export async function computeStackDiff(
     deployRefusals: shownDeployRefusals,
     effectiveTemplate,
     printingSecrets,
-    derivedNames: diffPrintingSecrets([derivedNames, inheritedDerivedNames]),
+    derivedNames: diffPrintingSecrets([derivedNames, inheritedDerivedNames, credentialNeedles]),
     secretNamedRecords: secretNamedRecordNeedles(
       stateForDiff.resources,
       noEchoJudge(stateForDiff.resources)

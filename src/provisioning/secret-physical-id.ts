@@ -16,6 +16,8 @@
  * what is persisted or exported: the id is the record's identity.
  */
 
+import { isSecretValuedAttribute, isSensitiveAttributeName } from '../utils/stringify.js';
+
 /**
  * The resource path of an ApiKey ARN, `apis/<apiId>/apikeys/<apiKeyId>`.
  * CloudFormation writes `apikeys/`; the ARN AppSync documents says `apikey/`.
@@ -176,34 +178,94 @@ function secretNamedAttributeLeavesOf(record: unknown): string[] {
 }
 
 /**
- * Every secret segment a stack state's records hold: its resources, its
- * rollback orphans (`orphans[].state`) and its superseded copies
- * (`supersededResources[].state`). Malformed containers read as empty.
+ * Shortest leaf a NAME judges a credential: such a name can hold a short
+ * ordinary value (a `PasswordPolicy` of `strict`), which a substring mask
+ * would then hide everywhere. `cdkd local`'s `NAMED_LEAF_FLOOR` is the same.
  */
-export function secretSegmentsOfState(state: unknown): string[] {
+const NAMED_CREDENTIAL_FLOOR = 16;
+
+/**
+ * The string leaves of a record's `attributes` that are a credential
+ * (go-to-k/cdkd#7388): an attribute a provider records so that `Fn::GetAtt`
+ * can serve it, such as an `AWS::IAM::AccessKey`'s `SecretAccessKey` or a
+ * custom resource's `UserPoolClient.ClientSecret`. Judged by the leaf's
+ * dotted path ({@link isSensitiveAttributeName}, so `MasterUserSecret.SecretArn`
+ * stays visible) or the type's declaration ({@link isSecretValuedAttribute}).
+ * State keeps the value, which `Fn::GetAtt` needs; only what prints is masked.
+ */
+export function credentialAttributeLeavesOf(record: unknown): string[] {
+  if (record === null || typeof record !== 'object') return [];
+  const r = record as { resourceType?: unknown; attributes?: unknown };
+  const attributes = r.attributes;
+  if (attributes === null || typeof attributes !== 'object' || Array.isArray(attributes)) return [];
+  const type = typeof r.resourceType === 'string' ? r.resourceType : undefined;
+  const leaves: string[] = [];
+  // An explicit stack, not recursion: a stored value can nest deeper than the
+  // call stack (`state show` renders such a record as `(unserializable)`).
+  const pending: { path: string; value: unknown; typed: boolean }[] = Object.entries(
+    attributes
+  ).map(([name, value]) => ({ path: name, value, typed: isSecretValuedAttribute(type, name) }));
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const { path, value, typed } = next;
+    if (typeof value === 'string') {
+      const floor = typed ? SUBSTRING_FLOOR : NAMED_CREDENTIAL_FLOOR;
+      const credential = typed || isSensitiveAttributeName(path);
+      if (credential && value.length >= floor && value !== '***') leaves.push(value);
+    } else if (Array.isArray(value)) {
+      value.forEach((v, i) => pending.push({ path: `${path}.${i}`, value: v, typed }));
+    } else if (value !== null && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value))
+        pending.push({ path: `${path}.${k}`, value: v, typed });
+    }
+  }
+  return leaves;
+}
+
+/** Every record of a stack state: its resources, orphans and superseded copies. */
+function recordsOfState(state: unknown): unknown[] {
   if (state === null || typeof state !== 'object') return [];
   const s = state as { resources?: unknown; orphans?: unknown; supersededResources?: unknown };
-  const segments: string[] = [];
-  const add = (record: unknown): void => {
-    const segment = segmentOfRecord(record);
-    if (segment !== undefined) segments.push(segment);
-  };
+  const records: unknown[] = [];
   if (s.resources !== null && typeof s.resources === 'object' && !Array.isArray(s.resources)) {
-    for (const record of Object.values(s.resources)) {
-      add(record);
-      segments.push(...secretNamedAttributeLeavesOf(record));
-    }
+    records.push(...Object.values(s.resources));
   }
   for (const list of [s.orphans, s.supersededResources]) {
     if (!Array.isArray(list)) continue;
     for (const entry of list) {
       if (entry === null || typeof entry !== 'object') continue;
-      const record = (entry as { state?: unknown }).state;
-      add(record);
-      segments.push(...secretNamedAttributeLeavesOf(record));
+      records.push((entry as { state?: unknown }).state);
     }
   }
+  return records;
+}
+
+/** {@link credentialAttributeLeavesOf} over every record of a stack state. */
+export function credentialAttributeLeavesOfState(state: unknown): string[] {
+  return recordsOfState(state).flatMap((record) => credentialAttributeLeavesOf(record));
+}
+
+/**
+ * Every secret segment a stack state's records hold: its resources, its
+ * rollback orphans (`orphans[].state`) and its superseded copies
+ * (`supersededResources[].state`). Malformed containers read as empty.
+ */
+export function secretSegmentsOfState(state: unknown): string[] {
+  const segments: string[] = [];
+  for (const record of recordsOfState(state)) {
+    const segment = segmentOfRecord(record);
+    if (segment !== undefined) segments.push(segment);
+    segments.push(...secretNamedAttributeLeavesOf(record));
+  }
   return segments;
+}
+
+/**
+ * What `cdkd state` masks in a stack state: its {@link secretSegmentsOfState}
+ * plus its {@link credentialAttributeLeavesOfState} (go-to-k/cdkd#7388), which
+ * stay out of the former: `cdkd local` matches those by its own floors.
+ */
+export function displaySecretSegmentsOfState(state: unknown): string[] {
+  return [...secretSegmentsOfState(state), ...credentialAttributeLeavesOfState(state)];
 }
 
 /**
@@ -211,12 +273,12 @@ export function secretSegmentsOfState(state: unknown): string[] {
  * masked: the records' ids and attributes, and every other place the key was
  * copied to (another resource's property, a stack output, an orphan or a
  * superseded copy). `segments` defaults to the state's own
- * ({@link secretSegmentsOfState}); a nested tree passes the union of its
+ * ({@link displaySecretSegmentsOfState}); a nested tree passes the union of its
  * nodes', since a parent passes values to a child.
  */
 export function withSecretPhysicalIdsMaskedInState<T>(
   state: T,
-  segments: readonly string[] = secretSegmentsOfState(state)
+  segments: readonly string[] = displaySecretSegmentsOfState(state)
 ): T {
   return maskSecretSegmentsDeep(state, segments);
 }

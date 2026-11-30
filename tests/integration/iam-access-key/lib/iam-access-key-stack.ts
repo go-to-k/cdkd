@@ -22,6 +22,11 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  *
  * The user also has a console login profile (go-to-k/cdkd#6755): verify.sh
  * flips its PasswordResetRequired out of band and expects drift.
+ *
+ * go-to-k/cdkd#7388 (diff only, never deployed): CDKD_TEST_ROTATE=true bumps
+ * the key's Serial (a rotation, the old secret on the diff's old side), and
+ * CDKD_TEST_SECRET_SUFFIX=true appends `-x` to the secret's value (the new
+ * side resolved from the recorded attribute). Neither may print the key.
  */
 export class IamAccessKeyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -57,11 +62,17 @@ export class IamAccessKeyStack extends cdk.Stack {
     const key = new iam.AccessKey(this, 'CiKey', {
       user,
       status: isUpdate ? iam.AccessKeyStatus.INACTIVE : iam.AccessKeyStatus.ACTIVE,
+      ...(process.env.CDKD_TEST_ROTATE === 'true' && { serial: 2 }),
     });
 
     const secret = new secretsmanager.Secret(this, 'CiSecret', {
       secretName: 'cdkd-iam-access-key-secret',
-      secretStringValue: key.secretAccessKey,
+      secretStringValue:
+        process.env.CDKD_TEST_SECRET_SUFFIX === 'true'
+          ? cdk.SecretValue.resourceAttribute(
+              cdk.Fn.join('', [key.secretAccessKey.unsafeUnwrap(), '-x'])
+            )
+          : key.secretAccessKey,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
