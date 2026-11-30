@@ -153,17 +153,17 @@ gotchas only: it reaches this machine, not the next session elsewhere.
   gitignored sentinel under `.markgate-bughunt-pending.d/` (one file per
   owner).
 - The `bughunt-clean` gate (`.claude/hooks/bughunt-clean-gate.sh`) **blocks
-  `gh pr create` and `gh pr merge` while ANY owner's tracked stack remains,
-  and blocks `git commit` while YOUR OWN does** (issue #1615).
+  `gh pr merge` while ANY owner's tracked stack remains, and blocks
+  `git commit` and `gh pr create` while YOUR OWN does** (issue #1615).
 - `verify` confirms each tracked stack's `state.json` is gone; `clear` removes
   your stacks, run ONLY after orphan-zero.
 
 **Concurrent hunts are safe** when each runs in its own worktree and uses its
 own run id (§2): the sentinel is per-owner (owner key: the worktree, see
 `bughunt-track.sh`), and names and cleanup are scoped to the run id. Run one
-hunt's add/verify/clear from the same worktree. The PR gates still wait on
-every owner, so a hunt whose PR is blocked by another hunt's live stacks waits
-for that hunt to finish.
+hunt's add/verify/clear from the same worktree. The merge gate still waits on
+every owner, so a hunt whose merge is blocked by another hunt's live stacks
+waits for that hunt to finish; its PR can be opened meanwhile.
 
 ## Gotchas
 

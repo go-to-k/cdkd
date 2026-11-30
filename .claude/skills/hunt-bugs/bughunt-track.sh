@@ -5,9 +5,10 @@
 # The /hunt-bugs skill deploys real AWS resources. To make "always destroy them"
 # a structural guarantee (not a matter of remembering), every deployed stack is
 # tracked in a gitignored sentinel. The `bughunt-clean` markgate gate
-# (.claude/hooks/bughunt-clean-gate.sh) blocks `git commit` / `gh pr create` /
-# `gh pr merge` while ANY tracked stack remains — so a bug-hunt session cannot
-# land any commit until its resources are destroyed and verified gone.
+# (.claude/hooks/bughunt-clean-gate.sh) blocks `gh pr merge` while ANY tracked
+# stack remains, and `git commit` / `gh pr create` while the caller's own do —
+# so a bug-hunt session cannot land any work until its resources are destroyed
+# and verified gone.
 #
 # PARALLEL-SAFE DESIGN (per-owner files):
 #   The sentinel is NOT a single shared file. It is a directory
@@ -17,8 +18,8 @@
 #     * `add` / `verify` / `clear` operate ONLY on the caller's own owner file,
 #       so one agent's `clear` can NEVER release another agent's pending
 #       resources (the old single-file `rm -f` wiped everyone's — a real SPOF).
-#     * The gate blocks while ANY owner file is non-empty (conservative: a
-#       shared repo should not accept a commit while any hunt has live
+#     * The merge gate blocks while ANY owner file is non-empty (conservative:
+#       a shared repo should not accept a merge while any hunt has live
 #       resources). So if owners cross-contend, the failure mode is over-block
 #       (safe), never premature release (dangerous).
 #   No file locking is needed: each owner writes only its own file, and append
@@ -41,8 +42,9 @@
 #                               state.json is GONE from S3 (i.e. destroy
 #                               succeeded). Non-zero exit if any remain. Does
 #                               NOT clear the sentinel.
-#   clear                       Remove THIS OWNER's stacks (releases the gate
-#                               once no owner has pending stacks). Run ONLY
+#   clear                       Remove THIS OWNER's stacks (releases this
+#                               owner's commit / PR creation at once, and
+#                               merges once no owner has pending stacks). Run ONLY
 #                               after destroy + orphan-zero is verified.
 #   list [--all]                Print this owner's tracked stacks (or, with
 #                               --all, every owner's, prefixed by owner key).
@@ -172,7 +174,7 @@ case "${cmd}" in
     if [ -d "${PENDING_DIR}" ] && [ -z "$(ls -A "${PENDING_DIR}" 2>/dev/null)" ]; then
       rmdir "${PENDING_DIR}" 2>/dev/null || true
     fi
-    echo "cleared owner '${OWNER_KEY}'; bughunt-clean gate releases once no owner has pending stacks"
+    echo "cleared owner '${OWNER_KEY}'; your commit / gh pr create are released, gh pr merge once no owner has pending stacks"
     ;;
 
   *)

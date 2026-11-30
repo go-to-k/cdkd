@@ -28,7 +28,7 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
 # ---------------------------------------------------------------------------
 # Part 1 — gate hook pass/block behavior
 #
-# run <name> <arm:none|legacy|dir|owndir|envowner|emptydir> <cmd> <expect_exit> [<want_stderr_substr>]
+# run <name> <arm:none|legacy|dir|owndir|envowner|emptydir|blankown> <cmd> <expect_exit> [<want_stderr_substr>]
 #
 # Arm modes:
 #   legacy   - flat `.markgate-bughunt-pending` file (no owner attribution)
@@ -84,6 +84,16 @@ run() {
     emptydir)
       mkdir -p "$tmp/.markgate-bughunt-pending.d"
       ;;
+    blankown)
+      # Own owner file holding only a blank line (non-empty, zero stacks) beside
+      # a foreign owner's stack: the blank file must count as zero.
+      local top key
+      top="$(git -C "$tmp" rev-parse --show-toplevel)"
+      key="$(printf '%s' "$top" | sed 's#[^A-Za-z0-9._-]#_#g')"
+      mkdir -p "$tmp/.markgate-bughunt-pending.d"
+      printf '\n' > "$tmp/.markgate-bughunt-pending.d/${key}"
+      printf 'CdkdBughuntFoo\n' > "$tmp/.markgate-bughunt-pending.d/owner_a"
+      ;;
     none) ;;
   esac
 
@@ -119,30 +129,42 @@ run "disarmed + gh pr merge passes"       none "gh pr merge 5 --squash" 0
 run "empty .d/ + git commit passes"       emptydir "git commit -m x"    0
 
 # Armed via LEGACY flat file: no owner attribution → conservative, blocks
-# git commit for every caller (and pr create/merge repo-wide).
+# every guarded verb for every caller.
 run "legacy + git commit blocks"          legacy "git commit -m x"        2
 run "legacy + git -C commit blocks"       legacy "git -C . commit -m x"   2
 run "legacy + gh pr create blocks"        legacy "gh pr create --fill"    2
 run "legacy + gh pr merge blocks"         legacy "gh pr merge 5 --squash" 2
 
-# Armed via per-owner .d/ with FOREIGN owners only (issue #1615):
-# git commit from a non-owning tree PASSES with a non-blocking stderr notice;
-# gh pr create / merge keep blocking repo-wide.
-run "foreign owners + git commit passes with notice" dir "git commit -m x" 0 "[bughunt-clean-gate notice]"
-run "foreign owners + gh pr create blocks"           dir "gh pr create --fill"    2
-run "foreign owners + gh pr merge blocks"            dir "gh pr merge 5 --squash" 2
+# Armed via per-owner .d/ with FOREIGN owners only: git commit (issue #1615)
+# and gh pr create from a non-owning tree PASS with a non-blocking stderr
+# notice — neither lands anything — while gh pr merge keeps blocking
+# repo-wide, since a hunt's lane tree carries no owner key of the hunt's.
+run "foreign owners + git commit passes with notice"   dir "git commit -m x" 0 "[bughunt-clean-gate notice]"
+run "foreign owners + gh pr create passes with notice" dir "gh pr create --fill"    0 "[bughunt-clean-gate notice]"
+run "foreign owners + gh pr merge blocks"              dir "gh pr merge 5 --squash" 2
+# A merge held only by OTHER owners' stacks is told to wait, never handed the
+# destroy / clear remediation for stacks it does not own.
+run "foreign owners + gh pr merge says wait"           dir "gh pr merge 5 --squash" 2 "Wait for the owning hunt to finish"
+run "own owner + gh pr merge names the remediation"    owndir "gh pr merge 5 --squash" 2 "bughunt-track.sh clear"
+run "blank own file + foreign stack + merge says wait" blankown "gh pr merge 5 --squash" 2 "Wait for the owning hunt to finish"
+run "blank own file + foreign stack + create passes"   blankown "gh pr create --fill" 0
+run "foreign owners + gh -R <slug> pr merge blocks"    dir "gh -R go-to-k/cdkd pr merge 5 --squash" 2
+run "foreign owners + pr --repo <slug> create passes"  dir "gh pr --repo go-to-k/cdkd create --fill" 0 "[bughunt-clean-gate notice]"
 
-# A chained command containing BOTH verbs takes the stricter pr path.
-run "foreign owners + commit && pr create blocks"    dir "git commit -m x && gh pr create --fill" 2
+# A chained command takes the merge path whenever it merges.
+run "foreign owners + commit && pr create passes"      dir "git commit -m x && gh pr create --fill" 0
+run "foreign owners + pr create && pr merge blocks"    dir "gh pr create --fill && gh pr merge 5 --squash" 2
 
 # A FLAG BETWEEN `pr` AND THE VERB (go-to-k/cdkd#3242). `gh` accepts `-R` /
 # `--repo` in either slot and resolves the repo from it identically, but
 # `GATE_RE_GH_PR_CREATE_OR_MERGE` saw only the slot LEFT of `pr` -- so this
 # gate released un-destroyed AWS resources for the price of moving one flag
 # three words right. Each of these passes (rc=0) against the pre-#3242 library
-# and blocks here; the two cases above are their unshifted controls.
+# and blocks here; the foreign-owner merge and own-owner create cases are their
+# unshifted controls. A shifted CREATE is probed from the owner's own tree,
+# the only tree a create blocks in.
 run "foreign owners + pr -R <slug> merge blocks"     dir "gh pr -R go-to-k/cdkd merge 5 --squash" 2
-run "foreign owners + pr --repo <slug> create blocks" dir "gh pr --repo go-to-k/cdkd create --fill" 2
+run "own owner + pr --repo <slug> create blocks"     owndir "gh pr --repo go-to-k/cdkd create --fill" 2
 run "foreign owners + pr -R<slug> merge blocks"      dir "gh pr -Rgo-to-k/cdkd merge 5 --squash" 2
 run "foreign owners + pr --repo=<slug> merge blocks" dir "gh pr --repo=go-to-k/cdkd merge 5 --squash" 2
 # POLARITY: a READ verb under the same spelling must still pass -- the absorber
@@ -150,8 +172,10 @@ run "foreign owners + pr --repo=<slug> merge blocks" dir "gh pr --repo=go-to-k/c
 run "foreign owners + pr -R <slug> view passes"      dir "gh pr -R go-to-k/cdkd view 5" 0
 run "foreign owners + pr -R <slug> list passes"      dir "gh pr -R go-to-k/cdkd list" 0
 
-# Armed via the committing tree's OWN owner file: git commit blocks.
-run "own owner + git commit blocks"       owndir "git commit -m x"      2
+# Armed via the caller's OWN owner file: every guarded verb blocks.
+run "own owner + git commit blocks"       owndir "git commit -m x"        2
+run "own owner + gh pr create blocks"     owndir "gh pr create --fill"    2
+run "own owner + gh pr merge blocks"      owndir "gh pr merge 5 --squash" 2
 
 # CDKD_BUGHUNT_OWNER override: owner file for agent-X + hook invoked with
 # CDKD_BUGHUNT_OWNER=agent-X from a repo whose path-derived key differs →

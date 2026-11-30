@@ -40,7 +40,7 @@ merging makes it release-please's subject, and a `fix:` / `feat:` title with no
 one `Closes #<n>` LINE per issue (`Closes #A, #B and #C` closes only #A) and NO `--label` (the workflow copies the issue's; #6108,
 #6255), then STOP: the CI wait (`ship.md`'s "Read the merge state" poll) is
 the parent's or a probe lane's.
-A `gh` verb `bughunt-clean-gate.sh` refuses over a PEER's sentinel is never
+A `gh pr merge` that `bughunt-clean-gate.sh` refuses over a PEER's sentinel is never
 routed around: wait out a LIVE hunt with a BACKGROUND poll on
 `<MAIN_CHECKOUT>/.markgate-bughunt-pending.d/` that reads a MISSING dir as
 clear (`find`, never a zsh glob, which dies with the dir; #6928), then retry
