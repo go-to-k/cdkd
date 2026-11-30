@@ -35,6 +35,17 @@ export function listedTopics(bag: Record<string, unknown>): string[] {
   return out;
 }
 
+/**
+ * The topics a record wrote: an id naming only topic ARNs is exactly those;
+ * any other id (a policy NAME) adds the literal topic ARNs its Topics lists.
+ */
+export function writtenTopicArns(physicalId: string, bag: Record<string, unknown>): string[] {
+  const named = splitTopicArns(physicalId);
+  return named.every((arn) => isSnsTopicArn(arn))
+    ? named
+    : [...new Set([...named.filter((arn) => isSnsTopicArn(arn)), ...listedTopics(bag)])];
+}
+
 /** A JSON value with object keys sorted at every depth, serialized; array order kept. */
 export function canonicalJson(value: unknown): string {
   const sortKeys = (v: unknown): unknown => {

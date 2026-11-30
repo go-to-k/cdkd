@@ -31,6 +31,8 @@ import type {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { EC2_NETWORK_ACL_ENTRY_ID_FORMAT, networkAclEntryRuleParams } from './network-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import type { ResourceState } from '../../../types/state.js';
+import { otherSurvivingRecordsOfType } from '../../surviving-holders.js';
 
 // ─── AWS::EC2::NetworkAcl ────────────────────────────────────────
 
@@ -524,7 +526,32 @@ export async function deleteSubnetNetworkAclAssociation(
     );
   };
 
+  const subnetId = properties?.['SubnetId'];
+  const recordedAclId = properties?.['NetworkAclId'];
   try {
+    // go-to-k/cdkd#7372: `ReplaceNetworkAclAssociation` moves the subnet
+    // whatever association it is on, so a construct renamed (its new logical
+    // id created before this one is deleted) leaves two records of the
+    // subnet's one association. The subnet goes to what a surviving record
+    // declares, never to the default ACL.
+    const holder =
+      typeof subnetId === 'string' && subnetId !== ''
+        ? otherSurvivingRecordsOfType(resourceType, logicalId).find(
+            ([, record]) => record.properties?.['SubnetId'] === subnetId
+          )
+        : undefined;
+    if (holder !== undefined) {
+      await settleHeldSubnetAssociation.call(
+        this,
+        logicalId,
+        physicalId,
+        subnetId as string,
+        recordedAclId,
+        holder
+      );
+      return;
+    }
+
     const current = await this.ec2Client.send(
       new DescribeNetworkAclsCommand({
         Filters: [{ Name: 'association.association-id', Values: [physicalId] }],
@@ -539,7 +566,6 @@ export async function deleteSubnetNetworkAclAssociation(
       );
       return;
     }
-    const recordedAclId = properties?.['NetworkAclId'];
     if (!acl && typeof recordedAclId === 'string' && recordedAclId !== '') {
       const recorded = await this.ec2Client.send(
         new DescribeNetworkAclsCommand({ NetworkAclIds: [recordedAclId] })
@@ -610,3 +636,44 @@ export const networkAclMethods = {
   createSubnetNetworkAclAssociation,
   deleteSubnetNetworkAclAssociation,
 };
+
+/**
+ * go-to-k/cdkd#7372: the delete of an association whose subnet a surviving
+ * record also associates. The subnet goes to the ACL the holder declares,
+ * never to the default ACL: no call when that is the ACL this record
+ * declares too; otherwise a replace of this record's association, which
+ * AWS refuses as not found when the holder's later replace retired it (the
+ * deploy's cleanup of a renamed-away id; the caller's not-found arm), and
+ * moves the subnet when it is still live (a rollback deleting the CREATE
+ * that replaced the holder's). A describe is not asked: it can miss an
+ * association made moments before.
+ */
+async function settleHeldSubnetAssociation(
+  this: EC2Provider,
+  logicalId: string,
+  physicalId: string,
+  subnetId: string,
+  recordedAclId: unknown,
+  holder: readonly [string, ResourceState]
+): Promise<void> {
+  const [holderId, record] = holder;
+  const holderAcl = record.properties?.['NetworkAclId'];
+  if (typeof holderAcl !== 'string' || !holderAcl.startsWith('acl-')) {
+    this.logger.warn(
+      safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, but its recorded NetworkAclId is not usable, so the subnet was left on its network ACL: associate it with the ACL this stack declares by hand.`
+    );
+    return;
+  }
+  if (holderAcl === recordedAclId) {
+    this.logger.info(
+      safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId} with ${holderAcl}, so it was left there`
+    );
+    return;
+  }
+  await this.ec2Client.send(
+    new ReplaceNetworkAclAssociationCommand({ AssociationId: physicalId, NetworkAclId: holderAcl })
+  );
+  this.logger.info(
+    safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, so the subnet was moved to ${holderAcl}, which ${holderId} declares`
+  );
+}

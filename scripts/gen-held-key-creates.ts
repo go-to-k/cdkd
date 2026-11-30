@@ -1,0 +1,280 @@
+/**
+ * Codegen + CI critic: what every SDK provider's create does on a key another
+ * record of the stack already holds (go-to-k/cdkd#7372).
+ *
+ * THE CLASS THIS GUARDS
+ * ---------------------
+ * A construct renamed or moved gets a new logical id, created before the old
+ * one is deleted. Where the create lands on the object the old record holds
+ * (an idempotent create, a `Put*` / `Set*` upsert), both records describe one
+ * AWS object, and the delete of either removes what the other describes: the
+ * deploy's cleanup of the old id, or a rollback's delete of the new CREATE.
+ * #7371 (SNS subscriptions, topic and queue policies) was one instance.
+ *
+ * THE POPULATION
+ * --------------
+ * Every type `src/provisioning/register-providers.ts` registers, read
+ * statically. Each has a row in `scripts/held-key-creates.ts`.
+ *
+ * `--check` (CI) FAILS on:
+ *   - gap        — a registered type with no row;
+ *   - stale      — a row naming no registered type;
+ *   - unguarded  — an `adopts-same-id` / `upserts-other-id` row with no guard;
+ *   - guard      — a guard that does not hold: a `holder-check` file that
+ *                  does not call `src/provisioning/surviving-holders.ts`, a
+ *                  `name-refusal` type missing from
+ *                  `NAME_ADOPTING_SDK_CREATE_TYPES`, a `recorded` marker its
+ *                  file does not contain;
+ *   - stale file — `docs/_generated/held-key-creates.{json,md}` is not what
+ *                  this script writes.
+ *
+ * BOUND: a verdict is a hand classification. A new provider is caught as a
+ * gap; a changed create in an existing provider is not.
+ *
+ *   node --experimental-strip-types scripts/gen-held-key-creates.ts          # regenerate
+ *   node --experimental-strip-types scripts/gen-held-key-creates.ts --check  # critic
+ */
+
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { escapeCell } from './markdown-table.ts';
+import {
+  CLOUD_CONTROL_MEASURED,
+  HELD_KEY_CREATES,
+  type HeldKeyGuard,
+  type HeldKeyRow,
+  type HeldKeyVerdict,
+} from './held-key-creates.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const repoRoot = resolve(dirname(__filename), '..');
+
+export const OUT_JSON = resolve(repoRoot, 'docs/_generated/held-key-creates.json');
+export const OUT_MD = resolve(repoRoot, 'docs/_generated/held-key-creates.md');
+export const REGISTER_FILE = 'src/provisioning/register-providers.ts';
+export const NAME_ADOPTING_FILE = 'src/deployment/replacement-name-holder/deploy-name.ts';
+/** What a `holder-check` file must call. */
+export const HOLDER_HELPERS = [
+  'otherSurvivingRecordsOfType',
+  'survivingHolderOfPhysicalId',
+  'membersHeldBySurvivors',
+  'settleSharedSlot',
+  'settleSharedPolicyTarget',
+] as const;
+
+/** Reads a repo file; injectable so the unit test runs on fixtures. */
+export type SourceHost = (repoPath: string) => string;
+const diskHost: SourceHost = (p) => readFileSync(resolve(repoRoot, p), 'utf8');
+
+/** The types `registry.register('<type>', ...)` names, a call split over lines included. */
+export function registeredTypes(source: string): string[] {
+  const out = new Set<string>();
+  for (const m of source.matchAll(/registry\.register\(\s*['"](AWS::[A-Za-z0-9:]+)['"]/g)) {
+    out.add(m[1]!);
+  }
+  return [...out].sort();
+}
+
+/** The members of `NAME_ADOPTING_SDK_CREATE_TYPES`; throws when the set is not found. */
+export function nameAdoptingTypes(source: string): Set<string> {
+  const m = /NAME_ADOPTING_SDK_CREATE_TYPES[^=]*=\s*new Set\(\[([^\]]*)\]\)/.exec(source);
+  if (m === null) throw new Error(`NAME_ADOPTING_SDK_CREATE_TYPES not found in ${NAME_ADOPTING_FILE}`);
+  return new Set([...m[1]!.matchAll(/['"](AWS::[A-Za-z0-9:]+)['"]/g)].map((x) => x[1]!));
+}
+
+export interface Findings {
+  gaps: string[];
+  stale: string[];
+  unguarded: string[];
+  brokenGuards: string[];
+}
+
+const NEEDS_GUARD: ReadonlySet<HeldKeyVerdict> = new Set(['adopts-same-id', 'upserts-other-id']);
+
+function guardProblem(type: string, guard: HeldKeyGuard, host: SourceHost, adopting: Set<string>): string | undefined {
+  switch (guard.kind) {
+    case 'name-refusal':
+      return adopting.has(type) ? undefined : `${type}: not in NAME_ADOPTING_SDK_CREATE_TYPES (${NAME_ADOPTING_FILE})`;
+    case 'holder-check': {
+      let text: string;
+      try {
+        text = host(guard.file);
+      } catch {
+        return `${type}: ${guard.file} does not exist`;
+      }
+      const calls = text.includes('surviving-holders.js') && HOLDER_HELPERS.some((h) => text.includes(`${h}(`));
+      return calls ? undefined : `${type}: ${guard.file} calls no helper of src/provisioning/surviving-holders.ts`;
+    }
+    case 'recorded': {
+      let text: string;
+      try {
+        text = host(guard.file);
+      } catch {
+        return `${type}: ${guard.file} does not exist`;
+      }
+      return text.includes(guard.marker) ? undefined : `${type}: ${guard.file} no longer contains "${guard.marker}"`;
+    }
+  }
+}
+
+export function analyze(
+  host: SourceHost = diskHost,
+  rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES
+): Findings {
+  const registered = registeredTypes(host(REGISTER_FILE));
+  const adopting = nameAdoptingTypes(host(NAME_ADOPTING_FILE));
+  const findings: Findings = { gaps: [], stale: [], unguarded: [], brokenGuards: [] };
+  for (const type of registered) if (rows[type] === undefined) findings.gaps.push(type);
+  for (const [type, row] of Object.entries(rows).sort(([a], [b]) => a.localeCompare(b))) {
+    if (!registered.includes(type)) findings.stale.push(type);
+    if (row.guard === undefined) {
+      if (NEEDS_GUARD.has(row.verdict)) findings.unguarded.push(`${type} (${row.verdict})`);
+      continue;
+    }
+    const problem = guardProblem(type, row.guard, host, adopting);
+    if (problem !== undefined) findings.brokenGuards.push(problem);
+  }
+  return findings;
+}
+
+export interface Report {
+  counts: Record<HeldKeyVerdict, number>;
+  rows: Array<{ type: string; verdict: HeldKeyVerdict; create: string; guard: string }>;
+  cloudControl: Array<{ type: string; verdict: HeldKeyVerdict; create: string }>;
+}
+
+function guardText(guard: HeldKeyGuard | undefined): string {
+  if (guard === undefined) return '';
+  switch (guard.kind) {
+    case 'holder-check':
+      return `delete asks the surviving records (${guard.file})`;
+    case 'name-refusal':
+      return 'an explicit name any resource holds is refused before the create (#4180)';
+    case 'recorded':
+      return `${guard.ref}: ${guard.why}`;
+  }
+}
+
+export function buildReport(rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES): Report {
+  const counts: Record<HeldKeyVerdict, number> = {
+    refuses: 0,
+    'adopts-same-id': 0,
+    'upserts-other-id': 0,
+    unique: 0,
+  };
+  const out: Report['rows'] = [];
+  for (const [type, row] of Object.entries(rows).sort(([a], [b]) => a.localeCompare(b))) {
+    counts[row.verdict]++;
+    out.push({ type, verdict: row.verdict, create: row.create, guard: guardText(row.guard) });
+  }
+  return {
+    counts,
+    rows: out,
+    cloudControl: CLOUD_CONTROL_MEASURED.map(([type, verdict, create]) => ({ type, verdict, create })),
+  };
+}
+
+export function renderMarkdown(report: Report): string {
+  const lines = [
+    '---',
+    'title: "Creates on a held key"',
+    'unlisted: true',
+    '---',
+    '',
+    '<!-- Generated by scripts/gen-held-key-creates.ts from scripts/held-key-creates.ts. Do not edit. -->',
+    '',
+    '# Creates on a held key',
+    '',
+    'What each SDK provider\'s create does when another record of the same stack already holds',
+    'the key it writes (go-to-k/cdkd#7372), as after a construct is renamed: its new logical id',
+    'is created before the old one is deleted. An `adopts-same-id` or `upserts-other-id` row',
+    'names the guard that keeps the delete of either record from removing what the other',
+    'describes.',
+    '',
+    `${report.rows.length} types: ${Object.entries(report.counts)
+      .map(([verdict, n]) => `${n} ${verdict}`)
+      .join(', ')}.`,
+    '',
+    '| Type | On a held key | What the create does | Guard |',
+    '| --- | --- | --- | --- |',
+  ];
+  for (const r of report.rows) {
+    lines.push(`| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.create)} | ${escapeCell(r.guard)} |`);
+  }
+  lines.push(
+    '',
+    '## Cloud Control types measured',
+    '',
+    'Outside the population above (no SDK provider). A Cloud Control delete leaves a record whose',
+    'identifier another surviving Cloud Control record of the type carries.',
+    '',
+    '| Type | On a held key | What the create does |',
+    '| --- | --- | --- |'
+  );
+  for (const r of report.cloudControl) {
+    lines.push(`| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.create)} |`);
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+export const serializeReport = (report: Report): string => JSON.stringify(report, null, 2) + '\n';
+
+function atomicWrite(path: string, content: string): void {
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, content);
+  renameSync(tmp, path);
+}
+
+function main(): void {
+  const report = buildReport();
+  const json = serializeReport(report);
+  const md = renderMarkdown(report);
+  if (process.argv.includes('--check')) {
+    const f = analyze();
+    const staleFiles = [
+      [OUT_JSON, json],
+      [OUT_MD, md],
+    ]
+      .filter(([path, content]) => !existsSync(path!) || readFileSync(path!, 'utf8') !== content)
+      .map(([path]) => relative(repoRoot, path!));
+    const section = (head: string, items: string[], tag: string): string =>
+      items.length > 0 ? head + items.map((i) => `  ${tag}: ${i}\n`).join('') : '';
+    const text =
+      section(
+        'A registered type has no row in scripts/held-key-creates.ts — classify what its create does on a key another record of the stack holds (#7372):\n',
+        f.gaps,
+        'gap'
+      ) +
+      section('Rows naming no registered type — delete them:\n', f.stale, 'stale') +
+      section(
+        'A create that lands on a held object needs a guard, or the delete of either record removes what the other describes:\n',
+        f.unguarded,
+        'unguarded'
+      ) +
+      section('Guards that no longer hold:\n', f.brokenGuards, 'guard') +
+      section('Generated files are stale — run `vp run gen:held-key-creates`:\n', staleFiles, 'stale file');
+    if (text !== '') {
+      process.stderr.write(`held-key-creates: FAIL\n${text}`);
+      process.exit(1);
+    }
+    process.stderr.write(`held-key-creates: OK — ${report.rows.length} types, 0 gaps.\n`);
+    return;
+  }
+  atomicWrite(OUT_JSON, json);
+  atomicWrite(OUT_MD, md);
+  process.stderr.write(`held-key-creates: wrote held-key-creates.{json,md} — ${report.rows.length} types.\n`);
+}
+
+const isMainModule = (): boolean => Boolean(process.argv[1]) && resolve(process.argv[1]!) === __filename;
+
+if (isMainModule()) {
+  try {
+    main();
+  } catch (err) {
+    process.stderr.write(`held-key-creates: failed — ${(err as Error).message}\n`);
+    process.exit(1);
+  }
+}

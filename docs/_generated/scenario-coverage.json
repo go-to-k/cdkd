@@ -1773,6 +1773,11 @@
       "scenarios": []
     },
     {
+      "name": "held-key-rename",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "iam-access-key",
       "annotated": true,
       "scenarios": []
@@ -4671,6 +4676,7 @@
     "glue-securityconfig-replace",
     "guardduty-detector-update",
     "healthimaging-stateful-update-fallback",
+    "held-key-rename",
     "iam-managed-policy",
     "iam-managed-policy-outside-principal",
     "iam-profile-policy-fix-forward-orphan",

@@ -21,6 +21,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
+import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
@@ -174,6 +175,27 @@ export async function deleteInIdLogScope(
     // The logical id only: a policy or principal name can be secret-derived.
     this.logger.info(
       `  ${logicalId}: not deleting its inline policy, which another resource of this deploy now holds under the same name`
+    );
+    return;
+  }
+
+  // go-to-k/cdkd#7372: a Cloud Control create can hand back the object an
+  // existing identifier names (`AWS::EC2::VPCDHCPOptionsAssociation`
+  // answers SUCCESS with the held identifier, measured), so a construct
+  // renamed (its new logical id created before this one is deleted) leaves
+  // two records of one object. The identifier is the type's primary
+  // identifier, so another surviving Cloud Control record carrying it names
+  // the same object: deleting it would remove what that record describes.
+  const holder = survivingHolderOfPhysicalId(
+    resourceType,
+    logicalId,
+    physicalId,
+    (record) => record.provisionedBy === 'cc-api'
+  );
+  if (holder !== undefined) {
+    // The logical ids only: the identifier can spell a secret-derived name.
+    this.logger.info(
+      safeMsg`  ${logicalId}: ${holder[0]} of this stack names the same resource, so it was left in place`
     );
     return;
   }

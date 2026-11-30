@@ -1,4 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { ECSProvider } from '../ecs-provider.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import {
   UpdateServiceCommand,
   DeleteServiceCommand,
@@ -37,6 +40,25 @@ export async function deleteService(
 ): Promise<void | ResourceDeleteResult> {
   this.logger.debug(`Deleting ECS service ${logicalId}: ${physicalId}`);
   const client = this.getClient();
+
+  // go-to-k/cdkd#7372: with identical parameters `CreateService` hands back
+  // the ACTIVE service already holding the name, so a construct renamed with
+  // an explicit `ServiceName` (its new logical id created before this one is
+  // deleted) leaves two records of one service. Deleting it would remove the
+  // service the surviving record describes. The cluster must match too: a
+  // short-format service ARN does not name it, and a redacted one names no
+  // cluster at all.
+  const holder = isRedactedRecordedValue(properties?.['Cluster'])
+    ? undefined
+    : survivingHolderOfPhysicalId(resourceType, logicalId, physicalId, (record) =>
+        isDeepStrictEqual(record.properties?.['Cluster'], properties?.['Cluster'])
+      );
+  if (holder !== undefined) {
+    this.logger.info(
+      safeMsg`ECS service ${logicalId}: ${holder[0]} of this stack names the same service, so it was left in place`
+    );
+    return;
+  }
 
   // go-to-k/cdkd#3952: a redacted Cluster names no cluster, and the
   // not-found arms below read a miss as "already deleted". The long-format
