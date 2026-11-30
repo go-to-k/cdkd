@@ -3639,6 +3639,11 @@
       ]
     },
     {
+      "name": "template-rules",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "termination-protection",
       "annotated": false,
       "scenarios": []
@@ -4894,6 +4899,7 @@
     "superseded-sg-destroy-order",
     "superseded-stage-equal-id",
     "synthetics-canary",
+    "template-rules",
     "termination-protection",
     "unrecognized-key-autoroute",
     "update-deleted-outside",

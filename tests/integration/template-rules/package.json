@@ -1,0 +1,17 @@
+{
+  "name": "cdkd-integ-template-rules",
+  "version": "0.1.0",
+  "private": true,
+  "description": "cdkd template Rules assertion refusal integ (issue #7438)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0",
+    "typescript": "^5.7.2"
+  },
+  "type": "module"
+}

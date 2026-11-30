@@ -304,7 +304,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-11-29T11:07:54Z	PASS	228	verify.sh	rc ok, orph clean; #7208 full sweep
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-11-29T20:15:47Z	PASS	140	verify.sh	#7330 2e217ae71 rc ok, orph clean
+lambda	2026-11-30T17:51:19Z	PASS	150	verify.sh	#7438 6d8a2dff3 rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -587,6 +587,7 @@ superseded-sg-destroy-order	2026-11-29T10:08:25Z	PASS	589	verify.sh	rc ok, orph 
 superseded-stage-equal-id	2026-11-29T11:17:15Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 synthetics-canary	2026-11-29T11:39:05Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
 tags-propagation	2026-11-29T15:55:43Z	PASS	353	verify.sh	rc ok, orph clean; #7208 full sweep
+template-rules	2026-11-30T17:51:19Z	PASS	85	verify.sh	#7438 6d8a2dff3 rc ok, orph clean
 termination-protection	2026-11-29T12:59:45Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 type-change-replacement	2026-11-29T11:22:24Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep

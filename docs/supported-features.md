@@ -442,8 +442,9 @@ routed.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| CloudFormation Parameters | ✅ | Default values, type coercion |
+| CloudFormation Parameters | ✅ | Default values, type coercion; `AllowedValues`, `AllowedPattern`, length and value limits are checked before any resource is touched |
 | Conditions | ✅ | With logical operators |
+| Rules | ✅ | Every assertion is checked before any resource is touched; a rule cdkd cannot evaluate (`Fn::ValueOf`, `Fn::ValueOfAll`, `Fn::RefAll`) refuses the deploy. CDK's `CheckBootstrapVersion` is skipped |
 | Cross-stack references | ✅ | `Fn::ImportValue`, with a CloudFormation `ListExports` fallback |
 | Cross-region references | ✅ | `Fn::GetStackOutput`; cross-account with `RoleArn` |
 | Dynamic References | ✅ | `{{resolve:secretsmanager:...}}`, `{{resolve:ssm:...}}` |
