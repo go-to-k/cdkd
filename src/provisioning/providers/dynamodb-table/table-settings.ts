@@ -199,6 +199,15 @@ export async function applyPointInTimeRecovery(
   );
 }
 
+const TRANSIENT_CONTROL_PLANE_RETRY_MS = 2000;
+
+/** The total wait of the old 2s-doubling, 30s-capped schedule for `maxAttempts`. */
+function transientRetryBudgetMs(maxAttempts: number): number {
+  let total = 0;
+  for (let i = 0; i < maxAttempts - 1; i++) total += Math.min(2000 * 2 ** i, 30000);
+  return total;
+}
+
 /**
  * Retry a DynamoDB control-plane call on the transient "settling" errors AWS
  * returns when two table-modifying operations land back-to-back. Enabling
@@ -206,8 +215,14 @@ export async function applyPointInTimeRecovery(
  * subsequent `UpdateTimeToLive` is then rejected with "Backups are being
  * enabled for the table ... Please retry later". `ResourceInUseException`
  * ("table is being updated") and `LimitExceededException` are the same class.
- * Backoff: ~2s,4s,8s,16s,30s,30s... bounded to ~2min total, which comfortably
- * covers the few-second PITR-enable window.
+ *
+ * Retries every 2 s, for the total wait the old doubling schedule
+ * (2s,4s,8s,16s,30s,30s...) gave `maxAttempts` attempts — ~2 min at the
+ * default 8. The window varies run to run: usually a few seconds, but
+ * measured ap-northeast-1 a fresh table's `UpdateContinuousBackups` was
+ * refused with `ContinuousBackupsUnavailableException` for over 30 s, and the
+ * doubling schedule's 30 s gap then held a 6 s table create for 68 s. A fixed
+ * interval keeps the overshoot past the window under one interval.
  */
 export async function retryOnTransientControlPlane<T>(
   this: DynamoDBTableProvider,
@@ -228,7 +243,9 @@ export async function retryOnTransientControlPlane<T>(
     stopAtDeadline?: boolean;
   } = {}
 ): Promise<T> {
-  let delayMs = 2000;
+  const delayMs = TRANSIENT_CONTROL_PLANE_RETRY_MS;
+  const budgetMs = transientRetryBudgetMs(maxAttempts);
+  let waitedMs = 0;
   for (let attempt = 1; ; attempt++) {
     try {
       return await op();
@@ -243,12 +260,12 @@ export async function retryOnTransientControlPlane<T>(
         name === 'ResourceInUseException' ||
         name === 'LimitExceededException' ||
         options.alsoTransient?.(error) === true;
-      if (!transient || attempt >= maxAttempts) throw error;
-      const retryLine = `Transient error on "${label}" (attempt ${attempt}/${maxAttempts}): ${msg} — retrying in ${delayMs}ms`;
+      if (!transient || waitedMs + delayMs > budgetMs) throw error;
+      const retryLine = `Transient error on "${label}" (attempt ${attempt}, ${waitedMs / 1000}s of ${budgetMs / 1000}s waited): ${msg} — retrying in ${delayMs}ms`;
       this.logger.debug(options.maskSecrets ? options.maskSecrets(retryLine) : retryLine);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
+      waitedMs += delayMs;
       if (options.stopAtDeadline && enclosingDeadlineRemainingMs() <= 0) throw error;
-      delayMs = Math.min(delayMs * 2, 30000);
     }
   }
 }

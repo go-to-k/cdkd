@@ -262,6 +262,47 @@ describe('DynamoDBTableProvider PITR / TTL wiring', () => {
       }
     });
 
+    it('retries a long PITR-unavailable window every 2 s, not on a doubling schedule', async () => {
+      // Measured ap-northeast-1: a fresh table's UpdateContinuousBackups was
+      // refused for over 30 s; the old 2,4,8,16,30 s schedule then waited a
+      // further ~30 s after the window closed. 16 refusals = a 32 s window.
+      vi.useFakeTimers();
+      try {
+        mockSend.mockResolvedValueOnce({}); // CreateTable
+        mockSend.mockResolvedValueOnce({
+          Table: { TableName: TABLE_NAME, TableArn: TABLE_ARN, TableStatus: 'ACTIVE' },
+        }); // DescribeTable -> ACTIVE
+        for (let i = 0; i < 16; i++) {
+          mockSend.mockRejectedValueOnce(
+            Object.assign(
+              new Error('Backups are being enabled for the table: my-table. Please retry later'),
+              { name: 'ContinuousBackupsUnavailableException' }
+            )
+          );
+        }
+        mockSend.mockResolvedValueOnce({}); // UpdateContinuousBackups -> ok
+
+        const startedAt = Date.now();
+        const promise = provider.create('L', RESOURCE_TYPE, {
+          TableName: TABLE_NAME,
+          KeySchema: KEY_SCHEMA,
+          AttributeDefinitions: ATTRIBUTE_DEFINITIONS,
+          BillingMode: 'PAY_PER_REQUEST',
+          PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+        });
+        await vi.runAllTimersAsync();
+        await promise;
+
+        expect(findCalls(UpdateContinuousBackupsCommand)).toHaveLength(17);
+        // DescribeTable's 1 s poll does not run (ACTIVE on the first read), so
+        // the clock moved by the retry sleeps alone: 16 x 2 s.
+        expect(Date.now() - startedAt).toBe(32_000);
+        expect(findCalls(DeleteTableCommand)).toHaveLength(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('rolls back the table when a post-ACTIVE config step fails permanently', async () => {
       // A non-transient failure on UpdateContinuousBackups must not orphan the
       // already-created table: create() best-effort deletes it before throwing.
