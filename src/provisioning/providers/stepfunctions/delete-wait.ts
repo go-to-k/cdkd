@@ -2,6 +2,7 @@ import {
   DescribeStateMachineCommand,
   ListExecutionsCommand,
   StateMachineDoesNotExist,
+  StateMachineTypeNotSupported,
   type SFNClient,
 } from '@aws-sdk/client-sfn';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -45,7 +46,14 @@ export async function checkRunningExecution(
     );
     return (response.executions?.length ?? 0) > 0 ? 'running' : 'none';
   } catch (error) {
-    if (error instanceof StateMachineDoesNotExist) return 'none';
+    // An EXPRESS state machine refuses `ListExecutions`, and its delete does
+    // not wait for its executions, so there is nothing to wait out.
+    if (
+      error instanceof StateMachineDoesNotExist ||
+      error instanceof StateMachineTypeNotSupported
+    ) {
+      return 'none';
+    }
     logger.debug(
       safeMsg`Could not list running executions of ${stateMachineArn}: ${describeAwsFailure(error).detail}`
     );
@@ -69,7 +77,7 @@ export async function readStateMachineStatusForDelete(
 
 /** What an early stop of the wait leaves behind, for its warning. */
 export const SFN_DELETE_WAIT_CONSEQUENCE =
-  'Step Functions finishes the delete once its running executions end. Until then a create ' +
-  'of the same name fails with StateMachineDeleting, and the resources its executions use, ' +
-  'such as its role, are deleted while they run. Stop them with ' +
+  'If it has running executions, Step Functions finishes the delete once they end. Until ' +
+  'then a create of the same name fails with StateMachineDeleting, and the resources those ' +
+  'executions use, such as its role, are deleted while they run. Stop them with ' +
   '`aws stepfunctions stop-execution` to finish sooner.';

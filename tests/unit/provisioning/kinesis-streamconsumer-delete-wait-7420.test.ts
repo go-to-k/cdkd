@@ -94,6 +94,25 @@ describe('KinesisStreamConsumerProvider.delete waits until the consumer is gone 
     expect(describe.input).toEqual({ ConsumerARN: ARN });
   });
 
+  it('a status read that is denied warns and returns, never reading it as gone silently', async () => {
+    const denied = Object.assign(new Error('not authorized to perform kinesis:DescribeStreamConsumer'), {
+      name: 'AccessDeniedException',
+    });
+    mockSend.mockImplementation(async (command: object) => {
+      if (command instanceof DeregisterStreamConsumerCommand) return {};
+      if (command instanceof DescribeStreamConsumerCommand) throw denied;
+      throw new Error(`unexpected ${command.constructor.name}`);
+    });
+
+    await provider.delete('C', ARN, TYPE);
+
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const logger = getLogger().child('x') as unknown as { warn: ReturnType<typeof vi.fn>; debug: ReturnType<typeof vi.fn> };
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(String(logger.warn.mock.calls[0][0])).toContain('could not be read');
+    expect(logger.debug).not.toHaveBeenCalledWith(expect.stringContaining('is gone'));
+  });
+
   it('an already-gone consumer is an idempotent delete with no wait', async () => {
     mockSend.mockRejectedValueOnce(notFound());
 

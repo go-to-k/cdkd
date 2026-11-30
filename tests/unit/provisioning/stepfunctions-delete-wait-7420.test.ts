@@ -43,6 +43,7 @@ import {
   DescribeStateMachineCommand,
   ListExecutionsCommand,
   StateMachineDoesNotExist,
+  StateMachineTypeNotSupported,
 } from '@aws-sdk/client-sfn';
 import { StepFunctionsProvider } from '../../../src/provisioning/providers/stepfunctions-provider.js';
 import {
@@ -155,6 +156,36 @@ describe('StepFunctionsProvider.delete waits out a running execution (#7420)', (
     expect(childLogger.info).toHaveBeenCalledWith(
       expect.stringContaining('could not be checked for running executions')
     );
+  });
+
+  it('an EXPRESS state machine (ListExecutions unsupported) is deleted with no wait', async () => {
+    const unsupported = new StateMachineTypeNotSupported({
+      message: 'This operation is not supported by this type of state machine',
+      $metadata: {},
+    });
+    answer({ list: [unsupported], del: [{}] });
+
+    await provider.delete('Sm', ARN, TYPE);
+
+    expect(sent()).toEqual(['ListExecutionsCommand', 'DeleteStateMachineCommand']);
+    expect(childLogger.info).not.toHaveBeenCalled();
+  });
+
+  it('a status read that is denied warns and returns, never reading it as gone silently', async () => {
+    const denied = Object.assign(new Error('not authorized to perform states:DescribeStateMachine'), {
+      name: 'AccessDeniedException',
+    });
+    answer({
+      list: [{ executions: [{ executionArn: `${ARN}:ex1` }] }],
+      del: [{}],
+      describe: [denied],
+    });
+
+    await provider.delete('Sm', ARN, TYPE);
+
+    expect(childLogger.warn).toHaveBeenCalledTimes(1);
+    expect(String(childLogger.warn.mock.calls[0][0])).toContain('could not be read');
+    expect(childLogger.debug).not.toHaveBeenCalledWith(expect.stringContaining('is gone'));
   });
 
   it('a state machine already gone is an idempotent delete, with no wait', async () => {

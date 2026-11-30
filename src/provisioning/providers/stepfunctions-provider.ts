@@ -61,6 +61,7 @@ import {
   type RunningExecutionCheck,
 } from './stepfunctions/delete-wait.js';
 import { waitForGoneAfterDelete } from '../delete-gone-wait.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { readCurrentState, importImpl } from './stepfunctions/read-state.js';
 
 /**
@@ -388,12 +389,12 @@ export class StepFunctionsProvider implements ResourceProvider {
     // delete complete only then, and deletes the role after it. Outside the
     // try: with no `failedStatus` passed, the wait never throws.
     if (running !== 'none') {
+      const why =
+        running === 'running'
+          ? 'has running executions'
+          : 'could not be checked for running executions';
       this.logger.info(
-        `Step Functions state machine ${logicalId} ` +
-          (running === 'running'
-            ? 'has running executions'
-            : 'could not be checked for running executions') +
-          '; waiting for it to be deleted before deleting what it uses'
+        safeMsg`Step Functions state machine ${logicalId} ${why}; waiting for it to be deleted before deleting what it uses`
       );
       await waitForGoneAfterDelete({
         what: `Step Functions state machine ${physicalId}`,
