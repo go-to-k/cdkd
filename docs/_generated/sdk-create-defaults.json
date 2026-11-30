@@ -2098,7 +2098,7 @@
       "cfnProperty": "Description",
       "classification": "cfn-refuses",
       "evidence": "...this.toSdkFields(properties)",
-      "note": "sent only when present; CloudFormation refuses a policy omitting it (CloudFormation A/B 2026-11-30, us-east-1)"
+      "note": "sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: \"The following required parameter(s) are missing: {Description}\" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.ExecutionRoleArn",
@@ -2109,7 +2109,7 @@
       "cfnProperty": "ExecutionRoleArn",
       "classification": "cfn-refuses",
       "evidence": "...this.toSdkFields(properties)",
-      "note": "sent only when present; CloudFormation refuses a policy omitting it (CloudFormation A/B 2026-11-30, us-east-1)"
+      "note": "sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: \"The following required parameter(s) are missing: {ExecutionRoleArn}\" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.State",
@@ -2120,7 +2120,7 @@
       "cfnProperty": "State",
       "classification": "cfn-refuses",
       "evidence": "...this.toSdkFields(properties)",
-      "note": "sent only when present; CloudFormation refuses a policy omitting it (CloudFormation A/B 2026-11-30, us-east-1)"
+      "note": "sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: \"The following required parameter(s) are missing: {State}\" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::DocDB::DBCluster CreateDBCluster.DBClusterIdentifier",
@@ -2868,7 +2868,7 @@
       "cfnProperty": "DBClusterIdentifier",
       "classification": "cfn-refuses",
       "evidence": "DBClusterIdentifier: properties['DBClusterIdentifier'] as string",
-      "note": "cdkd sends none; CloudFormation refuses a cluster-less instance: \"Invalid master password (Service: Neptune, Status Code: 400, HandlerErrorCode: InvalidRequest)\" (CloudFormation A/B 2026-12-01, us-east-1)"
+      "note": "cdkd sends none; the Neptune API refuses a cluster-less instance on both routes: CloudFormation's create failed with \"Invalid master password (Service: Neptune, Status Code: 400, HandlerErrorCode: InvalidRequest)\" and created nothing (CloudFormation A/B 2026-12-01, us-east-1)"
     },
     {
       "key": "AWS::Neptune::DBInstance CreateDBInstance.DBInstanceIdentifier",
@@ -3077,7 +3077,7 @@
       "cfnProperty": "Name",
       "classification": "cfn-refuses",
       "evidence": "Name is required for hosted zone",
-      "note": "refused before any call; CloudFormation refuses it too (a schema error: CreateHostedZoneRequest not complete, CloudFormation A/B 2026-11-30, us-east-1)"
+      "note": "refused before any call; CloudFormation refuses it too (InvalidInputException, Invalid XML): \"The content of element 'CreateHostedZoneRequest' is not complete. One of '{...:Name, ...:VPC, ...}' is expected\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::Route53::RecordSet ChangeResourceRecordSets.ChangeBatch",
@@ -3399,7 +3399,7 @@
       "member": "mode",
       "cfnProperty": "Mode",
       "cfnDefault": "(documented)",
-      "settled": "#7366: the CFn docs' overwrite applies to APIs created before 2021-03-29; a new API gets the same merge as the API default (documentation reading 2026-11-30, not measured)"
+      "settled": "#7366: not measured; settled by reading: the CFn docs' overwrite applies to APIs created before 2021-03-29, and a new API gets merge, the API default (2026-11-30)"
     },
     {
       "key": "AWS::ApiGatewayV2::Api CreateApi.RouteKey",
@@ -3759,7 +3759,7 @@
       "member": "EngineVersion",
       "cfnProperty": "EngineVersion",
       "cfnDefault": "(documented)",
-      "settled": "#7366: both name the latest engine version as the default (documentation reading 2026-11-30, not measured)"
+      "settled": "#7366: not measured; settled by reading: the CFn and API docs both name the latest engine version (2026-11-30)"
     },
     {
       "key": "AWS::DocDB::DBCluster CreateDBCluster.MasterUserSecretKmsKeyId",
@@ -4038,7 +4038,7 @@
       "member": "clusterName",
       "cfnProperty": "ClusterName",
       "cfnDefault": "(documented)",
-      "settled": "#7366: not an instance; cdkd sends a generated name, as CloudFormation does (the API's `default` cluster is never created)"
+      "settled": "#7366: not measured; settled by reading: cdkd sends a generated name, as CloudFormation does, so the API's `default` cluster is never created (2026-11-30)"
     },
     {
       "key": "AWS::ECS::Service CreateService.availabilityZoneRebalancing",
@@ -4425,7 +4425,7 @@
       "member": "FileSystemTypeVersion",
       "cfnProperty": "FileSystemTypeVersion",
       "cfnDefault": "(documented)",
-      "settled": "#7366: a create from backup takes the backup's version; the CFn docs' 2.10 describes a plain create (documentation reading 2026-11-30, not measured)"
+      "settled": "#7366: not measured; settled by reading: a create from backup takes the backup's version, and the CFn docs' 2.10 describes a plain create (2026-11-30)"
     },
     {
       "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.StorageType",
@@ -4974,7 +4974,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "1",
-      "settled": "#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' \"inherits\"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)"
+      "settled": ""
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.CopyTagsToSnapshot",
@@ -5028,7 +5028,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": "#7366: a point-in-time restore takes the engine's default port, as the CFn docs say (documentation reading 2026-11-30, not measured)"
+      "settled": ""
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PubliclyAccessible",
@@ -5280,7 +5280,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": "#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' \"inherits\"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)"
+      "settled": ""
     },
     {
       "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.ReplicaMode",
@@ -5289,7 +5289,7 @@
       "member": "ReplicaMode",
       "cfnProperty": "ReplicaMode",
       "cfnDefault": "(documented)",
-      "settled": "#7366: the API names no default; RDS creates an Oracle replica open-read-only when the mode is omitted, the CFn docs' default (documentation reading 2026-11-30, not measured)"
+      "settled": "#7366: not measured; settled by reading: the API names no default, and RDS creates an Oracle replica open-read-only when the mode is omitted, the CFn docs' default (2026-11-30)"
     },
     {
       "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.SourceDBInstanceIdentifier",
@@ -5325,7 +5325,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "(documented)",
-      "settled": "#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' \"inherits\"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)"
+      "settled": ""
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupTarget",
@@ -5388,7 +5388,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": "#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' \"inherits\"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)"
+      "settled": ""
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.StorageType",
@@ -5415,7 +5415,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "(documented)",
-      "settled": "#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' \"inherits\"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)"
+      "settled": ""
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupTarget",
@@ -5469,7 +5469,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": "#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source's, despite the API docs' \"inherits\"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)"
+      "settled": ""
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier",

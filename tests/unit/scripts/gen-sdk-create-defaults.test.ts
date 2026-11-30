@@ -228,8 +228,18 @@ describe('buildReport verdicts', () => {
     expect(run('genName(logicalId)', undated).errors).toEqual([
       expect.stringMatching(new RegExp(`^UNDATED ${kind} row AWS::Svc::Thing CreateThing\\.Name`)),
     ]);
+    // A date that is not the measurement's (an API's release date) does not count.
+    const unrelatedDate = new Map<string, SiteClassification>([
+      ['AWS::Svc::Thing CreateThing.Name', { kind, evidence: 'genName(logicalId)', note: 'APIs created before 2021-03-29' }],
+    ]);
+    expect(run('genName(logicalId)', unrelatedDate).errors).toEqual([
+      expect.stringMatching(new RegExp(`^UNDATED ${kind} row AWS::Svc::Thing CreateThing\\.Name`)),
+    ]);
     const dated = new Map<string, SiteClassification>([
-      ['AWS::Svc::Thing CreateThing.Name', { kind, evidence: 'genName(logicalId)', note: 'CFn refuses it (2026-12-01)' }],
+      [
+        'AWS::Svc::Thing CreateThing.Name',
+        { kind, evidence: 'genName(logicalId)', note: 'CFn refuses it (CloudFormation A/B 2026-12-01)' },
+      ],
     ]);
     expect(run('genName(logicalId)', dated).errors).toEqual([]);
   });

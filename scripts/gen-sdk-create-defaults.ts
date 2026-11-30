@@ -46,8 +46,8 @@
  *                      a CloudFormation A/B decides it. The set is frozen by
  *                      `tests/unit/scripts/gen-sdk-create-defaults.test.ts`, so a
  *                      new one is a reviewed decision, not a way to pass the check.
- * A `cfn-refuses` / `cfn-same` row's note names its measurement's date
- * (`YYYY-MM-DD`); `--check` fails on one that does not.
+ * A `cfn-refuses` / `cfn-same` row's note dates its measurement as
+ * `CloudFormation A/B YYYY-MM-DD`; `--check` fails on one that does not.
  * Each row names an `evidence` literal that must appear (whitespace-collapsed)
  * in the provider unit's files that SEND the site's operation, so a row whose
  * code is deleted goes stale loudly. A site with no row is UNMAPPED.
@@ -254,7 +254,8 @@ export type SiteKind = 'constant' | 'derived' | 'cfn-required' | 'cfn-refuses' |
 
 /** The kinds a CloudFormation A/B settled: their note must carry its date. */
 export const MEASURED_KINDS: ReadonlySet<SiteKind> = new Set<SiteKind>(['cfn-refuses', 'cfn-same']);
-const MEASURED_DATE = /\b20\d\d-\d\d-\d\d\b/;
+/** The phrase a measured note dates its A/B with (`CloudFormation A/B 2026-11-30`). */
+const MEASURED_DATE = /\bCloudFormation A\/B 20\d\d-\d\d-\d\d\b/;
 
 export interface SiteClassification {
   readonly kind: SiteKind;
@@ -425,15 +426,15 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.Description',
-    { kind: 'cfn-refuses', evidence: '...this.toSdkFields(properties)', note: 'sent only when present; CloudFormation refuses a policy omitting it (CloudFormation A/B 2026-11-30, us-east-1)' },
+    { kind: 'cfn-refuses', evidence: '...this.toSdkFields(properties)', note: 'sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: "The following required parameter(s) are missing: {Description}" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)' },
   ],
   [
     'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.ExecutionRoleArn',
-    { kind: 'cfn-refuses', evidence: '...this.toSdkFields(properties)', note: 'sent only when present; CloudFormation refuses a policy omitting it (CloudFormation A/B 2026-11-30, us-east-1)' },
+    { kind: 'cfn-refuses', evidence: '...this.toSdkFields(properties)', note: 'sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: "The following required parameter(s) are missing: {ExecutionRoleArn}" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)' },
   ],
   [
     'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.State',
-    { kind: 'cfn-refuses', evidence: '...this.toSdkFields(properties)', note: 'sent only when present; CloudFormation refuses a policy omitting it (CloudFormation A/B 2026-11-30, us-east-1)' },
+    { kind: 'cfn-refuses', evidence: '...this.toSdkFields(properties)', note: 'sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: "The following required parameter(s) are missing: {State}" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)' },
   ],
   [
     'AWS::DocDB::DBCluster CreateDBCluster.DBClusterIdentifier',
@@ -661,7 +662,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::Neptune::DBInstance CreateDBInstance.DBClusterIdentifier',
-    { kind: 'cfn-refuses', evidence: 'DBClusterIdentifier: properties[\'DBClusterIdentifier\'] as string', note: 'cdkd sends none; CloudFormation refuses a cluster-less instance: "Invalid master password (Service: Neptune, Status Code: 400, HandlerErrorCode: InvalidRequest)" (CloudFormation A/B 2026-12-01, us-east-1)' },
+    { kind: 'cfn-refuses', evidence: 'DBClusterIdentifier: properties[\'DBClusterIdentifier\'] as string', note: 'cdkd sends none; the Neptune API refuses a cluster-less instance on both routes: CloudFormation\'s create failed with "Invalid master password (Service: Neptune, Status Code: 400, HandlerErrorCode: InvalidRequest)" and created nothing (CloudFormation A/B 2026-12-01, us-east-1)' },
   ],
   [
     'AWS::Neptune::DBInstance CreateDBInstance.DBInstanceIdentifier',
@@ -709,7 +710,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::Route53::HostedZone CreateHostedZone.Name',
-    { kind: 'cfn-refuses', evidence: 'Name is required for hosted zone', note: 'refused before any call; CloudFormation refuses it too (a schema error: CreateHostedZoneRequest not complete, CloudFormation A/B 2026-11-30, us-east-1)' },
+    { kind: 'cfn-refuses', evidence: 'Name is required for hosted zone', note: 'refused before any call; CloudFormation refuses it too (InvalidInputException, Invalid XML): "The content of element \'CreateHostedZoneRequest\' is not complete. One of \'{...:Name, ...:VPC, ...}\' is expected" (CloudFormation A/B 2026-11-30, us-east-1)' },
   ],
   [
     'AWS::Route53::RecordSet ChangeResourceRecordSets.ChangeBatch',
@@ -834,19 +835,19 @@ export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, s
   ],
   [
     'AWS::ApiGateway::RestApi PutRestApi.mode',
-    '#7366: the CFn docs\' overwrite applies to APIs created before 2021-03-29; a new API gets the same merge as the API default (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; settled by reading: the CFn docs\' overwrite applies to APIs created before 2021-03-29, and a new API gets merge, the API default (2026-11-30)',
   ],
   [
     'AWS::DocDB::DBCluster CreateDBCluster.EngineVersion',
-    '#7366: both name the latest engine version as the default (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; settled by reading: the CFn and API docs both name the latest engine version (2026-11-30)',
   ],
   [
     'AWS::ECS::Cluster CreateCluster.clusterName',
-    '#7366: not an instance; cdkd sends a generated name, as CloudFormation does (the API\'s `default` cluster is never created)',
+    '#7366: not measured; settled by reading: cdkd sends a generated name, as CloudFormation does, so the API\'s `default` cluster is never created (2026-11-30)',
   ],
   [
     'AWS::FSx::FileSystem CreateFileSystemFromBackup.FileSystemTypeVersion',
-    '#7366: a create from backup takes the backup\'s version; the CFn docs\' 2.10 describes a plain create (documentation reading 2026-11-30, not measured)',
+    '#7366: not measured; settled by reading: a create from backup takes the backup\'s version, and the CFn docs\' 2.10 describes a plain create (2026-11-30)',
   ],
   [
     'AWS::Glue::Job CreateJob.GlueVersion',
@@ -881,36 +882,8 @@ export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, s
     '#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore Port 3306 from a source on 3307',
   ],
   [
-    'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BackupRetentionPeriod',
-    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
-  ],
-  [
-    'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.Port',
-    '#7366: a point-in-time restore takes the engine\'s default port, as the CFn docs say (documentation reading 2026-11-30, not measured)',
-  ],
-  [
-    'AWS::RDS::DBInstance CreateDBInstanceReadReplica.Port',
-    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
-  ],
-  [
     'AWS::RDS::DBInstance CreateDBInstanceReadReplica.ReplicaMode',
-    '#7366: the API names no default; RDS creates an Oracle replica open-read-only when the mode is omitted, the CFn docs\' default (documentation reading 2026-11-30, not measured)',
-  ],
-  [
-    'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod',
-    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
-  ],
-  [
-    'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.Port',
-    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
-  ],
-  [
-    'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupRetentionPeriod',
-    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
-  ],
-  [
-    'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.Port',
-    '#7366: not measured; RestoreDBClusterFromSnapshot, measured, gave both routes the same values (Port 3306 and BackupRetentionPeriod 1, not the source\'s, despite the API docs\' "inherits"), so the restore and replica paths are taken to agree too (documentation reading 2026-11-30)',
+    '#7366: not measured; settled by reading: the API names no default, and RDS creates an Oracle replica open-read-only when the mode is omitted, the CFn docs\' default (2026-11-30)',
   ],
 ]);
 
@@ -1320,7 +1293,7 @@ export function buildReport(inputs: BuildInputs): BuildResult {
           );
         }
         if (row && MEASURED_KINDS.has(row.kind) && !MEASURED_DATE.test(row.note)) {
-          errors.push(`UNDATED ${row.kind} row ${key}: its note must name the CloudFormation A/B's date (YYYY-MM-DD)`);
+          errors.push(`UNDATED ${row.kind} row ${key}: its note must date the measurement as "CloudFormation A/B YYYY-MM-DD"`);
         }
         sites.push({
           key,
@@ -1429,7 +1402,8 @@ export function renderMarkdown(report: Report): string {
     'property omitted, or a reading of the CloudFormation and API documentation; `Settled` names the',
     'issue that settled it and how. #7366 read both for every candidate listed on 2026-11-30: a row',
     'where they disagree, or where the default holds only under a condition, carries a `Settled` note;',
-    'on the others the API documentation names the same default or none.',
+    'on the others the API documentation names the same default or none. A candidate added after that',
+    'reading is listed unreviewed: an empty `Settled` cell is no evidence it was read.',
     '',
     '| Type | Member | CFn property | CFn default | Settled |',
     '| --- | --- | --- | --- | --- |'
