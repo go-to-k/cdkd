@@ -188,11 +188,15 @@ is kept. Delete the new resource yourself, or remove
 - **A failed re-create on the delete-first order.** The resource is then
   absent, and the message says so. Run `cdkd deploy` to fix it forward.
 - **A deploy whose new copy failed to create after the old one was deleted
-  first.** For a VPC gateway attachment or a subnet route table association,
-  the rollback and `cdkd rollback --revert-failed` re-create the old one from
-  its recorded properties, whichever order or flag deleted it. For any other
-  type, the rollback warns and the old resource stays absent: run
-  `cdkd deploy` to fix it forward.
+  first.** The automatic rollback and `cdkd rollback` (with or without
+  `--revert-failed`) re-create the old one from its recorded properties, under
+  the same name, whichever order or flag deleted it (`--replace` for a custom
+  name, `--recreate-via-cc-api`, `--recreate-via-sdk-provider`, or the fallback
+  for an update the type cannot apply), for any type. Its data does not come
+  back; a final snapshot taken at the delete stays where it was, for you to
+  restore. While the new copy it left is still there, the rollback does not
+  re-create the old one: a copy whose delete failed is retried with it on the
+  next run, and a retained copy leaves a warning instead.
 - **A resource re-created under its own name that holds other resources.**
   When the deploy deleted and re-created a resource under the same name, and
   the stack records a resource AWS stores inside it (a function's permission,

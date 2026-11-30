@@ -237,6 +237,9 @@ describe('cdkd rollback feeds the delete-first guard the failed ops it strips (g
   it('keeps the handled delete-first UPDATE in the journal, so a re-run still blocks', async () => {
     install([Y_UPDATE, Y_ORPHAN]);
     await rollbackCommand(STACK, opts(true)).catch(() => undefined);
+    // go-to-k/cdkd#7340: the orphan `y-made` is left (nothing proves it is
+    // the one Y made), so it may hold Y's name: no re-create, a warned skip.
+    expect(calls).not.toContain('create Y');
     const persisted = backend['setRollbackJournalFailedOperations']!.mock.calls.at(-1)?.[2] as
       | Array<Record<string, unknown>>
       | undefined;
@@ -247,8 +250,9 @@ describe('cdkd rollback feeds the delete-first guard the failed ops it strips (g
     await rollbackCommand(STACK, opts(true)).catch(() => undefined);
     expect(firstOnX()).toBe('create X');
     expect(calls).not.toContain('delete X x-new');
-    // The kept UPDATE re-classifies as the same skip: nothing touches Y.
-    expect(calls.filter((c) => / Y( |$)/.test(c))).toEqual([]);
+    // The kept UPDATE meets no orphan now, so it re-creates Y (and nothing
+    // else touches Y).
+    expect(calls.filter((c) => / Y( |$)/.test(c))).toEqual(['create Y']);
   });
 
   // A bare delete-first UPDATE (its create made nothing) that --revert-failed
@@ -284,6 +288,12 @@ describe('cdkd rollback feeds the delete-first guard the failed ops it strips (g
   });
 
   it('a segment with NO completed ops strips the handled delete-first UPDATE', async () => {
+    // go-to-k/cdkd#7340: Y's old resource is re-created; a failed re-create
+    // would keep its op for a re-run.
+    provider.create.mockImplementation(async (logicalId: string) => {
+      calls.push(`create ${logicalId}`);
+      return { physicalId: `${logicalId.toLowerCase()}-recreated`, attributes: {} };
+    });
     install([Y_UPDATE, Y_ORPHAN], { operations: [] });
     await rollbackCommand(STACK, opts(true)).catch(() => undefined);
     const persisted = backend['setRollbackJournalFailedOperations']!.mock.calls.at(-1)?.[2] as

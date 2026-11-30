@@ -262,6 +262,11 @@ describe('cdkd rollback --revert-failed: a failed reader of a regenerated secret
   });
 
   it('keeps a delete-first failed reader in its place (#4690 journal entry)', async () => {
+    // go-to-k/cdkd#7340: its first pass re-creates the deleted old function.
+    provider.create.mockImplementation(async (logicalId: string) => {
+      calls.push(`create ${logicalId}`);
+      return { physicalId: `${logicalId}-recreated`, attributes: {} };
+    });
     install({ oldDeletedBeforeCreate: true });
     await rollbackCommand(STACK, {
       yes: true,

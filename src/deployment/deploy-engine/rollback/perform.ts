@@ -130,9 +130,9 @@ export async function performRollback(
   // orphan is among them. It settles as a no-op (the old resource was never
   // written to), and it must not outlive its orphan's entry in the journal:
   // without it, a later `--revert-failed` would force-revert the old resource.
-  // go-to-k/cdkd#6958: and the failed UPDATE whose delete-first replacement
-  // of a `replacesDeleteFirst` type deleted the old link: the replay
-  // re-creates it (after its orphan, if any), as CloudFormation's rollback.
+  // go-to-k/cdkd#6958: and the failed UPDATE whose replacement deleted the
+  // old resource first: the replay re-creates it (after its orphan, if any),
+  // as CloudFormation's rollback; of any type since go-to-k/cdkd#7340.
   failedOperations.forEach((op, i) => {
     if (
       !isJournaledOrphan(op) &&

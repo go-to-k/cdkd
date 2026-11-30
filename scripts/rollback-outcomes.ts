@@ -310,7 +310,7 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   },
   'skip-failed-replaced-deleted': {
     pipeline: 'failed',
-    forward: 'failed delete-first replacement: the old resource is gone, the new one never came up',
+    forward: 'failed delete-first replacement journaled without `oldDeletedBeforeCreate` (only its stamp or orphan says the old resource is gone)',
     replay: 'sends nothing; records the skip',
     callers: {
       auto: { decision: 'keep-failed', recordMatchesAws: false },
@@ -321,7 +321,7 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   },
   'recreate-failed-replaced-deleted': {
     pipeline: 'failed',
-    forward: 'failed delete-first replacement of a type CloudFormation replaces delete-first',
+    forward: 'failed replacement that deleted the old resource first (`oldDeletedBeforeCreate`), of any type: a CloudFormation delete-first type, or `--replace` for a custom name (#7340)',
     replay: 're-creates the old resource; records it',
     callers: {
       auto: { decision: 'drop', recordMatchesAws: true },

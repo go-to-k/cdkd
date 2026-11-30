@@ -894,3 +894,45 @@ describe('the inline-policy settle of the failed replacement pair (go-to-k/cdkd#
     ]);
   });
 });
+
+describe('the re-create of an old resource a delete-first replacement deleted waits for its new copy (go-to-k/cdkd#7340)', () => {
+  const update = (): FailedOperation => ({
+    logicalId: 'S',
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    physicalId: 'stream-a',
+    previousState: res(),
+    replacementOrphaned: 'delete-first',
+    oldDeletedBeforeCreate: true,
+  });
+  const copy = (over: Partial<FailedOperation> = {}): FailedOperation =>
+    orphan({ replacedResourceDeleted: true, ...over });
+  const run = async (del: ReturnType<typeof vi.fn>, ops: FailedOperation[]) => {
+    const create = vi.fn(async () => ({ physicalId: 'stream-a2', attributes: {} }));
+    const { ctx } = ctxWith({ create, delete: del });
+    const state: Record<string, ResourceState> = { S: res() };
+    const result = await replayFailedOperations(ops, state, 'Stack', ctx, {});
+    return { create, state, result };
+  };
+
+  it('re-creates it once this replay deleted the new copy', async () => {
+    const { create, state, result } = await run(vi.fn().mockResolvedValue(undefined), [update(), copy()]);
+    expect(create).toHaveBeenCalledOnce();
+    expect(state['S']?.physicalId).toBe('stream-a2');
+    expect(result.remainingFailedOps).toEqual([]);
+  });
+
+  it('keeps it beside a new copy whose delete failed, for a re-run', async () => {
+    const { create, result } = await run(vi.fn().mockRejectedValue(new Error('AccessDenied')), [update(), copy()]);
+    expect(create).not.toHaveBeenCalled();
+    expect(result.remainingFailedOps.map((o) => o.changeType).sort()).toEqual(['CREATE', 'UPDATE']);
+    expect(warned()).toContain('not re-creating S');
+  });
+
+  it('skips it with a warning beside a retained new copy', async () => {
+    const { create, result } = await run(vi.fn(), [update(), copy({ deletionPolicy: 'Retain' })]);
+    expect(create).not.toHaveBeenCalled();
+    expect(warned()).toContain('the new copy its replacement left is kept, and may hold its name');
+    expect(result.remainingFailedOps.some((o) => o.changeType === 'UPDATE')).toBe(false);
+  });
+});

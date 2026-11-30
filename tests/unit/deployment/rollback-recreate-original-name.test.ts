@@ -908,3 +908,40 @@ describe('a secret-derived name never reaches the log in a derived spelling (#40
     expect(warned[0]).not.toContain('tok');
   });
 });
+
+describe('the failed-op re-create of a role a delete-first replacement deleted (go-to-k/cdkd#7340)', () => {
+  /** Role `MyStack-a` was deleted first by a replacement whose create failed. */
+  const failedReplace = () => ({
+    op: {
+      logicalId: 'R',
+      changeType: 'UPDATE' as const,
+      resourceType: ROLE,
+      physicalId: 'MyStack-a',
+      previousState: roleRow('MyStack-a', { Path: '/old/' }),
+      replacementOrphaned: 'delete-first' as const,
+      oldDeletedBeforeCreate: true,
+    },
+    state: { R: roleRow('MyStack-a', { Path: '/old/' }) },
+  });
+
+  it('created with the prefix KEPT, rolled back from a deploy that SKIPPED it: comes back as `MyStack-a`', async () => {
+    const aws = fakeIam([]);
+    const { op, state } = failedReplace();
+    const result = await replayIn(true, () =>
+      replayFailedOperations([op], state, STACK, ctxFor(new IAMRoleProvider()))
+    );
+    // THE DISCRIMINATOR: under the failed deploy's flag the provider sends `a`.
+    expect(aws.created).toEqual(['MyStack-a']);
+    expect(state['R']?.physicalId).toBe('MyStack-a');
+    expect(result.failures).toBe(0);
+    expect(chose()).toHaveLength(1);
+  });
+
+  it('NEGATIVE CONTROL: no flip (kept both times) re-creates `MyStack-a` and says nothing', async () => {
+    const aws = fakeIam([]);
+    const { op, state } = failedReplace();
+    await replayIn(false, () => replayFailedOperations([op], state, STACK, ctxFor(new IAMRoleProvider())));
+    expect(aws.created).toEqual(['MyStack-a']);
+    expect(chose()).toEqual([]);
+  });
+});

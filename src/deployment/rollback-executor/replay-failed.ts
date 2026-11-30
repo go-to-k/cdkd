@@ -74,7 +74,7 @@ import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { skippedAsDeletedOutsideCdkd } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
-import { replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
+import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 
 /**
  * Revert a segment's FAILED in-flight operations (issue #1198). Opt-in via
@@ -118,6 +118,7 @@ export async function replayFailedOperationsUnbound(
   // has nothing left to act on and its warning was already shown once) is
   // considered handled and drops out of the journal.
   const pending = new Set<FailedOperation>();
+  const newCopies = new NewCopyTracker(failedOps, pending); // go-to-k/cdkd#7340
 
   for (let i = failedOps.length - 1; i >= 0; i--) {
     if (options.isInterrupted?.()) {
@@ -201,7 +202,15 @@ export async function replayFailedOperationsUnbound(
 
         case 'skip-failed-replaced-deleted':
         case 'recreate-failed-replaced-deleted': {
-          await replayReplacedDeleted(action, { ...skipScope, op, secrets, resolver, options });
+          await replayReplacedDeleted(action, {
+            ...skipScope,
+            op,
+            secrets,
+            resolver,
+            options,
+            newCopy: newCopies.of(op),
+            keepPending: () => pending.add(op),
+          });
           break;
         }
 
@@ -949,6 +958,7 @@ export async function replayFailedOperationsUnbound(
       }
     }
     if (result.skipped > skippedBefore) result.skippedOps!.push(op);
+    newCopies.noteOutcome(op, action, result.skipped > skippedBefore);
     inlinePolicyWriters.noteOutcome(
       op,
       // `skip-failed-mismatch` (go-to-k/cdkd#4552) settles like the no-op it
