@@ -298,6 +298,7 @@ describe('the nested-tree plan summary names each pre-delete and its detach targ
         lockManager: {} as LockManager,
         uploadOpts: { stateBucket: 'b' },
         lockOwner: 'test',
+        publishAssets: async () => 0,
         ssmClient: UNUSED_SSM,
       },
       options: {

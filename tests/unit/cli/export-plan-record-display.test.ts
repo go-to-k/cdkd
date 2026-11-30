@@ -821,6 +821,19 @@ describe('the single-stack path publishes assets first and puts back what it pre
       { PolicyName: 'predel-phys', PolicyDocument: '{"Statement":[]}', RoleName: 'BaseRole' },
     ]);
     expect(message).toContain('cdkd put back the 1 inline policy attachment(s)');
+    // The put-back read the stack's status AFTER phase 2 failed, and wrote after that read.
+    const order = (name: string): number[] =>
+      cfnSend.mock.calls
+        .map((c, i) => [c[0].constructor.name, cfnSend.mock.invocationCallOrder[i]!] as const)
+        .filter(([n]) => n === name)
+        .map(([, o]) => o);
+    const failedExecute = Math.max(...order('ExecuteChangeSetCommand'));
+    const settleReads = order('DescribeStacksCommand').filter((o) => o > failedExecute);
+    expect(settleReads.length).toBeGreaterThan(0);
+    const putOrder = iamSend.mock.invocationCallOrder.filter(
+      (_, i) => (iamSend.mock.calls[i]![0] as { input: Record<string, unknown> }).input['PolicyDocument'] !== undefined
+    );
+    expect(Math.min(...putOrder)).toBeGreaterThan(Math.max(...settleReads));
     expect(message).toContain(
       '  2. Re-run the phase 2 UPDATE manually with the full synth template, right after ' +
         "deleting the inline policies cdkd put back:\n       aws iam delete-role-policy --role-name '<RoleName>'"

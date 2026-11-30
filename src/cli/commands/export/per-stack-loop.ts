@@ -105,7 +105,8 @@ export interface RunPerStackImportLoopDeps {
    * throw ends the run
    * with nothing changed.
    */
-  publishAssets?: () => Promise<unknown>;
+  // Required, so a caller cannot drop it and silently publish nothing.
+  publishAssets: () => Promise<unknown>;
 }
 
 /**
@@ -503,7 +504,7 @@ export async function runPerStackImportLoop(args: {
 
   // go-to-k/cdkd#7435: a custom resource phase 2 creates reads the templates'
   // asset locations.
-  if (totalPhase2Creates > 0 && deps.publishAssets) await deps.publishAssets();
+  if (totalPhase2Creates > 0) await deps.publishAssets();
 
   // ---- Pre-acquire per-non-root-child locks (root's lock is already held) ----
   const acquiredChildLocks: Array<{ stackName: string; region: string }> = [];

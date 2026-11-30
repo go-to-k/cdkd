@@ -352,6 +352,17 @@ describe('putBackPreDeleted (go-to-k/cdkd#7435)', () => {
     expect(out.text).toContain('Pol on role RoleA');
   });
 
+  it('puts back after UPDATE_ROLLBACK_FAILED, warning that continue-update-rollback can remove them', async () => {
+    const out = await putBackPreDeleted({
+      journal,
+      recreate,
+      stack: { cfnClient: cfnWithStatuses(['UPDATE_ROLLBACK_FAILED']), cfnStackName: 'S' },
+      restore: (async (j: readonly unknown[]) => ({ restored: [...j], failed: [] })) as never,
+    });
+    expect(out.restored).toBe(1);
+    expect(out.text).toContain('The stack is UPDATE_ROLLBACK_FAILED: a continue-update-rollback');
+  });
+
   it.each([
     ['still changing', [], 'did NOT put back'],
     ['UPDATE_COMPLETE after all', ['UPDATE_COMPLETE'], 'phase 2 completed after all'],

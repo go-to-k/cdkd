@@ -261,6 +261,7 @@ function deps(client: AwsClients['cloudFormation']) {
     } as unknown as LockManager,
     uploadOpts: { stateBucket: 'b' },
     lockOwner: 'test',
+    publishAssets: async () => 0,
     ssmClient: UNUSED_SSM,
   };
 }
@@ -2601,11 +2602,27 @@ describe('the nested path puts back the pre-deleted policies and publishes asset
   it('puts the policy back after a failed phase 2, and says to delete it again', async () => {
     iamSend.mockResolvedValue({});
     waitStackUpdate.mockRejectedValue(new Error('Custom::CDKBucketDeployment failed'));
-    const err = await run(deps(cfnClient()));
+    const client = cfnClient();
+    const err = await run(deps(client));
     expect(puts()).toEqual([
       { PolicyName: 'HandlerPolicyName', PolicyDocument: '{"Statement":[]}', RoleName: 'RoleA' },
     ]);
     expect(err.message).toContain('cdkd put back the 1 inline policy attachment(s)');
+    // The put-back read the stack's status after phase 2 failed, then wrote.
+    const send = client.send as unknown as {
+      mock: { calls: Array<[{ _name: string }]>; invocationCallOrder: number[] };
+    };
+    const describeOrders = send.mock.calls
+      .map((c, i) => [c[0]._name, send.mock.invocationCallOrder[i]!] as const)
+      .filter(([n]) => n === 'DescribeStacks')
+      .map(([, o]) => o);
+    const putOrders = iamSend.mock.invocationCallOrder.filter(
+      (_, i) => (iamSend.mock.calls[i]![0] as { input: Record<string, unknown> }).input['PolicyDocument'] !== undefined
+    );
+    const updateFailedAt = waitStackUpdate.mock.invocationCallOrder[0]!;
+    const settleReads = describeOrders.filter((o) => o > updateFailedAt);
+    expect(settleReads.length).toBeGreaterThan(0);
+    expect(Math.min(...putOrders)).toBeGreaterThan(Math.max(...settleReads));
     expect(err.message).toContain(
       "Delete them again right before that UPDATE:\n  aws iam delete-role-policy --role-name '<RoleName>'"
     );
