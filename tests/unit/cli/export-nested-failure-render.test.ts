@@ -205,6 +205,8 @@ function cfnClient(
     getTemplateThrows?: boolean;
     /** The `call`-th DescribeStacks of `name` (the first is the pre-flight absence check) throws. */
     describeStacksThrowsOn?: { name: string; call: number };
+    /** The status DescribeStacks reports once the stack exists. */
+    stackStatus?: string;
   } = {}
 ) {
   const seen = new Map<string, number>();
@@ -224,7 +226,7 @@ function cfnClient(
               StackName: name,
               Tags: [],
               // What a failed phase 2 settles at (go-to-k/cdkd#7435's put-back waits for it).
-              StackStatus: 'UPDATE_ROLLBACK_COMPLETE',
+              StackStatus: opts.stackStatus ?? 'UPDATE_ROLLBACK_COMPLETE',
             },
           ],
         };
@@ -2626,6 +2628,17 @@ describe('the nested path puts back the pre-deleted policies and publishes asset
     expect(err.message).toContain(
       "Delete them again right before that UPDATE:\n  aws iam delete-role-policy --role-name '<RoleName>'"
     );
+  });
+
+  it('a phase 2 that settles UPDATE_COMPLETE puts nothing back and says to skip the UPDATE', async () => {
+    iamSend.mockResolvedValue({});
+    waitStackUpdate.mockRejectedValue(new Error('Waiter timed out'));
+    const err = await run(deps(cfnClient({ stackStatus: 'UPDATE_COMPLETE' })));
+    const puts = iamSend.mock.calls.filter(
+      (c) => (c[0] as { input: Record<string, unknown> }).input['PolicyDocument'] !== undefined
+    );
+    expect(puts).toEqual([]);
+    expect(err.message).toContain('Its phase 2 completed after all: skip that UPDATE');
   });
 
   it('puts back what an earlier entry removed when a later pre-delete fails', async () => {

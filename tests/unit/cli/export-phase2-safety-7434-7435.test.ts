@@ -383,6 +383,8 @@ describe('putBackPreDeleted (go-to-k/cdkd#7435)', () => {
     expect(restore).not.toHaveBeenCalled();
     expect(out.restored).toBe(0);
     expect(out.text).toContain(text);
+    // Only the completed stack tells the caller not to ask for a phase-2 re-run.
+    expect(out.phase2Completed).toBe(statuses[0] === 'UPDATE_COMPLETE' ? true : undefined);
   });
 
   it('names an attachment it could not put back', async () => {
