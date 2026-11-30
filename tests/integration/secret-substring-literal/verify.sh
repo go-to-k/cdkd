@@ -320,7 +320,9 @@ DRIFT_STATE_SIDE="$(jq -r '[.[].drifted[].changes[] | select(.path == "Descripti
 assert_eq "Phase 4b drift report Description (state side)" "${LITERAL}" "${DRIFT_STATE_SIDE}"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
 assert_eq "Phase 4b live SSM Description (after --revert)" "${LITERAL}" "$(param_live_description)"
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
+assert_eq "Phase 4b drift exit code after --revert (clean)" "0" "${DRIFT_RC}"
 echo "    drift reported the literal, --revert restored it, drift is clean"
 
 # --- Phase 5: destroy --------------------------------------------------------

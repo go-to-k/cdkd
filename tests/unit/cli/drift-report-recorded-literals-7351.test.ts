@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vite-plus/test';
-import { redactDriftChanges, recordedLiteralsAt } from '../../../src/cli/commands/drift/redaction.js';
+import {
+  redactDriftChanges,
+  recordedLiteralsAt,
+  restoreRecordedLiterals,
+} from '../../../src/cli/commands/drift/redaction.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import type { PropertyDrift } from '../../../src/analyzer/drift-calculator.js';
 
@@ -129,5 +133,25 @@ describe('recordedLiteralsAt', () => {
     const properties = JSON.parse('{"x": 1}') as Record<string, unknown>;
     expect(recordedLiteralsAt(properties, '__proto__').size).toBe(0);
     expect(recordedLiteralsAt(properties, 'toString').size).toBe(0);
+  });
+});
+
+describe('restoreRecordedLiterals', () => {
+  const literals = new Set(['postgresql']);
+
+  it('puts back a literal the value scan re-spelled with a reference', () => {
+    expect(restoreRecordedLiterals(['postgresql'], [`${ref('username')}ql`], literals)).toEqual([
+      'postgresql',
+    ]);
+  });
+
+  it('never undoes a mask, even over a recorded literal', () => {
+    expect(restoreRecordedLiterals('postgresql', SECRET_MASK, literals)).toBe(SECRET_MASK);
+    expect(restoreRecordedLiterals(['postgresql'], [SECRET_MASK], literals)).toEqual([SECRET_MASK]);
+  });
+
+  it('returns the redacted value whole when the shapes differ', () => {
+    const redacted = [`${ref('username')}ql`];
+    expect(restoreRecordedLiterals(['postgresql', 'x'], redacted, literals)).toBe(redacted);
   });
 });

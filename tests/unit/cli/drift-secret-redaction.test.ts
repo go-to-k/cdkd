@@ -624,6 +624,37 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
 
   // --- Defect 3: --accept --------------------------------------------------
 
+  it('--accept keeps a declared literal containing the secret text and records it (issue #7351)', async () => {
+    // The readback list no longer pairs with `properties`, so the
+    // `state-baseline` walk value-scans it: the literal used to be written as
+    // `{{resolve:...}}-suffix` and the accept warned that it was NOT recorded.
+    const literal = `${SECRET_PLAINTEXT}-suffix`;
+    const resource = lambdaResource({
+      FunctionName: 'fn',
+      LogTypes: [literal],
+      Environment: { Variables: { SECRET_PASSWORD: SECRET_EXPR, PLAIN: 'ok' } },
+    });
+    resource.properties = { ...resource.properties, LogTypes: [literal] };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Consumer: resource }));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({
+        ...awsEnv(),
+        LogTypes: [literal, 'upgrade', `${SECRET_PLAINTEXT}-edited`],
+      }),
+    });
+
+    await runDrift(['TestStack', '--accept', '--yes']);
+
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
+    const saved = mockSaveState.mock.calls[0]![2];
+    const observed = saved.resources['Consumer']!.observedProperties as { LogTypes: unknown };
+    expect(observed.LogTypes).toEqual([literal, 'upgrade', `${SECRET_EXPR}-edited`]);
+    expect(JSON.stringify(saved)).not.toContain(`${SECRET_PLAINTEXT}-edited`);
+    const warned = warnSpy.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(warned).not.toContain('was NOT recorded');
+  });
+
   it('--accept persists the {{resolve:...}} expression, never the AWS-current plaintext', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce(makeState({ Consumer: lambdaResource() }));

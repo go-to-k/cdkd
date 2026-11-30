@@ -359,11 +359,14 @@ function redactDriftValue(
  * already holds in plaintext at the same position discloses nothing the record
  * does not, so a reported leaf EQUAL to one is shown as written.
  *
- * Why `properties` holds no secret here: the needles come only from the
- * record's own `{{resolve:...}}` tokens, and every writer that puts a token in
- * a record runs `properties` through the persist redaction in the same write,
- * which keeps plaintext only for the template's own literal. A record an older
- * binary wrote in plaintext has no token, so no needle to mask with either.
+ * What it relies on: a restored string is one the record ALREADY holds in the
+ * clear at the same path, so showing or writing it discloses nothing new. That
+ * holds whatever wrote the record. Why such a string is a public literal
+ * rather than a plaintext an older cdkd persisted (the case
+ * `templateLiteralElementKeeper`'s STATE-source refusal guards): the needles
+ * come only from the record's own `{{resolve:...}}` tokens, and every writer
+ * that puts a token in a record runs `properties` through the persist
+ * redaction in the same write; a pre-GHSA record has no token, so no needle.
  * `observedProperties` is NOT such a source: an older binary's plaintext can
  * survive there beside a token (`--accept` re-redacts it).
  *
@@ -392,17 +395,22 @@ export function recordedLiteralsAt(properties: unknown, path: string): ReadonlyS
 }
 
 /**
- * `redacted` with every string leaf whose ORIGINAL text is in `literals` put
- * back. The value scan rewrites string leaves only, so the two values share
+ * `redacted` with every string leaf whose ORIGINAL text is in `literals`, and
+ * which the value scan re-spelled with a reference, put back. A mask is never
+ * undone. The value scan rewrites string leaves only, so the two values share
  * their shape; where they do not, the redacted value is returned whole.
  */
-function restoreRecordedLiterals(
+export function restoreRecordedLiterals(
   original: unknown,
   redacted: unknown,
   literals: ReadonlySet<string>
 ): unknown {
   if (literals.size === 0 || original === redacted) return redacted;
-  if (typeof original === 'string') return literals.has(original) ? original : redacted;
+  if (typeof original === 'string') {
+    const respelled =
+      typeof redacted === 'string' && mentionsDynamicReference(redacted) && !mentionsMask(redacted);
+    return respelled && literals.has(original) ? original : redacted;
+  }
   if (Array.isArray(original)) {
     if (!Array.isArray(redacted) || redacted.length !== original.length) return redacted;
     return redacted.map((item, i) => restoreRecordedLiterals(original[i], item, literals));
