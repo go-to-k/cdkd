@@ -85,8 +85,9 @@ export function stateSsmClient(
 
 /**
  * The names a template's `Resources` / `Outputs` / `Conditions` reference —
- * the sections `cdkd deploy` evaluates (`collectReferencedParameterNames`),
- * so `Rules` and `Metadata` count for nothing.
+ * the sections a local run evaluates, so `Rules` (checked only by
+ * `cdkd deploy`, whose `collectReferencedParameterNames` counts them) and
+ * `Metadata` count for nothing.
  */
 function referencedParameterNames(template: Record<string, unknown> | undefined): Set<string> {
   const parser = new TemplateParser();

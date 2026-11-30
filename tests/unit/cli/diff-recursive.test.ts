@@ -1427,7 +1427,7 @@ describe('computeStackDiff', () => {
 
     it('skips the SSM lookup for an unreferenced SSM-typed parameter (BootstrapVersion diff pin, #1035)', async () => {
       // The CDK default synthesizer's BootstrapVersion parameter is SSM-typed
-      // and referenced only by Rules cdkd never evaluates. The diff path must
+      // and referenced only by the CheckBootstrapVersion rule cdkd skips (#7438). The diff path must
       // inherit resolveParameters' unreferenced-skip (#1002) so diffing does
       // not suddenly require `cdk bootstrap` in the target region.
       ssmSend.mockClear();

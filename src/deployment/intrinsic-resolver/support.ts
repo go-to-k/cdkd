@@ -11,6 +11,7 @@ import {
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { TemplateParser } from '../../analyzer/template-parser.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import { parametersReadByRules } from '../template-rules.js';
 export * from './ref-values.js';
 export * from './context.js';
 export * from './account-drain.js';
@@ -18,9 +19,10 @@ export * from './account-drain.js';
 /**
  * Collect every name referenced (Ref / Fn::Sub placeholder / other intrinsic
  * argument) by the sections cdkd actually evaluates: Resources, Outputs, and
- * Conditions. Deliberately excludes `Rules` (assertion-only, never evaluated
- * by cdkd — CloudFormation evaluates them pre-deployment, cdkd has no
- * equivalent gate) and `Metadata`. Used to avoid resolving template
+ * Conditions, plus every parameter a `Rules` assertion reads
+ * (`refuseFailedTemplateRules`, issue #7438) bar CDK's own
+ * `CheckBootstrapVersion`, whose `BootstrapVersion` stays unresolved
+ * (issue #1002). Excludes `Metadata`. Used to avoid resolving template
  * parameters nothing consumes.
  */
 export function collectReferencedParameterNames(template: CloudFormationTemplate): Set<string> {
@@ -32,6 +34,7 @@ export function collectReferencedParameterNames(template: CloudFormationTemplate
       referenced.add(name);
     }
   }
+  for (const name of parametersReadByRules(template)) referenced.add(name);
   return referenced;
 }
 

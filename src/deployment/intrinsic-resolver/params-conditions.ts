@@ -212,17 +212,18 @@ export async function resolveParameters(
       // SSM Parameter type: resolve the default value (SSM parameter path) via SSM API
       if (paramDef.Type.startsWith('AWS::SSM::Parameter::Value')) {
         // Skip the SSM lookup for parameters nothing in Resources / Outputs /
-        // Conditions consumes. The load-bearing case is the CDK default
+        // Conditions / Rules consumes. The load-bearing case is the CDK default
         // synthesizer's `BootstrapVersion` parameter (default
         // `/cdk-bootstrap/<qualifier>/version`), which is referenced only by
-        // the `Rules.CheckBootstrapVersion` assertion cdkd never evaluates —
+        // the `Rules.CheckBootstrapVersion` assertion, the one rule cdkd skips
+        // (`template-rules.ts`, issue #7438) —
         // resolving it eagerly makes every deploy require `cdk bootstrap` in
         // the target region (GetParameter throws ParameterNotFound
         // otherwise), defeating cdkd-owned asset storage (issue #1002).
         referencedNames ??= collectReferencedParameterNames(template);
         if (!referencedNames.has(name)) {
           resolver.logger.debug(
-            `Parameter ${maskInherited(name)}: skipping SSM resolution (not referenced by Resources/Outputs/Conditions)`
+            `Parameter ${maskInherited(name)}: skipping SSM resolution (not referenced by Resources/Outputs/Conditions/Rules)`
           );
           continue;
         }
