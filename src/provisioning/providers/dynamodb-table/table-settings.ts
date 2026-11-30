@@ -222,7 +222,8 @@ function transientRetryBudgetMs(maxAttempts: number): number {
  * measured ap-northeast-1 a fresh table's `UpdateContinuousBackups` was
  * refused with `ContinuousBackupsUnavailableException` for over 30 s, and the
  * doubling schedule's 30 s gap then held a 6 s table create for 68 s. A fixed
- * interval keeps the overshoot past the window under one interval.
+ * interval keeps the overshoot past the window under one interval. A
+ * `LimitExceededException` (a shared account quota) keeps the doubling.
  */
 export async function retryOnTransientControlPlane<T>(
   this: DynamoDBTableProvider,
@@ -243,9 +244,12 @@ export async function retryOnTransientControlPlane<T>(
     stopAtDeadline?: boolean;
   } = {}
 ): Promise<T> {
-  const delayMs = TRANSIENT_CONTROL_PLANE_RETRY_MS;
   const budgetMs = transientRetryBudgetMs(maxAttempts);
   let waitedMs = 0;
+  // `LimitExceededException` is the account's concurrent control-plane quota,
+  // which every table of the deploy shares: it keeps the doubling backoff,
+  // so a busy account is not polled every 2 s.
+  let limitBackoffMs = TRANSIENT_CONTROL_PLANE_RETRY_MS;
   for (let attempt = 1; ; attempt++) {
     try {
       return await op();
@@ -260,7 +264,13 @@ export async function retryOnTransientControlPlane<T>(
         name === 'ResourceInUseException' ||
         name === 'LimitExceededException' ||
         options.alsoTransient?.(error) === true;
-      if (!transient || waitedMs + delayMs > budgetMs) throw error;
+      const quotaLimited = name === 'LimitExceededException';
+      const delayMs = Math.min(
+        quotaLimited ? limitBackoffMs : TRANSIENT_CONTROL_PLANE_RETRY_MS,
+        budgetMs - waitedMs
+      );
+      if (!transient || delayMs <= 0) throw error;
+      if (quotaLimited) limitBackoffMs = Math.min(limitBackoffMs * 2, 30000);
       const retryLine = `Transient error on "${label}" (attempt ${attempt}, ${waitedMs / 1000}s of ${budgetMs / 1000}s waited): ${msg} — retrying in ${delayMs}ms`;
       this.logger.debug(options.maskSecrets ? options.maskSecrets(retryLine) : retryLine);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
