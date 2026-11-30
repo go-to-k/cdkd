@@ -106,11 +106,10 @@ console.log(s.resources[process.argv[1]]?.physicalId ?? "MISSING");' "$1"
 # go-to-k/cdkd#7395: the recorded association id is the subnet's live one, on
 # the expected ACL (a retired id leaves the subnet behind on destroy).
 assert_recorded_assoc_live() { # usage: assert_recorded_assoc_live <phase> <logicalId> <acl id>
-  local id live
-  id="$(recorded_assoc "$2")"
-  live="$(aws ec2 describe-network-acls --region "${REGION}" \
-    --filters "Name=association.subnet-id,Values=${SUBNET}" \
-    --query "NetworkAcls[0].Associations[?SubnetId=='${SUBNET}'].NetworkAclAssociationId | [0]" --output text)"
+  local id live q
+  q="NetworkAcls[0].Associations[?SubnetId=='${SUBNET}'].NetworkAclAssociationId | [0]"
+  id="$(recorded_assoc "$2")" || return 1
+  live="$(aws ec2 describe-network-acls --region "${REGION}" --filters "Name=association.subnet-id,Values=${SUBNET}" --query "${q}" --output text)" || return 1
   case "${id}" in
     aclassoc-?*) ;;
     *) echo "FAIL: $1: $2 records association id '${id}'" >&2; exit 1 ;;
