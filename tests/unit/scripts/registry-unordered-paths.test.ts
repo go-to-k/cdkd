@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import {
+  buildPositionalSetsSnapshot,
   buildSnapshot,
   serializeSnapshot,
   SNAPSHOT_PATH,
@@ -169,6 +170,49 @@ describe('unorderedArrayPaths (go-to-k/cdkd#7271)', () => {
 
   it('refuses a truncated bundle', () => {
     expect(() => buildSnapshot(new Map([['a.json', '{"typeName":"AWS::A::B"}']]))).toThrow(/floor/);
+  });
+});
+
+describe('positional uniqueItems lists (go-to-k/cdkd#7414)', () => {
+  const sets = (schema: Record<string, unknown>): string[] =>
+    unorderedArrayPaths(schema).positionalSets.map((p) => p.join('.'));
+
+  it('captures a uniqueItems list left positional, through $ref, and never an unordered one', () => {
+    expect(
+      sets({
+        definitions: {
+          Inner: { type: 'object', properties: { L: { type: 'array', uniqueItems: true } } },
+        },
+        properties: {
+          Unmarked: { type: 'array', uniqueItems: true, items: { type: 'string' } },
+          Ordered: { type: 'array', uniqueItems: true, insertionOrder: true },
+          Unordered: { type: 'array', uniqueItems: true, insertionOrder: false },
+          Plain: { type: 'array', items: { type: 'string' } },
+          Nested: { $ref: '#/definitions/Inner' },
+        },
+      })
+    ).toEqual(['Nested.L', 'Ordered', 'Unmarked']);
+  });
+
+  it('needs every declaration to say uniqueItems', () => {
+    expect(
+      sets({
+        properties: {
+          Mixed: {
+            oneOf: [
+              { type: 'array', uniqueItems: true },
+              { type: 'array', uniqueItems: false },
+            ],
+          },
+        },
+      })
+    ).toEqual([]);
+  });
+
+  it('refuses a truncated bundle', () => {
+    expect(() =>
+      buildPositionalSetsSnapshot(new Map([['a.json', '{"typeName":"AWS::A::B"}']]))
+    ).toThrow(/floor/);
   });
 });
 
