@@ -16,7 +16,7 @@
  * what is persisted or exported: the id is the record's identity.
  */
 
-import { isSecretValuedAttribute, isSensitiveAttributeName } from '../utils/stringify.js';
+import { isSecretValuedLeaf, isSensitiveAttributeName } from '../utils/stringify.js';
 
 /**
  * The resource path of an ApiKey ARN, `apis/<apiId>/apikeys/<apiKeyId>`.
@@ -190,7 +190,8 @@ const NAMED_CREDENTIAL_FLOOR = 16;
  * can serve it, such as an `AWS::IAM::AccessKey`'s `SecretAccessKey` or a
  * custom resource's `UserPoolClient.ClientSecret`. Judged by the leaf's
  * dotted path ({@link isSensitiveAttributeName}, so `MasterUserSecret.SecretArn`
- * stays visible) or the type's declaration ({@link isSecretValuedAttribute}).
+ * stays visible) or the type's declaration, PER LEAF ({@link isSecretValuedLeaf}:
+ * a credential struct's siblings stay visible, go-to-k/cdkd#7391).
  * State keeps the value, which `Fn::GetAtt` needs; only what prints is masked.
  */
 export function credentialAttributeLeavesOf(record: unknown): string[] {
@@ -202,21 +203,23 @@ export function credentialAttributeLeavesOf(record: unknown): string[] {
   const leaves: string[] = [];
   // An explicit stack, not recursion: a stored value can nest deeper than the
   // call stack (`state show` renders such a record as `(unserializable)`).
-  const pending: { path: string; value: unknown; typed: boolean }[] = Object.entries(
-    attributes
-  ).map(([name, value]) => ({ path: name, value, typed: isSecretValuedAttribute(type, name) }));
+  const pending: { path: string; value: unknown }[] = Object.entries(attributes).map(
+    ([name, value]) => ({ path: name, value })
+  );
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    const { path, value, typed } = next;
+    const { path, value } = next;
     if (typeof value === 'string') {
-      const floor = typed ? SUBSTRING_FLOOR : NAMED_CREDENTIAL_FLOOR;
-      const credential = typed || isSensitiveAttributeName(path);
+      // A member UNDER a credential map / container can be any value (a
+      // Region, `true`): only the credential path itself gets the short floor.
+      const typed = isSecretValuedLeaf(type, path);
+      const floor = typed === 'exact' ? SUBSTRING_FLOOR : NAMED_CREDENTIAL_FLOOR;
+      const credential = typed !== false || isSensitiveAttributeName(path);
       if (credential && value.length >= floor && value !== '***') leaves.push(value);
     } else if (Array.isArray(value)) {
       // An element keeps its list's path: an index would defeat the `Arn` / `Id` suffix of a list named `SecretArn`.
-      for (const v of value) pending.push({ path, value: v, typed });
+      for (const v of value) pending.push({ path, value: v });
     } else if (value !== null && typeof value === 'object') {
-      for (const [k, v] of Object.entries(value))
-        pending.push({ path: `${path}.${k}`, value: v, typed });
+      for (const [k, v] of Object.entries(value)) pending.push({ path: `${path}.${k}`, value: v });
     }
   }
   return leaves;

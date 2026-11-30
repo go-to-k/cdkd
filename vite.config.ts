@@ -549,6 +549,18 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-getatt-attributes.ts --check',
         cache: false,
       },
+      // Issue #7391: the Fn::GetAtt attribute paths whose value is a
+      // credential, from the reviewed classification over the same spec.
+      // Chained into `gen:all-matrices`: an unclassified credential-looking
+      // attribute a spec bump adds throws there, failing CI.
+      'gen:credential-attributes': {
+        command: 'node --experimental-strip-types scripts/gen-credential-attributes.ts',
+        cache: false,
+      },
+      'audit:credential-attributes:check': {
+        command: 'node --experimental-strip-types scripts/gen-credential-attributes.ts --check',
+        cache: false,
+      },
       'gen:update-wrap-coverage': {
         command: 'node --experimental-strip-types scripts/gen-update-wrap-coverage.ts',
         cache: false,
@@ -852,6 +864,7 @@ export default defineConfig({
           'vp run gen:held-key-creates',
           'vp run gen:nested-key-coverage',
           'vp run gen:getatt-attributes',
+          'vp run gen:credential-attributes',
           'vp run gen:in-place-attr-coverage',
           'vp run gen:async-operation-waits',
           'vp run gen:spec-replacement-properties',

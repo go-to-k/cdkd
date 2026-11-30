@@ -2426,8 +2426,9 @@ redaction mask, a `{{resolve:...}}` reference, a stale placeholder ARN, a VPC's
 `Ipv6CidrBlocks`, a subnet's `Ipv6CidrBlocks`, `NetworkAclAssociationId` or
 `BlockPublicAccessStates`, an impossible empty value). A credential-named attribute
 (`SecretAccessKey`), a known secret-valued attribute (an AppSync API key's
-`ApiKey`, an IPAM verification token's `TokenValue`, an IVS stream key's
-`Value`), a value holding a
+`ApiKey`, an IVS stream key's `Value`, or any other `Fn::GetAtt` attribute the
+reviewed classification in `scripts/credential-attribute-classification.ts`
+calls a credential), a value holding a
 credential-named key, and any custom-resource attribute are never taken from
 the record, since the value may be a plaintext secret. A live read that fails
 or answers nothing leaves the reference unresolvable without `--force`, as it
