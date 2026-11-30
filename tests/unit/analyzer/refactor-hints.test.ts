@@ -125,6 +125,31 @@ describe('findRefactorHints', () => {
     ]);
     expect(hints.get('A')?.get('Old')).toEqual({ stackName: 'StackA', logicalId: 'New' });
   });
+
+  // go-to-k/cdkd#7389: an HTTP API route swapped from /b to /c. Its permission's
+  // SourceArn differs only in a literal inside the Fn::Join, which refactor
+  // refuses ("also changes SourceArn").
+  it('gives no hint when a Fn::Join differs from the record in its literal text', () => {
+    const permission = (path: string) => ({
+      Action: 'lambda:InvokeFunction',
+      FunctionName: 'fn',
+      Principal: 'apigateway.amazonaws.com',
+      SourceArn: {
+        'Fn::Join': ['', ['arn:aws:execute-api:us-east-1:1:', { Ref: 'Api' }, `/*/*/${path}`]],
+      },
+    });
+    const recorded = { ...permission('b'), SourceArn: 'arn:aws:execute-api:us-east-1:1:abc/*/*/b' };
+    const hintsFor = (path: string) =>
+      findRefactorHints([
+        stack('A', {
+          deletes: [['PermB', 'AWS::Lambda::Permission', recorded]],
+          creates: [['PermNew', 'AWS::Lambda::Permission', permission(path)]],
+        }),
+      ]);
+    expect(hintsFor('c').get('A')?.get('PermB')).toBeUndefined();
+    // Positive control: the same literal text still pairs.
+    expect(hintsFor('b').get('A')?.get('PermB')).toEqual({ stackName: 'StackA', logicalId: 'PermNew' });
+  });
 });
 
 describe('which stacks take part (cdkd refactor would plan them)', () => {

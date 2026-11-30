@@ -10,12 +10,14 @@
 #   2. Under generation "b" (CDKD_TEST_UPDATE=true):
 #      a. `cdkd diff` shows both removals, neither with a `moved to` hint; nor
 #         the subscription and queue policy moved to the other existing queue
-#         (go-to-k/cdkd#6797).
+#         (go-to-k/cdkd#6797); nor the permission whose SourceArn Fn::Join
+#         changes only in its literal route path (go-to-k/cdkd#7389).
 #      b. `cdkd refactor --dry-run` reports both as not refactored, naming the
 #         changed reference; `cdkd refactor --yes` leaves the state ETag as is.
 #      c. `cdkd deploy`: alias on N+1 returning code 'b'; stage on a new
 #         deployment, the old one deleted.
-#   3. Destroy; the function, the API and the state record are gone.
+#      d. The new permission is live for /b and the old one for /a is gone.
+#   3. Destroy; the functions, the API and the state record are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -61,6 +63,7 @@ STACK="CdkdRefactorLambdaVersionExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN_NAME="cdkd-refactor-lambda-version-fn"
+TARGET_FN_NAME="cdkd-refactor-lambda-version-target"
 API_NAME="cdkd-refactor-lambda-version-api"
 TOPIC_ARN="arn:aws:sns:${REGION}:$(aws sts get-caller-identity --query Account --output text):cdkd-refactor-lambda-version-t"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -111,6 +114,7 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
   fi
   aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws lambda delete-function --function-name "${TARGET_FN_NAME}" --region "${REGION}" >/dev/null 2>&1
   for q in cdkd-refactor-lambda-version-q1 cdkd-refactor-lambda-version-q2; do
     url=$(aws sqs get-queue-url --queue-name "${q}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1
@@ -177,6 +181,7 @@ OLD_VERSION_ID="$(logical_id_of_type AWS::Lambda::Version "${RES_A}")"
 OLD_DEPLOYMENT_ID="$(logical_id_of_type AWS::ApiGateway::Deployment "${RES_A}")"
 OLD_SUB_ID="$(logical_id_of_type AWS::SNS::Subscription "${RES_A}")"
 OLD_QPOLICY_ID="$(logical_id_of_type AWS::SQS::QueuePolicy "${RES_A}")"
+OLD_PERM_ID="$(logical_id_of_type AWS::Lambda::Permission "${RES_A}")"
 API_ID="$(printf '%s\n' "${RES_A}" | awk '$2 == "AWS::ApiGateway::RestApi" { print $3 }')"
 [ -n "${API_ID}" ] || { echo "FAIL: no AWS::ApiGateway::RestApi in state" >&2; exit 1; }
 
@@ -201,7 +206,7 @@ export CDKD_TEST_UPDATE=true
 echo "==> Phase 2a: diff shows both removals, with no refactor hint"
 OUT_2A="$(cdkd diff "${STACK}" "${STATE_FLAGS[@]}" 2>&1)"
 printf '%s\n' "${OUT_2A}"
-for id in "${OLD_VERSION_ID}" "${OLD_DEPLOYMENT_ID}" "${OLD_SUB_ID}" "${OLD_QPOLICY_ID}"; do
+for id in "${OLD_VERSION_ID}" "${OLD_DEPLOYMENT_ID}" "${OLD_SUB_ID}" "${OLD_QPOLICY_ID}" "${OLD_PERM_ID}"; do
   ROW="$(printf '%s\n' "${OUT_2A}" | grep -F "[-] ${id} " || true)"
   # Sentinel: the removal row itself must be there, or "no hint" proves nothing.
   [ -n "${ROW}" ] || { echo "FAIL: diff shows no removal row for ${id}" >&2; exit 1; }
@@ -209,7 +214,7 @@ for id in "${OLD_VERSION_ID}" "${OLD_DEPLOYMENT_ID}" "${OLD_SUB_ID}" "${OLD_QPOL
     *"moved to"*) echo "FAIL: diff advises a refactor for ${id}, a new resource: ${ROW}" >&2; exit 1 ;;
   esac
 done
-echo "    no 'moved to' hint on ${OLD_VERSION_ID}, ${OLD_DEPLOYMENT_ID}, ${OLD_SUB_ID} or ${OLD_QPOLICY_ID}"
+echo "    no 'moved to' hint on ${OLD_VERSION_ID}, ${OLD_DEPLOYMENT_ID}, ${OLD_SUB_ID}, ${OLD_QPOLICY_ID} or ${OLD_PERM_ID}"
 
 echo "==> Phase 2b: cdkd refactor leaves both, and writes nothing"
 ETAG_BEFORE="$(state_etag)"
@@ -219,7 +224,11 @@ for id in "${OLD_VERSION_ID}" "${OLD_DEPLOYMENT_ID}"; do
   printf '%s\n' "${OUT_2B}" | grep -E "Not refactored: ${id} -> .* also changes the resource it references, " >/dev/null \
     || { echo "FAIL: refactor --dry-run does not report ${id} as not refactored for a changed reference" >&2; exit 1; }
 done
-if printf '%s\n' "${OUT_2B}" | grep -E "^  ${OLD_VERSION_ID} -> |^  ${OLD_DEPLOYMENT_ID} -> " >/dev/null; then
+# go-to-k/cdkd#7389: refactor refuses the permission pair too, so a hint for it
+# (Phase 2a) would send the user to a command that does nothing.
+printf '%s\n' "${OUT_2B}" | grep -E "Not refactored: ${OLD_PERM_ID} -> .* also changes SourceArn" >/dev/null \
+  || { echo "FAIL: refactor --dry-run does not report ${OLD_PERM_ID} as not refactored for its SourceArn" >&2; exit 1; }
+if printf '%s\n' "${OUT_2B}" | grep -E "^  ${OLD_VERSION_ID} -> |^  ${OLD_DEPLOYMENT_ID} -> |^  ${OLD_PERM_ID} -> " >/dev/null; then
   echo "FAIL: refactor --dry-run plans a rename of a new resource" >&2
   exit 1
 fi
@@ -247,6 +256,16 @@ STAGE_DEPLOYMENT_B="$(aws apigateway get-stage --rest-api-id "${API_ID}" --stage
 assert_gone "old deployment ${STAGE_DEPLOYMENT_A} still exists after the deploy" \
   aws apigateway get-deployment --rest-api-id "${API_ID}" --deployment-id "${STAGE_DEPLOYMENT_A}" --region "${REGION}"
 echo "    alias live on version ${VERSION_B} (code b); stage live on deployment ${STAGE_DEPLOYMENT_B}"
+POLICY_B="$(aws lambda get-policy --function-name "${TARGET_FN_NAME}" --region "${REGION}" \
+  --query Policy --output text)"
+case "${POLICY_B}" in
+  *"/*/GET/b"*) ;;
+  *) echo "FAIL: ${TARGET_FN_NAME}'s policy does not allow /*/GET/b after the deploy: ${POLICY_B}" >&2; exit 1 ;;
+esac
+case "${POLICY_B}" in
+  *"/*/GET/a"*) echo "FAIL: ${TARGET_FN_NAME}'s policy still allows /*/GET/a after the deploy" >&2; exit 1 ;;
+esac
+echo "    ${TARGET_FN_NAME} allows /*/GET/b only"
 
 # --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
@@ -259,6 +278,8 @@ rm -rf "${WORK_DIR}"
 
 assert_gone "function ${FN_NAME} still exists after destroy" \
   aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
+assert_gone "function ${TARGET_FN_NAME} still exists after destroy" \
+  aws lambda get-function --function-name "${TARGET_FN_NAME}" --region "${REGION}"
 assert_gone "rest api ${API_ID} still exists after destroy" \
   aws apigateway get-rest-api --rest-api-id "${API_ID}" --region "${REGION}"
 for q in cdkd-refactor-lambda-version-q1 cdkd-refactor-lambda-version-q2; do
