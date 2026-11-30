@@ -501,6 +501,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`superseded-sg-destroy-order`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/superseded-sg-destroy-order/)
 - [`superseded-stage-equal-id`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/superseded-stage-equal-id/)
 - [`synthetics-canary`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/synthetics-canary/)
+- [`template-rules`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/template-rules/)
 - [`termination-protection`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/termination-protection/)
 - [`unrecognized-key-autoroute`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/unrecognized-key-autoroute/)
 - [`update-deleted-outside`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/update-deleted-outside/)
