@@ -68,9 +68,12 @@ STACK="CdkdImportMigrateRemovedExample"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+CHILD_STATE_KEY="cdkd/${STACK}~Inner/${REGION}/state.json"
 PARTITION="$(aws sts get-caller-identity --query Arn --output text | cut -d: -f2)"
 
 KEPT_TOPIC_ARN="arn:${PARTITION}:sns:${REGION}:${ACCOUNT_ID}:cdkd-integ-mig-removed-kept-${REGION}"
+INNER_KEPT_TOPIC_ARN="arn:${PARTITION}:sns:${REGION}:${ACCOUNT_ID}:cdkd-integ-mig-removed-inner-kept-${REGION}"
+INNER_REMOVED_TOPIC_ARN="arn:${PARTITION}:sns:${REGION}:${ACCOUNT_ID}:cdkd-integ-mig-removed-inner-plain-${REGION}"
 REMOVED_TOPIC_ARN="arn:${PARTITION}:sns:${REGION}:${ACCOUNT_ID}:cdkd-integ-mig-removed-plain-${REGION}"
 KEPT_QUEUE_NAME="cdkd-integ-mig-removed-kept-${REGION}"
 RETAINED_QUEUE_NAME="cdkd-integ-mig-removed-retained-${REGION}"
@@ -99,7 +102,7 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}" || true
   fi
-  for topic in "${KEPT_TOPIC_ARN}" "${REMOVED_TOPIC_ARN}"; do
+  for topic in "${KEPT_TOPIC_ARN}" "${REMOVED_TOPIC_ARN}" "${INNER_KEPT_TOPIC_ARN}" "${INNER_REMOVED_TOPIC_ARN}"; do
     if aws sns get-topic-attributes --topic-arn "${topic}" --region "${REGION}" >/dev/null 2>&1; then
       echo "[verify] cleanup: deleting leftover topic ${topic}"
       aws sns delete-topic --topic-arn "${topic}" --region "${REGION}" || true
@@ -137,7 +140,7 @@ if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --regio
   echo "[verify] FAIL: cdkd state ${STATE_KEY} already exists — clean up first"
   exit 1
 fi
-for topic in "${KEPT_TOPIC_ARN}" "${REMOVED_TOPIC_ARN}"; do
+for topic in "${KEPT_TOPIC_ARN}" "${REMOVED_TOPIC_ARN}" "${INNER_KEPT_TOPIC_ARN}" "${INNER_REMOVED_TOPIC_ARN}"; do
   if ! gone_probe aws sns get-topic-attributes --topic-arn "${topic}" --region "${REGION}"; then
     echo "[verify] FAIL: topic ${topic} already exists — clean up first"
     exit 1
@@ -199,10 +202,26 @@ import json, sys
 resources = json.load(open(sys.argv[1]))["Resources"]
 print(" ".join(sorted(r["Type"] for r in resources.values())))
 ' "${WORK}/cdk.out.v2/${STACK}.template.json")"
-if [ "${V2_TYPES}" != "AWS::SNS::Topic AWS::SQS::Queue" ]; then
-  echo "[verify] FAIL: the v2 template holds '${V2_TYPES}', expected only the kept topic and queue"
+if [ "${V2_TYPES}" != "AWS::CloudFormation::Stack AWS::SNS::Topic AWS::SQS::Queue" ]; then
+  echo "[verify] FAIL: the v2 template holds '${V2_TYPES}', expected only the kept topic, queue and nested stack"
   exit 1
 fi
+V2_INNER_TOPICS="$(python3 -c '
+import glob, json, sys
+names = []
+for path in glob.glob(sys.argv[1] + "/*.nested.template.json"):
+    for r in json.load(open(path))["Resources"].values():
+        if r["Type"] == "AWS::SNS::Topic":
+            names.append(str(r.get("Properties", {}).get("TopicName")))
+print(" ".join(sorted(names)))
+' "${WORK}/cdk.out.v2")"
+case "${V2_INNER_TOPICS}" in
+  *inner-kept*) ;;
+  *) echo "[verify] FAIL: the v2 nested template holds topics '${V2_INNER_TOPICS}', expected the kept one"; exit 1 ;;
+esac
+case "${V2_INNER_TOPICS}" in
+  *inner-plain*) echo "[verify] FAIL: the v2 nested template still declares the removed topic"; exit 1 ;;
+esac
 echo "[verify] step 3 ok: subscription=${SUBSCRIPTION_ARN}, retained queue=${RETAINED_QUEUE_URL}"
 
 echo "[verify] step 4: cdkd import --migrate-from-cloudformation WITH the removal (v2)"
@@ -251,8 +270,8 @@ expected = {
     sys.argv[4]: ("AWS::SQS::Queue", "Retain"),
 }
 problems = []
-if len(resources) != 6:
-    problems.append("state holds %d resources, expected 6" % len(resources))
+if len(resources) != 7:
+    problems.append("state holds %d resources, expected 7 (six plus the nested stack row)" % len(resources))
 policies = [k for k, v in resources.items() if v.get("resourceType") == "AWS::SQS::QueuePolicy"]
 if len(policies) != 1:
     problems.append("expected one queue policy record, got %d" % len(policies))
@@ -279,7 +298,27 @@ if [ "${STATE_VERDICT}" != "ok" ]; then
   echo "[verify] FAIL: ${STATE_VERDICT} (issue #7402)"
   exit 1
 fi
-echo "[verify] step 4 ok: state records the four removed resources with their deployed policies"
+aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" "${WORK}/child-state.json" --region "${REGION}" >/dev/null
+CHILD_VERDICT="$(python3 -c '
+import json, sys
+resources = json.load(open(sys.argv[1]))["resources"]
+by_id = {v.get("physicalId"): v for v in resources.values()}
+removed = by_id.get(sys.argv[2])
+if len(resources) != 2:
+    print("nested state holds %d resources, expected 2" % len(resources))
+elif removed is None:
+    print("no nested record for the removed topic %s" % sys.argv[2])
+elif removed.get("deletionPolicy") is not None:
+    # cdkd injected Retain on every child row before this read would have been possible
+    print("the removed nested topic records DeletionPolicy %r, deployed none" % removed.get("deletionPolicy"))
+else:
+    print("ok")
+' "${WORK}/child-state.json" "${INNER_REMOVED_TOPIC_ARN}")"
+if [ "${CHILD_VERDICT}" != "ok" ]; then
+  echo "[verify] FAIL: ${CHILD_VERDICT} (issue #7402)"
+  exit 1
+fi
+echo "[verify] step 4 ok: state records the four removed resources and the nested one with their deployed policies"
 
 echo "[verify] step 5: cdkd diff shows the four removals"
 set +e
@@ -297,17 +336,25 @@ except Exception as exc:  # noqa: BLE001 - any parse failure is undetermined
 if not isinstance(payload, list) or not payload:
     print("undetermined: empty diff payload")
     sys.exit(0)
+def nodes(items):
+    for node in items:
+        yield node
+        yield from nodes(node.get("children", []))
+all_nodes = list(nodes(payload))
+# The nested stack row may show as an UPDATE (its child changes); every other
+# change must be one of the removals.
 changes = sorted(
     "%s:%s" % (c.get("resourceType", ""), c.get("changeType", ""))
-    for node in payload for c in node.get("changes", [])
+    for node in all_nodes for c in node.get("changes", [])
+    if not (c.get("resourceType") == "AWS::CloudFormation::Stack" and c.get("changeType") == "UPDATE")
 )
 impacts = sorted(
     "%s:%s" % (d.get("resourceType", ""), d.get("impact", ""))
-    for node in payload for d in node.get("destructiveChanges", [])
+    for node in all_nodes for d in node.get("destructiveChanges", [])
 )
 print(" ".join(changes) + " | " + " ".join(impacts))
 ' "${WORK}/diff1.json")"
-EXPECTED_DIFF1="AWS::SNS::Subscription:DELETE AWS::SNS::Topic:DELETE AWS::SQS::Queue:DELETE AWS::SQS::QueuePolicy:DELETE | AWS::SNS::Subscription:WILL_DESTROY AWS::SNS::Topic:WILL_DESTROY AWS::SQS::Queue:WILL_ORPHAN AWS::SQS::QueuePolicy:WILL_DESTROY"
+EXPECTED_DIFF1="AWS::SNS::Subscription:DELETE AWS::SNS::Topic:DELETE AWS::SNS::Topic:DELETE AWS::SQS::Queue:DELETE AWS::SQS::QueuePolicy:DELETE | AWS::SNS::Subscription:WILL_DESTROY AWS::SNS::Topic:WILL_DESTROY AWS::SNS::Topic:WILL_DESTROY AWS::SQS::Queue:WILL_ORPHAN AWS::SQS::QueuePolicy:WILL_DESTROY"
 if [ "${DIFF1}" != "${EXPECTED_DIFF1}" ]; then
   tail -20 "${WORK}/diff1.err" >&2 || true
   echo "[verify] FAIL: after the migration cdkd diff reported '${DIFF1}' (exit ${DIFF_RC}); expected '${EXPECTED_DIFF1}' (issue #7402)"
@@ -333,6 +380,12 @@ if [ "${POLICY_AFTER}" != "None" ]; then
   echo "[verify] FAIL: the kept queue still holds the removed queue policy 65 s after cdkd deploy (issue #7402)"
   exit 1
 fi
+assert_gone "removed nested topic ${INNER_REMOVED_TOPIC_ARN} still exists after cdkd deploy (issue #7402)" \
+  aws sns get-topic-attributes --topic-arn "${INNER_REMOVED_TOPIC_ARN}" --region "${REGION}"
+if gone_probe aws sns get-topic-attributes --topic-arn "${INNER_KEPT_TOPIC_ARN}" --region "${REGION}"; then
+  echo "[verify] FAIL: cdkd deploy deleted the kept nested topic"
+  exit 1
+fi
 if gone_probe aws sqs get-queue-url --queue-name "${RETAINED_QUEUE_NAME}" --region "${REGION}"; then
   echo "[verify] FAIL: cdkd deploy deleted the RETAIN queue ${RETAINED_QUEUE_NAME}; its deployed DeletionPolicy keeps it"
   exit 1
@@ -343,8 +396,8 @@ import json, sys
 resources = json.load(open(sys.argv[1]))["resources"]
 print(" ".join(sorted(v.get("resourceType", "") for v in resources.values())))
 ' "${WORK}/state2.json")"
-if [ "${STATE2_TYPES}" != "AWS::SNS::Topic AWS::SQS::Queue" ]; then
-  echo "[verify] FAIL: after cdkd deploy state holds '${STATE2_TYPES}', expected only the kept topic and queue"
+if [ "${STATE2_TYPES}" != "AWS::CloudFormation::Stack AWS::SNS::Topic AWS::SQS::Queue" ]; then
+  echo "[verify] FAIL: after cdkd deploy state holds '${STATE2_TYPES}', expected only the kept topic, queue and nested stack"
   exit 1
 fi
 set +e
@@ -355,7 +408,11 @@ DIFF2_COUNT="$(python3 -c '
 import json, sys
 try:
     payload = json.load(open(sys.argv[1]))
-    print(sum(len(node.get("changes", [])) for node in payload) if payload else "empty")
+    def nodes(items):
+        for node in items:
+            yield node
+            yield from nodes(node.get("children", []))
+    print(sum(len(node.get("changes", [])) for node in nodes(payload)) if payload else "empty")
 except Exception as exc:  # noqa: BLE001
     print("undetermined: %s" % exc)
 ' "${WORK}/diff2.json")"
@@ -364,12 +421,14 @@ if [ "${DIFF2_COUNT}" != "0" ]; then
   echo "[verify] FAIL: after the deploy cdkd diff reported ${DIFF2_COUNT} change(s), expected none"
   exit 1
 fi
-echo "[verify] step 6 ok: topic, subscription and queue policy deleted, retained queue kept, diff clean"
+echo "[verify] step 6 ok: topic, subscription, queue policy and nested topic deleted, retained queue kept, diff clean"
 
 echo "[verify] step 7: delete the retained queue by API, then cdkd destroy --force"
 aws sqs delete-queue --queue-url "${RETAINED_QUEUE_URL}" --region "${REGION}"
 (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
 assert_gone "kept topic ${KEPT_TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${KEPT_TOPIC_ARN}" --region "${REGION}"
+assert_gone "kept nested topic ${INNER_KEPT_TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${INNER_KEPT_TOPIC_ARN}" --region "${REGION}"
+assert_gone "nested cdkd state still present at s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" --region "${REGION}"
 assert_gone "kept queue ${KEPT_QUEUE_NAME} still exists after destroy" aws sqs get-queue-url --queue-name "${KEPT_QUEUE_NAME}" --region "${REGION}"
 assert_gone "retained queue ${RETAINED_QUEUE_NAME} still exists after its API delete" aws sqs get-queue-url --queue-name "${RETAINED_QUEUE_NAME}" --region "${REGION}"
 assert_gone "cdkd state still present at s3://${STATE_BUCKET}/${STATE_KEY}" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"

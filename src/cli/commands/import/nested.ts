@@ -65,6 +65,7 @@ import {
   withoutRowsHeldByTemplateRows,
   withDeployedOnlyResources,
   withRemovedFromCodeNote,
+  unmanagedTemplateRows,
 } from './deployed-only.js';
 import { registerStackRecords, type MigrationRecordIndex } from './deployed-only-cross-stack.js';
 
@@ -275,6 +276,13 @@ export async function importNestedStackChildrenRecursive(args: {
    * template row of an earlier stack holds is not recorded again.
    */
   recordIndex: MigrationRecordIndex;
+  /**
+   * Each child's template as CloudFormation held it BEFORE cdkd's Retain
+   * update, by child stack ARN ({@link readNestedDeployedTemplates}): the
+   * update rewrites every child's policies, and a removed resource records
+   * its own (go-to-k/cdkd#7402).
+   */
+  preRetainTemplates: ReadonlyMap<string, CloudFormationTemplate>;
 }): Promise<number> {
   // The resources this walk left with no record, each warned about (by count
   // or by name), for the retirement's closing line (go-to-k/cdkd#7402).
@@ -377,13 +385,15 @@ export async function importNestedStackChildrenRecursive(args: {
       // dispatch reads them too. Read by the child stack's ARN, before the
       // child's dispatch and save, so a failure leaves this child (and the
       // DeleteStack) undone.
-      const childDeployedTemplate = await readDeployedTemplate(
-        args.cfnClient,
-        childTreeNode.stackName,
-        safeMsg`cdkd state for nested stack ${displaySafe(childStackName)} was not written ` +
-          `(the parent's and earlier nested stacks' were), and the CloudFormation stack ` +
-          `was not deleted; the re-run needs --force.`
-      );
+      const childDeployedTemplate =
+        args.preRetainTemplates.get(childTreeNode.stackName) ??
+        (await readDeployedTemplate(
+          args.cfnClient,
+          childTreeNode.stackName,
+          safeMsg`cdkd state for nested stack ${displaySafe(childStackName)} was not written ` +
+            `(the parent's and earlier nested stacks' were), and the CloudFormation stack ` +
+            `was not deleted; the re-run needs --force.`
+        ));
       // go-to-k/cdkd#7402: this child's resources the code removed after the
       // last `cdk deploy` are adopted with their deployed definitions, as the
       // root's are. A child's walk runs after the root's confirmation, so its
@@ -397,6 +407,9 @@ export async function importNestedStackChildrenRecursive(args: {
         childOverrides.set(logicalId, physicalId);
       }
       const childDeployedOnlyIds = new Set(childDeployedOnly.adoptable.map((r) => r.logicalId));
+      const childDeployedOnlyEntry = new Map(
+        childDeployedOnly.adoptable.map((r) => [r.logicalId, r] as const)
+      );
       const childOverlay = overlayDeployedProperties(
         childStateTemplate,
         childDeployedTemplate,
@@ -446,7 +459,9 @@ export async function importNestedStackChildrenRecursive(args: {
           cloudFormationDeployedProperties: deployedPropertiesOf(childDeployedTemplate, logicalId),
         });
         dispatched.push(
-          childDeployedOnlyIds.has(logicalId) ? withRemovedFromCodeNote(outcome, resource) : outcome
+          childDeployedOnlyEntry.has(logicalId)
+            ? withRemovedFromCodeNote(outcome, childDeployedOnlyEntry.get(logicalId)!)
+            : outcome
         );
       }
       // go-to-k/cdkd#7402: as the root's `settleRows` does — a row a template
@@ -519,8 +534,7 @@ export async function importNestedStackChildrenRecursive(args: {
         childStackName
       );
       leftUnmanaged +=
-        childResources.length -
-        childImportedTemplateRows +
+        unmanagedTemplateRows(childResources, rows, childTreeNode.resources) +
         warnUnadoptedDeployedOnly(logger, settled.plan, rows, displaySafe(childStackName));
 
       // Build child state (auto / whole-stack mode — no pre-existing
@@ -662,6 +676,7 @@ export async function importNestedStackChildrenRecursive(args: {
           assetRedirect,
           cfnClient: args.cfnClient,
           recordIndex: args.recordIndex,
+          preRetainTemplates: args.preRetainTemplates,
         });
       }
     } finally {
@@ -771,4 +786,29 @@ export function indexGrandchildTemplatePaths(
     result[grandLogicalId] = resolved.path;
   }
   return result;
+}
+
+/**
+ * go-to-k/cdkd#7402: every nested child's template as CloudFormation holds it
+ * now, by child stack ARN, read BEFORE the Retain update rewrites each child's
+ * policies. The same `GetTemplate` reads the child walk made after the update,
+ * made earlier; a failure ends in `consequence`.
+ */
+export async function readNestedDeployedTemplates(
+  cfnClient: CloudFormationClient,
+  tree: CfnStackResourceTree,
+  consequence: string
+): Promise<Map<string, CloudFormationTemplate>> {
+  const read = new Map<string, CloudFormationTemplate>();
+  const walk = async (node: CfnStackResourceTree): Promise<void> => {
+    for (const child of node.nested.values()) {
+      read.set(
+        child.stackName,
+        await readDeployedTemplate(cfnClient, child.stackName, consequence)
+      );
+      await walk(child);
+    }
+  };
+  await walk(tree);
+  return read;
 }

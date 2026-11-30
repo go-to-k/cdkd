@@ -62,8 +62,10 @@ export function registerStackRecords(
 /**
  * After the walk: drop from its stack's record each removed row whose AWS
  * resource a template row of ANOTHER stack recorded later. `rootStackName`'s
- * lock is held by the caller; any other stack's is taken for the rewrite. A
- * record that cannot be rewritten is warned about, naming the remedy.
+ * lock is held by the caller; any other stack's is taken for the rewrite.
+ * Every stack is tried; each record that could not be dropped is warned about
+ * and returned (`stack logicalId`), for the caller to refuse the retirement:
+ * left as it is, the next deploy deletes a resource another stack manages.
  */
 export async function dropRecordsHeldElsewhere(params: {
   index: MigrationRecordIndex;
@@ -73,7 +75,8 @@ export async function dropRecordsHeldElsewhere(params: {
   lockManager: LockManager;
   owner: string;
   logger: Pick<ConsoleLogger, 'info' | 'warn'>;
-}): Promise<void> {
+}): Promise<string[]> {
+  const failed: string[] = [];
   const { index, rootStackName, region, stateBackend, lockManager, owner, logger } = params;
   const byStack = new Map<string, Map<string, string>>();
   for (const entry of index.adopted) {
@@ -117,10 +120,18 @@ export async function dropRecordsHeldElsewhere(params: {
           expectedEtag: current.etag,
         });
       } finally {
-        if (ownLock) await lockManager.releaseLock(stackName, region).catch(() => undefined);
+        if (ownLock) {
+          await lockManager.releaseLock(stackName, region).catch((err: unknown) => {
+            logger.warn(
+              safeMsg`Failed to release lock for nested stack ${stackName} (${region}): ` +
+                safeMsg`${describeAwsFailure(err).detail}`
+            );
+          });
+        }
       }
     } catch (err) {
       for (const id of ids.keys()) {
+        failed.push(`${stackName} ${id}`);
         logger.warn(
           safeMsg`--migrate-from-cloudformation: the record of ${logicalIdShown(id)} in ${stackName} could not be ` +
             safeMsg`dropped (${describeAwsFailure(err).detail}), and it names the same AWS resource another ` +
@@ -130,4 +141,5 @@ export async function dropRecordsHeldElsewhere(params: {
       }
     }
   }
+  return failed;
 }

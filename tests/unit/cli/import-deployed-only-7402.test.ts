@@ -11,6 +11,7 @@ import {
   planDeployedOnlyResources,
   removedFromCodeNote,
   settleDeployedOnly,
+  unmanagedTemplateRows,
   withoutRowsHeldByTemplateRows,
   warnUnadoptedDeployedOnly,
   withDeployedOnlyResources,
@@ -65,6 +66,7 @@ describe('planDeployedOnlyResources', () => {
       {
         logicalId: 'Topic',
         physicalId: 'arn:aws:sns:us-east-1:111122223333:t',
+        shownPhysicalId: 'arn:aws:sns:us-east-1:111122223333:t',
         resource: {
           Type: 'AWS::SNS::Topic',
           Properties: {
@@ -166,6 +168,7 @@ describe('planDeployedOnlyResources', () => {
         logicalId: 'Stage',
         resourceType: 'AWS::SNS::Topic',
         physicalId: 't',
+        shownPhysicalId: 't',
         reason: 'the synthesized template now declares a parameter of that name',
       },
     ]);
@@ -205,7 +208,13 @@ describe('planDeployedOnlyResources: DependsOn and malformed rows', () => {
     );
     expect(plan.adoptable).toEqual([]);
     expect(plan.blocked).toEqual([
-      { logicalId: 'NoType', resourceType: '(none)', physicalId: 'x', reason: 'its deployed definition has no Type' },
+      {
+        logicalId: 'NoType',
+        resourceType: '(none)',
+        physicalId: 'x',
+        shownPhysicalId: 'x',
+        reason: 'its deployed definition has no Type',
+      },
     ]);
   });
 });
@@ -249,6 +258,7 @@ describe('settleDeployedOnly', () => {
         logicalId: 'Sub',
         resourceType: 'AWS::SNS::Subscription',
         physicalId: 's',
+        shownPhysicalId: 's',
         reason: 'they reference Topic, which the synthesized template does not declare',
       },
     ]);
@@ -303,15 +313,19 @@ describe('removedFromCodeNote', () => {
     ['RetainExceptOnCreate', 'its DeletionPolicy keeps it in AWS'],
   ])('DeletionPolicy %s: the next deploy %s', (policy, expected) => {
     const note = removedFromCodeNote({
-      Type: 'AWS::SNS::Topic',
-      ...(policy !== undefined && { DeletionPolicy: policy }),
+      resource: { Type: 'AWS::SNS::Topic', ...(policy !== undefined && { DeletionPolicy: policy }) },
     } as never);
     expect(note).toContain("removed from the code after the last 'cdk deploy'");
     expect(note).toContain(expected);
   });
 
   it('notes an imported row, and gives any other cdkd\'s reason instead of a --resource remedy', () => {
-    const resource = { Type: 'AWS::SNS::Topic' };
+    const resource = {
+      logicalId: 'T',
+      resource: { Type: 'AWS::SNS::Topic' },
+      physicalId: 't',
+      shownPhysicalId: 't',
+    };
     const imported: ImportRow = { logicalId: 'T', resourceType: 'AWS::SNS::Topic', outcome: 'imported', physicalId: 't' };
     const notFound: ImportRow = {
       logicalId: 'T',
@@ -568,5 +582,163 @@ describe('dropRecordsHeldElsewhere: which records it touches', () => {
     const { saveState, logger } = await run(idx, null);
     expect(saveState).not.toHaveBeenCalled();
     expect(String(logger.warn.mock.calls[0]![0])).toContain('its state record is gone');
+  });
+});
+
+describe('the printed physical id (round 4)', () => {
+  it('masks an id whose deployed properties read a dynamic reference or a NoEcho parameter', () => {
+    const deployed = tpl(
+      {
+        Dyn: { Type: 'AWS::SNS::Topic', Properties: { TopicName: '{{resolve:secretsmanager:s:SecretString:n}}' } },
+        NoEcho: { Type: 'AWS::SNS::Topic', Properties: { TopicName: { 'Fn::Sub': '${Secret}-t' } } },
+        Plain: { Type: 'AWS::SNS::Topic', Properties: { TopicName: 'plain' } },
+      },
+      { Parameters: { Secret: { Type: 'String', NoEcho: true } } }
+    );
+    const synthWithSecret = tpl(synth.Resources, {
+      Parameters: { Secret: { Type: 'String', NoEcho: 'true' } },
+    });
+    const plan = planDeployedOnlyResources(
+      synthWithSecret,
+      deployed,
+      new Map([
+        ['Dyn', 'arn:aws:sns:us-east-1:1:topsecret'],
+        ['NoEcho', 'arn:aws:sns:us-east-1:1:hunter2-t'],
+        ['Plain', 'arn:aws:sns:us-east-1:1:plain'],
+      ])
+    );
+    const shown = Object.fromEntries(plan.adoptable.map((r) => [r.logicalId, r.shownPhysicalId]));
+    expect(shown).toEqual({ Dyn: '***', NoEcho: '***', Plain: 'arn:aws:sns:us-east-1:1:plain' });
+
+    const warn = vi.fn();
+    const rows: ImportRow[] = plan.adoptable.map((r) => ({
+      logicalId: r.logicalId,
+      resourceType: 'AWS::SNS::Topic',
+      outcome: 'failed',
+      reason: 'x',
+    }));
+    warnUnadoptedDeployedOnly({ warn } as unknown as ConsoleLogger, plan, rows, 'S');
+    const text = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).not.toContain('topsecret');
+    expect(text).not.toContain('hunter2');
+    expect(text).toContain('Dyn (AWS::SNS::Topic, ***)');
+
+    const imported = withRemovedFromCodeNote(
+      { logicalId: 'NoEcho', resourceType: 'AWS::SNS::Topic', outcome: 'imported', physicalId: 'arn:aws:sns:us-east-1:1:hunter2-t' },
+      plan.adoptable.find((r) => r.logicalId === 'NoEcho')!
+    );
+    expect(imported.physicalIdShown).toBe('***');
+  });
+});
+
+describe('a re-run over a stack that already carries the injected Retain (round 4)', () => {
+  it('records Retain, says so, and never reads it as a choice to delete', () => {
+    const injected = tpl({
+      Kept: { Type: 'AWS::SQS::Queue', DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' },
+      Gone: { Type: 'AWS::SNS::Topic', DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' },
+    });
+    const plan = planDeployedOnlyResources(
+      tpl({ Kept: { Type: 'AWS::SQS::Queue' } }),
+      injected,
+      new Map([
+        ['Kept', 'q'],
+        ['Gone', 't'],
+      ])
+    );
+    expect(plan.adoptable[0]).toMatchObject({ logicalId: 'Gone', policyMayBeInjected: true });
+    expect(plan.adoptable[0]!.resource.DeletionPolicy).toBe('Retain');
+    expect(removedFromCodeNote(plan.adoptable[0]!)).toContain('cannot tell its own DeletionPolicy and records Retain');
+    const warn = vi.fn();
+    warnUnadoptedDeployedOnly(
+      { warn } as unknown as ConsoleLogger,
+      plan,
+      [{ logicalId: 'Gone', resourceType: 'AWS::SNS::Topic', outcome: 'imported', physicalId: 't' }],
+      'S'
+    );
+    expect(String(warn.mock.calls[0]![0])).toContain('S already carries the Retain policy an earlier migration run added');
+  });
+
+  it('does not flag a stack whose rows hold their own mixed policies', () => {
+    const plan = planDeployedOnlyResources(
+      tpl({ Kept: { Type: 'AWS::SQS::Queue' } }),
+      tpl({
+        Kept: { Type: 'AWS::SQS::Queue' },
+        Gone: { Type: 'AWS::SNS::Topic', DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' },
+      }),
+      new Map([['Gone', 't']])
+    );
+    expect(plan.adoptable[0]!.policyMayBeInjected).toBeUndefined();
+    expect(removedFromCodeNote(plan.adoptable[0]!)).toContain('its DeletionPolicy keeps it in AWS');
+  });
+});
+
+describe('settled DependsOn and the unmanaged count (round 4)', () => {
+  it('drops a DependsOn on a removed row that did not import', () => {
+    const deployed = tpl({
+      Policy: { Type: 'AWS::SQS::QueuePolicy' },
+      Sub: { Type: 'AWS::SNS::Subscription', DependsOn: ['Policy', 'Bucket'] },
+    });
+    const plan = planDeployedOnlyResources(synth, deployed, new Map([['Policy', 'p'], ['Sub', 's']]));
+    const settled = settleDeployedOnly(
+      plan,
+      [
+        { logicalId: 'Policy', resourceType: 'AWS::SQS::QueuePolicy', outcome: 'failed', reason: 'x' },
+        { logicalId: 'Sub', resourceType: 'AWS::SNS::Subscription', outcome: 'imported', physicalId: 's' },
+      ],
+      synth,
+      deployed
+    );
+    const sub = settled.plan.adoptable.find((r) => r.logicalId === 'Sub')!;
+    expect(sub.resource.DependsOn).toEqual(['Bucket']);
+  });
+
+  it('counts only the template rows CloudFormation held', () => {
+    expect(
+      unmanagedTemplateRows(
+        [{ logicalId: 'Held' }, { logicalId: 'AddedAfterDeploy' }, { logicalId: 'Imported' }],
+        [
+          { logicalId: 'Held', resourceType: 'T', outcome: 'failed', reason: 'x' },
+          { logicalId: 'AddedAfterDeploy', resourceType: 'T', outcome: 'skipped-not-found' },
+          { logicalId: 'Imported', resourceType: 'T', outcome: 'imported', physicalId: 'i' },
+        ],
+        new Map([
+          ['Held', 'h'],
+          ['Imported', 'i'],
+        ])
+      )
+    ).toBe(1);
+  });
+});
+
+describe('dropRecordsHeldElsewhere returns what it could not drop (round 4)', () => {
+  it('returns each record left, after trying every stack', async () => {
+    const idx = newMigrationRecordIndex();
+    const bucket = (logicalId: string, physicalId: string): ImportRow => ({
+      logicalId,
+      resourceType: 'AWS::S3::Bucket',
+      outcome: 'imported',
+      physicalId,
+    });
+    registerStackRecords(idx, 'P~A', [bucket('OldA', 'a')], new Set(['OldA']));
+    registerStackRecords(idx, 'P~B', [bucket('OldB', 'b')], new Set(['OldB']));
+    registerStackRecords(idx, 'P~C', [bucket('NewA', 'a'), bucket('NewB', 'b')], new Set());
+    const saveState = vi.fn(async (stack: string) => {
+      if (stack === 'P~A') throw new Error('PreconditionFailed');
+      return '"e2"';
+    });
+    const failed = await dropRecordsHeldElsewhere({
+      index: idx,
+      rootStackName: 'P',
+      region: 'r',
+      stateBackend: {
+        getState: vi.fn(async () => ({ state: { resources: { OldA: {}, OldB: {} } }, etag: '"e1"' })),
+        saveState,
+      } as never,
+      lockManager: { acquireLock: vi.fn(async () => true), releaseLock: vi.fn(async () => undefined) } as never,
+      owner: 'me',
+      logger: { info: vi.fn(), warn: vi.fn() } as never,
+    });
+    expect(failed).toEqual(['P~A OldA']);
+    expect(saveState).toHaveBeenCalledTimes(2);
   });
 });

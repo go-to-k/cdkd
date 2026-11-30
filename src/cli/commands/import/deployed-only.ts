@@ -4,7 +4,9 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
 import { shouldRetainResource } from '../../../types/state/helpers.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
-import { deployedPropertiesBlocker } from './deployed-properties.js';
+import { deployedPropertiesBlocker, referencedTargets } from './deployed-properties.js';
+import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho.js';
 import { recordKey } from './deployed-only-cross-stack.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../types/resource.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -34,6 +36,14 @@ export interface DeployedOnlyResource {
   /** Its deployed definition, as the migration records it. */
   resource: TemplateResource;
   physicalId: string;
+  /** How a line prints `physicalId` ({@link shownPhysicalIdOf}). */
+  shownPhysicalId: string;
+  /**
+   * The deployed template carries cdkd's injected Retain on every row (a re-run
+   * after an earlier migration's Retain update), so the recorded `Retain` may
+   * not be the user's policy.
+   */
+  policyMayBeInjected?: true;
 }
 
 /** One that cannot be adopted, and why (no template value in `reason`). */
@@ -41,6 +51,8 @@ export interface BlockedDeployedOnlyResource {
   logicalId: string;
   resourceType: string;
   physicalId: string;
+  /** How a line prints `physicalId` ({@link shownPhysicalIdOf}). */
+  shownPhysicalId: string;
   reason: string;
 }
 
@@ -61,6 +73,61 @@ function section(template: CloudFormationTemplate, name: string): Record<string,
 }
 
 /**
+ * How a line names a deployed-only resource's physical id: `***` when its
+ * deployed properties read a dynamic reference or a `NoEcho` parameter (its
+ * name may be built from either, and CloudFormation's id spells it resolved),
+ * otherwise as {@link displayPhysicalId} prints it.
+ */
+function shownPhysicalIdOf(
+  resourceType: string,
+  physicalId: string,
+  properties: unknown,
+  noEchoParameters: ReadonlySet<string>
+): string {
+  const readsSecret =
+    mentionsDynamicReference(JSON.stringify(properties ?? {})) ||
+    [...referencedTargets(properties)].some((target) => noEchoParameters.has(target));
+  return readsSecret ? '***' : String(displayPhysicalId(resourceType, physicalId));
+}
+
+/**
+ * Whether every row of `deployedTemplate` (nested-stack rows aside, which the
+ * injection skips) holds `DeletionPolicy` AND `UpdateReplacePolicy` `Retain`:
+ * the shape cdkd's Retain update leaves, so on a re-run its policies cannot be
+ * told from the user's.
+ */
+function policiesLookInjected(deployedTemplate: CloudFormationTemplate): boolean {
+  const rows = Object.values(section(deployedTemplate, 'Resources')).filter(
+    (row): row is Record<string, unknown> =>
+      row !== null &&
+      typeof row === 'object' &&
+      (row as Record<string, unknown>)['Type'] !== NESTED_STACK_RESOURCE_TYPE
+  );
+  return (
+    rows.length > 0 &&
+    rows.every(
+      (row) => row['DeletionPolicy'] === 'Retain' && row['UpdateReplacePolicy'] === 'Retain'
+    )
+  );
+}
+
+/** `entry` with its `DependsOn` kept only for the ids in `recorded`. */
+function withRecordedDependsOn(
+  entry: DeployedOnlyResource,
+  recorded: ReadonlySet<string>
+): DeployedOnlyResource {
+  const dependsOn = entry.resource.DependsOn;
+  if (dependsOn === undefined) return entry;
+  const kept = (Array.isArray(dependsOn) ? dependsOn : [dependsOn]).filter(
+    (id): id is string => typeof id === 'string' && recorded.has(id)
+  );
+  const resource = { ...entry.resource };
+  if (kept.length > 0) resource.DependsOn = kept;
+  else delete resource.DependsOn;
+  return { ...entry, resource };
+}
+
+/**
  * The resources `deployedTemplate` declares and `synthTemplate` does not,
  * split into those the migration adopts and those it cannot.
  *
@@ -76,6 +143,12 @@ function section(template: CloudFormationTemplate, name: string): Record<string,
  * not adoptable either. The recorded definition drops the row's `Condition`
  * (it held, since the resource exists) and any `DependsOn` naming a row the
  * record will not hold.
+ *
+ * `deployedTemplate` must be the template as CloudFormation held it BEFORE
+ * cdkd's Retain update: its policies are what the record keeps. When it
+ * already carries that update's shape (a re-run), each row is marked
+ * `policyMayBeInjected` and records `Retain`, which keeps it in AWS: an
+ * injected policy is never read as the user's choice to delete.
  */
 export function planDeployedOnlyResources(
   synthTemplate: CloudFormationTemplate,
@@ -85,6 +158,11 @@ export function planDeployedOnlyResources(
   const synthResources = section(synthTemplate, 'Resources');
   const synthParameters = section(synthTemplate, 'Parameters');
   const deployedResources = section(deployedTemplate, 'Resources');
+  const noEchoParameters = new Set([
+    ...noEchoParameterNamesOf(synthTemplate),
+    ...noEchoParameterNamesOf(deployedTemplate),
+  ]);
+  const injected = policiesLookInjected(deployedTemplate);
   const blocked: BlockedDeployedOnlyResource[] = [];
   const candidates = new Map<string, DeployedOnlyResource>();
   for (const [logicalId, row] of Object.entries(deployedResources)) {
@@ -94,6 +172,12 @@ export function planDeployedOnlyResources(
     if (row === null || typeof row !== 'object' || Array.isArray(row)) continue;
     const deployed = row as Partial<TemplateResource> & Record<string, unknown>;
     const resourceType = typeof deployed.Type === 'string' ? deployed.Type : '';
+    const shownPhysicalId = shownPhysicalIdOf(
+      resourceType,
+      physicalId,
+      deployed.Properties,
+      noEchoParameters
+    );
     if (resourceType === 'AWS::CDK::Metadata' || resourceType === NESTED_STACK_RESOURCE_TYPE) {
       continue;
     }
@@ -102,6 +186,7 @@ export function planDeployedOnlyResources(
         logicalId,
         resourceType: '(none)',
         physicalId,
+        shownPhysicalId,
         reason: 'its deployed definition has no Type',
       });
       continue;
@@ -111,6 +196,7 @@ export function planDeployedOnlyResources(
         logicalId,
         resourceType,
         physicalId,
+        shownPhysicalId,
         reason: 'the synthesized template now declares a parameter of that name',
       });
       continue;
@@ -125,7 +211,13 @@ export function planDeployedOnlyResources(
         (resource as unknown as Record<string, unknown>)[key] = structuredClone(deployed[key]);
       }
     }
-    candidates.set(logicalId, { logicalId, resource, physicalId });
+    candidates.set(logicalId, {
+      logicalId,
+      resource,
+      physicalId,
+      shownPhysicalId,
+      ...(injected && { policyMayBeInjected: true as const }),
+    });
   }
 
   // Drop each candidate whose properties do not resolve, against the
@@ -148,6 +240,7 @@ export function planDeployedOnlyResources(
         logicalId,
         resourceType: candidate.resource.Type,
         physicalId: candidate.physicalId,
+        shownPhysicalId: candidate.shownPhysicalId,
         reason: blocker,
       });
       changed = true;
@@ -155,17 +248,7 @@ export function planDeployedOnlyResources(
   }
 
   const recorded = new Set([...Object.keys(synthResources), ...candidates.keys()]);
-  const adoptable = [...candidates.values()].map((candidate) => {
-    const dependsOn = candidate.resource.DependsOn;
-    if (dependsOn === undefined) return candidate;
-    const kept = (Array.isArray(dependsOn) ? dependsOn : [dependsOn]).filter(
-      (id): id is string => typeof id === 'string' && recorded.has(id)
-    );
-    const resource = { ...candidate.resource };
-    if (kept.length > 0) resource.DependsOn = kept;
-    else delete resource.DependsOn;
-    return { ...candidate, resource };
-  });
+  const adoptable = [...candidates.values()].map((c) => withRecordedDependsOn(c, recorded));
   return { adoptable, blocked };
 }
 
@@ -195,8 +278,17 @@ const UNADOPTED_REASON: Record<Exclude<ImportOutcome, 'imported'>, string> = {
 };
 
 /** What the next `cdkd deploy` does with an adopted deployed-only resource. */
-export function removedFromCodeNote(resource: TemplateResource): string {
-  return shouldRetainResource(resource.DeletionPolicy)
+export function removedFromCodeNote(
+  entry: Pick<DeployedOnlyResource, 'resource' | 'policyMayBeInjected'>
+): string {
+  if (entry.policyMayBeInjected === true) {
+    return (
+      `removed from the code after the last 'cdk deploy': the stack already carries the Retain ` +
+      `policy an earlier migration run added, so cdkd cannot tell its own DeletionPolicy and records ` +
+      `Retain; the next 'cdkd deploy' drops it from state and keeps it in AWS`
+    );
+  }
+  return shouldRetainResource(entry.resource.DeletionPolicy)
     ? `removed from the code after the last 'cdk deploy': the next 'cdkd deploy' drops it from ` +
         `state and its DeletionPolicy keeps it in AWS`
     : `removed from the code after the last 'cdk deploy': the next 'cdkd deploy' deletes it`;
@@ -208,9 +300,14 @@ export function removedFromCodeNote(resource: TemplateResource): string {
  * the row's own (a not-found row's offers `--resource`, which refuses a
  * logical id the synthesized template does not declare).
  */
-export function withRemovedFromCodeNote(row: ImportRow, resource: TemplateResource): ImportRow {
+export function withRemovedFromCodeNote(row: ImportRow, entry: DeployedOnlyResource): ImportRow {
   if (row.outcome === 'imported') {
-    return { ...row, note: removedFromCodeNote(resource), deployedOnly: true };
+    return {
+      ...row,
+      note: removedFromCodeNote(entry),
+      deployedOnly: true,
+      ...(entry.shownPhysicalId === '***' && { physicalIdShown: '***' }),
+    };
   }
   return { ...row, reason: `removed from the code; ${UNADOPTED_REASON[row.outcome]}` };
 }
@@ -256,13 +353,25 @@ export function settleDeployedOnly(
         logicalId,
         resourceType: candidate.resource.Type,
         physicalId: candidate.physicalId,
+        shownPhysicalId: candidate.shownPhysicalId,
         reason: blocker,
       });
       changed = true;
     }
   }
+  // A DependsOn naming a row this run does not record (dropped above, failed,
+  // or recorded by another row) goes too, as the plan dropped the rest.
+  const recorded = new Set([
+    ...Object.keys(section(synthTemplate, 'Resources')),
+    ...standing.keys(),
+  ]);
   return {
-    plan: { adoptable: plan.adoptable.filter((r) => !dropped.has(r.logicalId)), blocked },
+    plan: {
+      adoptable: plan.adoptable
+        .filter((r) => !dropped.has(r.logicalId))
+        .map((r) => withRecordedDependsOn(r, recorded)),
+      blocked,
+    },
     rows: rows.filter((r) => !dropped.has(r.logicalId)),
     adopted: new Set(standing.keys()),
   };
@@ -322,28 +431,61 @@ export function warnUnadoptedDeployedOnly(
   alreadyWarned: Set<string> = new Set()
 ): number {
   const left: BlockedDeployedOnlyResource[] = [...plan.blocked];
-  for (const { logicalId, resource, physicalId } of plan.adoptable) {
+  for (const { logicalId, resource, physicalId, shownPhysicalId } of plan.adoptable) {
     const row = rows.find((r) => r.logicalId === logicalId);
     if (row === undefined || row.outcome === 'imported') continue;
     left.push({
       logicalId,
       resourceType: resource.Type,
       physicalId,
+      shownPhysicalId,
       // Never the row's own reason: a not-found row's offers `--resource`,
       // which refuses a logical id the synthesized template does not declare.
       reason: UNADOPTED_REASON[row.outcome],
     });
   }
-  for (const { logicalId, resourceType, physicalId, reason } of left) {
+  for (const { logicalId, resourceType, shownPhysicalId, reason } of left) {
     if (alreadyWarned.has(logicalId)) continue;
     alreadyWarned.add(logicalId);
     logger.warn(
       safeMsg`--migrate-from-cloudformation: ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}, ` +
-        safeMsg`${String(displayPhysicalId(resourceType, physicalId))}) in ${stackLabel} was removed from the code ` +
+        safeMsg`${shownPhysicalId}) in ${stackLabel} was removed from the code ` +
         safeMsg`after the last 'cdk deploy', and cdkd cannot adopt it because ${reason}. The next 'cdk deploy' ` +
         `would have deleted it; after the CloudFormation stack is retired it stays in AWS, managed by ` +
         `neither CloudFormation nor cdkd. Delete it yourself if you no longer need it.`
     );
   }
+  // A re-run over a stack an earlier run already gave the Retain policy: the
+  // record keeps that Retain (never read as a choice to delete), said once.
+  const kept = plan.adoptable.filter(
+    (r) =>
+      r.policyMayBeInjected === true &&
+      rows.some((row) => row.logicalId === r.logicalId && row.outcome === 'imported') &&
+      !alreadyWarned.has(`retain:${r.logicalId}`)
+  );
+  for (const r of kept) alreadyWarned.add(`retain:${r.logicalId}`);
+  if (kept.length > 0) {
+    logger.warn(
+      safeMsg`--migrate-from-cloudformation: ${stackLabel} already carries the Retain policy an earlier ` +
+        safeMsg`migration run added, so cdkd records Retain for ${kept.map((r) => logicalIdShown(r.logicalId)).join(', ')}, ` +
+        `which the code removed: the next 'cdkd deploy' drops each from state and keeps it in AWS. ` +
+        `Delete them yourself if their own DeletionPolicy would have deleted them.`
+    );
+  }
   return left.length;
+}
+
+/**
+ * How many of a stack's template rows CloudFormation held (`held`, its
+ * `DescribeStackResources` answer) this run recorded none for: what the
+ * retirement leaves with no record. A row the code added after the last
+ * deploy is not one: nothing in AWS is CloudFormation's for it.
+ */
+export function unmanagedTemplateRows(
+  resources: readonly { logicalId: string }[],
+  rows: readonly ImportRow[],
+  held: ReadonlyMap<string, string>
+): number {
+  const imported = new Set(rows.filter((r) => r.outcome === 'imported').map((r) => r.logicalId));
+  return resources.filter((r) => held.has(r.logicalId) && !imported.has(r.logicalId)).length;
 }

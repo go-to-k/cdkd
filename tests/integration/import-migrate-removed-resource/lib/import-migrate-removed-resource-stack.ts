@@ -25,10 +25,16 @@ import type { Construct } from 'constructs';
  *
  * The migration must adopt all four with their deployed definitions.
  *
+ * The `Inner` nested stack (row pinned to the logical id `Inner`) keeps one
+ * topic and loses another in v2: the child's removed topic must be adopted
+ * with the DeletionPolicy CloudFormation held BEFORE cdkd's Retain update
+ * (none), so the next deploy deletes it too.
+ *
  * covers: AWS::SNS::Topic
  * covers: AWS::SNS::Subscription
  * covers: AWS::SQS::Queue
  * covers: AWS::SQS::QueuePolicy
+ * covers: AWS::CloudFormation::Stack
  */
 export class ImportMigrateRemovedResourceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -43,7 +49,14 @@ export class ImportMigrateRemovedResourceStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
+    const inner = new cdk.NestedStack(this, 'Inner');
+    if (inner.nestedStackResource) {
+      (inner.nestedStackResource as cdk.CfnResource).overrideLogicalId('Inner');
+    }
+    new sns.Topic(inner, 'InnerKeptTopic', { topicName: name('inner-kept') });
+
     if (!removed) {
+      new sns.Topic(inner, 'InnerRemovedTopic', { topicName: name('inner-plain') });
       new sns.Topic(this, 'RemovedTopic', { topicName: name('plain') });
       keptTopic.addSubscription(new subs.SqsSubscription(keptQueue));
       new sqs.Queue(this, 'RetainedQueue', {

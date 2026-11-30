@@ -1115,6 +1115,7 @@
         "destroy-nested-cross-region",
         "export-nested-stack",
         "generated-name-lifecycle",
+        "import-migrate-removed-resource",
         "import-nested-stack",
         "list-parameters",
         "local-aws-emulator",
@@ -1153,6 +1154,9 @@
           "literal"
         ],
         "generated-name-lifecycle": [
+          "literal"
+        ],
+        "import-migrate-removed-resource": [
           "literal"
         ],
         "import-nested-stack": [

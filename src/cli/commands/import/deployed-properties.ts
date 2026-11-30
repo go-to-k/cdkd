@@ -254,6 +254,16 @@ function subTargets(text: string, localVariables: ReadonlySet<string>, out: Set<
   }
 }
 
+/**
+ * The `Ref` / `Fn::GetAtt` / `Fn::Sub` targets a value names (a parameter, a
+ * resource or a pseudo parameter), at any depth.
+ */
+export function referencedTargets(value: unknown): ReadonlySet<string> {
+  const names = newNames();
+  collectNames(value, names);
+  return names.targets;
+}
+
 function collectNames(value: unknown, out: ReferencedNames): void {
   if (value === null || typeof value !== 'object') return;
   if (Array.isArray(value)) {
