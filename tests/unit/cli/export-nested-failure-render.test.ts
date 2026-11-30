@@ -2643,12 +2643,49 @@ describe('the nested path puts back the pre-deleted policies and publishes asset
     const publishAssets = vi.fn(async () => {
       throw new Error('Refusing to export: asset publish failed');
     });
-    const err = await run({ ...deps(client), publishAssets });
+    // A custom resource phase 2 creates is what reads an asset.
+    const tree = policyTree();
+    tree.tree.state.resources['Seed'] = {
+      physicalId: 'seed-1',
+      resourceType: 'Custom::Seed',
+      properties: {},
+      attributes: {},
+      dependencies: [],
+    };
+    (tree.rootTemplate['Resources'] as Record<string, unknown>)['Seed'] = {
+      Type: 'Custom::Seed',
+      Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' },
+    };
+    const err = await runPerStackImportLoop({
+      lockRecovery: {},
+      rootStackName: 'Root',
+      rootRegion: 'us-east-1',
+      rootStackInfoNestedTemplates: {},
+      rootTemplateFormat: 'json',
+      tree: tree.tree,
+      rootTemplate: tree.rootTemplate,
+      cfnStackNameOverrides: { childMap: new Map() },
+      rootParameters: [],
+      deps: { ...deps(client), publishAssets },
+      options: { ...OPTIONS, includeNonImportable: true },
+    }).then(
+      () => {
+        throw new Error('expected a rejection');
+      },
+      (e: unknown) => e as Error
+    );
     expect(err.message).toBe('Refusing to export: asset publish failed');
     const sentNames = (client.send as unknown as { mock: { calls: Array<[{ _name: string }]> } })
       .mock.calls.map((c) => c[0]._name);
     expect(sentNames).not.toContain('CreateChangeSet');
     expect(iamSend).not.toHaveBeenCalled();
+  });
+
+  it('does not publish assets when phase 2 only re-creates an IAM policy', async () => {
+    iamSend.mockResolvedValue({});
+    const publishAssets = vi.fn(async () => 0);
+    await run({ ...deps(cfnClient()), publishAssets }).catch(() => undefined);
+    expect(publishAssets).not.toHaveBeenCalled();
   });
 
   it('does not publish assets for a tree with no phase-2 work', async () => {

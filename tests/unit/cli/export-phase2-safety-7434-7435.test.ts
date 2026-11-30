@@ -52,7 +52,10 @@ import {
   waitForStackToSettle,
   type PreDeleteJournal,
 } from '../../../src/cli/commands/export/pre-delete-restore.js';
-import { putBackPreDeleted } from '../../../src/cli/commands/export/phase2-recovery.js';
+import {
+  phase2FailureError,
+  putBackPreDeleted,
+} from '../../../src/cli/commands/export/phase2-recovery.js';
 import { publishAssetsForExport } from '../../../src/cli/commands/export/phase2-assets.js';
 import type { ImportPlanEntry } from '../../../src/cli/commands/export/plan-types.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
@@ -196,9 +199,11 @@ describe('the IAM::Policy pre-delete journals the live document before each dele
     expect(journal).toEqual([]);
   });
 
+  const denied = (): Error => Object.assign(new Error('not authorized'), { name: 'AccessDenied' });
+
   it('falls back to the recorded document when the read is denied', async () => {
     iamSend.mockImplementation(async (cmd) => {
-      if ((cmd as Sent).cmdName === 'GetRolePolicy') throw new Error('AccessDenied');
+      if ((cmd as Sent).cmdName === 'GetRolePolicy') throw denied();
       return {};
     });
     const journal: PreDeleteJournal = [];
@@ -219,7 +224,7 @@ describe('the IAM::Policy pre-delete journals the live document before each dele
     'refuses BEFORE the delete when the read is denied and the record is %s',
     async (_label, recorded) => {
       iamSend.mockImplementation(async (cmd) => {
-        if ((cmd as Sent).cmdName === 'GetRolePolicy') throw new Error('AccessDenied');
+        if ((cmd as Sent).cmdName === 'GetRolePolicy') throw denied();
         return {};
       });
       const journal: PreDeleteJournal = [];
@@ -234,6 +239,24 @@ describe('the IAM::Policy pre-delete journals the live document before each dele
       expect(journal).toEqual([]);
     }
   );
+
+  it('refuses BEFORE the delete on a read failure other than a denial, even with a usable record', async () => {
+    iamSend.mockImplementation(async (cmd) => {
+      if ((cmd as Sent).cmdName === 'GetRolePolicy') {
+        throw Object.assign(new Error('Rate exceeded'), { name: 'Throttling' });
+      }
+      return {};
+    });
+    const journal: PreDeleteJournal = [];
+    await expect(
+      invokePreDeleteHandler(
+        'AWS::IAM::Policy',
+        policyEntry({ Roles: ['RoleA'], PolicyDocument: JSON.parse(DOC) }),
+        journal
+      )
+    ).rejects.toThrow(/so it was not removed/);
+    expect(sent().map((c) => c.cmdName)).toEqual(['GetRolePolicy']);
+  });
 
   it('sends no read without a journal (the plan-parity callers)', async () => {
     iamSend.mockResolvedValue({});
@@ -363,6 +386,20 @@ describe('putBackPreDeleted (go-to-k/cdkd#7435)', () => {
     expect(out.text).toContain('could NOT put back Pol on role RoleA (AccessDenied)');
   });
 
+  it('a phase 2 that completed after all asks for the record clean-up only', () => {
+    const err = phase2FailureError({
+      err: new Error('Waiter timed out'),
+      cfnStackName: 'S',
+      phase2Creates: 1,
+      recreate,
+      putBack: { text: '', restored: 0, phase2Completed: true },
+      orphan: { note: '', command: 'cdkd state orphan S' },
+    });
+    expect(err.message).toContain("reports 'S' UPDATE_COMPLETE: phase 2 completed");
+    expect(err.message).toContain('Run: cdkd state orphan S');
+    expect(err.message).not.toContain('Re-run the phase 2 UPDATE');
+  });
+
   it('says nothing when nothing was removed', async () => {
     expect(await putBackPreDeleted({ journal: [], recreate })).toEqual({ text: '', restored: 0 });
   });
@@ -404,11 +441,19 @@ describe('publishAssetsForExport (go-to-k/cdkd#7435)', () => {
   it('publishes to the manifest destinations verbatim (no redirect) in the stack region', async () => {
     const { path } = manifest(siteAsset);
     const publisher = fakePublisher();
+    const assertBucketOwner = vi.fn(async () => {});
     const n = await publishAssetsForExport(stackWith(path), {
       region: 'us-east-1',
       accountId: async () => '123456789012',
       publisher,
+      assertBucketOwner,
     });
+    expect(assertBucketOwner.mock.calls).toEqual([
+      ['cdk-hnb659fds-assets-123456789012-us-east-1', '123456789012', 'us-east-1'],
+    ]);
+    expect(assertBucketOwner.mock.invocationCallOrder[0]!).toBeLessThan(
+      publisher.addAssetsToGraph.mock.invocationCallOrder[0]!
+    );
     expect(n).toBe(1);
     expect(publisher.executeNode).toHaveBeenCalledTimes(1);
     const opts = publisher.addAssetsToGraph.mock.calls[0]![2] as Record<string, unknown>;
@@ -424,10 +469,42 @@ describe('publishAssetsForExport (go-to-k/cdkd#7435)', () => {
         region: 'us-east-1',
         accountId: async () => '123456789012',
         publisher: fakePublisher(new Error('NoSuchBucket')),
+        assertBucketOwner: async () => {},
       })
     ).rejects.toThrow(
-      /Refusing to export 'Serverless'[\s\S]*NoSuchBucket[\s\S]*'Site\/Asset1' → 's3:\/\/cdk-hnb659fds-assets-123456789012-us-east-1\/abc123\.zip'[\s\S]*Nothing was changed/
+      /Refusing to export 'Serverless'[\s\S]*NoSuchBucket[\s\S]*'Site\/Asset1' → 's3:\/\/cdk-hnb659fds-assets-123456789012-us-east-1\/abc123\.zip'[\s\S]*No CloudFormation stack was created/
     );
+  });
+
+  it('refuses before any upload when a destination bucket is not the account\'s', async () => {
+    const { path } = manifest(siteAsset);
+    const publisher = fakePublisher();
+    await expect(
+      publishAssetsForExport(stackWith(path), {
+        region: 'us-east-1',
+        accountId: async () => '123456789012',
+        publisher,
+        assertBucketOwner: async () => {
+          throw new Error('bucket is missing or not owned by this account');
+        },
+      })
+    ).rejects.toThrow(/Refusing to export 'Serverless'[\s\S]*not owned by this account/);
+    expect(publisher.addAssetsToGraph).not.toHaveBeenCalled();
+    expect(publisher.executeNode).not.toHaveBeenCalled();
+  });
+
+  it('refuses naming the assets when the account lookup fails', async () => {
+    const { path } = manifest(siteAsset);
+    await expect(
+      publishAssetsForExport(stackWith(path), {
+        region: 'us-east-1',
+        accountId: async () => {
+          throw new Error('ExpiredToken');
+        },
+        publisher: fakePublisher(),
+        assertBucketOwner: async () => {},
+      })
+    ).rejects.toThrow(/Refusing to export 'Serverless'[\s\S]*ExpiredToken[\s\S]*'Site\/Asset1'/);
   });
 
   it.each([
@@ -450,7 +527,11 @@ describe('publishAssetsForExport (go-to-k/cdkd#7435)', () => {
   ])('costs nothing for %s', async (_label, stack) => {
     const accountId = vi.fn(async () => '1');
     const publisher = fakePublisher();
-    expect(await publishAssetsForExport(stack(), { region: 'us-east-1', accountId, publisher })).toBe(0);
+    const assertBucketOwner = vi.fn(async () => {});
+    expect(
+      await publishAssetsForExport(stack(), { region: 'us-east-1', accountId, publisher, assertBucketOwner })
+    ).toBe(0);
+    expect(assertBucketOwner).not.toHaveBeenCalled();
     expect(accountId).not.toHaveBeenCalled();
     expect(publisher.addAssetsToGraph).not.toHaveBeenCalled();
   });

@@ -785,9 +785,9 @@ export async function exportCommand(
       // default if the user had deployed via plain CFn. See
       // injectDeletionPolicyForImport's docstring for the Retain-vs-Delete
       // rationale.
-      // go-to-k/cdkd#7435: phase 2's resources read the template's asset
-      // locations; publish there before the first change, or refuse.
-      if (phase2Creates.length + recreateBeforePhase2.length > 0) {
+      // go-to-k/cdkd#7435: a custom resource phase 2 creates reads the
+      // template's asset locations; publish there before the first change.
+      if (phase2Creates.length > 0) {
         await publishAssetsForExport(legacyAssetStack, {
           region: targetRegion,
           profile: options.profile,

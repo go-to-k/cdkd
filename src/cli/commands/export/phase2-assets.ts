@@ -26,9 +26,15 @@ import { quotedOrNotShown, quotedRegion } from './render.js';
  * manifest's destinations verbatim, as `cdk deploy` does; an object already
  * there is skipped by its HeadObject.
  *
- * Called only when the export has phase-2 work: a phase-1-only export
- * CREATEs nothing, so nothing reads an asset (the imported resources keep the
- * code they run, and the next `cdk deploy` publishes before it changes them).
+ * Called only when phase 2 CREATEs a custom resource, the one kind of resource
+ * that reads an asset while CloudFormation creates it. Phase 1 imports
+ * resources as they are, and re-creating an `AWS::IAM::Policy` reads none: the
+ * imported resources keep the code they run, and the next `cdk deploy`
+ * publishes before it changes them.
+ *
+ * Every file destination bucket is first checked to be owned by the caller's
+ * account (`HeadBucket` with `ExpectedBucketOwner`), so a bootstrap-shaped
+ * name another account holds receives no upload and lends no object.
  * Zero calls for a stack with no publishable asset. A `LegacyStackSynthesizer`
  * stack is skipped: its template's asset parameters are bound to the bucket
  * cdkd published to. A `--template` export has no assembly, so no manifest.
@@ -43,20 +49,27 @@ export async function publishAssetsForExport(
     profile?: string | undefined;
     accountId?: () => Promise<string>;
     publisher?: Pick<AssetPublisher, 'addAssetsToGraph' | 'executeNode'>;
+    /** Throws unless `bucket` is owned by `accountId`. */
+    assertBucketOwner?: (bucket: string, accountId: string, region: string) => Promise<void>;
   }
 ): Promise<number> {
   if (!stack || stack.legacyAssets || !stack.assetManifestPath) return 0;
   const manifest = loadPublishableAssetManifest(stack.assetManifestPath);
   if (!manifest) return 0;
   const logger = getLogger();
-  const accountId = await (opts.accountId ?? callerAccountId)(opts.region);
-  const assets = describeManifestAssets(manifest, accountId, opts.region);
-  logger.info(
-    `Publishing ${assets.length} asset(s) of ${quotedOrNotShown(stack.stackName)} to the ` +
-      `locations its template references, which phase 2 reads...`
-  );
+  // Unflattened until the account is known: a failed STS call still names them.
+  let assets = describeManifestAssets(manifest, '${AWS::AccountId}', opts.region);
   const publisher = opts.publisher ?? new AssetPublisher();
   try {
+    const accountId = await (opts.accountId ?? callerAccountId)(opts.region);
+    assets = describeManifestAssets(manifest, accountId, opts.region);
+    logger.info(
+      `Publishing ${assets.length} asset(s) of ${quotedOrNotShown(stack.stackName)} to the ` +
+        `locations its template references, which phase 2 reads...`
+    );
+    for (const [bucket, region] of fileDestinationBuckets(manifest, accountId, opts.region)) {
+      await (opts.assertBucketOwner ?? assertBucketOwnedBy)(bucket, accountId, region);
+    }
     const graph = new WorkGraph();
     publisher.addAssetsToGraph(graph, stack.assetManifestPath, {
       accountId,
@@ -70,13 +83,17 @@ export async function publishAssetsForExport(
       publisher.executeNode(node)
     );
   } catch (err) {
+    const failure = describeAwsFailure(err);
+    // AWS's own text can name the caller's identity: debug only.
+    if (failure.redacted) logger.debug(`Asset publish failed: ${failure.detail}`);
     throw new Error(
       `Refusing to export ${quotedOrNotShown(stack.stackName)}: phase 2 creates resources from ` +
         `the synthesized template, which reads the stack's assets at the locations below, and ` +
-        `publishing them there failed: ${displayAwsMessage(describeAwsFailure(err).detail)}\n` +
+        `publishing them there failed: ${displayAwsMessage(failure.summary)}\n` +
         assets.map((a) => `  - ${a}\n`).join('') +
-        `Nothing was changed: no CloudFormation stack was created and no AWS resource was ` +
-        `deleted. These are the CDK bootstrap locations 'cdk deploy' publishes to: bootstrap ` +
+        `No CloudFormation stack was created and no AWS resource was deleted (an asset ` +
+        `already uploaded stays where 'cdk deploy' would put it). These are the CDK bootstrap ` +
+        `locations 'cdk deploy' publishes to: bootstrap ` +
         `${quotedRegion(opts.region)} for the CDK ('cdk bootstrap') or fix the cause, then re-run.`,
       { cause: err instanceof Error ? err : undefined }
     );
@@ -115,6 +132,43 @@ export function describeManifestAssets(
     );
   }
   return lines;
+}
+
+/** Each file destination's bucket and region, flattened, once. */
+export function fileDestinationBuckets(
+  manifest: AssetManifest,
+  accountId: string,
+  region: string
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const asset of Object.values(manifest.files ?? {})) {
+    if (isCfnTemplateAssetPath(asset.source.path)) continue;
+    for (const d of Object.values(asset.destinations)) {
+      const r = d.region ? flattenAssetPlaceholders(d.region, accountId, region) : region;
+      out.set(flattenAssetPlaceholders(d.bucketName, accountId, r), r);
+    }
+  }
+  return out;
+}
+
+async function assertBucketOwnedBy(
+  bucket: string,
+  accountId: string,
+  region: string
+): Promise<void> {
+  const { S3Client, HeadBucketCommand } = await import('@aws-sdk/client-s3');
+  const s3 = new S3Client({ ...ambientClientDefaults(), region });
+  try {
+    await s3.send(new HeadBucketCommand({ Bucket: bucket, ExpectedBucketOwner: accountId }));
+  } catch (err) {
+    throw new Error(
+      `bucket ${quotedOrNotShown(bucket)} is missing or not owned by this account ` +
+        `(${describeAwsFailure(err).summary})`,
+      { cause: err instanceof Error ? err : undefined }
+    );
+  } finally {
+    s3.destroy();
+  }
 }
 
 async function callerAccountId(region: string): Promise<string> {

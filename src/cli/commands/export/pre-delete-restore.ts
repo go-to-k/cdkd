@@ -4,6 +4,7 @@ import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-sec
 import { type AwsClients } from '../../../utils/aws-clients.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { getLogger } from '../../../utils/logger.js';
 
 /**
  * One inline policy the export's pre-delete removed from one principal, with
@@ -29,8 +30,7 @@ export type PreDeleteJournal = PreDeletedPolicy[];
  * back. `undefined` when the principal does not hold the policy (nothing is
  * removed, so nothing is put back).
  *
- * A read that fails for any other reason (a caller allowed to delete but not
- * to read) falls back to the document cdkd state records, which is what cdkd
+ * A DENIED read (a caller allowed to delete but not to read) falls back to the document cdkd state records, which is what cdkd
  * deployed, unless the record holds cdkd's redaction mask or a dynamic
  * reference: IAM would store either verbatim. With neither, it THROWS, before
  * the delete: the export must not remove what it could not put back.
@@ -62,11 +62,15 @@ export async function captureInlinePolicyDocument(
     }
   } catch (err) {
     if (err instanceof iam.NoSuchEntityException) return undefined;
-    const recorded = usableRecordedDocument(recordedDocument);
+    // Only a DENIED read falls back: any other failure (a throttle past the
+    // SDK's retries) may hide a live document narrower than the record.
+    const denied = err instanceof Error && /AccessDenied/.test(err.name);
+    const recorded = denied ? usableRecordedDocument(recordedDocument) : undefined;
     if (recorded !== undefined) return recorded;
     throw new Error(
       `${describeAwsFailure(err).summary} (reading the inline policy's document, so cdkd can ` +
-        'put it back if the export fails; cdkd state holds no usable copy, so it was not removed)',
+        'put it back if the export fails, and could not use the copy cdkd state records, so it ' +
+        'was not removed)',
       { cause: err instanceof Error ? err : undefined }
     );
   }
@@ -123,7 +127,11 @@ export async function restorePreDeletedPolicies(
       }
       outcome.restored.push(entry);
     } catch (err) {
-      outcome.failed.push({ entry, reason: describeAwsFailure(err).summary });
+      const failure = describeAwsFailure(err);
+      // AWS's own text can name the caller's identity: debug only.
+      if (failure.redacted)
+        getLogger().debug(`Put-back of an inline policy failed: ${failure.detail}`);
+      outcome.failed.push({ entry, reason: failure.summary });
     }
   }
   return outcome;

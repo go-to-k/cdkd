@@ -101,7 +101,8 @@ export interface RunPerStackImportLoopDeps {
   /**
    * Publishes the tree's assets to the locations its templates reference
    * (go-to-k/cdkd#7435). Called once, after the confirmation and before the
-   * first change, only when some stack has phase-2 work; a throw ends the run
+   * first change, only when some stack's phase 2 creates a custom resource; a
+   * throw ends the run
    * with nothing changed.
    */
   publishAssets?: () => Promise<unknown>;
@@ -500,8 +501,9 @@ export async function runPerStackImportLoop(args: {
     }
   }
 
-  // go-to-k/cdkd#7435: phase 2 reads the templates' asset locations.
-  if (totalPhase2Creates + totalRecreate > 0 && deps.publishAssets) await deps.publishAssets();
+  // go-to-k/cdkd#7435: a custom resource phase 2 creates reads the templates'
+  // asset locations.
+  if (totalPhase2Creates > 0 && deps.publishAssets) await deps.publishAssets();
 
   // ---- Pre-acquire per-non-root-child locks (root's lock is already held) ----
   const acquiredChildLocks: Array<{ stackName: string; region: string }> = [];

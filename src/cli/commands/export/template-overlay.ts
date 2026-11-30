@@ -99,8 +99,14 @@ export function filterTemplateForImport(
  * template with "Unresolved resource dependencies". Phase 2 submits the full
  * template, which puts every entry back. The key is dropped when nothing is
  * left; the template's own object is never mutated, since phase 2 reads it.
+ * The nested path's Phase 1B applies it to the nested-stack rows it adds back,
+ * where CDK lifts a child's cross-stack dependencies (a parent role's
+ * `DefaultPolicy`) onto the row.
  */
-function withoutDependsOnOutside(resource: unknown, kept: ReadonlyMap<string, unknown>): unknown {
+export function withoutDependsOnOutside(
+  resource: unknown,
+  kept: { has(logicalId: string): boolean }
+): unknown {
   if (!resource || typeof resource !== 'object' || Array.isArray(resource)) return resource;
   const r = resource as Record<string, unknown>;
   const dependsOn = r['DependsOn'];

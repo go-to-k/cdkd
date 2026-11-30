@@ -1081,6 +1081,90 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     ]);
   });
 
+  it('drops a re-added nested row\'s DependsOn on a phase-2 resource from Phase 1B only (go-to-k/cdkd#7434)', async () => {
+    const childPath = writeFixture('Child.nested.template.json', {
+      Resources: {
+        ChildBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'child-bucket-456' } },
+      },
+    });
+    const root = makeState({
+      stackName: 'Root',
+      region: 'us-east-1',
+      resources: {
+        ParentBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'parent-bucket-789' },
+        Seed: { resourceType: 'Custom::Seed', physicalId: 'seed-1' },
+        Child: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:...' },
+      },
+    });
+    const child = makeState({
+      stackName: 'Root~Child',
+      region: 'us-east-1',
+      resources: {
+        ChildBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'child-bucket-456' },
+      },
+      parentStack: 'Root',
+      parentLogicalId: 'Child',
+    });
+    const { backend: stateBackend } = buildStateBackend({
+      'Root|us-east-1': root,
+      'Root~Child|us-east-1': child,
+    });
+    const { manager: lockManager } = buildLockManager();
+    const { client: cfnClient, calls } = buildCfnClient();
+    const rootTemplate = {
+      Resources: {
+        ParentBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'parent-bucket-789' } },
+        Seed: { Type: 'Custom::Seed', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+        // CDK lifts a child's dependency on a parent resource onto the row.
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'https://cdk-asset/.../Child.template.json' },
+          Metadata: { 'aws:asset:path': 'Child.nested.template.json' },
+          DependsOn: ['ParentBucket', 'Seed'],
+        },
+      },
+    };
+    const tree: CdkdStateStackTree = {
+      stackName: 'Root',
+      region: 'us-east-1',
+      state: root,
+      nestedChildren: new Map([
+        [
+          'Child',
+          { stackName: 'Root~Child', region: 'us-east-1', state: child, nestedChildren: new Map() },
+        ],
+      ]),
+    };
+    const result = await runPerStackImportLoop({
+      lockRecovery: { stateBucket: 'bkt' },
+      rootStackName: 'Root',
+      rootRegion: 'us-east-1',
+      rootStackInfoNestedTemplates: { Child: childPath },
+      rootTemplateFormat: 'json',
+      tree,
+      rootTemplate,
+      cfnStackNameOverrides: { childMap: new Map() },
+      rootParameters: [],
+      deps: {
+        cfnClient,
+        stateBackend,
+        lockManager,
+        uploadOpts: { stateBucket: STATE_BUCKET },
+        lockOwner: 'tester@host:1234',
+        ssmClient: UNUSED_SSM,
+      },
+      options: { dryRun: false, yes: true, includeNonImportable: true, recreateImportUnsupported: true },
+    });
+    expect(result.outcome).toBe('success');
+    const bodies = calls
+      .filter((c) => c.name === 'CreateChangeSet' && c.input['StackName'] === 'Root')
+      .map((c) => JSON.parse(String(c.input['TemplateBody'])) as { Resources: Record<string, { DependsOn?: unknown }> });
+    // [parent 1A, parent 1B, parent phase 2]
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1]!.Resources['Child']!.DependsOn).toEqual(['ParentBucket']);
+    expect(bodies[2]!.Resources['Child']!.DependsOn).toEqual(['ParentBucket', 'Seed']);
+  });
+
   it('honors per-child --cfn-child-stack-name override', async () => {
     const childTemplate = {
       Resources: {

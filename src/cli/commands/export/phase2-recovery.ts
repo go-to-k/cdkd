@@ -25,6 +25,8 @@ export interface PutBackResult {
   text: string;
   /** How many attachments are back, which phase 2 must find deleted again. */
   restored: number;
+  /** CloudFormation reports `UPDATE_COMPLETE` once settled: phase 2 did complete. */
+  phase2Completed?: true;
 }
 
 /**
@@ -77,6 +79,7 @@ export async function putBackPreDeleted(args: {
     if (status === 'UPDATE_COMPLETE') {
       return {
         restored: 0,
+        phase2Completed: true,
         text:
           `  - CloudFormation reports the stack UPDATE_COMPLETE: phase 2 completed after all, so ` +
           `the policies it created are attached; cdkd did not write its own copies.\n`,
@@ -158,6 +161,19 @@ export function phase2FailureError(args: {
   const { recreate, orphan } = args;
   const msg = describeAwsFailure(args.err).detail;
   const phase2Count = args.phase2Creates + recreate.length;
+  if (args.putBack.phase2Completed) {
+    // The waiter gave up (or a call failed) after the UPDATE was accepted, and
+    // it completed: nothing is left to re-run.
+    return new Error(
+      `Phase 1 (IMPORT) succeeded; waiting for phase 2 (UPDATE) failed: ` +
+        `${displayAwsMessage(msg)}\n\n` +
+        `CloudFormation reports ${quotedOrNotShown(args.cfnStackName)} UPDATE_COMPLETE: phase 2 ` +
+        `completed, and the stack holds every resource. cdkd state is UNCHANGED; DO NOT run ` +
+        `\`cdkd deploy\` against this stack. Finish by cleaning up cdkd's stale state ` +
+        `record.${orphan.note}\n` +
+        `     Run: ${orphan.command}`
+    );
+  }
   return new Error(
     `Phase 1 (IMPORT) succeeded; phase 2 (UPDATE) failed: ${displayAwsMessage(msg)}\n\n` +
       `The CloudFormation stack ${quotedOrNotShown(args.cfnStackName)} now contains the imported ` +

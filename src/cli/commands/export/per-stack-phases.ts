@@ -54,6 +54,7 @@ import {
   getResourceFromTemplate,
   injectDeletionPolicyForImport,
   injectRetainAndRewriteTemplateUrl,
+  withoutDependsOnOutside,
 } from './template-overlay.js';
 import type {
   ImportedStackRecord,
@@ -318,6 +319,11 @@ export async function runPerStackImportPhases(
       const phase1BTemplate = filterTemplateForImport(plan.template, plan.phase1Imports, false);
       injectDeletionPolicyForImport(phase1BTemplate);
       const phase1BResources: ResourceToImport[] = [];
+      // What Phase 1B's template carries: the leaf imports and the adopted rows.
+      const phase1BKept = new Set([
+        ...plan.phase1Imports.map((p) => p.logicalId),
+        ...plan.nestedStackRows.map((r) => r.logicalId),
+      ]);
 
       for (const row of plan.nestedStackRows) {
         const childArn = cfnArnByCdkdName.get(row.childStackName);
@@ -405,7 +411,11 @@ export async function runPerStackImportPhases(
           uploaded.url,
           childActualTags
         );
-        (phase1BTemplate['Resources'] as Record<string, unknown>)[row.logicalId] = rewrittenRow;
+        // go-to-k/cdkd#7434: the row's `DependsOn` may name a resource phase
+        // 2 creates (CDK lifts a child's dependency on a parent role's
+        // `DefaultPolicy` onto it). Phase 2 keeps the unfiltered row.
+        (phase1BTemplate['Resources'] as Record<string, unknown>)[row.logicalId] =
+          withoutDependsOnOutside(rewrittenRow, phase1BKept);
         rewrittenNestedRows.set(row.logicalId, rewrittenRow);
 
         phase1BResources.push({
@@ -607,6 +617,9 @@ export async function runPerStackImportPhases(
             `phase-1 IMPORT succeeded and cdkd state is preserved; fix the cause and run the ` +
             `phase-2 UPDATE by hand with its full synth template.\n` +
             putBack.text +
+            (putBack.phase2Completed
+              ? `Its phase 2 completed after all: skip that UPDATE, and only clean up its record.\n`
+              : '') +
             (putBack.restored > 0
               ? `Delete them again right before that UPDATE:\n` +
                 preDeleteManualCommands(plan.recreateBeforePhase2)

@@ -31,15 +31,17 @@ its files from the asset location the template names. That location is the
 CDK bootstrap bucket or repository, while `cdkd deploy` may have published the
 assets to cdkd's own asset storage.
 
-So when an export has phase-2 work, cdkd first publishes the stack's file and
-image assets to the locations in the app's asset manifest, as `cdk deploy`
-does. An asset already there is skipped.
+So when phase 2 creates a Custom Resource, cdkd first publishes the stack's
+file and image assets to the locations in the app's asset manifest, as
+`cdk deploy` does. It first checks that each bucket belongs to your account.
+An asset already there is skipped.
 
 | Case | What cdkd does |
 | --- | --- |
-| Stack with assets and phase-2 work | Publishes them after the confirmation, before phase 1. |
-| The publish fails, for example no CDK bootstrap in the region | Stops with nothing changed and names each asset and its location. |
-| Only phase 1, no assets, or `--template` | Publishes nothing and makes no extra call. |
+| Phase 2 creates a Custom Resource, and the stack has assets | Publishes them after the confirmation, before phase 1. |
+| The publish fails, for example no CDK bootstrap in the region | Stops before phase 1 and names each asset and its location. |
+| A bucket is missing or belongs to another account | Stops before any upload. |
+| Phase 2 only re-creates IAM policies, or no phase 2, no assets, `--template` | Publishes nothing and makes no extra call. |
 
 A stack synthesized with `LegacyStackSynthesizer` publishes nothing here: its
 template's asset parameters already name the bucket cdkd published to.
@@ -101,10 +103,10 @@ After a failed phase 2 it first waits until CloudFormation has finished
 rolling the stack back, because that rollback deletes the policies under the
 same names.
 
-When cdkd cannot read a document (`iam:GetRolePolicy`, `iam:GetUserPolicy` or
-`iam:GetGroupPolicy` is denied), it uses the one cdkd state records. If the
-record holds a redacted value or a dynamic reference, cdkd stops before it
-deletes that policy. Putting a policy back needs `iam:PutRolePolicy`,
+When reading a document is denied (`iam:GetRolePolicy`, `iam:GetUserPolicy`
+or `iam:GetGroupPolicy`), cdkd uses the one cdkd state records. If the record
+holds a redacted value or a dynamic reference, or the read fails for another
+reason, cdkd stops before it deletes that policy. Putting a policy back needs `iam:PutRolePolicy`,
 `iam:PutUserPolicy` or `iam:PutGroupPolicy`.
 
 The plan that cdkd prints before the confirmation lists each such policy, and
@@ -182,7 +184,9 @@ could not. The error prints the recovery:
    succeeded.
 
 If CloudFormation is still changing the stack when cdkd stops waiting (30
-minutes), cdkd does not put the policies back, and the error says so. Each
+minutes), cdkd does not put the policies back, and the error says so. If the
+stack turns out `UPDATE_COMPLETE`, phase 2 did complete: the error asks only
+for the `cdkd state orphan` step. Each
 policy's document is in the state record, which `cdkd state show` prints.
 
 ## Related

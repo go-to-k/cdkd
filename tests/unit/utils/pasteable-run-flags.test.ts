@@ -159,7 +159,7 @@ const DESCRIPTIVE_REMEDY_MENTIONS: ReadonlyArray<readonly [string, number, strin
   ['src/cli/commands/destroy-runner/under-lock-steps.ts', 2, 'ternary verb value for a builder'],
   // Describes what a command does or did, or forbids running it.
   ['src/analyzer/refactor-pairing.ts', 1, 'describes refactor'],
-  ['src/cli/commands/export/phase2-recovery.ts', 1, 'a prohibition'],
+  ['src/cli/commands/export/phase2-recovery.ts', 2, 'a prohibition'],
   ['src/cli/commands/export/import-plan.ts', 1, 'names what wrote a record'],
   ['src/cli/commands/export/per-stack-loop.ts', 1, 'subject of a sentence'],
   ['src/cli/commands/export/per-stack-phases.ts', 1, 'a prohibition'],

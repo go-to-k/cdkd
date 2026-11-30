@@ -455,6 +455,29 @@ print(" ".join(r["physicalId"] for r in rs.values() if r.get("resourceType") == 
     fi
     echo "[verify] step 2b ok: ${API_ID} \$default created ${STAGE_CREATED_BEFORE}"
 
+    # go-to-k/cdkd#7435: remove the object the deploy's BucketDeployment put, so
+    # step 4e's object check can pass only if phase 2's re-created
+    # Custom::CDKBucketDeployment copied it again from the published asset.
+    echo "[verify] step 2c: remove site/index.html so the export's phase 2 must deploy it again"
+    if ! SITE_BUCKET_BEFORE="$(printf '%s' "${STATE_JSON}" | python3 -c '
+import json, sys
+rs = json.load(sys.stdin).get("resources", {})
+print(" ".join(r["physicalId"] for k, r in rs.items() if k.startswith("Bucket") and r.get("resourceType") == "AWS::S3::Bucket"))
+')"; then
+      echo "[verify] FAIL: could not parse the cdkd state record"
+      exit 1
+    fi
+    if ! [[ "${SITE_BUCKET_BEFORE}" =~ ^cdkd-export-test-[a-z0-9-]+$ ]]; then
+      echo "[verify] FAIL: expected exactly one fixture bucket in cdkd state, got '${SITE_BUCKET_BEFORE}'"
+      exit 1
+    fi
+    aws s3api delete-object --bucket "${SITE_BUCKET_BEFORE}" --key site/index.html --region "${REGION}" >/dev/null
+    if ! gone_probe aws s3api head-object --bucket "${SITE_BUCKET_BEFORE}" --key site/index.html --region "${REGION}"; then
+      echo "[verify] FAIL: site/index.html still present after its delete"
+      exit 1
+    fi
+    echo "[verify] step 2c ok"
+
     echo "[verify] step 3: cdkd export --include-non-importable -y (expect exit 0)"
     # tee'd so step 3a can assert the printed import plan. `printPlan` runs on
     # the shared path (before the dry-run branch), so the default variant sees
@@ -683,12 +706,12 @@ for lid in sorted(deleted):
       echo "[verify] FAIL: could not list ${WORKER_ROLE}'s inline policies (probe failed, result undetermined)"
       exit 1
     fi
-    if [ -z "${WORKER_POLICIES}" ] || [ "${WORKER_POLICIES}" = "None" ]; then
-      echo "[verify] FAIL: role ${WORKER_ROLE} has NO inline policy after the export (go-to-k/cdkd#7435)"
+    if ! [[ " ${WORKER_POLICIES} " =~ [[:space:]]WorkerServiceRoleDefaultPolicy[A-Za-z0-9]*[[:space:]] ]]; then
+      echo "[verify] FAIL: role ${WORKER_ROLE} lacks its WorkerServiceRoleDefaultPolicy* inline policy after the export (holds: '${WORKER_POLICIES}') (go-to-k/cdkd#7435)"
       exit 1
     fi
-    if ! aws s3api head-object --bucket "${SITE_BUCKET}" --key site/index.html --region "${REGION}" >/dev/null; then
-      echo "[verify] FAIL: s3://${SITE_BUCKET}/site/index.html is missing after the export (go-to-k/cdkd#7435)"
+    if gone_probe aws s3api head-object --bucket "${SITE_BUCKET}" --key site/index.html --region "${REGION}"; then
+      echo "[verify] FAIL: s3://${SITE_BUCKET}/site/index.html is missing after the export: phase 2 did not deploy it (go-to-k/cdkd#7435)"
       exit 1
     fi
     # Sentinel: the export announced the asset publish (its wording is what this greps).

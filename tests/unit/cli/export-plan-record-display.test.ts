@@ -206,6 +206,8 @@ let preDelPhysicalId = 'predel-phys';
 let policyRoles: string[] | undefined;
 /** The policy row's logical id, shared by the state record and the template. */
 let policyLogicalId = 'MyPolicy';
+/** Adds a `Custom::*` row to the record (go-to-k/cdkd#7435's asset-publish trigger). */
+let withCustomResource = false;
 
 function stateRecord(): { state: Record<string, unknown>; etag: string } {
   return {
@@ -228,6 +230,15 @@ function stateRecord(): { state: Record<string, unknown>; etag: string } {
           attributes: {},
           dependencies: [],
         },
+        ...(withCustomResource && {
+          Seed: {
+            physicalId: 'seed-1',
+            resourceType: 'Custom::Seed',
+            properties: {},
+            attributes: {},
+            dependencies: [],
+          },
+        }),
         ...(policyRoles && {
           [policyLogicalId]: {
             physicalId: 'MyPolicyName',
@@ -282,6 +293,7 @@ beforeEach(() => {
   region = REGION;
   policyRoles = undefined;
   policyLogicalId = 'MyPolicy';
+  withCustomResource = false;
   cfnState.phase1Succeeds = false;
   cfnState.describeStacksCalls = 0;
   cfnState.phase2ExecuteError = undefined;
@@ -735,15 +747,39 @@ describe('the single-stack path publishes assets first and puts back what it pre
     runExport(
       dryRunArgs()
         .filter((a) => a !== '--dry-run')
-        .concat('--yes')
+        .concat('--yes', ...(withCustomResource ? ['--include-non-importable'] : []))
     );
+  /** The template and record gain a custom resource, which phase 2 creates. */
+  function addCustomResource(): void {
+    withCustomResource = true;
+    writeFileSync(
+      templatePath,
+      JSON.stringify({
+        ...TEMPLATE,
+        Resources: {
+          ...TEMPLATE.Resources,
+          Seed: { Type: 'Custom::Seed', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+        },
+      }),
+      'utf-8'
+    );
+  }
   const createChangeSetOrder = (): number[] =>
     cfnSend.mock.calls
       .map((c, i) => [c[0].constructor.name, cfnSend.mock.invocationCallOrder[i]!] as const)
       .filter(([name]) => name === 'CreateChangeSetCommand')
       .map(([, order]) => order);
 
+  it('publishes nothing when phase 2 creates no custom resource (an IAM policy reads no asset)', async () => {
+    cfnState.phase1Succeeds = true;
+    iamSend.mockResolvedValue({});
+    await realRun();
+    expect(createChangeSetOrder().length).toBeGreaterThan(0);
+    expect(publishAssetsSpy).not.toHaveBeenCalled();
+  });
+
   it('publishes before the IMPORT change set, in the stack region', async () => {
+    addCustomResource();
     cfnState.phase1Succeeds = true;
     iamSend.mockResolvedValue({});
     await realRun();
@@ -754,6 +790,7 @@ describe('the single-stack path publishes assets first and puts back what it pre
   });
 
   it('changes nothing when the publish refuses', async () => {
+    addCustomResource();
     cfnState.phase1Succeeds = true;
     publishAssetsSpy.mockRejectedValueOnce(new Error('Refusing to export: publish failed'));
     const message = await realRun();

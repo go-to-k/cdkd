@@ -181,8 +181,8 @@ with the still-present AWS resource.
 ### Putting the policies back
 
 Before each per-principal delete, the pre-delete reads the inline policy's live
-document (`Get{Role,User,Group}Policy`, URL-decoded) into a journal. A denied
-read falls back to the recorded `PolicyDocument` unless it holds the redaction
+document (`Get{Role,User,Group}Policy`, URL-decoded) into a journal. Only an
+`AccessDenied` read falls back to the recorded `PolicyDocument` unless it holds the redaction
 mask or a `{{resolve:...}}` reference; with neither, the pre-delete stops before
 that delete. A principal that does not hold the policy journals nothing.
 
@@ -192,7 +192,12 @@ phase-2 failure it first polls `DescribeStacks` until the status is neither
 `*_IN_PROGRESS` nor `UPDATE_FAILED` (at most 30 minutes): the rollback deletes
 the policies CloudFormation created under the same names, so a put during it
 would be undone. A stack still changing, or one that reached `UPDATE_COMPLETE`
-after all, is left alone. The single-stack and nested paths share this code.
+after all, is left alone; for the latter the error asks only for the record
+clean-up. The single-stack and nested paths share this code.
+
+Phase 1B re-adds each nested-stack row after filtering, and filters the row's
+`DependsOn` the same way: CDK lifts a child's dependency on a parent resource
+(a parent role's `DefaultPolicy`) onto the row.
 
 ## Nested-stack changesets
 
