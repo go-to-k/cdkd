@@ -240,10 +240,18 @@ if [ "${route}" != "cc-api" ]; then
   echo "FAIL: phase 4: SubB recorded provisionedBy '${route}', expected cc-api" >&2; exit 1
 fi
 SUB_ARN="$(subscriptions)"
+if [ "$(wc -w <<<"${SUB_ARN}" | tr -d ' ')" != "1" ]; then
+  echo "FAIL: phase 4: expected exactly one subscription on ${TOPIC}, got '${SUB_ARN}'" >&2; exit 1
+fi
 case "${SUB_ARN}" in
   "${TOPIC}":*) ;;
   *) echo "FAIL: phase 4: expected one subscription on ${TOPIC}, got '${SUB_ARN}'" >&2; exit 1 ;;
 esac
+recorded_sub="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+  | node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).resources.SubB?.physicalId ?? "MISSING")')"
+if [ "${recorded_sub}" != "${SUB_ARN}" ]; then
+  echo "FAIL: phase 4: SubB records '${recorded_sub}', but the live subscription is ${SUB_ARN}" >&2; exit 1
+fi
 assert_state_ids "phase 4" "QPolB SubB TPolB"
 assert_shared_objects "phase 4"
 

@@ -73,15 +73,17 @@ export function membersHeldBySurvivors(
 /**
  * go-to-k/cdkd#7395: point the surviving record `logicalId` at the id AWS
  * minted when a delete moved the object it holds
- * (`StackRecordsView.recordMovedId`). `false` when no bound view can
- * (a destroy's retained holder leaves state anyway).
+ * (`StackRecordsView.recordMovedId`). `false` when no bound view can, and
+ * for a retained holder leaving state (a destroy's, a deploy's removal).
  */
 export function recordSurvivorMovedId(
   logicalId: string,
   physicalId: string,
   attributes: Readonly<Record<string, unknown>>
 ): boolean {
-  return getStackRecords()?.recordMovedId?.(logicalId, physicalId, attributes) ?? false;
+  const view = getStackRecords();
+  if (view?.retainedLeaving?.(logicalId) === true) return false;
+  return view?.recordMovedId?.(logicalId, physicalId, attributes) ?? false;
 }
 
 /** What a delete does with a slot a surviving record of the same id holds. */

@@ -688,7 +688,6 @@ async function settleHeldSubnetAssociation(
   const moved =
     typeof minted === 'string' &&
     minted !== '' &&
-    minted !== record.physicalId &&
     recordSurvivorMovedId(holderId, minted, { AssociationId: minted });
   this.logger.info(
     safeMsg`SubnetNetworkAclAssociation ${logicalId}: ${holderId} of this stack also associates subnet ${subnetId}, so the subnet was moved to ${holderAcl}, which ${holderId} declares` +

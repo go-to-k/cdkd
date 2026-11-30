@@ -174,6 +174,17 @@ describe('#7395: AWS::EC2::SubnetNetworkAclAssociation records the association i
     );
     expect(deploy.A.physicalId).toBe('aclassoc-c');
 
+    // A retained holder leaving the template is dropped from state: not rewritten.
+    const leaving = {
+      A: { ...record(type, 'aclassoc-a', props('acl-x')), deletionPolicy: 'Retain' } as ResourceState,
+      B: record(type, 'aclassoc-b', props('acl-y')),
+    };
+    await withStackRecords(
+      deployStackRecordsView(leaving, { ...leaving }, new Set(['A', 'B'])),
+      () => new EC2Provider().delete('B', 'aclassoc-b', type, props('acl-y'))
+    );
+    expect(leaving.A.physicalId).toBe('aclassoc-a');
+
     send.mockClear();
     const kept = { ...record(type, 'aclassoc-a', props('acl-x')), deletionPolicy: 'Retain' } as ResourceState;
     const destroy = { A: kept, B: record(type, 'aclassoc-b', props('acl-y')) };
