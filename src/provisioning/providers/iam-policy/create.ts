@@ -29,7 +29,11 @@ import { assertInlinePolicyAttachTargets } from './principal-identity.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
 import { isAmbiguousOutcomeError } from '../../../deployment/retryable-errors.js';
 import { getPriorAttempts } from '../../../deployment/prior-attempt-scope.js';
-import { assertNoForeignInlinePolicy } from './existing-holder.js';
+import {
+  assertNoForeignInlinePolicy,
+  ForeignInlinePolicyError,
+  isHolderReadFailure,
+} from './existing-holder.js';
 
 /**
  * Create an IAM inline policy
@@ -87,22 +91,11 @@ export async function create(
   const policyDoc =
     typeof policyDocument === 'string' ? policyDocument : JSON.stringify(policyDocument);
 
-  // go-to-k/cdkd#7432: a principal already holding this name from another
-  // owner refuses the create before any put, as CloudFormation does.
-  await assertNoForeignInlinePolicy({
-    client: this.iamClient,
-    logicalId,
-    resourceType,
-    policyName,
-    policyDocument: policyDoc,
-    principals: [
-      ...(roles ?? []).map((name) => ['role', name] as const),
-      ...(groups ?? []).map((name) => ['group', name] as const),
-      ...(users ?? []).map((name) => ['user', name] as const),
-    ],
-    replayingState: context?.replayingState === true,
-    log,
-  });
+  const principals = [
+    ...(roles ?? []).map((name) => ['role', name] as const),
+    ...(groups ?? []).map((name) => ['group', name] as const),
+    ...(users ?? []).map((name) => ['user', name] as const),
+  ];
 
   // go-to-k/cdkd#4583: the principals whose Put*Policy RETURNED, the only
   // ones a failed create may detach the policy from again.
@@ -114,13 +107,22 @@ export async function create(
     // nothing sent (a put to it would grant cdkd's policy to a stranger).
     await assertInlinePolicyAttachTargets({
       client: this.iamClient,
-      principals: [
-        ...(roles ?? []).map((name) => ['role', name] as const),
-        ...(groups ?? []).map((name) => ['group', name] as const),
-        ...(users ?? []).map((name) => ['user', name] as const),
-      ],
+      principals,
       policyLogicalId: logicalId,
       physicalId: policyName,
+    });
+
+    // go-to-k/cdkd#7432: a principal already holding this name from another
+    // owner refuses the create before any put, as CloudFormation does.
+    await assertNoForeignInlinePolicy({
+      client: this.iamClient,
+      logicalId,
+      resourceType,
+      policyName,
+      policyDocument: policyDoc,
+      principals,
+      replayingState: context?.replayingState === true,
+      log,
     });
 
     // Attach policy to all roles
@@ -186,9 +188,13 @@ export async function create(
     // go-to-k/cdkd#6722: a principal compare refused before any put (nothing
     // attached), worded by cdkd with logical ids only, and marked.
     if (error instanceof RecordedIdentityError) throw error;
-    // go-to-k/cdkd#7432: a put with no definite answer may have landed; an
-    // engine retry of this dispatch then meets its own policy.
-    if (isAmbiguousOutcomeError(error)) getPriorAttempts(logicalId)?.notePossiblyLanded();
+    // go-to-k/cdkd#7432: the held-name refusal, worded by cdkd and marked.
+    if (error instanceof ForeignInlinePolicyError) throw error;
+    // A put with no definite answer may have landed; an engine retry of this
+    // dispatch then meets its own policy. A failed held-name read sent none.
+    if (!isHolderReadFailure(error) && isAmbiguousOutcomeError(error)) {
+      getPriorAttempts(logicalId)?.notePossiblyLanded();
+    }
     const cause = error instanceof Error ? error : undefined;
     // go-to-k/cdkd#4583: detach the policy from exactly the principals this
     // create attached it to. It is NOT marked for --revert-failed: delete()

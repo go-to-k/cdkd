@@ -153,11 +153,43 @@ describe('AWS::IAM::Policy create on a held inline-policy name (go-to-k/cdkd#743
     expect(childLogger.warn.mock.calls.join('\n')).toContain('Grant iam:GetRolePolicy');
   });
 
-  it('refuses when the read fails otherwise, with nothing put', async () => {
-    answer({ 'ext-role': Object.assign(new Error('boom'), { name: 'ServiceFailure' }) });
-    const error = await createError();
-    expect(error.message).toContain('could not read whether role ext-role already holds');
+  it('leaves any other read failure to the engine retry: nothing put, no evidence, no landed write', async () => {
+    const throttle = Object.assign(new Error('Rate exceeded'), {
+      name: 'Throttling',
+      $metadata: { httpStatusCode: 400 },
+    });
+    answer({ 'ext-role': throttle });
+    const lookup = priorAttemptLookup('P', () => Promise.resolve([]));
+    const error = await withPriorAttempts(lookup, () => createError());
     expect(puts()).toEqual([]);
+    expect(isMarkedNonRetryable(error)).toBe(false);
+    expect(isRefusedBeforeApplying(error, 'P')).toBe(true);
+    expect(lookup.possiblyLanded()).toBe(false);
+    expect(error.message).not.toContain('already exists');
+
+    // An ambiguous-looking read failure is still not a write that may have landed.
+    mockSend.mockReset();
+    answer({ 'ext-role': Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }) });
+    const timeoutLookup = priorAttemptLookup('P', () => Promise.resolve([]));
+    await withPriorAttempts(timeoutLookup, () => createError());
+    expect(timeoutLookup.possiblyLanded()).toBe(false);
+  });
+
+  it('reads every principal before acting on any, at most five at a time', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (!command.constructor.name.startsWith('Get')) return {};
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      throw noSuchEntity();
+    });
+    const roles = Array.from({ length: 12 }, (_, i) => `role-${i}`);
+    await new IAMPolicyProvider().create('P', TYPE, { ...PROPS, Roles: roles });
+    expect(peak).toBe(5);
+    expect(puts()).toHaveLength(12);
   });
 
   it("puts over a holder another IAM::Policy record of this stack writes (a rename)", async () => {
@@ -166,7 +198,12 @@ describe('AWS::IAM::Policy create on a held inline-policy name (go-to-k/cdkd#743
       Old: record(TYPE, NAME, { PolicyName: NAME, Roles: ['EXT-ROLE'] }),
     });
     await withStackRecords(view, () => new IAMPolicyProvider().create('P', TYPE, PROPS));
-    expect(puts()).toEqual(['PutRolePolicyCommand']);
+    // A pre-#1658 record: no PolicyName property, its id `<name>:<principal>`.
+    const legacy = destroyStackRecordsView({
+      Old: record(TYPE, `${NAME}:ext-role`, { Roles: ['ext-role'] }),
+    });
+    await withStackRecords(legacy, () => new IAMPolicyProvider().create('P', TYPE, PROPS));
+    expect(puts()).toEqual(['PutRolePolicyCommand', 'PutRolePolicyCommand']);
   });
 
   it("puts over a holder the role's own Policies or a standalone RolePolicy record writes", async () => {
@@ -197,11 +234,38 @@ describe('AWS::IAM::Policy create on a held inline-policy name (go-to-k/cdkd#743
     expect(puts()).toEqual([]);
   });
 
-  it('warns and puts on a rollback replay restoring the recorded policy', async () => {
+  it('refuses a foreign holder on a rollback replay too', async () => {
     answer({ 'ext-role': OTHER_DOC });
-    await new IAMPolicyProvider().create('P', TYPE, PROPS, { replayingState: true });
-    expect(puts()).toEqual(['PutRolePolicyCommand']);
-    expect(childLogger.warn.mock.calls.join('\n')).toContain('rollback replay restores');
+    const error = await createError(PROPS, { replayingState: true });
+    expect(error.message).toContain('already exists on the role ext-role.');
+    // Nor does a replay accept it with no view bound.
+    expect(puts()).toEqual([]);
+  });
+
+  it("puts on a replay over its own logical id's record or a replayed journal write", async () => {
+    answer({ 'ext-role': OTHER_DOC });
+    const own = destroyStackRecordsView({
+      P: record(TYPE, NAME, { PolicyName: NAME, Roles: ['ext-role'] }),
+    });
+    await withStackRecords(own, () =>
+      new IAMPolicyProvider().create('P', TYPE, PROPS, { replayingState: true })
+    );
+    const journaled = {
+      ...destroyStackRecordsView({}),
+      journaledWrites: () => [
+        { resourceType: TYPE, physicalId: NAME, properties: { PolicyName: NAME, Roles: ['ext-role'] } },
+      ],
+    };
+    await withStackRecords(journaled, () =>
+      new IAMPolicyProvider().create('P', TYPE, PROPS, { replayingState: true })
+    );
+    expect(puts()).toEqual(['PutRolePolicyCommand', 'PutRolePolicyCommand']);
+    // Outside a replay, neither is evidence.
+    mockSend.mockReset();
+    answer({ 'ext-role': OTHER_DOC });
+    await withStackRecords(own, () => createError());
+    await withStackRecords(journaled, () => createError());
+    expect(puts()).toEqual([]);
   });
 
   it("re-sends its own leftover: an equal document after this dispatch's ambiguous put", async () => {
@@ -220,6 +284,15 @@ describe('AWS::IAM::Policy create on a held inline-policy name (go-to-k/cdkd#743
     expect(error.message).toContain('got no definite answer');
     expect(isRefusedBeforeApplying(error, 'P')).toBe(false);
     expect(puts()).toEqual([]);
+  });
+
+  it("re-sends over a journaled failed attempt's document even after the template changed it", async () => {
+    answer({ 'ext-role': OTHER_DOC });
+    const lookup = priorAttemptLookup('P', () =>
+      Promise.resolve([{ PolicyName: NAME, PolicyDocument: OTHER_DOC, Roles: ['ext-role'] }])
+    );
+    await withPriorAttempts(lookup, () => new IAMPolicyProvider().create('P', TYPE, PROPS));
+    expect(puts()).toEqual(['PutRolePolicyCommand']);
   });
 
   it("re-sends a journaled failed attempt's equal document on the same principal", async () => {

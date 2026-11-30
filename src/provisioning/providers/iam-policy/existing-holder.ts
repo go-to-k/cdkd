@@ -12,10 +12,11 @@ import {
   getPriorAttempts,
   markRefusedBeforeApplying,
 } from '../../../deployment/prior-attempt-scope.js';
-import { getStackRecords } from '../../../deployment/stack-records-scope.js';
+import { getStackRecords, type JournaledWrite } from '../../../deployment/stack-records-scope.js';
 import { isAccessDeniedError } from '../../name-lookup.js';
 import { policyContentKey } from '../../policy-document-content.js';
 import { logicalIdShown } from '../../composite-id.js';
+import { PRINCIPAL_READ_CONCURRENCY } from './principal-identity.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /** One principal an `AWS::IAM::Policy` create puts its inline policy on. */
@@ -48,15 +49,16 @@ const STANDALONE_TYPE = {
  *   standalone `RolePolicy` / `GroupPolicy` / `UserPolicy`): a construct
  *   moved or renamed is created under its new logical id before the old one
  *   is deleted, whose delete keeps the name (go-to-k/cdkd#4156);
- * - this logical id's own leftover, by content equal to what it sends: a put
- *   of THIS dispatch that got no definite answer (`notePossiblyLanded`), or a
- *   bag the stack's rollback journal keeps for an earlier failed or
- *   interrupted attempt naming the same principal and name;
- * - a rollback replay (`replayingState`) restoring what this stack recorded:
- *   warned and put back.
+ * - this logical id's own leftover: the document a put of THIS dispatch sent
+ *   and got no definite answer for (`notePossiblyLanded`), or the one a bag
+ *   the stack's rollback journal keeps for an earlier failed or interrupted
+ *   attempt sent, on the same principal under the same name;
+ * - on a rollback replay (`replayingState`), also this logical id's own record
+ *   and the replayed journal's writes. Any other holder refuses there too.
  *
  * A read refused with 403 warns and creates, as before this check (the
- * deploying role may lack `iam:Get*Policy`); any other read failure refuses.
+ * deploying role may lack `iam:Get*Policy`); any other read failure is thrown
+ * for the engine's retry, marked as applying nothing.
  * UPDATE is not checked: CloudFormation overwrites there too (measured on
  * the issue).
  */
@@ -72,12 +74,12 @@ export async function assertNoForeignInlinePolicy(args: {
 }): Promise<void> {
   const { logicalId, policyName, log } = args;
   const v = log.value;
-  for (const principal of args.principals) {
+  const reads = await readHolders(args.client, args.principals, policyName);
+  for (const [index, principal] of args.principals.entries()) {
     const [kind, name] = principal;
-    let held: string | undefined;
-    try {
-      held = await getInlinePolicyDocument(args.client, kind, name, policyName);
-    } catch (error) {
+    const read = reads[index]!;
+    if (read.status === 'rejected') {
+      const error: unknown = read.reason;
       if (error instanceof NoSuchEntityException) continue;
       const failure = describeAwsFailure(error);
       log.debug(
@@ -92,28 +94,14 @@ export async function assertNoForeignInlinePolicy(args: {
         );
         continue;
       }
-      throw markNonRetryable(
-        new ProvisioningError(
-          log.mask(
-            `Failed to create IAM policy ${logicalId}: could not read whether ${kind} ${name} already ` +
-              `holds an inline policy named ${policyName} (${failure.summary}); nothing was sent.`
-          ),
-          args.resourceType,
-          logicalId,
-          policyName
-        )
-      );
+      // Anything else (a throttle, a 5xx) is left to the engine's retry, as a
+      // put failure is; nothing was sent, so the attempt is no evidence.
+      throw markRefusedBeforeApplying(markHolderReadFailure(error));
     }
-    if (held === undefined) continue;
+    const held = read.value;
+    if (held === ABSENT) continue;
 
-    if (args.replayingState) {
-      log.warn(
-        `IAM policy ${logicalId}: the rollback replay restores the recorded inline policy ` +
-          `${v(policyName)} on ${kind} ${v(name)}, replacing the one attached there since.`
-      );
-      continue;
-    }
-    const sibling = stackRecordHoldingName(logicalId, principal, policyName);
+    const sibling = stackRecordHoldingName(logicalId, principal, policyName, args.replayingState);
     if (sibling !== undefined) {
       log.debug(
         `IAM policy ${logicalId}: this stack's ${sibling} already writes inline policy ` +
@@ -130,27 +118,79 @@ export async function assertNoForeignInlinePolicy(args: {
     }
     const lookup = getPriorAttempts(logicalId);
     const ownAttemptMayHaveLanded = lookup?.possiblyLanded() === true;
-    const refusal = markNonRetryable(
-      new ProvisioningError(
-        log.mask(
-          `Failed to create IAM policy ${logicalId}: The policy ${policyName} already exists on the ` +
-            `${kind} ${name}. Nothing was sent: putting it would replace that policy, which this stack ` +
-            `does not own, and a later destroy would delete it. Choose another PolicyName, or remove ` +
-            `the existing inline policy first if it is no longer used.` +
-            (ownAttemptMayHaveLanded
-              ? ' An earlier attempt of this create got no definite answer from AWS, but the ' +
-                'policy the principal holds differs from the one it sent.'
-              : '')
-        ),
-        args.resourceType,
-        logicalId,
-        policyName
-      )
+    const refusal = new ForeignInlinePolicyError(
+      log.mask(
+        `Failed to create IAM policy ${logicalId}: The policy ${policyName} already exists on the ` +
+          `${kind} ${name}. Nothing was sent: putting it would replace that policy, which this stack ` +
+          `does not own, and a later destroy would delete it. Choose another PolicyName, or remove ` +
+          `the existing inline policy first if it is no longer used.` +
+          (ownAttemptMayHaveLanded
+            ? ' An earlier attempt of this create got no definite answer from AWS, but the ' +
+              'policy the principal holds differs from the one it sent.'
+            : '')
+      ),
+      args.resourceType,
+      logicalId,
+      policyName
     );
+    markNonRetryable(refusal);
     // Nothing was applied, so the journal must not keep this attempt's bag as
     // evidence; unless an earlier put of this dispatch may have landed.
     throw ownAttemptMayHaveLanded ? refusal : markRefusedBeforeApplying(refusal);
   }
+}
+
+/** The refusal {@link assertNoForeignInlinePolicy} throws; the create rethrows it as is. */
+export class ForeignInlinePolicyError extends ProvisioningError {}
+
+const holderReadFailures = new WeakSet<object>();
+
+function markHolderReadFailure(error: unknown): Error {
+  const wrapped = error instanceof Error ? error : new Error(String(error));
+  holderReadFailures.add(wrapped);
+  return wrapped;
+}
+
+/**
+ * Whether `error` is a held-name READ that failed: no put was sent, so it is
+ * never a write that may have landed.
+ */
+export function isHolderReadFailure(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && holderReadFailures.has(error);
+}
+
+/** A principal that holds no inline policy of the name. */
+const ABSENT = Symbol('absent');
+
+/**
+ * Every principal's held document, at most {@link PRINCIPAL_READ_CONCURRENCY}
+ * reads at a time, each settled before any verdict is acted on.
+ */
+async function readHolders(
+  client: IAMClient,
+  principals: readonly InlinePolicyPrincipal[],
+  policyName: string
+): Promise<Array<PromiseSettledResult<string | typeof ABSENT>>> {
+  const results: Array<PromiseSettledResult<string | typeof ABSENT>> = new Array(principals.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < principals.length) {
+      const index = next++;
+      const [kind, name] = principals[index]!;
+      try {
+        results[index] = {
+          status: 'fulfilled',
+          value: await getInlinePolicyDocument(client, kind, name, policyName),
+        };
+      } catch (reason) {
+        results[index] = { status: 'rejected', reason };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(PRINCIPAL_READ_CONCURRENCY, principals.length) }, worker)
+  );
+  return results;
 }
 
 function capitalized(kind: 'role' | 'group' | 'user'): string {
@@ -158,29 +198,36 @@ function capitalized(kind: 'role' | 'group' | 'user'): string {
 }
 
 /**
- * The principal's raw (URL-encoded) document for `policyName`. An answer
- * with no body (a test double; the SDK always returns one) holds none.
+ * The principal's raw (URL-encoded) document for `policyName`; NoSuchEntity
+ * when it holds none. `PolicyDocument` is a REQUIRED member of every
+ * `Get*Policy` answer, so one without it comes only from a test double, which
+ * answers every call alike: it reads as no holder, the pre-#7432 behaviour.
  */
 async function getInlinePolicyDocument(
   client: IAMClient,
   kind: 'role' | 'group' | 'user',
   name: string,
   policyName: string
-): Promise<string | undefined> {
+): Promise<string | typeof ABSENT> {
+  let answer: { PolicyDocument?: string | undefined } | undefined;
   switch (kind) {
     case 'role':
-      return (
-        await client.send(new GetRolePolicyCommand({ RoleName: name, PolicyName: policyName }))
-      )?.PolicyDocument;
+      answer = await client.send(
+        new GetRolePolicyCommand({ RoleName: name, PolicyName: policyName })
+      );
+      break;
     case 'group':
-      return (
-        await client.send(new GetGroupPolicyCommand({ GroupName: name, PolicyName: policyName }))
-      )?.PolicyDocument;
+      answer = await client.send(
+        new GetGroupPolicyCommand({ GroupName: name, PolicyName: policyName })
+      );
+      break;
     case 'user':
-      return (
-        await client.send(new GetUserPolicyCommand({ UserName: name, PolicyName: policyName }))
-      )?.PolicyDocument;
+      answer = await client.send(
+        new GetUserPolicyCommand({ UserName: name, PolicyName: policyName })
+      );
+      break;
   }
+  return answer?.PolicyDocument ?? ABSENT;
 }
 
 function strings(value: unknown): string[] {
@@ -192,41 +239,64 @@ function strings(value: unknown): string[] {
  * for a message; `undefined` for none. Principal names compare ignoring case
  * (IAM holds them unique that way), policy names exactly. No bound view (a
  * caller outside a deploy) is no holder.
+ *
+ * A rollback replay (`replayingState`) also counts this logical id's own
+ * record (the forward deploy's copy, which the replay deletes after) and the
+ * writes of the journal it replays: what it restores may land over either,
+ * and over nothing else.
  */
 function stackRecordHoldingName(
   logicalId: string,
   [kind, name]: InlinePolicyPrincipal,
-  policyName: string
+  policyName: string,
+  replayingState: boolean
 ): string | undefined {
   const view = getStackRecords();
   if (view === undefined) return undefined;
   const target = name.toLowerCase();
   const names = (value: unknown): boolean =>
     strings(value).some((entry) => entry.toLowerCase() === target);
-  for (const [lid, record] of view.live()) {
-    if (lid === logicalId) continue;
-    const properties = record.properties ?? {};
-    let holds = false;
-    if (record.resourceType === 'AWS::IAM::Policy') {
-      holds = record.physicalId === policyName && names(properties[LIST_KEY[kind]]);
-    } else if (record.resourceType === PRINCIPAL_TYPE[kind]) {
+  const holds = (write: JournaledWrite): boolean => {
+    const properties = write.properties ?? {};
+    const physicalId = typeof write.physicalId === 'string' ? write.physicalId : '';
+    if (write.resourceType === 'AWS::IAM::Policy') {
+      // A pre-#1658 record's id is `<name>:<principal>`.
+      const recorded =
+        typeof properties['PolicyName'] === 'string'
+          ? properties['PolicyName']
+          : physicalId.split(':')[0];
+      return recorded === policyName && names(properties[LIST_KEY[kind]]);
+    }
+    if (write.resourceType === PRINCIPAL_TYPE[kind]) {
       const policies = Array.isArray(properties['Policies']) ? properties['Policies'] : [];
-      holds =
-        record.physicalId.toLowerCase() === target &&
+      return (
+        physicalId.toLowerCase() === target &&
         policies.some(
           (policy) =>
             policy !== null &&
             typeof policy === 'object' &&
             (policy as Record<string, unknown>)['PolicyName'] === policyName
-        );
-    } else if (record.resourceType === STANDALONE_TYPE[kind]) {
+        )
+      );
+    }
+    if (write.resourceType === STANDALONE_TYPE[kind]) {
       const principal = properties[NAME_KEY[kind]];
-      holds =
+      return (
         properties['PolicyName'] === policyName &&
         typeof principal === 'string' &&
-        principal.toLowerCase() === target;
+        principal.toLowerCase() === target
+      );
     }
-    if (holds) return logicalIdShown(lid);
+    return false;
+  };
+  for (const [lid, record] of view.live()) {
+    if (lid === logicalId && !replayingState) continue;
+    if (holds(record)) return logicalIdShown(lid);
+  }
+  if (replayingState) {
+    for (const write of view.journaledWrites?.() ?? []) {
+      if (holds(write)) return 'rolled-back write';
+    }
   }
   return undefined;
 }
@@ -253,8 +323,8 @@ async function isOwnLeftover(
     return false;
   }
   const heldKey = policyContentKey(decoded);
-  if (policyContentKey(policyDocument) !== heldKey) return false;
-  if (lookup.possiblyLanded()) return true;
+  // This dispatch's own put, which sent this very document.
+  if (lookup.possiblyLanded() && policyContentKey(policyDocument) === heldKey) return true;
   let attempts: ReadonlyArray<Record<string, unknown>>;
   try {
     attempts = await lookup.attempts();
@@ -264,6 +334,8 @@ async function isOwnLeftover(
     );
     return false;
   }
+  // An earlier deploy's failed attempt: what it SENT, which the template may
+  // have changed since.
   const target = name.toLowerCase();
   return attempts.some(
     (bag) =>
