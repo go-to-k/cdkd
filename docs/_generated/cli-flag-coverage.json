@@ -2000,7 +2000,8 @@
         "rollback-same-id-recreate",
         "rollback-skip-delete-first",
         "schedule-group-rename-rollback",
-        "sg-ingress-secret-source"
+        "sg-ingress-secret-source",
+        "sns-subscription-filter"
       ]
     },
     {

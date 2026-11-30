@@ -438,9 +438,20 @@ sed 's/^/    | /' "${REVERT_LOG}"
 revert_identity_verify "${REVERT_DIR}/revert-ids-1-before" "${REVERT_DIR}/revert-ids-1-after" 1 "${REVERT_LOG}" expect-refusal || { rm -f "${REVERT_LOG}"; exit 1; }
 [ "${REVERT_RC}" = "2" ] || { rm -f "${REVERT_LOG}"; echo "FAIL: cdkd drift --revert exited ${REVERT_RC}, want 2 (the subscription refused)" >&2; exit 1; }
 REFUSAL="$(sed 's/\x1b\[[0-9;]*m//g' "${REVERT_LOG}" | grep -F "${SUB_LID} (AWS::SNS::Subscription): could not revert" || true)"
+REMEDY_SUMMARY="$(sed 's/\x1b\[[0-9;]*m//g' "${REVERT_LOG}" | grep -F 'resource(s) cannot be reverted in place' || true)"
 rm -f "${REVERT_LOG}"
 [ -n "${REFUSAL}" ] || { echo "FAIL: the revert printed no 'could not revert' line for ${SUB_LID}" >&2; exit 1; }
 grep -q 'a drift revert never replaces a resource' <<<"${REFUSAL}" || { echo "FAIL: the refusal does not say a revert never replaces: ${REFUSAL}" >&2; exit 1; }
+# go-to-k/cdkd#7360: the remedy re-creates the resource. `cdkd deploy --replace`
+# changes nothing here (the template still matches state, so the deploy plans
+# no change for it), so neither the refusal nor the summary may name it.
+REMEDY='re-create it by deploying the stack without it and then with it again (anything that references it has to come out with it), or by destroying and re-deploying the stack (which deletes every resource in the stack, with its data)'
+grep -qF "${REMEDY}" <<<"${REFUSAL}" || { echo "FAIL: the refusal does not name the re-create remedy: ${REFUSAL}" >&2; exit 1; }
+[ -n "${REMEDY_SUMMARY}" ] || { echo "FAIL: the revert printed no 'cannot be reverted in place' summary line" >&2; exit 1; }
+grep -qF "${REMEDY}" <<<"${REMEDY_SUMMARY}" || { echo "FAIL: the summary does not name the re-create remedy: ${REMEDY_SUMMARY}" >&2; exit 1; }
+if grep -qF 'cdkd deploy --replace' <<<"${REFUSAL}${REMEDY_SUMMARY}"; then
+  echo "FAIL: the revert still names cdkd deploy --replace as the remedy: ${REFUSAL} / ${REMEDY_SUMMARY}" >&2; exit 1
+fi
 # THE ARM: the same subscription, alone on the topic, still carrying the
 # out-of-band attributes (nothing was written), and the record unchanged.
 LIVE_SUBS="$(aws sns list-subscriptions-by-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" \

@@ -812,14 +812,14 @@ describe('revert_output_assert_no_replacement', () => {
 
   it("FAILS cdkd's refusal wording when no refusal is expected", () => {
     const r = check(
-      '  ✗ Stack/Sub1 (AWS::SNS::Subscription): Endpoint changed, so reverting it would replace it, and a drift revert never replaces a resource. Nothing was changed; re-deploy with cdkd deploy --replace to replace it\n'
+      '  ✗ Stack/Sub1 (AWS::SNS::Subscription): Endpoint changed, so reverting it would replace it, and a drift revert never replaces a resource. Nothing was changed; re-create it by deploying the stack without it and then with it again (anything that references it has to come out with it), or by destroying and re-deploying the stack (which deletes every resource in the stack, with its data)\n'
     );
     expect(r.status).toBe(1);
   });
 
   it.each([
-    'a drift revert never replaces a resource. Nothing was changed; re-deploy with cdkd deploy --replace to replace it',
-    '1 resource(s) cannot be reverted in place — re-deploy the stack with cdkd deploy --replace, or destroy + redeploy',
+    'a drift revert never replaces a resource. Nothing was changed; re-create it by deploying the stack without it and then with it again (anything that references it has to come out with it), or by destroying and re-deploying the stack (which deletes every resource in the stack, with its data)',
+    '1 resource(s) cannot be reverted in place, and a deploy does not re-create them: after a drift the template still matches cdkd state, so a deploy (with or without --replace) leaves them unchanged. To put the cdkd-state values back into AWS, for each of them, re-create it by deploying the stack without it and then with it again (anything that references it has to come out with it), or by destroying and re-deploying the stack (which deletes every resource in the stack, with its data).',
     'AWS::Lambda::Permission (Perm1) cannot be updated in place: use cdkd deploy with --replace, or change the resource definition',
     // go-to-k/cdkd#6734: the IAM policy attach refusal's remedy.
     '  ✗ Stack/SharedPolicy (AWS::IAM::Policy): AWS update failed — Cannot attach IAM policy SharedPolicy to IAM role MixedRole1 (its RoleId differs): the principal holding the name cdkd recorded is not the one cdkd created, so cdkd sent the policy to no principal (granting nothing) and kept the principals\' records. For MixedRole1: if you replaced it yourself, adopt the new one with cdkd import --force and re-run',

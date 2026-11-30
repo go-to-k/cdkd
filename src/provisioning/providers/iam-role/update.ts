@@ -43,6 +43,7 @@ import type {
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+import { REVERT_RECREATE_REMEDY } from '../../revert-no-replace.js';
 
 /**
  * Update an IAM role
@@ -217,7 +218,7 @@ export async function update(
       new ProvisioningError(
         `IAM role ${logicalId}: Path cannot be reverted to ${v(newPath)} — a role's Path ` +
           `cannot change in place, and a drift revert never replaces the role ` +
-          `${v(physicalId)}. Nothing was changed; deploy the stack to replace it.`,
+          `${v(physicalId)}. Nothing was changed; ${REVERT_RECREATE_REMEDY}.`,
         resourceType,
         logicalId,
         physicalId

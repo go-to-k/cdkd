@@ -29,6 +29,7 @@ import {
   type ManagedPolicyReadBack,
 } from './shared.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+import { REVERT_RECREATE_REMEDY } from '../../revert-no-replace.js';
 
 export async function update(
   this: IAMManagedPolicyProvider,
@@ -177,7 +178,7 @@ export async function update(
       new ProvisioningError(
         `IAM managed policy ${logicalId}: ${pathChanged ? 'Path' : 'Description'} ` +
           `cannot be reverted — it cannot change in place, and a drift revert never replaces ` +
-          `the policy ${v(physicalId)}. Nothing was changed; deploy the stack to replace it.`,
+          `the policy ${v(physicalId)}. Nothing was changed; ${REVERT_RECREATE_REMEDY}.`,
         resourceType,
         logicalId,
         physicalId
