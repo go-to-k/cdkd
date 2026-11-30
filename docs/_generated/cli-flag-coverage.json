@@ -1441,7 +1441,8 @@
         "schema-v10-to-v11-migration",
         "sdk-ccapi-crossref",
         "sdk-to-cc-autoroute",
-        "sdk-unmodelled-nested-route"
+        "sdk-unmodelled-nested-route",
+        "sns-sqs-policy-rename"
       ]
     },
     {

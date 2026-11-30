@@ -94,11 +94,6 @@ export class HeldKeyRenameStack extends cdk.Stack {
         tags: [{ key: 'Name', value: `${id}-acl-y` }],
       }),
     };
-    // After phase 3 the B record's association id is one the rollback's
-    // replace retired (go-to-k/cdkd#7395), so its destroy delete leaves the
-    // subnet on ACL Y: the subnet is deleted before the ACLs, which frees them.
-    subnet.addDependency(acls.AclX);
-    subnet.addDependency(acls.AclY);
     const assoc = new ec2.CfnSubnetNetworkAclAssociation(this, `Assoc${g}`, {
       subnetId: subnet.ref,
       networkAclId: acls[settings.acl as keyof typeof acls].ref,

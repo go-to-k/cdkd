@@ -59,6 +59,18 @@ import {
 } from '../ipam-pool-cidr-release.js';
 
 /**
+ * go-to-k/cdkd#7394: types whose Cloud Control identifier is also the SDK
+ * provider's physical id, so a same-id holder on EITHER route names the same
+ * object (`AWS::SNS::Subscription`: both record the subscription ARN). Any
+ * other type takes a Cloud Control holder only: an SDK physical id is not
+ * always the Cloud Control identifier (an API Gateway stage name). The queue
+ * and topic policy types need no entry: they are `NON_PROVISIONABLE`, so no
+ * record of theirs is on this route (`DeleteResource` answers
+ * `UnsupportedActionException`, measured).
+ */
+export const SAME_ID_ON_BOTH_ROUTES: ReadonlySet<string> = new Set(['AWS::SNS::Subscription']);
+
+/**
  * Delete a resource using Cloud Control API.
  *
  * Runs under an {@link IdScrubLog} (go-to-k/cdkd#3869). The evidence is
@@ -186,11 +198,13 @@ export async function deleteInIdLogScope(
   // two records of one object. The identifier is the type's primary
   // identifier, so another surviving Cloud Control record carrying it names
   // the same object: deleting it would remove what that record describes.
+  // An SDK record too where its physical id is that identifier
+  // ({@link SAME_ID_ON_BOTH_ROUTES}, go-to-k/cdkd#7394).
   const holder = survivingHolderOfPhysicalId(
     resourceType,
     logicalId,
     physicalId,
-    (record) => record.provisionedBy === 'cc-api'
+    (record) => record.provisionedBy === 'cc-api' || SAME_ID_ON_BOTH_ROUTES.has(resourceType)
   );
   if (holder !== undefined) {
     // The logical ids only: the identifier can spell a secret-derived name.

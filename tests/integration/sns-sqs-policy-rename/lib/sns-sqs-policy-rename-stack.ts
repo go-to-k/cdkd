@@ -66,6 +66,7 @@ export class SnsSqsPolicyRenameStack extends cdk.Stack {
       },
     });
 
+    // allow-mode-gated-drop: failure-injection queue that never succeeds at CREATE; the rollback and every later step correctly omit it.
     if (modes.includes('fail')) {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 1 });
       failing.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.DELETE;

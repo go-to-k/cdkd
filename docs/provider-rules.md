@@ -749,8 +749,9 @@ guard its delete uses (issue
 | Same object, same id | Listener, ECS service (same cluster), VPN gateway attachment | the object a surviving record names |
 | Upsert keyed on the id | Lambda EventInvokeConfig, CloudWatch AnomalyDetector | the slot, or the surviving record's settings put back |
 | Member added | VPN route propagation, listener certificate, IAM group membership | each member a surviving record adds |
-| Subnet association | SubnetNetworkAclAssociation | the subnet on the ACL a surviving record declares |
+| Subnet association | SubnetNetworkAclAssociation | the subnet on the ACL a surviving record declares; a rollback that moves it points that record at the association id AWS minted ([#7395](https://github.com/go-to-k/cdkd/issues/7395)) |
 | Cloud Control | any type | a resource whose identifier another surviving Cloud Control record carries |
+| Cloud Control | SNS Subscription | a subscription ARN a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
 
 `S3BucketProvider.assertExistingBucketRegion` is the create-side twin of
 `assertRegionMatch`. It reads the bucket's region from the

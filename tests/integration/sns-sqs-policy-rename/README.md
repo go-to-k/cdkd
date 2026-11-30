@@ -17,7 +17,13 @@ success; CloudFormation keeps them.
    creates the A ids again beside a queue whose create always fails, after
    them. The deploy fails and rolls the A creates back; the objects the B
    records hold survive, and delivery still works.
-3. **Destroy**: the topic, queue and state file are gone.
+3. **A Cloud Control subscription beside an SDK one**
+   ([#7394](https://github.com/go-to-k/cdkd/issues/7394)):
+   `--recreate-via-cc-api SubB` moves the subscription to the Cloud Control
+   route, then the A ids come back: `SubA` is created on the SDK route with the
+   same ARN, and the Cloud Control delete of `SubB` leaves it. The
+   subscription, both policies and delivery survive.
+4. **Destroy**: the topic, queue and state file are gone.
 
 ## Run
 

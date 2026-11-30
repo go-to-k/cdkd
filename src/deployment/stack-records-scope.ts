@@ -107,6 +107,35 @@ export interface StackRecordsView {
    * any.
    */
   readonly retainedLeaving?: (logicalId: string) => boolean;
+  /**
+   * go-to-k/cdkd#7395: point `logicalId`'s record at `physicalId` (and the
+   * `attributes` spelling it), after a delete moved the AWS object that
+   * surviving record holds to an id AWS minted (a rollback's
+   * `ReplaceNetworkAclAssociation` of a subnet two records associate).
+   * `false` when the record is not in the bag. Only a view over a bag the
+   * caller saves (a deploy's, a replay's) has it.
+   */
+  readonly recordMovedId?: (
+    logicalId: string,
+    physicalId: string,
+    attributes: Readonly<Record<string, unknown>>
+  ) => boolean;
+}
+
+/** {@link StackRecordsView.recordMovedId} over `records`. */
+function movedIdWriter(
+  records: Record<string, ResourceState>
+): NonNullable<StackRecordsView['recordMovedId']> {
+  return (logicalId, physicalId, attributes) => {
+    if (!Object.hasOwn(records, logicalId)) return false;
+    const record = records[logicalId]!;
+    records[logicalId] = {
+      ...record,
+      physicalId,
+      attributes: { ...record.attributes, ...attributes },
+    };
+    return true;
+  };
 }
 
 /** A write a replayed journal names ({@link StackRecordsView.journaledWrites}). */
@@ -223,6 +252,7 @@ export function deployStackRecordsView(
     // Its own key, not the bag: the deploy's auto-rollback replays over the
     // SAME bag, and must not inherit the deploy's matches (it re-reads).
     runKey: {},
+    recordMovedId: movedIdWriter(records),
     live: settled,
     retainedLeaving: (lid) =>
       deleting.has(lid) &&
@@ -277,6 +307,7 @@ export function replayStackRecordsView(
   );
   return {
     runKey: records,
+    recordMovedId: movedIdWriter(records),
     live: () => Object.entries(records),
     survivors: () => [
       ...Object.entries(records),
