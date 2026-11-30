@@ -244,8 +244,9 @@ export async function createFileSystem(
  * state of the file system it names:
  *
  *  - `deleting` / `deleted`, or a read-back that finds it gone or fails
- *    transiently: the token is still bound to a file system on its way out
- *    — in steady state, the one a delete-first re-create
+ *    transiently: the token may still be bound to a file system on its way
+ *    out (#7424 measured EFS releasing it while `deleting`, twice, so this
+ *    arm is defensive) — in steady state, the one a delete-first re-create
  *    (`--recreate-via-*`, the `--replace` delete-first fallback, a rollback
  *    re-create) just deleted, since `deleteFileSystem` does not wait for it
  *    to be gone — or ownership is unknown. EFS's own error is rethrown so the
