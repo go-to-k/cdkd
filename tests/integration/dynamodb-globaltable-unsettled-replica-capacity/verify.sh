@@ -21,6 +21,8 @@
 #      record: the deploy fails on the tag, and its automatic rollback MUST
 #      revert the table (before the fix the forward update and the rollback
 #      both died on the "will not change" refusal).
+#   2c. CDKD_TEST_UPDATE=badtag --no-rollback once more, so Phase 3 starts
+#      from an unsettled Replicas again.
 #   3. CDKD_TEST_UPDATE=fixed: MUST succeed (the #7460 symptom was its
 #      failure), without the "will not change" refusal. 3b: fixed again
 #      settles the record (the first may keep Replicas for one deploy while
@@ -272,6 +274,31 @@ if ! grep -qE "Rollback: Table[0-9A-F]{8} reverted successfully" <<<"$(cat "${RO
 fi
 echo "    badtag deploy failed (rc=${ROLLBACK_RC}) and its automatic rollback reverted the table"
 assert_capacity "Phase 2b"
+
+# --- Phase 2c: re-establish the unsettled record for Phase 3 ---------------
+# A successful rollback can settle the record, and Phase 3 must start from an
+# unsettled Replicas to exercise the convergence path, so fail once more with
+# --no-rollback and assert the premise again.
+echo "==> Phase 2c: CDKD_TEST_UPDATE=badtag --no-rollback again (must FAIL, Replicas unsettled)"
+set +e
+CDKD_TEST_UPDATE=badtag node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback >"${BADTAG_LOG}" 2>&1
+BADTAG_RC=$?
+set -e
+if [ "${BADTAG_RC}" = "0" ]; then
+  echo "FAIL: the second badtag deploy succeeded — the premise of Phase 3 is gone" >&2
+  cat "${BADTAG_LOG}" >&2
+  exit 1
+fi
+UNSETTLED_P2C="$(table_unsettled)"
+case ",${UNSETTLED_P2C}," in
+  *,Replicas,*) echo "    record names unsettled: ${UNSETTLED_P2C}" ;;
+  *)
+    echo "FAIL: before Phase 3 the table record's unsettledProperties is '${UNSETTLED_P2C}', expected it to name Replicas (go-to-k/cdkd#7460 premise gone)" >&2
+    cat "${BADTAG_LOG}" >&2
+    exit 1
+    ;;
+esac
 
 # --- Phase 3: the fixed deploy succeeds, the one after it settles Replicas --
 # The fixed deploy re-sends every template tag (an unsettled Replicas converges
