@@ -314,7 +314,7 @@ lambda-esm-documentdb	2026-11-29T09:42:10Z	PASS	1011	verify.sh	rc ok, orph clean
 lambda-esm-self-managed-kafka	2026-11-29T19:27:35Z	PASS	183	verify.sh	rc ok, orph clean, own state bucket, ESM none left
 lambda-event-invoke-config-update	2026-11-29T11:43:23Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-layer-version-update	2026-11-29T11:19:14Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
+lambda-layer-version-update	2026-11-30T06:37:14Z	PASS	330	verify.sh	rc ok, orph clean; #7357 Phase 1.6 no-update-handler revert + permission replace
 lambda-log-retention	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lambda-microvm-image	2026-11-29T09:31:04Z	PASS	1007	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-network-connector	2026-11-29T09:06:09Z	PASS	1240	verify.sh	rc ok, orph clean; #7208 full sweep

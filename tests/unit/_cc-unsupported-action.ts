@@ -13,8 +13,8 @@
  *     AWS::DocDB::DBCluster does not support UPDATE action` — the name is NOT
  *     repeated inside the message.
  *   - the wrapper: `CloudControlProvider.handleError` interpolates
- *     `err.message` only, into the "not supported by Cloud Control API"
- *     sentence, and passes the raw error as `cause`.
+ *     `err.message` only, into its UPDATE-time "has no update handler"
+ *     sentence (go-to-k/cdkd#7357), and passes the raw error as `cause`.
  *
  * Shared because every engine suite that drives the update-failure
  * replacement fallback needs it; a flat `new Error('... does not support
@@ -35,9 +35,8 @@ export function handleErrorWrapper(
   physicalId = 'pid-1'
 ): ProvisioningError {
   return new ProvisioningError(
-    `Resource type ${resourceType} is not supported by Cloud Control API and no SDK ` +
-      `provider is registered.\nPlease report this issue at ` +
-      `https://github.com/go-to-k/cdkd/issues so we can add SDK provider support.\n` +
+    `Resource type ${resourceType} has no update handler in Cloud Control API, so ${logicalId} ` +
+      `cannot be updated in place: every change to it needs a replacement.\n` +
       `Error: ${cause.message}`,
     resourceType,
     logicalId,

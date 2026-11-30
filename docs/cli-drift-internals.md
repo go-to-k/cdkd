@@ -751,6 +751,10 @@ The record does take the attributes the update returned, merged key by key. A
 revert never replaces a resource: `UpdateContext.desiredFromAwsReadback` makes
 each provider whose `update()` would re-create the resource refuse before any
 call (`src/provisioning/revert-no-replace.ts`), counted update-not-supported.
+So is a Cloud Control type that ships no UPDATE handler at all (every
+property create-only, e.g. `AWS::Lambda::LayerVersionPermission`; #7357),
+classified by the same structured signal as the deploy engine's
+update-failure fallback (`isUpdateUnsupportedError`).
 `applyRevertUpdate` backstops that: an answer with `wasReplaced` or another
 physical id counts as failed, with both ids named, and the record still takes
 the replacement's identity (attributes replaced wholesale), so a later
