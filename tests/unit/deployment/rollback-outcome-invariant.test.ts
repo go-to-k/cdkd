@@ -364,22 +364,26 @@ const SCENARIOS: Record<OutcomeKey, () => Scenario> = {
     ],
     state: { R: rec('R-old', A1) },
     // The delete-first removed the old resource; the new one never came up.
+    // Journaled without `oldDeletedBeforeCreate`, which only the stamp says.
     seed: () => {},
   }),
+  // go-to-k/cdkd#7340: any type, `--replace`'s delete-first fallback
+  // included; a type CloudFormation replaces delete-first is #6958's.
   'recreate-failed-replaced-deleted': () => ({
     failed: [
       {
         logicalId: 'R',
         changeType: 'UPDATE',
-        resourceType: 'AWS::EC2::EIPAssociation',
+        resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'R-old',
-        previousState: rec('R-old', A1, { resourceType: 'AWS::EC2::EIPAssociation' }),
+        previousState: rec('R-old', A1),
         attemptedProperties: A2,
+        replacementOrphaned: 'delete-first',
         oldDeletedBeforeCreate: true,
       },
     ],
-    state: { R: rec('R-old', A1, { resourceType: 'AWS::EC2::EIPAssociation' }) },
+    state: { R: rec('R-old', A1) },
     seed: () => {},
   }),
   'skip-failed-superseded': () => ({

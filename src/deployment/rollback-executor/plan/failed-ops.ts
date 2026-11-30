@@ -12,7 +12,6 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { RESOURCE_IDENTITY_TIMEOUT_MS } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import { isTypeChangeOp } from './classify.js';
-import { replacesDeleteFirst } from '../../delete-first-replacement-types.js';
 import { withGuardReadRetry } from '../../guard-read-retry.js';
 
 /**
@@ -133,7 +132,9 @@ export function classifyFailedOp(
   // AWS the revert of a change it never received, or, once a later operation
   // moved the record, aim this op's previous properties at that one's resource.
   if (op.replacementOrphaned !== undefined || replacementNeverSwapped(op, siblings)) {
-    // Delete-first, record unmoved: it names a resource the replacement removed.
+    // Delete-first, record unmoved: it names a resource the replacement
+    // removed. An op journaled with `oldDeletedBeforeCreate` re-creates above;
+    // only one without it (its stamp or orphan alone says so) gets here.
     return current.physicalId === op.physicalId &&
       (op.replacementOrphaned === 'delete-first' || replacedResourceDeleted(op, siblings))
       ? 'skip-failed-replaced-deleted'
@@ -149,18 +150,21 @@ export function classifyFailedOp(
 }
 
 /**
- * go-to-k/cdkd#6958: a failed UPDATE of a type a plain deploy replaces
- * delete-first, whose old resource the replacement deleted before the new
- * one's create failed, by whichever route. Its rollback re-creates the old
- * resource (a destroy's replay still skips it). Scoped by type: every other
- * type keeps the warned skip, whatever route deleted it first.
+ * go-to-k/cdkd#6958: a failed UPDATE whose replacement deleted the old
+ * resource before the new one's create failed. Its rollback re-creates the
+ * old resource (a destroy's replay still skips it), as CloudFormation's
+ * UPDATE_ROLLBACK does for a type it replaces delete-first.
+ * go-to-k/cdkd#7340: whatever the type. A create-first type gets here only
+ * through `--replace`'s delete-first fallback for a custom name, which
+ * CloudFormation refuses outright, keeping the old resource; re-creating it
+ * ends the rollback where CloudFormation's does, under the same name and
+ * pre-deploy properties (its data went with the delete `--replace` allowed).
  */
 export function recreatesDeletedOld(op: FailedOperation): boolean {
   return (
     op.changeType === 'UPDATE' &&
     op.oldDeletedBeforeCreate === true &&
-    op.previousState !== undefined &&
-    replacesDeleteFirst(op.previousState.resourceType, op.resourceType)
+    op.previousState !== undefined
   );
 }
 

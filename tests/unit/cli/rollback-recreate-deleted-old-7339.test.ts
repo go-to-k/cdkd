@@ -46,9 +46,10 @@ describe('failedOpsToReplay without --revert-failed (go-to-k/cdkd#7339)', () => 
     expect(failedOpsToReplay([deleteFirstUpdate({ oldDeletedBeforeCreate: false })], false)).toEqual([]);
   });
 
-  it('leaves a delete-first replacement of a type CloudFormation replaces create-first', () => {
+  // go-to-k/cdkd#7340: `--replace`'s delete-first fallback for a custom name.
+  it('selects a delete-first replacement of a type CloudFormation replaces create-first', () => {
     const op = deleteFirstUpdate({ resourceType: 'AWS::SQS::Queue', previousState: prev('AWS::SQS::Queue') });
-    expect(failedOpsToReplay([op], false)).toEqual([]);
+    expect(failedOpsToReplay([op], false)).toEqual([op]);
   });
 
   it('leaves a plain failed in-place update, as before', () => {

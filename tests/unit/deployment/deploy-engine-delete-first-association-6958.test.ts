@@ -416,12 +416,13 @@ describe('a gateway attachment or a route table association is replaced delete-f
     expect(classifyFailedOp(failedLink, records, journaledFailed[0]!)).toBe(
       'recreate-failed-replaced-deleted'
     );
-    // A type the deploy replaces delete-first only on request keeps its plan.
+    // go-to-k/cdkd#7340: a type the deploy replaces delete-first only on
+    // request re-creates too.
     const optIn = {
       ...failedLink,
       resourceType: ACL_ASSOCIATION,
       previousState: { ...failedLink.previousState!, resourceType: ACL_ASSOCIATION },
     };
-    expect(classifyFailedOp(optIn, records, [optIn])).not.toBe('recreate-failed-replaced-deleted');
+    expect(classifyFailedOp(optIn, records, [optIn])).toBe('recreate-failed-replaced-deleted');
   });
 });

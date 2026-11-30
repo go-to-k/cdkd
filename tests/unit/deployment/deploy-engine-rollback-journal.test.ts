@@ -3516,10 +3516,10 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       expect(ops.find((o) => o['changeType'] === 'UPDATE')).not.toHaveProperty('oldDeletedBeforeCreate');
     });
 
-    // The automatic rollback warns about the delete-first UPDATE itself and
-    // settles it with its orphan: no `--revert-failed` hint, which would only
-    // repeat that warning.
-    it('names no --revert-failed after warning about a delete-first replacement', async () => {
+    // The automatic rollback re-creates the old resource the delete-first
+    // UPDATE deleted (go-to-k/cdkd#7340) and settles it with its orphan: no
+    // `--revert-failed` hint, which would only repeat that attempt.
+    it('names no --revert-failed after re-creating a delete-first replacement', async () => {
       const { engine, provider } = replacingEngine(
         markCreatedBeforeFailure(new Error('x'), 'B', 'AWS::SQS::Queue', 'b-new'),
         { inPlace: true, noRollback: false }
@@ -3528,10 +3528,13 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
         Object.assign(new Error('update not supported'), { name: 'UnsupportedActionException' })
       );
       const warn = vi.mocked(getLogger().warn);
+      const info = vi.mocked(getLogger().info);
       warn.mockClear();
+      info.mockClear();
       await expect(engine.deploy(stackName, replaceTemplate())).rejects.toThrow();
+      const infoLines = info.mock.calls.map((c) => String(c[0]));
+      expect(infoLines.some((l) => l.includes('re-creating') && l.includes('its replacement deleted'))).toBe(true);
       const lines = warn.mock.calls.map((c) => String(c[0]));
-      expect(lines.some((l) => l.includes('its replacement deleted the old resource'))).toBe(true);
       expect(lines.some((l) => l.includes('--revert-failed'))).toBe(false);
     });
 
