@@ -3457,6 +3457,11 @@
       "scenarios": []
     },
     {
+      "name": "sns-sqs-policy-rename",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "sns-subscription-filter",
       "annotated": false,
       "scenarios": []
@@ -4822,6 +4827,7 @@
     "shared-stackname-multi-region",
     "sns-event-source",
     "sns-inline-subscription",
+    "sns-sqs-policy-rename",
     "sns-subscription-filter",
     "sns-subscription-update",
     "sns-topic-attr-removal",

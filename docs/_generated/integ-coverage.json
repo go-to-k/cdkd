@@ -10821,6 +10821,7 @@
         "sns-event-source",
         "sns-inline-subscription",
         "sns-sqs-event",
+        "sns-sqs-policy-rename",
         "sns-subscription-filter",
         "sns-subscription-update"
       ],
@@ -10855,6 +10856,9 @@
         ],
         "sns-sqs-event": [
           "literal"
+        ],
+        "sns-sqs-policy-rename": [
+          "l1"
         ],
         "sns-subscription-filter": [
           "literal"
@@ -10924,6 +10928,7 @@
         "sns-inline-subscription",
         "sns-pending-subscription",
         "sns-sqs-event",
+        "sns-sqs-policy-rename",
         "sns-subscription-filter",
         "sns-subscription-update",
         "sns-topic-attr-removal",
@@ -11128,6 +11133,9 @@
           "l1",
           "l2"
         ],
+        "sns-sqs-policy-rename": [
+          "l2"
+        ],
         "sns-subscription-filter": [
           "l2",
           "literal"
@@ -11191,7 +11199,8 @@
         "replaced-queue-topic-failed-rollback",
         "replacement-fanout",
         "s3-lifecycle",
-        "sns-sqs-event"
+        "sns-sqs-event",
+        "sns-sqs-policy-rename"
       ],
       "signals": {
         "codecommit": [
@@ -11227,6 +11236,9 @@
         "sns-sqs-event": [
           "l1",
           "l2"
+        ],
+        "sns-sqs-policy-rename": [
+          "l1"
         ]
       }
     },
@@ -11340,6 +11352,7 @@
         "sg-ingress-source-replacement",
         "sns-inline-subscription",
         "sns-sqs-event",
+        "sns-sqs-policy-rename",
         "sns-subscription-filter",
         "sns-subscription-update",
         "sqs-esm-max-concurrency",
@@ -11710,6 +11723,10 @@
           "l1",
           "l2"
         ],
+        "sns-sqs-policy-rename": [
+          "l1",
+          "l2"
+        ],
         "sns-subscription-filter": [
           "l2",
           "literal"
@@ -11751,6 +11768,7 @@
         "migrate-from-cfn",
         "replaced-queue-topic-failed-rollback",
         "secret-derived-immutable-names",
+        "sns-sqs-policy-rename",
         "sns-subscription-filter"
       ],
       "signals": {
@@ -11776,6 +11794,9 @@
         "secret-derived-immutable-names": [
           "l1",
           "literal"
+        ],
+        "sns-sqs-policy-rename": [
+          "l1"
         ],
         "sns-subscription-filter": [
           "l1",

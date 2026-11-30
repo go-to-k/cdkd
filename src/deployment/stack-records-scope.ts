@@ -28,6 +28,11 @@ import { shouldRetainResource, type ResourceState } from '../types/state.js';
  *   `AWS::IAM::ManagedPolicy` provider asks the same of the principals it
  *   attaches to or detaches from (go-to-k/cdkd#6722). These are the only
  *   readers a `cdkd drift --revert` reaches (go-to-k/cdkd#6734).
+ * - `AWS::SNS::Subscription`, `AWS::SNS::TopicPolicy` and
+ *   `AWS::SQS::QueuePolicy` deletes (`provisioning/surviving-holders.ts`,
+ *   go-to-k/cdkd#7371): a construct renamed leaves two records of ONE
+ *   subscription ARN, or of one queue's / topic's policy, and the delete of
+ *   either leaves what a surviving record holds.
  * - `AWS::IAM::Role` / `AWS::IAM::Group` deletes that may strip their holders
  *   (`stack-own-holders.ts`, go-to-k/cdkd#6808): the stack's own instance
  *   profiles and member users, the only holders they remove.

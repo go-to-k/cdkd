@@ -41,6 +41,8 @@ import { markRedactedCause } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
 import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
+import { otherSurvivingRecordsOfType, sharedPolicyTarget } from '../surviving-holders.js';
+import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import {
   declaredPolicyDocument,
   OWN_WRITE_REREAD_DELAYS_MS,
@@ -64,6 +66,13 @@ export const QUEUE_POLICY_UNRESOLVED_DOCUMENT_SKIP_REASON =
  */
 export const QUEUE_POLICY_MISMATCH_LEFT_REASON =
   'a queue it wrote carries a policy that does not match the document it attempted, so that queue was not cleared';
+/**
+ * go-to-k/cdkd#7371: the skip reason when another surviving QueuePolicy record
+ * of the stack holds a queue this one wrote, and its document (redacted)
+ * cannot be put back.
+ */
+export const QUEUE_POLICY_SHARED_QUEUE_SKIP_REASON =
+  "another QueuePolicy of this stack also wrote a queue it holds, and its document is redacted or differs from another holder's, so that queue was left as it is";
 export const QUEUE_POLICY_NOT_COMPARED_LEFT_REASON =
   'the document it attempted is missing, masked, or references a secret that does not exist or cannot be used, so none of its queues was cleared';
 
@@ -324,12 +333,30 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       );
     }
 
+    // go-to-k/cdkd#7371: a queue another surviving QueuePolicy of the stack
+    // wrote (a construct renamed: its new logical id was created before this
+    // old one is deleted) carries ONE policy, which clearing would strip from
+    // that record too.
+    let conflict = false;
     // go-to-k/cdkd#4946: set once a queue's policy is cleared, so a refusal on a
     // later one is never read as a whole survivor: the policy is then on only
     // some of its queues.
     let clearedAny = false;
     for (const queueUrl of queueUrls) {
       try {
+        const shared = await this.settleSharedQueue(
+          queueUrl,
+          logicalId,
+          resourceType,
+          properties?.['PolicyDocument'],
+          context
+        );
+        if (shared === 'conflict') {
+          conflict = true;
+          continue;
+        }
+        if (shared === 'restored') clearedAny = true;
+        if (shared !== 'clear') continue;
         await this.clearQueuePolicy(queueUrl, resourceType, logicalId, context?.expectedRegion);
         clearedAny = true;
       } catch (error) {
@@ -349,6 +376,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       }
     }
 
+    if (conflict) return { outcome: 'skipped', reason: QUEUE_POLICY_SHARED_QUEUE_SKIP_REASON };
     this.logger.debug(`Successfully deleted SQS queue policy ${logicalId}`);
   }
 
@@ -439,6 +467,20 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     let unreadable = false;
     let mismatched = false;
     for (const queueUrl of named) {
+      // go-to-k/cdkd#7371: the failed create of a renamed construct wrote the
+      // queue another surviving record holds.
+      const shared = await this.settleSharedQueue(
+        queueUrl,
+        logicalId,
+        resourceType,
+        attempted.document,
+        context
+      );
+      if (shared === 'conflict') {
+        mismatched = true;
+        continue;
+      }
+      if (shared !== 'clear') continue;
       if (fresh.has(queueUrl)) {
         mismatched = true;
         this.logger.warn(
@@ -542,6 +584,63 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
   }
 
   /**
+   * go-to-k/cdkd#7371: what to do with `queueUrl` when another surviving
+   * QueuePolicy record of the stack wrote it too (`sharedPolicyTarget`).
+   * `clear`: no holder, the caller clears it. `left`: the queue is the
+   * holder's (same document, or written this deploy). `restored`: it was put
+   * back to the holder's recorded document. `conflict`: the holder's document
+   * is redacted, or holders disagree, so nothing was written; a warning names
+   * the remedy.
+   */
+  private async settleSharedQueue(
+    queueUrl: string,
+    logicalId: string,
+    resourceType: string,
+    deletedDocument: unknown,
+    context: DeleteContext | undefined
+  ): Promise<'clear' | 'left' | 'restored' | 'conflict'> {
+    const holders = otherSurvivingRecordsOfType(resourceType, logicalId);
+    if (holders.length === 0) return 'clear';
+    const shared = sharedPolicyTarget({
+      target: queueUrl,
+      holders,
+      written: (record) =>
+        typeof record.physicalId === 'string'
+          ? recordedQueues(record.physicalId, record.attributes)
+          : [],
+      deletedDocument,
+      partition: queuePartition(queueUrl, await this.sqsClient.config.region()),
+    });
+    switch (shared.kind) {
+      case 'clear':
+        return 'clear';
+      case 'leave':
+        this.logger.info(
+          safeMsg`SQS queue policy ${logicalId}: queue ${queueUrl} is also held by ${shared.holder} of this stack, so its policy was left in place`
+        );
+        return 'left';
+      case 'restore':
+        await this.clearQueuePolicy(
+          queueUrl,
+          resourceType,
+          logicalId,
+          context?.expectedRegion,
+          'not-found',
+          serializeResourcePolicy(shared.document, resourceType, shared.holder) ?? ''
+        );
+        this.logger.info(
+          safeMsg`SQS queue policy ${logicalId}: queue ${queueUrl} is also held by ${shared.holder} of this stack, so its policy was put back to the one ${shared.holder} declares`
+        );
+        return 'restored';
+      case 'conflict':
+        this.logger.warn(
+          safeMsg`SQS queue policy ${logicalId}: queue ${queueUrl} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the queue was neither cleared nor put back: set it to what this stack declares by hand, then drop this record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+        );
+        return 'conflict';
+    }
+  }
+
+  /**
    * Remove the policy from one queue by setting it to empty. A queue that is
    * gone has no policy left to remove (after the recorded-region check).
    */
@@ -550,14 +649,16 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     resourceType: string,
     logicalId: string,
     expectedRegion: string | undefined,
-    phase: RegionCheckPhase = 'not-found'
+    phase: RegionCheckPhase = 'not-found',
+    /** go-to-k/cdkd#7371: a surviving holder's document to put back instead. */
+    policy = ''
   ): Promise<void> {
     try {
       await this.sqsClient.send(
         new SetQueueAttributesCommand({
           QueueUrl: queueUrl,
           Attributes: {
-            Policy: '',
+            Policy: policy,
           },
         })
       );

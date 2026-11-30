@@ -37,6 +37,7 @@ import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import { markNonRetryable, markRedactedCause } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
+import { otherSurvivingRecordsOfType, sharedPolicyTarget } from '../surviving-holders.js';
 import {
   defaultTopicPolicy,
   defaultTopicPolicyOrThrow,
@@ -66,6 +67,13 @@ export const TOPIC_POLICY_UNRESOLVED_DOCUMENT_SKIP_REASON =
  */
 export const TOPIC_POLICY_MISMATCH_LEFT_REASON =
   'a topic it wrote carries a policy that does not match the document it attempted, so that topic was not reset';
+/**
+ * go-to-k/cdkd#7371: the skip reason when another surviving TopicPolicy record
+ * of the stack holds a topic this one wrote, and its document (redacted)
+ * cannot be put back.
+ */
+export const TOPIC_POLICY_SHARED_TOPIC_SKIP_REASON =
+  "another TopicPolicy of this stack also wrote a topic it holds, and its document is redacted or differs from another holder's, so that topic was left as it is";
 export const TOPIC_POLICY_NOT_COMPARED_LEFT_REASON =
   'the document it attempted is missing, masked, or references a secret that does not exist or cannot be used, so none of its topics was reset';
 
@@ -344,12 +352,30 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       );
     }
 
+    // go-to-k/cdkd#7371: a topic another surviving TopicPolicy of the stack
+    // wrote (a construct renamed: its new logical id was created before this
+    // old one is deleted) carries ONE policy, which resetting would strip from
+    // that record too.
+    let conflict = false;
     // go-to-k/cdkd#4946: set once a topic's policy is cleared, so a refusal on a
     // later one is never read as a whole survivor: the policy is then on only
     // some of its topics.
     let clearedAny = false;
     for (const topicArn of topicArns) {
       try {
+        const shared = await this.settleSharedTopic(
+          topicArn,
+          logicalId,
+          resourceType,
+          properties?.['PolicyDocument'],
+          context
+        );
+        if (shared === 'conflict') {
+          conflict = true;
+          continue;
+        }
+        if (shared === 'restored') clearedAny = true;
+        if (shared !== 'clear') continue;
         await this.resetTopicPolicy(topicArn, resourceType, logicalId, context?.expectedRegion);
         clearedAny = true;
       } catch (error) {
@@ -369,6 +395,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       }
     }
 
+    if (conflict) return { outcome: 'skipped', reason: TOPIC_POLICY_SHARED_TOPIC_SKIP_REASON };
     this.logger.debug(`Successfully deleted SNS topic policy ${logicalId}`);
   }
 
@@ -461,6 +488,20 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     let unreadable = false;
     let mismatched = false;
     for (const topicArn of named) {
+      // go-to-k/cdkd#7371: the failed create of a renamed construct wrote the
+      // topic another surviving record holds.
+      const shared = await this.settleSharedTopic(
+        topicArn,
+        logicalId,
+        resourceType,
+        attempted.document,
+        context
+      );
+      if (shared === 'conflict') {
+        mismatched = true;
+        continue;
+      }
+      if (shared !== 'clear') continue;
       if (fresh.has(topicArn)) {
         mismatched = true;
         this.logger.warn(
@@ -573,6 +614,64 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
   }
 
   /**
+   * go-to-k/cdkd#7371: what to do with `topicArn` when another surviving
+   * TopicPolicy record of the stack wrote it too (`sharedPolicyTarget`).
+   * `clear`: no holder, the caller resets it. `left`: the topic is the
+   * holder's (same document, or written this deploy). `restored`: it was put
+   * back to the holder's recorded document. `conflict`: the holder's document
+   * is redacted, or holders disagree, so nothing was written; a warning names
+   * the remedy.
+   */
+  private async settleSharedTopic(
+    topicArn: string,
+    logicalId: string,
+    resourceType: string,
+    deletedDocument: unknown,
+    context: DeleteContext | undefined
+  ): Promise<'clear' | 'left' | 'restored' | 'conflict'> {
+    const holders = otherSurvivingRecordsOfType(resourceType, logicalId);
+    if (holders.length === 0) return 'clear';
+    const shared = sharedPolicyTarget({
+      target: topicArn,
+      holders,
+      written: (record) =>
+        typeof record.physicalId === 'string'
+          ? splitTopicArns(record.physicalId).filter((arn) => isSnsTopicArn(arn))
+          : [],
+      deletedDocument,
+      partition: arnPartition(topicArn),
+    });
+    switch (shared.kind) {
+      case 'clear':
+        return 'clear';
+      case 'leave':
+        this.logger.info(
+          safeMsg`SNS topic policy ${logicalId}: topic ${topicArn} is also held by ${shared.holder} of this stack, so its policy was left in place`
+        );
+        return 'left';
+      case 'restore':
+        await this.resetTopicPolicy(
+          topicArn,
+          resourceType,
+          logicalId,
+          context?.expectedRegion,
+          'not-found',
+          undefined,
+          serializeResourcePolicy(shared.document, resourceType, shared.holder)
+        );
+        this.logger.info(
+          safeMsg`SNS topic policy ${logicalId}: topic ${topicArn} is also held by ${shared.holder} of this stack, so its policy was put back to the one ${shared.holder} declares`
+        );
+        return 'restored';
+      case 'conflict':
+        this.logger.warn(
+          safeMsg`SNS topic policy ${logicalId}: topic ${topicArn} was also written by ${shared.holder} of this stack, whose recorded document is redacted or differs from another holder's, so the topic was neither reset nor put back: set it to what this stack declares by hand, then drop this record with ${stateOrphanRecordRemedy(context, logicalId)}.`
+        );
+        return 'conflict';
+    }
+  }
+
+  /**
    * Remove this policy from one topic by writing the topic's default policy
    * ({@link defaultTopicPolicy}). A topic that is gone (`NotFound`) has no
    * policy left to remove, after the recorded-region check. Any other error
@@ -585,9 +684,11 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     logicalId: string,
     expectedRegion: string | undefined,
     phase: RegionCheckPhase = 'not-found',
-    mask: (text: string) => string = (t) => t
+    mask: (text: string) => string = (t) => t,
+    /** go-to-k/cdkd#7371: a surviving holder's document to put back instead. */
+    policy?: string
   ): Promise<void> {
-    const defaultPolicy = defaultTopicPolicy(topicArn);
+    const defaultPolicy = policy ?? defaultTopicPolicy(topicArn);
     if (defaultPolicy === undefined) {
       throw new ProvisioningError(
         `Cannot remove SNS topic policy ${logicalId} from ${topicArn}: not an SNS topic ARN`,
