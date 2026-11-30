@@ -1771,11 +1771,24 @@ describe('cdkd import', () => {
      * from it (blocked: it reads a resource no template declares), and a row
      * reading it on both sides, bound to its `Default`.
      */
-    function setup(dir: string, rowValue: unknown, grandchild = false, goneFails = false): void {
-      const leafSynth = {
-        Parameters: { Fed: { Type: 'String', Default: 'bound-default' } },
-        Resources: { Sink: ssm({ Ref: 'Fed' }), Both: ssm({ 'Fn::Sub': 'x-${Fed}' }) },
-      };
+    interface SetupOptions {
+      grandchild?: boolean;
+      goneFails?: boolean;
+      /** The DEPLOYED parent rows pass a plain value: only the code passes the secret. */
+      deployedPlain?: boolean;
+      /** The parent row's whole `Parameters`, in place of `{ Fed: rowValue }`. */
+      rowParameters?: unknown;
+      /** The code dropped `Fed` and every read of it; only the deployed child declares it. */
+      synthDropsFed?: boolean;
+    }
+    function setup(dir: string, rowValue: unknown, options: SetupOptions = {}): void {
+      const { grandchild = false, goneFails = false, deployedPlain = false } = options;
+      const leafSynth = options.synthDropsFed
+        ? { Resources: { Sink: ssm('static') } }
+        : {
+            Parameters: { Fed: { Type: 'String', Default: 'bound-default' } },
+            Resources: { Sink: ssm({ Ref: 'Fed' }), Both: ssm({ 'Fn::Sub': 'x-${Fed}' }) },
+          };
       const leafDeployed = {
         Parameters: { Fed: { Type: 'String', Default: 'bound-default' } },
         Resources: {
@@ -1795,24 +1808,27 @@ describe('cdkd import', () => {
         Properties: { TemplateURL: 'u', Parameters: parameters },
       });
       const grandTemplatePath = join(dir, 'Grand.nested.template.json');
-      const childSynth = grandchild
-        ? {
-            Parameters: { Fed: { Type: 'String' } },
-            Resources: {
-              Grand: {
-                ...nestedRow({ Fed: { Ref: 'Fed' } }),
-                Metadata: { 'aws:asset:path': 'Grand.nested.template.json' },
-              },
-            },
-          }
-        : leafSynth;
+      const childWith = (fed: unknown) => ({
+        Parameters: { Fed: { Type: 'String' } },
+        Resources: {
+          Grand: {
+            ...nestedRow({ Fed: fed }),
+            Metadata: { 'aws:asset:path': 'Grand.nested.template.json' },
+          },
+        },
+      });
+      const childSynth = grandchild ? childWith({ Ref: 'Fed' }) : leafSynth;
+      const childDeployed = childWith(deployedPlain ? 'plain-value' : { Ref: 'Fed' });
       const childTemplatePath = join(dir, 'Child.nested.template.json');
       writeFileSync(childTemplatePath, JSON.stringify(childSynth));
       if (grandchild) writeFileSync(grandTemplatePath, JSON.stringify(leafSynth));
-      const parentTemplate = {
-        ...template({ Child: nestedRow({ Fed: rowValue }) }),
-        Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'root-default' } },
-      } as CloudFormationTemplate;
+      const parentWith = (parameters: unknown) =>
+        ({
+          ...template({ Child: nestedRow(parameters) }),
+          Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'root-default' } },
+        }) as CloudFormationTemplate;
+      const parentTemplate = parentWith(options.rowParameters ?? { Fed: rowValue });
+      const parentDeployed = deployedPlain ? parentWith({ Fed: 'plain-value' }) : parentTemplate;
       mockSynthesize.mockResolvedValue({
         stacks: [{ ...stackInfo('P', parentTemplate), nestedTemplates: { Child: childTemplatePath } }],
       });
@@ -1853,8 +1869,8 @@ describe('cdkd import', () => {
       });
       mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) => {
         if (args[1] === (grandchild ? grandArn : childArn)) return leafDeployed;
-        if (args[1] === childArn) return childSynth;
-        return parentTemplate;
+        if (args[1] === childArn) return childDeployed;
+        return parentDeployed;
       });
       mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: false });
     }
@@ -1893,6 +1909,9 @@ describe('cdkd import', () => {
         // The positional arm: the bound value is masked at its position.
         expect(child['Both']!['properties']).toEqual({ Name: '/n', Type: 'String', Value: '***' });
         expect(child['Both']!['noEchoLeaves']).toEqual([['Value']]);
+        // The nested row records no `Outputs.<Key>`: the import's positional
+        // arm keeps the deploy's attribute rule only while this holds.
+        expect(lastSaved('P')['Child']!['attributes'] ?? {}).toEqual({});
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -1901,7 +1920,7 @@ describe('cdkd import', () => {
     it('keeps the overlay refused, and the failed import\'s text masked, when an adoptable removed row fails to import', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7449-fails-'));
       try {
-        setup(dir, { Ref: 'Pw' }, false, true);
+        setup(dir, { Ref: 'Pw' }, { goneFails: true });
         await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
         const child = lastSaved('P~Child');
         expect(JSON.stringify(child)).not.toContain(SECRET);
@@ -1913,10 +1932,39 @@ describe('cdkd import', () => {
       }
     });
 
-    it('carries the parent-fed parameter to a grandchild', async () => {
+    it('treats it as NoEcho when only the code passes the secret, the deployed parent rows a plain value', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7449-synth-only-'));
+      try {
+        setup(dir, { Ref: 'Pw' }, { deployedPlain: true });
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        const child = lastSaved('P~Child');
+        expect(JSON.stringify(child)).not.toContain(SECRET);
+        expect(printed()).not.toContain(SECRET);
+        expect(child['Both']!['noEchoLeaves']).toEqual([['Value']]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("masks a removed row's id named from a parameter only the deployed child declares, the row's Parameters built by an intrinsic", async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7449-intrinsic-'));
+      try {
+        setup(dir, undefined, {
+          synthDropsFed: true,
+          rowParameters: { 'Fn::If': ['C', { Fed: { Ref: 'Pw' } }, { Fed: 'x' }] },
+        });
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        expect(printed()).toContain('Gone');
+        expect(printed()).not.toContain(SECRET);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it.each([false, true])('carries the parent-fed parameter to a grandchild (deployed rows plain: %s)', async (deployedPlain) => {
       const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7449-grand-'));
       try {
-        setup(dir, { Ref: 'Pw' }, true);
+        setup(dir, { Ref: 'Pw' }, { grandchild: true, deployedPlain });
         await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
         const grand = lastSaved('P~Child~Grand');
         expect(JSON.stringify(grand)).not.toContain(SECRET);

@@ -98,6 +98,7 @@ describe('the child parameters a parent row fills from a secret source (#7449)',
       fed(row({ 'Fn::If': ['C', { A: 'x' }, { B: 'y' }] }), undefined, new Set(), [child, deployedChild])
     ).toEqual(['A', 'B']);
     expect(fed(row('not-a-map'), undefined, new Set(), [child])).toEqual(['A']);
+    expect(fed(row({ Ref: 'Open' }), undefined, new Set(), [child])).toEqual(['A']);
   });
 
   it('reads nothing from a row without Parameters, or no row', () => {
@@ -122,10 +123,22 @@ describe('the child parameters a parent row fills from a secret source (#7449)',
  * than the migration's fail-closed one (#7449's second half): at import a
  * custom resource records no attributes (its `import` answers `{}`) and a
  * nested-stack row records no `Outputs.<Key>`, so a position reading either
- * holds no attribute value to mask. If an import starts recording one, this
- * fails, and the positional arm needs the fail-closed set.
+ * holds no attribute value to mask. The custom resource's import is pinned
+ * here and the nested row's record in `import.test.ts` (#7449 describe): if
+ * either starts recording one, those fail, and the positional arm needs the
+ * fail-closed set.
  */
 describe('a position reading a custom resource or nested-stack attribute at import (#7449)', () => {
+  it("a custom resource's import records no attribute", async () => {
+    const { importImpl } = await import(
+      '../../../src/provisioning/providers/custom-resource/response.js'
+    );
+    const result = await importImpl.call({} as never, {
+      knownPhysicalId: 'cr-id',
+    } as never);
+    expect(result).toEqual({ physicalId: 'cr-id', attributes: {} });
+  });
+
   it('holds no attribute value', async () => {
     const template = tpl({
       Cr: { Type: 'Custom::X', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
