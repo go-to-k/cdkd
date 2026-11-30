@@ -2,6 +2,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   DescribeTableCommand,
   DescribeTimeToLiveCommand,
+  type GlobalSecondaryIndexDescription,
   ListTagsOfResourceCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-dynamodb';
@@ -19,6 +20,7 @@ import {
 } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { injectiveKey } from '../../../state/record-keys.js';
+import { readReplicaIndexReadCapacity } from './replica-index-capacity.js';
 import {
   isTableName,
   projectNamed,
@@ -408,6 +410,15 @@ export async function readCurrentState(
     if (billingMode) {
       result['BillingMode'] = billingMode;
     }
+    // go-to-k/cdkd#7460: DynamoDB reports no `BillingModeSummary` for a table
+    // created PROVISIONED (the reading `update()` takes, `update-plan.ts`), so
+    // the strict read of an unsettled name takes an absent summary as
+    // PROVISIONED. Without it that read never reported the capacity `update()`
+    // sent, the name never settled, and every deploy re-sent it. The plain
+    // read keeps the reported mode only: the baselines it has written carry
+    // no capacity for such a table, and reading it there would be drift.
+    const provisionedFor = (key: string): boolean =>
+      billingMode === 'PROVISIONED' || (billingMode === undefined && strictFor(key));
 
     // Type-discriminator-gated: LSI placeholder. AWS omits it when there
     // are none; an empty-array placeholder would round-trip as "remove all
@@ -542,6 +553,7 @@ export async function readCurrentState(
           let disassociationProtection: boolean | undefined;
           let streamArn: string | undefined;
           let regionalRead: number | undefined;
+          let regionalIndexes: GlobalSecondaryIndexDescription[] | undefined;
           if (isLocal) {
             regionalRead = table.ProvisionedThroughput?.ReadCapacityUnits;
             protection = table.DeletionProtectionEnabled;
@@ -553,6 +565,7 @@ export async function readCurrentState(
                 new DescribeTableCommand({ TableName: tableNameForSubs })
               );
               regionalRead = regional.Table?.ProvisionedThroughput?.ReadCapacityUnits;
+              regionalIndexes = regional.Table?.GlobalSecondaryIndexes;
               protection = regional.Table?.DeletionProtectionEnabled;
               disassociationProtection = regional.Table?.DisassociationProtectionEnabled;
               streamArn = regional.Table?.LatestStreamArn;
@@ -652,7 +665,7 @@ export async function readCurrentState(
           // behavior for non-autoscaled replicas), and only the strict read
           // of an unsettled `Replicas` reports the flat read below, from the
           // region's own `DescribeTable`.
-          if (billingMode === 'PROVISIONED') {
+          if (provisionedFor('Replicas')) {
             const replicaAutoScalingClient = isLocal
               ? undefined
               : this.getRegionalAutoScalingClient(regionLabel);
@@ -672,6 +685,19 @@ export async function readCurrentState(
               // sent, or it never settles and every deploy sends it again. Only
               // there: the plain read stays free of a value drift would compare.
               entry['ReadProvisionedThroughputSettings'] = { ReadCapacityUnits: regionalRead };
+            }
+            // go-to-k/cdkd#7460: and a cross-region replica's index read
+            // overrides, for the same reason (the local replica's come from
+            // the GSI read below).
+            if (!isLocal && strictFor('Replicas')) {
+              const indexReads = await readReplicaIndexReadCapacity.call(
+                this,
+                tableNameForSubs,
+                regionalIndexes,
+                replicaAutoScalingClient,
+                served
+              );
+              if (indexReads) entry['GlobalSecondaryIndexes'] = indexReads;
             }
           }
           return entry;
@@ -744,7 +770,7 @@ export async function readCurrentState(
         }
 
         const replicaEntry: Record<string, unknown> = { IndexName: gsi.IndexName };
-        if (billingMode === 'PROVISIONED') {
+        if (provisionedFor('GlobalSecondaryIndexes')) {
           // Same two sub-shapes as the table-level write settings, and the
           // same reason they are mutually exclusive: when auto-scaling owns
           // the dimension the template carries the settings block, and
@@ -765,6 +791,8 @@ export async function readCurrentState(
               WriteCapacityUnits: gsi.ProvisionedThroughput.WriteCapacityUnits,
             };
           }
+        }
+        if (provisionedFor('Replicas')) {
           // READ capacity lives on the local REPLICA's index entry, not on
           // the top-level GSI — the shape #1387 established. Reverse-mapping
           // it to the top level would fire drift against every CDK-authored
@@ -784,7 +812,8 @@ export async function readCurrentState(
               ReadCapacityUnits: gsi.ProvisionedThroughput.ReadCapacityUnits,
             };
           }
-        } else {
+        }
+        if (billingMode !== 'PROVISIONED') {
           // On-demand ceilings split the same write-here / read-on-the-
           // replica way. A CLEARED ceiling reads back as ABSENCE, never as
           // the `-1` reset sentinel (live-verified, #1423 / #1434), so an
@@ -847,7 +876,7 @@ export async function readCurrentState(
     // PAY_PER_REQUEST tables emit `{}` so a template that adds the key
     // after a BillingMode flip registers as drift, without committing
     // to either sub-shape on an on-demand table.
-    if (billingMode === 'PROVISIONED') {
+    if (provisionedFor('WriteProvisionedThroughputSettings')) {
       const autoScaling = await this.readAutoScalingSettings(
         tableNameForSubs,
         'dynamodb:table:WriteCapacityUnits'

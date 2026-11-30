@@ -5,6 +5,7 @@ import {
   UpdateTimeToLiveCommand,
   type AttributeDefinition,
   type GlobalSecondaryIndex,
+  type GlobalSecondaryIndexDescription,
   type GlobalSecondaryIndexUpdate,
   type OnDemandThroughput,
   type TimeToLiveDescription,
@@ -27,6 +28,7 @@ import {
   replicationImpliedStreamSpecification,
 } from './capacity.js';
 import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
+import { liveCapacityAlreadyMatches } from '../dynamodb-table/capacity.js';
 import { toSdkGlobalSecondaryIndexes, collectRawOnDemandDeclarations } from './gsi.js';
 import {
   collectUncomparableCapacityGsiNames,
@@ -410,7 +412,21 @@ export async function updatePhaseIndexes(
     if (Object.keys(onDemand).length > 0) update.OnDemandThroughput = onDemand;
     // Provisioned capacity on a flip is step 4's job, so only a real
     // same-billing-mode edit sends it from here.
-    if (!billingFlipped && gsi.ProvisionedThroughput) {
+    // go-to-k/cdkd#7460: and only when AWS does not already hold it. DynamoDB
+    // refuses an index throughput Update equal to the current value ("The
+    // provisioned throughput for the index X will not change"), which failed
+    // the deploy and its rollback whenever the previous side disagreed with a
+    // live index that already matched the template (the `AWS::DynamoDB::Table`
+    // twin, go-to-k/cdkd#1630).
+    const capacityAlreadyLive =
+      gsi.ProvisionedThroughput !== undefined &&
+      liveBillingMode === 'PROVISIONED' &&
+      liveCapacityAlreadyMatches(
+        liveIndexDescription(describeResp.Table?.GlobalSecondaryIndexes, gsi.IndexName)
+          ?.ProvisionedThroughput,
+        gsi.ProvisionedThroughput
+      );
+    if (!billingFlipped && gsi.ProvisionedThroughput && !capacityAlreadyLive) {
       update.ProvisionedThroughput = gsi.ProvisionedThroughput;
     }
     // `WarmThroughput` is billing-mode independent, so a flip must not
@@ -458,7 +474,16 @@ export async function updatePhaseIndexes(
       // on top would be flatly wrong — nothing immutable changed, and
       // recreating the index would not raise a warm throughput AWS itself
       // grew.
-      if (!billingFlipped && unresolvedMembers.length === 0 && !warmDecreaseRefused) {
+      if (
+        !billingFlipped &&
+        unresolvedMembers.length === 0 &&
+        !warmDecreaseRefused &&
+        !(
+          capacityAlreadyLive &&
+          deepEqual(previousSdk?.KeySchema, gsi.KeySchema) &&
+          deepEqual(previousSdk?.Projection, gsi.Projection)
+        )
+      ) {
         warn(
           // The index NAME is a resolved property value, masked raw so it
           // reaches the WHOLE-VALUE arm at any length (issue #1997).
@@ -757,4 +782,12 @@ export async function updatePhaseIndexes(
     },
     ...(effectiveProperties && { effectiveProperties }),
   };
+}
+
+/** The live description of index `name` (go-to-k/cdkd#7460). */
+function liveIndexDescription(
+  live: readonly GlobalSecondaryIndexDescription[] | undefined,
+  name: string
+): GlobalSecondaryIndexDescription | undefined {
+  return live?.find((index) => index.IndexName === name);
 }
