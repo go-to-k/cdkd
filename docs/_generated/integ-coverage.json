@@ -2078,6 +2078,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
@@ -2391,6 +2392,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-minted-id-survivor": [
+          "l2"
+        ],
         "rollback-replay-effective-props": [
           "l1"
         ],
@@ -2529,6 +2533,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
@@ -2825,6 +2830,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-minted-id-survivor": [
+          "l2"
+        ],
         "rollback-skip-delete-first": [
           "l2"
         ],
@@ -3001,6 +3009,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
@@ -3307,6 +3316,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-minted-id-survivor": [
+          "l2"
+        ],
         "rollback-replay-effective-props": [
           "l1"
         ],
@@ -3445,6 +3457,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
@@ -3755,6 +3768,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-minted-id-survivor": [
+          "l2"
+        ],
         "rollback-replay-effective-props": [
           "l1"
         ],
@@ -3854,6 +3870,7 @@
         "remove-protection",
         "remove-protection-journaled-orphan",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
@@ -4044,6 +4061,9 @@
           "literal"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-minted-id-survivor": [
           "l2"
         ],
         "rollback-replay-effective-props": [
@@ -4253,6 +4273,7 @@
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
         "sagemaker-domain-vpc",
         "sg-circular-dependency",
@@ -4611,6 +4632,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-minted-id-survivor": [
+          "l2"
+        ],
         "rollback-skip-delete-first": [
           "l2"
         ],
@@ -4766,6 +4790,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
@@ -5064,6 +5089,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-minted-id-survivor": [
+          "l2"
+        ],
         "rollback-skip-delete-first": [
           "l2"
         ],
@@ -5218,6 +5246,7 @@
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
         "sagemaker-domain-vpc",
@@ -5608,6 +5637,9 @@
         "rollback-failure-injection": [
           "l2"
         ],
+        "rollback-minted-id-survivor": [
+          "l2"
+        ],
         "rollback-replay-effective-props": [
           "l1"
         ],
@@ -5784,6 +5816,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
         "sg-circular-dependency",
@@ -6098,6 +6131,9 @@
           "l2"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-minted-id-survivor": [
           "l2"
         ],
         "rollback-replay-effective-props": [
@@ -11962,6 +11998,7 @@
         "rollback-command",
         "rollback-cross-region-secret",
         "rollback-failure-injection",
+        "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
         "rollback-replacement-retain",
         "s3-directory-bucket",
@@ -12398,6 +12435,9 @@
         ],
         "rollback-failure-injection": [
           "l2"
+        ],
+        "rollback-minted-id-survivor": [
+          "literal"
         ],
         "rollback-nested-cross-region-secret": [
           "l1",

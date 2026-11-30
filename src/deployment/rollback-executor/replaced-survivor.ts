@@ -18,7 +18,10 @@ import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import { withReplayDeletePrinting, type ReplayOpScope } from './replay-scope.js';
 import { resolveReplacementOldType } from './plan/classify.js';
 import type { CompletedOperation, RollbackExecutorContext } from './types.js';
-import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../recorded-identity-attributes.js';
+import {
+  physicalIdIsIdentity,
+  SURVIVOR_IDENTITY_ATTRIBUTES,
+} from '../recorded-identity-attributes.js';
 import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 
@@ -429,6 +432,8 @@ async function identityVerdict(
 ): Promise<
   'exists' | 'gone' | 'foreign' | 'identity-unverified' | 'identity-uncompared' | 'identity-unread'
 > {
+  // go-to-k/cdkd#7378: the id the existence read found IS the identity.
+  if (physicalIdIsIdentity(oldType, physicalId)) return 'exists';
   const held = recordedIdentityValue(oldType, s.op.previousState?.attributes);
   if (held.kind === 'no-attribute' || held.kind === 'not-recorded') return 'identity-unverified';
   // A masked or secret-reference value is no id (`recordedIdentityId`, the
