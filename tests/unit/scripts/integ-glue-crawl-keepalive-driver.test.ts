@@ -61,6 +61,9 @@ function withSandbox<T>(fn: (dir: string, run: (body: string) => number | null) 
         // in flight and the crawl has settled to READY: the window in which a
         // restart would re-start a crawl the provider just stopped.
         `  get-crawler)\n` +
+        // With slow-read present, a read takes 2 s and records when it ends:
+        // an in-flight call that stop_crawl_driver must let finish.
+        `    if [ -e "$D/slow-read" ]; then sleep 2; echo done >>"$D/reads-done"; fi\n` +
         `    if [ -e "$D/delete-on-read" ]; then\n` +
         `      rm -f "$D/delete-on-read"; echo READY >"$D/state"\n` +
         `      echo ${JSON.stringify(`[GlueCrawlerProvider] ${DELETE_LINE}`)} >>"$D/log"\n` +
@@ -84,6 +87,7 @@ function withSandbox<T>(fn: (dir: string, run: (body: string) => number | null) 
           `D=${JSON.stringify(dir)}\n` +
           `${extractFunction('crawl_keepalive_driver')}\n` +
           `${extractFunction('crawl_driver_should_end')}\n` +
+          `${extractFunction('stop_crawl_driver')}\n` +
           body
       );
       return spawnSync('bash', [harness], {
@@ -185,6 +189,31 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
         expect(ev.some((l) => / READY after-delete$/.test(l))).toBe(true);
         expect(ev.some((l) => / delete-reached$/.test(l))).toBe(true);
         expect(ev.at(-1)).toBe('last-read none none');
+      }),
+    60_000
+  );
+
+  it(
+    "stop_crawl_driver lets an in-flight aws call finish, then reaps the driver",
+    () =>
+      withSandbox((dir, run) => {
+        // The hook is in the log and every read takes 2 s, so the stop lands
+        // mid-call: a plain kill would orphan that call's process.
+        writeFileSync(join(dir, 'log'), `x ${HOOK}...\n`);
+        writeFileSync(join(dir, 'state'), 'RUNNING\n');
+        writeFileSync(join(dir, 'slow-read'), '');
+        const rc = run(
+          `CRAWL_STOP="$D/stop"\n` +
+            `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" &\n` +
+            `CRAWL_DRIVER_PID=$!; echo "$CRAWL_DRIVER_PID" >"$D/pid"\n` +
+            `sleep 1; stop_crawl_driver\n` +
+            `if kill -0 "$CRAWL_DRIVER_PID" 2>/dev/null; then echo 'driver alive after stop' >&2; exit 3; fi\n`
+        );
+        expect(rc).toBe(0);
+        // The call in flight at the stop finished before stop_crawl_driver
+        // returned, and the driver then ended through the stop file.
+        expect(existsSync(join(dir, 'reads-done'))).toBe(true);
+        expect(events(dir).at(-1)).toMatch(/ stopped$/);
       }),
     60_000
   );

@@ -1284,6 +1284,12 @@ if ! grep -qF "${CRAWLER_STOP_NEEDLE}" <<<"${DESTROY_PLAIN}"; then
   CRAWL_LAST_READ="$(grep -E '^last-read ' "${CRAWL_EVENTS}" | tail -n 1 || true)"
   CRAWL_LAST_AT="$(cut -d' ' -f2 <<<"${CRAWL_LAST_READ}")"
   CRAWL_LAST_STATE="$(cut -d' ' -f3 <<<"${CRAWL_LAST_READ}")"
+  # No last-read line: the driver ended before the delete line (stopped,
+  # parent-gone, budget-exhausted); name how.
+  if [ -z "${CRAWL_LAST_READ}" ]; then
+    CRAWL_LAST_STATE="none"
+    CRAWL_LAST_AT="driver ended: $(tail -n 1 "${CRAWL_EVENTS}")"
+  fi
   if [ "${CRAWL_LAST_STATE}" != "RUNNING" ] && [ "${CRAWL_LAST_STATE}" != "start-crawler" ]; then
     echo "FAIL: issue #7398 — the last crawler read before the delete was '${CRAWL_LAST_STATE}' (at ${CRAWL_LAST_AT}), not RUNNING (see its events above): the crawl ended before a restart, a fixture timing miss, not a verdict on the provider" >&2
     exit 1
