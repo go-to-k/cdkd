@@ -37,6 +37,15 @@ import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import { markNonRetryable, markRedactedCause } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
+import { settleSharedPolicyTarget, type SharedPolicySettlement } from '../surviving-holders.js';
+import {
+  isSnsTopicArnList,
+  splitTopicArns,
+  listedTopics,
+  canonicalJson,
+  arnPartition,
+  canonicalPolicy,
+} from './sns-topic-policy/topic-arns.js';
 import {
   defaultTopicPolicy,
   defaultTopicPolicyOrThrow,
@@ -66,6 +75,13 @@ export const TOPIC_POLICY_UNRESOLVED_DOCUMENT_SKIP_REASON =
  */
 export const TOPIC_POLICY_MISMATCH_LEFT_REASON =
   'a topic it wrote carries a policy that does not match the document it attempted, so that topic was not reset';
+/**
+ * go-to-k/cdkd#7371: the skip reason when another surviving TopicPolicy record
+ * of the stack holds a topic this one wrote, and its document (redacted)
+ * cannot be put back.
+ */
+export const TOPIC_POLICY_SHARED_TOPIC_SKIP_REASON =
+  'another TopicPolicy of this stack also wrote a topic it holds, and its document is redacted or differs from that of another holder, so that topic was left as it is';
 export const TOPIC_POLICY_NOT_COMPARED_LEFT_REASON =
   'the document it attempted is missing, masked, or references a secret that does not exist or cannot be used, so none of its topics was reset';
 
@@ -344,12 +360,30 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       );
     }
 
+    // go-to-k/cdkd#7371: a topic another surviving TopicPolicy of the stack
+    // wrote (a construct renamed: its new logical id was created before this
+    // old one is deleted) carries ONE policy, which resetting would strip from
+    // that record too.
+    let conflict = false;
     // go-to-k/cdkd#4946: set once a topic's policy is cleared, so a refusal on a
     // later one is never read as a whole survivor: the policy is then on only
     // some of its topics.
     let clearedAny = false;
     for (const topicArn of topicArns) {
       try {
+        const shared = await this.settleSharedTopic(
+          topicArn,
+          logicalId,
+          resourceType,
+          properties?.['PolicyDocument'],
+          context
+        );
+        if (shared === 'conflict') {
+          conflict = true;
+          continue;
+        }
+        if (shared === 'restored') clearedAny = true;
+        if (shared !== 'clear') continue;
         await this.resetTopicPolicy(topicArn, resourceType, logicalId, context?.expectedRegion);
         clearedAny = true;
       } catch (error) {
@@ -369,6 +403,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       }
     }
 
+    if (conflict) return { outcome: 'skipped', reason: TOPIC_POLICY_SHARED_TOPIC_SKIP_REASON };
     this.logger.debug(`Successfully deleted SNS topic policy ${logicalId}`);
   }
 
@@ -461,6 +496,35 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     let unreadable = false;
     let mismatched = false;
     for (const topicArn of named) {
+      // go-to-k/cdkd#7371: the failed create of a renamed construct wrote the
+      // topic another surviving record holds.
+      let shared: SharedPolicySettlement;
+      try {
+        shared = await this.settleSharedTopic(
+          topicArn,
+          logicalId,
+          resourceType,
+          attempted.document,
+          context,
+          false
+        );
+      } catch (error) {
+        throw error instanceof ProvisioningError
+          ? error
+          : this.wrapOperationError(
+              'delete',
+              logicalId,
+              resourceType,
+              physicalId,
+              error,
+              context.maskSecrets
+            );
+      }
+      if (shared === 'conflict') {
+        mismatched = true;
+        continue;
+      }
+      if (shared !== 'clear') continue;
       if (fresh.has(topicArn)) {
         mismatched = true;
         this.logger.warn(
@@ -572,6 +636,42 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     return failure.redacted && cause !== undefined ? markRedactedCause(wrapped) : wrapped;
   }
 
+  /** go-to-k/cdkd#7371: {@link settleSharedPolicyTarget} for one topic. */
+  private async settleSharedTopic(
+    topicArn: string,
+    logicalId: string,
+    resourceType: string,
+    deletedDocument: unknown,
+    context: DeleteContext | undefined,
+    recordRemedy = true
+  ): Promise<SharedPolicySettlement> {
+    return settleSharedPolicyTarget({
+      label: 'SNS topic policy',
+      noun: 'topic',
+      target: topicArn,
+      logicalId,
+      resourceType,
+      deletedDocument,
+      written: (r) =>
+        typeof r.physicalId === 'string'
+          ? splitTopicArns(r.physicalId).filter((arn) => isSnsTopicArn(arn))
+          : [],
+      partition: () => Promise.resolve(arnPartition(topicArn)),
+      putBack: (document, holder) =>
+        this.resetTopicPolicy(
+          topicArn,
+          resourceType,
+          logicalId,
+          context?.expectedRegion,
+          'not-found',
+          undefined,
+          serializeResourcePolicy(document, resourceType, holder)
+        ),
+      logger: this.logger,
+      remedy: recordRemedy ? stateOrphanRecordRemedy(context, logicalId) : undefined,
+    });
+  }
+
   /**
    * Remove this policy from one topic by writing the topic's default policy
    * ({@link defaultTopicPolicy}). A topic that is gone (`NotFound`) has no
@@ -585,9 +685,11 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     logicalId: string,
     expectedRegion: string | undefined,
     phase: RegionCheckPhase = 'not-found',
-    mask: (text: string) => string = (t) => t
+    mask: (text: string) => string = (t) => t,
+    /** go-to-k/cdkd#7371: a surviving holder's document to put back instead. */
+    policy?: string
   ): Promise<void> {
-    const defaultPolicy = defaultTopicPolicy(topicArn);
+    const defaultPolicy = policy ?? defaultTopicPolicy(topicArn);
     if (defaultPolicy === undefined) {
       throw new ProvisioningError(
         `Cannot remove SNS topic policy ${logicalId} from ${topicArn}: not an SNS topic ARN`,
@@ -891,79 +993,5 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
         AttributeValue: policyDoc,
       })
     );
-  }
-}
-
-/**
- * Recognize a comma-joined list of SNS topic ARNs. cdkd's `create()`
- * records `topics.join(',')` as the `physicalId`, so a single ARN
- * (`arn:aws:sns:us-east-1:123456789012:my-topic`) is also accepted.
- * Every comma-separated segment must be a valid SNS topic ARN — a CFn
- * generated name like `MyStack-MyTopicPolicy-XXX` is correctly rejected
- * because it does not match the ARN prefix, and a partially-valid
- * mixture (one literal ARN + one CFn name) is also rejected so we fall
- * back to the properties-based resolution rather than baking a half-bad
- * list into state.
- */
-function isSnsTopicArnList(value: string): boolean {
-  const segments = value.split(',');
-  if (segments.length === 0) return false;
-  return segments.every((s) => isSnsTopicArn(s));
-}
-
-/** The topic ARNs a physical id names. */
-function splitTopicArns(physicalId: string): string[] {
-  return physicalId.split(',').filter((arn) => arn.length > 0);
-}
-
-/** A bag's `Topics` entries that are single literal topic ARNs, deduplicated. */
-function listedTopics(bag: Record<string, unknown>): string[] {
-  const listed = bag['Topics'];
-  if (!Array.isArray(listed)) return [];
-  const out: string[] = [];
-  for (const entry of listed) {
-    if (typeof entry === 'string' && isSnsTopicArn(entry) && !out.includes(entry)) {
-      out.push(entry);
-    }
-  }
-  return out;
-}
-
-/** A JSON value with object keys sorted at every depth, serialized; array order kept. */
-function canonicalJson(value: unknown): string {
-  const sortKeys = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sortKeys);
-    if (v !== null && typeof v === 'object') {
-      // Null prototype: a `__proto__` member stays an own key and is compared.
-      const out = Object.create(null) as Record<string, unknown>;
-      for (const key of Object.keys(v).sort()) {
-        out[key] = sortKeys((v as Record<string, unknown>)[key]);
-      }
-      return out;
-    }
-    return v;
-  };
-  return JSON.stringify(sortKeys(value));
-}
-
-/**
- * The partition an ARN names (`arn:<partition>:...`), or `undefined` for text
- * that is no ARN: the policy key then compares no partition.
- */
-function arnPartition(arn: string): string | undefined {
-  const m = /^arn:([a-z-]+):/.exec(arn);
-  return m ? m[1] : undefined;
-}
-
-/**
- * A policy string's content key: its canonical JSON, or — when it does not
- * parse — the raw text under a prefix no canonical form can produce, so
- * unparseable text matches only itself.
- */
-function canonicalPolicy(text: string): string {
-  try {
-    return canonicalJson(JSON.parse(text) as unknown);
-  } catch {
-    return `raw:${text}`;
   }
 }

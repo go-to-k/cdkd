@@ -724,6 +724,18 @@ refuses otherwise.
 Two records then share one rule, so a delete leaves it in place while a record
 that outlives the operation still holds it, and the last holder revokes it.
 
+The same holds where a create lands on an object another record already
+names: a construct renamed or moved gets a new logical id, created before the
+old one is deleted, and `Subscribe` returns the existing subscription while a
+queue or topic has one policy. An `AWS::SNS::Subscription` delete therefore
+leaves a subscription ARN another surviving record holds, and an
+`AWS::SQS::QueuePolicy` / `AWS::SNS::TopicPolicy` delete leaves a queue or
+topic another surviving record wrote with the same document (or wrote in this
+deploy), as CloudFormation does. A surviving record that wrote a different
+document earlier has that document put back instead of the slot cleared; one
+whose document is redacted in state is reported and left (issue
+[#7371](https://github.com/go-to-k/cdkd/issues/7371)).
+
 `S3BucketProvider.assertExistingBucketRegion` is the create-side twin of
 `assertRegionMatch`. It reads the bucket's region from the
 `x-amz-bucket-region` header on the 409 itself — no extra call, no extra IAM —

@@ -21,6 +21,7 @@ import {
 import { stringifyValue } from '../../utils/stringify.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { definedAttributes } from '../attribute-map.js';
+import { otherSurvivingRecordsOfType } from '../surviving-holders.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import {
   planSubscriptionAttributes,
@@ -660,6 +661,22 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     // semantics as the pending-confirmation rejection below.
     if (physicalId === 'PendingConfirmation' || physicalId === 'pending confirmation') {
       this.logPendingConfirmationSkip(logicalId, physicalId);
+      return;
+    }
+
+    // go-to-k/cdkd#7371: `Subscribe` hands back the existing subscription, so
+    // a construct renamed (its new logical id created before this old one is
+    // deleted) leaves two records of one subscription ARN. Unsubscribing it
+    // would remove the subscription the surviving record describes.
+    const holder = otherSurvivingRecordsOfType(resourceType, logicalId).find(
+      ([, record]) => record.physicalId === physicalId
+    );
+    if (holder !== undefined) {
+      this.logger.info(
+        mask(
+          safeMsg`SNS subscription ${logicalId}: ${mask(physicalId)} is also held by ${holder[0]} of this stack, so it was left in place`
+        )
+      );
       return;
     }
 

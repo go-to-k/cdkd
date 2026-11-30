@@ -40,7 +40,20 @@ import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { markRedactedCause } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { attemptedPolicyDocument, policyContentKey } from '../policy-document-content.js';
-import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
+import { settleSharedPolicyTarget, type SharedPolicySettlement } from '../surviving-holders.js';
+import {
+  isSqsQueueUrl,
+  recordedQueues,
+  listedQueues,
+  canonicalPolicy,
+  policyReference,
+  queuePartition,
+  splitQueueUrls,
+  WRITTEN_QUEUES_KEY,
+} from './sqs-queue-policy/queue-urls.js';
+
+export { WRITTEN_QUEUES_KEY } from './sqs-queue-policy/queue-urls.js';
+import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import {
   declaredPolicyDocument,
   OWN_WRITE_REREAD_DELAYS_MS,
@@ -64,6 +77,13 @@ export const QUEUE_POLICY_UNRESOLVED_DOCUMENT_SKIP_REASON =
  */
 export const QUEUE_POLICY_MISMATCH_LEFT_REASON =
   'a queue it wrote carries a policy that does not match the document it attempted, so that queue was not cleared';
+/**
+ * go-to-k/cdkd#7371: the skip reason when another surviving QueuePolicy record
+ * of the stack holds a queue this one wrote, and its document (redacted)
+ * cannot be put back.
+ */
+export const QUEUE_POLICY_SHARED_QUEUE_SKIP_REASON =
+  'another QueuePolicy of this stack also wrote a queue it holds, and its document is redacted or differs from that of another holder, so that queue was left as it is';
 export const QUEUE_POLICY_NOT_COMPARED_LEFT_REASON =
   'the document it attempted is missing, masked, or references a secret that does not exist or cannot be used, so none of its queues was cleared';
 
@@ -324,12 +344,30 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       );
     }
 
+    // go-to-k/cdkd#7371: a queue another surviving QueuePolicy of the stack
+    // wrote (a construct renamed: its new logical id was created before this
+    // old one is deleted) carries ONE policy, which clearing would strip from
+    // that record too.
+    let conflict = false;
     // go-to-k/cdkd#4946: set once a queue's policy is cleared, so a refusal on a
     // later one is never read as a whole survivor: the policy is then on only
     // some of its queues.
     let clearedAny = false;
     for (const queueUrl of queueUrls) {
       try {
+        const shared = await this.settleSharedQueue(
+          queueUrl,
+          logicalId,
+          resourceType,
+          properties?.['PolicyDocument'],
+          context
+        );
+        if (shared === 'conflict') {
+          conflict = true;
+          continue;
+        }
+        if (shared === 'restored') clearedAny = true;
+        if (shared !== 'clear') continue;
         await this.clearQueuePolicy(queueUrl, resourceType, logicalId, context?.expectedRegion);
         clearedAny = true;
       } catch (error) {
@@ -349,6 +387,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       }
     }
 
+    if (conflict) return { outcome: 'skipped', reason: QUEUE_POLICY_SHARED_QUEUE_SKIP_REASON };
     this.logger.debug(`Successfully deleted SQS queue policy ${logicalId}`);
   }
 
@@ -439,6 +478,35 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     let unreadable = false;
     let mismatched = false;
     for (const queueUrl of named) {
+      // go-to-k/cdkd#7371: the failed create of a renamed construct wrote the
+      // queue another surviving record holds.
+      let shared: SharedPolicySettlement;
+      try {
+        shared = await this.settleSharedQueue(
+          queueUrl,
+          logicalId,
+          resourceType,
+          attempted.document,
+          context,
+          false
+        );
+      } catch (error) {
+        throw error instanceof ProvisioningError
+          ? error
+          : this.wrapOperationError(
+              'delete',
+              logicalId,
+              resourceType,
+              physicalId,
+              error,
+              context.maskSecrets
+            );
+      }
+      if (shared === 'conflict') {
+        mismatched = true;
+        continue;
+      }
+      if (shared !== 'clear') continue;
       if (fresh.has(queueUrl)) {
         mismatched = true;
         this.logger.warn(
@@ -541,6 +609,39 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     return failure.redacted && cause !== undefined ? markRedactedCause(wrapped) : wrapped;
   }
 
+  /** go-to-k/cdkd#7371: {@link settleSharedPolicyTarget} for one queue. */
+  private async settleSharedQueue(
+    queueUrl: string,
+    logicalId: string,
+    resourceType: string,
+    deletedDocument: unknown,
+    context: DeleteContext | undefined,
+    recordRemedy = true
+  ): Promise<SharedPolicySettlement> {
+    return settleSharedPolicyTarget({
+      label: 'SQS queue policy',
+      noun: 'queue',
+      target: queueUrl,
+      logicalId,
+      resourceType,
+      deletedDocument,
+      written: (r) =>
+        typeof r.physicalId === 'string' ? recordedQueues(r.physicalId, r.attributes) : [],
+      partition: async () => queuePartition(queueUrl, await this.sqsClient.config.region()),
+      putBack: (document, holder) =>
+        this.clearQueuePolicy(
+          queueUrl,
+          resourceType,
+          logicalId,
+          context?.expectedRegion,
+          'not-found',
+          serializeResourcePolicy(document, resourceType, holder) ?? ''
+        ),
+      logger: this.logger,
+      remedy: recordRemedy ? stateOrphanRecordRemedy(context, logicalId) : undefined,
+    });
+  }
+
   /**
    * Remove the policy from one queue by setting it to empty. A queue that is
    * gone has no policy left to remove (after the recorded-region check).
@@ -550,14 +651,16 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     resourceType: string,
     logicalId: string,
     expectedRegion: string | undefined,
-    phase: RegionCheckPhase = 'not-found'
+    phase: RegionCheckPhase = 'not-found',
+    /** go-to-k/cdkd#7371: a surviving holder's document to put back instead. */
+    policy = ''
   ): Promise<void> {
     try {
       await this.sqsClient.send(
         new SetQueueAttributesCommand({
           QueueUrl: queueUrl,
           Attributes: {
-            Policy: '',
+            Policy: policy,
           },
         })
       );
@@ -865,110 +968,4 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
         `(e.g. https://sqs.${isPasteableIdent(input.region) ? input.region : commandHole('region')}.amazonaws.com/'<account>'/'<queue-name>') to point cdkd at the queue this policy is attached to.`
     );
   }
-}
-
-/**
- * Recognize an SQS queue URL. AWS standard form is
- * `https://sqs.<region>.amazonaws.com/<account>/<name>`; FIFO queues end
- * in `.fifo`. Non-standard partitions (`amazonaws.com.cn` /
- * `c2s.ic.gov` / etc.) are accepted via the broader prefix check.
- */
-function isSqsQueueUrl(value: string): boolean {
-  return value.startsWith('https://sqs.') && value.includes('/');
-}
-
-/**
- * The attribute key under which cdkd records every queue URL a create or
- * update wrote, comma-joined (go-to-k/cdkd#4594). Not a CloudFormation
- * attribute: no template can `Fn::GetAtt` it, and no CloudFormation name
- * contains `:`.
- */
-export const WRITTEN_QUEUES_KEY = 'cdkd:WrittenQueues';
-
-/**
- * The queues a record names as written: its id plus its written-set
- * attribute's URLs. An attribute that is absent, or any of whose entries is
- * not a queue URL (state redaction can rewrite a secret-derived segment),
- * contributes nothing, so only the id is named.
- */
-function recordedQueues(
-  physicalId: string,
-  attributes: Readonly<Record<string, unknown>> | undefined
-): string[] {
-  const named = splitQueueUrls(physicalId);
-  const value = attributes?.[WRITTEN_QUEUES_KEY];
-  if (typeof value !== 'string') return named;
-  const recorded = splitQueueUrls(value);
-  if (recorded.length === 0 || !recorded.every(isListedQueueUrl)) return named;
-  for (const url of recorded) if (!named.includes(url)) named.push(url);
-  return named;
-}
-
-/** A bag's string `Queues` entries that are single queue URLs, deduplicated. */
-function listedQueues(bag: Record<string, unknown>): string[] {
-  const listed = bag['Queues'];
-  if (!Array.isArray(listed)) return [];
-  const out: string[] = [];
-  for (const entry of listed) {
-    if (typeof entry === 'string' && isListedQueueUrl(entry) && !out.includes(entry)) {
-      out.push(entry);
-    }
-  }
-  return out;
-}
-
-function isListedQueueUrl(value: string): boolean {
-  return isSqsQueueUrl(value) && !value.includes(',') && !value.includes('*');
-}
-
-/** A JSON value with object keys sorted at every depth, serialized; array order kept. */
-function canonicalJson(value: unknown): string {
-  const sortKeys = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sortKeys);
-    if (v !== null && typeof v === 'object') {
-      // Null prototype: a `__proto__` member stays an own key and is compared.
-      const out = Object.create(null) as Record<string, unknown>;
-      for (const key of Object.keys(v).sort()) {
-        out[key] = sortKeys((v as Record<string, unknown>)[key]);
-      }
-      return out;
-    }
-    return v;
-  };
-  const sorted = sortKeys(value);
-  return JSON.stringify(sorted);
-}
-
-/**
- * A policy string's content key: its canonical JSON, or — when it does not
- * parse — the raw text under a prefix no canonical form can produce, so
- * unparseable text matches only itself.
- */
-function canonicalPolicy(text: string): string {
-  try {
-    return canonicalJson(JSON.parse(text) as unknown);
-  } catch {
-    return `raw:${text}`;
-  }
-}
-
-/** A policy document's content key, or `undefined` when there is none to compare. */
-function policyReference(document: unknown): string | undefined {
-  if (typeof document === 'string' && document.length > 0) return canonicalPolicy(document);
-  if (document !== null && typeof document === 'object') return canonicalJson(document);
-  return undefined;
-}
-
-/**
- * The partition of the region a queue URL names (`sqs.<region>.amazonaws.com`,
- * `<region>.queue.amazonaws.com`), else of the client's region.
- */
-function queuePartition(queueUrl: string, clientRegion: string): string {
-  const m = /^https?:\/\/(?:sqs\.)?([a-z]{2}(?:-[a-z]+)+-\d+)\./.exec(queueUrl);
-  return derivePartitionAndUrlSuffix(m?.[1] ?? clientRegion).partition;
-}
-
-/** The queue URLs a physical id names. */
-function splitQueueUrls(physicalId: string): string[] {
-  return physicalId.split(',').filter((url) => url.length > 0);
 }

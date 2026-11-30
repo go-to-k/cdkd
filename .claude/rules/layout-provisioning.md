@@ -20,11 +20,11 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **data-delete-intent.ts** - The CDK auto-delete tag keys. S3 auto-empties, and ECR sends `force: true`, ONLY with the tag, `EmptyOnDelete: true`, or `DeleteContext.forceDataDelete`.
 
-- **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: region unset or empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal. Physical ids are usually region-shared NAMES.
+- **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: region unset or empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal. Physical ids are mostly region-shared NAMES.
 
 - **config-shape.ts** - Shape guards for CFn config blocks, which otherwise substitute a default (often the OPPOSITE of the intent) for a malformed container (#1471). **A guard behind a TRUTHINESS gate is skipped by a FALSY malformed container: the gate must be `!= null`.** `onUnusable` (warn + default) is for UPDATE-path sites ONLY, since a rollback replays `update()` with a STATE record as the desired bag.
 
-- **attribute-map.ts** - `definedAttributes(entries)` DROPS every `undefined` / `null`, because **an attribute cdkd could not read back must be ABSENT**: a recorded `''` would shadow the live-read arms forever. An empty string AWS ITSELF reported is KEPT. A LEAF (#3077).
+- **attribute-map.ts** - `definedAttributes(entries)` DROPS every `undefined` / `null`, as **an attribute cdkd could not read back must be ABSENT**: a recorded `''` shadows the live-read arms forever. An empty string AWS ITSELF reported is KEPT. A LEAF (#3077).
 
 - **attribute-timestamp.ts** - `isoTimestampAttribute(date)`: a recorded timestamp's text, ISO UTC with the `.000` `Date#toISOString` adds DROPPED (CloudFormation shows whole-second APIs without one), `undefined` for no / an invalid date. A LEAF (#6242).
 
@@ -32,7 +32,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **created-resource-sink.ts** - `reportCreatedResource` / `retractCreatedResource`: the `markCreatedBeforeFailure` proof, written to an engine-owned AsyncLocalStorage sink the moment the create call returns, so it survives the per-resource deadline dropping the provider's late marked error (#5511). `execute.ts` scopes one sink per CREATE / UPDATE operation and, for that operation's own `ResourceTimeoutError` with no mark, reads it when the failure is saved (`settleReportedCreates`, `deployment/deploy-engine/execute/helpers.ts`); a report or retraction after that save is lost. A retraction falls back to the earlier report. The engine clears it where it writes the resource to state (`clearCreatedReport`). Anchored on logical id and type.
 
-- **licensed-name-holder.ts** - Holder a create may take back (#6655).
+- **licensed-name-holder.ts** / **surviving-holders.ts** - Holder a create takes back (#6655) / a delete leaves (#7371).
 
 - **delete-started.ts** - `markDeleteStarted`: a `delete()` that changed the resource (a detach, a disable) before a refused terminal call marks its error, so a replacement's `replacedDeleteFailureVerdict` reads `'unconfirmed'` and a rollback never re-adopts the stripped survivor (#4946). Mark after a strip whose failure propagates, before one whose failure is swallowed. A LEAF.
 
@@ -127,11 +127,11 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **cc-import-identifier.ts** - Completes the bare CloudFormation id `CloudControlProvider.import()` receives into the `|`-joined Cloud Control identifier for a COMPOSITE `primaryIdentifier`, read from the live schema (#3672). That value is RECORDED; it REFUSES rather than guesses when the template cannot supply exactly the other fields.
 
-- **cc-autoroute-update-remedy.ts** - The note appended to an UPDATE this deploy moved from the SDK provider to Cloud Control (#4904). It names the cause CONDITIONALLY (the failure may be anything) and must carry no phrase `isNotFoundMessage` or the retryable table matches.
+- **cc-autoroute-update-remedy.ts** - The note appended to an UPDATE this deploy moved from the SDK provider to Cloud Control (#4904). It names the cause CONDITIONALLY and must carry no phrase `isNotFoundMessage` or the retryable table matches.
 
 - **slow-cc-operation-timeouts.ts** - Per-(type, operation) timeout FLOORS; the SINGLE source for the CC poll cap and both outer deadlines.
 
-- **resource-timeout-registry.ts** - The resolved `--resource-timeout`: per-type override > explicit global > `undefined`. **The compile-time 30m default does NOT leak in**: only an explicit user value may lift an inner waiter's floor.
+- **resource-timeout-registry.ts** - The resolved `--resource-timeout`: per-type override > explicit global > `undefined`. The compile-time 30m default never leaks in: only an explicit user value lifts an inner waiter's floor.
 
 - **create-only-properties.ts** - Create-only resolution for REPLACEMENT detection, compared at PATH granularity so a nested entry forces replacement only when the value AT that path changed. **The fallback is only as good as the registry schema**: a path AWS refuses to update but the schema leaves mutable (`AWS::EC2::Volume`, #1356) needs a hand rule (+ `STATEFUL_TYPES` if data-bearing) or a measured `replace` row in `REPLACEMENT_EVIDENCE`, which `withSpecReplacementPaths` adds to EVERY answer (#7070). Never trust the spec's `causesReplacement` alone: most rows update in place. A FAILED lookup resolves the committed `create-only-snapshot.generated.ts` and is NOT cached, so the live answer wins once it returns. **A prefetch's owner must `cancel()` it when its diff is done**, on every path: an in-flight request holds the event loop, and an uncancelled prefetch competes with the deploy's own write-only lookups for the DescribeType quota.
 
