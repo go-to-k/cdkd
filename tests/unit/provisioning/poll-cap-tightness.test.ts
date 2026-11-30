@@ -26,11 +26,9 @@ import { companionFiles } from '../../../scripts/provider-companion-files.ts';
  *      <name>)` loop.
  *
  * Deliberately scoped to loops whose delay variable is named exactly `delay`.
- * The DynamoDB `retryOnTransientControlPlane` loop uses `delayMs` and is
- * ATTEMPT-based (`for (attempt; attempt < maxAttempts)`), not a deadline-guarded
- * terminal-state poll — its cap is part of a deliberately-tuned fixed ~2min
- * retry budget, so lowering it would SHRINK that budget rather than just
- * densify polling. It is intentionally out of this rule's scope.
+ * The DynamoDB `retryOnTransientControlPlane` loop uses `delayMs` and retries
+ * at a FIXED 2 s interval within a ~2min budget, so it has no backoff cap for
+ * this rule to bound. It is intentionally out of this rule's scope.
  */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const providersDir = join(repoRoot, 'src', 'provisioning', 'providers');
