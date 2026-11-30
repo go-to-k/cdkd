@@ -1,0 +1,167 @@
+/**
+ * go-to-k/cdkd#7422 / #7431: a `--migrate-from-cloudformation` import treats
+ * a value read from a `NoEcho` source as secret the same way it treats a
+ * dynamic reference: a deployed-only row's printed physical id is masked when
+ * its deployed properties read a `NoEcho` ATTRIBUTE (#7422), and the deployed
+ * overlay is refused where the code now reads a `NoEcho` parameter or
+ * attribute and the deployed template held something else, a literal
+ * typically (#7431), so the literal never reaches state.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { planDeployedOnlyResources } from '../../../src/cli/commands/import/deployed-only.js';
+import {
+  deployedPropertiesBlocker,
+  overlayDeployedProperties,
+} from '../../../src/cli/commands/import/deployed-properties.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { ConsoleLogger } from '../../../src/utils/logger.js';
+
+const tpl = (
+  resources: CloudFormationTemplate['Resources'],
+  extra: Record<string, unknown> = {}
+): CloudFormationTemplate => ({ Resources: resources, ...extra }) as CloudFormationTemplate;
+
+const SECRET = 'hunter2-literal';
+
+describe('the printed physical id of a deployed-only row (#7422)', () => {
+  const producers = {
+    Cr: { Type: 'Custom::SecretMaker', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+    Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'https://x/child.json' } },
+    Param: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: { Ref: 'Secret' } } },
+    Plain: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'public' } },
+  };
+  const synth = tpl(producers, { Parameters: { Secret: { Type: 'String', NoEcho: true } } });
+
+  it.each([
+    ['a custom resource attribute', { 'Fn::GetAtt': ['Cr', 'Name'] }],
+    ['a custom resource attribute through Fn::Sub', { 'Fn::Sub': '${Cr.Name}-t' }],
+    ['a nested stack output', { 'Fn::GetAtt': ['Child', 'Outputs.Name'] }],
+    ['an attribute echoing a NoEcho-fed property', { 'Fn::GetAtt': ['Param', 'Value'] }],
+  ])('masks an id whose deployed properties read %s', (_label, topicName) => {
+    const deployed = tpl({
+      ...producers,
+      Gone: { Type: 'AWS::SNS::Topic', Properties: { TopicName: topicName } },
+    });
+    const plan = planDeployedOnlyResources(
+      synth,
+      deployed,
+      new Map([['Gone', `arn:aws:sns:us-east-1:1:${SECRET}`]])
+    );
+    expect(plan.adoptable.map((r) => [r.logicalId, r.idFromSecret])).toEqual([['Gone', true]]);
+  });
+
+  it.each([
+    ['an ordinary attribute', { 'Fn::GetAtt': ['Plain', 'Value'] }],
+    ['a nested stack attribute that is not an output', { 'Fn::GetAtt': ['Child', 'Arn'] }],
+  ])('prints the id of one reading %s', (_label, topicName) => {
+    const deployed = tpl({
+      ...producers,
+      Gone: { Type: 'AWS::SNS::Topic', Properties: { TopicName: topicName } },
+    });
+    const plan = planDeployedOnlyResources(
+      synth,
+      deployed,
+      new Map([['Gone', 'arn:aws:sns:us-east-1:1:plain']])
+    );
+    expect(plan.adoptable.map((r) => [r.logicalId, r.idFromSecret])).toEqual([['Gone', false]]);
+  });
+
+  it('masks a blocked row too, and survives a cycle between echoing attributes', () => {
+    const deployed = tpl({
+      A: { Type: 'AWS::SSM::Parameter', Properties: { Value: { 'Fn::GetAtt': ['B', 'Value'] } } },
+      B: { Type: 'AWS::SSM::Parameter', Properties: { Value: { 'Fn::GetAtt': ['A', 'Value'] } } },
+      Gone: {
+        Type: 'AWS::SNS::Topic',
+        Properties: { TopicName: { 'Fn::GetAtt': ['Cr', 'Name'] }, X: { Ref: 'Missing' } },
+      },
+      Cyc: { Type: 'AWS::SNS::Topic', Properties: { TopicName: { 'Fn::GetAtt': ['A', 'Value'] } } },
+    });
+    const plan = planDeployedOnlyResources(
+      synth,
+      deployed,
+      new Map([
+        ['Gone', SECRET],
+        ['A', 'a'],
+        ['B', 'b'],
+        ['Cyc', 'c'],
+      ])
+    );
+    expect(plan.blocked.find((r) => r.logicalId === 'Gone')?.idFromSecret).toBe(true);
+    expect(plan.adoptable.find((r) => r.logicalId === 'Cyc')?.idFromSecret).toBe(false);
+  });
+});
+
+describe('the deployed overlay over a NoEcho source (#7431)', () => {
+  const base = tpl(
+    {
+      Cr: { Type: 'Custom::SecretMaker', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+    },
+    { Parameters: { DbPassword: { Type: 'String', NoEcho: 'true' }, Stage: { Type: 'String' } } }
+  );
+
+  it.each([
+    ['a Ref', { Ref: 'DbPassword' }],
+    ['a Fn::Sub', { 'Fn::Sub': 'pw=${DbPassword}' }],
+    ['a Fn::Join', { 'Fn::Join': ['', ['pw=', { Ref: 'DbPassword' }]] }],
+    ['an Fn::GetAtt', { 'Fn::GetAtt': ['Cr', 'Password'] }],
+  ])('refuses %s to a NoEcho source where CloudFormation deployed a literal, naming the path only', (_label, synthValue) => {
+    const reason = deployedPropertiesBlocker(
+      { Env: { PASSWORD: SECRET } },
+      { Env: { PASSWORD: synthValue } },
+      base,
+      base
+    );
+    expect(reason).toBe(
+      'the synthesized properties read a NoEcho value at Env.PASSWORD where the deployed ones hold something else'
+    );
+    expect(reason).not.toContain(SECRET);
+  });
+
+  it('admits the same NoEcho read on both sides, and a non-NoEcho parameter read', () => {
+    expect(
+      deployedPropertiesBlocker(
+        { Env: { PASSWORD: { Ref: 'DbPassword' } }, Name: 'old' },
+        { Env: { PASSWORD: { Ref: 'DbPassword' } }, Name: 'new' },
+        base,
+        base
+      )
+    ).toBeUndefined();
+    expect(
+      deployedPropertiesBlocker({ Env: { STAGE: 'dev' } }, { Env: { STAGE: { Ref: 'Stage' } } }, base, base)
+    ).toBeUndefined();
+    // Added by the code since the last deploy: the record lacks it, so no
+    // deployed value is recorded there, and the next deploy sends it.
+    expect(
+      deployedPropertiesBlocker(
+        { Env: {} },
+        { Env: { PASSWORD: { 'Fn::GetAtt': ['Cr', 'Password'] } } },
+        base,
+        base
+      )
+    ).toBeUndefined();
+  });
+
+  it("keeps a nested-stack row's synthesized Parameters, warned, when the deployed row passed a literal", () => {
+    const row = (password: unknown) => ({
+      Type: 'AWS::CloudFormation::Stack',
+      Properties: { TemplateURL: 'https://x/child.json', Parameters: { Password: password } },
+    });
+    const synth = tpl({ Child: row({ Ref: 'DbPassword' }) }, {
+      Parameters: { DbPassword: { Type: 'String', NoEcho: true } },
+    });
+    const deployed = tpl({ Child: row(SECRET) });
+    const warn = vi.fn();
+    const out = overlayDeployedProperties(
+      synth,
+      deployed,
+      { warn, info: vi.fn(), debug: vi.fn() } as unknown as ConsoleLogger,
+      'S'
+    );
+    expect(out.template.Resources['Child']).toEqual(synth.Resources['Child']);
+    expect(out.overlaid.has('Child')).toBe(false);
+    expect(JSON.stringify(out.template)).not.toContain(SECRET);
+    const text = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('read a NoEcho value at Parameters.Password');
+    expect(text).not.toContain(SECRET);
+  });
+});

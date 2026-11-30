@@ -4,9 +4,13 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
 import { shouldRetainResource } from '../../../types/state/helpers.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
-import { deployedPropertiesBlocker, referencedTargets } from './deployed-properties.js';
+import {
+  deployedPropertiesBlocker,
+  migrationNoEchoSources,
+  readsMigrationNoEchoSource,
+} from './deployed-properties.js';
+import type { NoEchoPositionSources } from '../../../deployment/secret-redaction.js';
 import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
-import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
 import { recordKey } from './deployed-only-cross-stack.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../types/resource.js';
@@ -75,15 +79,16 @@ function section(template: CloudFormationTemplate, name: string): Record<string,
 
 /**
  * Whether a line must print a deployed-only resource's physical id as the
- * mask: its deployed properties read a dynamic reference or a `NoEcho`
- * parameter, so its name may be built from either, and CloudFormation's id
- * spells it resolved. Otherwise a line prints it as {@link displayPhysicalId}
- * does.
+ * mask: its deployed properties read a dynamic reference or a `NoEcho` source
+ * (a parameter, or an attribute through `Fn::GetAtt` / `Fn::Sub`,
+ * go-to-k/cdkd#7422; {@link migrationNoEchoSources}), so its name may be built
+ * from one, and CloudFormation's id spells it resolved. Otherwise a line
+ * prints it as {@link displayPhysicalId} does.
  */
-function idReadsSecret(properties: unknown, noEchoParameters: ReadonlySet<string>): boolean {
+function idReadsSecret(properties: unknown, noEchoSources: NoEchoPositionSources): boolean {
   return (
     valueMentionsDynamicReference(properties) ||
-    [...referencedTargets(properties)].some((target) => noEchoParameters.has(target))
+    readsMigrationNoEchoSource(properties, noEchoSources)
   );
 }
 
@@ -155,10 +160,7 @@ export function planDeployedOnlyResources(
   const synthResources = section(synthTemplate, 'Resources');
   const synthParameters = section(synthTemplate, 'Parameters');
   const deployedResources = section(deployedTemplate, 'Resources');
-  const noEchoParameters = new Set([
-    ...noEchoParameterNamesOf(synthTemplate),
-    ...noEchoParameterNamesOf(deployedTemplate),
-  ]);
+  const noEchoSources = migrationNoEchoSources(synthTemplate, deployedTemplate);
   const injected = policiesLookInjected(deployedTemplate);
   const blocked: BlockedDeployedOnlyResource[] = [];
   const candidates = new Map<string, DeployedOnlyResource>();
@@ -169,7 +171,7 @@ export function planDeployedOnlyResources(
     if (row === null || typeof row !== 'object' || Array.isArray(row)) continue;
     const deployed = row as Partial<TemplateResource> & Record<string, unknown>;
     const resourceType = typeof deployed.Type === 'string' ? deployed.Type : '';
-    const idFromSecret = idReadsSecret(deployed.Properties, noEchoParameters);
+    const idFromSecret = idReadsSecret(deployed.Properties, noEchoSources);
     if (resourceType === 'AWS::CDK::Metadata' || resourceType === NESTED_STACK_RESOURCE_TYPE) {
       continue;
     }

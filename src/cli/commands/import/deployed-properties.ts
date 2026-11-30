@@ -6,7 +6,13 @@ import {
   type CloudFormationClient,
 } from '@aws-sdk/client-cloudformation';
 import { parseCfnTemplate } from '../../yaml-cfn.js';
-import { cfnFailureText } from '../retire-cfn-stack.js';
+import { cfnFailureText, NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
+import {
+  type NoEchoPositionSources,
+  readsNoEchoSource,
+} from '../../../deployment/secret-redaction.js';
+import { isCustomResourceType } from '../../../deployment/secret-redaction/secret-attribute-keys.js';
+import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
@@ -254,16 +260,6 @@ function subTargets(text: string, localVariables: ReadonlySet<string>, out: Set<
   }
 }
 
-/**
- * The `Ref` / `Fn::GetAtt` / `Fn::Sub` targets a value names (a parameter, a
- * resource or a pseudo parameter), at any depth.
- */
-export function referencedTargets(value: unknown): ReadonlySet<string> {
-  const names = newNames();
-  collectNames(value, names);
-  return names.targets;
-}
-
 function collectNames(value: unknown, out: ReferencedNames): void {
   if (value === null || typeof value !== 'object') return;
   if (Array.isArray(value)) {
@@ -332,28 +328,116 @@ function collectNames(value: unknown, out: ReferencedNames): void {
 }
 
 /**
- * The first path (`A.B.0`) at which `synth` holds a string spelling a dynamic
- * reference while `deployed` holds anything but such a string, or `undefined`.
- * Paths only, never values.
+ * go-to-k/cdkd#7422 / #7431 — what a migration counts as a `NoEcho` source
+ * when it reads a template bag, for {@link readsNoEchoSource}: the `NoEcho`
+ * parameters either template declares, and every attribute a producer could
+ * declare `NoEcho` (go-to-k/cdkd#2449), since a migration reads templates
+ * before any provider has answered:
+ *
+ *  - any attribute of a custom resource (a handler declares its whole `Data`
+ *    `NoEcho`, a fact of its response no template spells);
+ *  - an `Outputs.<Key>` attribute of a nested-stack row (a child output that
+ *    reads a `NoEcho` source);
+ *  - an attribute echoing a property of the same name that itself reads a
+ *    `NoEcho` source (an SSM parameter's `Value`), as the import's positional
+ *    arm declares it.
+ *
+ * Fail-closed: a bag too deep to walk reads as a source.
  */
-function dynamicReferenceDowngradePath(
+export function migrationNoEchoSources(
+  synthTemplate: CloudFormationTemplate,
+  deployedTemplate: CloudFormationTemplate
+): NoEchoPositionSources {
+  const rows = [section(synthTemplate, 'Resources'), section(deployedTemplate, 'Resources')];
+  const visiting = new Set<string>();
+  const sources: NoEchoPositionSources = {
+    parameters: new Set([
+      ...noEchoParameterNamesOf(synthTemplate),
+      ...noEchoParameterNamesOf(deployedTemplate),
+    ]),
+    attributeIsNoEcho: (logicalId, attribute) => {
+      for (const resources of rows) {
+        if (!hasOwn(resources, logicalId)) continue;
+        const row = resources[logicalId] as { Type?: unknown; Properties?: unknown } | null;
+        if (row === null || typeof row !== 'object') continue;
+        if (isCustomResourceType(row.Type)) return true;
+        if (row.Type === NESTED_STACK_RESOURCE_TYPE && attribute.startsWith('Outputs.'))
+          return true;
+        const properties = row.Properties;
+        if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) {
+          continue;
+        }
+        if (!hasOwn(properties as Record<string, unknown>, attribute)) continue;
+        // A cycle between rows reads nothing more.
+        const key = `${logicalId}\u0000${attribute}`;
+        if (visiting.has(key)) continue;
+        visiting.add(key);
+        try {
+          if (
+            readsMigrationNoEchoSource((properties as Record<string, unknown>)[attribute], sources)
+          ) {
+            return true;
+          }
+        } finally {
+          visiting.delete(key);
+        }
+      }
+      return false;
+    },
+  };
+  return sources;
+}
+
+/** {@link readsNoEchoSource}, reading a bag too deep to walk as a source (fail-closed). */
+export function readsMigrationNoEchoSource(node: unknown, sources: NoEchoPositionSources): boolean {
+  try {
+    return readsNoEchoSource(node, sources);
+  } catch {
+    return true;
+  }
+}
+
+function isIntrinsicNode(node: object): boolean {
+  if (Array.isArray(node)) return false;
+  const keys = Object.keys(node);
+  return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
+}
+
+/**
+ * The first path (`A.B.0`) at which the synthesized bag holds a secret where
+ * the deployed one holds something else, or `undefined`. Paths only, never
+ * values. A secret is:
+ *
+ *  - a string spelling a dynamic reference, unless `deployed` spells one too;
+ *  - an intrinsic reading a `NoEcho` source (go-to-k/cdkd#7431), unless
+ *    `deployed` holds the same intrinsic or nothing (a value the code added,
+ *    which the record then lacks and the next deploy sends).
+ */
+function secretDowngradePath(
   synth: unknown,
   deployed: unknown,
-  path: string
-): string | undefined {
+  path: string,
+  sources: NoEchoPositionSources
+): { path: string; kind: 'dynamic-reference' | 'noecho' } | undefined {
   if (typeof synth === 'string') {
     if (!mentionsDynamicReference(synth)) return undefined;
     return typeof deployed === 'string' && mentionsDynamicReference(deployed)
       ? undefined
-      : path || '(the whole bag)';
+      : { path: path || '(the whole bag)', kind: 'dynamic-reference' };
   }
   if (synth === null || typeof synth !== 'object') return undefined;
+  if (isIntrinsicNode(synth) && readsMigrationNoEchoSource(synth, sources)) {
+    // Nothing deployed there records nothing there: the next deploy adds it.
+    return deployed === undefined || isDeepStrictEqual(synth, deployed)
+      ? undefined
+      : { path: path || '(the whole bag)', kind: 'noecho' };
+  }
   const deployedNode =
     deployed !== null && typeof deployed === 'object' ? (deployed as Record<string, unknown>) : {};
   for (const [key, child] of Object.entries(synth as Record<string, unknown>)) {
     const childPath = path ? `${path}.${key}` : key;
     const next = hasOwn(deployedNode, key) ? deployedNode[key] : undefined;
-    const found = dynamicReferenceDowngradePath(child, next, childPath);
+    const found = secretDowngradePath(child, next, childPath, sources);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -404,9 +488,21 @@ export function deployedPropertiesBlocker(
   // the deployed bag would persist that value, and the import's redaction
   // pairs against the bag it records, which spells no reference there. Keep
   // the synthesized bag, whose reference the redaction does see.
-  const downgraded = dynamicReferenceDowngradePath(synthProperties, deployedProperties, '');
+  //
+  // go-to-k/cdkd#7431: the same for a value the code now reads from a
+  // `NoEcho` parameter or attribute: the import positions its mask from the
+  // recorded bag, which would hold the deployed literal there.
+  const downgraded = secretDowngradePath(
+    synthProperties,
+    deployedProperties,
+    '',
+    migrationNoEchoSources(synthTemplate, deployedTemplate)
+  );
+  if (downgraded?.kind === 'dynamic-reference') {
+    return safeMsg`the synthesized properties hold a dynamic reference at ${downgraded.path} where the deployed ones do not`;
+  }
   if (downgraded !== undefined) {
-    return safeMsg`the synthesized properties hold a dynamic reference at ${downgraded} where the deployed ones do not`;
+    return safeMsg`the synthesized properties read a NoEcho value at ${downgraded.path} where the deployed ones hold something else`;
   }
 
   const names = newNames();

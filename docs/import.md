@@ -187,6 +187,7 @@ template:
 | They use a condition or mapping your template defines differently | A `Conditions` entry you edited |
 | The resource's type changed | A logical ID now used by another type |
 | Your code spells a dynamic reference where the deployed template held a value | A `{{resolve:secretsmanager:...}}` replacing a pasted-in literal |
+| Your code reads a `NoEcho` parameter or attribute where the deployed template held something else | A `Ref` to a `NoEcho` parameter replacing a pasted-in literal |
 
 For such a resource, `cdkd diff` does not show your change. Compare the
 resource in AWS with your template before you rely on the record.
@@ -225,8 +226,10 @@ resolved against your current template (the cases in the table above), when
 its type cannot be imported, or when its import fails. The same applies to one
 whose deployed properties reference such a resource. cdkd then warns before
 the confirmation, naming the resource, its type and its physical id (`***` when
-its name is read from a dynamic reference or a `NoEcho` parameter); a nested
-stack's are warned when that nested stack is written, after the confirmation.
+its name is read from a dynamic reference, a `NoEcho` parameter, or an
+attribute that may be `NoEcho`, such as a custom resource's or a nested stack's
+output); a nested stack's are warned when that nested stack is written, after
+the confirmation.
 If you continue, it stays in AWS and neither tool manages it. The last line of
 the run then says how many resources were left that way instead of claiming
 that cdkd manages every resource.
