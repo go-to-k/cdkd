@@ -92,7 +92,10 @@
  *   the table only where {@link defaultValueOf} extracts a value; a cell that
  *   reads `(documented)` (the sentence states a default in no form those
  *   rules read) moves only when the sentence stops or starts stating one, so
- *   a changed default behind it is a BOUND of this list. A new SDK member
+ *   a changed default behind it is a BOUND of this list. A sentence the
+ *   rules misread (a default per engine or protocol, a format, an example)
+ *   gets a {@link CANDIDATE_VALUE_OVERRIDES} entry, retired by `--check` once
+ *   the parser reads it right. A new SDK member
  *   moves the table too: a dependabot PR bumping the SDK or
  *   `@aws-cdk/aws-service-spec` regenerates it through `gen:all-matrices`, as
  *   it does `gen-getatt-attributes`'s.
@@ -803,6 +806,44 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
 ]);
 
 /**
+ * Candidate cells whose documentation sentence {@link defaultValueOf} misreads,
+ * keyed `<Type>.<Property>`: a default given per engine, protocol or instance
+ * family, a span that is a format or an example, a value in words. `value` is
+ * what the cell shows instead (`(documented)` when there is no unconditional
+ * value). An entry whose cell the parser now reads as `value`, or that no
+ * candidate uses, fails `--check`, so a fixed parser or a reworded sentence
+ * retires it.
+ */
+export const CANDIDATE_VALUE_OVERRIDES: ReadonlyMap<string, { readonly value: string; readonly reason: string }> =
+  new Map([
+  ['AWS::ApiGateway::RestApi.Mode', { value: '(documented)', reason: '"a default value is chosen": no value' }],
+  ['AWS::DocDB::DBCluster.EngineVersion', { value: '(documented)', reason: 'the latest major version; the span is the CLI flag' }],
+  ['AWS::DocDB::DBCluster.PreferredMaintenanceWindow', { value: '(documented)', reason: 'a random window; the span is the format' }],
+  ['AWS::DocDB::DBInstance.PreferredMaintenanceWindow', { value: '(documented)', reason: 'a random window; the span is the format' }],
+  ['AWS::EC2::Instance.CreditSpecification', { value: '(documented)', reason: 'per instance family (standard for T2, unlimited for T3)' }],
+  ['AWS::EC2::Instance.SecurityGroups', { value: '(documented)', reason: 'the default security group, not a value' }],
+  ['AWS::EFS::FileSystem.Encrypted', { value: '(documented)', reason: 'the span is the default KMS key alias, not the Encrypted default' }],
+  ['AWS::ElastiCache::CacheCluster.PreferredAvailabilityZone', { value: '(documented)', reason: 'system-chosen' }],
+  ['AWS::ElastiCache::CacheCluster.PreferredAvailabilityZones', { value: '(documented)', reason: 'system-chosen' }],
+  ['AWS::ElastiCache::CacheCluster.SnapshotWindow', { value: '(documented)', reason: 'service-chosen; the span is an example' }],
+  ['AWS::ElasticLoadBalancingV2::TargetGroup.HealthCheckIntervalSeconds', { value: '(documented)', reason: 'per target-group protocol' }],
+  ['AWS::ElasticLoadBalancingV2::TargetGroup.HealthCheckProtocol', { value: '(documented)', reason: 'per load balancer type' }],
+  ['AWS::ElasticLoadBalancingV2::TargetGroup.HealthCheckTimeoutSeconds', { value: '(documented)', reason: 'per target-group protocol' }],
+  ['AWS::ElasticLoadBalancingV2::TargetGroup.HealthyThresholdCount', { value: '(documented)', reason: 'per target-group protocol' }],
+  ['AWS::ElasticLoadBalancingV2::TargetGroup.UnhealthyThresholdCount', { value: '(documented)', reason: 'per target-group protocol' }],
+  ['AWS::IAM::Role.MaxSessionDuration', { value: '3600', reason: '"one hour", in the property\'s unit (seconds)' }],
+  ['AWS::KinesisFirehose::DeliveryStream.Tags', { value: '(documented)', reason: 'the span is an error name, not a default' }],
+  ['AWS::RDS::DBCluster.Port', { value: '(documented)', reason: 'per engine and engine mode' }],
+  ['AWS::RDS::DBCluster.PreferredMaintenanceWindow', { value: '(documented)', reason: 'a random window; the span is the format' }],
+  ['AWS::RDS::DBCluster.PubliclyAccessible', { value: '(documented)', reason: 'conditional on DBSubnetGroup' }],
+  ['AWS::RDS::DBCluster.StorageEncrypted', { value: '(documented)', reason: 'the sentence is about a restored cluster' }],
+  ['AWS::RDS::DBCluster.StorageType', { value: '(documented)', reason: 'per cluster type; the span is a valid value' }],
+  ['AWS::RDS::DBInstance.Port', { value: '(documented)', reason: 'per engine' }],
+  ['AWS::RDS::DBInstance.PreferredMaintenanceWindow', { value: '(documented)', reason: 'a random window; the span is the format' }],
+  ['AWS::RDS::DBInstance.StorageType', { value: '(documented)', reason: 'conditional on Iops' }],
+  ]);
+
+/**
  * Measured-half candidates already settled, keyed `<Type> <Operation>.<member>`,
  * each naming the issue that settled it and how. Informational: it annotates
  * the candidate list and never gates.
@@ -1209,6 +1250,7 @@ export interface BuildInputs {
   readonly spec: SpecProps;
   readonly classification?: ReadonlyMap<string, SiteClassification>;
   readonly settled?: ReadonlyMap<string, string>;
+  readonly valueOverrides?: ReadonlyMap<string, { readonly value: string; readonly reason: string }>;
 }
 
 export interface BuildResult {
@@ -1219,6 +1261,8 @@ export interface BuildResult {
 export function buildReport(inputs: BuildInputs): BuildResult {
   const classification = inputs.classification ?? SITE_CLASSIFICATION;
   const settled = inputs.settled ?? SETTLED_CANDIDATES;
+  const valueOverrides = inputs.valueOverrides ?? CANDIDATE_VALUE_OVERRIDES;
+  const usedOverrides = new Set<string>();
   const errors: string[] = [];
   const unitOf = new Map(inputs.units.map((u) => [u.unit, u]));
   const evidenceScope = (unit: string, operation: string): string => {
@@ -1242,9 +1286,18 @@ export function buildReport(inputs: BuildInputs): BuildResult {
         if (!isRequired) {
           if (!cfnProperty || schema.required.includes(cfnProperty)) continue;
           const spec = inputs.spec.get(m.type, cfnProperty);
-          const cfnDefault = spec
+          const parsed = spec
             ? cfnDocumentedDefault(spec, [cfnProperty, member, ...(schema.names ?? [])])
             : null;
+          const overrideKey = `${m.type}.${cfnProperty}`;
+          const override = parsed ? valueOverrides.get(overrideKey) : undefined;
+          if (override && !usedOverrides.has(overrideKey)) {
+            usedOverrides.add(overrideKey);
+            if (override.value === parsed) {
+              errors.push(`STALE value override ${overrideKey}: the parser now reads ${JSON.stringify(parsed)} itself`);
+            }
+          }
+          const cfnDefault = override?.value ?? parsed;
           if (cfnDefault) {
             candidates.push({
               key,
@@ -1289,6 +1342,9 @@ export function buildReport(inputs: BuildInputs): BuildResult {
     if (!siteKeys.has(key)) errors.push(`ORPHAN classification ${key}: no such site`);
   }
   const candidateKeys = new Set(candidates.map((c) => c.key));
+  for (const key of valueOverrides.keys()) {
+    if (!usedOverrides.has(key)) errors.push(`STALE value override ${key}: no candidate has that property`);
+  }
   for (const key of settled.keys()) {
     if (!candidateKeys.has(key)) errors.push(`ORPHAN settled candidate ${key}: no such candidate`);
   }

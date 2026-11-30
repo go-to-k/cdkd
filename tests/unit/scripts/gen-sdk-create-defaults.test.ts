@@ -155,6 +155,7 @@ function run(source: string, classification: ReadonlyMap<string, SiteClassificat
     spec: SPEC,
     classification,
     settled: new Map(),
+    valueOverrides: new Map(),
   });
 }
 
@@ -206,6 +207,7 @@ describe('buildReport verdicts', () => {
       spec: SPEC,
       classification: ROW,
       settled: new Map(),
+      valueOverrides: new Map(),
     });
     expect(errors).toEqual([expect.stringMatching(/^UNMAPPED AWS::Svc::Thing CreateThing\.Token /)]);
     expect(report.sites.find((x) => x.member === 'Token')?.cfnProperty).toBeNull();
@@ -222,6 +224,7 @@ describe('buildReport verdicts', () => {
       spec: SPEC,
       classification: ROW,
       settled: new Map([['AWS::Svc::Thing CreateThing.Gone', '#1']]),
+      valueOverrides: new Map(),
     });
     expect(errors).toEqual([expect.stringMatching(/^ORPHAN settled candidate AWS::Svc::Thing CreateThing\.Gone/)]);
   });
@@ -242,8 +245,48 @@ describe('buildReport verdicts', () => {
       spec: SPEC,
       classification: ROW,
       settled: new Map(),
+      valueOverrides: new Map(),
     });
     expect(errors).toEqual([expect.stringMatching(/^STALE evidence for AWS::Svc::Thing CreateThing\.Name/)]);
+  });
+
+  const withOverrides = (valueOverrides: ReadonlyMap<string, { value: string; reason: string }>) => {
+    const units = [unit('genName(logicalId)', { CreateThing: 'svc' })];
+    const { mappings } = ops(units);
+    return buildReport({
+      units,
+      mappings,
+      shape: () => SHAPE,
+      schema: () => SCHEMA,
+      spec: SPEC,
+      classification: ROW,
+      settled: new Map(),
+      valueOverrides,
+    });
+  };
+
+  it('a value override replaces a misread cell', () => {
+    const { report, errors } = withOverrides(
+      new Map([['AWS::Svc::Thing.Mode', { value: '(documented)', reason: 'per engine' }]])
+    );
+    expect(errors).toEqual([]);
+    expect(report.candidates.map((c) => c.cfnDefault)).toEqual(['(documented)']);
+  });
+
+  it('a value override the parser now agrees with, or no candidate uses, is stale', () => {
+    expect(
+      withOverrides(new Map([['AWS::Svc::Thing.Mode', { value: 'fast', reason: 'r' }]])).errors
+    ).toEqual([expect.stringMatching(/^STALE value override AWS::Svc::Thing\.Mode: the parser now reads "fast"/)]);
+    expect(
+      withOverrides(new Map([['AWS::Svc::Thing.Gone', { value: 'x', reason: 'r' }]])).errors
+    ).toEqual([expect.stringMatching(/^STALE value override AWS::Svc::Thing\.Gone: no candidate/)]);
+  });
+
+  it('the real RDS cluster Port cell is not a per-mode list item', () => {
+    const { report } = loadReport();
+    expect(report.candidates.find((c) => c.key === 'AWS::RDS::DBCluster CreateDBCluster.Port')?.cfnDefault).toBe(
+      '(documented)'
+    );
   });
 
   it('an SDK-optional member with a documented CloudFormation default is a candidate', () => {
@@ -382,6 +425,7 @@ describe('create paths beyond the main operation (extra operations)', () => {
         ['AWS::Svc::Thing RestoreThingFromSnapshot.Name', { kind: 'derived', evidence: 'genName(logicalId)', note: '' }],
       ]),
       settled: new Map(),
+      valueOverrides: new Map(),
     });
     expect(errors).toEqual([expect.stringMatching(/^UNMAPPED AWS::Svc::Thing RestoreThingFromSnapshot\.SnapshotId /)]);
   });
