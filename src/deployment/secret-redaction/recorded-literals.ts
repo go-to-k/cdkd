@@ -24,6 +24,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { defineOwnKey, hasOwnKey, ownValue } from '../../utils/own-keys.js';
 import { mentionsDynamicReference, mentionsMask } from './recorded-secrecy.js';
 import { pathCrossesDottedKey } from './redact-path/subtree.js';
+import { isSingleDynamicReferenceToken } from './rules.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -33,46 +34,78 @@ function isLiteral(value: unknown): value is string {
   return typeof value === 'string' && !mentionsDynamicReference(value) && !mentionsMask(value);
 }
 
-function collectLiterals(node: unknown, into: Set<string>): void {
+/** Does `node` hold a string mentioning a reference anywhere (own values only)? */
+function holdsReference(node: unknown): boolean {
+  if (typeof node === 'string') return mentionsDynamicReference(node);
+  if (node === null || typeof node !== 'object') return false;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) if (holdsReference(node[i])) return true;
+    return false;
+  }
+  for (const key in node) {
+    if (Object.hasOwn(node, key) && holdsReference((node as Record<string, unknown>)[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * What `properties` holds at a path: its plain literals, and the
+ * reference-bearing strings beside them, `spellings`. A leaf the walk spelled
+ * exactly as one of those, or spelled as a whole reference where any is
+ * held, is the token's own position (or may be), so it keeps its reference
+ * even when the readback's text there equals a literal of the same list.
+ */
+export interface RecordedLiterals {
+  readonly literals: ReadonlySet<string>;
+  readonly spellings: ReadonlySet<string>;
+}
+
+const NOTHING_RECORDED: RecordedLiterals = { literals: new Set(), spellings: new Set() };
+
+function collectRecorded(
+  node: unknown,
+  into: { literals: Set<string>; spellings: Set<string> }
+): void {
   if (typeof node === 'string') {
-    if (isLiteral(node)) into.add(node);
+    if (isLiteral(node)) into.literals.add(node);
+    else if (mentionsDynamicReference(node)) into.spellings.add(node);
     return;
   }
   if (node === null || typeof node !== 'object') return;
   for (const child of Array.isArray(node) ? node : Object.values(node))
-    collectLiterals(child, into);
+    collectRecorded(child, into);
 }
 
 /**
- * The plain strings `properties` holds at or under `segments`. The walk stops
- * at the first ARRAY on the path and collects everything under it: an AWS
- * readback may reorder or extend a list, so an index names no position in
- * `properties`, and a literal anywhere in the list is the list's.
+ * What `properties` holds at or under `segments`. The walk stops at the first
+ * ARRAY on the path and collects everything under it: an AWS readback may
+ * reorder or extend a list, so an index names no position in `properties`,
+ * and a literal anywhere in the list is the list's.
  */
-function recordedLiteralsAtSegments(
-  properties: unknown,
-  segments: readonly string[]
-): ReadonlySet<string> {
-  const literals = new Set<string>();
+function recordedAtSegments(properties: unknown, segments: readonly string[]): RecordedLiterals {
   let cursor: unknown = properties;
   for (const segment of segments) {
     if (Array.isArray(cursor)) break;
-    if (!isRecord(cursor) || !hasOwnKey(cursor, segment)) return literals;
+    if (!isRecord(cursor) || !hasOwnKey(cursor, segment)) return NOTHING_RECORDED;
     cursor = cursor[segment];
   }
-  collectLiterals(cursor, literals);
-  return literals;
+  const into = { literals: new Set<string>(), spellings: new Set<string>() };
+  collectRecorded(cursor, into);
+  return into;
 }
 
 /**
- * The plain strings the record's `properties` holds at or under the dotted
- * `path`, never one holding a reference or the mask. A path through a key
- * containing `.` reads nothing, rather than a sibling's subtree; an array on
- * the path ends the walk there (see {@link recordedLiteralsAtSegments}).
+ * What the record's `properties` holds at or under the dotted `path`: its
+ * plain strings (never one holding a reference or the mask) and its
+ * reference-bearing ones. A path through a key containing `.` reads nothing,
+ * rather than a sibling's subtree; an array on the path ends the walk there
+ * (see {@link recordedAtSegments}).
  */
-export function recordedLiteralsAt(properties: unknown, path: string): ReadonlySet<string> {
-  if (pathCrossesDottedKey(properties, path)) return new Set();
-  return recordedLiteralsAtSegments(properties, path.length === 0 ? [] : path.split('.'));
+export function recordedLiteralsAt(properties: unknown, path: string): RecordedLiterals {
+  if (pathCrossesDottedKey(properties, path)) return NOTHING_RECORDED;
+  return recordedAtSegments(properties, path.length === 0 ? [] : path.split('.'));
 }
 
 /**
@@ -83,7 +116,7 @@ export function recordedLiteralsAt(properties: unknown, path: string): ReadonlyS
  * literal equal to its secret still marks the token's position.
  */
 export function holdsRecordedLiteral(properties: unknown, path: string, value: string): boolean {
-  if (!recordedLiteralsAt(properties, path).has(value)) return false;
+  if (!recordedLiteralsAt(properties, path).literals.has(value)) return false;
   let cursor: unknown = properties;
   for (const segment of path.length === 0 ? [] : path.split('.')) {
     if (cursor === null || typeof cursor !== 'object') return true;
@@ -94,50 +127,64 @@ export function holdsRecordedLiteral(properties: unknown, path: string, value: s
 }
 
 /**
- * `redacted` with every string leaf whose ORIGINAL text is in `literals`, and
- * which the value scan re-spelled with a reference, put back. A mask is never
- * undone. The value scan rewrites string leaves only, so the two values share
- * their shape; where they do not, the redacted value is returned whole.
+ * `redacted` with every string leaf whose ORIGINAL text is a recorded literal,
+ * and which the value scan re-spelled with a reference, put back. A mask is
+ * never undone, and neither is a leaf that may be a token's own position (see
+ * {@link RecordedLiterals}): where the record spells a reference at that path,
+ * a leaf spelled exactly as one of those, or as one whole reference (its
+ * original then equals a recorded secret), keeps the reference. The value scan
+ * rewrites string leaves only, so the two values share their shape; where they
+ * do not, the redacted value is returned whole.
  */
 export function restoreRecordedLiterals(
   original: unknown,
   redacted: unknown,
-  literals: ReadonlySet<string>
+  recorded: RecordedLiterals
 ): unknown {
-  if (literals.size === 0 || original === redacted) return redacted;
+  if (recorded.literals.size === 0 || original === redacted) return redacted;
   if (typeof original === 'string') {
-    const respelled =
-      typeof redacted === 'string' && mentionsDynamicReference(redacted) && !mentionsMask(redacted);
-    return respelled && literals.has(original) ? original : redacted;
+    if (typeof redacted !== 'string') return redacted;
+    if (!mentionsDynamicReference(redacted) || mentionsMask(redacted)) return redacted;
+    if (
+      recorded.spellings.size > 0 &&
+      (recorded.spellings.has(redacted) || isSingleDynamicReferenceToken(redacted))
+    ) {
+      return redacted;
+    }
+    return recorded.literals.has(original) ? original : redacted;
   }
   if (Array.isArray(original)) {
     if (!Array.isArray(redacted) || redacted.length !== original.length) return redacted;
-    return redacted.map((item, i) => restoreRecordedLiterals(original[i], item, literals));
+    return redacted.map((item, i) => restoreRecordedLiterals(original[i], item, recorded));
   }
   if (!isRecord(original) || !isRecord(redacted)) return redacted;
   const out = Object.create(Object.getPrototypeOf(redacted)) as Record<string, unknown>;
   for (const key of Object.keys(redacted)) {
     const source = hasOwnKey(original, key) ? original[key] : undefined;
-    defineOwnKey(out, key, restoreRecordedLiterals(source, ownValue(redacted, key), literals));
+    defineOwnKey(out, key, restoreRecordedLiterals(source, ownValue(redacted, key), recorded));
   }
   return out;
 }
 
 /**
  * A whole redacted bag with {@link restoreRecordedLiterals} applied at every
- * string leaf and list, against the literals the record's `properties` holds
- * there (go-to-k/cdkd#7353): the state-sourced `observedProperties` writers,
- * whose readback list no longer pairs with `properties` once AWS adds an
- * element. `raw` is the readback BEFORE redaction; objects pair by own key.
- * Returns `redacted` by identity when nothing is put back, and never writes
- * into an input.
+ * string leaf and list, against what the record's `properties` holds there
+ * (go-to-k/cdkd#7353): the state-sourced `observedProperties` writers, whose
+ * readback list no longer pairs with `properties` once AWS adds an element.
+ * `raw` is the readback BEFORE redaction; objects pair by own key. Only a
+ * re-spelled leaf holds a reference, so a bag (or a leaf, or a list) holding
+ * none is returned at once: the walk costs an unchanged record a scan. Returns
+ * `redacted` by identity when nothing is put back, and never writes into an
+ * input.
  */
 export function keepRecordedLiteralLeaves<T>(raw: unknown, redacted: T, properties: unknown): T {
+  if (!holdsReference(redacted)) return redacted;
   const walk = (rawNode: unknown, node: unknown, segments: readonly string[]): unknown => {
     if (typeof node === 'string' || Array.isArray(node)) {
-      const literals = recordedLiteralsAtSegments(properties, segments);
-      if (literals.size === 0) return node;
-      const restored = restoreRecordedLiterals(rawNode, node, literals);
+      if (!holdsReference(node)) return node;
+      const recorded = recordedAtSegments(properties, segments);
+      if (recorded.literals.size === 0) return node;
+      const restored = restoreRecordedLiterals(rawNode, node, recorded);
       return isDeepStrictEqual(restored, node) ? node : restored;
     }
     if (!isRecord(node) || !isRecord(rawNode)) return node;

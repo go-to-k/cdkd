@@ -21,6 +21,7 @@ import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.ts';
 import {
   carryRedactionMarks,
   keepTemplateLiteralLeaves,
+  keepRecordedLiteralLeaves,
   storedReferenceLeavesPutBack,
   markSameGenerationBag,
   maskReadbackAtCoordinates,
@@ -576,6 +577,15 @@ declare function read(): unknown;`)
         keepTemplateLiteralLeaves({ Auth: EXPR }, { Auth: PLAIN }, { Auth: EXPR }, secrets()),
       // The record holds the reference: the stored plaintext is put back on it.
       storedReferenceLeavesPutBack: () => storedReferenceLeavesPutBack({ Auth: PLAIN }, { Auth: EXPR }),
+      // The readback's plaintext stays out where `properties` spells the
+      // reference, even in a list whose other element is that plaintext
+      // (go-to-k/cdkd#7353).
+      keepRecordedLiteralLeaves: () =>
+        keepRecordedLiteralLeaves(
+          { Auth: PLAIN, List: [PLAIN, PLAIN, 'x'] },
+          { Auth: EXPR, List: [EXPR, EXPR, 'x'] },
+          { Auth: EXPR, List: [EXPR, PLAIN] }
+        ),
     };
 
     it('covers every CARRIERS entry', () => {

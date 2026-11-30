@@ -119,25 +119,25 @@ describe('recordedLiteralsAt', () => {
     const properties = {
       Config: { A: 'postgresql', B: [ref('username'), 'x', SECRET_MASK, `pre-${SECRET_MASK}`], C: 3 },
     };
-    expect([...recordedLiteralsAt(properties, 'Config')].sort()).toEqual(['postgresql', 'x']);
-    expect([...recordedLiteralsAt(properties, 'Config.A')]).toEqual(['postgresql']);
-    expect(recordedLiteralsAt(properties, 'Missing').size).toBe(0);
+    expect([...recordedLiteralsAt(properties, 'Config').literals].sort()).toEqual(['postgresql', 'x']);
+    expect([...recordedLiteralsAt(properties, 'Config.A').literals]).toEqual(['postgresql']);
+    expect(recordedLiteralsAt(properties, 'Missing').literals.size).toBe(0);
   });
 
   it('reads nothing through a key containing a dot', () => {
     const properties = { 'a.b': 'postgresql', a: { b: 'other' } };
-    expect(recordedLiteralsAt(properties, 'a.b').size).toBe(0);
+    expect(recordedLiteralsAt(properties, 'a.b').literals.size).toBe(0);
   });
 
   it('reads own keys only', () => {
     const properties = JSON.parse('{"x": 1}') as Record<string, unknown>;
-    expect(recordedLiteralsAt(properties, '__proto__').size).toBe(0);
-    expect(recordedLiteralsAt(properties, 'toString').size).toBe(0);
+    expect(recordedLiteralsAt(properties, '__proto__').literals.size).toBe(0);
+    expect(recordedLiteralsAt(properties, 'toString').literals.size).toBe(0);
   });
 });
 
 describe('restoreRecordedLiterals', () => {
-  const literals = new Set(['postgresql']);
+  const literals = { literals: new Set(['postgresql']), spellings: new Set<string>() };
 
   it('puts back a literal the value scan re-spelled with a reference', () => {
     expect(restoreRecordedLiterals(['postgresql'], [`${ref('username')}ql`], literals)).toEqual([

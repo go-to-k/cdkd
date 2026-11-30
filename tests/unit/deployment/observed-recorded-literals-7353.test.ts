@@ -37,6 +37,7 @@ vi.mock('../../../src/deployment/intrinsic-resolver/dynamic-refs.js', async (imp
 
 import {
   keepRecordedLiteralLeaves,
+  recordResolvedPair,
   scrubResourceRecord,
   SECRET_MASK,
 } from '../../../src/deployment/secret-redaction.js';
@@ -219,21 +220,30 @@ async function markedPaths(
   bag: Record<string, unknown>,
   record: ResourceState,
   secret: string
-): Promise<{ paths: Set<string>; secrets: Map<string, string>; resolved: Record<string, unknown> }> {
+): Promise<{
+  paths: Set<string>;
+  observedPaths: Set<string>;
+  secrets: Map<string, string>;
+  resolved: Record<string, unknown>;
+}> {
   plaintextOf.clear();
   plaintextOf.set(USERNAME, secret);
   const secrets = new Map<string, string>();
-  const paths = new Set<string>();
-  const options = {
-    secretPaths: paths,
-    logicalId: 'Db',
-    consumerRegion: 'us-east-1',
-    producerRegions: { regions: [], complete: true },
-    record,
-  } as Parameters<typeof resolveStateSecretExpressions>[3];
-  const resolved = await resolveStateSecretExpressions(bag, resolvers, secrets, options);
-  await resolveStateSecretExpressions(record.properties, resolvers, secrets, options);
-  return { paths, secrets, resolved };
+  const options = (secretPaths: Set<string>) =>
+    ({
+      secretPaths,
+      logicalId: 'Db',
+      consumerRegion: 'us-east-1',
+      producerRegions: { regions: [], complete: true },
+      record,
+    }) as Parameters<typeof resolveStateSecretExpressions>[3];
+  // The baseline's own pass first, as `compareDriftReadback` runs it, then
+  // the record's `properties` into the same map and path set.
+  const observedPaths = new Set<string>();
+  const resolved = await resolveStateSecretExpressions(bag, resolvers, secrets, options(observedPaths));
+  const paths = new Set(observedPaths);
+  await resolveStateSecretExpressions(record.properties, resolvers, secrets, options(paths));
+  return { paths, observedPaths, secrets, resolved };
 }
 
 describe('state-sourced observed writers keep a recorded literal (go-to-k/cdkd#7353)', () => {
@@ -304,7 +314,7 @@ describe('state-sourced observed writers keep a recorded literal (go-to-k/cdkd#7
         expectInvariant(c, out.observedProperties);
       });
 
-      it(`${c.title}: a populated map over positioned properties (scrub, rollback replay)`, () => {
+      it(`${c.title}: a populated map over positioned properties (cdkd scrub's record walk, rollback replay)`, () => {
         const out = scrubResourceRecord(
           { properties: c.properties, observedProperties: c.readback },
           new Map([[c.secret, USERNAME]]),
@@ -391,14 +401,20 @@ describe('state-sourced observed writers keep a recorded literal (go-to-k/cdkd#7
           OptionGroupName: `default:${USERNAME}-16`,
         };
         const record = recordOf(c, { observedProperties: observed });
-        const { paths, secrets, resolved } = await markedPaths(observed, record, c.secret);
+        const { paths, observedPaths, secrets, resolved } = await markedPaths(
+          observed,
+          record,
+          c.secret
+        );
         expect(resolved[c.shape.key]).toEqual(c.shape.readback(c.literal));
         expect([...paths].filter((p) => p === c.shape.key || p.startsWith(`${c.shape.key}.`))).toEqual(
           []
         );
-        expect(paths.has('MasterUsername')).toBe(true);
-        // A readback string the record does not hold stays marked.
-        expect(paths.has('OptionGroupName')).toBe(true);
+        // The baseline's own pass marks the token's position and a readback
+        // string the record does not hold; the `properties` pass alone would
+        // mark `MasterUsername` too, so these read the baseline's pass.
+        expect(observedPaths.has('MasterUsername')).toBe(true);
+        expect(observedPaths.has('OptionGroupName')).toBe(true);
 
         // So the report shows it as written, on both sides, and `--accept` may
         // take it.
@@ -430,6 +446,96 @@ describe('state-sourced observed writers keep a recorded literal (go-to-k/cdkd#7
   });
 });
 
+describe("a token's position keeps its token on the write side (go-to-k/cdkd#7353)", () => {
+  // The read-side `Users.0` case, written: `properties` hold the token beside a
+  // literal EQUAL to its secret, and the readback cannot say which copy is
+  // which.
+  const properties = { MasterUsername: USERNAME, Users: [USERNAME, 'postgres'] };
+  const readback = { MasterUsername: 'postgres', Users: ['postgres', 'postgres', 'new'] };
+  const record = (): ResourceState => ({
+    physicalId: 'db-1',
+    resourceType: 'AWS::RDS::DBInstance',
+    properties,
+    attributes: {},
+    dependencies: [],
+  });
+  const expectNoPlaintext = (observed: Record<string, unknown> | undefined): void => {
+    expect(observed?.['MasterUsername']).toBe(USERNAME);
+    expect(JSON.stringify(observed?.['Users'])).not.toContain('"postgres"');
+  };
+
+  it('cdkd state refresh-observed', async () => {
+    expectNoPlaintext((await refreshObserved(record(), readback)).observedProperties);
+  });
+
+  it('cdkd import observed capture', async () => {
+    expectNoPlaintext((await importCapture(record(), readback)).observedProperties);
+  });
+
+  it('scrubResourceRecord, empty map and claimed readback', () => {
+    const out = scrubResourceRecord(
+      { properties, observedProperties: readback },
+      new Map(),
+      undefined,
+      undefined,
+      { observed: 'same-generation' }
+    );
+    expectNoPlaintext(out.observedProperties);
+  });
+
+  it('scrubResourceRecord, populated map over positioned properties', () => {
+    const out = scrubResourceRecord(
+      { properties, observedProperties: readback },
+      new Map([['postgres', USERNAME]]),
+      undefined,
+      'state-cross-generation',
+      { properties: 'unproven', observed: 'unproven', propertiesPositioned: true }
+    );
+    expectNoPlaintext(out.observedProperties);
+  });
+
+  it('a list spelling the token only inside text: a whole-reference leaf keeps it', async () => {
+    // The readback's `postgres` equals the secret, so its whole-reference
+    // spelling is never a recorded literal while the list holds a token.
+    const embedded = { MasterUsername: USERNAME, Users: [`x-${USERNAME}`, 'postgres'] };
+    const out = await refreshObserved(
+      { ...record(), properties: embedded },
+      { MasterUsername: 'postgres', Users: ['x-postgres', 'postgres', 'postgres'] }
+    );
+    expectNoPlaintext(out.observedProperties);
+  });
+
+  it('an embedded token: a leaf spelled as the recorded token text keeps it', () => {
+    const embedded = `pre-${USERNAME}`;
+    const out = keepRecordedLiteralLeaves(
+      { Users: ['pre-postgres', 'pre-postgres', 'pre-postgres'] },
+      { Users: [embedded, embedded, embedded] },
+      { Users: [embedded, 'pre-postgres'] }
+    );
+    expect(out).toEqual({ Users: [embedded, embedded, embedded] });
+  });
+});
+
+describe('scrubResourceRecord: the template-sourced walk takes no recorded literal (go-to-k/cdkd#7353)', () => {
+  it('a sub-floor secret the claimed observed walk positions stays positioned', () => {
+    // `properties` keep the plaintext (an unproven claim below the needle
+    // floor); the claimed observed walk positions it onto the token. Taking
+    // `properties`' copy as a literal would write the plaintext back.
+    const expr = '{{resolve:secretsmanager:short:SecretString:k}}';
+    const secrets = new Map([['ab1', expr]]);
+    recordResolvedPair(secrets, expr, 'ab1');
+    const out = scrubResourceRecord(
+      { properties: { Url: 'pre-ab1' }, observedProperties: { Url: 'pre-ab1' } },
+      secrets,
+      { Url: `pre-${expr}` },
+      undefined,
+      { properties: 'unproven', observed: 'same-generation' }
+    );
+    expect(out.properties).toEqual({ Url: 'pre-ab1' });
+    expect(out.observedProperties).toEqual({ Url: `pre-${expr}` });
+  });
+});
+
 describe('keepRecordedLiteralLeaves', () => {
   it('returns the redacted bag by identity when nothing is put back', () => {
     const redacted = { A: [`${USERNAME}ql`], B: 'x' };
@@ -442,6 +548,13 @@ describe('keepRecordedLiteralLeaves', () => {
     expect(
       keepRecordedLiteralLeaves({ A: ['postgresql'] }, { A: [SECRET_MASK] }, { A: ['postgresql'] })
     ).toEqual({ A: [SECRET_MASK] });
+  });
+
+  it('never undoes a leaf mixing a reference and the mask', () => {
+    const mixed = `${USERNAME}-${SECRET_MASK}`;
+    expect(
+      keepRecordedLiteralLeaves({ A: ['postgresql'] }, { A: [mixed] }, { A: ['postgresql'] })
+    ).toEqual({ A: [mixed] });
   });
 
   it('pairs a key containing a dot exactly, never a sibling', () => {

@@ -164,6 +164,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "fails safe (go-to-k/cdkd#7180): a hit makes a resolved intrinsic UNCERTAIN, so its list element pairs as before; the resolution is only compared, never written or printed",
   },
+  "src/deployment/secret-redaction/recorded-literals.ts#holdsReference#mentionsDynamicReference(node)": {
+    count: 1,
+    why: "go-to-k/cdkd#7353: the fast path over the REDACTED output (and, through `holdsReference`, nothing else): a miss returns the redacted bag untouched, so a wider `masked` would only skip fewer bags",
+  },
+  "src/deployment/secret-redaction/recorded-literals.ts#collectRecorded#mentionsDynamicReference(node)": {
+    count: 1,
+    why: "go-to-k/cdkd#7353: a hit records the string as a token SPELLING of the path, which only stops a leaf from being put back, so a wider `masked` would restore fewer",
+  },
   "src/deployment/secret-redaction/recorded-literals.ts#isLiteral#mentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#7351 / #7353 (moved from drift's redaction.ts to serve the state-sourced observed writers too): a hit EXCLUDES the string from the literals a report or observed write may put back, so a wider `masked` would only restore fewer",

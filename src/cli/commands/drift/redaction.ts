@@ -8,6 +8,7 @@ import {
   mentionsMask,
 } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import {
+  type RecordedLiterals,
   recordedLiteralsAt,
   restoreRecordedLiterals,
 } from '../../../deployment/secret-redaction/recorded-literals.js';
@@ -343,7 +344,7 @@ function redactDriftValue(
   value: unknown,
   secrets: RecordedSecretValues,
   secretBearing: boolean,
-  recordedLiterals: ReadonlySet<string> = new Set()
+  recordedLiterals: RecordedLiterals = { literals: new Set(), spellings: new Set() }
 ): unknown {
   const redacted = redactForState(value, { provenance: 'value-scan', secrets: secrets });
   if (!secretBearing) return restoreRecordedLiterals(value, redacted, recordedLiterals);
