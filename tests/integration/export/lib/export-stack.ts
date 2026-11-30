@@ -220,8 +220,8 @@ export class ExportStack extends cdk.Stack {
       sources: [s3deploy.Source.asset(path.join(import.meta.dirname, '..', 'site'))],
       destinationBucket: bucket,
       destinationKeyPrefix: 'site/',
-      // Its delete handler empties the prefix, so the CFn delete-stack at
-      // the end (and `cdkd destroy` on the dry-run arm) can delete the bucket.
+      // The handler skips emptying a bucket CDK tags as owned (this one), so
+      // verify.sh empties the bucket before each teardown.
       retainOnDelete: false,
       // The handler runs on every deploy: a stack-owned group, not a leaked
       // `/aws/lambda/*` one.
