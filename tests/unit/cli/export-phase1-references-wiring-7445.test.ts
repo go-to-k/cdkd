@@ -41,17 +41,30 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
 // stack. `ec2` is consulted by `buildImportPlan` only for rows cdkd state
 // cannot answer for (issue #1791), which this fixture has none of.
 const cfnCalls = vi.hoisted(() => [] as string[]);
+const cfnInputs = vi.hoisted(() => [] as { name: string; input: Record<string, unknown> }[]);
 const cfnSend = vi.hoisted(() =>
-  vi.fn(async (cmd: { constructor: { name: string } }) => {
+  vi.fn(async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
     cfnCalls.push(cmd.constructor.name);
-    // Answering every CFn call with the not-found rejection is deliberate:
-    // it is exactly what `assertCfnStackAbsent` needs, and no OTHER CFn call
-    // should be reached before the prompt. `cfnCalls` is what the cases
-    // assert on, so an unexpected one is visible by NAME rather than as an
-    // opaque count.
-    throw new Error('Stack with id Exported does not exist');
+    cfnInputs.push({ name: cmd.constructor.name, input: cmd.input });
+    // `assertCfnStackAbsent` reads "does not exist" as free to create; every
+    // other call (the change sets of a real run) succeeds.
+    if (cmd.constructor.name === 'DescribeStacksCommand') {
+      throw new Error('Stack with id Exported does not exist');
+    }
+    return {};
   })
 );
+const waiters = vi.hoisted(() => ({
+  changeSetCreate: vi.fn(async () => undefined),
+  stackImport: vi.fn(async () => undefined),
+  stackUpdate: vi.fn(async () => undefined),
+}));
+vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-cloudformation')>()),
+  waitUntilChangeSetCreateComplete: waiters.changeSetCreate,
+  waitUntilStackImportComplete: waiters.stackImport,
+  waitUntilStackUpdateComplete: waiters.stackUpdate,
+}));
 vi.mock('../../../src/utils/aws-clients.ts', () => ({
   AwsClients: vi.fn(() => ({
     get s3() {
@@ -189,6 +202,7 @@ let exitSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.clearAllMocks();
   cfnCalls.length = 0;
+  cfnInputs.length = 0;
   ssmNames.length = 0;
   exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
     throw new Error('process.exit-mock');
@@ -254,6 +268,29 @@ describe('cdkd export refuses an unwritable phase-1 property reference before th
     expect(mockAcquireLock).not.toHaveBeenCalled();
     expect(cfnCalls).not.toContain('CreateChangeSetCommand');
     expect(mockDeleteState).not.toHaveBeenCalled();
+  });
+
+  it('submits the recorded value in the IMPORT template and the intrinsic in phase 2', async () => {
+    mockGetState.mockResolvedValue(stateRecord({ QueueName: 'q-name' }));
+
+    const message = await runExport(args('--include-non-importable', '-y'));
+
+    expect(message).toBeUndefined();
+    const bodies = cfnInputs
+      .filter((c) => c.name === 'CreateChangeSetCommand')
+      .map((c) => ({
+        type: c.input['ChangeSetType'],
+        fn: (JSON.parse(String(c.input['TemplateBody'])) as {
+          Resources: Record<string, { Properties: Record<string, unknown> }>;
+        }).Resources['Fn']!.Properties,
+      }));
+    expect(bodies).toEqual([
+      { type: 'IMPORT', fn: { QueueName: 'q-name' } },
+      { type: 'UPDATE', fn: { QueueName: { 'Fn::GetAtt': ['Deployment', 'Name'] } } },
+    ]);
+    expect(infoSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+      'Phase 1 writes the value cdkd state records in place of 1 reference(s)'
+    );
   });
 
   it('lets the --dry-run through once state records the value', async () => {
