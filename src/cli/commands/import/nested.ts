@@ -69,7 +69,11 @@ import {
   unmanagedTemplateRows,
 } from './deployed-only.js';
 import { registerStackRecords, type MigrationRecordIndex } from './deployed-only-cross-stack.js';
-import { migrationNoEchoFedChildParameters, type ParentFedParameters } from './nested-noecho.js';
+import {
+  importConditionVerdictsOf,
+  migrationNoEchoFedChildParameters,
+  type ParentFedParameters,
+} from './nested-noecho.js';
 
 /**
  * Synthesize the cdkd-local ARN that `NestedStackProvider.create` would write
@@ -244,6 +248,8 @@ export async function importNestedStackChildrenRecursive(args: {
   parentSynthTemplate: CloudFormationTemplate;
   /** The parent's own parent-fed parameters; none at the root (go-to-k/cdkd#7449). */
   parentInheritedNoEchoParameters: ParentFedParameters;
+  /** The condition verdicts the parent's import resolved with (go-to-k/cdkd#7449). */
+  parentConditions: Readonly<Record<string, boolean>> | undefined;
   /** Nested-stack logical ids from the root down to the PARENT; `[]` at the root. */
   nestedPath: string[];
   /**
@@ -415,6 +421,7 @@ export async function importNestedStackChildrenRecursive(args: {
         parentSynthTemplate: args.parentSynthTemplate,
         parentDeployedTemplate: args.parentDeployedTemplate,
         parentInherited: args.parentInheritedNoEchoParameters,
+        parentConditions: args.parentConditions,
         childLogicalId,
         childTemplates: [childStateTemplate, childDeployedTemplate],
       });
@@ -692,6 +699,7 @@ export async function importNestedStackChildrenRecursive(args: {
           parentDeployedTemplate: childDeployedTemplate,
           parentSynthTemplate: childStateTemplate,
           parentInheritedNoEchoParameters: childParentFed,
+          parentConditions: importConditionVerdictsOf(childStackState),
           nestedPath: [...args.nestedPath, childLogicalId],
           replaced: args.replaced,
           stateBackend,

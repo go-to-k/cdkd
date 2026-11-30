@@ -4,6 +4,27 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 
 const NO_RESOURCES = { Resources: {} } as CloudFormationTemplate;
 
+const conditionVerdicts = new WeakMap<object, Readonly<Record<string, boolean>>>();
+
+/**
+ * Remember the condition verdicts the import resolved `stackState` with, so
+ * the nested walk positions a child parameter by the `Fn::If` branch the
+ * parent's row takes, as the deploy does (go-to-k/cdkd#7449).
+ */
+export function recordImportConditionVerdicts(
+  stackState: object,
+  conditions: Readonly<Record<string, boolean>>
+): void {
+  conditionVerdicts.set(stackState, conditions);
+}
+
+/** The verdicts {@link recordImportConditionVerdicts} recorded, or `undefined`. */
+export function importConditionVerdictsOf(
+  stackState: object
+): Readonly<Record<string, boolean>> | undefined {
+  return conditionVerdicts.get(stackState);
+}
+
 /** A nested child's parent-fed parameters, as two sets (go-to-k/cdkd#7449). */
 export interface ParentFedParameters {
   /**
@@ -44,7 +65,9 @@ export const NO_PARENT_FED_PARAMETERS: ParentFedParameters = {
  *   printed id.
  * - `positioned`: `NoEcho` parameters and the attributes the import's own
  *   positional arm declares (one echoing a property that reads a `NoEcho`
- *   source). A position written `***` that the next deploy does not position
+ *   source), read as the deploy reads its desired template: off the
+ *   SYNTHESIZED parent row and parameters only, on the `Fn::If` branch the
+ *   parent's condition verdicts select (both, for a verdict not known). A position written `***` that the next deploy does not position
  *   is a stale coordinate that deploy reads back from AWS, a create-only one
  *   warned on every deploy, so a CDK sibling reference
  *   (`Fn::GetAtt [Sibling, Outputs.VpcId]`) must not become one. At import no
@@ -56,6 +79,8 @@ export function migrationNoEchoFedChildParameters(args: {
   parentDeployedTemplate: CloudFormationTemplate | undefined;
   /** The parent's own parent-fed parameters ({@link NO_PARENT_FED_PARAMETERS} at the root). */
   parentInherited: ParentFedParameters;
+  /** The parent's condition verdicts ({@link importConditionVerdictsOf}), for `positioned`. */
+  parentConditions: Readonly<Record<string, boolean>> | undefined;
   childLogicalId: string;
   /** The child's synthesized and deployed templates, for the fail-closed answer. */
   childTemplates: readonly (CloudFormationTemplate | undefined)[];
@@ -66,12 +91,15 @@ export function migrationNoEchoFedChildParameters(args: {
     deployed,
     args.parentInherited.secret
   );
-  const positionSources = migrationNoEchoSources(
-    args.parentSynthTemplate,
-    deployed,
-    args.parentInherited.positioned,
-    false
-  );
+  const positionSources = {
+    ...migrationNoEchoSources(
+      args.parentSynthTemplate,
+      NO_RESOURCES,
+      args.parentInherited.positioned,
+      false
+    ),
+    ...(args.parentConditions !== undefined && { conditions: args.parentConditions }),
+  };
   const secret = new Set<string>();
   const positioned = new Set<string>();
   for (const template of [args.parentSynthTemplate, deployed]) {
@@ -93,7 +121,12 @@ export function migrationNoEchoFedChildParameters(args: {
       ) {
         secret.add(name);
       }
-      if (readsMigrationNoEchoSource(value, positionSources)) positioned.add(name);
+      if (
+        template === args.parentSynthTemplate &&
+        readsMigrationNoEchoSource(value, positionSources)
+      ) {
+        positioned.add(name);
+      }
     }
   }
   return { secret, positioned };

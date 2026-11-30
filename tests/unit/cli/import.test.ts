@@ -1780,6 +1780,8 @@ describe('cdkd import', () => {
       rowParameters?: unknown;
       /** The code dropped `Fed` and every read of it; only the deployed child declares it. */
       synthDropsFed?: boolean;
+      /** The child passes `Fed` on to Grand only on an `Fn::If` branch its condition drops. */
+      childRowOff?: boolean;
     }
     function setup(dir: string, rowValue: unknown, options: SetupOptions = {}): void {
       const { grandchild = false, goneFails = false, deployedPlain = false } = options;
@@ -1810,6 +1812,7 @@ describe('cdkd import', () => {
       const grandTemplatePath = join(dir, 'Grand.nested.template.json');
       const childWith = (fed: unknown) => ({
         Parameters: { Fed: { Type: 'String' } },
+        Conditions: { Off: { 'Fn::Equals': ['a', 'b'] } },
         Resources: {
           Grand: {
             ...nestedRow({ Fed: fed }),
@@ -1817,7 +1820,9 @@ describe('cdkd import', () => {
           },
         },
       });
-      const childSynth = grandchild ? childWith({ Ref: 'Fed' }) : leafSynth;
+      const childSynth = grandchild
+        ? childWith(options.childRowOff ? { 'Fn::If': ['Off', { Ref: 'Fed' }, 'plain'] } : { Ref: 'Fed' })
+        : leafSynth;
       const childDeployed = childWith(deployedPlain ? 'plain-value' : { Ref: 'Fed' });
       const childTemplatePath = join(dir, 'Child.nested.template.json');
       writeFileSync(childTemplatePath, JSON.stringify(childSynth));
@@ -1829,6 +1834,10 @@ describe('cdkd import', () => {
             Cr: { Type: 'Custom::Maker', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123:function:f' } },
           }),
           Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'root-default' } },
+          Conditions: {
+            C: { 'Fn::Equals': ['a', 'a'] },
+            Off: { 'Fn::Equals': ['a', 'b'] },
+          },
         }) as CloudFormationTemplate;
       const parentTemplate = parentWith(options.rowParameters ?? { Fed: rowValue });
       const parentDeployed = deployedPlain ? parentWith({ Fed: 'plain-value' }) : parentTemplate;
@@ -1897,6 +1906,8 @@ describe('cdkd import', () => {
       ['a NoEcho parameter', { Ref: 'Pw' }, true],
       ['a NoEcho parameter inside Fn::Sub', { 'Fn::Sub': 'p-${Pw}' }, true],
       ['a NoEcho parameter on one Fn::If branch', { 'Fn::If': ['C', { Ref: 'Pw' }, 'plain'] }, true],
+      // The deploy takes the branch the condition selects: 'plain' here.
+      ['a NoEcho parameter on the Fn::If branch the condition drops', { 'Fn::If': ['Off', { Ref: 'Pw' }, 'plain'] }, false],
       // Secret for the overlay and the id, but positioned only as the deploy
       // positions it (review round 1): neither of these is.
       ['a dynamic reference', '{{resolve:secretsmanager:db:SecretString:password}}', false],
@@ -1989,6 +2000,20 @@ describe('cdkd import', () => {
         expect(JSON.stringify(grand)).not.toContain(SECRET);
         expect(printed()).not.toContain(SECRET);
         expect(grand['Both']!['noEchoLeaves']).toEqual([['Value']]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("positions a grandchild's parameter by the child's condition verdict", async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7449-grand-off-'));
+      try {
+        setup(dir, { Ref: 'Pw' }, { grandchild: true, childRowOff: true });
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        const grand = lastSaved('P~Child~Grand');
+        expect(JSON.stringify(grand)).not.toContain(SECRET);
+        expect(printed()).not.toContain(SECRET);
+        expect(grand['Both']!['noEchoLeaves']).toEqual([]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

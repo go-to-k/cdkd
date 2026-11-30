@@ -9,7 +9,7 @@ import {
 } from '../../../deployment/intrinsic-function-resolver.js';
 import { maskSecretsInText, redactForState } from '../../../deployment/secret-redaction.js';
 import { divergentParameterNames, type DeployedParameters } from '../import-deployed-parameters.js';
-import type { ParentFedParameters } from './nested-noecho.js';
+import { recordImportConditionVerdicts, type ParentFedParameters } from './nested-noecho.js';
 import {
   computeParameterTaint,
   reachableDivergentParameters,
@@ -349,6 +349,7 @@ export async function resolveImportedProperties(
       resources: stackState.resources,
       parameters,
     });
+    recordImportConditionVerdicts(stackState, conditions);
   } catch (err) {
     const message = `Template condition evaluation failed during import-time property resolution: ${describeAwsFailure(err).detail} — continuing without conditions.`;
     // go-to-k/cdkd#6181: a condition `cdkd deploy` refuses is worth a WARN.

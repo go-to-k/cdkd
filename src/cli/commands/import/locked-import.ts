@@ -31,7 +31,7 @@ import {
   readNestedDeployedTemplates,
   synthesizeNestedStackArn,
 } from './nested.js';
-import { NO_PARENT_FED_PARAMETERS } from './nested-noecho.js';
+import { importConditionVerdictsOf, NO_PARENT_FED_PARAMETERS } from './nested-noecho.js';
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
@@ -719,6 +719,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       deployedParameters
     )
   );
+  // Read now: `stackState` is replaced by a copy below (go-to-k/cdkd#7449).
+  const rootConditionVerdicts = importConditionVerdictsOf(stackState);
 
   // Populate observedProperties for the freshly-imported resources so
   // the very first `cdkd drift` run after import has a real baseline
@@ -816,6 +818,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         parentDeployedTemplate: deployedTemplate,
         parentSynthTemplate: stateTemplate,
         parentInheritedNoEchoParameters: NO_PARENT_FED_PARAMETERS,
+        parentConditions: rootConditionVerdicts,
         nestedPath: [],
         replaced: nestedReplaced,
         stateBackend,

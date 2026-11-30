@@ -43,7 +43,8 @@ function both(
   synthRow: unknown,
   deployedRow: unknown = undefined,
   inherited: ReadonlySet<string> = new Set(),
-  childTemplates: CloudFormationTemplate[] = []
+  childTemplates: CloudFormationTemplate[] = [],
+  parentConditions?: Record<string, boolean>
 ): { secret: string[]; positioned: string[] } {
   const synth = tpl(
     { ...producers, ...(synthRow !== undefined && { Child: synthRow }) },
@@ -55,6 +56,7 @@ function both(
     parentSynthTemplate: synth,
     parentDeployedTemplate: deployed,
     parentInherited: { secret: inherited, positioned: inherited },
+    parentConditions,
     childLogicalId: 'Child',
     childTemplates,
   });
@@ -93,7 +95,11 @@ describe('the child parameters a parent row fills from a secret source (#7449)',
 
   it("names one only the deployed parent row fed a secret, and one only the parent's own parent fed", () => {
     const fedBoth = { secret: ['Fed'], positioned: ['Fed'] };
-    expect(both(row({ Fed: 'now-plain' }), row({ Fed: { Ref: 'Pw' } }))).toEqual(fedBoth);
+    // Positioned off the synthesized row only, as the deploy reads its desired template.
+    expect(both(row({ Fed: 'now-plain' }), row({ Fed: { Ref: 'Pw' } }))).toEqual({
+      secret: ['Fed'],
+      positioned: [],
+    });
     expect(both(row({ Fed: { Ref: 'Inherited' } }))).toEqual({ secret: [], positioned: [] });
     expect(both(row({ Fed: { Ref: 'Inherited' } }), undefined, new Set(['Inherited']))).toEqual(fedBoth);
   });
@@ -103,11 +109,40 @@ describe('the child parameters a parent row fills from a secret source (#7449)',
       parentSynthTemplate: tpl({ Child: row({ FromSecret: { Ref: 'S' }, FromPositioned: { Ref: 'P' } }) }),
       parentDeployedTemplate: undefined,
       parentInherited: { secret: new Set(['S', 'P']), positioned: new Set(['P']) },
+      parentConditions: undefined,
       childLogicalId: 'Child',
       childTemplates: [],
     });
     expect([...answer.secret].sort()).toEqual(['FromPositioned', 'FromSecret']);
     expect([...answer.positioned]).toEqual(['FromPositioned']);
+  });
+
+  it("positions by the parent's condition verdict, as the deploy does; a secret reads both branches", () => {
+    const fedIf = row({ Fed: { 'Fn::If': ['C', { Ref: 'Pw' }, 'literal'] } });
+    const secretOnly = { secret: ['Fed'], positioned: [] };
+    expect(both(fedIf, undefined, new Set(), [], { C: false })).toEqual(secretOnly);
+    expect(both(fedIf, undefined, new Set(), [], { C: true })).toEqual({
+      secret: ['Fed'],
+      positioned: ['Fed'],
+    });
+    // A verdict the import could not evaluate: both branches, as everywhere.
+    expect(both(fedIf, undefined, new Set(), [], { Other: true })).toEqual({
+      secret: ['Fed'],
+      positioned: ['Fed'],
+    });
+  });
+
+  it('positions no parameter only the DEPLOYED parent declared NoEcho', () => {
+    const answer = migrationNoEchoFedChildParameters({
+      parentSynthTemplate: tpl({ Child: row({ Fed: { Ref: 'Old' } }) }, { Parameters: { Old: { Type: 'String' } } }),
+      parentDeployedTemplate: tpl({}, { Parameters: { Old: { Type: 'String', NoEcho: true } } }),
+      parentInherited: { secret: new Set(), positioned: new Set() },
+      parentConditions: undefined,
+      childLogicalId: 'Child',
+      childTemplates: [],
+    });
+    expect([...answer.secret]).toEqual(['Fed']);
+    expect([...answer.positioned]).toEqual([]);
   });
 
   it('names every child parameter when the row builds its Parameters with an intrinsic, fail-closed', () => {
