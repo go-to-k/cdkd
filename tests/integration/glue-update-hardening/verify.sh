@@ -1126,18 +1126,19 @@ echo "    OK: removed Workflow / Trigger properties cleared in place, tags and a
 # prints its lock line. After that line it still re-reads state and runs one
 # more listing before the crawler (the first delete level) is reached: measured
 # 22 s and 55 s, while the passing run's crawl was still RUNNING 79 s after it
-# was confirmed. Should a
-# listing outlast the crawl, the driver starts it again whenever it reads
-# READY, until the delete's own debug line appears; then it stops, so it never
-# restarts a crawl the provider has just stopped.
+# was confirmed. Should a listing outlast the crawl, the driver starts it again
+# whenever it reads READY, until the delete's own debug line appears; then it
+# stops, so it never restarts a crawl the provider has just stopped.
 #
-# The driver writes one line per event to CRAWL_EVENTS (UTC times, comparable
-# with the destroy log's): `hook`, each crawler state it reads when the state
-# changes (suffixed `after-delete` if the delete line was already in the log
-# when the read returned), each start-crawler, and `delete-reached`.
+# The driver greps the RAW log: the logger colours only a line's timestamp and
+# level, never the message, so both lines match without stripping ANSI.
+# It writes one line per event to CRAWL_EVENTS (UTC times, comparable with the
+# destroy log's): `hook`, each crawler state it reads when the state changes
+# (suffixed `after-delete` if the delete line was already in the log when the
+# read returned), each start-crawler, and `delete-reached`.
 crawl_keepalive_driver() { # $1=destroy log  $2=hook line  $3=delete line  $4=event log
   local log="$1" hook="$2" sentinel="$3" events="$4"
-  local state="" last="" err=""
+  local state="" last="" err="" late=""
   until [ -s "${log}" ] && grep -qF "${hook}" "${log}"; do
     sleep 0.5
   done
@@ -1145,17 +1146,16 @@ crawl_keepalive_driver() { # $1=destroy log  $2=hook line  $3=delete line  $4=ev
   until grep -qF "${sentinel}" "${log}"; do
     if state="$(aws glue get-crawler --name "${CRAWLER_NAME}" --region "${REGION}" \
       --query 'Crawler.State' --output text 2>&1)"; then
+      # Checked AFTER the read returned: no delete line here means the state
+      # was read before the destroy issued DeleteCrawler. With the line there,
+      # the READY read may be the provider's own stop settling, so no restart.
+      late=""
+      grep -qF "${sentinel}" "${log}" && late=" after-delete"
       if [ "${state}" != "${last}" ]; then
-        # Checked AFTER the read returned: no delete line here means the state
-        # was read before the destroy issued DeleteCrawler.
-        if grep -qF "${sentinel}" "${log}"; then
-          printf '%s %s after-delete\n' "$(date -u +%H:%M:%S)" "${state}" >>"${events}"
-        else
-          printf '%s %s\n' "$(date -u +%H:%M:%S)" "${state}" >>"${events}"
-        fi
+        printf '%s %s%s\n' "$(date -u +%H:%M:%S)" "${state}" "${late}" >>"${events}"
         last="${state}"
       fi
-      if [ "${state}" = "READY" ]; then
+      if [ "${state}" = "READY" ] && [ -z "${late}" ]; then
         if err="$(aws glue start-crawler --name "${CRAWLER_NAME}" --region "${REGION}" 2>&1 >/dev/null)"; then
           printf '%s start-crawler\n' "$(date -u +%H:%M:%S)" >>"${events}"
         else
@@ -1229,8 +1229,17 @@ if ! grep -qE '^[0-9:]+ RUNNING$' "${CRAWL_EVENTS}"; then
   exit 1
 fi
 # The crawl was still running when the delete reached it, and the provider
-# stopped it.
+# stopped it. Without the stop line, the last state the driver read before the
+# delete tells a crawl that ended in the gap before a restart (a fixture timing
+# miss) from a RUNNING crawl the destroy went through without stopping.
 if ! grep -qF "${CRAWLER_STOP_NEEDLE}" <<<"${DESTROY_PLAIN}"; then
+  # A trailing start-crawler counts as RUNNING: StartCrawler returned, and the
+  # delete came before the next read.
+  CRAWL_LAST_STATE="$(grep -E '^[0-9:]+ ([A-Z_]+|start-crawler)$' "${CRAWL_EVENTS}" | tail -n 1 | cut -d' ' -f2 || true)"
+  if [ "${CRAWL_LAST_STATE}" != "RUNNING" ] && [ "${CRAWL_LAST_STATE}" != "start-crawler" ]; then
+    echo "FAIL: issue #7398 — the last crawler state the driver read before the delete was '${CRAWL_LAST_STATE}', not RUNNING (see its events above): the crawl ended before a restart, a fixture timing miss, not a verdict on the provider" >&2
+    exit 1
+  fi
   echo "FAIL: issue #6752 — DeleteCrawler was not refused as running: the destroy's delete went through without stopping a crawl (the driver's events above show the last state it read before the delete), or the stop line was reworded" >&2
   exit 1
 fi
