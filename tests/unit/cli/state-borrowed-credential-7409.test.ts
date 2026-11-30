@@ -170,6 +170,32 @@ describe("cdkd state masks a credential another record names (go-to-k/cdkd#7409)
     }
   );
 
+  it('state show: a producer with no state record is skipped without a warning', async () => {
+    serve({ S: consumer() });
+    const out = await run(['show', 'S']);
+    expect(out).toContain(PROD_KEY);
+    expect(warnLines).toEqual([]);
+  });
+
+  it('state show: adds only producer segments the record holds (a short one only whole)', async () => {
+    const SHORT = 'da2-s7409';
+    const producer = keyHolder('Prod', PROD_KEY);
+    producer.resources['Api'] = {
+      physicalId: 'not-an-appsync-id',
+      resourceType: 'AWS::AppSync::ApiKey',
+      properties: {},
+      attributes: { ApiKey: SHORT },
+      dependencies: [],
+    };
+    const c = consumer();
+    // Holds the short key's text inside a longer value, not the key itself.
+    c.resources['Note'] = param(`note-${SHORT}-end`);
+    serve({ S: c, Prod: producer });
+    const out = await run(['show', 'S']);
+    expect(out).not.toContain(PROD_KEY);
+    expect(out).toContain(`note-${SHORT}-end`);
+  });
+
   it.each(MODES)("%s: a nested row no deploy judged, judged from the child", async (label, runMode) => {
     serve({ S: parent(), 'S~Child': keyHolder('S~Child', CHILD_KEY) });
     const out = await runMode();

@@ -106,13 +106,13 @@ describe('loadStateForStack judges an unjudged nested row (go-to-k/cdkd#7409)', 
   });
 
   const serve = (parentRow: ReturnType<typeof row>, childState: unknown) =>
-    mocks.getStateMock.mockImplementation(async (name: string) =>
-      name === 'MyStack'
-        ? { state: { stackName: 'MyStack', resources: { Child: parentRow } }, etag: 'e' }
-        : childState === undefined
-          ? null
-          : { state: childState, etag: 'e' }
-    );
+    mocks.getStateMock.mockImplementation(async (name: string) => {
+      if (name === 'MyStack') {
+        return { state: { stackName: 'MyStack', resources: { Child: parentRow } }, etag: 'e' };
+      }
+      if (childState instanceof Error) throw childState;
+      return childState === undefined ? null : { state: childState, etag: 'e' };
+    });
   const load = () => loadStateForStack('MyStack', 'us-east-1', { statePrefix: 'cdkd', region: 'us-east-1' });
 
   it('names the credential-carrying output of a row an older cdkd wrote, reading the child in its own region', async () => {
@@ -130,9 +130,16 @@ describe('loadStateForStack judges an unjudged nested row (go-to-k/cdkd#7409)', 
   });
 
   it('warns and judges nothing when the child cannot be read', async () => {
-    serve(row(), undefined);
+    serve(row(), new Error('AccessDenied'));
     const result = await load();
     expect(result?.state.resources['Child']?.secretNamedAttributes).toBeUndefined();
     expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/could not read nested child/);
+  });
+
+  it('judges nothing and warns nothing when the child has no state record', async () => {
+    serve(row(), undefined);
+    const result = await load();
+    expect(result?.state.resources['Child']?.secretNamedAttributes).toBeUndefined();
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/nested child/);
   });
 });

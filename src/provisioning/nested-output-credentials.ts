@@ -75,11 +75,13 @@ export function credentialOutputAttributeNamesOf(
 
 /**
  * Whether a nested row's `Outputs.<attribute>` may carry a child credential
- * its record does not name: the row was last written before a deploy judged
- * that. A deploy since go-to-k/cdkd#7409 always writes `secretNamedAttributes`
- * on the row, an empty list included, so an EMPTY list is a judged row; an
- * absent field is a row no such deploy wrote; a non-empty list may be either
- * (go-to-k/cdkd#3869 wrote one), so only the attributes outside it are open.
+ * its record does not name: the row has no `secretNamedAttributes` list, or a
+ * non-empty one that does not name the attribute. A deploy since
+ * go-to-k/cdkd#7409 always writes the list, an empty one included, so an EMPTY
+ * list is a judged row and reads nothing. A non-empty list is either a judged
+ * row with a credential (or secret-named) output or one go-to-k/cdkd#3869
+ * wrote, which cannot be told apart, so the attributes outside it are read
+ * from the child: one read of that child per reader pass.
  */
 export function mayCarryUnjudgedCredential(record: unknown, attribute: string): boolean {
   if (record === null || typeof record !== 'object') return false;
@@ -118,13 +120,13 @@ export function unjudgedNestedRowsOf(state: unknown): UnjudgedNestedRow[] {
 }
 
 /**
- * For each nested row of `state` recorded before a deploy judged its outputs
- * ({@link unjudgedNestedRowsOf}), the `Outputs.<Key>` names carrying a child
- * credential, judged from the child's state (`<parentStackName>~<logicalId>`,
- * read once per row through `readChild`). A read that fails or finds nothing
- * judges nothing and is reported through `onFailure` (the child's name).
- * Bounded by the record's own rows; reads nothing for a record whose rows a
- * deploy since go-to-k/cdkd#7409 wrote.
+ * For each unjudged nested row of `state` ({@link unjudgedNestedRowsOf}), the
+ * `Outputs.<Key>` names carrying a child credential, judged from the child's
+ * state (`<parentStackName>~<logicalId>`, read once per row through
+ * `readChild`). A child with no record (`readChild` answers `undefined` /
+ * `null`) judges nothing, silently; a read that THROWS judges nothing and is
+ * reported through `onFailure` (the child's name). Bounded by the record's
+ * own rows.
  */
 export async function judgeUnjudgedNestedOutputs(
   state: unknown,
@@ -141,12 +143,10 @@ export async function judgeUnjudgedNestedOutputs(
       try {
         child = await readChild(childStackName);
       } catch {
-        child = undefined;
-      }
-      if (child === undefined || child === null) {
         onFailure(childStackName);
         return;
       }
+      if (child === undefined || child === null) return;
       const names = credentialOutputAttributeNamesOf(row.attributes, child);
       if (names.length > 0) judged.set(row.logicalId, names);
     })

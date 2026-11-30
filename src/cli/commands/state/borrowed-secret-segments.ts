@@ -2,6 +2,7 @@ import type { StackState } from '../../../types/state.js';
 import { displaySecretSegmentsOfState } from '../../../provisioning/secret-physical-id.js';
 import {
   judgeUnjudgedNestedOutputs,
+  holdsCredential,
   judgedOutputLeavesOf,
   nestedChildRegionOf,
 } from '../../../provisioning/nested-output-credentials.js';
@@ -24,6 +25,19 @@ export interface PrintedRecord {
   state: StackState;
 }
 
+/** Every string leaf of a record, walked with an explicit stack. */
+function stringLeavesOf(value: unknown): string[] {
+  const out: string[] = [];
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (typeof next === 'string') out.push(next);
+    else if (Array.isArray(next)) pending.push(...next);
+    else if (next !== null && typeof next === 'object') pending.push(...Object.values(next));
+  }
+  return out;
+}
+
 /** The producers a record read across stacks (`imports` / `outputReads`). */
 function producersOf(state: unknown): { stackName: string; region: string }[] {
   if (state === null || typeof state !== 'object') return [];
@@ -35,11 +49,15 @@ function producersOf(state: unknown): { stackName: string; region: string }[] {
     if (!Array.isArray(list)) continue;
     for (const entry of list) {
       if (entry === null || typeof entry !== 'object') continue;
-      const { sourceStack, sourceRegion } = entry as {
+      const { sourceStack, sourceRegion, sourceAccountId } = entry as {
         sourceStack?: unknown;
         sourceRegion?: unknown;
+        sourceAccountId?: unknown;
       };
       if (typeof sourceStack !== 'string' || typeof sourceRegion !== 'string') continue;
+      // Another account's record is not in this bucket: no read, no warning.
+      // (Cross-account reads are not recorded today; a future entry names it.)
+      if (sourceAccountId !== undefined) continue;
       // A redacted producer name names no record to read.
       if (sourceStack === '' || sourceStack === SECRET_MASK || sourceStack.includes('{{resolve:')) {
         continue;
@@ -63,9 +81,12 @@ function producersOf(state: unknown): { stackName: string; region: string }[] {
  *    child's state (`--show-nested` prints the child, whose own segments cover
  *    it, so the tree passes `false`).
  *
- * Each record is read once, read-only; a record names a bounded set of
- * producers and rows. A read that fails or finds nothing is warned about once,
- * naming the stack, and the values it would have masked print as recorded.
+ * Only a producer segment some string of the printed record holds is added,
+ * as the diff side records only what a served value holds. Each record is
+ * read once, read-only; a record names a bounded set of producers and rows. A
+ * record that is absent (a destroyed producer, a child with no state) adds
+ * nothing; a read that FAILS is warned about once, naming the stack, and the
+ * values it would have masked print as recorded.
  */
 export async function borrowedSecretSegments(
   records: readonly PrintedRecord[],
@@ -73,16 +94,16 @@ export async function borrowedSecretSegments(
   warn: (message: string) => void,
   options: { nestedRows: boolean }
 ): Promise<string[]> {
-  const reads = new Map<string, Promise<StackState | undefined>>();
+  const reads = new Map<string, Promise<StackState | 'absent' | 'error'>>();
   const warned = new Set<string>();
-  const read = (stackName: string, region: string): Promise<StackState | undefined> => {
+  const read = (stackName: string, region: string): Promise<StackState | 'absent' | 'error'> => {
     const key = JSON.stringify([stackName, region]);
     let got = reads.get(key);
     if (got === undefined) {
       got = reader
         .getState(stackName, region, { readOnly: true })
-        .then((data) => data?.state ?? undefined)
-        .catch(() => undefined);
+        .then((data): StackState | 'absent' => data?.state ?? 'absent')
+        .catch((): 'error' => 'error');
       reads.set(key, got);
     }
     return got;
@@ -97,10 +118,16 @@ export async function borrowedSecretSegments(
   const segments: string[] = [];
   await Promise.all(
     records.map(async (record) => {
+      const held = stringLeavesOf(record.state);
       for (const producer of producersOf(record.state)) {
         const state = await read(producer.stackName, producer.region);
-        if (state === undefined) failed('producer', producer.stackName);
-        else segments.push(...displaySecretSegmentsOfState(state));
+        if (state === 'error') failed('producer', producer.stackName);
+        if (state === 'error' || state === 'absent') continue;
+        for (const segment of displaySecretSegmentsOfState(state)) {
+          if (segment !== '' && held.some((leaf) => holdsCredential(leaf, segment))) {
+            segments.push(segment);
+          }
+        }
       }
       if (!options.nestedRows) return;
       const resources = record.state.resources as
@@ -112,7 +139,9 @@ export async function borrowedSecretSegments(
         async (childStackName) => {
           const logicalId = childStackName.slice(record.stackName.length + 1);
           const physicalId = resources?.[logicalId]?.physicalId;
-          return read(childStackName, nestedChildRegionOf(physicalId, record.region));
+          const got = await read(childStackName, nestedChildRegionOf(physicalId, record.region));
+          if (got === 'error') throw new Error('unreadable');
+          return got === 'absent' ? undefined : got;
         },
         (childStackName) => failed('nested child', childStackName)
       );

@@ -346,9 +346,9 @@ export async function resolveGetAtt(
         attributeName.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX) &&
         carriesDynamicReference(flatValue);
       // go-to-k/cdkd#7409: a child output holding one of the child's
-      // credentials, on a row no deploy since #7409 judged (no
-      // `secretNamedAttributes` list, or a non-empty one without this
-      // attribute): a diff opts in with the sink; one memoized read of the child.
+      // credentials, on a row with no `secretNamedAttributes` list or a
+      // non-empty one not naming this attribute: a diff opts in with the
+      // sink; one memoized read of the child, a failed one warned once.
       if (
         context.producerCredentialSink !== undefined &&
         mayCarryUnjudgedCredential(resource, attributeName) &&
@@ -367,7 +367,7 @@ export async function resolveGetAtt(
               '',
           },
           () =>
-            resolver.logger.debug(
+            resolver.logger.warn(
               safeMsg`Could not read the state of the nested child of ${displayMasked(resolver, logicalId, context)} for its credentials; a credential its output carries is not masked in this diff (go-to-k/cdkd#7409)`
             )
         );

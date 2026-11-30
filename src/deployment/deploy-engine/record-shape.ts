@@ -394,8 +394,9 @@ export function acceptedCreateOnlyDropsField(
  * (go-to-k/cdkd#3869): the result's `secretNamedAttributeNames` when it
  * reports them (a nested-stack row's create or update, which re-judged the
  * child), else `previous`'s, for an in-place update whose attributes were
- * carried forward. KEYS only. A list judged empty is kept as `[]` (go-to-k/cdkd#7409); a
- * list whose every entry is malformed is dropped.
+ * carried forward. KEYS only. A reported list is kept even empty, as `[]`
+ * (go-to-k/cdkd#7409), and so is an empty previous list; a previous list whose
+ * every entry is malformed is dropped, and a non-array is absent.
  */
 export function secretNamedAttributesField(
   result: { readonly secretNamedAttributeNames?: readonly string[] | undefined },

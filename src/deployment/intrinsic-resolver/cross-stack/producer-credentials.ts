@@ -5,6 +5,9 @@ import { recordLogOnlyValue, wholeStringLeavesOf } from '../../secret-redaction.
 import type { ResolverContext } from '../support.js';
 import { readProducerStateOnce } from './producer-state.js';
 
+/** The failed reads already reported, per sink (go-to-k/cdkd#7409). */
+const reportedFailures = new WeakMap<object, Set<string>>();
+
 /** One judge per producer state: its secret leaves are computed once. */
 const needlesByState = new WeakMap<object, readonly string[]>();
 
@@ -33,8 +36,9 @@ function producerNeedlesOf(state: StackState): readonly string[] {
  * `cdkd refactor`): one GET of the producer's state per producer, memoized per
  * pass bag (`readProducerStateOnce`'s scope); no deploy path sets the sink.
  * Never across an account boundary (the producer's state is not this
- * account's to read). A failed read records nothing (the value prints as
- * before) and calls `onFailure`, so the caller can say so.
+ * account's to read). A record that is absent records nothing, silently; a
+ * read that FAILS records nothing (the value prints as before) and calls
+ * `onFailure` once per sink and record, so the caller can say so.
  *
  * A leaf holds a credential when it equals one, or embeds one of at least
  * `EMBEDDED_CREDENTIAL_FLOOR` characters (as a nested row's marker judges).
@@ -54,7 +58,18 @@ export async function recordProducerCredentialNeedles(
     context.stateBackend,
     producer.stackName,
     producer.region,
-    onFailure,
+    () => {
+      // Once per sink (one diff node) and record, however many reads it served.
+      let seen = reportedFailures.get(sink);
+      if (seen === undefined) {
+        seen = new Set();
+        reportedFailures.set(sink, seen);
+      }
+      const key = JSON.stringify([producer.stackName, producer.region]);
+      if (seen.has(key)) return;
+      seen.add(key);
+      onFailure();
+    },
     producer.state
   );
   if (state === undefined) return;

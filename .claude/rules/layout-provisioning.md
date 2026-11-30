@@ -38,7 +38,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **restore-source-guard.ts** - Refuses restoring from the cluster/DB instance or its auto snapshot/backups pre-delete (#5628); unrecorded ids: `deployment/restore-source-identity.ts`; a LEAF.
 
-- **nested-output-credentials.ts** - Which nested row `Outputs.<Key>` carry a child credential (#7409): the deploy's `secretNamedAttributes` judge (16-char embedded floor) and the read-side heal of a row no deploy judged (no list). Provider-graph free. A LEAF but for `secret-physical-id.ts`.
+- **nested-output-credentials.ts** - Which nested row `Outputs.<Key>` carry a child credential (#7409): the deploy's `secretNamedAttributes` judge (16-char embedded floor) and the read-side heal of an output a row's list does not name (no list, or a non-empty one: #3869 lists cannot be told from judged ones). Provider-graph free. A LEAF but for `secret-physical-id.ts`.
 
 - **not-gone.ts** - `markNotGone`: a delete failure not the resource's own not-found; the already-deleted classifiers refuse it, retries untouched (#5228). A LEAF.
 
