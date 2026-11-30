@@ -1365,8 +1365,11 @@ describe('cdkd import', () => {
 
   describe('a resource the code MOVED between the root and a nested stack (#7402)', () => {
     const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
-    function setupMove(dir: string, from: 'root' | 'child'): void {
+    const brokenArn = 'arn:aws:cloudformation:us-east-1:123:stack/Broken/uuid';
+    function setupMove(dir: string, from: 'root' | 'child', brokenSecondChild = false): void {
       const childTemplatePath = join(dir, 'Child.nested.template.json');
+      const brokenTemplatePath = join(dir, 'Broken.nested.template.json');
+      writeFileSync(brokenTemplatePath, JSON.stringify({ Resources: {} }));
       const bucket = { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'data' } };
       writeFileSync(
         childTemplatePath,
@@ -1379,10 +1382,11 @@ describe('cdkd import', () => {
               'P',
               template({
                 Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} },
+                ...(brokenSecondChild ? { Broken: { Type: 'AWS::CloudFormation::Stack', Properties: {} } } : {}),
                 ...(from === 'child' ? { NewBucket: bucket } : {}),
               })
             ),
-            nestedTemplates: { Child: childTemplatePath },
+            nestedTemplates: { Child: childTemplatePath, Broken: brokenTemplatePath },
           },
         ],
       });
@@ -1399,6 +1403,7 @@ describe('cdkd import', () => {
         physicalId: 'P',
         resources: new Map([
           ['Child', childArn],
+          ...(brokenSecondChild ? ([['Broken', brokenArn]] as [string, string][]) : []),
           ...(from === 'root' ? ([['OldBucket', 'data']] as [string, string][]) : []),
         ]),
         nested: new Map([
@@ -1411,18 +1416,28 @@ describe('cdkd import', () => {
               nested: new Map(),
             },
           ],
+          ...(brokenSecondChild
+            ? ([
+                [
+                  'Broken',
+                  { stackName: brokenArn, physicalId: brokenArn, resources: new Map(), nested: new Map() },
+                ],
+              ] as [string, CfnStackResourceTree][])
+            : []),
         ]),
       });
-      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
-        args[1] === childArn
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) => {
+        if (args[1] === brokenArn) throw new Error('read failed.');
+        return args[1] === childArn
           ? { Resources: from === 'child' ? { OldBucket: bucket } : {} }
           : {
               Resources: {
                 Child: { Type: 'AWS::CloudFormation::Stack' },
+                ...(brokenSecondChild ? { Broken: { Type: 'AWS::CloudFormation::Stack' } } : {}),
                 ...(from === 'root' ? { OldBucket: bucket } : {}),
               },
-            }
-      );
+            };
+      });
       // A re-read of a record returns what was last saved for it.
       mockGetState.mockImplementation(async (stack: string) => {
         const last = [...mockSaveState.mock.calls].reverse().find((c) => (c as unknown[])[0] === stack);
@@ -1452,6 +1467,21 @@ describe('cdkd import', () => {
         expect(infoSpy.mock.calls.flat().join('\n')).toContain(
           'OldBucket (AWS::S3::Bucket) in P, which the code removed, is the same AWS resource as NewBucket in P~Child'
         );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('still drops it when a LATER nested stack stops the walk', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-move-broken-'));
+      try {
+        setupMove(dir, 'root', true);
+        await expect(
+          runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
+        ).rejects.toThrow();
+        expect(Object.keys(lastSaved('P~Child'))).toEqual(['NewBucket']);
+        expect(Object.keys(lastSaved('P')).sort()).toEqual(['Broken', 'Child']);
+        expect(mockDeleteRetiredStack).not.toHaveBeenCalled();
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

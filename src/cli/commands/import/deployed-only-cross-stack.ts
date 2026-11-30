@@ -98,6 +98,14 @@ export async function dropRecordsHeldElsewhere(params: {
         if (current === null) throw new Error('its state record is gone');
         const resources = { ...current.state.resources };
         for (const id of ids.keys()) delete resources[id];
+        // A record whose deployed properties named a dropped row keeps no
+        // dependency on an id the record no longer holds.
+        for (const [logicalId, record] of Object.entries(resources)) {
+          const deps = record?.dependencies;
+          if (Array.isArray(deps) && deps.some((dep) => ids.has(dep))) {
+            resources[logicalId] = { ...record, dependencies: deps.filter((dep) => !ids.has(dep)) };
+          }
+        }
         await stateBackend.saveState(
           stackName,
           region,

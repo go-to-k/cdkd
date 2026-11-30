@@ -780,37 +780,42 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // released in reverse on both success and failure.
   let unmanagedInChildren = 0;
   if (migrationCfnStackName && migrationTree && accountIdForNestedSynth) {
-    unmanagedInChildren = await importNestedStackChildrenRecursive({
-      lockRecovery,
-      parentStackName: stackInfo.stackName,
-      parentRegion: targetRegion,
-      // Null-prototype on the ABSENT arm too (issue go-to-k/cdkd#3480).
-      parentNestedTemplates: stackInfo.nestedTemplates ?? nullPrototypeRecord<string>(),
-      parentTree: migrationTree,
-      parentStackTags: recordStackTags ?? {},
-      parentDeployedTemplate: deployedTemplate,
-      nestedPath: [],
-      replaced: nestedReplaced,
-      stateBackend,
-      lockManager,
-      providerRegistry,
-      templateParser,
-      lockOwner: owner,
-      accountId: accountIdForNestedSynth,
-      logger,
-      assetRedirect,
-      cfnClient: regionClients.cloudFormation,
-      recordIndex,
-    });
-    await dropRecordsHeldElsewhere({
-      index: recordIndex,
-      rootStackName: stackInfo.stackName,
-      region: targetRegion,
-      stateBackend,
-      lockManager,
-      owner,
-      logger,
-    });
+    // The rewrite runs in a `finally`: a nested stack refused partway still
+    // leaves the stacks written before it holding records the rewrite fixes.
+    try {
+      unmanagedInChildren = await importNestedStackChildrenRecursive({
+        lockRecovery,
+        parentStackName: stackInfo.stackName,
+        parentRegion: targetRegion,
+        // Null-prototype on the ABSENT arm too (issue go-to-k/cdkd#3480).
+        parentNestedTemplates: stackInfo.nestedTemplates ?? nullPrototypeRecord<string>(),
+        parentTree: migrationTree,
+        parentStackTags: recordStackTags ?? {},
+        parentDeployedTemplate: deployedTemplate,
+        nestedPath: [],
+        replaced: nestedReplaced,
+        stateBackend,
+        lockManager,
+        providerRegistry,
+        templateParser,
+        lockOwner: owner,
+        accountId: accountIdForNestedSynth,
+        logger,
+        assetRedirect,
+        cfnClient: regionClients.cloudFormation,
+        recordIndex,
+      });
+    } finally {
+      await dropRecordsHeldElsewhere({
+        index: recordIndex,
+        rootStackName: stackInfo.stackName,
+        region: targetRegion,
+        stateBackend,
+        lockManager,
+        owner,
+        logger,
+      });
+    }
   }
 
   // Step 4 of the retirement: delete the CloudFormation stack record now

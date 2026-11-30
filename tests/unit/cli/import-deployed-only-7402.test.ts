@@ -458,7 +458,9 @@ describe('dropRecordsHeldElsewhere (a resource moved between stacks)', () => {
     const lockManager = { acquireLock: vi.fn(async () => acquired), releaseLock: vi.fn(async () => undefined) };
     const stateBackend = {
       getState: vi.fn(async () => ({
-        state: { resources: { Old: { physicalId: 'data' }, Keep: { physicalId: 'other' } } },
+        state: {
+          resources: { Old: { physicalId: 'data' }, Keep: { physicalId: 'other', dependencies: ['Old', 'X'] } },
+        },
         etag: '"e1"',
       })),
       saveState,
@@ -482,7 +484,7 @@ describe('dropRecordsHeldElsewhere (a resource moved between stacks)', () => {
     expect(d.saveState).toHaveBeenCalledWith(
       'P~A',
       'us-east-1',
-      { resources: { Keep: { physicalId: 'other' } } },
+      { resources: { Keep: { physicalId: 'other', dependencies: ['X'] } } },
       { expectedEtag: '"e1"' }
     );
     expect(d.lockManager.releaseLock).toHaveBeenCalledWith('P~A', 'us-east-1');
