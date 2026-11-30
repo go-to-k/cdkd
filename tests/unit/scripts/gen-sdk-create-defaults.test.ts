@@ -155,7 +155,7 @@ function run(source: string, classification: ReadonlyMap<string, SiteClassificat
     spec: SPEC,
     classification,
     settled: new Map(),
-    valueOverrides: new Map(),
+    conditionalDefaults: new Map(),
   });
 }
 
@@ -207,7 +207,7 @@ describe('buildReport verdicts', () => {
       spec: SPEC,
       classification: ROW,
       settled: new Map(),
-      valueOverrides: new Map(),
+      conditionalDefaults: new Map(),
     });
     expect(errors).toEqual([expect.stringMatching(/^UNMAPPED AWS::Svc::Thing CreateThing\.Token /)]);
     expect(report.sites.find((x) => x.member === 'Token')?.cfnProperty).toBeNull();
@@ -224,7 +224,7 @@ describe('buildReport verdicts', () => {
       spec: SPEC,
       classification: ROW,
       settled: new Map([['AWS::Svc::Thing CreateThing.Gone', '#1']]),
-      valueOverrides: new Map(),
+      conditionalDefaults: new Map(),
     });
     expect(errors).toEqual([expect.stringMatching(/^ORPHAN settled candidate AWS::Svc::Thing CreateThing\.Gone/)]);
   });
@@ -245,54 +245,38 @@ describe('buildReport verdicts', () => {
       spec: SPEC,
       classification: ROW,
       settled: new Map(),
-      valueOverrides: new Map(),
+      conditionalDefaults: new Map(),
     });
     expect(errors).toEqual([expect.stringMatching(/^STALE evidence for AWS::Svc::Thing CreateThing\.Name/)]);
   });
 
-  const withOverrides = (valueOverrides: ReadonlyMap<string, { value: string; reason: string }>) => {
+  it('a structured default listed as conditional shows (documented); an unused entry is stale', () => {
     const units = [unit('genName(logicalId)', { CreateThing: 'svc' })];
     const { mappings } = ops(units);
-    return buildReport({
-      units,
-      mappings,
-      shape: () => SHAPE,
-      schema: () => SCHEMA,
-      spec: SPEC,
-      classification: ROW,
-      settled: new Map(),
-      valueOverrides,
-    });
-  };
-
-  it('a value override replaces a misread cell', () => {
-    const { report, errors } = withOverrides(
-      new Map([['AWS::Svc::Thing.Mode', { value: '(documented)', reason: 'per engine' }]])
-    );
-    expect(errors).toEqual([]);
-    expect(report.candidates.map((c) => c.cfnDefault)).toEqual(['(documented)']);
-  });
-
-  it('a value override the parser now agrees with, or no candidate uses, is stale', () => {
-    expect(
-      withOverrides(new Map([['AWS::Svc::Thing.Mode', { value: 'fast', reason: 'r' }]])).errors
-    ).toEqual([expect.stringMatching(/^STALE value override AWS::Svc::Thing\.Mode: the parser now reads "fast"/)]);
-    expect(
-      withOverrides(new Map([['AWS::Svc::Thing.Gone', { value: 'x', reason: 'r' }]])).errors
-    ).toEqual([expect.stringMatching(/^STALE value override AWS::Svc::Thing\.Gone: no candidate/)]);
-  });
-
-  it('the real RDS cluster Port cell is not a per-mode list item', () => {
-    const { report } = loadReport();
-    expect(report.candidates.find((c) => c.key === 'AWS::RDS::DBCluster CreateDBCluster.Port')?.cfnDefault).toBe(
-      '(documented)'
-    );
+    const build = (conditionalDefaults: ReadonlyMap<string, string>) =>
+      buildReport({
+        units,
+        mappings,
+        shape: () => SHAPE,
+        schema: () => SCHEMA,
+        spec: { get: (_t: string, p: string) => (p === 'Mode' ? { defaultValue: '"fast"' } : undefined) },
+        classification: ROW,
+        settled: new Map(),
+        conditionalDefaults,
+      });
+    expect(build(new Map()).report.candidates.map((c) => c.cfnDefault)).toEqual(['fast']);
+    const conditional = build(new Map([['AWS::Svc::Thing.Mode', 'only for X']]));
+    expect(conditional.errors).toEqual([]);
+    expect(conditional.report.candidates.map((c) => c.cfnDefault)).toEqual(['(documented)']);
+    expect(build(new Map([['AWS::Svc::Thing.Gone', 'r']])).errors).toEqual([
+      expect.stringMatching(/^STALE conditional default AWS::Svc::Thing\.Gone/),
+    ]);
   });
 
   it('an SDK-optional member with a documented CloudFormation default is a candidate', () => {
     const { report } = run('genName(logicalId)', ROW);
     expect(report.candidates.map((c) => [c.member, c.cfnDefault])).toEqual([
-      ['Mode', 'fast'],
+      ['Mode', '(documented)'],
     ]);
   });
 });
@@ -350,43 +334,17 @@ describe('createOperationsFor verdicts', () => {
 
 describe('cfnDocumentedDefault', () => {
   it.each([
-    ['The default is false.', 'false'],
-    ['Size. Default: `0` seconds', '0'],
-    ['If you do not specify a value, the default is 7.', '7'],
-    ['For new services, if a desired count is not specified, a default value of `1` is used.', '1'],
-    ['If not specified, the default is `PROVISIONED` .', 'PROVISIONED'],
-    ['If you omit this, the default event bus is used.', '(documented)'],
-    // The phrase rule finds no value: the sentence's first code span is the fallback.
-    ['If you omit this parameter, the default behavior of `missing` is used.', 'missing'],
-    ['By default, the scope is set to `Global` if no value is provided.', 'Global'],
-  ])('%j states %j', (doc, value) => {
-    expect(cfnDocumentedDefault({ documentation: doc })).toBe(value);
+    'The default is false.',
+    'Size. Default: `0` seconds',
+    'For new services, if a desired count is not specified, a default value of `1` is used.',
+    'If you omit this parameter, the default behavior of `missing` is used.',
+  ])('%j is (documented): prose is never parsed for a value', (doc) => {
+    expect(cfnDocumentedDefault({ documentation: doc })).toBe('(documented)');
   });
 
-  it("skips a code span spelling the property's or member's own name", () => {
-    const doc = "If you don't specify a `routeKey` , a default route of `$default` is created.";
-    expect(cfnDocumentedDefault({ documentation: doc }, ['RouteKey', 'RouteKey'])).toBe('$default');
-    expect(
-      cfnDocumentedDefault({ documentation: "If you don't set ``EvaluationWindow``, the alarm uses a ``SlidingWindow`` by default." }, [
-        'EvaluationWindow',
-        'EvaluationWindow',
-      ])
-    ).toBe('SlidingWindow');
-    expect(
-      cfnDocumentedDefault({ documentation: 'If you do not specify an `IpAddress` , then EFS selects one.' }, ['IpAddress', 'IpAddress'])
-    ).toBe('(documented)');
-    // Another property of the type is not a default either.
-    expect(
-      cfnDocumentedDefault(
-        { documentation: 'If you do not specify an `IpAddress` , EFS picks one from `SubnetId`.' },
-        ['IpAddress', 'IpAddress', 'SubnetId']
-      )
-    ).toBe('(documented)');
-  });
-
-  it('a reworded sentence with the same value keeps the same cell', () => {
+  it('a reworded sentence keeps the same cell', () => {
     expect(cfnDocumentedDefault({ documentation: 'Defaults to `1`.' })).toBe(
-      cfnDocumentedDefault({ documentation: 'If omitted, the default value is `1` for new services.' })
+      cfnDocumentedDefault({ documentation: 'If omitted, the default value is `2` for new services.' })
     );
   });
 
@@ -394,12 +352,12 @@ describe('cfnDocumentedDefault', () => {
     'The ID of the default VPC.',
     'You can modify the properties of default attributes.',
     'Must not be default.',
-  ])('%j does not', (doc) => {
+  ])('%j states no default', (doc) => {
     expect(DEFAULT_VALUE_PHRASE.test(doc)).toBe(false);
     expect(cfnDocumentedDefault({ documentation: doc })).toBeNull();
   });
 
-  it('a schema defaultValue wins over the documentation, a JSON string unquoted', () => {
+  it('a structured defaultValue wins over the documentation, a JSON string unquoted', () => {
     expect(cfnDocumentedDefault({ defaultValue: false, documentation: 'The default is true.' })).toBe('false');
     expect(cfnDocumentedDefault({ defaultValue: '"LATEST"' })).toBe('LATEST');
   });
@@ -425,7 +383,7 @@ describe('create paths beyond the main operation (extra operations)', () => {
         ['AWS::Svc::Thing RestoreThingFromSnapshot.Name', { kind: 'derived', evidence: 'genName(logicalId)', note: '' }],
       ]),
       settled: new Map(),
-      valueOverrides: new Map(),
+      conditionalDefaults: new Map(),
     });
     expect(errors).toEqual([expect.stringMatching(/^UNMAPPED AWS::Svc::Thing RestoreThingFromSnapshot\.SnapshotId /)]);
   });

@@ -86,17 +86,14 @@
  *   path spelled with one of them is not caught; and a follow-up's own
  *   required members are not audited, since it is sent only when its source
  *   property is present.
- * - The candidate column holds the default VALUE, normalized
- *   ({@link defaultValueOf}), never the documentation sentence, so a spec bump
- *   that only rewords it leaves the table unchanged. A changed default moves
- *   the table only where {@link defaultValueOf} extracts a value; a cell that
- *   reads `(documented)` (the sentence states a default in no form those
- *   rules read) moves only when the sentence stops or starts stating one, so
- *   a changed default behind it is a BOUND of this list. A sentence the
- *   rules misread (a default per engine or protocol, a format, an example)
- *   gets a {@link CANDIDATE_VALUE_OVERRIDES} entry, retired by `--check` once
- *   the parser reads it right. A new SDK member
- *   moves the table too: a dependabot PR bumping the SDK or
+ * - The candidate column shows the spec's STRUCTURED `defaultValue` when the
+ *   property has one, else `(documented)` when the documentation states a
+ *   default in prose. Prose is never parsed for a value: a `(documented)`
+ *   cell does NOT move when the default it describes changes, so the
+ *   measured half reads the spec sentence for those. A structured default
+ *   that holds only under a condition is shown as `(documented)` too
+ *   ({@link CONDITIONAL_STRUCTURED_DEFAULTS}). A new SDK member or a changed
+ *   structured default moves the table: a dependabot PR bumping the SDK or
  *   `@aws-cdk/aws-service-spec` regenerates it through `gen:all-matrices`, as
  *   it does `gen-getatt-attributes`'s.
  * - The classification is about the PROVIDER's code; whether the value it
@@ -806,42 +803,12 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
 ]);
 
 /**
- * Candidate cells whose documentation sentence {@link defaultValueOf} misreads,
- * keyed `<Type>.<Property>`: a default given per engine, protocol or instance
- * family, a span that is a format or an example, a value in words. `value` is
- * what the cell shows instead (`(documented)` when there is no unconditional
- * value). An entry whose cell the parser now reads as `value`, or that no
- * candidate uses, fails `--check`, so a fixed parser or a reworded sentence
- * retires it.
+ * Structured `defaultValue`s that hold only under a condition the cell cannot
+ * show, keyed `<Type>.<Property>`: they render as `(documented)`.
  */
-export const CANDIDATE_VALUE_OVERRIDES: ReadonlyMap<string, { readonly value: string; readonly reason: string }> =
-  new Map([
-  ['AWS::ApiGateway::RestApi.Mode', { value: '(documented)', reason: '"a default value is chosen": no value' }],
-  ['AWS::DocDB::DBCluster.EngineVersion', { value: '(documented)', reason: 'the latest major version; the span is the CLI flag' }],
-  ['AWS::DocDB::DBCluster.PreferredMaintenanceWindow', { value: '(documented)', reason: 'a random window; the span is the format' }],
-  ['AWS::DocDB::DBInstance.PreferredMaintenanceWindow', { value: '(documented)', reason: 'a random window; the span is the format' }],
-  ['AWS::EC2::Instance.CreditSpecification', { value: '(documented)', reason: 'per instance family (standard for T2, unlimited for T3)' }],
-  ['AWS::EC2::Instance.SecurityGroups', { value: '(documented)', reason: 'the default security group, not a value' }],
-  ['AWS::EFS::FileSystem.Encrypted', { value: '(documented)', reason: 'the span is the default KMS key alias, not the Encrypted default' }],
-  ['AWS::ElastiCache::CacheCluster.PreferredAvailabilityZone', { value: '(documented)', reason: 'system-chosen' }],
-  ['AWS::ElastiCache::CacheCluster.PreferredAvailabilityZones', { value: '(documented)', reason: 'system-chosen' }],
-  ['AWS::ElastiCache::CacheCluster.SnapshotWindow', { value: '(documented)', reason: 'service-chosen; the span is an example' }],
-  ['AWS::ElasticLoadBalancingV2::TargetGroup.HealthCheckIntervalSeconds', { value: '(documented)', reason: 'per target-group protocol' }],
-  ['AWS::ElasticLoadBalancingV2::TargetGroup.HealthCheckProtocol', { value: '(documented)', reason: 'per load balancer type' }],
-  ['AWS::ElasticLoadBalancingV2::TargetGroup.HealthCheckTimeoutSeconds', { value: '(documented)', reason: 'per target-group protocol' }],
-  ['AWS::ElasticLoadBalancingV2::TargetGroup.HealthyThresholdCount', { value: '(documented)', reason: 'per target-group protocol' }],
-  ['AWS::ElasticLoadBalancingV2::TargetGroup.UnhealthyThresholdCount', { value: '(documented)', reason: 'per target-group protocol' }],
-  ['AWS::IAM::Role.MaxSessionDuration', { value: '3600', reason: '"one hour", in the property\'s unit (seconds)' }],
-  ['AWS::KinesisFirehose::DeliveryStream.Tags', { value: '(documented)', reason: 'the span is an error name, not a default' }],
-  ['AWS::RDS::DBCluster.Port', { value: '(documented)', reason: 'per engine and engine mode' }],
-  ['AWS::RDS::DBCluster.PreferredMaintenanceWindow', { value: '(documented)', reason: 'a random window; the span is the format' }],
-  ['AWS::RDS::DBCluster.PubliclyAccessible', { value: '(documented)', reason: 'conditional on DBSubnetGroup' }],
-  ['AWS::RDS::DBCluster.StorageEncrypted', { value: '(documented)', reason: 'the sentence is about a restored cluster' }],
-  ['AWS::RDS::DBCluster.StorageType', { value: '(documented)', reason: 'per cluster type; the span is a valid value' }],
-  ['AWS::RDS::DBInstance.Port', { value: '(documented)', reason: 'per engine' }],
-  ['AWS::RDS::DBInstance.PreferredMaintenanceWindow', { value: '(documented)', reason: 'a random window; the span is the format' }],
-  ['AWS::RDS::DBInstance.StorageType', { value: '(documented)', reason: 'conditional on Iops' }],
-  ]);
+export const CONDITIONAL_STRUCTURED_DEFAULTS: ReadonlyMap<string, string> = new Map([
+  ['AWS::ECS::Service.PlatformVersion', 'LATEST applies to the Fargate launch type only'],
+]);
 
 /**
  * Measured-half candidates already settled, keyed `<Type> <Operation>.<member>`,
@@ -1073,12 +1040,6 @@ export function loadInputShape(client: string, operation: string): InputShape {
 export interface CfnSchema {
   readonly properties: readonly string[];
   readonly required: readonly string[];
-  /**
-   * Every property name of the type, nested ones included (each segment of
-   * `nestedPropertyPaths`): a documentation code span spelling one names a
-   * property, never a default value.
-   */
-  readonly names?: readonly string[];
 }
 
 export function loadCfnSchema(type: string, dir: string = FIXTURE_DIR): CfnSchema {
@@ -1087,17 +1048,8 @@ export function loadCfnSchema(type: string, dir: string = FIXTURE_DIR): CfnSchem
   const j = JSON.parse(readFileSync(path, 'utf8')) as {
     properties?: string[];
     definitionRequired?: Record<string, string[]>;
-    nestedPropertyPaths?: Record<string, string[]>;
   };
-  const names = new Set(j.properties ?? []);
-  for (const paths of Object.values(j.nestedPropertyPaths ?? {})) {
-    for (const path of paths) for (const segment of path.split('.')) names.add(segment);
-  }
-  return {
-    properties: j.properties ?? [],
-    required: j.definitionRequired?.['#top'] ?? [],
-    names: [...names].sort(),
-  };
+  return { properties: j.properties ?? [], required: j.definitionRequired?.['#top'] ?? [] };
 }
 
 const matchProperty = (schema: CfnSchema, member: string): string | null =>
@@ -1159,55 +1111,13 @@ export const DEFAULT_VALUE_PHRASE =
   /\b(default (value )?(is|of|was)\b|defaults? to\b|default:|(is|are) (the|used as the) default\b|is used by default|by default, (the|a|it)\b|if (you )?(do not|don't|omit)\b|if (it is |this (field|property|parameter) is )?not (specified|provided|set)\b|if no value)/i;
 
 /**
- * The value a documentation sentence states as the default, normalized so a
- * reworded sentence with the same value leaves the table unchanged: the first
- * code span after the default phrase (`1`, `OFF`), else the word that follows
- * it (`false`, `60`), else the sentence's first code span (`missing` in "the
- * default behavior of `missing` is used"), skipping a span or word that
- * spells one of `ownNames` (the CloudFormation property, the SDK member and
- * every property name of the type, nested ones included), else
- * `(documented)` when the
- * sentence names no value in a form these rules read ("If you omit this, the
- * default event bus is used.").
+ * A spec property's CloudFormation default for the candidate column: its
+ * structured `defaultValue` (a JSON string unquoted), else `(documented)` when
+ * a documentation sentence states a default ({@link DEFAULT_VALUE_PHRASE}),
+ * else `null`. Prose is never parsed for a value, so a reworded sentence leaves
+ * the cell unchanged.
  */
-export function defaultValueOf(sentence: string, ownNames: readonly string[] = []): string {
-  // A code span or word spelling the property's or member's own name is not
-  // its default (`If you don't specify a \`routeKey\` ...`): skip it.
-  const own = new Set(ownNames.map((n) => n.toLowerCase()));
-  // CloudFormation's docs sometimes double the backticks (``SlidingWindow``).
-  const text = sentence.replace(/``/g, '`');
-  const isValue = (v: string): boolean => !own.has(v.toLowerCase());
-  const after = /\b(?:default(?: value)?(?: of this property)?(?: is| of| was|:)|defaults? to)\s*(.*)$/i.exec(text)?.[1];
-  if (after !== undefined) {
-    const span = /^[^`]{0,40}?`([^`]+)`/.exec(after)?.[1]?.trim();
-    if (span !== undefined && isValue(span)) return span;
-    const word = /^([A-Za-z0-9_.:/-]+?)[.,;]?(?:\s|$)/.exec(after)?.[1];
-    if (
-      word !== undefined &&
-      /[A-Za-z0-9]/.test(word) &&
-      !/^(the|a|an|to|is|not)$/i.test(word) &&
-      isValue(word)
-    ) {
-      return word;
-    }
-  }
-  for (const m of text.matchAll(/`([^`]+)`/g)) {
-    const span = m[1]!.trim();
-    if (isValue(span)) return span;
-  }
-  return '(documented)';
-}
-
-/**
- * A spec property's CloudFormation default, NORMALIZED: the `defaultValue`,
- * else {@link defaultValueOf} the first documentation sentence stating one.
- * Never the sentence itself, so a spec bump that only rewords it does not
- * stale the generated table.
- */
-export function cfnDocumentedDefault(
-  prop: { defaultValue?: unknown; documentation?: unknown },
-  ownNames: readonly string[] = []
-): string | null {
+export function cfnDocumentedDefault(prop: { defaultValue?: unknown; documentation?: unknown }): string | null {
   if (prop.defaultValue !== undefined && prop.defaultValue !== null) {
     // The spec stores a string default as its JSON text (`"LATEST"`).
     const v = prop.defaultValue;
@@ -1220,11 +1130,11 @@ export function cfnDocumentedDefault(
     }
   }
   if (typeof prop.documentation !== 'string') return null;
-  const sentence = prop.documentation
+  const states = prop.documentation
     .replace(/\s+/g, ' ')
     .split(/(?<=\.)\s+/)
-    .find((s) => DEFAULT_VALUE_PHRASE.test(s));
-  return sentence === undefined ? null : defaultValueOf(sentence, ownNames);
+    .some((s) => DEFAULT_VALUE_PHRASE.test(s));
+  return states ? '(documented)' : null;
 }
 
 export interface SpecProps {
@@ -1250,7 +1160,7 @@ export interface BuildInputs {
   readonly spec: SpecProps;
   readonly classification?: ReadonlyMap<string, SiteClassification>;
   readonly settled?: ReadonlyMap<string, string>;
-  readonly valueOverrides?: ReadonlyMap<string, { readonly value: string; readonly reason: string }>;
+  readonly conditionalDefaults?: ReadonlyMap<string, string>;
 }
 
 export interface BuildResult {
@@ -1261,8 +1171,8 @@ export interface BuildResult {
 export function buildReport(inputs: BuildInputs): BuildResult {
   const classification = inputs.classification ?? SITE_CLASSIFICATION;
   const settled = inputs.settled ?? SETTLED_CANDIDATES;
-  const valueOverrides = inputs.valueOverrides ?? CANDIDATE_VALUE_OVERRIDES;
-  const usedOverrides = new Set<string>();
+  const conditionalDefaults = inputs.conditionalDefaults ?? CONDITIONAL_STRUCTURED_DEFAULTS;
+  const usedConditional = new Set<string>();
   const errors: string[] = [];
   const unitOf = new Map(inputs.units.map((u) => [u.unit, u]));
   const evidenceScope = (unit: string, operation: string): string => {
@@ -1286,18 +1196,11 @@ export function buildReport(inputs: BuildInputs): BuildResult {
         if (!isRequired) {
           if (!cfnProperty || schema.required.includes(cfnProperty)) continue;
           const spec = inputs.spec.get(m.type, cfnProperty);
-          const parsed = spec
-            ? cfnDocumentedDefault(spec, [cfnProperty, member, ...(schema.names ?? [])])
-            : null;
-          const overrideKey = `${m.type}.${cfnProperty}`;
-          const override = parsed ? valueOverrides.get(overrideKey) : undefined;
-          if (override && !usedOverrides.has(overrideKey)) {
-            usedOverrides.add(overrideKey);
-            if (override.value === parsed) {
-              errors.push(`STALE value override ${overrideKey}: the parser now reads ${JSON.stringify(parsed)} itself`);
-            }
-          }
-          const cfnDefault = override?.value ?? parsed;
+          const documented = spec ? cfnDocumentedDefault(spec) : null;
+          const conditionalKey = `${m.type}.${cfnProperty}`;
+          const conditional = spec?.defaultValue != null && conditionalDefaults.has(conditionalKey);
+          if (conditional) usedConditional.add(conditionalKey);
+          const cfnDefault = conditional ? '(documented)' : documented;
           if (cfnDefault) {
             candidates.push({
               key,
@@ -1342,8 +1245,10 @@ export function buildReport(inputs: BuildInputs): BuildResult {
     if (!siteKeys.has(key)) errors.push(`ORPHAN classification ${key}: no such site`);
   }
   const candidateKeys = new Set(candidates.map((c) => c.key));
-  for (const key of valueOverrides.keys()) {
-    if (!usedOverrides.has(key)) errors.push(`STALE value override ${key}: no candidate has that property`);
+  for (const key of conditionalDefaults.keys()) {
+    if (!usedConditional.has(key)) {
+      errors.push(`STALE conditional default ${key}: no candidate has a structured default there`);
+    }
   }
   for (const key of settled.keys()) {
     if (!candidateKeys.has(key)) errors.push(`ORPHAN settled candidate ${key}: no such candidate`);

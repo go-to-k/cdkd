@@ -3360,7 +3360,7 @@
       "operation": "CreateAuthorizer",
       "member": "authorizerResultTtlInSeconds",
       "cfnProperty": "AuthorizerResultTtlInSeconds",
-      "cfnDefault": "300",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3378,7 +3378,7 @@
       "operation": "ImportRestApi",
       "member": "failOnWarnings",
       "cfnProperty": "FailOnWarnings",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3387,7 +3387,7 @@
       "operation": "PutRestApi",
       "member": "failOnWarnings",
       "cfnProperty": "FailOnWarnings",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3405,7 +3405,7 @@
       "operation": "CreateApi",
       "member": "RouteKey",
       "cfnProperty": "RouteKey",
-      "cfnDefault": "$default",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3432,7 +3432,7 @@
       "operation": "CreateIntegration",
       "member": "ConnectionType",
       "cfnProperty": "ConnectionType",
-      "cfnDefault": "INTERNET",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3441,7 +3441,7 @@
       "operation": "CreateStage",
       "member": "AutoDeploy",
       "cfnProperty": "AutoDeploy",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3450,7 +3450,7 @@
       "operation": "CreateGraphqlApi",
       "member": "introspectionConfig",
       "cfnProperty": "IntrospectionConfig",
-      "cfnDefault": "ENABLED",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3459,7 +3459,7 @@
       "operation": "CreateGraphqlApi",
       "member": "queryDepthLimit",
       "cfnProperty": "QueryDepthLimit",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3468,7 +3468,7 @@
       "operation": "CreateGraphqlApi",
       "member": "resolverCountLimit",
       "cfnProperty": "ResolverCountLimit",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3477,7 +3477,7 @@
       "operation": "CreateGraphqlApi",
       "member": "visibility",
       "cfnProperty": "Visibility",
-      "cfnDefault": "Global",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3495,7 +3495,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "DefaultInstanceWarmup",
       "cfnProperty": "DefaultInstanceWarmup",
-      "cfnDefault": "None",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3513,7 +3513,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "HealthCheckGracePeriod",
       "cfnProperty": "HealthCheckGracePeriod",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3522,7 +3522,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "HealthCheckType",
       "cfnProperty": "HealthCheckType",
-      "cfnDefault": "EC2",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3549,7 +3549,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "MaxInstanceLifetime",
       "cfnProperty": "MaxInstanceLifetime",
-      "cfnDefault": "null",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3576,7 +3576,7 @@
       "operation": "RequestCertificate",
       "member": "ValidationMethod",
       "cfnProperty": "ValidationMethod",
-      "cfnDefault": "email",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3585,7 +3585,7 @@
       "operation": "CreateTrail",
       "member": "EnableLogFileValidation",
       "cfnProperty": "EnableLogFileValidation",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3594,7 +3594,7 @@
       "operation": "CreateTrail",
       "member": "IsMultiRegionTrail",
       "cfnProperty": "IsMultiRegionTrail",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3603,7 +3603,7 @@
       "operation": "CreateTrail",
       "member": "IsOrganizationTrail",
       "cfnProperty": "IsOrganizationTrail",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3612,7 +3612,7 @@
       "operation": "CreateTrail",
       "member": "RecursiveLogging",
       "cfnProperty": "RecursiveLogging",
-      "cfnDefault": "true",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3648,7 +3648,7 @@
       "operation": "PutMetricAlarm",
       "member": "TreatMissingData",
       "cfnProperty": "TreatMissingData",
-      "cfnDefault": "missing",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3675,7 +3675,7 @@
       "operation": "CreateProject",
       "member": "timeoutInMinutes",
       "cfnProperty": "TimeoutInMinutes",
-      "cfnDefault": "60",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3684,7 +3684,7 @@
       "operation": "CreateUserPool",
       "member": "UserPoolTier",
       "cfnProperty": "UserPoolTier",
-      "cfnDefault": "ESSENTIALS",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3693,7 +3693,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "CopyTags",
       "cfnProperty": "CopyTags",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3702,7 +3702,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "CreateInterval",
       "cfnProperty": "CreateInterval",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3720,7 +3720,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "ExtendDeletion",
       "cfnProperty": "ExtendDeletion",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3729,7 +3729,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "RetainInterval",
       "cfnProperty": "RetainInterval",
-      "cfnDefault": "7",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3738,7 +3738,7 @@
       "operation": "CreateDBCluster",
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3747,7 +3747,7 @@
       "operation": "CreateDBCluster",
       "member": "CopyTagsToSnapshot",
       "cfnProperty": "CopyTagsToSnapshot",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3765,7 +3765,7 @@
       "operation": "CreateDBCluster",
       "member": "MasterUserSecretKmsKeyId",
       "cfnProperty": "MasterUserSecretKmsKeyId",
-      "cfnDefault": "aws/secretsmanager",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3792,7 +3792,7 @@
       "operation": "CreateDBCluster",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "standard",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3801,7 +3801,7 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "CopyTagsToSnapshot",
       "cfnProperty": "CopyTagsToSnapshot",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3819,7 +3819,7 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "standard",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3828,7 +3828,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "CopyTagsToSnapshot",
       "cfnProperty": "CopyTagsToSnapshot",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3846,7 +3846,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "standard",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3855,7 +3855,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "UseLatestRestorableTime",
       "cfnProperty": "UseLatestRestorableTime",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3864,7 +3864,7 @@
       "operation": "CreateDBInstance",
       "member": "AutoMinorVersionUpgrade",
       "cfnProperty": "AutoMinorVersionUpgrade",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3891,7 +3891,7 @@
       "operation": "CreateTable",
       "member": "BillingMode",
       "cfnProperty": "BillingMode",
-      "cfnDefault": "PROVISIONED",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3900,7 +3900,7 @@
       "operation": "CreateTable",
       "member": "BillingMode",
       "cfnProperty": "BillingMode",
-      "cfnDefault": "PROVISIONED",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3927,7 +3927,7 @@
       "operation": "RunInstances",
       "member": "DisableApiTermination",
       "cfnProperty": "DisableApiTermination",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3936,7 +3936,7 @@
       "operation": "RunInstances",
       "member": "EbsOptimized",
       "cfnProperty": "EbsOptimized",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3945,7 +3945,7 @@
       "operation": "RunInstances",
       "member": "InstanceInitiatedShutdownBehavior",
       "cfnProperty": "InstanceInitiatedShutdownBehavior",
-      "cfnDefault": "stop",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3981,7 +3981,7 @@
       "operation": "CreateNatGateway",
       "member": "ConnectivityType",
       "cfnProperty": "ConnectivityType",
-      "cfnDefault": "public",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4008,7 +4008,7 @@
       "operation": "CreateVpcEndpoint",
       "member": "PrivateDnsEnabled",
       "cfnProperty": "PrivateDnsEnabled",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4026,7 +4026,7 @@
       "operation": "CreateVpcEndpoint",
       "member": "VpcEndpointType",
       "cfnProperty": "VpcEndpointType",
-      "cfnDefault": "Gateway",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4062,7 +4062,7 @@
       "operation": "CreateService",
       "member": "desiredCount",
       "cfnProperty": "DesiredCount",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": "#7365: sends 1 for a REPLICA service"
     },
     {
@@ -4071,7 +4071,7 @@
       "operation": "CreateService",
       "member": "healthCheckGracePeriodSeconds",
       "cfnProperty": "HealthCheckGracePeriodSeconds",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4080,7 +4080,7 @@
       "operation": "CreateService",
       "member": "platformVersion",
       "cfnProperty": "PlatformVersion",
-      "cfnDefault": "LATEST",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4107,7 +4107,7 @@
       "operation": "RegisterTaskDefinition",
       "member": "enableFaultInjection",
       "cfnProperty": "EnableFaultInjection",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4125,7 +4125,7 @@
       "operation": "RegisterTaskDefinition",
       "member": "networkMode",
       "cfnProperty": "NetworkMode",
-      "cfnDefault": "bridge",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4161,7 +4161,7 @@
       "operation": "CreateFileSystem",
       "member": "PerformanceMode",
       "cfnProperty": "PerformanceMode",
-      "cfnDefault": "generalPurpose",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4170,7 +4170,7 @@
       "operation": "CreateFileSystem",
       "member": "ThroughputMode",
       "cfnProperty": "ThroughputMode",
-      "cfnDefault": "bursting",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4215,7 +4215,7 @@
       "operation": "CreateCacheCluster",
       "member": "SnapshotRetentionLimit",
       "cfnProperty": "SnapshotRetentionLimit",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4233,7 +4233,7 @@
       "operation": "CreateLoadBalancer",
       "member": "EnablePrefixForIpv6SourceNat",
       "cfnProperty": "EnablePrefixForIpv6SourceNat",
-      "cfnDefault": "off",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4251,7 +4251,7 @@
       "operation": "CreateLoadBalancer",
       "member": "Type",
       "cfnProperty": "Type",
-      "cfnDefault": "application",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4278,7 +4278,7 @@
       "operation": "CreateTargetGroup",
       "member": "HealthCheckPort",
       "cfnProperty": "HealthCheckPort",
-      "cfnDefault": "traffic-port",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4314,7 +4314,7 @@
       "operation": "CreateTargetGroup",
       "member": "IpAddressType",
       "cfnProperty": "IpAddressType",
-      "cfnDefault": "ipv4",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4350,7 +4350,7 @@
       "operation": "RunJobFlow",
       "member": "StepConcurrencyLevel",
       "cfnProperty": "StepConcurrencyLevel",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4359,7 +4359,7 @@
       "operation": "RunJobFlow",
       "member": "VisibleToAllUsers",
       "cfnProperty": "VisibleToAllUsers",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": "#7366: not an instance; the EMR API ignores false (the SDK model: no longer supported, always true), so both routes create true"
     },
     {
@@ -4377,7 +4377,7 @@
       "operation": "CreateArchive",
       "member": "RetentionDays",
       "cfnProperty": "RetentionDays",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4404,7 +4404,7 @@
       "operation": "CreateFileSystem",
       "member": "FileSystemTypeVersion",
       "cfnProperty": "FileSystemTypeVersion",
-      "cfnDefault": "2.10",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4413,7 +4413,7 @@
       "operation": "CreateFileSystem",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "SSD",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4422,7 +4422,7 @@
       "operation": "CreateFileSystemFromBackup",
       "member": "FileSystemTypeVersion",
       "cfnProperty": "FileSystemTypeVersion",
-      "cfnDefault": "2.10",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4431,7 +4431,7 @@
       "operation": "CreateFileSystemFromBackup",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "SSD",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4449,7 +4449,7 @@
       "operation": "CreateJob",
       "member": "MaxCapacity",
       "cfnProperty": "MaxCapacity",
-      "cfnDefault": "0.0625",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4494,7 +4494,7 @@
       "operation": "CreateRole",
       "member": "MaxSessionDuration",
       "cfnProperty": "MaxSessionDuration",
-      "cfnDefault": "3600",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4575,7 +4575,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "BisectBatchOnFunctionError",
       "cfnProperty": "BisectBatchOnFunctionError",
-      "cfnDefault": "false",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4584,7 +4584,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "Enabled",
       "cfnProperty": "Enabled",
-      "cfnDefault": "True",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4593,7 +4593,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "MaximumRecordAgeInSeconds",
       "cfnProperty": "MaximumRecordAgeInSeconds",
-      "cfnDefault": "-1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4602,7 +4602,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "MaximumRetryAttempts",
       "cfnProperty": "MaximumRetryAttempts",
-      "cfnDefault": "-1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4611,7 +4611,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "ParallelizationFactor",
       "cfnProperty": "ParallelizationFactor",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4629,7 +4629,7 @@
       "operation": "CreateFunction",
       "member": "Architectures",
       "cfnProperty": "Architectures",
-      "cfnDefault": "x86_64",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4638,7 +4638,7 @@
       "operation": "CreateFunction",
       "member": "EphemeralStorage",
       "cfnProperty": "EphemeralStorage",
-      "cfnDefault": "512",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4656,7 +4656,7 @@
       "operation": "CreateFunction",
       "member": "MemorySize",
       "cfnProperty": "MemorySize",
-      "cfnDefault": "128",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4674,7 +4674,7 @@
       "operation": "CreateFunction",
       "member": "Timeout",
       "cfnProperty": "Timeout",
-      "cfnDefault": "3",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4683,7 +4683,7 @@
       "operation": "CreateFunctionUrlConfig",
       "member": "InvokeMode",
       "cfnProperty": "InvokeMode",
-      "cfnDefault": "BUFFERED",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4737,7 +4737,7 @@
       "operation": "CreateDBCluster",
       "member": "BacktrackWindow",
       "cfnProperty": "BacktrackWindow",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4782,7 +4782,7 @@
       "operation": "CreateDBCluster",
       "member": "EngineLifecycleSupport",
       "cfnProperty": "EngineLifecycleSupport",
-      "cfnDefault": "open-source-rds-extended-support",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4791,7 +4791,7 @@
       "operation": "CreateDBCluster",
       "member": "MonitoringInterval",
       "cfnProperty": "MonitoringInterval",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4809,7 +4809,7 @@
       "operation": "CreateDBCluster",
       "member": "PerformanceInsightsRetentionPeriod",
       "cfnProperty": "PerformanceInsightsRetentionPeriod",
-      "cfnDefault": "7",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4863,7 +4863,7 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "BacktrackWindow",
       "cfnProperty": "BacktrackWindow",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4899,7 +4899,7 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "EngineLifecycleSupport",
       "cfnProperty": "EngineLifecycleSupport",
-      "cfnDefault": "open-source-rds-extended-support",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4908,7 +4908,7 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "MonitoringInterval",
       "cfnProperty": "MonitoringInterval",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4926,7 +4926,7 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "PerformanceInsightsRetentionPeriod",
       "cfnProperty": "PerformanceInsightsRetentionPeriod",
-      "cfnDefault": "7",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4962,7 +4962,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "BacktrackWindow",
       "cfnProperty": "BacktrackWindow",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4989,7 +4989,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "EngineLifecycleSupport",
       "cfnProperty": "EngineLifecycleSupport",
-      "cfnDefault": "open-source-rds-extended-support",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4998,7 +4998,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "MonitoringInterval",
       "cfnProperty": "MonitoringInterval",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5016,7 +5016,7 @@
       "operation": "RestoreDBClusterToPointInTime",
       "member": "PerformanceInsightsRetentionPeriod",
       "cfnProperty": "PerformanceInsightsRetentionPeriod",
-      "cfnDefault": "7",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5079,7 +5079,7 @@
       "operation": "CreateDBInstance",
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5088,7 +5088,7 @@
       "operation": "CreateDBInstance",
       "member": "BackupTarget",
       "cfnProperty": "BackupTarget",
-      "cfnDefault": "region",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5124,7 +5124,7 @@
       "operation": "CreateDBInstance",
       "member": "DBSystemId",
       "cfnProperty": "DBSystemId",
-      "cfnDefault": "RDSCDB",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5133,7 +5133,7 @@
       "operation": "CreateDBInstance",
       "member": "EngineLifecycleSupport",
       "cfnProperty": "EngineLifecycleSupport",
-      "cfnDefault": "open-source-rds-extended-support",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5142,7 +5142,7 @@
       "operation": "CreateDBInstance",
       "member": "MonitoringInterval",
       "cfnProperty": "MonitoringInterval",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5160,7 +5160,7 @@
       "operation": "CreateDBInstance",
       "member": "PerformanceInsightsRetentionPeriod",
       "cfnProperty": "PerformanceInsightsRetentionPeriod",
-      "cfnDefault": "7",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5187,7 +5187,7 @@
       "operation": "CreateDBInstance",
       "member": "PromotionTier",
       "cfnProperty": "PromotionTier",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5223,7 +5223,7 @@
       "operation": "CreateDBInstanceReadReplica",
       "member": "BackupTarget",
       "cfnProperty": "BackupTarget",
-      "cfnDefault": "region",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5250,7 +5250,7 @@
       "operation": "CreateDBInstanceReadReplica",
       "member": "MonitoringInterval",
       "cfnProperty": "MonitoringInterval",
-      "cfnDefault": "0",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5268,7 +5268,7 @@
       "operation": "CreateDBInstanceReadReplica",
       "member": "PerformanceInsightsRetentionPeriod",
       "cfnProperty": "PerformanceInsightsRetentionPeriod",
-      "cfnDefault": "7",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5286,7 +5286,7 @@
       "operation": "CreateDBInstanceReadReplica",
       "member": "ReplicaMode",
       "cfnProperty": "ReplicaMode",
-      "cfnDefault": "open-read-only",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5322,7 +5322,7 @@
       "operation": "RestoreDBInstanceFromDBSnapshot",
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5331,7 +5331,7 @@
       "operation": "RestoreDBInstanceFromDBSnapshot",
       "member": "BackupTarget",
       "cfnProperty": "BackupTarget",
-      "cfnDefault": "region",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5376,7 +5376,7 @@
       "operation": "RestoreDBInstanceFromDBSnapshot",
       "member": "EngineLifecycleSupport",
       "cfnProperty": "EngineLifecycleSupport",
-      "cfnDefault": "open-source-rds-extended-support",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5412,7 +5412,7 @@
       "operation": "RestoreDBInstanceToPointInTime",
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
-      "cfnDefault": "1",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5421,7 +5421,7 @@
       "operation": "RestoreDBInstanceToPointInTime",
       "member": "BackupTarget",
       "cfnProperty": "BackupTarget",
-      "cfnDefault": "region",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5457,7 +5457,7 @@
       "operation": "RestoreDBInstanceToPointInTime",
       "member": "EngineLifecycleSupport",
       "cfnProperty": "EngineLifecycleSupport",
-      "cfnDefault": "open-source-rds-extended-support",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5520,7 +5520,7 @@
       "operation": "CreateSecret",
       "member": "KmsKeyId",
       "cfnProperty": "KmsKeyId",
-      "cfnDefault": "aws/secretsmanager",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5538,7 +5538,7 @@
       "operation": "PutParameter",
       "member": "DataType",
       "cfnProperty": "DataType",
-      "cfnDefault": "text",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -5547,7 +5547,7 @@
       "operation": "CreateStateMachine",
       "member": "loggingConfiguration",
       "cfnProperty": "LoggingConfiguration",
-      "cfnDefault": "OFF",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
