@@ -65,6 +65,7 @@ import {
   withoutRowsHeldByTemplateRows,
   withDeployedOnlyResources,
   withRemovedFromCodeNote,
+  withSettledDependsOn,
   unmanagedTemplateRows,
 } from './deployed-only.js';
 import { registerStackRecords, type MigrationRecordIndex } from './deployed-only-cross-stack.js';
@@ -496,6 +497,7 @@ export async function importNestedStackChildrenRecursive(args: {
           (line) => logger.warn(line)
         );
       }
+      childRecordTemplate = withSettledDependsOn(childRecordTemplate, settled.plan.adoptable);
 
       // Issue #4873: a row the Retain update replaced in THIS child must have
       // imported by its new id. Checked before this child's save, so the

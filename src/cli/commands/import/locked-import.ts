@@ -42,6 +42,7 @@ import {
   withDeployedOnlyResources,
   withRemovedFromCodeNote,
   withoutRowsHeldByTemplateRows,
+  withSettledDependsOn,
   unmanagedTemplateRows,
   type DeployedOnlyPlan,
 } from './deployed-only.js';
@@ -200,15 +201,6 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       migrationCfnStackName,
       'cdkd state was not written and the CloudFormation stack was not changed.'
     );
-    // go-to-k/cdkd#7402: each nested child's template too, now, before the
-    // Retain update below rewrites its policies.
-    if (migrationTree !== undefined && migrationTree.nested.size > 0) {
-      nestedPreRetainTemplates = await readNestedDeployedTemplates(
-        regionClients.cloudFormation,
-        migrationTree,
-        'cdkd state was not written and the CloudFormation stack was not changed.'
-      );
-    }
     deployedOnly = planDeployedOnlyResources(
       stateTemplate,
       deployedTemplate,
@@ -298,6 +290,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
             recordStackTags,
             (line) => logger.warn(line)
           );
+    recordTemplate = withSettledDependsOn(recordTemplate, settled.plan.adoptable);
     return settled.rows;
   };
 
@@ -508,6 +501,16 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     // Re-issued below when a re-dispatch changes the count; each nested
     // child warns for its own rows.
     warnMigrationOrphans(logger, resources.length, importedTemplateRows(rows));
+    // go-to-k/cdkd#7402: each nested child's template as CloudFormation holds
+    // it now, before this update rewrites its policies; read only once the
+    // operator confirmed, as the child walk read it before.
+    if (migrationTree !== undefined && migrationTree.nested.size > 0) {
+      nestedPreRetainTemplates = await readNestedDeployedTemplates(
+        regionClients.cloudFormation,
+        migrationTree,
+        'cdkd state was not written and the CloudFormation stack was not changed.'
+      );
+    }
     const preparation = await prepareCloudFormationStackRetirement({
       cfnStackName: migrationCfnStackName,
       cfnClient: regionClients.cloudFormation,

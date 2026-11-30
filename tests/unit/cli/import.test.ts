@@ -1317,6 +1317,68 @@ describe('cdkd import', () => {
     }
   });
 
+  it("records no dependency of a nested child's removed resource on a template row that failed (#7402)", async () => {
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-failed-dep-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(childTemplatePath, JSON.stringify({ Resources: { Q: { Type: 'AWS::SQS::Queue' } } }));
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo('P', template({ Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} } })),
+            nestedTemplates: { Child: childTemplatePath },
+          },
+        ],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { logicalId: string; knownPhysicalId?: string }) => {
+          if (input.logicalId === 'Q') throw new Error('AccessDenied');
+          return { physicalId: input.knownPhysicalId ?? 'none', attributes: {} };
+        }),
+      });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([
+                ['Q', 'q'],
+                ['Gone', 'arn:gone'],
+              ]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? {
+              Resources: {
+                Q: { Type: 'AWS::SQS::Queue' },
+                Gone: { Type: 'AWS::SNS::Topic', DependsOn: ['Q'] },
+              },
+            }
+          : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+      );
+
+      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      const child = (
+        mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, Record<string, unknown>> }][]
+      ).find((c) => c[0] === 'P~Child')!;
+      expect(child[2].resources['Gone']).toMatchObject({ dependencies: [] });
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
   it("records a nested child's RENAMED resource once, under the new id (#7402)", async () => {
     const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-renamed-'));
     try {
@@ -6501,6 +6563,22 @@ describe('cdkd import', () => {
         expect(mockReadDeployedTemplate.mock.invocationCallOrder[0]!).toBeLessThan(
           mockPrepareRetirement.mock.invocationCallOrder[0]!
         );
+      });
+
+      it('records no dependency on a template row that failed to import', async () => {
+        setup([['RemovedTopic', 'arn:aws:sns:us-east-1:123456789012:removed']], (logicalId) => {
+          if (logicalId === 'MyBucket') throw new Error('AccessDenied');
+          return { physicalId: `phys-${logicalId}`, attributes: {} };
+        });
+        mockReadDeployedTemplate.mockResolvedValue(
+          deployedTemplate({
+            RemovedTopic: { Type: 'AWS::SNS::Topic', Properties: {}, DependsOn: ['MyBucket'] },
+          } as never)
+        );
+
+        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+        expect(saved()['RemovedTopic']).toMatchObject({ dependencies: [] });
       });
 
       it('does not count a template row CloudFormation never held as left unmanaged', async () => {

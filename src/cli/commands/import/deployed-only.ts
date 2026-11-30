@@ -330,7 +330,14 @@ export function settleDeployedOnly(
     plan.adoptable.filter((r) => imported.has(r.logicalId)).map((r) => [r.logicalId, r])
   );
   if (standing.size === plan.adoptable.length) {
-    return { plan, rows: [...rows], adopted: new Set(standing.keys()) };
+    return {
+      plan: {
+        adoptable: plan.adoptable.map((r) => withRecordedDependsOn(r, imported)),
+        blocked: plan.blocked,
+      },
+      rows: [...rows],
+      adopted: new Set(standing.keys()),
+    };
   }
   const blocked = [...plan.blocked];
   const dropped = new Set<string>();
@@ -360,11 +367,9 @@ export function settleDeployedOnly(
     }
   }
   // A DependsOn naming a row this run does not record (dropped above, failed,
-  // or recorded by another row) goes too, as the plan dropped the rest.
-  const recorded = new Set([
-    ...Object.keys(section(synthTemplate, 'Resources')),
-    ...standing.keys(),
-  ]);
+  // a template row that did not import, or one recorded by another row) goes
+  // too, as the plan dropped the rest.
+  const recorded = new Set([...imported].filter((id) => !dropped.has(id)));
   return {
     plan: {
       adoptable: plan.adoptable
@@ -488,4 +493,26 @@ export function unmanagedTemplateRows(
 ): number {
   const imported = new Set(rows.filter((r) => r.outcome === 'imported').map((r) => r.logicalId));
   return resources.filter((r) => held.has(r.logicalId) && !imported.has(r.logicalId)).length;
+}
+
+/**
+ * `template` with each adopted row's `DependsOn` replaced by the settled one
+ * ({@link settleDeployedOnly}), so no record depends on an id state lacks.
+ */
+export function withSettledDependsOn(
+  template: CloudFormationTemplate,
+  adoptable: readonly DeployedOnlyResource[]
+): CloudFormationTemplate {
+  const resources: Record<string, TemplateResource> = {};
+  for (const [logicalId, resource] of Object.entries(template.Resources)) {
+    defineOwnKey(resources, logicalId, resource);
+  }
+  for (const { logicalId, resource } of adoptable) {
+    if (!hasOwn(resources, logicalId)) continue;
+    const next = { ...resources[logicalId]! };
+    if (resource.DependsOn === undefined) delete next.DependsOn;
+    else next.DependsOn = resource.DependsOn;
+    defineOwnKey(resources, logicalId, next);
+  }
+  return { ...template, Resources: resources };
 }

@@ -15,9 +15,11 @@ import {
   withoutRowsHeldByTemplateRows,
   warnUnadoptedDeployedOnly,
   withDeployedOnlyResources,
+  withSettledDependsOn,
   withRemovedFromCodeNote,
 } from '../../../src/cli/commands/import/deployed-only.js';
 import { overlayDeployedProperties } from '../../../src/cli/commands/import/deployed-properties.js';
+import { readNestedDeployedTemplates } from '../../../src/cli/commands/import/nested.js';
 import {
   dropRecordsHeldElsewhere,
   newMigrationRecordIndex,
@@ -244,7 +246,7 @@ describe('settleDeployedOnly', () => {
   it('changes nothing when every adoptable row imported', () => {
     const rows = [row('Topic', 'imported'), row('Sub', 'imported'), row('Other', 'imported')];
     const settled = settleDeployedOnly(plan, rows, synth, deployed);
-    expect(settled.plan).toBe(plan);
+    expect(settled.plan).toEqual(plan);
     expect([...settled.adopted].sort()).toEqual(['Other', 'Sub', 'Topic']);
   });
 
@@ -673,23 +675,39 @@ describe('a re-run over a stack that already carries the injected Retain (round 
 });
 
 describe('settled DependsOn and the unmanaged count (round 4)', () => {
-  it('drops a DependsOn on a removed row that did not import', () => {
+  it('drops a DependsOn on a removed row, or a template row, that did not import', () => {
+    const twoBuckets = tpl({ Bucket: { Type: 'AWS::S3::Bucket' }, Other: { Type: 'AWS::S3::Bucket' } });
     const deployed = tpl({
+      ...twoBuckets.Resources,
       Policy: { Type: 'AWS::SQS::QueuePolicy' },
-      Sub: { Type: 'AWS::SNS::Subscription', DependsOn: ['Policy', 'Bucket'] },
+      Sub: { Type: 'AWS::SNS::Subscription', DependsOn: ['Policy', 'Bucket', 'Other'] },
     });
-    const plan = planDeployedOnlyResources(synth, deployed, new Map([['Policy', 'p'], ['Sub', 's']]));
-    const settled = settleDeployedOnly(
+    const plan = planDeployedOnlyResources(twoBuckets, deployed, new Map([['Policy', 'p'], ['Sub', 's']]));
+    const rows: ImportRow[] = [
+      { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', outcome: 'imported', physicalId: 'b' },
+      { logicalId: 'Other', resourceType: 'AWS::S3::Bucket', outcome: 'failed', reason: 'x' },
+      { logicalId: 'Policy', resourceType: 'AWS::SQS::QueuePolicy', outcome: 'failed', reason: 'x' },
+      { logicalId: 'Sub', resourceType: 'AWS::SNS::Subscription', outcome: 'imported', physicalId: 's' },
+    ];
+    const settled = settleDeployedOnly(plan, rows, twoBuckets, deployed);
+    expect(settled.plan.adoptable.find((r) => r.logicalId === 'Sub')!.resource.DependsOn).toEqual(['Bucket']);
+    // Every adoptable row imported: a failed TEMPLATE row is still dropped.
+    const allIn = settleDeployedOnly(
       plan,
-      [
-        { logicalId: 'Policy', resourceType: 'AWS::SQS::QueuePolicy', outcome: 'failed', reason: 'x' },
-        { logicalId: 'Sub', resourceType: 'AWS::SNS::Subscription', outcome: 'imported', physicalId: 's' },
-      ],
-      synth,
+      rows.map((r) => (r.logicalId === 'Policy' ? { ...r, outcome: 'imported' as const, physicalId: 'p' } : r)),
+      twoBuckets,
       deployed
     );
-    const sub = settled.plan.adoptable.find((r) => r.logicalId === 'Sub')!;
-    expect(sub.resource.DependsOn).toEqual(['Bucket']);
+    expect(allIn.plan.adoptable.find((r) => r.logicalId === 'Sub')!.resource.DependsOn).toEqual([
+      'Policy',
+      'Bucket',
+    ]);
+    // ...and the record template takes the settled DependsOn.
+    const patched = withSettledDependsOn(
+      withDeployedOnlyResources(twoBuckets, plan.adoptable),
+      allIn.plan.adoptable
+    );
+    expect(patched.Resources['Sub']!.DependsOn).toEqual(['Policy', 'Bucket']);
   });
 
   it('counts only the template rows CloudFormation held', () => {
@@ -740,5 +758,44 @@ describe('dropRecordsHeldElsewhere returns what it could not drop (round 4)', ()
     });
     expect(failed).toEqual(['P~A OldA']);
     expect(saveState).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('readNestedDeployedTemplates (round 5)', () => {
+  it('reads every nested stack of the tree, grandchildren included, by its ARN', async () => {
+    const node = (arn: string, nested: [string, unknown][] = []) => ({
+      stackName: arn,
+      physicalId: arn,
+      resources: new Map(),
+      nested: new Map(nested),
+    });
+    const tree = node('Root', [
+      ['A', node('arn:A', [['G', node('arn:G')]])],
+      ['B', node('arn:B')],
+    ]);
+    const send = vi.fn(async (command: { input: { StackName: string } }) => ({
+      TemplateBody: JSON.stringify({ Resources: { R: { Type: command.input.StackName } } }),
+    }));
+    const read = await readNestedDeployedTemplates({ send } as never, tree as never, 'NOTHING WRITTEN.');
+    expect([...read.keys()].sort()).toEqual(['arn:A', 'arn:B', 'arn:G']);
+    expect(read.get('arn:G')!.Resources['R']!.Type).toBe('arn:G');
+  });
+});
+
+describe('what reads as the injected Retain (round 5)', () => {
+  const plan = (rows: CloudFormationTemplate['Resources']) =>
+    planDeployedOnlyResources(tpl({}), tpl(rows), new Map([['Gone', 't']]));
+  it('ignores a nested-stack row, which the injection skips', () => {
+    expect(
+      plan({
+        Child: { Type: 'AWS::CloudFormation::Stack' },
+        Gone: { Type: 'AWS::SNS::Topic', DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' },
+      }).adoptable[0]!.policyMayBeInjected
+    ).toBe(true);
+  });
+  it('needs UpdateReplacePolicy Retain too', () => {
+    expect(
+      plan({ Gone: { Type: 'AWS::SNS::Topic', DeletionPolicy: 'Retain' } }).adoptable[0]!.policyMayBeInjected
+    ).toBeUndefined();
   });
 });

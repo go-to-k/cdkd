@@ -102,6 +102,11 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}" || true
   fi
+  # A root record lost before its nested one leaves the nested record behind.
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
+    echo "[verify] cleanup: removing leftover nested state ${CHILD_STATE_KEY}"
+    aws s3 rm "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" --region "${REGION}" || true
+  fi
   for topic in "${KEPT_TOPIC_ARN}" "${REMOVED_TOPIC_ARN}" "${INNER_KEPT_TOPIC_ARN}" "${INNER_REMOVED_TOPIC_ARN}"; do
     if aws sns get-topic-attributes --topic-arn "${topic}" --region "${REGION}" >/dev/null 2>&1; then
       echo "[verify] cleanup: deleting leftover topic ${topic}"
@@ -136,10 +141,12 @@ if aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION
   echo "[verify] FAIL: ${STACK} already exists — clean up first"
   exit 1
 fi
-if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
-  echo "[verify] FAIL: cdkd state ${STATE_KEY} already exists — clean up first"
-  exit 1
-fi
+for key in "${STATE_KEY}" "${CHILD_STATE_KEY}"; do
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" --region "${REGION}" >/dev/null 2>&1; then
+    echo "[verify] FAIL: cdkd state ${key} already exists — clean up first"
+    exit 1
+  fi
+done
 for topic in "${KEPT_TOPIC_ARN}" "${REMOVED_TOPIC_ARN}" "${INNER_KEPT_TOPIC_ARN}" "${INNER_REMOVED_TOPIC_ARN}"; do
   if ! gone_probe aws sns get-topic-attributes --topic-arn "${topic}" --region "${REGION}"; then
     echo "[verify] FAIL: topic ${topic} already exists — clean up first"
