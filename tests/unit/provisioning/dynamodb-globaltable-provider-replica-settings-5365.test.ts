@@ -946,6 +946,41 @@ describe('DynamoDB GlobalTable replica settings writes (go-to-k/cdkd#5365)', () 
     });
   });
 
+  // go-to-k/cdkd#7428: a replica stream policy naming a role this deploy just
+  // created is refused until IAM propagates it.
+  it('retries a replica policy refused for a not-yet-propagated principal', async () => {
+    vi.useFakeTimers();
+    try {
+      let refusals = 0;
+      setLive({}, {}, {
+        refuseRemote: (name) =>
+          name === PutResourcePolicyCommand.name && refusals++ === 0
+            ? Object.assign(
+                new Error(
+                  'One or more parameter values were invalid: Invalid principal in policy document.'
+                ),
+                { name: 'ValidationException' }
+              )
+            : undefined,
+      });
+      const run = provider.update(
+        'T',
+        TABLE,
+        RESOURCE_TYPE,
+        base(
+          {},
+          { ReplicaStreamSpecification: { ResourcePolicy: { PolicyDocument: policy('dynamodb:GetRecords') } } }
+        ),
+        base({}, {})
+      );
+      await vi.runAllTimersAsync();
+      await run;
+      expect(sent(regionalSend, PutResourcePolicyCommand)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('fix round (PR review)', () => {
     const refuseWith =
       (target: string, error: () => Error) =>

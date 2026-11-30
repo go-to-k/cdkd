@@ -3,7 +3,9 @@ import {
   IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS,
   NAME_COOLDOWN_ERROR_MESSAGE_PATTERNS,
   RETRYABLE_ERROR_MESSAGE_PATTERNS,
+  RESOURCE_POLICY_PRINCIPAL_PATTERNS,
   isIamPropagationError,
+  isResourcePolicyPrincipalError,
   isMarkedNonRetryable,
   isNameCollisionError,
   isNameCollisionErrorFrom,
@@ -1453,6 +1455,34 @@ describe('isRecreateRetryableError', () => {
   });
 });
 
+describe('isResourcePolicyPrincipalError (#7428)', () => {
+  it('is a subset of the IAM-propagation patterns, so the engine retries the same wordings', () => {
+    expect(RESOURCE_POLICY_PRINCIPAL_PATTERNS.length).toBeGreaterThanOrEqual(5);
+    for (const p of RESOURCE_POLICY_PRINCIPAL_PATTERNS) {
+      expect(IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS).toContain(p);
+    }
+  });
+
+  it.each([
+    'MalformedPolicyDocumentException: This resource policy contains an unsupported principal.',
+    "Invalid parameter at 'PolicyText' failed to satisfy constraint: 'Principal not found'",
+    'Provided principal is not valid. Please input a valid principal and retry the request.',
+    'Policy contains invalid Principal block.',
+    'Policy contains an invalid principal',
+    'ValidationException: One or more parameter values were invalid: Invalid principal in policy document.',
+  ])('matches %s', (message) => {
+    expect(isResourcePolicyPrincipalError(message)).toBe(true);
+  });
+
+  it.each([
+    'User: arn:aws:iam::1:user/x is not authorized to perform: ecr:SetRepositoryPolicy',
+    'Invalid repository policy provided',
+    'Policy contains invalid action.',
+  ])('leaves %s to fail at once', (message) => {
+    expect(isResourcePolicyPrincipalError(message)).toBe(false);
+  });
+});
+
 describe('isIamPropagationError', () => {
   it.each([
     // EC2 RunInstances against a just-created instance profile (the measured
@@ -1475,6 +1505,25 @@ describe('isIamPropagationError', () => {
     ['User: arn:aws:iam::1:user/x is not authorized to perform: sts:AssumeRole', 'authz'],
     ['Invalid principal in policy', 'S3 bucket policy'],
     ['Invalid parameter: Policy Error: PrincipalNotFound', 'SNS topic policy'],
+    // Issue #7428: the same fresh-principal race, AWS's exact wording per service.
+    [
+      'MalformedPolicyDocumentException: This resource policy contains an unsupported principal.',
+      'Secrets Manager resource policy',
+    ],
+    [
+      "InvalidParameterException: Invalid parameter at 'PolicyText' failed to satisfy constraint: 'Principal not found'",
+      'ECR repository policy',
+    ],
+    [
+      'Provided principal is not valid. Please input a valid principal and retry the request.',
+      'Backup vault access policy',
+    ],
+    ['InvalidPolicyException: Policy contains invalid Principal block.', 'EFS file system policy'],
+    ['ValidationException: Policy contains an invalid principal', 'EventBridge bus policy'],
+    [
+      'ValidationException: One or more parameter values were invalid: Invalid principal in policy document.',
+      'DynamoDB resource policy',
+    ],
     ['Caught ServiceAccessDeniedException for ECSInfrastructureRole[arn:...]', 'ECS CC API'],
     ['Invalid InstanceProfile: EmrRole.', 'EMR'],
     ['Invalid IamInstanceProfile: AsgProfile', 'Auto Scaling launch configuration'],

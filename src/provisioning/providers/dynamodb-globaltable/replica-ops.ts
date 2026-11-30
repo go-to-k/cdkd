@@ -20,6 +20,7 @@ import {
 } from '@aws-sdk/client-dynamodb';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { isResourcePolicyPrincipalError } from '../../../deployment/retryable-errors.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { beginDeleteWait } from '../dynamodb-delete-budget.js';
@@ -445,7 +446,10 @@ export async function retrySettlingRefusal(
         const settling =
           /being enabled|being updated|please retry later|backups are being/i.test(detail) ||
           name === 'ResourceInUseException' ||
-          name === 'LimitExceededException';
+          name === 'LimitExceededException' ||
+          // go-to-k/cdkd#7428: a replica's table / stream ResourcePolicy naming
+          // a principal IAM has not propagated yet.
+          isResourcePolicyPrincipalError(detail);
         if (!settling || attempt >= SETTLING_RETRY_ATTEMPTS) throw error;
         this.logger.debug(
           maskSecrets(

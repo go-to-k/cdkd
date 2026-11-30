@@ -375,6 +375,30 @@ describe('DynamoDBTableProvider StreamSpecification.ResourcePolicy / Tags (issue
       for (const line of retryLines) expect(line).not.toContain(TABLE_NAME);
     });
 
+    // go-to-k/cdkd#7428: a stream policy naming a role this deploy just created
+    // is refused until IAM propagates it; the table is kept and only the
+    // policy call is retried.
+    it('retries a stream policy refused for a not-yet-propagated principal, keeping the table', async () => {
+      vi.useFakeTimers();
+      const aws = primeAws();
+      aws.failures.set(PutResourcePolicyCommand, [
+        Object.assign(
+          new Error('One or more parameter values were invalid: Invalid principal in policy document.'),
+          { name: 'ValidationException' }
+        ),
+      ]);
+      const pending = provider.create(
+        'T',
+        RESOURCE_TYPE,
+        tableProps(streamBlock('NEW_IMAGE', MEMBERS))
+      );
+      await vi.runAllTimersAsync();
+      await pending;
+      expect(sent(PutResourcePolicyCommand)).toHaveLength(2);
+      expect(sent(DeleteTableCommand)).toHaveLength(0);
+      expect(aws.policies.get(streamArnOf(1))).toBe(JSON.stringify(DOC));
+    });
+
     it('fails LOUDLY when the created table reports no stream arn to apply the members to', async () => {
       primeAws();
       const inner = mockSend.getMockImplementation()!;

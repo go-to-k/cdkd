@@ -1113,6 +1113,14 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
       "Please ensure the role can perform",
       "KMS key is invalid for CreateGrant",
       "Policy contains a statement with one or more invalid principals",
+      // Issue #7428: each is a policy-validation refusal of the write call
+      // itself, decided before any execution environment is engaged.
+      "This resource policy contains an unsupported principal",
+      "failed to satisfy constraint: 'Principal not found'",
+      "Provided principal is not valid",
+      "Policy contains invalid Principal block",
+      "Policy contains an invalid principal",
+      "Invalid principal in policy document",
       "Invalid IAM Instance Profile",
       "Invalid IamInstanceProfile",
       "Invalid InstanceProfile",

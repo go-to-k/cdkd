@@ -6265,6 +6265,7 @@
         "migrate-from-cfn",
         "replace-squatter-refusal",
         "replacement-rename-onto-holder",
+        "resource-policy-fresh-principal",
         "secret-derived-immutable-names",
         "stage-assets"
       ],
@@ -6309,6 +6310,9 @@
         "replacement-rename-onto-holder": [
           "l1",
           "literal"
+        ],
+        "resource-policy-fresh-principal": [
+          "l2"
         ],
         "secret-derived-immutable-names": [
           "l1",
@@ -6643,6 +6647,7 @@
         "efs-lambda",
         "efs-standalone",
         "import-attribute-readback-network",
+        "resource-policy-fresh-principal",
         "sdk-to-cc-autoroute",
         "stack-copy-create-tokens"
       ],
@@ -6670,6 +6675,9 @@
           "literal"
         ],
         "import-attribute-readback-network": [
+          "l1"
+        ],
+        "resource-policy-fresh-principal": [
           "l1"
         ],
         "sdk-to-cc-autoroute": [
@@ -7081,6 +7089,7 @@
         "getatt-asg-arn-rule-name",
         "logs-delivery",
         "recreate-renamed-logs-delivery",
+        "resource-policy-fresh-principal",
         "sdk-ccapi-crossref"
       ],
       "signals": {
@@ -7114,6 +7123,9 @@
         ],
         "recreate-renamed-logs-delivery": [
           "l2"
+        ],
+        "resource-policy-fresh-principal": [
+          "l1"
         ],
         "sdk-ccapi-crossref": [
           "l1"
@@ -7845,6 +7857,7 @@
         "replace-delete-first-failed-rollback",
         "replaced-delete-failed-rollback",
         "require-approval-broadening",
+        "resource-policy-fresh-principal",
         "retain-orphan-redeploy",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
@@ -8299,6 +8312,9 @@
         "require-approval-broadening": [
           "l2",
           "literal"
+        ],
+        "resource-policy-fresh-principal": [
+          "l2"
         ],
         "retain-orphan-redeploy": [
           "l2",
@@ -12763,6 +12779,7 @@
         "output-never-resolved-diff",
         "remote-nested-stack-refusal",
         "replacement-immutable-name",
+        "resource-policy-fresh-principal",
         "rollback-regenerated-secret",
         "schema-v17-to-v18-migration",
         "secret-substring-literal",
@@ -12847,6 +12864,9 @@
         "replacement-immutable-name": [
           "l2",
           "literal"
+        ],
+        "resource-policy-fresh-principal": [
+          "l2"
         ],
         "rollback-regenerated-secret": [
           "l2"
