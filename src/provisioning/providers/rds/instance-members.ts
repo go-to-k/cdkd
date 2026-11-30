@@ -328,6 +328,26 @@ function instanceHasPendingChanges(instance: DBInstance, caRotationRestarts: boo
 }
 
 /**
+ * go-to-k/cdkd#7399: the statuses the parameter group settle and reboot waits
+ * accept. After an UPDATE, a storage change in the same call holds the
+ * instance in `storage-optimization` for hours after the new size is in
+ * place, and the instance serves meanwhile, so by default that status counts,
+ * as it does for a processor change ({@link PROCESSOR_SETTLED_STATUSES}) and a
+ * Multi-AZ DB cluster (`multiAzSettledStatuses`). CloudFormation's handler
+ * waits for `available`, and so does `--full-wait`. A replica's or restored
+ * instance's after-create modify (`modifyReplicaAfterCreate`) passes `false`:
+ * its `available` wait is what keeps a create-first replacement from deleting
+ * an old instance the restore may still be reading.
+ */
+export function parameterGroupSettledStatuses(
+  acceptStorageOptimization: boolean
+): ReadonlySet<string> {
+  return acceptStorageOptimization && process.env['CDKD_FULL_WAIT'] !== 'true'
+    ? new Set(['available', 'storage-optimization'])
+    : new Set(['available']);
+}
+
+/**
  * go-to-k/cdkd#2762: whether a ModifyDBInstance has settled enough to tell if
  * it left a reboot pending, as CloudFormation's post-modify stabilization asks
  * (`isStabilizedWithChangesAppliedImmediately`, the members a reboot needs):
@@ -335,14 +355,16 @@ function instanceHasPendingChanges(instance: DBInstance, caRotationRestarts: boo
  * change is pending. A group this update sent must also be the one listed
  * (RDS stores the name lower-cased), so a read taken before RDS started the
  * change does not count; an instance listing no group at all has nothing to
- * wait for.
+ * wait for. go-to-k/cdkd#7399: `settled` is
+ * {@link parameterGroupSettledStatuses}'s answer.
  */
 export function instanceParameterGroupSettled(
   instance: DBInstance,
   sentGroup: string | undefined,
-  caRotationRestarts: boolean
+  caRotationRestarts: boolean,
+  settled: ReadonlySet<string>
 ): boolean {
-  if (instance.DBInstanceStatus !== 'available') return false;
+  if (!settled.has(instance.DBInstanceStatus ?? '')) return false;
   if (instanceHasPendingChanges(instance, caRotationRestarts)) return false;
   const groups = instance.DBParameterGroups ?? [];
   if (groups.some((group) => group.ParameterApplyStatus === 'applying')) return false;
@@ -355,11 +377,12 @@ export function instanceParameterGroupSettled(
 /**
  * go-to-k/cdkd#2762: whether a reboot has applied the instance's groups, as
  * CloudFormation's `isDBInstanceStabilizedAfterReboot` asks: `available`,
- * every parameter group and option group `in-sync`.
+ * every parameter group and option group `in-sync` (go-to-k/cdkd#7399:
+ * `settled` is {@link parameterGroupSettledStatuses}'s answer).
  */
-export function instanceRebootApplied(instance: DBInstance): boolean {
+export function instanceRebootApplied(instance: DBInstance, settled: ReadonlySet<string>): boolean {
   return (
-    instance.DBInstanceStatus === 'available' &&
+    settled.has(instance.DBInstanceStatus ?? '') &&
     (instance.DBParameterGroups ?? []).every((group) => group.ParameterApplyStatus === 'in-sync') &&
     (instance.OptionGroupMemberships ?? []).every((group) => group.Status === 'in-sync')
   );
