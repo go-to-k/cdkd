@@ -15,24 +15,27 @@
 # `.claude/skills/hunt-bugs/SKILL.md`: the skill says it, the hook enforces
 # it.
 #
-# SCOPE OF THE BLOCK DECISION (issue #1615 for `git commit`; the `gh` verbs
-# followed once a hunt's live stacks held up unrelated sessions' PRs twice):
-#   * Every guarded verb is scoped to the CALLER'S OWNER: the owner file whose
-#     key is the caller's own, or the key of a tree the caller is NESTED in (a
-#     hunt's lane worktree under `<hunt tree>/.claude/worktrees/` lands the
-#     hunt's fix, so it stays gated by the hunt's stacks). A commit or PR from
-#     another tree creates no AWS resources and changes nothing about another
-#     owner's orphans, and the destructive release (`bughunt-track.sh clear`)
-#     is per-owner BY DESIGN — so blocking a third party hands them a
-#     remediation they must not follow (destroying stacks they do not own is
-#     exactly the cross-session trespass the worktree-owner rules forbid). The
-#     guarantee this gate exists for — a hunt cannot land its work while its
-#     own stacks are live — needs only the owner's own block.
-#   * When a command is allowed while OTHER owners still have pending stacks,
-#     a NON-blocking notice is printed to stderr so the information is not
-#     lost.
+# SCOPE OF THE BLOCK DECISION (issue #1615 for `git commit`):
+#   * `gh pr merge` AGGREGATES across ALL owners (plus the legacy flat
+#     sentinel). A hunt lands its fix from a LANE worktree that is not its
+#     own tree — `work-issues` creates parallel lanes under the MAIN checkout's
+#     `.claude/worktrees/`, not under an IN-PLACE hunt's tree — so no owner key
+#     identifies the hunt's lanes, and only a repo-wide merge block keeps a
+#     hunt from landing work while its stacks are live.
+#   * `gh pr create` and `git commit` are scoped to the CALLER'S OWNER only:
+#     neither lands anything on the shared branch, so a lane's PR (and its CI
+#     and review) may proceed while a hunt runs; the merge above is where it
+#     waits. A commit or PR creates no
+#     AWS resources and changes nothing about another owner's orphans, and the
+#     destructive release (`bughunt-track.sh clear`) is per-owner BY DESIGN —
+#     so blocking a third party hands them a remediation they must not follow
+#     (destroying stacks they do not own is exactly the cross-session trespass
+#     the worktree-owner rules forbid). When a commit is allowed while OTHER
+#     owners still have pending stacks, a NON-blocking notice is printed to
+#     stderr so the information is not lost.
 #   * The legacy flat sentinel `.markgate-bughunt-pending` carries no owner
-#     attribution, so it stays conservative and blocks every caller.
+#     attribution, so it stays conservative and blocks every verb for every
+#     caller.
 #
 # The sentinel is resolved at the SHARED main-tree root (via --git-common-dir)
 # so a fix committed from a feature worktree still sees a sentinel armed from
@@ -78,7 +81,7 @@ if ! declare -F gate_require_const >/dev/null 2>&1; then
   echo "gate_require_const, so this gate cannot verify the constants it reads." >&2
   exit 2
 fi
-gate_require_const GATE_RE_GH_PR_CREATE_OR_MERGE GATE_RE_GIT_COMMIT
+gate_require_const GATE_RE_GH_PR_CREATE_OR_MERGE GATE_RE_GH_PR_MERGE GATE_RE_GIT_COMMIT
 
 set -u
 
@@ -96,12 +99,15 @@ hook_cwd=$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null || echo "")
 git_commit_re="$GATE_RE_GIT_COMMIT"
 gh_pr_re="$GATE_RE_GH_PR_CREATE_OR_MERGE"
 
-# Only a guarded verb reaches the decision below, which is owner-scoped for
-# every verb (see the header).
+# Record WHICH guarded verb matched — the block decision is verb-scoped (see
+# the header). A command containing `gh pr merge` anywhere takes the merge
+# path, i.e. the stricter repo-wide aggregation.
 is_commit=0
 is_pr=0
+is_merge=0
 cmd_matches_verb "$cmd" "$git_commit_re" && is_commit=1
 cmd_matches_verb "$cmd" "$gh_pr_re" && is_pr=1
+cmd_matches_verb "$cmd" "$GATE_RE_GH_PR_MERGE" && is_merge=1
 if [ "$is_commit" -eq 0 ] && [ "$is_pr" -eq 0 ]; then
   exit 0
 fi
@@ -130,8 +136,9 @@ fi
 # Per-owner sentinel files live under this directory (one file per concurrent
 # bug-hunt owner — see bughunt-track.sh's PARALLEL-SAFE DESIGN). Only the
 # destructive `clear` side is per-owner everywhere (so one agent can never
-# release another's gate), and so is the read-only block decision here — see
-# the header comment.
+# release another's gate); the read-only block decision here is repo-wide for
+# `gh pr merge` and owner-scoped for `gh pr create` / `git commit` — see the
+# header comment.
 pending_dir="${main_root}/.markgate-bughunt-pending.d"
 # Legacy single-file sentinel (pre per-owner) is still honored so an in-flight
 # upgrade or an older bughunt-track.sh writer is not silently un-gated.
@@ -150,35 +157,34 @@ fi
 [ "${#sources[@]}" -gt 0 ] || exit 0
 
 # Split the sources into the set that BLOCKS this command and the set that is
-# merely informational (foreign owners).
+# merely informational (foreign owners, commit / create paths only).
 block_sources=()
 other_sources=()
-# Derive the caller's owner key EXACTLY the way bughunt-track.sh does
-# (explicit $CDKD_BUGHUNT_OWNER override wins, else the target worktree's
-# toplevel), sanitized identically, so the gate and the tracker agree on the
-# key.
-owner_raw="${CDKD_BUGHUNT_OWNER:-}"
-if [ -z "$owner_raw" ]; then
-  owner_raw="$(git -C "$target_dir" rev-parse --show-toplevel 2>/dev/null || echo "$target_dir")"
+if [ "$is_merge" -eq 1 ]; then
+  # pr merge: repo-wide aggregation across all owners.
+  block_sources=("${sources[@]}")
+else
+  # git commit / pr create: owner-scoped. Derive the caller's owner key EXACTLY the way
+  # bughunt-track.sh does (explicit $CDKD_BUGHUNT_OWNER override wins, else
+  # the target worktree's toplevel), sanitized identically, so the gate and
+  # the tracker agree on the key.
+  owner_raw="${CDKD_BUGHUNT_OWNER:-}"
+  if [ -z "$owner_raw" ]; then
+    owner_raw="$(git -C "$target_dir" rev-parse --show-toplevel 2>/dev/null || echo "$target_dir")"
+  fi
+  owner_key="$(printf '%s' "$owner_raw" | sed 's#[^A-Za-z0-9._-]#_#g')"
+  for f in "${sources[@]}"; do
+    if [ "$f" = "${pending_dir}/${owner_key}" ]; then
+      block_sources+=("$f")
+    elif [ "$f" = "$legacy" ]; then
+      # The legacy flat sentinel carries no owner attribution — it may well be
+      # this caller's own pre-upgrade hunt. Stay conservative: block.
+      block_sources+=("$f")
+    else
+      other_sources+=("$f")
+    fi
+  done
 fi
-owner_key="$(printf '%s' "$owner_raw" | sed 's#[^A-Za-z0-9._-]#_#g')"
-for f in "${sources[@]}"; do
-  if [ "$f" = "$legacy" ]; then
-    # The legacy flat sentinel carries no owner attribution — it may well be
-    # this caller's own pre-upgrade hunt. Stay conservative: block.
-    block_sources+=("$f")
-    continue
-  fi
-  file_key="$(basename "$f")"
-  # `/` sanitizes to `_`, so a tree nested in the owner's tree has a key that
-  # extends the owner's with `_`. Lossy on purpose in the safe direction: a
-  # sibling directory whose name continues with `_` is also blocked.
-  if [ "$owner_key" = "$file_key" ] || [ "${owner_key#"${file_key}_"}" != "$owner_key" ]; then
-    block_sources+=("$f")
-  else
-    other_sources+=("$f")
-  fi
-done
 
 # Count non-blank stack lines across the blocking sources. cat is guarded by
 # the non-empty check so it never reads stdin.
@@ -188,7 +194,8 @@ if [ "${#block_sources[@]}" -gt 0 ]; then
 fi
 
 if [ "$pending" -eq 0 ]; then
-  # Allowed. If OTHER owners still have pending stacks, surface them as a NON-blocking informational notice (exit 0) so
+  # Allowed. On the commit / create paths, if OTHER owners still have pending
+  # stacks, surface them as a NON-blocking informational notice (exit 0) so
   # the information is not lost — but hand out NO remediation: destroying or
   # clearing another owner's stacks is exactly what the caller must not do.
   if [ "${#other_sources[@]}" -gt 0 ]; then
@@ -202,7 +209,8 @@ if [ "$pending" -eq 0 ]; then
           grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
         done
         echo "These are NOT yours to act on: only the owning session (or a human) may"
-        echo "destroy those stacks and run bughunt-track.sh clear."
+        echo "destroy those stacks and run bughunt-track.sh clear. gh pr merge"
+        echo "will remain blocked repo-wide until every owner is clean."
       } >&2
     fi
   fi
