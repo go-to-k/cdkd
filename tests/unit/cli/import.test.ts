@@ -1464,6 +1464,8 @@ describe('cdkd import', () => {
         await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
         expect(Object.keys(lastSaved('P')).sort()).toEqual(['Child', 'NewBucket']);
         expect(Object.keys(lastSaved('P~Child'))).toEqual([]);
+        // Never written with it: no rewrite after the walk is needed.
+        expect(mockSaveState.mock.calls.filter((c) => (c as unknown[])[0] === 'P~Child')).toHaveLength(1);
         expect(infoSpy.mock.calls.flat().join('\n')).toContain(
           'OldBucket (AWS::S3::Bucket) in P~Child, which the code removed, is the same AWS resource as NewBucket in P'
         );
