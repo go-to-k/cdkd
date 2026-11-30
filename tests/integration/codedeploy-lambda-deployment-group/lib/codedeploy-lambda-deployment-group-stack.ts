@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as codedeploy from 'aws-cdk-lib/aws-codedeploy';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
@@ -93,9 +94,22 @@ export class CodedeployLambdaDeploymentGroupStack extends cdk.Stack {
       failing.addDependency(alias.node.defaultChild as cdk.CfnResource);
     }
 
+    // Two alarms that never fire (go-to-k/cdkd#7412): CDK then declares two
+    // AutoRollbackConfiguration events, and CodeDeploy reads back both lists
+    // in its own order, which `cdkd drift` must compare as sets.
+    const alarms = ['ErrorsAlarm', 'ThrottlesAlarm'].map(
+      (id, i) =>
+        new cloudwatch.Alarm(this, id, {
+          metric: i === 0 ? alias.metricErrors() : alias.metricThrottles(),
+          threshold: 1000000,
+          evaluationPeriods: 1,
+        })
+    );
+
     new codedeploy.LambdaDeploymentGroup(this, 'DeploymentGroup', {
       application,
       alias,
+      alarms,
       preHook,
       deploymentGroupName: 'cdkd-codedeploy-integ-dg',
       deploymentConfig: codedeploy.LambdaDeploymentConfig.CANARY_10PERCENT_5MINUTES,
