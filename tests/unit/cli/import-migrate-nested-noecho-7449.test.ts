@@ -109,6 +109,11 @@ describe('the child parameters a parent row fills from a secret source (#7449)',
     let deep: unknown = { Ref: 'Open' };
     for (let i = 0; i < 20_000; i++) deep = [deep];
     expect(fed(row({ Fed: deep }))).toEqual(['Fed']);
+    // One that cannot be serialized (a cycle; no parsed template holds one).
+    const cyclic: Record<string, unknown> = { Ref: 'Open' };
+    const holder: Record<string, unknown> = { 'Fn::Join': ['-', [cyclic]] };
+    cyclic['Self'] = holder;
+    expect(fed(row({ Fed: holder }))).toEqual(['Fed']);
   });
 });
 
