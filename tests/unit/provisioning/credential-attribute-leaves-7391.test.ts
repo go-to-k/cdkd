@@ -69,6 +69,25 @@ describe('credentialAttributeLeavesOf: typed per leaf (go-to-k/cdkd#7391)', () =
   });
 });
 
+const LONG = 'db-password-value-long-0001';
+const product = {
+  resourceType: 'AWS::ServiceCatalog::CloudFormationProvisionedProduct',
+  physicalId: 'pp-1',
+  attributes: { Outputs: { Region: 'us-east-1', Enabled: 'true', DbPassword: LONG } },
+};
+
+describe('a member UNDER a credential map keeps the name-judged floor (go-to-k/cdkd#7391)', () => {
+  it('credentialAttributeLeavesOf masks only the long member', () => {
+    expect(credentialAttributeLeavesOf(product)).toEqual([LONG]);
+  });
+
+  it('producerSecretNeedles makes only the long member a needle, and not a typed one', () => {
+    const needles = producerSecretNeedles({ resources: { P: product } });
+    expect(needles.typed).toEqual([]);
+    expect(needles.named).toEqual([LONG]);
+  });
+});
+
 describe('producerSecretNeedles: typed per leaf (go-to-k/cdkd#7391)', () => {
   it('collects the credential member only, through list indices too', () => {
     const needles = producerSecretNeedles({

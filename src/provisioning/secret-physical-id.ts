@@ -209,9 +209,11 @@ export function credentialAttributeLeavesOf(record: unknown): string[] {
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     const { path, value } = next;
     if (typeof value === 'string') {
+      // A member UNDER a credential map / container can be any value (a
+      // Region, `true`): only the credential path itself gets the short floor.
       const typed = isSecretValuedLeaf(type, path);
-      const floor = typed ? SUBSTRING_FLOOR : NAMED_CREDENTIAL_FLOOR;
-      const credential = typed || isSensitiveAttributeName(path);
+      const floor = typed === 'exact' ? SUBSTRING_FLOOR : NAMED_CREDENTIAL_FLOOR;
+      const credential = typed !== false || isSensitiveAttributeName(path);
       if (credential && value.length >= floor && value !== '***') leaves.push(value);
     } else if (Array.isArray(value)) {
       // An element keeps its list's path: an index would defeat the `Arn` / `Id` suffix of a list named `SecretArn`.

@@ -63,14 +63,22 @@ export function isSecretValuedAttribute(
  * never matches, so a walk over a struct masks only its credential member,
  * not its siblings (a verification record's `State` of `verified`, its DNS
  * record name).
+ *
+ * `'exact'` when the leaf IS a credential path (the value is the secret, so
+ * a reader may match it from a few characters); `'under'` when it is a member
+ * of a credential map / json value or container (any member value, a Region
+ * or `true` included, so a reader holds it to the name-judged floor).
  */
-export function isSecretValuedLeaf(resourceType: string | undefined, leafPath: string): boolean {
+export function isSecretValuedLeaf(
+  resourceType: string | undefined,
+  leafPath: string
+): 'exact' | 'under' | false {
   if (resourceType === undefined || !Object.hasOwn(CREDENTIAL_GETATT_ATTRIBUTES, resourceType)) {
     return false;
   }
-  return CREDENTIAL_GETATT_ATTRIBUTES[resourceType]!.some(
-    (path) => path === leafPath || leafPath.startsWith(`${path}.`)
-  );
+  const paths = CREDENTIAL_GETATT_ATTRIBUTES[resourceType]!;
+  if (paths.includes(leafPath)) return 'exact';
+  return paths.some((path) => leafPath.startsWith(`${path}.`)) ? 'under' : false;
 }
 
 /**

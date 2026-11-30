@@ -76,8 +76,8 @@ describe('isSecretValuedAttribute (go-to-k/cdkd#7391: the generated table)', () 
 describe('isSecretValuedLeaf (go-to-k/cdkd#7391: one leaf of a walk)', () => {
   it('matches a credential path and a leaf under it, never a container or a sibling', () => {
     const type = 'AWS::SecurityAgent::TargetDomain';
-    expect(isSecretValuedLeaf(type, 'VerificationDetails.DnsTxt.Token')).toBe(true);
-    expect(isSecretValuedLeaf('AWS::IVS::StreamKey', 'Value.Nested')).toBe(true);
+    expect(isSecretValuedLeaf(type, 'VerificationDetails.DnsTxt.Token')).toBe('exact');
+    expect(isSecretValuedLeaf('AWS::IVS::StreamKey', 'Value.Nested')).toBe('under');
     expect(isSecretValuedLeaf(type, 'VerificationDetails')).toBe(false);
     expect(isSecretValuedLeaf(type, 'VerificationDetails.DnsTxt.DnsRecordName')).toBe(false);
     expect(isSecretValuedLeaf(type, 'VerificationDetails.Method')).toBe(false);

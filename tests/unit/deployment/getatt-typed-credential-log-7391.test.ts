@@ -79,4 +79,75 @@ describe('typed credential attributes in resolver log lines (go-to-k/cdkd#7391)'
     expect(logs).toMatch(/Ingest\.StreamKey resolved to <redacted>/);
     expect(logs).toContain('arn-visible-0001');
   });
+
+  it('redacts a typed credential read through the nested-attributes walk', async () => {
+    const token = 'nested-verification-token-0001';
+    const context: ResolverContext = {
+      template: {
+        Resources: { TD: { Type: 'AWS::SecurityAgent::TargetDomain' } },
+      } as unknown as CloudFormationTemplate,
+      resources: {
+        TD: record('AWS::SecurityAgent::TargetDomain', {
+          VerificationDetails: { DnsTxt: { Token: token, DnsRecordName: '_verify' } },
+        }),
+      },
+      parameters: {},
+    };
+    const resolver = new IntrinsicFunctionResolver();
+    expect(
+      await resolver.resolve({ 'Fn::GetAtt': ['TD', 'VerificationDetails.DnsTxt.Token'] }, context)
+    ).toBe(token);
+    const logs = debugSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logs).toContain('from nested attributes');
+    expect(logs).not.toContain(token);
+    expect(logs).toContain('resolved to <redacted>');
+  });
+
+  it('redacts a typed credential constructed from the physical id (the final line)', async () => {
+    const keySegment = 'da2-constructedkeysegment0001';
+    const context: ResolverContext = {
+      template: {
+        Resources: { Key: { Type: 'AWS::AppSync::ApiKey' } },
+      } as unknown as CloudFormationTemplate,
+      resources: {
+        Key: {
+          physicalId: `apiid0001|${keySegment}`,
+          resourceType: 'AWS::AppSync::ApiKey',
+          properties: { ApiId: 'apiid0001' },
+          attributes: {},
+        } as unknown as ResourceState,
+      },
+      parameters: {},
+    };
+    const resolver = new IntrinsicFunctionResolver();
+    expect(await resolver.resolve({ 'Fn::GetAtt': ['Key', 'ApiKeyId'] }, context)).toBe(keySegment);
+    const logs = debugSpy.mock.calls.map((c) => String(c[0]));
+    const line = logs.find((l) => l.startsWith('Resolved Fn::GetAtt: '));
+    expect(line).toBeDefined();
+    expect(line).toContain('resolved to <redacted>');
+    expect(logs.join('\n')).not.toContain(keySegment);
+  });
+
+  it('redacts a typed credential served from a heal re-read of AWS', async () => {
+    const key = 'skSKhealedIngestKey0001';
+    const context: ResolverContext = {
+      template: {
+        Resources: { Ingest: { Type: 'AWS::IVS::IngestConfiguration' } },
+      } as unknown as CloudFormationTemplate,
+      resources: {
+        Ingest: record('AWS::IVS::IngestConfiguration', { State: 'ACTIVE' }),
+      },
+      parameters: {},
+      attributeHealer: vi
+        .fn()
+        .mockResolvedValue({ kind: 'read', attributes: { StreamKey: key, State: 'ACTIVE' } }),
+    } as unknown as ResolverContext;
+    const resolver = new IntrinsicFunctionResolver();
+    expect(await resolver.resolve({ 'Fn::GetAtt': ['Ingest', 'StreamKey'] }, context)).toBe(key);
+    const logs = debugSpy.mock.calls.map((c) => String(c[0]));
+    const line = logs.find((l) => l.includes('from a re-read of AWS'));
+    expect(line).toBeDefined();
+    expect(line).toContain('resolved to <redacted>');
+    expect(logs.join('\n')).not.toContain(key);
+  });
 });

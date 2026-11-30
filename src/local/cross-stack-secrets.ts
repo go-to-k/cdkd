@@ -206,8 +206,13 @@ export function producerSecretNeedles(state: unknown): ProducerSecretNeedles {
           if (!isPlaintext(leaf)) continue;
           // Typed PER LEAF, on the path without the array indices `namedLeaves`
           // spells: a credential struct's siblings are not secrets (#7391).
-          if (isSecretValuedLeaf(type, withoutIndices(path))) typed.push(leaf);
-          else if (isSensitiveAttributeName(path) && leaf.length >= NAMED_LEAF_EXACT_FLOOR) {
+          const verdict = isSecretValuedLeaf(type, withoutIndices(path));
+          if (verdict === 'exact') typed.push(leaf);
+          // A member UNDER a credential map / container can be any value (a
+          // Region, `true`): it is a needle only from the name-judged floor.
+          else if (verdict === 'under') {
+            if (leaf.length >= NAMED_LEAF_FLOOR) named.push(leaf);
+          } else if (isSensitiveAttributeName(path) && leaf.length >= NAMED_LEAF_EXACT_FLOOR) {
             named.push(leaf);
           }
         }
