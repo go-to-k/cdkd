@@ -57,7 +57,15 @@ function withSandbox<T>(fn: (dir: string, run: (body: string) => number | null) 
       `#!/usr/bin/env bash\n` +
         `D=${JSON.stringify(dir)}\n` +
         `case "$2" in\n` +
-        `  get-crawler) cat "$D/state" ;;\n` +
+        // With delete-on-read present, the delete line lands while the read is
+        // in flight and the crawl has settled to READY: the window in which a
+        // restart would re-start a crawl the provider just stopped.
+        `  get-crawler)\n` +
+        `    if [ -e "$D/delete-on-read" ]; then\n` +
+        `      rm -f "$D/delete-on-read"; echo READY >"$D/state"\n` +
+        `      echo ${JSON.stringify(`[GlueCrawlerProvider] ${DELETE_LINE}`)} >>"$D/log"\n` +
+        `    fi\n` +
+        `    cat "$D/state" ;;\n` +
         `  start-crawler)\n` +
         `    echo start >>"$D/calls"\n` +
         `    if [ "$(cat "$D/state")" = READY ]; then echo RUNNING >"$D/state"\n` +
@@ -81,12 +89,27 @@ function withSandbox<T>(fn: (dir: string, run: (body: string) => number | null) 
       return spawnSync('bash', [harness], {
         env: { ...process.env, PATH: `${bin}:${process.env['PATH'] ?? ''}` },
         encoding: 'utf8',
-        timeout: 40_000,
+        timeout: 20_000,
       }).status;
     };
     return fn(dir, run);
   } finally {
+    // A background driver that never ended (a failing case) must not outlive
+    // the test: every background start records its PID.
+    killRecordedDriver(dir);
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function killRecordedDriver(dir: string): void {
+  const pidFile = join(dir, 'pid');
+  if (!existsSync(pidFile)) return;
+  const pid = Number(readFileSync(pidFile, 'utf8').trim());
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
   }
 }
 
@@ -124,7 +147,7 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
       withSandbox((dir, run) => {
         const rc = run(
           `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" &\n` +
-            `P=$!\n` +
+            `P=$!; echo "$P" >"$D/pid"\n` +
             // Before the hook: no start, whatever the state.
             `sleep 1.5; [ ! -e "$D/calls" ] || { echo 'started before the hook' >&2; exit 3; }\n` +
             `echo "x ${HOOK}..." >>"$D/log"\n` +
@@ -144,7 +167,26 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
         expect(ev.filter((l) => / start-crawler$/.test(l))).toHaveLength(2);
         expect(ev.at(-1)).toMatch(/^last-read [0-9:]+ (RUNNING|start-crawler)$/);
       }),
-    30_000
+    60_000
+  );
+
+  it(
+    'does not re-start a READY crawl it read after the delete line landed',
+    () =>
+      withSandbox((dir, run) => {
+        writeFileSync(join(dir, 'log'), `x ${HOOK}...\n`);
+        writeFileSync(join(dir, 'delete-on-read'), '');
+        const rc = run(
+          `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" 10\n`
+        );
+        expect(rc).toBe(0);
+        expect(startCalls(dir)).toBe(0);
+        const ev = events(dir);
+        expect(ev.some((l) => / READY after-delete$/.test(l))).toBe(true);
+        expect(ev.some((l) => / delete-reached$/.test(l))).toBe(true);
+        expect(ev.at(-1)).toBe('last-read none none');
+      }),
+    60_000
   );
 
   it(
@@ -153,13 +195,13 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
       withSandbox((dir, run) => {
         const rc = run(
           `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" &\n` +
-            `P=$!\nsleep 1; touch "$D/stop"; wait "$P"\n`
+            `P=$!; echo "$P" >"$D/pid"\nsleep 1; touch "$D/stop"; wait "$P"\n`
         );
         expect(rc).toBe(0);
         expect(events(dir).at(-1)).toMatch(/ stopped$/);
         expect(startCalls(dir)).toBe(0);
       }),
-    30_000
+    60_000
   );
 
   it(
@@ -183,7 +225,7 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
         expect(ev.some((l) => / hook$/.test(l))).toBe(true);
         expect(ev.at(-1)).toMatch(/ budget-exhausted$/);
       }),
-    30_000
+    60_000
   );
 
   it(
@@ -202,6 +244,6 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
         expect(awaitExit(dir, 10_000)).toBe(true);
         expect(events(dir).at(-1)).toMatch(/ parent-gone$/);
       }),
-    30_000
+    60_000
   );
 });
