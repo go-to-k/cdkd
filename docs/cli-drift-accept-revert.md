@@ -126,8 +126,11 @@ What to do for each:
   `? <stack>/<id> (<type>): reverted, but cdkd could not verify it: ...`. Run
   `cdkd drift` to check the resource.
 - **`update-not-supported`** is printed as
-  `⊘ <stack>/<id> (<type>): could not revert — ...`. Redeploy with
-  `cdkd deploy --replace`, or destroy and redeploy the stack.
+  `⊘ <stack>/<id> (<type>): could not revert — ...`. A deploy does not fix
+  it, with or without `--replace`: the template still matches state, so the
+  deploy leaves the resource unchanged. Re-create it by destroying and
+  re-deploying the stack, or by deploying the stack without it and then with
+  it again.
 - **`reference-unresolvable`** means a secret reference in state could not be
   resolved again, or a masked value could not be matched to the live one. cdkd
   made no AWS call for that resource. Grant `secretsmanager:GetSecretValue` or
@@ -211,8 +214,10 @@ position. The cases are in
 
 When a provider could reach the recorded values only by deleting the resource
 and creating it again, the revert refuses that resource before any AWS call and
-reports it `update-not-supported` (`could not revert`); the run exits 2. Re-deploy
-with `cdkd deploy --replace` to replace it. The refusals are:
+reports it `update-not-supported` (`could not revert`); the run exits 2. To
+re-create it, destroy and re-deploy the stack, or deploy the stack without it
+and then with it again (`cdkd deploy --replace` does not: the deploy leaves an
+unchanged resource alone). The refusals are:
 
 - `AWS::SNS::Subscription`: `FilterPolicy` and `FilterPolicyScope` drifted
   together, an attribute SNS cannot reset, a `PendingConfirmation`

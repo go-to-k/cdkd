@@ -89,7 +89,13 @@ async function expectRefusal(
   expect(message).toContain(`(${logicalId})`);
   expect(message).toMatch(reason);
   expect(message).toContain('a drift revert never replaces a resource');
-  expect(message).toContain('--replace');
+  // go-to-k/cdkd#7360: `--replace` changes nothing for a resource the
+  // template still matches; the refusal names a remedy that re-creates it.
+  expect(message).not.toContain('--replace');
+  expect(message).toContain(
+    'Nothing was changed; re-create it by destroying and re-deploying the stack, ' +
+      'or by deploying the stack without it and then with it again'
+  );
 }
 
 beforeEach(() => {

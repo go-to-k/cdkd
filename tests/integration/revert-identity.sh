@@ -606,8 +606,9 @@ revert_identity_assert_unchanged() {
 # without reporting one (allowed only with expect-refusal):
 #   - src/provisioning/revert-no-replace.ts and the IAM providers: "... a drift
 #     revert never replaces ..."
-#   - src/cli/commands/drift/revert.ts: "cannot be reverted in place — re-deploy
-#     the stack with `cdkd deploy --replace` ..."
+#   - src/cli/commands/drift/revert.ts: "cannot be reverted in place, and a
+#     deploy does not re-create them ... re-create it by destroying and
+#     re-deploying the stack ..."
 #   - src/cli/commands/drift/command.ts: "... it cannot recreate one."
 #   - ResourceUpdateNotSupportedError (src/utils/error-handler/deploy-errors.ts):
 #     "<Type> (<id>) cannot be updated in place: use cdkd deploy with --replace ..."

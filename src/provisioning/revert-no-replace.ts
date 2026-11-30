@@ -7,17 +7,32 @@
  * (a new SNS subscription ARN, certificate, `sgr-` id, statement, API Gateway
  * resource or route) refuses instead, before any AWS call, with this error.
  * `revert-apply.ts` counts it as update-not-supported: the resource is reported
- * as not reverted, the run exits non-zero, and the summary points at
- * `cdkd deploy --replace`. A deploy never sets the flag, so its replacement
- * arms are unchanged.
+ * as not reverted, the run exits non-zero, and the line names
+ * {@link REVERT_RECREATE_REMEDY}. A deploy never sets the flag, so its
+ * replacement arms are unchanged.
  *
  * Re-creating a CHILD the revert exists to restore (a security group's inline
  * rule, an IAM policy version) is not a replacement of the resource and does
  * not go through here.
  */
 import { ResourceUpdateNotSupportedError } from '../utils/error-handler.js';
-import { deployReplaceCommand } from '../utils/pasteable-command.js';
 import type { UpdateContext } from '../types/resource.js';
+
+/**
+ * How to re-create a resource a drift revert could not put back in place
+ * (go-to-k/cdkd#7360).
+ *
+ * No single deploy flag does it. After a drift the template still matches
+ * state, so `cdkd deploy` plans NO_CHANGE for the resource and never
+ * dispatches it; `--replace` only acts inside an UPDATE that a provider
+ * rejects (`deploy-engine/update-in-place.ts`). `--recreate-via-sdk-provider`
+ * refuses a record not on Cloud Control and `--recreate-via-cc-api` would move
+ * an SDK record onto Cloud Control (`recreate-targets/validate.ts`), so neither
+ * re-creates it on its own route. Worded as the Cloud Control no-update-handler
+ * arm in `cli/commands/drift/revert-apply.ts` words it.
+ */
+export const REVERT_RECREATE_REMEDY =
+  're-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again';
 
 /** Whether this `update()` call is a `cdkd drift --revert`. */
 export function isDriftRevert(context: Pick<UpdateContext, 'desiredFromAwsReadback'> | undefined) {
@@ -40,6 +55,6 @@ export function revertReplacementRefusal(
     resourceType,
     logicalId,
     `${reason}, so reverting it would replace it, and a drift revert never replaces a ` +
-      `resource. Nothing was changed; re-deploy with ${deployReplaceCommand()} to replace it`
+      `resource. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
   );
 }

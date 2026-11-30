@@ -5,12 +5,7 @@
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import {
-  cdkdRemedy,
-  deployReplaceCommand,
-  pasteableCommand,
-  proseQuoted,
-} from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import { CdkdError, PartialFailureError } from '../../../utils/error-handler.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { writeAheadRevertAttestations } from './revert-attestation.js';
@@ -59,6 +54,7 @@ import {
   tryGetTopLevelWriteOnlyProperties,
 } from '../../../provisioning/write-only-properties.js';
 import { reportAwsEmulatorRegistryMiss } from '../../../provisioning/describe-type.js';
+import { REVERT_RECREATE_REMEDY } from '../../../provisioning/revert-no-replace.js';
 import {
   humanTextSink,
   printRevertPlan,
@@ -669,10 +665,12 @@ export async function runRevert(
     );
   }
 
+  // go-to-k/cdkd#7360: `--replace` is not the remedy. See REVERT_RECREATE_REMEDY.
   if (totalUnsupported > 0) {
     logger.warn(
-      `${totalUnsupported} resource(s) cannot be reverted in place — re-deploy the stack with ${deployReplaceCommand()}, ` +
-        `or destroy + redeploy to push the cdkd-state values back into AWS.`
+      `${totalUnsupported} resource(s) cannot be reverted in place, and a deploy does not re-create them: ` +
+        `the template still matches cdkd state, so a deploy (with or without --replace) leaves them unchanged. ` +
+        `To put the cdkd-state values back into AWS, for each one ${REVERT_RECREATE_REMEDY}.`
     );
   }
 
