@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-replace-delete-first-failed-rollback",
+  "version": "1.0.0",
+  "private": true,
+  "description": "a failed --replace delete-first replacement of a custom-named IAM role is re-created by every rollback (#7340)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

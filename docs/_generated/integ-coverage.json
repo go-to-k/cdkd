@@ -7650,6 +7650,7 @@
         "recreate-via-cc-api",
         "recreate-via-sdk-provider",
         "ref-shape-compound-cc-ids",
+        "replace-delete-first-failed-rollback",
         "replaced-delete-failed-rollback",
         "require-approval-broadening",
         "retain-orphan-redeploy",
@@ -8091,6 +8092,10 @@
         ],
         "ref-shape-compound-cc-ids": [
           "l1"
+        ],
+        "replace-delete-first-failed-rollback": [
+          "l2",
+          "literal"
         ],
         "replaced-delete-failed-rollback": [
           "l1",
