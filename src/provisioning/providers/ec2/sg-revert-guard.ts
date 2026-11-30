@@ -3,6 +3,7 @@
  * group's `drift --revert` never revokes a standalone rule's live rule.
  */
 import { ResourceUpdateNotSupportedError } from '../../../utils/error-handler.js';
+import { REVERT_RECREATE_REMEDY, markRevertOwnedRefusal } from '../../revert-no-replace.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { sgProtocolKey } from './sg-support.js';
 import { sgRevokesHeldBySiblings, sgRulesReadFailure } from './sg-rule-by-id.js';
@@ -122,10 +123,12 @@ export async function refuseRevertRevokingSiblingRules(
     failure = sgRulesReadFailure(err);
   }
   if (rules === undefined) {
-    throw new ResourceUpdateNotSupportedError(
-      resourceType,
-      logicalId,
-      `its rules could not be read with their ids (${failure}), so cdkd cannot tell whether a rule the revert would revoke is a standalone rule's of this stack. Nothing was changed`
+    throw markRevertOwnedRefusal(
+      new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        `its rules could not be read with their ids (${failure}), so cdkd cannot tell whether a rule the revert would revoke is a standalone rule's of this stack. Nothing was changed`
+      )
     );
   }
   const reasons = new Set<string>();
@@ -141,10 +144,12 @@ export async function refuseRevertRevokingSiblingRules(
     }
   }
   if (reasons.size > 0) {
-    throw new ResourceUpdateNotSupportedError(
-      resourceType,
-      logicalId,
-      `${[...reasons].join('; ')}, and a group's revert never revokes a standalone rule of its stack. Nothing was changed; the standalone rule's own drift is reported on its resource`
+    throw markRevertOwnedRefusal(
+      new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        `${[...reasons].join('; ')}, and a group's revert never revokes a standalone rule of its stack. Nothing was changed; the standalone rule's own drift is reported on its resource`
+      )
     );
   }
 }
@@ -202,9 +207,13 @@ export function refuseCcGroupRevertChangingRules(
     (key) => list(properties, key) !== list(previousProperties, key)
   );
   if (changed.length === 0) return;
-  throw new ResourceUpdateNotSupportedError(
-    resourceType,
-    logicalId,
-    `its ${changed.join(' and ')} would change, and a security group provisioned through Cloud Control replaces the whole list, which would drop the rules this stack's standalone rule resources own. Nothing was changed; revert it by redeploying the stack`
+  // go-to-k/cdkd#7362: a redeploy plans no change after a drift, so it is
+  // not the remedy; the re-create is.
+  throw markRevertOwnedRefusal(
+    new ResourceUpdateNotSupportedError(
+      resourceType,
+      logicalId,
+      `its ${changed.join(' and ')} would change, and a security group provisioned through Cloud Control replaces the whole list, which would drop the rules this stack's standalone rule resources own. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
+    )
   );
 }

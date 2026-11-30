@@ -11,10 +11,14 @@ import { applyRevertUpdate } from '../../../src/cli/commands/drift/revert-apply.
 import type { ApplyRevertUpdateArgs } from '../../../src/cli/commands/drift/revert-outcome.js';
 import {
   REVERT_RECREATE_REMEDY,
-  isRevertReplacementRefusal,
+  isRevertOwnedRefusal,
   revertReplacementRefusal,
 } from '../../../src/provisioning/revert-no-replace.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
+import {
+  refuseCcGroupRevertChangingRules,
+  refuseRevertRevokingSiblingRules,
+} from '../../../src/provisioning/providers/ec2/sg-revert-guard.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -103,10 +107,60 @@ describe('applyRevertUpdate: a deploy-worded ResourceUpdateNotSupportedError (#7
   });
 
   it('marks only the errors revertReplacementRefusal built', () => {
-    expect(isRevertReplacementRefusal(revertReplacementRefusal(TYPE, LOGICAL_ID, 'x'))).toBe(true);
-    expect(isRevertReplacementRefusal(new ResourceUpdateNotSupportedError(TYPE, LOGICAL_ID))).toBe(
+    expect(isRevertOwnedRefusal(revertReplacementRefusal(TYPE, LOGICAL_ID, 'x'))).toBe(true);
+    expect(isRevertOwnedRefusal(new ResourceUpdateNotSupportedError(TYPE, LOGICAL_ID))).toBe(
       false
     );
-    expect(isRevertReplacementRefusal('not an error')).toBe(false);
+    expect(isRevertOwnedRefusal('not an error')).toBe(false);
+  });
+});
+
+describe('revert-owned refusals keep their own text on the revert line (#7362)', () => {
+  const SG = 'AWS::EC2::SecurityGroup';
+  const rule = (port: number) => ({ IpProtocol: 'tcp', FromPort: port, ToPort: port, CidrIp: '10.0.0.0/8' });
+  const caught = async (fn: () => unknown): Promise<unknown> => {
+    try {
+      await fn();
+    } catch (e) {
+      return e;
+    }
+    throw new Error('did not throw');
+  };
+
+  it('the security-group guard that cannot read the rules', async () => {
+    const err = await caught(() =>
+      refuseRevertRevokingSiblingRules(
+        async () => undefined,
+        'Sg',
+        'sg-1',
+        SG,
+        { SecurityGroupIngress: [] },
+        { SecurityGroupIngress: [rule(22)] },
+        new Set(['sgr-1'])
+      )
+    );
+    expect(err).toBeInstanceOf(ResourceUpdateNotSupportedError);
+    expect(isRevertOwnedRefusal(err)).toBe(true);
+  });
+
+  it('the Cloud Control security-group guard, worded with the re-create', async () => {
+    const err = await caught(() =>
+      refuseCcGroupRevertChangingRules(
+        'Sg',
+        'sg-1',
+        SG,
+        { SecurityGroupIngress: [rule(22)] },
+        { SecurityGroupIngress: [rule(22), rule(3306)] },
+        [['Rule', { resourceType: 'AWS::EC2::SecurityGroupIngress', properties: { GroupId: 'sg-1' } }]]
+      )
+    );
+    expect(isRevertOwnedRefusal(err)).toBe(true);
+    expect((err as Error).message).toContain(REVERT_RECREATE_REMEDY);
+    expect((err as Error).message).not.toContain('revert it by redeploying the stack');
+
+    const h = harness(() => Promise.reject(err));
+    await applyRevertUpdate(h.args);
+    const warns = lines(h.logger.warn);
+    expect(warns[0]).toContain('a security group provisioned through Cloud Control replaces the whole list');
   });
 });

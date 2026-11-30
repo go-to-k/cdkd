@@ -7,7 +7,7 @@ import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { ResourceUpdateNotSupportedError } from '../../../utils/error-handler.js';
 import {
   REVERT_RECREATE_REMEDY,
-  isRevertReplacementRefusal,
+  isRevertOwnedRefusal,
 } from '../../../provisioning/revert-no-replace.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { updatePartialReason, updatePartialMessage } from '../../../deployment/update-outcome.js';
@@ -488,13 +488,15 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // matches state, so a deploy (`--replace` or not) plans no change for it.
     if (err instanceof ResourceUpdateNotSupportedError) {
       tally.totalUnsupported++;
-      // go-to-k/cdkd#7362: only a `revertReplacementRefusal` words the
-      // revert's remedy. Any other one (the class default, a provider's
+      // go-to-k/cdkd#7362: only a refusal marked revert-owned
+      // (`markRevertOwnedRefusal`: every `revertReplacementRefusal`, the
+      // security-group revert guards, the ECS launch-type revert arm) words
+      // the revert's remedy. Any other one (the class default, a provider's
       // create-only refusal) names a DEPLOY-path remedy (`--replace`, a new
       // resource version) that changes nothing here, so its text goes to the
       // debug log and the line names the re-create.
       let detail: string;
-      if (isRevertReplacementRefusal(err)) {
+      if (isRevertOwnedRefusal(err)) {
         detail = maskSecretsInText(err.message, secrets);
       } else {
         logger.debug(

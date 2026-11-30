@@ -15,6 +15,7 @@ import {
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { markRevertOwnedRefusal } from '../../revert-no-replace.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
@@ -91,7 +92,7 @@ export async function updateService(
     (previousLaunchType != null || desiredFromAwsReadback) &&
     ecsServiceLaunchTypeSetOrChanged(previousLaunchType, properties['LaunchType'])
   ) {
-    throw new ResourceUpdateNotSupportedError(
+    const refusal = new ResourceUpdateNotSupportedError(
       resourceType,
       logicalId,
       desiredFromAwsReadback
@@ -100,6 +101,8 @@ export async function updateService(
           `UpdateService cannot change a service launch type, so drift --revert cannot restore it. Destroy + redeploy the stack to restore it, or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the live value`
         : `UpdateService cannot change a service launch type; CloudFormation replaces the service. Re-deploy with ${deployReplaceCommand()}, or destroy + redeploy the stack`
     );
+    // go-to-k/cdkd#7362: the revert arm's text is the revert's own remedy.
+    throw desiredFromAwsReadback ? markRevertOwnedRefusal(refusal) : refusal;
   }
 
   // loadBalancers / serviceRegistries are only accepted by UpdateService when

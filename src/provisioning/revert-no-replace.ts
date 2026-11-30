@@ -59,18 +59,27 @@ export function revertReplacementRefusal(
     `${reason}, so reverting it would replace it, and a drift revert never replaces a ` +
       `resource. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
   );
-  revertReplacementRefusals.add(refusal);
-  return refusal;
+  return markRevertOwnedRefusal(refusal);
 }
 
-/** The refusals {@link revertReplacementRefusal} built; their text already names the revert's remedy. */
-const revertReplacementRefusals = new WeakSet<Error>();
+/** Refusals worded FOR a drift revert; see {@link markRevertOwnedRefusal}. */
+const revertOwnedRefusals = new WeakSet<Error>();
 
 /**
- * Whether `error` came from {@link revertReplacementRefusal} (go-to-k/cdkd#7362).
- * Any other `ResourceUpdateNotSupportedError` words a DEPLOY-path remedy
- * (`--replace`, a new resource version), which a drift revert cannot use.
+ * Mark a refusal whose text is written for `cdkd drift --revert` (its reason
+ * and its remedy), so the revert prints it as written (go-to-k/cdkd#7362).
+ * Every `revertReplacementRefusal` is one; so is a provider's own refusal
+ * that only a revert reaches, or that words a revert-specific remedy. Any
+ * other `ResourceUpdateNotSupportedError` words a DEPLOY-path remedy
+ * (`--replace`, a new resource version) a revert cannot use, and the revert
+ * replaces its text with {@link REVERT_RECREATE_REMEDY}. Returns `error`.
  */
-export function isRevertReplacementRefusal(error: unknown): boolean {
-  return error instanceof Error && revertReplacementRefusals.has(error);
+export function markRevertOwnedRefusal<E extends Error>(error: E): E {
+  revertOwnedRefusals.add(error);
+  return error;
+}
+
+/** Whether {@link markRevertOwnedRefusal} marked `error`. */
+export function isRevertOwnedRefusal(error: unknown): boolean {
+  return error instanceof Error && revertOwnedRefusals.has(error);
 }
