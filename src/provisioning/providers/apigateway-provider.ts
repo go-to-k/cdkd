@@ -101,7 +101,8 @@ export { resetApiGatewayCreateRetryStateForTests, methodChildCalls } from './api
  * - Account: Needs IAM trust propagation retry logic
  * - Resource: Needs parent ID resolution from properties
  * - Deployment: Needs RestApiId from Ref resolution
- * - Stage: Needs RestApiId, StageName, DeploymentId from properties
+ * - Stage: Needs RestApiId and DeploymentId from properties; a StageName the
+ *   template omits is generated (go-to-k/cdkd#7366)
  */
 export class ApiGatewayProvider implements ResourceProvider {
   apiGatewayClient: APIGatewayClient;

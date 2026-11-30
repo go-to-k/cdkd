@@ -105,6 +105,7 @@ describe('generated names fit their name property (#5064)', () => {
     'AWS::Events::Archive',
     // go-to-k/cdkd#7366: the SDK provider refused it; the handler named it.
     'AWS::Glue::Workflow',
+    'AWS::ApiGateway::Stage',
     // CodeBuild's legacy Cloud Control fill is its rule's name, not the bare id.
     ...BARE_LOGICAL_ID.filter((t) => t !== 'AWS::CodeBuild::Project'),
   ];

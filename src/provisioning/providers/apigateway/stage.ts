@@ -9,6 +9,7 @@ import type { CacheClusterSize } from '@aws-sdk/client-api-gateway';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { generatedNameFor } from '../../resource-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
 import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
@@ -42,12 +43,25 @@ export async function createStage(
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const restApiId = properties['RestApiId'] as string;
-  const stageName = properties['StageName'] as string;
   const deploymentId = properties['DeploymentId'] as string;
 
-  if (!restApiId || !stageName || !deploymentId) {
+  if (!restApiId || !deploymentId) {
     throw new ProvisioningError(
-      `RestApiId, StageName, and DeploymentId are required for API Gateway Stage ${logicalId}`,
+      `RestApiId and DeploymentId are required for API Gateway Stage ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+
+  // go-to-k/cdkd#7366: `StageName` is optional; CloudFormation generates one
+  // (measured 2026-11-30), so an omitted name is generated through the type's
+  // rule. A declared empty name is still refused: CreateStage refuses it.
+  const stageName =
+    (properties['StageName'] as string | undefined) ??
+    generatedNameFor('AWS::ApiGateway::Stage', logicalId);
+  if (!stageName) {
+    throw new ProvisioningError(
+      `StageName must not be empty for API Gateway Stage ${logicalId}; omit it to let cdkd generate one`,
       resourceType,
       logicalId
     );

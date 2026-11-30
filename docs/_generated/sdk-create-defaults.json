@@ -7,9 +7,11 @@
     "requiredMembersCfnRequired": 174,
     "sites": 135,
     "constant": 12,
-    "derived": 85,
+    "derived": 86,
     "cfnRequired": 22,
-    "unmeasured": 16,
+    "cfnRefuses": 14,
+    "cfnSame": 1,
+    "unmeasured": 0,
     "unmapped": 0,
     "candidates": 247
   },
@@ -1929,9 +1931,9 @@
       "operation": "CreateStage",
       "member": "deploymentId",
       "cfnProperty": "DeploymentId",
-      "classification": "unmeasured",
-      "evidence": "RestApiId, StageName, and DeploymentId are required for API Gateway Stage",
-      "note": "refused before any call; the CFn docs mark it optional"
+      "classification": "cfn-refuses",
+      "evidence": "RestApiId and DeploymentId are required for API Gateway Stage",
+      "note": "refused before any call; CloudFormation refuses the omission too: \"DeploymentId cannot be empty\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::ApiGateway::Stage CreateStage.stageName",
@@ -1940,9 +1942,9 @@
       "operation": "CreateStage",
       "member": "stageName",
       "cfnProperty": "StageName",
-      "classification": "unmeasured",
-      "evidence": "RestApiId, StageName, and DeploymentId are required for API Gateway Stage",
-      "note": "refused before any call; the CFn docs mark it optional"
+      "classification": "derived",
+      "evidence": "generatedNameFor('AWS::ApiGateway::Stage', logicalId)",
+      "note": "a generated physical name when the template names none (#7366: CloudFormation generates one, CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::ApiGatewayV2::Api CreateApi.Name",
@@ -1973,9 +1975,9 @@
       "operation": "CreateAuthorizer",
       "member": "IdentitySource",
       "cfnProperty": "IdentitySource",
-      "classification": "unmeasured",
+      "classification": "cfn-same",
       "evidence": "IdentitySource: (properties['IdentitySource'] as string | string[] | undefined)",
-      "note": "CFn: optional for a REQUEST authorizer; cdkd sends none"
+      "note": "cdkd sends none, and CloudFormation also creates the authorizer with IdentitySource null, for an HTTP and a WEBSOCKET API (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::AppSync::GraphQLSchema StartSchemaCreation.definition",
@@ -1984,9 +1986,9 @@
       "operation": "StartSchemaCreation",
       "member": "definition",
       "cfnProperty": "Definition",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "definitionS3Location !== undefined",
-      "note": "with neither Definition nor DefinitionS3Location cdkd starts no schema creation"
+      "note": "with neither Definition nor DefinitionS3Location cdkd starts no schema creation; CloudFormation refuses it: \"Both the Definition and the DefinitionS3Location cannot be null.\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::AutoScaling::AutoScalingGroup CreateAutoScalingGroup.AutoScalingGroupName",
@@ -2094,9 +2096,9 @@
       "operation": "CreateLifecyclePolicy",
       "member": "Description",
       "cfnProperty": "Description",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "...this.toSdkFields(properties)",
-      "note": "sent only when present; CFn leaves it optional (a default policy)"
+      "note": "sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: \"The following required parameter(s) are missing: {Description}\" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.ExecutionRoleArn",
@@ -2105,9 +2107,9 @@
       "operation": "CreateLifecyclePolicy",
       "member": "ExecutionRoleArn",
       "cfnProperty": "ExecutionRoleArn",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "...this.toSdkFields(properties)",
-      "note": "sent only when present; CFn leaves it optional (a default policy)"
+      "note": "sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: \"The following required parameter(s) are missing: {ExecutionRoleArn}\" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.State",
@@ -2116,9 +2118,9 @@
       "operation": "CreateLifecyclePolicy",
       "member": "State",
       "cfnProperty": "State",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "...this.toSdkFields(properties)",
-      "note": "sent only when present; CFn leaves it optional (a default policy)"
+      "note": "sent only when present; CloudFormation refuses a DefaultPolicy VOLUME policy omitting it: \"The following required parameter(s) are missing: {State}\" (Service: Dlm, Status Code: 400, HandlerErrorCode: InvalidRequest; each omission tested separately, CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::DocDB::DBCluster CreateDBCluster.DBClusterIdentifier",
@@ -2391,9 +2393,9 @@
       "operation": "RegisterTaskDefinition",
       "member": "containerDefinitions",
       "cfnProperty": "ContainerDefinitions",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "containerDefinitions: this.convertContainerDefinitions(",
-      "note": "the converter returns undefined for an absent list, so cdkd sends none"
+      "note": "the converter returns undefined for an absent list, so cdkd sends none; CloudFormation refuses it: \"Container list cannot be empty\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::ECS::TaskDefinition RegisterTaskDefinition.family",
@@ -2754,9 +2756,9 @@
       "operation": "PutDeliverySource",
       "member": "logType",
       "cfnProperty": "LogType",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "reader.requiredString('LogType')",
-      "note": "refused before any call; the CFn schema leaves it optional"
+      "note": "refused before any call; CloudFormation refuses it too: \"... must not be null\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::Logs::DeliverySource PutDeliverySource.resourceArn",
@@ -2765,9 +2767,9 @@
       "operation": "PutDeliverySource",
       "member": "resourceArn",
       "cfnProperty": "ResourceArn",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "reader.requiredString('ResourceArn')",
-      "note": "refused before any call; the CFn schema leaves it optional"
+      "note": "refused before any call; CloudFormation refuses it too: \"... must not be null\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::Logs::LogGroup CreateLogGroup.logGroupName",
@@ -2864,9 +2866,9 @@
       "operation": "CreateDBInstance",
       "member": "DBClusterIdentifier",
       "cfnProperty": "DBClusterIdentifier",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "DBClusterIdentifier: properties['DBClusterIdentifier'] as string",
-      "note": "cdkd sends none; Neptune instances belong to a cluster"
+      "note": "cdkd sends none; the Neptune API refuses a cluster-less instance on both routes: CloudFormation's create failed with \"Invalid master password (Service: Neptune, Status Code: 400, HandlerErrorCode: InvalidRequest)\" and created nothing (CloudFormation A/B 2026-12-01, us-east-1)"
     },
     {
       "key": "AWS::Neptune::DBInstance CreateDBInstance.DBInstanceIdentifier",
@@ -2930,9 +2932,9 @@
       "operation": "CreateDBCluster",
       "member": "Engine",
       "cfnProperty": "Engine",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "Engine: properties['Engine'] as string,",
-      "note": "cdkd sends none outside a restore; the CFn schema leaves it optional for the restore paths"
+      "note": "cdkd sends none outside a restore; CloudFormation refuses it: \"Value null at 'engine' ... must not be null\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier",
@@ -2952,9 +2954,9 @@
       "operation": "RestoreDBClusterFromSnapshot",
       "member": "Engine",
       "cfnProperty": "Engine",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "Engine: string('Engine'),",
-      "note": "cdkd sends none when Engine is omitted; the RDS API requires it for a snapshot restore"
+      "note": "CloudFormation refuses a snapshot restore without Engine too: \"Invalid DB engine\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier",
@@ -2985,9 +2987,9 @@
       "operation": "CreateDBInstance",
       "member": "DBInstanceClass",
       "cfnProperty": "DBInstanceClass",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "DBInstanceClass: properties['DBInstanceClass'] as string,",
-      "note": "cdkd sends none outside a restore"
+      "note": "cdkd sends none outside a restore; CloudFormation refuses it: \"Invalid DB Instance class: null\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::RDS::DBInstance CreateDBInstance.DBInstanceIdentifier",
@@ -3073,9 +3075,9 @@
       "operation": "CreateHostedZone",
       "member": "Name",
       "cfnProperty": "Name",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "Name is required for hosted zone",
-      "note": "refused before any call; the CFn schema leaves it optional"
+      "note": "refused before any call; CloudFormation refuses it too (InvalidInputException, Invalid XML): \"The content of element 'CreateHostedZoneRequest' is not complete. One of '{...:Name, ...:VPC, ...}' is expected\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::Route53::RecordSet ChangeResourceRecordSets.ChangeBatch",
@@ -3227,9 +3229,9 @@
       "operation": "CreatePrivateDnsNamespace",
       "member": "Vpc",
       "cfnProperty": "Vpc",
-      "classification": "unmeasured",
+      "classification": "cfn-refuses",
       "evidence": "properties['Vpc'] as string",
-      "note": "cdkd sends none; the CFn schema leaves it optional"
+      "note": "cdkd sends none; CloudFormation refuses it: \"Vpc is required for creating a PrivateDnsNamespace\" (CloudFormation A/B 2026-11-30, us-east-1)"
     },
     {
       "key": "AWS::ServiceDiscovery::Service CreateService.Name",
@@ -3397,7 +3399,7 @@
       "member": "mode",
       "cfnProperty": "Mode",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not measured; settled by reading: the CFn docs' overwrite applies to APIs created before 2021-03-29, and a new API gets merge, the API default (2026-11-30)"
     },
     {
       "key": "AWS::ApiGatewayV2::Api CreateApi.RouteKey",
@@ -3757,7 +3759,7 @@
       "member": "EngineVersion",
       "cfnProperty": "EngineVersion",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not measured; settled by reading: the CFn and API docs both name the latest engine version (2026-11-30)"
     },
     {
       "key": "AWS::DocDB::DBCluster CreateDBCluster.MasterUserSecretKmsKeyId",
@@ -4036,7 +4038,7 @@
       "member": "clusterName",
       "cfnProperty": "ClusterName",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not measured; settled by reading: cdkd sends a generated name, as CloudFormation does, so the API's `default` cluster is never created (2026-11-30)"
     },
     {
       "key": "AWS::ECS::Service CreateService.availabilityZoneRebalancing",
@@ -4423,7 +4425,7 @@
       "member": "FileSystemTypeVersion",
       "cfnProperty": "FileSystemTypeVersion",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both created a Lustre file system from a PERSISTENT_2 2.15 backup as 2.15"
     },
     {
       "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.StorageType",
@@ -4441,7 +4443,7 @@
       "member": "GlueVersion",
       "cfnProperty": "GlueVersion",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create GlueVersion 6.0"
     },
     {
       "key": "AWS::Glue::Job CreateJob.MaxCapacity",
@@ -4450,7 +4452,7 @@
       "member": "MaxCapacity",
       "cfnProperty": "MaxCapacity",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create MaxCapacity 10"
     },
     {
       "key": "AWS::Glue::Job CreateJob.Timeout",
@@ -4459,7 +4461,7 @@
       "member": "Timeout",
       "cfnProperty": "Timeout",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create Timeout 480 (the CFn docs' 2880 does not apply to Glue 5.0+)"
     },
     {
       "key": "AWS::IAM::Group CreateGroup.Path",
@@ -4576,7 +4578,7 @@
       "member": "BisectBatchOnFunctionError",
       "cfnProperty": "BisectBatchOnFunctionError",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create false"
     },
     {
       "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.Enabled",
@@ -4603,7 +4605,7 @@
       "member": "MaximumRetryAttempts",
       "cfnProperty": "MaximumRetryAttempts",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create -1 (the API documents 0 for a Kafka source in Queue mode: unmeasured)"
     },
     {
       "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.ParallelizationFactor",
@@ -4612,7 +4614,7 @@
       "member": "ParallelizationFactor",
       "cfnProperty": "ParallelizationFactor",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both create 1"
     },
     {
       "key": "AWS::Lambda::EventSourceMapping CreateEventSourceMapping.Tags",
@@ -4873,7 +4875,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "1",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore BackupRetentionPeriod 1 from a source with 3"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.CopyTagsToSnapshot",
@@ -4936,7 +4938,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-11-30, us-east-1: both restore Port 3306 from a source on 3307"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.PubliclyAccessible",
@@ -4972,7 +4974,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "1",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 1, the default, from a source with 3"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.CopyTagsToSnapshot",
@@ -5026,7 +5028,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3306, the engine default, from a source on 3307"
     },
     {
       "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PubliclyAccessible",
@@ -5278,7 +5280,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both replicas took the source's Port 3307"
     },
     {
       "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.ReplicaMode",
@@ -5287,7 +5289,7 @@
       "member": "ReplicaMode",
       "cfnProperty": "ReplicaMode",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not measured; settled by reading: the API names no default, and RDS creates an Oracle replica open-read-only when the mode is omitted, the CFn docs' default (2026-11-30)"
     },
     {
       "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.SourceDBInstanceIdentifier",
@@ -5323,7 +5325,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 3 from a source with 3"
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupTarget",
@@ -5386,7 +5388,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3307 from a source on 3307"
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.StorageType",
@@ -5413,7 +5415,7 @@
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored BackupRetentionPeriod 3 from a source with 3"
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupTarget",
@@ -5467,7 +5469,7 @@
       "member": "Port",
       "cfnProperty": "Port",
       "cfnDefault": "(documented)",
-      "settled": ""
+      "settled": "#7366: not an instance; measured equal in a CloudFormation A/B 2026-12-01, us-east-1: both restored Port 3307 from a source on 3307"
     },
     {
       "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier",
