@@ -693,13 +693,13 @@ export async function update(
  * handling treats them identically to an Update API failure.
  *
  * NOTE: post-CreateFunction `State=Active` wait was deliberately moved
- * out of this provider in favor of an on-demand wait inside
- * `CustomResourceProvider.sendRequest` (the only deploy-time consumer
- * that breaks against a Pending Lambda). Blocking the entire deploy
- * DAG behind every Lambda's Active transition more than doubled
- * deploy time on benchmark stacks; the on-demand wait scoped to the
- * one resource type that actually needs it preserves the bug fix
- * without paying the whole-stack tax.
+ * out of this provider in favor of on-demand waits in the consumers that
+ * break against a Pending Lambda (`CustomResourceProvider.sendRequest`,
+ * the ELBv2 Lambda target, and the deploy engine's wait for any type not
+ * measured to accept one, `lambda-pending-functions.ts`). Blocking the
+ * entire deploy DAG behind every Lambda's Active transition more than
+ * doubled deploy time on benchmark stacks; waiting only where a consumer
+ * names the function avoids that whole-stack tax.
  */
 /**
  * Apply a diff between old and new CFn-shape Tags arrays via Lambda's

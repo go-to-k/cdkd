@@ -229,8 +229,10 @@ export class LambdaFunctionProvider implements ResourceProvider {
   // The post-CreateFunction `State=Active` wait used to live here too
   // (PR #121) but doubled deploy time on benchmark stacks because every
   // Lambda paid the cost regardless of whether anything synchronously
-  // invoked it. The Active wait now lives in `CustomResourceProvider`
-  // (the only deploy-time consumer that breaks against Pending).
+  // invoked it. The Active wait now lives with the consumers that break
+  // against Pending: `CustomResourceProvider`'s invoke, the ELBv2 Lambda
+  // target (#5002), and every other type not measured to accept a Pending
+  // function (`lambda-pending-functions.ts`, #7376).
   readonly functionUpdateMaxWaitSeconds: number = 10 * 60;
   readonly latestPublishedPollMs: number = 3000;
   readonly latestPublishedDeadlineMarginMs: number = 15_000;
