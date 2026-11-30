@@ -41,7 +41,7 @@ export async function recordProducerCredentialNeedles(
 ): Promise<void> {
   const sink = context.producerCredentialSink;
   if (sink === undefined) return;
-  const leaves = [...wholeStringLeavesOf(value)].filter((leaf) => leaf !== '' && leaf !== '***');
+  const leaves = [...wholeStringLeavesOf(value)].filter((leaf) => leaf !== '');
   if (leaves.length === 0) return;
   const state = await readProducerStateOnce(
     context.recordedImports ?? context.recordedSecretValues ?? context,

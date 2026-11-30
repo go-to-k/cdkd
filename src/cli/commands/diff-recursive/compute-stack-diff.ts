@@ -367,17 +367,14 @@ export async function computeStackDiff(
       intrinsicResolver.resolve(value, {
         recordedSecretValues: bag,
         ...(printingSecrets && { printingSecrets }),
-        // go-to-k/cdkd#4852: the resource diff's cross-stack reads, for the
-        // read-provenance arm (as the deploy's diff pass records them).
+        // go-to-k/cdkd#4852: the diff's cross-stack reads, for the read-provenance arm.
         ...(crossStackReads && { crossStackReads }),
         secretNameNeedles: stateSecretNameNeedles(
           currentState.resources,
           liveNamingJudge(currentState.resources)
         ),
         secretNameSink: derivedNames,
-        // go-to-k/cdkd#7409: a producer's or nested child's credential read
-        // through an export or an `Outputs.<Key>`, masked like the rest.
-        producerCredentialSink: derivedNames,
+        producerCredentialSink: derivedNames, // go-to-k/cdkd#7409: another stack's credential
         ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
         ...(secretStandInTokens && { secretStandInTokens }),
         template: effectiveTemplate,

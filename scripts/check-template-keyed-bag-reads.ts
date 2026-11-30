@@ -104,6 +104,7 @@ export const SCANNED_FILES: readonly string[] = [
   'src/deployment/intrinsic-resolver/cross-stack/read-resolutions.ts',
   'src/deployment/intrinsic-resolver/cross-stack/import-value.ts',
   'src/deployment/intrinsic-resolver/cross-stack/producer-state.ts',
+  'src/deployment/intrinsic-resolver/cross-stack/producer-credentials.ts',
   'src/deployment/intrinsic-resolver/cfn-fallback.ts',
   'src/deployment/intrinsic-resolver/stack-output.ts',
   'src/deployment/intrinsic-resolver/stack-output/name-masks.ts',
