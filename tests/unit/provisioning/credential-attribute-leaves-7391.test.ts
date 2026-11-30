@@ -86,6 +86,15 @@ describe('a member UNDER a credential map keeps the name-judged floor (go-to-k/c
     expect(needles.typed).toEqual([]);
     expect(needles.named).toEqual([LONG]);
   });
+
+  it('producerSecretNeedles still applies the name rule to a member under the map', () => {
+    // 9-15 characters: under the map floor (16), over the name rule's (8).
+    const short = 'pw-123456789';
+    const needles = producerSecretNeedles({
+      resources: { P: { ...product, attributes: { Outputs: { Region: 'us-east-1', DbPassword: short } } } },
+    });
+    expect(needles.named).toEqual([short]);
+  });
 });
 
 describe('producerSecretNeedles: typed per leaf (go-to-k/cdkd#7391)', () => {

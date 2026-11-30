@@ -209,10 +209,12 @@ export function producerSecretNeedles(state: unknown): ProducerSecretNeedles {
           const verdict = isSecretValuedLeaf(type, withoutIndices(path));
           if (verdict === 'exact') typed.push(leaf);
           // A member UNDER a credential map / container can be any value (a
-          // Region, `true`): it is a needle only from the name-judged floor.
-          else if (verdict === 'under') {
-            if (leaf.length >= NAMED_LEAF_FLOOR) named.push(leaf);
-          } else if (isSensitiveAttributeName(path) && leaf.length >= NAMED_LEAF_EXACT_FLOOR) {
+          // Region, `true`): it is a needle only from the name-judged floor,
+          // and the name rule still applies to it on its own.
+          else if (
+            (verdict === 'under' && leaf.length >= NAMED_LEAF_FLOOR) ||
+            (isSensitiveAttributeName(path) && leaf.length >= NAMED_LEAF_EXACT_FLOOR)
+          ) {
             named.push(leaf);
           }
         }
