@@ -74,8 +74,8 @@ function makeCreate(logicalId: string): ResourceChange {
 }
 
 /**
- * An existing stack (so per-resource saves run: a first deploy has no ETag and
- * makes none) creating `ids`. `createGate(id)` decides when each create returns;
+ * An existing stack (so every per-resource save is a conditional overwrite)
+ * creating `ids`. `createGate(id)` decides when each create returns;
  * `saveGate(n)` when the n-th save (0-based) returns.
  */
 function buildEngine(opts: {

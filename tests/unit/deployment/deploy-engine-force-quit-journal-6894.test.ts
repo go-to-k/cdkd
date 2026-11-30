@@ -260,12 +260,11 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
   }
 
   /** Until FAST completed and SLOW is in flight. */
-  async function untilSlowInFlight(firstDeploy = false): Promise<void> {
+  async function untilSlowInFlight(): Promise<void> {
     await vi.waitFor(() => {
       expect(releaseSlow).toBeDefined();
-      // A first deploy saves no per-resource state; FAST's completion is then
-      // read from the create calls alone.
-      if (!firstDeploy) expect(saveState).toHaveBeenCalled();
+      // A first deploy saves per resource too (go-to-k/cdkd#7421).
+      expect(saveState).toHaveBeenCalled();
     });
     await new Promise((r) => setTimeout(r, 5));
   }
@@ -414,11 +413,97 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
   it('a first deploy journals initialDeploy: true', async () => {
     const deploying = buildEngine({ firstDeploy: true }).deploy(STACK, template);
     deploying.catch(() => undefined);
-    await untilSlowInFlight(true);
+    await untilSlowInFlight();
     await startForceQuitFlushes().done;
     expect(appendRollbackJournalSegment.mock.calls[0]![2].initialDeploy).toBe(true);
     releaseSlow!();
     await expect(deploying).rejects.toThrow();
+  });
+
+  it('a first deploy records each completed resource while the run is still going (go-to-k/cdkd#7421)', async () => {
+    const deploying = buildEngine({ firstDeploy: true }).deploy(STACK, template);
+    deploying.catch(() => undefined);
+    await untilSlowInFlight();
+    // FAST is in state while SLOW is still in flight: a force-quit, a kill or
+    // a power loss from here on leaves it recorded, so `cdkd rollback`,
+    // `cdkd destroy` and a re-deploy all find it.
+    const [stack, region, saved, opts] = saveState.mock.calls[0]!;
+    expect([stack, region]).toEqual([STACK, 'us-east-1']);
+    expect(Object.keys(saved.resources)).toEqual([FAST]);
+    // No record exists yet, so there is no ETag to match.
+    expect(opts.expectedEtag).toBeUndefined();
+    releaseSlow!();
+    await deploying;
+    // SLOW's save matches the ETag the first one returned.
+    const [, , slowSaved, slowOpts] = saveState.mock.calls[1]!;
+    expect(Object.keys(slowSaved.resources).sort()).toEqual([FAST, SLOW].sort());
+    expect(slowOpts.expectedEtag).toBe('etag-1');
+  });
+
+  // go-to-k/cdkd#7421 (recurrence of #6894, which covered a stack that already
+  // had a record): whatever stops the run, and whether or not the stack had a
+  // record before it, the journal a remedy replays never outruns the state
+  // record. Every completed op is saved BEFORE the segment that names it is
+  // written, and the segment's `initialDeploy` is the run's, not the ETag's.
+  const interruptions = ['force-quit', 'failed op', 'output failure'] as const;
+  it.each(
+    [true, false].flatMap((firstDeploy) =>
+      interruptions.map((interruption) => ({ firstDeploy, interruption }))
+    )
+  )(
+    'firstDeploy=$firstDeploy, $interruption: the completed op is in state before the journal names it',
+    async ({ firstDeploy, interruption }) => {
+      slowFails = interruption === 'failed op';
+      const engine = buildEngine({ firstDeploy });
+      const deploying = engine.deploy(
+        STACK,
+        interruption === 'output failure' ? failingOutputs(engine) : template
+      );
+      deploying.catch(() => undefined);
+      await untilSlowInFlight();
+      if (interruption === 'force-quit') await startForceQuitFlushes().done;
+      releaseSlow!();
+      await expect(deploying).rejects.toThrow();
+
+      expect(appendRollbackJournalSegment).toHaveBeenCalled();
+      const firstJournalWrite = Math.min(
+        ...appendRollbackJournalSegment.mock.invocationCallOrder
+      );
+      const savedBefore = saveState.mock.calls.filter(
+        (_call, i) => saveState.mock.invocationCallOrder[i]! < firstJournalWrite
+      );
+      expect(savedBefore.some(([, , saved]) => FAST in saved.resources)).toBe(true);
+      for (const call of appendRollbackJournalSegment.mock.calls) {
+        expect(call[2].initialDeploy).toBe(firstDeploy);
+      }
+    }
+  );
+
+  it("a first deploy's output-failure segment still says initialDeploy: true after its per-resource saves set an ETag", async () => {
+    const engine = buildEngine({ firstDeploy: true });
+    const deploying = engine.deploy(STACK, failingOutputs(engine));
+    deploying.catch(() => undefined);
+    await untilSlowInFlight();
+    releaseSlow!();
+    await expect(deploying).rejects.toThrow();
+    expect(appendRollbackJournalSegment).toHaveBeenCalledOnce();
+    expect(appendRollbackJournalSegment.mock.calls[0]![2]).toMatchObject({
+      reason: 'no-rollback-failure',
+      initialDeploy: true,
+    });
+  });
+
+  it("a first deploy's failure-path segment still says initialDeploy: true after its per-resource saves set an ETag", async () => {
+    slowFails = true;
+    const deploying = buildEngine({ firstDeploy: true }).deploy(STACK, template);
+    deploying.catch(() => undefined);
+    await untilSlowInFlight();
+    releaseSlow!();
+    await expect(deploying).rejects.toThrow();
+    expect(appendRollbackJournalSegment).toHaveBeenCalled();
+    for (const call of appendRollbackJournalSegment.mock.calls) {
+      expect(call[2].initialDeploy).toBe(true);
+    }
   });
 
   it("a force-quit during the engine's OWN journal write waits for that write", async () => {

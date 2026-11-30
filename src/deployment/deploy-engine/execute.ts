@@ -142,6 +142,11 @@ async function executeDeploymentBody(
   // Tracked here so the FIRST per-resource save sweeps the legacy key; we
   // don't want to delete it on every save.
   let pendingMigration = migrationPending;
+  // Issue #1183: the stack's FIRST deploy (no prior state loaded), read by the
+  // journal segments so `cdkd rollback` deletes state.json once everything is
+  // unwound. Captured once, here: go-to-k/cdkd#7421 lets the per-resource saves
+  // create the record, which reassigns `currentEtag` mid-run.
+  const initialDeploy = currentEtag === undefined;
 
   // go-to-k/cdkd#5200: inert unless CDKD_PHASE_TIMINGS=1.
   const phaseScope = phaseScopeForStack(stackName, engine.stackRegion);
@@ -199,8 +204,10 @@ async function executeDeploymentBody(
     if (migrate) pendingMigration = false;
     engine.logger.debug(safeMsg`State saved after ${savedFor}`);
   };
+  // go-to-k/cdkd#7421: on a FIRST deploy too. The first save creates the
+  // record (no ETag to match yet), so a force-quit, a kill or a power loss
+  // leaves the resources made so far in state, not only in AWS.
   const saveStateAfterResource = (logicalId: string): void => {
-    if (currentEtag === undefined) return;
     if (queuedSave !== undefined) {
       queuedSave.push(logicalId);
       return;
@@ -311,7 +318,7 @@ async function executeDeploymentBody(
     forceQuitFlusher(
       run,
       { executors: () => [createUpdateExecutor], saveChain: () => saveChain },
-      currentEtag === undefined
+      initialDeploy
     )
   );
 
@@ -449,12 +456,6 @@ async function executeDeploymentBody(
     // go-to-k/cdkd#6398: the children's queued cleanups never run; the
     // rollback below reverts each child from its journal, re-adopting them.
     nestedCleanups?.abandon(engine.interruptCause === 'user' ? 'interrupted' : 'failed');
-    // `initialDeploy` (issue #1183): the failed deploy was the FIRST deploy
-    // (no prior state loaded). Captured BEFORE the partial-state save below,
-    // which reassigns `currentEtag`. Recorded on the journal segment so
-    // `cdkd rollback` deletes state.json entirely once everything is unwound.
-    const initialDeploy = currentEtag === undefined;
-
     await settleFailedDeployRecords(run);
     // go-to-k/cdkd#6343: a sibling write that succeeded before the failure
     // stays under `--no-rollback`; the next deploy no longer sees the change.
@@ -524,12 +525,11 @@ async function executeDeploymentBody(
   // resolveOutputs THROW (instead of warn-and-skip). By this point EVERY
   // resource operation already succeeded in AWS, and the throw would
   // propagate through doDeploy's catch-less try — skipping the final
-  // saveState. On a FIRST deploy `currentEtag` is undefined so the
-  // incremental per-resource saves were no-ops too: rethrowing without a
-  // save would leave every created resource invisible to cdkd (no state,
-  // no rollback; a re-run collides with "already exists"). Persist the
-  // provisioning result FIRST, then rethrow so the deploy still fails
-  // (review blocker on issue #1111 item 2).
+  // saveState, and the per-resource saves are asynchronous and best-effort:
+  // rethrowing without a save could leave the last completions (on a first
+  // deploy, before go-to-k/cdkd#7421, every created resource) invisible to
+  // cdkd. Persist the provisioning result FIRST, then rethrow so the deploy
+  // still fails (review blocker on issue #1111 item 2).
   let outputs: Record<string, unknown>;
   try {
     // ONE drain budget for the whole pass, not one per output (issue
@@ -630,7 +630,7 @@ async function executeDeploymentBody(
         completedOperations,
         failedOperations,
         'no-rollback-failure',
-        currentEtag === undefined
+        initialDeploy
       );
     }
     throw outputError;
@@ -759,7 +759,7 @@ async function executeDeploymentBody(
           completedOperations,
           failedOperations,
           'no-rollback-failure',
-          currentEtag === undefined
+          initialDeploy
         );
         throw cleanupError;
       }

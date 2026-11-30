@@ -324,7 +324,8 @@ A deploy that is killed outright runs none of this: `kill -9`, an
 out-of-memory kill, a CI runner's final `SIGKILL`, or a power loss leave the
 resources already changed in AWS and in the state record, with no journal.
 `cdkd rollback` then reports nothing to roll back. Deploy the previous version
-of the app to put the stack back.
+of the app to put the stack back. When it was the stack's first deploy, deploy
+again to finish it, or run `cdkd destroy` to delete what it created.
 
 A nested stack whose deploy was in progress is recorded like one whose own
 deploy failed: see [Nested stacks](#nested-stacks).

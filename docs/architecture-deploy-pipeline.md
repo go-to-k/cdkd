@@ -272,8 +272,10 @@ stack it does nine things in order:
    the old copies of replaced resources, in reverse dependency order.
 10. Save the state and release the lock.
 
-State is also saved after each resource completes. A crash in the middle of a
-deploy therefore leaves a state file that matches what is in AWS.
+State is also saved after each resource completes, on a stack's first deploy
+too, where the first of these saves creates the state file. A crash in the
+middle of a deploy therefore leaves a state file recording the resources that
+completed before it. A resource whose create was still in flight is not in it.
 
 ### Which resources depend on which
 
