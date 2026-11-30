@@ -260,7 +260,6 @@ glue-update-hardening	2026-11-30T14:16:27Z	PASS	557	verify.sh	rc ok, orph clean;
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-11-29T14:45:11Z	FAIL	14	verify.sh	env: sts get-federation-token needs IAM-user credentials
 held-key-rename	2026-11-30T14:21:59Z	PASS	120	verify.sh	us-east-1; #7372 PR #7401
-iam-access-key	2026-11-30T13:41:28Z	PASS	256	verify.sh	rc ok, orph clean (#7388)
 iam-access-key	2026-11-30T15:17:37Z	PASS	236	verify.sh	rc ok, orph clean (#7391)
 iam-managed-policy	2026-11-29T10:59:28Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-managed-policy-outside-principal	2026-11-29T12:29:03Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
