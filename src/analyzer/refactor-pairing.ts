@@ -304,15 +304,64 @@ function isIntrinsic(value: unknown): boolean {
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
 }
 
+/** Matches any text: the value of an intrinsic the pairing cannot resolve. */
+const ANY_TEXT = '[\\s\\S]*';
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * The regular-expression source for the strings `value` can resolve to: its
+ * literal text kept, and each intrinsic or `Fn::Sub` placeholder inside it
+ * matching anything. `undefined` when `value` is not a string-valued shape it
+ * can read.
+ */
+function stringPattern(value: unknown): string | undefined {
+  if (typeof value === 'string') return escapeRegExp(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return escapeRegExp(String(value));
+  if (!isIntrinsic(value)) return undefined;
+  const [fn, args] = Object.entries(value as Record<string, unknown>)[0]!;
+  if (fn === 'Fn::Join') {
+    if (!Array.isArray(args) || args.length !== 2) return ANY_TEXT;
+    const [delimiter, parts] = args as [unknown, unknown];
+    if (typeof delimiter !== 'string' || !Array.isArray(parts)) return ANY_TEXT;
+    return parts.map((part) => stringPattern(part) ?? ANY_TEXT).join(escapeRegExp(delimiter));
+  }
+  if (fn === 'Fn::Sub') {
+    const body = Array.isArray(args) ? args[0] : args;
+    if (typeof body !== 'string') return ANY_TEXT;
+    // `${!Name}` is the literal `${Name}`; any other `${...}` is a value.
+    return body
+      .split(/(\$\{[^}]*\})/)
+      .map((piece) =>
+        !piece.startsWith('${')
+          ? escapeRegExp(piece)
+          : piece.startsWith('${!')
+            ? escapeRegExp('${' + piece.slice(3))
+            : ANY_TEXT
+      )
+      .join('');
+  }
+  return ANY_TEXT;
+}
+
 /**
  * Do a CREATE row's desired properties and a record's properties agree,
  * treating every intrinsic the diff left unresolved on the template side as
  * matching anything? Loose by design -- an unresolved `Ref` to a renamed
  * resource cannot be compared before the rename -- because the command's
- * confirming diff is the authority. Exported for its unit tests.
+ * confirming diff is the authority. A `Fn::Join` or `Fn::Sub` is compared to a
+ * recorded string by its literal text, though: one differing there resolves to
+ * another value whatever its intrinsics resolve to (go-to-k/cdkd#7389).
+ * Exported for its unit tests.
  */
 export function looselyEqual(desired: unknown, recorded: unknown): boolean {
-  if (isIntrinsic(desired)) return true;
+  if (isIntrinsic(desired)) {
+    if (typeof recorded !== 'string') return true;
+    const pattern = stringPattern(desired);
+    return pattern === undefined || new RegExp(`^${pattern}$`).test(recorded);
+  }
   if (Array.isArray(desired)) {
     return (
       Array.isArray(recorded) &&

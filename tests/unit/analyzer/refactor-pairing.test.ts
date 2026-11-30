@@ -135,6 +135,43 @@ describe('looselyEqual', () => {
     expect(looselyEqual({ T: '1' }, { T: 1 })).toBe(true);
     expect(looselyEqual({ T: { Ref: 'X', Other: 1 } }, { T: 'v' })).toBe(false);
   });
+
+  // go-to-k/cdkd#7389: two API Gateway permissions whose SourceArn differs only
+  // in the route path were paired, and cdkd refactor then refused the pair.
+  it('compares the literal text of a Fn::Join with a recorded string', () => {
+    const sourceArn = (path: string) => ({
+      'Fn::Join': [
+        '',
+        ['arn:', { Ref: 'AWS::Partition' }, ':execute-api:', { Ref: 'Api' }, `/*/*/${path}`],
+      ],
+    });
+    const recorded = 'arn:aws:execute-api:abc123/*/*/b';
+    expect(looselyEqual({ SourceArn: sourceArn('b') }, { SourceArn: recorded })).toBe(true);
+    expect(looselyEqual({ SourceArn: sourceArn('c') }, { SourceArn: recorded })).toBe(false);
+    expect(looselyEqual({ 'Fn::Join': ['-', ['a', 1, true]] }, 'a-1-true')).toBe(true);
+    expect(looselyEqual({ 'Fn::Join': ['-', ['a', 'b']] }, 'a_b')).toBe(false);
+  });
+
+  it('compares the literal text of a Fn::Sub, in both forms, with a recorded string', () => {
+    expect(looselyEqual({ 'Fn::Sub': 'arn:${AWS::Partition}:s3:::b-${Id}/*' }, 'arn:aws:s3:::b-1/*')).toBe(true);
+    expect(looselyEqual({ 'Fn::Sub': 'arn:${AWS::Partition}:s3:::c-${Id}/*' }, 'arn:aws:s3:::b-1/*')).toBe(false);
+    expect(looselyEqual({ 'Fn::Sub': ['q-${N}', { N: { Ref: 'X' } }] }, 'q-7')).toBe(true);
+    expect(looselyEqual({ 'Fn::Sub': ['q-${N}', { N: { Ref: 'X' } }] }, 'r-7')).toBe(false);
+    // `${!Literal}` is the literal text `${Literal}`.
+    expect(looselyEqual({ 'Fn::Sub': 'a ${!Name}' }, 'a ${Name}')).toBe(true);
+    expect(looselyEqual({ 'Fn::Sub': 'a ${!Name}' }, 'a x')).toBe(false);
+    // Regular-expression characters in the literal text are matched literally.
+    expect(looselyEqual({ 'Fn::Sub': 'a.b(${X})' }, 'aXb(1)')).toBe(false);
+    expect(looselyEqual({ 'Fn::Sub': 'a.b(${X})' }, 'a.b(1)')).toBe(true);
+  });
+
+  it('stays loose for a recorded value that is not a string, and a shape it cannot read', () => {
+    expect(looselyEqual({ 'Fn::Join': ['', ['a', { Ref: 'X' }]] }, ['b'])).toBe(true);
+    expect(looselyEqual({ 'Fn::Join': ['', { 'Fn::Split': [',', 'a,b'] }] }, 'zzz')).toBe(true);
+    expect(looselyEqual({ 'Fn::Join': [{ Ref: 'D' }, ['a', 'b']] }, 'zzz')).toBe(true);
+    expect(looselyEqual({ 'Fn::Sub': { Ref: 'X' } }, 'zzz')).toBe(true);
+    expect(looselyEqual({ 'Fn::Select': [0, ['a', 'b']] }, 'zzz')).toBe(true);
+  });
 });
 
 describe('parseMappingFile / mappingPairs', () => {

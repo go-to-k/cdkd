@@ -56,5 +56,24 @@ export class RefactorLambdaVersionStack extends cdk.Stack {
     });
     const topic = new sns.Topic(this, 'Topic', { topicName: 'cdkd-refactor-lambda-version-t' });
     topic.addSubscription(new subs.SqsSubscription(gen === 'b' ? q2 : q1));
+
+    // go-to-k/cdkd#7389: a permission for a route that generation "b" moves
+    // from /a to /b. Its SourceArn is a Fn::Join whose literal path changes, so
+    // the new permission is a different resource: no `moved to` hint. Its
+    // function is one both generations share, so the permission references
+    // only resources that stay unchanged (one the diff updates hides the hint
+    // for another reason, #6097).
+    const target = new lambda.Function(this, 'Target', {
+      functionName: 'cdkd-refactor-lambda-version-target',
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => ({});'),
+    });
+    new lambda.CfnPermission(this, `Invoke${gen.toUpperCase()}`, {
+      action: 'lambda:InvokeFunction',
+      functionName: target.functionArn,
+      principal: 'apigateway.amazonaws.com',
+      sourceArn: api.arnForExecuteApi('GET', `/${gen}`, '*'),
+    });
   }
 }

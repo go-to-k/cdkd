@@ -9511,6 +9511,7 @@
         "propagation-races-2",
         "recreate-parent-child-permission",
         "ref-shape-compound-cc-ids",
+        "refactor-lambda-version",
         "rename-refactor",
         "s3-event-notification",
         "secrets-rotation-schedule",
@@ -9552,6 +9553,9 @@
         "ref-shape-compound-cc-ids": [
           "l1",
           "literal"
+        ],
+        "refactor-lambda-version": [
+          "l1"
         ],
         "rename-refactor": [
           "literal"
