@@ -3,6 +3,10 @@ import {
   matchesPathPrefix,
   orderSignificantIdArrayPaths,
 } from '../analyzer/drift-normalize.js';
+import {
+  POSITIONAL_LIST_CLASSIFICATION,
+  measuredUnorderedPathsOf,
+} from './positional-list-classification.js';
 import { UNORDERED_PATHS_SNAPSHOT } from './unordered-paths-snapshot.generated.js';
 
 /**
@@ -25,43 +29,27 @@ import { UNORDERED_PATHS_SNAPSHOT } from './unordered-paths-snapshot.generated.j
  * which also keeps it out of the id/ARN sort: one table for "this list's order
  * is configuration".
  *
- * {@link MEASURED_UNORDERED_PATHS} adds the lists whose schema leaves
+ * The `measured-unordered` rows of `POSITIONAL_LIST_CLASSIFICATION`
+ * (`positional-list-classification.ts`) add the lists whose schema leaves
  * `insertionOrder` unset although AWS returns them in its own order
- * (go-to-k/cdkd#7412).
+ * (go-to-k/cdkd#7412, #7414).
  */
 export function registryDriftUnorderedPaths(resourceType: string): readonly string[] {
   const schema = UNORDERED_PATHS_SNAPSHOT.get(resourceType);
-  const measured = Object.hasOwn(MEASURED_UNORDERED_PATHS, resourceType)
-    ? MEASURED_UNORDERED_PATHS[resourceType]!
-    : undefined;
-  if (schema === undefined && measured === undefined) return [];
-  const paths = [...(schema ?? []), ...(measured ?? []).filter((p) => !schema?.includes(p))];
+  const measured = measuredUnorderedPathsOf(resourceType);
+  if (schema === undefined && measured.length === 0) return [];
+  const paths = [...(schema ?? []), ...measured.filter((p) => !schema?.includes(p))];
   return withoutOrderSignificant(paths, orderSignificantIdArrayPaths(resourceType));
 }
 
-/**
- * Lists the registry schema leaves positional (no `insertionOrder`, the
- * registry default `true`) whose order AWS does not keep, MEASURED live:
- * a read returns them in an order other than the one sent, so a positional
- * compare reports drift on an untouched resource. Leaf-only paths, in the
- * normalizer's spelling. Add a path only with a live read showing the
- * reorder, never from the schema alone: `uniqueItems: true` is no evidence,
- * since `AWS::Lambda::Function` `ImageConfig.Command` carries it and its order
- * is the command line.
- */
-const MEASURED_UNORDERED_PATHS: Readonly<Record<string, readonly string[]>> = {
-  // go-to-k/cdkd#7412: GetDeploymentGroup returns `Events` in a different
-  // order on each read, and `Alarms` in a fixed order other than the one sent.
-  // CloudFormation drift detection reports the group IN_SYNC.
-  'AWS::CodeDeploy::DeploymentGroup': [
-    'AutoRollbackConfiguration.Events[]',
-    'AlarmConfiguration.Alarms[]',
-  ],
-};
-
-/** The measured table, for tests. */
+/** Every type's `measured-unordered` paths, for tests. */
 export function measuredUnorderedPaths(): Readonly<Record<string, readonly string[]>> {
-  return MEASURED_UNORDERED_PATHS;
+  const out: Record<string, readonly string[]> = {};
+  for (const type of Object.keys(POSITIONAL_LIST_CLASSIFICATION)) {
+    const paths = measuredUnorderedPathsOf(type);
+    if (paths.length > 0) out[type] = paths;
+  }
+  return out;
 }
 
 /** `paths` (leaf-only) minus every one an order-significant entry matches. Exported for tests. */

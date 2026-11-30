@@ -38,6 +38,11 @@ import { downloadSchemaBundle, readSchemaBundle } from './refresh-cfn-schemas.mj
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SNAPSHOT_PATH = resolve(repoRoot, 'tests/fixtures/cfn-registry-unordered-paths.json');
+/** The positional `uniqueItems` lists (go-to-k/cdkd#7414), captured beside the unordered ones. */
+export const POSITIONAL_SETS_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-positional-set-paths.json'
+);
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
 const BUNDLE_URL = bundleUrl('us-east-1');
@@ -64,6 +69,12 @@ export interface UnorderedPathsOfSchema {
   readonly unordered: string[][];
   /** `insertionOrder: false` arrays the normalizer cannot name (see the header). */
   readonly inexpressible: number;
+  /**
+   * Arrays left positional (some declaration does not say `insertionOrder:
+   * false`) that every declaration marks `uniqueItems: true`: the candidates
+   * a service may return in its own order (go-to-k/cdkd#7414). Same spelling.
+   */
+  readonly positionalSets: string[][];
 }
 
 function comparePaths(a: readonly string[], b: readonly string[]): number {
@@ -77,7 +88,7 @@ function comparePaths(a: readonly string[], b: readonly string[]): number {
 export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
   const definitions = isObject(schema['definitions']) ? schema['definitions'] : {};
   /** Path id -> every declaration's `insertionOrder === false` at that path. */
-  const declared = new Map<string, { path: string[]; unordered: boolean }>();
+  const declared = new Map<string, { path: string[]; unordered: boolean; unique: boolean }>();
   let inexpressible = 0;
 
   /**
@@ -88,16 +99,19 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
   const deref = (
     node: unknown,
     refs: ReadonlySet<string>
-  ): { node: Json; refs: Set<string>; insertionOrder: unknown } | undefined => {
+  ): { node: Json; refs: Set<string>; insertionOrder: unknown; uniqueItems: unknown } | undefined => {
     let at: unknown = node;
     let seen = new Set(refs);
     let insertionOrder: unknown;
+    let uniqueItems: unknown;
     for (;;) {
       if (!isObject(at)) return undefined;
       if (insertionOrder === undefined && Object.hasOwn(at, 'insertionOrder'))
         insertionOrder = at['insertionOrder'];
+      if (uniqueItems === undefined && Object.hasOwn(at, 'uniqueItems'))
+        uniqueItems = at['uniqueItems'];
       const ref = at['$ref'];
-      if (typeof ref !== 'string') return { node: at, refs: seen, insertionOrder };
+      if (typeof ref !== 'string') return { node: at, refs: seen, insertionOrder, uniqueItems };
       const name = ref.startsWith('#/definitions/') ? ref.slice('#/definitions/'.length) : undefined;
       if (name === undefined || seen.has(name) || !isObject(definitions[name])) return undefined;
       seen = new Set([...seen, name]);
@@ -114,13 +128,17 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
       for (const branch of list) {
         const d = deref(branch, at.refs);
         if (d !== undefined)
-          out.push(d.insertionOrder === undefined ? { ...d, insertionOrder: at.insertionOrder } : d);
+          out.push({
+            ...d,
+            insertionOrder: d.insertionOrder === undefined ? at.insertionOrder : d.insertionOrder,
+            uniqueItems: d.uniqueItems === undefined ? at.uniqueItems : d.uniqueItems,
+          });
       }
     }
     return out;
   };
   const isArrayNode = (node: Json): boolean => node['type'] === 'array' || 'items' in node;
-  const record = (path: string[], unordered: boolean): void => {
+  const record = (path: string[], unordered: boolean, unique: boolean): void => {
     // A segment the dotted spelling cannot carry (not a plain property name)
     // leaves the list positional, counted, rather than failing the render.
     if (!path.every((segment) => NAMEABLE_SEGMENT.test(segment))) {
@@ -130,7 +148,11 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
     const id = JSON.stringify(path);
     const prior = declared.get(id);
     // Unordered only when EVERY declaration says so.
-    declared.set(id, { path, unordered: (prior?.unordered ?? true) && unordered });
+    declared.set(id, {
+      path,
+      unordered: (prior?.unordered ?? true) && unordered,
+      unique: (prior?.unique ?? true) && unique,
+    });
   };
   /** The schema at `path`, a property or a map value. */
   const visit = (raw: unknown, path: string[], refs: ReadonlySet<string>): void => {
@@ -144,14 +166,14 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
         visitObject(b, path);
         continue;
       }
-      record(path, b.insertionOrder === false);
+      record(path, b.insertionOrder === false, b.uniqueItems === true);
       const items = deref(b.node['items'], b.refs);
       if (items === undefined) continue;
       for (const item of branches(items)) {
         // An array of arrays: each inner list is an `<item>` with its own
         // answer. Otherwise elements inherit the array's path.
         if (isArrayNode(item.node)) visitResolved(item, [...path, NESTED_ARRAY]);
-        else visitObject({ ...item, insertionOrder: undefined }, path);
+        else visitObject({ ...item, insertionOrder: undefined, uniqueItems: undefined }, path);
       }
     }
   };
@@ -170,12 +192,16 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
     }
   };
 
-  visitObject({ node: schema, refs: new Set(), insertionOrder: undefined }, []);
+  visitObject({ node: schema, refs: new Set(), insertionOrder: undefined, uniqueItems: undefined }, []);
   const unordered = [...declared.values()]
     .filter((d) => d.unordered && d.path.length > 0)
     .map((d) => d.path)
     .sort(comparePaths);
-  return { unordered, inexpressible };
+  const positionalSets = [...declared.values()]
+    .filter((d) => !d.unordered && d.unique && d.path.length > 0)
+    .map((d) => d.path)
+    .sort(comparePaths);
+  return { unordered, inexpressible, positionalSets };
 }
 
 export interface RegistryUnorderedPathsSnapshot {
@@ -236,6 +262,72 @@ export function buildSnapshot(
   };
 }
 
+export interface RegistryPositionalSetsSnapshot {
+  readonly _comment: readonly string[];
+  readonly source: string;
+  /** Resource type -> its positional `uniqueItems` array paths; types with none are left out. */
+  readonly types: Readonly<Record<string, readonly (readonly string[])[]>>;
+}
+
+/**
+ * Every type's positional `uniqueItems` lists (go-to-k/cdkd#7414), read from
+ * the same bundles in the same order as {@link buildSnapshot}.
+ * `src/provisioning/positional-list-classification.ts` must classify every
+ * one of them on a type it holds a row for.
+ */
+export function buildPositionalSetsSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryPositionalSetsSnapshot {
+  const types: Record<string, string[][]> = {};
+  const read = new Set<string>();
+  for (const bundle of [entries, ...fallbacks.map(([, b]) => b)]) {
+    for (const schemaJson of bundle.values()) {
+      const schema = JSON.parse(schemaJson) as Json;
+      const typeName = schema['typeName'];
+      if (typeof typeName !== 'string' || read.has(typeName)) continue;
+      read.add(typeName);
+      const paths = unorderedArrayPaths(schema).positionalSets;
+      if (paths.length > 0) types[typeName] = paths;
+    }
+  }
+  if (read.size < MIN_TYPES) {
+    throw new Error(
+      `the schema bundles carry ${read.size} types (floor ${MIN_TYPES}) — refusing to write a truncated snapshot`
+    );
+  }
+  const sorted: Record<string, string[][]> = {};
+  for (const type of Object.keys(types).sort()) sorted[type] = types[type]!;
+  return {
+    _comment: [
+      'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+      `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with an array property the schema leaves`,
+      'positional (no `insertionOrder: false`) while marking it `uniqueItems: true`, with those paths',
+      '(segments after `/properties/`, array elements transparent). Each is a list a service MAY',
+      'return in its own order; src/provisioning/positional-list-classification.ts classifies the',
+      'ones on a type it measured (go-to-k/cdkd#7414). Refresh: `vp run gen:cfn-registry-unordered-paths` (network).',
+    ],
+    source: BUNDLE_URL,
+    types: sorted,
+  };
+}
+
+/** One type per line, so a refresh diffs per type. */
+export function serializePositionalSetsSnapshot(snapshot: RegistryPositionalSetsSnapshot): string {
+  const lines = [
+    '{',
+    `  "_comment": ${JSON.stringify(snapshot._comment)},`,
+    `  "source": ${JSON.stringify(snapshot.source)},`,
+    '  "types": {',
+  ];
+  const entries = Object.entries(snapshot.types);
+  entries.forEach(([type, paths], i) => {
+    lines.push(`    ${JSON.stringify(type)}: ${JSON.stringify(paths)}${i < entries.length - 1 ? ',' : ''}`);
+  });
+  lines.push('  }', '}', '');
+  return lines.join('\n');
+}
+
 /** One type per line, so a refresh diffs per type. */
 export function serializeSnapshot(snapshot: RegistryUnorderedPathsSnapshot): string {
   const lines = [
@@ -264,6 +356,14 @@ async function main(): Promise<void> {
   const tmp = `${SNAPSHOT_PATH}.tmp`;
   writeFileSync(tmp, serializeSnapshot(snapshot));
   renameSync(tmp, SNAPSHOT_PATH);
+  const sets = buildPositionalSetsSnapshot(entries, fallbacks);
+  const setsTmp = `${POSITIONAL_SETS_PATH}.tmp`;
+  writeFileSync(setsTmp, serializePositionalSetsSnapshot(sets));
+  renameSync(setsTmp, POSITIONAL_SETS_PATH);
+  const setPaths = Object.values(sets.types).reduce((n, p) => n + p.length, 0);
+  process.stderr.write(
+    `registry-unordered-paths: wrote ${Object.keys(sets.types).length} types, ${setPaths} positional uniqueItems paths\n`
+  );
   const paths = Object.values(snapshot.types).reduce((n, p) => n + p.length, 0);
   process.stderr.write(
     `registry-unordered-paths: wrote ${Object.keys(snapshot.types).length} types, ${paths} paths ` +
