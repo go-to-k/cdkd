@@ -1430,7 +1430,7 @@ export function renderMarkdown(report: Report): string {
     'property omitted, or a reading of the CloudFormation and API documentation; `Settled` names the',
     'issue that settled it and how. #7366 read both for every candidate listed on 2026-11-30: a row',
     'where they disagree, or where the default holds only under a condition, carries a `Settled` note;',
-    'on every row without one the API documentation names the same default or none. A candidate added after that',
+    'on every row listed then without one the API documentation names the same default or none. A candidate added after that',
     'reading is listed unreviewed: an empty `Settled` cell is no evidence it was read.',
     '',
     '| Type | Member | CFn property | CFn default | Settled |',
