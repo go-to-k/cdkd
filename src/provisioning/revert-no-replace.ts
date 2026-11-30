@@ -53,10 +53,33 @@ export function revertReplacementRefusal(
   logicalId: string,
   reason: string
 ): ResourceUpdateNotSupportedError {
-  return new ResourceUpdateNotSupportedError(
+  const refusal = new ResourceUpdateNotSupportedError(
     resourceType,
     logicalId,
     `${reason}, so reverting it would replace it, and a drift revert never replaces a ` +
       `resource. Nothing was changed; ${REVERT_RECREATE_REMEDY}`
   );
+  return markRevertOwnedRefusal(refusal);
+}
+
+/** Refusals worded FOR a drift revert; see {@link markRevertOwnedRefusal}. */
+const revertOwnedRefusals = new WeakSet<Error>();
+
+/**
+ * Mark a refusal whose text is written for `cdkd drift --revert` (its reason
+ * and its remedy), so the revert prints it as written (go-to-k/cdkd#7362).
+ * Every `revertReplacementRefusal` is one; so is a provider's own refusal
+ * that only a revert reaches, or that words a revert-specific remedy. Any
+ * other `ResourceUpdateNotSupportedError` words a DEPLOY-path remedy
+ * (`--replace`, a new resource version) a revert cannot use, and the revert
+ * replaces its text with {@link REVERT_RECREATE_REMEDY}. Returns `error`.
+ */
+export function markRevertOwnedRefusal<E extends Error>(error: E): E {
+  revertOwnedRefusals.add(error);
+  return error;
+}
+
+/** Whether {@link markRevertOwnedRefusal} marked `error`. */
+export function isRevertOwnedRefusal(error: unknown): boolean {
+  return error instanceof Error && revertOwnedRefusals.has(error);
 }

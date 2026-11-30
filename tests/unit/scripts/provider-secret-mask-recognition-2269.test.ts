@@ -844,6 +844,10 @@ describe('secret-mask recognition — the findings, asserted directly', () => {
  */
 const NOT_A_MESSAGE_FACTORY: ReadonlyMap<string, string> = new Map([
   [
+    'markRevertOwnedRefusal',
+    "records an EXISTING error object as worded for a drift revert (#7362); its argument is that error, never a message",
+  ],
+  [
     'markNonRetryable',
     'marks an EXISTING error object non-retryable; its argument is that error, never a message',
   ],

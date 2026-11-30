@@ -389,7 +389,7 @@ printf '%s\n' "${REVERT_OUT}" | sed 's/^/    | /'
   || { echo "FAIL: drift --revert exited 0 although the permission could not be reverted" >&2; exit 1; }
 grep -qF "⊘ ${STACK}/${PERM_ID} (AWS::Lambda::LayerVersionPermission): could not revert — " <<<"${REVERT_OUT}" \
   || { echo "FAIL: the layer permission was not reported update-not-supported (issue #7357)" >&2; exit 1; }
-grep -qF "re-create it by destroying and re-deploying the stack" <<<"${REVERT_OUT}" \
+grep -qF "or by destroying and re-deploying the stack" <<<"${REVERT_OUT}" \
   || { echo "FAIL: the revert output does not name the destroy + redeploy re-create" >&2; exit 1; }
 grep -qF "1 update-not-supported" <<<"${REVERT_OUT}" \
   || { echo "FAIL: the revert summary does not count 1 update-not-supported" >&2; exit 1; }

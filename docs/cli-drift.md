@@ -268,8 +268,9 @@ of such a resource fails (`cdkd drift` exits 2), and the group's `--revert`
 refuses rather than revoke anything. A group provisioned through Cloud Control
 is matched that way too; Cloud Control replaces a changed rule list whole, so
 when such a group has these resources, its `--revert` refuses any change to its
-rule lists (revert it by redeploying the stack) and reverts only its other
-properties. A rule nothing in the stack declares is still
+rule lists (re-create the group by deploying the stack without it and then
+with it, or by destroying and re-deploying the stack; a plain deploy plans no
+change after a drift) and reverts only its other properties. A rule nothing in the stack declares is still
 reported, as in CloudFormation, and `--revert` revokes only that one. When a deploy removes
 such a resource, or replaces it with a different rule, its delete revokes the
 rule and the same deploy removes it from the group's recorded snapshot, so

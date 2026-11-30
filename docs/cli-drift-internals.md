@@ -279,8 +279,10 @@ including a decrypted secret — as one side of a drift row that nothing could
 mask, because a refused record spells no `{{resolve:...}}` for the redaction to
 key on. Successful resources are in sync; re-run `cdkd drift '<stacks...>'`
 to see what is left, then either `cdkd drift '<stacks...>' --revert` for the
-recoverable failures or `cdkd deploy '<stack>' --replace` for the
-update-not-supported ones. (That is the partial-failure message's own spelling:
+recoverable failures; an update-not-supported one is re-created by deploying
+the stack without it and then with it again, or by destroying and re-deploying
+the stack, since after a drift a deploy (`--replace` or not) plans no change for
+it. (The quoted `'<stacks...>'` is the partial-failure message's own spelling:
 a QUOTED placeholder, because the `[stacks...]` that `cdkd drift --help` prints
 is a bracket expression when pasted — it matches one character from
 `s t a c k .`, so in a directory holding a file named `s` the line expands and
