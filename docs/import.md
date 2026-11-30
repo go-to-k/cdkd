@@ -194,9 +194,10 @@ resource in AWS with your template before you rely on the record.
 
 For the `NoEcho` row, cdkd treats every attribute of a custom resource and
 every output of a nested stack as possibly `NoEcho`. A deployed literal your
-template still spells somewhere does not count. A key you deleted in the same
-change that adds a `NoEcho` read beside it cannot be told apart from a renamed
-key, so that resource keeps its synthesized properties too.
+template still spells somewhere does not count. A key you deleted, or a list
+element you removed (an IAM policy statement, say), in the same change that adds
+a `NoEcho` read beside it cannot be told apart from a renamed key or a moved
+element, so that resource keeps its synthesized properties too.
 
 A resource your code added after the last deploy has nothing in the deployed
 template, so it records your current properties, as before.

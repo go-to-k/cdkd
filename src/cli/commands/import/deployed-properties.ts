@@ -470,8 +470,12 @@ function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0
   return out;
 }
 
+function count(counts: Map<string, number>, key: string): void {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
 /**
- * The `NoEcho` sources a template node reads, each a key: `Ref` / `${X}` of a
+ * The `NoEcho` sources a template node reads, each a key counted per read: `Ref` / `${X}` of a
  * `NoEcho` parameter, `Fn::GetAtt` / `${X.Attr}` of a `NoEcho` attribute (a
  * computed attribute name counts as any). Every `Fn::If` branch counts. A node
  * too deep to scan adds {@link UNREADABLE} when `failClosed` (the synthesized
@@ -482,12 +486,12 @@ function noEchoSourcesOf(
   node: unknown,
   sources: NoEchoPositionSources,
   failClosed: boolean,
-  out: Set<string> = new Set(),
+  out: Map<string, number> = new Map(),
   depth = 0
-): Set<string> {
+): Map<string, number> {
   if (node === null || typeof node !== 'object') return out;
   if (depth > 256) {
-    if (failClosed) out.add(UNREADABLE);
+    if (failClosed) count(out, UNREADABLE);
     return out;
   }
   const next = (child: unknown): void => {
@@ -500,14 +504,14 @@ function noEchoSourcesOf(
   const record = node as Record<string, unknown>;
   const attribute = (target: string, name: string): void => {
     if (sources.attributeIsNoEcho?.(target, name) === true) {
-      out.add(JSON.stringify(['attribute', target, name]));
+      count(out, JSON.stringify(['attribute', target, name]));
     }
   };
   const subText = (text: string, locals: ReadonlySet<string>): void => {
     for (const match of text.matchAll(/\$\{([^}!][^}]*)\}/g)) {
       const name = match[1]!.trim();
       if (locals.has(name)) continue;
-      if (sources.parameters.has(name)) out.add(JSON.stringify(['parameter', name]));
+      if (sources.parameters.has(name)) count(out, JSON.stringify(['parameter', name]));
       const dot = name.indexOf('.');
       if (dot > 0) attribute(name.slice(0, dot), name.slice(dot + 1));
     }
@@ -517,7 +521,7 @@ function noEchoSourcesOf(
     const arg = record[key];
     if (key === 'Ref') {
       if (typeof arg === 'string' && sources.parameters.has(arg)) {
-        out.add(JSON.stringify(['parameter', arg]));
+        count(out, JSON.stringify(['parameter', arg]));
       }
       return out;
     }
@@ -533,9 +537,9 @@ function noEchoSourcesOf(
         attribute(target, name);
         return out;
       }
-      if (readsMigrationNoEchoSource(record, sources)) {
-        out.add(JSON.stringify(['attribute', target, '*']));
-      }
+      // A computed attribute name may name any attribute: counted as one,
+      // whatever the target (fail-closed).
+      count(out, JSON.stringify(['attribute', target, '*']));
       next(name);
       return out;
     }
@@ -613,9 +617,14 @@ function noEchoDowngradePath(
   synthLiterals: ReadonlySet<string>
 ): string | undefined {
   if (synth === null || typeof synth !== 'object' || deployed === undefined) return undefined;
-  const deployedSources = noEchoSourcesOf(deployed, sources, false);
   const synthSources = noEchoSourcesOf(synth, sources, true);
-  const added = [...synthSources].some((source) => !deployedSources.has(source));
+  if (synthSources.size === 0) return undefined;
+  const deployedSources = noEchoSourcesOf(deployed, sources, false);
+  // Counted, not a set: the code may read the same source once more, where
+  // the deployed side held a literal.
+  const added = [...synthSources].some(
+    ([source, times]) => times > (deployedSources.get(source) ?? 0)
+  );
   // A value the code now builds by an intrinsic reading a source, where the
   // deployed side held plain values: a literal beside the same read there is
   // no template text around it.
@@ -623,7 +632,6 @@ function noEchoDowngradePath(
     synthSources.size > 0 &&
     isIntrinsicNode(synth) &&
     (deployed === null || typeof deployed !== 'object' || !isIntrinsicNode(deployed));
-  if (synthSources.size === 0) return undefined;
   const newLiteral = (node: unknown): boolean => {
     const held = literalStringsOf(node);
     if (held.has(UNREADABLE)) return true;
@@ -638,7 +646,25 @@ function noEchoDowngradePath(
     typeof deployed === 'object' &&
     !Array.isArray(deployed) &&
     !isIntrinsicNode(deployed);
-  if (!objects) return (added || collapsed) && newLiteral(deployed) ? here : undefined;
+  if (!objects) {
+    if ((added || collapsed) && newLiteral(deployed)) return here;
+    // Two lists of one length pair element by element too: a literal may sit
+    // where the code now reads a source both lists already read elsewhere.
+    if (Array.isArray(synth) && Array.isArray(deployed) && synth.length === deployed.length) {
+      for (const [index, child] of synth.entries()) {
+        const childPath = path ? `${path}.${index}` : String(index);
+        const found = noEchoDowngradePath(
+          child,
+          deployed[index],
+          childPath,
+          sources,
+          synthLiterals
+        );
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  }
   const synthNode = synth as Record<string, unknown>;
   const deployedNode = deployed as Record<string, unknown>;
   const unmatched = Object.fromEntries(

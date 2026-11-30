@@ -315,6 +315,24 @@ describe('the deployed overlay over a NoEcho source (#7431)', () => {
       { Env: { NEW: { 'Fn::GetAtt': ['Child', 'Outputs.X'] } } },
       'Env.NEW',
     ],
+    [
+      'a computed attribute name where a literal was deployed',
+      { V: SECRET },
+      { V: { 'Fn::GetAtt': ['Plain', { Ref: 'Stage' }] } },
+      'V',
+    ],
+    [
+      'a second read of a source the list already reads, where a literal was deployed',
+      { Environment: [{ Name: 'PW', Value: { Ref: 'DbPassword' } }, { Name: 'PW2', Value: SECRET }] },
+      { Environment: [{ Name: 'PW', Value: { Ref: 'DbPassword' } }, { Name: 'PW2', Value: { Ref: 'DbPassword' } }] },
+      'Environment',
+    ],
+    [
+      'a source read moved to where a literal was deployed, in a list of one length',
+      { L: [{ A: SECRET }, { B: { Ref: 'DbPassword' } }] },
+      { L: [{ A: { Ref: 'DbPassword' } }, { B: 'y' }] },
+      'L.0.A',
+    ],
   ])('refuses %s (orchestrator review)', (_label, deployedBag, synthBag, path) => {
     const withChild = tpl(
       {
