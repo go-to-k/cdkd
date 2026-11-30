@@ -365,7 +365,8 @@ export async function loadStateForStack(
         stateBackend.getState(childStackName, childRegion, { readOnly: true }),
       (childStackName) =>
         warn(
-          `${prefix}: could not read nested child ${quotedOrDescribed(childStackName, 'stack name')} (${targetRegion}); an output of it holding a credential is not refused.`
+          // cdkd-raw-beside-safe: `prefix` is the caller's flag label (a literal).
+          `${prefix}: could not read nested child ${quotedOrDescribed(childStackName, 'stack name')} (${regionShown(targetRegion)}); an output of it holding a credential is not refused.`
         )
     );
     return { state: stateData.state, region: targetRegion, stateBucket };

@@ -162,6 +162,8 @@ const DIFF_RECURSIVE_ORDER = [
   'cross-stack-taint.ts',
   // go-to-k/cdkd#7097: a deleted nested row's subtree masked by its recorded taint.
   'deleted-subtree-taint.ts',
+  // go-to-k/cdkd#7409: one GET per record for diff.ts's walk.
+  'read-once-backend.ts',
   'build-tree.ts',
   'routes.ts',
   'tree.ts',

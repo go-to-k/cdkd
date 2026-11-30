@@ -368,7 +368,7 @@ export async function resolveGetAtt(
           },
           () =>
             resolver.logger.debug(
-              safeMsg`Could not read the state of nested child ${displayMasked(resolver, childStackName, context)} for its credentials; a credential its output carries is not masked in this diff (go-to-k/cdkd#7409)`
+              safeMsg`Could not read the state of the nested child of ${displayMasked(resolver, logicalId, context)} for its credentials; a credential its output carries is not masked in this diff (go-to-k/cdkd#7409)`
             )
         );
       }
