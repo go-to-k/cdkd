@@ -56,9 +56,9 @@ describe('GlueWorkflowProvider.create without Name (#7366)', () => {
     expect(result.physicalId).toBe(name);
   });
 
-  it('an empty Name, refused before as an absent one was, is generated too', async () => {
+  it('an empty Name is sent as declared, as the sibling Glue types send it (Glue refuses it)', async () => {
     await v13(() => new GlueWorkflowProvider().create('Flow', 'AWS::Glue::Workflow', { Name: '' }));
-    expect(sentNames()[0]).toMatch(/^MyStack-Flow-[0-9a-f]{12}$/);
+    expect(sentNames()).toEqual(['']);
   });
 
   it('a declared Name is sent as declared', async () => {

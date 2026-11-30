@@ -16,10 +16,10 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 `vp run audit:sdk-create-defaults:check` fails on an unmapped one.
 
 - Types: 151 (5 without an SDK create call)
-- Create operations audited: 151
-- Required members CloudFormation also requires: 173
-- Sites: 116 (constant 10, derived 69, cfn-required 22, unmeasured 15, unmapped 0)
-- Measured-half candidates: 182
+- Create operations audited: 162
+- Required members CloudFormation also requires: 174
+- Sites: 135 (constant 12, derived 85, cfn-required 22, unmeasured 16, unmapped 0)
+- Measured-half candidates: 247
 
 ## Sites
 
@@ -38,6 +38,7 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::AppSync::GraphQLSchema | `StartSchemaCreation.definition` | Definition | unmeasured | with neither Definition nor DefinitionS3Location cdkd starts no schema creation |
 | AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.AutoScalingGroupName` | AutoScalingGroupName | derived | a generated physical name when the template names none |
 | AWS::Budgets::Budget | `CreateBudget.AccountId` | (none) | derived | the deploying account |
+| AWS::CloudFront::Distribution | `CreateDistributionWithTags.DistributionConfigWithTags` | (none) | derived | wraps the CFn-required DistributionConfig and the declared Tags |
 | AWS::CloudTrail::Trail | `CreateTrail.Name` | (none) | derived | a generated physical name when the template names none (CFn TrailName) |
 | AWS::CloudWatch::Alarm | `PutMetricAlarm.AlarmName` | AlarmName | derived | a generated physical name when the template names none |
 | AWS::CodeBuild::Project | `CreateProject.name` | Name | derived | a generated physical name when the template names none |
@@ -49,6 +50,11 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.State` | State | unmeasured | sent only when present; CFn leaves it optional (a default policy) |
 | AWS::DocDB::DBCluster | `CreateDBCluster.DBClusterIdentifier` | DBClusterIdentifier | derived | a generated physical name when the template names none |
 | AWS::DocDB::DBCluster | `CreateDBCluster.Engine` | (none) | constant | the only engine of the type |
+| AWS::DocDB::DBCluster | `RestoreDBClusterFromSnapshot.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
+| AWS::DocDB::DBCluster | `RestoreDBClusterFromSnapshot.Engine` | (none) | constant | the only engine of the type |
+| AWS::DocDB::DBCluster | `RestoreDBClusterFromSnapshot.SnapshotIdentifier` | SnapshotIdentifier | derived | the path runs only when SnapshotIdentifier is set |
+| AWS::DocDB::DBCluster | `RestoreDBClusterToPointInTime.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
+| AWS::DocDB::DBCluster | `RestoreDBClusterToPointInTime.SourceDBClusterIdentifier` | SourceDBClusterIdentifier | derived | the path runs only when SourceDBClusterIdentifier is set |
 | AWS::DocDB::DBInstance | `CreateDBInstance.DBInstanceIdentifier` | DBInstanceIdentifier | derived | a generated physical name when the template names none |
 | AWS::DocDB::DBInstance | `CreateDBInstance.Engine` | (none) | constant | the only engine of the type |
 | AWS::DocDB::DBSubnetGroup | `CreateDBSubnetGroup.DBSubnetGroupName` | DBSubnetGroupName | derived | a generated physical name when the template names none |
@@ -78,6 +84,7 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::Events::Archive | `CreateArchive.ArchiveName` | ArchiveName | derived | a generated physical name when the template names none |
 | AWS::Events::Archive | `CreateArchive.EventSourceArn` | (none) | cfn-required | from the CFn-required SourceArn |
 | AWS::Events::Rule | `PutRule.Name` | Name | derived | a generated physical name when the template names none |
+| AWS::FSx::FileSystem | `CreateFileSystemFromBackup.BackupId` | BackupId | derived | the path runs only when BackupId is set |
 | AWS::Glue::Crawler | `CreateCrawler.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::Glue::Job | `CreateJob.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::Glue::Trigger | `CreateTrigger.Name` | Name | derived | a generated physical name when the template names none |
@@ -103,6 +110,11 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::Logs::LogGroup | `CreateLogGroup.logGroupName` | LogGroupName | derived | a generated physical name when the template names none |
 | AWS::Neptune::DBCluster | `CreateDBCluster.DBClusterIdentifier` | DBClusterIdentifier | derived | a generated physical name when the template names none |
 | AWS::Neptune::DBCluster | `CreateDBCluster.Engine` | (none) | constant | the only engine of the type |
+| AWS::Neptune::DBCluster | `RestoreDBClusterFromSnapshot.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
+| AWS::Neptune::DBCluster | `RestoreDBClusterFromSnapshot.Engine` | (none) | constant | the only engine of the type |
+| AWS::Neptune::DBCluster | `RestoreDBClusterFromSnapshot.SnapshotIdentifier` | SnapshotIdentifier | derived | the path runs only when SnapshotIdentifier is set |
+| AWS::Neptune::DBCluster | `RestoreDBClusterToPointInTime.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
+| AWS::Neptune::DBCluster | `RestoreDBClusterToPointInTime.SourceDBClusterIdentifier` | SourceDBClusterIdentifier | derived | the path runs only when SourceDBClusterIdentifier is set |
 | AWS::Neptune::DBInstance | `CreateDBInstance.DBClusterIdentifier` | DBClusterIdentifier | unmeasured | cdkd sends none; Neptune instances belong to a cluster |
 | AWS::Neptune::DBInstance | `CreateDBInstance.DBInstanceIdentifier` | DBInstanceIdentifier | derived | a generated physical name when the template names none |
 | AWS::Neptune::DBInstance | `CreateDBInstance.Engine` | (none) | constant | the only engine of the type |
@@ -110,9 +122,16 @@ sends nothing and only a CloudFormation A/B can say what CloudFormation sends).
 | AWS::Pipes::Pipe | `CreatePipe.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::RDS::DBCluster | `CreateDBCluster.DBClusterIdentifier` | DBClusterIdentifier | derived | a generated physical name when the template names none |
 | AWS::RDS::DBCluster | `CreateDBCluster.Engine` | Engine | unmeasured | cdkd sends none outside a restore; the CFn schema leaves it optional for the restore paths |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Engine` | Engine | unmeasured | cdkd sends none when Engine is omitted; the RDS API requires it for a snapshot restore |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.SnapshotIdentifier` | SnapshotIdentifier | derived | the path runs only when SnapshotIdentifier is set |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
 | AWS::RDS::DBInstance | `CreateDBInstance.DBInstanceClass` | DBInstanceClass | unmeasured | cdkd sends none outside a restore |
 | AWS::RDS::DBInstance | `CreateDBInstance.DBInstanceIdentifier` | DBInstanceIdentifier | derived | a generated physical name when the template names none |
 | AWS::RDS::DBInstance | `CreateDBInstance.Engine` | Engine | cfn-required | CFn: "This property is required when creating a DB instance" |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.DBInstanceIdentifier` | DBInstanceIdentifier | derived | the create's generated name when the template names none |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBInstanceIdentifier` | DBInstanceIdentifier | derived | the create's generated name when the template names none |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.TargetDBInstanceIdentifier` | (none) | derived | the create's generated name when the template names none |
 | AWS::RDS::DBSubnetGroup | `CreateDBSubnetGroup.DBSubnetGroupName` | DBSubnetGroupName | derived | a generated physical name when the template names none |
 | AWS::Route53::HostedZone | `CreateHostedZone.CallerReference` | (none) | derived | an idempotency token |
 | AWS::Route53::HostedZone | `CreateHostedZone.Name` | Name | unmeasured | refused before any call; the CFn schema leaves it optional |
@@ -150,188 +169,253 @@ property omitted; `Settled` names the issue that settled it.
 
 | Type | Member | CFn property | CFn default | Settled |
 | --- | --- | --- | --- | --- |
-| AWS::ApiGateway::Authorizer | `CreateAuthorizer.authorizerResultTtlInSeconds` | AuthorizerResultTtlInSeconds | If this field is not set, the default value is 300. |  |
-| AWS::ApiGateway::RestApi | `CreateRestApi.binaryMediaTypes` | BinaryMediaTypes | By default, the RestApi supports only UTF-8-encoded text payloads. |  |
-| AWS::ApiGateway::RestApi | `ImportRestApi.failOnWarnings` | FailOnWarnings | The default value is `false` . |  |
-| AWS::ApiGateway::RestApi | `PutRestApi.failOnWarnings` | FailOnWarnings | The default value is `false` . |  |
-| AWS::ApiGateway::RestApi | `PutRestApi.mode` | Mode | If you don't specify this property, a default value is chosen. |  |
-| AWS::ApiGatewayV2::Api | `CreateApi.RouteKey` | RouteKey | If you don't specify a `routeKey` , a default route of `$default` is created. |  |
-| AWS::ApiGatewayV2::Api | `CreateApi.RouteSelectionExpression` | RouteSelectionExpression | If not provided, this will be the default for HTTP APIs. |  |
-| AWS::ApiGatewayV2::Authorizer | `CreateAuthorizer.EnableSimpleResponses` | EnableSimpleResponses | By default, a Lambda authorizer must return an IAM policy. |  |
-| AWS::ApiGatewayV2::Integration | `CreateIntegration.ConnectionType` | ConnectionType | The default value is `INTERNET` . |  |
-| AWS::ApiGatewayV2::Stage | `CreateStage.AutoDeploy` | AutoDeploy | The default value is `false` . |  |
-| AWS::AppSync::GraphQLApi | `CreateGraphqlApi.introspectionConfig` | IntrospectionConfig | If no value is provided, the introspection configuration will be set to `ENABLED` by default. |  |
-| AWS::AppSync::GraphQLApi | `CreateGraphqlApi.queryDepthLimit` | QueryDepthLimit | The default value is `0` (or unspecified), which indicates there's no depth limit. |  |
-| AWS::AppSync::GraphQLApi | `CreateGraphqlApi.resolverCountLimit` | ResolverCountLimit | The default value is `0` (or unspecified), which will set the limit to `10000` . |  |
-| AWS::AppSync::GraphQLApi | `CreateGraphqlApi.visibility` | Visibility | By default, the scope is set to `Global` if no value is provided. |  |
-| AWS::AppSync::Resolver | `CreateResolver.kind` | Kind | A UNIT resolver is the default resolver type. |  |
-| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.DefaultInstanceWarmup` | DefaultInstanceWarmup | Default: None |  |
-| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.DesiredCapacity` | DesiredCapacity | If you do not specify a desired capacity when creating the stack, the default is the minimum size of the group. |  |
-| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.HealthCheckGracePeriod` | HealthCheckGracePeriod | Default: `0` seconds |  |
-| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.HealthCheckType` | HealthCheckType | `EC2` is the default health check and cannot be disabled. |  |
-| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.LaunchConfigurationName` | LaunchConfigurationName | Required only if you don't specify `LaunchTemplate` , `MixedInstancesPolicy` , or `InstanceId` . |  |
-| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.LaunchTemplate` | LaunchTemplate | If you omit this property, you must specify `MixedInstancesPolicy` , `LaunchConfigurationName` , or `InstanceId` . |  |
-| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.MaxInstanceLifetime` | MaxInstanceLifetime | The default is null. |  |
-| AWS::CertificateManager::Certificate | `RequestCertificate.CertificateAuthorityArn` | CertificateAuthorityArn | If you do not provide an ARN and you are trying to request a private certificate, ACM will attempt to issue a public certificate. |  |
-| AWS::CertificateManager::Certificate | `RequestCertificate.KeyAlgorithm` | KeyAlgorithm | RSA is the default key algorithm for ACM certificates. |  |
-| AWS::CertificateManager::Certificate | `RequestCertificate.ValidationMethod` | ValidationMethod | If not specified, this property defaults to email validation. |  |
-| AWS::CloudTrail::Trail | `CreateTrail.EnableLogFileValidation` | EnableLogFileValidation | The default is false. |  |
-| AWS::CloudTrail::Trail | `CreateTrail.IsMultiRegionTrail` | IsMultiRegionTrail | The default is false. |  |
-| AWS::CloudTrail::Trail | `CreateTrail.IsOrganizationTrail` | IsOrganizationTrail | The default is false, and cannot be true unless the call is made on behalf of an AWS account that is the management account for an organization in AWS Organi... |  |
-| AWS::CloudTrail::Trail | `CreateTrail.RecursiveLogging` | RecursiveLogging | The default is true. |  |
-| AWS::CloudWatch::Alarm | `PutMetricAlarm.ActionsEnabled` | ActionsEnabled | defaultValue true |  |
-| AWS::CloudWatch::Alarm | `PutMetricAlarm.DatapointsToAlarm` | DatapointsToAlarm | If you omit this parameter, CloudWatch uses the same value here that you set for `EvaluationPeriods` , and the alarm goes to alarm state if that many consecu... |  |
-| AWS::CloudWatch::Alarm | `PutMetricAlarm.EvaluationWindow` | EvaluationWindow | If you don't set ``EvaluationWindow``, the alarm uses a ``SlidingWindow`` by default. |  |
-| AWS::CloudWatch::Alarm | `PutMetricAlarm.TreatMissingData` | TreatMissingData | If you omit this parameter, the default behavior of `missing` is used. |  |
-| AWS::CodeBuild::Project | `CreateProject.encryptionKey` | EncryptionKey | If you don't specify a value, CodeBuild uses the managed CMK for Amazon Simple Storage Service (Amazon S3). |  |
-| AWS::CodeBuild::Project | `CreateProject.sourceVersion` | SourceVersion | If not specified, the latest version is used. |  |
-| AWS::CodeBuild::Project | `CreateProject.timeoutInMinutes` | TimeoutInMinutes | The default is 60 minutes. |  |
-| AWS::Cognito::UserPool | `CreateUserPool.UserPoolTier` | UserPoolTier | Defaults to `ESSENTIALS` . |  |
-| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.CopyTags` | CopyTags | If you do not specify a value, the default is `false` . |  |
-| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.CreateInterval` | CreateInterval | If you do not specify a value, the default is 1. |  |
-| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.CrossRegionCopyTargets` | CrossRegionCopyTargets | If you do not want to create cross-Region copies, omit this parameter. |  |
-| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.ExtendDeletion` | ExtendDeletion | If you do not specify a value, the default is `false` . |  |
-| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.RetainInterval` | RetainInterval | If you do not specify a value, the default is 7. |  |
-| AWS::DocDB::DBCluster | `CreateDBCluster.BackupRetentionPeriod` | BackupRetentionPeriod | Default: 1 Constraints: - Must be a value from 1 to 35. |  |
-| AWS::DocDB::DBCluster | `CreateDBCluster.CopyTagsToSnapshot` | CopyTagsToSnapshot | The default is `false` . |  |
-| AWS::DocDB::DBCluster | `CreateDBCluster.EngineVersion` | EngineVersion | The `--engine-version` will default to the latest major engine version. |  |
-| AWS::DocDB::DBCluster | `CreateDBCluster.MasterUserSecretKmsKeyId` | MasterUserSecretKmsKeyId | If you don't specify `MasterUserSecretKmsKeyId` , then the `aws/secretsmanager` KMS key is used to encrypt the secret. |  |
-| AWS::DocDB::DBCluster | `CreateDBCluster.PreferredBackupWindow` | PreferredBackupWindow | The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region . |  |
-| AWS::DocDB::DBCluster | `CreateDBCluster.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | Format: `ddd:hh24:mi-ddd:hh24:mi` The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region , occurring on a rand... |  |
-| AWS::DocDB::DBCluster | `CreateDBCluster.StorageType` | StorageType | Valid values for storage type - `standard \| iopt1` Default value is `standard` > When you create an Amazon DocumentDB cluster with the storage type set to `i... |  |
-| AWS::DocDB::DBInstance | `CreateDBInstance.AutoMinorVersionUpgrade` | AutoMinorVersionUpgrade | Default: `false` |  |
-| AWS::DocDB::DBInstance | `CreateDBInstance.AvailabilityZone` | AvailabilityZone | Default: A random, system-chosen Availability Zone in the endpoint's AWS Region . |  |
-| AWS::DocDB::DBInstance | `CreateDBInstance.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | Format: `ddd:hh24:mi-ddd:hh24:mi` The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region , occurring on a rand... |  |
-| AWS::DynamoDB::GlobalTable | `CreateTable.BillingMode` | BillingMode | The default value of this property is `PROVISIONED` . |  |
-| AWS::DynamoDB::Table | `CreateTable.BillingMode` | BillingMode | If not specified, the default is `PROVISIONED` . |  |
-| AWS::EC2::Instance | `RunInstances.BlockDeviceMappings` | BlockDeviceMappings | By default, the block devices specified in the block device mapping for the AMI are used. |  |
-| AWS::EC2::Instance | `RunInstances.CreditSpecification` | CreditSpecification | Default: `standard` (T2 instances) or `unlimited` (T3/T3a/T4g instances) For T3 instances with `host` tenancy, only `standard` is supported. |  |
-| AWS::EC2::Instance | `RunInstances.DisableApiTermination` | DisableApiTermination | The default is `false` , which means that you can terminate the instance using the Amazon EC2 console, command line tools, or API. |  |
-| AWS::EC2::Instance | `RunInstances.EbsOptimized` | EbsOptimized | Default: `false` |  |
-| AWS::EC2::Instance | `RunInstances.InstanceInitiatedShutdownBehavior` | InstanceInitiatedShutdownBehavior | Default: `stop` |  |
-| AWS::EC2::Instance | `RunInstances.KeyName` | KeyName | > If you do not specify a key pair, you can't connect to the instance unless you choose an AMI that is configured to allow users another way to log in. |  |
-| AWS::EC2::Instance | `RunInstances.SecurityGroups` | SecurityGroups | Default: Amazon EC2 uses the default security group. |  |
-| AWS::EC2::NatGateway | `CreateNatGateway.AvailabilityZoneAddresses` | AvailabilityZoneAddresses | If not specified, the NAT gateway will automatically expand to new AZs and associate EIPs upon detection of an elastic network interface. |  |
-| AWS::EC2::NatGateway | `CreateNatGateway.ConnectivityType` | ConnectivityType | The default is public connectivity. |  |
-| AWS::EC2::NatGateway | `CreateNatGateway.PrivateIpAddress` | PrivateIpAddress | If you don't provide an address, a private IPv4 address will be automatically assigned. |  |
-| AWS::EC2::SecurityGroup | `CreateSecurityGroup.VpcId` | VpcId | If you do not specify a VPC, the default is to use the default VPC for the Region. |  |
-| AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.PrivateDnsEnabled` | PrivateDnsEnabled | Default: `false` |  |
-| AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.SecurityGroupIds` | SecurityGroupIds | If this parameter is not specified, we use the default security group for the VPC. |  |
-| AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.VpcEndpointType` | VpcEndpointType | Default: Gateway |  |
-| AWS::ECS::Cluster | `CreateCluster.clusterName` | ClusterName | If you don't specify a name, AWS CloudFormation generates a unique physical ID for the name. |  |
-| AWS::ECS::Service | `CreateService.availabilityZoneRebalancing` | AvailabilityZoneRebalancing | defaultValue "ENABLED" |  |
-| AWS::ECS::Service | `CreateService.cluster` | Cluster | If you do not specify a cluster, the default cluster is assumed. |  |
-| AWS::ECS::Service | `CreateService.desiredCount` | DesiredCount | For new services, if a desired count is not specified, a default value of `1` is used. | #7365: sends 1 for a REPLICA service |
-| AWS::ECS::Service | `CreateService.healthCheckGracePeriodSeconds` | HealthCheckGracePeriodSeconds | If you do not specify a health check grace period value, the default value of 0 is used. |  |
-| AWS::ECS::Service | `CreateService.platformVersion` | PlatformVersion | defaultValue "LATEST" |  |
-| AWS::ECS::Service | `CreateService.propagateTags` | PropagateTags | If no value is specified, the tags aren't propagated. |  |
-| AWS::ECS::Service | `CreateService.schedulingStrategy` | SchedulingStrategy | By default, the service scheduler spreads tasks across Availability Zones. |  |
-| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.enableFaultInjection` | EnableFaultInjection | The default value is `false` . |  |
-| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.ipcMode` | IpcMode | If no value is specified, then the IPC resource namespace sharing depends on the Docker daemon setting on the container instance. |  |
-| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.networkMode` | NetworkMode | If no network mode is specified, the default is `bridge` . |  |
-| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.pidMode` | PidMode | If no value is specified, the The default is a private namespace for each container. |  |
-| AWS::EFS::FileSystem | `CreateFileSystem.Encrypted` | Encrypted | If you don't specify a KMS key , then the default KMS key for Amazon EFS , `/aws/elasticfilesystem` , is used to protect the encrypted file system. |  |
-| AWS::EFS::FileSystem | `CreateFileSystem.KmsKeyId` | KmsKeyId | If this parameter is not specified, the default KMS key for Amazon EFS is used. |  |
-| AWS::EFS::FileSystem | `CreateFileSystem.PerformanceMode` | PerformanceMode | Default is `generalPurpose` . |  |
-| AWS::EFS::FileSystem | `CreateFileSystem.ThroughputMode` | ThroughputMode | Default is `bursting` . |  |
-| AWS::EFS::MountTarget | `CreateMountTarget.IpAddress` | IpAddress | If you do not specify an `IpAddress` , then Amazon EFS selects an unused IP address from the subnet specified for `SubnetId` . |  |
-| AWS::EFS::MountTarget | `CreateMountTarget.Ipv6Address` | Ipv6Address | If you do not specify an `Ipv6Address` , then Amazon EFS selects an unused IP address from the subnet specified for `SubnetId` . |  |
-| AWS::ElastiCache::CacheCluster | `CreateCacheCluster.PreferredAvailabilityZone` | PreferredAvailabilityZone | Default: System chosen Availability Zone. |  |
-| AWS::ElastiCache::CacheCluster | `CreateCacheCluster.PreferredAvailabilityZones` | PreferredAvailabilityZones | Default: System chosen Availability Zones. |  |
-| AWS::ElastiCache::CacheCluster | `CreateCacheCluster.SnapshotRetentionLimit` | SnapshotRetentionLimit | Default: 0 (i.e., automatic backups are disabled for this cache cluster). |  |
-| AWS::ElastiCache::CacheCluster | `CreateCacheCluster.SnapshotWindow` | SnapshotWindow | Example: `05:00-09:00` If you do not specify this parameter, ElastiCache automatically chooses an appropriate time range. |  |
-| AWS::ElasticLoadBalancingV2::LoadBalancer | `CreateLoadBalancer.EnablePrefixForIpv6SourceNat` | EnablePrefixForIpv6SourceNat | The default value is `off` . |  |
-| AWS::ElasticLoadBalancingV2::LoadBalancer | `CreateLoadBalancer.Scheme` | Scheme | The default is an Internet-facing load balancer. |  |
-| AWS::ElasticLoadBalancingV2::LoadBalancer | `CreateLoadBalancer.Type` | Type | The default is `application` . |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckIntervalSeconds` | HealthCheckIntervalSeconds | If the target group protocol is TCP, TLS, UDP, TCP_UDP, QUIC, TCP_QUIC, HTTP or HTTPS, the default is 30 seconds. |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckPath` | HealthCheckPath | The default is /. |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckPort` | HealthCheckPort | If the protocol is HTTP, HTTPS, TCP, TLS, UDP, TCP_UDP, QUIC, or TCP_QUIC the default is `traffic-port` , which is the port on which each target receives tra... |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckProtocol` | HealthCheckProtocol | For Application Load Balancers, the default is HTTP. |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckTimeoutSeconds` | HealthCheckTimeoutSeconds | For target groups with a protocol of HTTP, the default is 6 seconds. |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthyThresholdCount` | HealthyThresholdCount | If the target group protocol is TCP, TCP_UDP, UDP, TLS, HTTP or HTTPS, the default is 5. |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.IpAddressType` | IpAddressType | The default value is `ipv4` . |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.TargetType` | TargetType | This is the default value. |  |
-| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.UnhealthyThresholdCount` | UnhealthyThresholdCount | If the target group protocol is TCP, TCP_UDP, UDP, TLS, QUIC, TCP_QUIC, HTTP or HTTPS, the default is 2. |  |
-| AWS::EMR::Cluster | `RunJobFlow.ScaleDownBehavior` | ScaleDownBehavior | This option is only available with Amazon EMR 5.1.0 and later and is the default for clusters created using that version. |  |
-| AWS::EMR::Cluster | `RunJobFlow.StepConcurrencyLevel` | StepConcurrencyLevel | The default value is `1` . |  |
-| AWS::EMR::Cluster | `RunJobFlow.VisibleToAllUsers` | VisibleToAllUsers | However, for `AWS::EMR::Cluster` resources in CloudFormation, the default is `false` . | #7366: not an instance; the EMR API ignores false (the SDK model: no longer supported, always true), so both routes create true |
-| AWS::Events::Archive | `CreateArchive.KmsKeyIdentifier` | KmsKeyIdentifier | If you do not specify a customer managed key identifier, EventBridge uses an AWS owned key to encrypt the archive. |  |
-| AWS::Events::Archive | `CreateArchive.RetentionDays` | RetentionDays | Default value is 0. |  |
-| AWS::Events::EventBus | `CreateEventBus.KmsKeyIdentifier` | KmsKeyIdentifier | If you do not specify a customer managed key identifier, EventBridge uses an AWS owned key to encrypt events on the event bus. |  |
-| AWS::Events::Rule | `PutRule.EventBusName` | EventBusName | If you omit this, the default event bus is used. |  |
-| AWS::FSx::FileSystem | `CreateFileSystem.FileSystemTypeVersion` | FileSystemTypeVersion | Default value is `2.10` , except for the following deployments: - Default value is `2.12` when `DeploymentType` is set to `PERSISTENT_2` without a metadata c... |  |
-| AWS::FSx::FileSystem | `CreateFileSystem.StorageType` | StorageType | Default value is `SSD` . |  |
-| AWS::Glue::Job | `CreateJob.GlueVersion` | GlueVersion | Jobs that are created without specifying a Glue version default to the latest Glue version available. |  |
-| AWS::Glue::Job | `CreateJob.MaxCapacity` | MaxCapacity | The default is 0.0625 DPU. |  |
-| AWS::Glue::Job | `CreateJob.Timeout` | Timeout | The default is 2,880 minutes (48 hours). |  |
-| AWS::IAM::Group | `CreateGroup.Path` | Path | If it is not included, it defaults to a slash (/). |  |
-| AWS::IAM::InstanceProfile | `CreateInstanceProfile.Path` | Path | If it is not included, it defaults to a slash (/). |  |
-| AWS::IAM::ManagedPolicy | `CreatePolicy.Path` | Path | defaultValue "/" |  |
-| AWS::IAM::Role | `CreateRole.MaxSessionDuration` | MaxSessionDuration | If you do not specify a value for this setting, the default value of one hour is applied. |  |
-| AWS::IAM::Role | `CreateRole.Path` | Path | defaultValue "/" |  |
-| AWS::IAM::User | `CreateUser.Path` | Path | If it is not included, it defaults to a slash (/). |  |
-| AWS::KinesisFirehose::DeliveryStream | `CreateDeliveryStream.Tags` | Tags | If you do not provide this permission, requests to create new Firehose streams with IAM resource tags will fail with an `AccessDeniedException` such as follo... |  |
-| AWS::KMS::Key | `CreateKey.BypassPolicyLockoutSafetyCheck` | BypassPolicyLockoutSafetyCheck | defaultValue false |  |
-| AWS::KMS::Key | `CreateKey.KeySpec` | KeySpec | defaultValue "SYMMETRIC_DEFAULT" |  |
-| AWS::KMS::Key | `CreateKey.KeyUsage` | KeyUsage | defaultValue "ENCRYPT_DECRYPT" |  |
-| AWS::KMS::Key | `CreateKey.MultiRegion` | MultiRegion | defaultValue false |  |
-| AWS::KMS::Key | `CreateKey.Origin` | Origin | defaultValue "AWS_KMS" |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.BisectBatchOnFunctionError` | BisectBatchOnFunctionError | The default value is false. |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.Enabled` | Enabled | Default: True |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.MaximumRecordAgeInSeconds` | MaximumRecordAgeInSeconds | The default value is -1, which sets the maximum age to infinite. |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.MaximumRetryAttempts` | MaximumRetryAttempts | The default value is -1, which sets the maximum number of retries to infinite. |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.ParallelizationFactor` | ParallelizationFactor | The default value is 1. |  |
-| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.Tags` | Tags | If you don't have these permissions, there might be unexpected behavior with stack-level tags propagating to the resource during resource creation and update. |  |
-| AWS::Lambda::Function | `CreateFunction.Architectures` | Architectures | The default value is `x86_64` . |  |
-| AWS::Lambda::Function | `CreateFunction.EphemeralStorage` | EphemeralStorage | The default value is 512, but it can be any whole number between 512 and 10,240 MB. |  |
-| AWS::Lambda::Function | `CreateFunction.KMSKeyArn` | KmsKeyArn | If you don't provide a customer managed key, Lambda uses an [AWS owned key](https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html#aws-owned-cmk... |  |
-| AWS::Lambda::Function | `CreateFunction.MemorySize` | MemorySize | The default value is 128 MB. |  |
-| AWS::Lambda::Function | `CreateFunction.Tags` | Tags | If you don't have these permissions, there might be unexpected behavior with stack-level tags propagating to the resource during resource creation and update. |  |
-| AWS::Lambda::Function | `CreateFunction.Timeout` | Timeout | The default is 3 seconds. |  |
-| AWS::Lambda::Url | `CreateFunctionUrlConfig.InvokeMode` | InvokeMode | Use one of the following options: - `BUFFERED` – This is the default option. |  |
-| AWS::Logs::LogGroup | `CreateLogGroup.deletionProtectionEnabled` | DeletionProtectionEnabled | defaultValue false |  |
-| AWS::Logs::LogGroup | `CreateLogGroup.kmsKeyId` | KmsKeyId | If you omit this key, the encryption does not use AWS . |  |
-| AWS::Logs::LogGroup | `CreateLogGroup.logGroupClass` | LogGroupClass | defaultValue "STANDARD" |  |
-| AWS::Neptune::DBCluster | `CreateDBCluster.BackupRetentionPeriod` | BackupRetentionPeriod | defaultValue 1 |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.BacktrackWindow` | BacktrackWindow | Valid for Cluster Type: Aurora MySQL DB clusters only Default: `0` Constraints: - If specified, this value must be set to a number from 0 to 259,200 (72 hours). |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.BackupRetentionPeriod` | BackupRetentionPeriod | defaultValue 1 |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.CopyTagsToSnapshot` | CopyTagsToSnapshot | The default is not to copy them. |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.DatabaseName` | DatabaseName | If you don't provide a name, then Amazon RDS won't create a database in this DB cluster. |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.EnableHttpEndpoint` | EnableHttpEndpoint | By default, the HTTP endpoint isn't enabled. |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.EngineLifecycleSupport` | EngineLifecycleSupport | For more information, see the following sections: - Amazon Aurora - [Amazon RDS Extended Support with Amazon Aurora](https://docs.aws.amazon.com/AmazonRDS/la... |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.MonitoringInterval` | MonitoringInterval | Valid for Cluster Type: Aurora DB clusters and Multi-AZ DB clusters Valid Values: `0 \| 1 \| 5 \| 10 \| 15 \| 30 \| 60` Default: `0` |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.PerformanceInsightsKMSKeyId` | PerformanceInsightsKmsKeyId | If you don't specify a value for `PerformanceInsightsKMSKeyId` , then Amazon RDS uses your default KMS key. |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | Examples: `93` (3 months * 31), `341` (11 months * 31), `589` (19 months * 31) - `731` Default: `7` days If you specify a retention period that isn't valid, ... |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.Port` | Port | Default: - When `EngineMode` is `provisioned` , `3306` (for both Aurora MySQL and Aurora PostgreSQL) - When `EngineMode` is `serverless` : - `3306` when `Eng... |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | Format: `ddd:hh24:mi-ddd:hh24:mi` The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region, occurring on a rando... |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.PubliclyAccessible` | PubliclyAccessible | If `DBSubnetGroup` isn't specified, `PubliclyAccessible` defaults to `true` . |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.StorageEncrypted` | StorageEncrypted | If you don't want the restored DB cluster to be encrypted, then don't set this property or set it to `false` . |  |
-| AWS::RDS::DBCluster | `CreateDBCluster.StorageType` | StorageType | Valid for Cluster Type: Aurora DB clusters and Multi-AZ DB clusters Valid Values: - Aurora DB clusters - `aurora \| aurora-iopt1` - Multi-AZ DB clusters - `io... |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.AvailabilityZone` | AvailabilityZone | Aurora automatically chooses an appropriate Availability Zone if you don't specify one. |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.BackupRetentionPeriod` | BackupRetentionPeriod | Default: 1 Constraints: - Must be a value from 0 to 35 - Can't be set to 0 if the DB instance is a source to read replicas |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.BackupTarget` | BackupTarget | Valid Values: - `local` (Dedicated Local Zone) - `outposts` ( AWS Outposts) - `region` ( AWS Region ) Default: `region` For more information, see [Working wi... |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.DBName` | DBName | If this parameter is not specified, no database is created in the DB instance. |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.DBParameterGroupName` | DBParameterGroupName | If you don't specify a value for `DBParameterGroupName` property, the default DB parameter group for the specified engine and engine version is used. |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.DBSubnetGroupName` | DBSubnetGroupName | If you don't specify a DB subnet group, RDS uses the default DB subnet group if one exists. |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.DBSystemId` | DBSystemId | If you don't specify a SID, the value defaults to `RDSCDB` . |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.EngineLifecycleSupport` | EngineLifecycleSupport | Valid Values: `open-source-rds-extended-support \| open-source-rds-extended-support-disabled` Default: `open-source-rds-extended-support` |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.MonitoringInterval` | MonitoringInterval | Valid Values: `0 \| 1 \| 5 \| 10 \| 15 \| 30 \| 60` Default: `0` |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.PerformanceInsightsKMSKeyId` | PerformanceInsightsKMSKeyId | If you do not specify a value for `PerformanceInsightsKMSKeyId` , then Amazon RDS uses your default KMS key. |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | Examples: `93` (3 months * 31), `341` (11 months * 31), `589` (19 months * 31) - `731` Default: `7` days If you specify a retention period that isn't valid, ... |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.Port` | Port | Valid Values: `1150-65535` Default: - RDS for Db2 - `50000` - RDS for MariaDB - `3306` - RDS for Microsoft SQL Server - `1433` - RDS for MySQL - `3306` - RDS... |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | Format: `ddd:hh24:mi-ddd:hh24:mi` The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region, occurring on a rando... |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.PromotionTier` | PromotionTier | Default: `1` Valid Values: `0 - 15` |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.StorageEncrypted` | StorageEncrypted | By default, it isn't encrypted. |  |
-| AWS::RDS::DBInstance | `CreateDBInstance.StorageType` | StorageType | Valid Values: `gp2 \| gp3 \| io1 \| io2 \| standard` Default: `io1` , if the `Iops` parameter is specified. |  |
-| AWS::RDS::DBProxyEndpoint | `CreateDBProxyEndpoint.VpcSecurityGroupIds` | VpcSecurityGroupIds | The default is the default security group for the VPC. |  |
-| AWS::Route53::HostedZone | `CreateHostedZone.HostedZoneConfig` | HostedZoneConfig | If you don't want to specify a comment, omit the `HostedZoneConfig` and `Comment` elements. |  |
-| AWS::SecretsManager::Secret | `CreateSecret.KmsKeyId` | KmsKeyId | If you don't specify this value, then Secrets Manager uses the key `aws/secretsmanager` . |  |
-| AWS::SecretsManager::Secret | `CreateSecret.SecretString` | SecretString | If you omit both `GenerateSecretString` and `SecretString` , you create an empty secret. |  |
-| AWS::SSM::Parameter | `PutParameter.DataType` | DataType | The default is `text` . |  |
-| AWS::StepFunctions::StateMachine | `CreateStateMachine.loggingConfiguration` | LoggingConfiguration | > By default, the `level` is set to `OFF` . |  |
-| AWS::WAFv2::WebACL | `CreateWebACL.CaptchaConfig` | CaptchaConfig | If you don't specify this, AWS WAF uses its default settings for `CaptchaConfig` . |  |
-| AWS::WAFv2::WebACL | `CreateWebACL.ChallengeConfig` | ChallengeConfig | If you don't specify this, AWS WAF uses its default settings for `ChallengeConfig` . |  |
-| AWS::WAFv2::WebACL | `CreateWebACL.TokenDomains` | TokenDomains | If you don't specify a list of token domains, AWS WAF accepts tokens only for the domain of the protected resource. |  |
+| AWS::ApiGateway::Authorizer | `CreateAuthorizer.authorizerResultTtlInSeconds` | AuthorizerResultTtlInSeconds | 300 |  |
+| AWS::ApiGateway::RestApi | `CreateRestApi.binaryMediaTypes` | BinaryMediaTypes | (documented) |  |
+| AWS::ApiGateway::RestApi | `ImportRestApi.failOnWarnings` | FailOnWarnings | false |  |
+| AWS::ApiGateway::RestApi | `PutRestApi.failOnWarnings` | FailOnWarnings | false |  |
+| AWS::ApiGateway::RestApi | `PutRestApi.mode` | Mode | chosen |  |
+| AWS::ApiGatewayV2::Api | `CreateApi.RouteKey` | RouteKey | (documented) |  |
+| AWS::ApiGatewayV2::Api | `CreateApi.RouteSelectionExpression` | RouteSelectionExpression | (documented) |  |
+| AWS::ApiGatewayV2::Authorizer | `CreateAuthorizer.EnableSimpleResponses` | EnableSimpleResponses | (documented) |  |
+| AWS::ApiGatewayV2::Integration | `CreateIntegration.ConnectionType` | ConnectionType | INTERNET |  |
+| AWS::ApiGatewayV2::Stage | `CreateStage.AutoDeploy` | AutoDeploy | false |  |
+| AWS::AppSync::GraphQLApi | `CreateGraphqlApi.introspectionConfig` | IntrospectionConfig | (documented) |  |
+| AWS::AppSync::GraphQLApi | `CreateGraphqlApi.queryDepthLimit` | QueryDepthLimit | 0 |  |
+| AWS::AppSync::GraphQLApi | `CreateGraphqlApi.resolverCountLimit` | ResolverCountLimit | 0 |  |
+| AWS::AppSync::GraphQLApi | `CreateGraphqlApi.visibility` | Visibility | (documented) |  |
+| AWS::AppSync::Resolver | `CreateResolver.kind` | Kind | (documented) |  |
+| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.DefaultInstanceWarmup` | DefaultInstanceWarmup | None |  |
+| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.DesiredCapacity` | DesiredCapacity | (documented) |  |
+| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.HealthCheckGracePeriod` | HealthCheckGracePeriod | 0 |  |
+| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.HealthCheckType` | HealthCheckType | (documented) |  |
+| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.LaunchConfigurationName` | LaunchConfigurationName | (documented) |  |
+| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.LaunchTemplate` | LaunchTemplate | (documented) |  |
+| AWS::AutoScaling::AutoScalingGroup | `CreateAutoScalingGroup.MaxInstanceLifetime` | MaxInstanceLifetime | null |  |
+| AWS::CertificateManager::Certificate | `RequestCertificate.CertificateAuthorityArn` | CertificateAuthorityArn | (documented) |  |
+| AWS::CertificateManager::Certificate | `RequestCertificate.KeyAlgorithm` | KeyAlgorithm | (documented) |  |
+| AWS::CertificateManager::Certificate | `RequestCertificate.ValidationMethod` | ValidationMethod | email |  |
+| AWS::CloudTrail::Trail | `CreateTrail.EnableLogFileValidation` | EnableLogFileValidation | false |  |
+| AWS::CloudTrail::Trail | `CreateTrail.IsMultiRegionTrail` | IsMultiRegionTrail | false |  |
+| AWS::CloudTrail::Trail | `CreateTrail.IsOrganizationTrail` | IsOrganizationTrail | false |  |
+| AWS::CloudTrail::Trail | `CreateTrail.RecursiveLogging` | RecursiveLogging | true |  |
+| AWS::CloudWatch::Alarm | `PutMetricAlarm.ActionsEnabled` | ActionsEnabled | true |  |
+| AWS::CloudWatch::Alarm | `PutMetricAlarm.DatapointsToAlarm` | DatapointsToAlarm | (documented) |  |
+| AWS::CloudWatch::Alarm | `PutMetricAlarm.EvaluationWindow` | EvaluationWindow | (documented) |  |
+| AWS::CloudWatch::Alarm | `PutMetricAlarm.TreatMissingData` | TreatMissingData | (documented) |  |
+| AWS::CodeBuild::Project | `CreateProject.encryptionKey` | EncryptionKey | (documented) |  |
+| AWS::CodeBuild::Project | `CreateProject.sourceVersion` | SourceVersion | (documented) |  |
+| AWS::CodeBuild::Project | `CreateProject.timeoutInMinutes` | TimeoutInMinutes | 60 |  |
+| AWS::Cognito::UserPool | `CreateUserPool.UserPoolTier` | UserPoolTier | ESSENTIALS |  |
+| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.CopyTags` | CopyTags | false |  |
+| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.CreateInterval` | CreateInterval | 1 |  |
+| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.CrossRegionCopyTargets` | CrossRegionCopyTargets | (documented) |  |
+| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.ExtendDeletion` | ExtendDeletion | false |  |
+| AWS::DLM::LifecyclePolicy | `CreateLifecyclePolicy.RetainInterval` | RetainInterval | 7 |  |
+| AWS::DocDB::DBCluster | `CreateDBCluster.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::DocDB::DBCluster | `CreateDBCluster.CopyTagsToSnapshot` | CopyTagsToSnapshot | false |  |
+| AWS::DocDB::DBCluster | `CreateDBCluster.EngineVersion` | EngineVersion | (documented) |  |
+| AWS::DocDB::DBCluster | `CreateDBCluster.MasterUserSecretKmsKeyId` | MasterUserSecretKmsKeyId | (documented) |  |
+| AWS::DocDB::DBCluster | `CreateDBCluster.PreferredBackupWindow` | PreferredBackupWindow | (documented) |  |
+| AWS::DocDB::DBCluster | `CreateDBCluster.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | (documented) |  |
+| AWS::DocDB::DBCluster | `CreateDBCluster.StorageType` | StorageType | standard |  |
+| AWS::DocDB::DBCluster | `RestoreDBClusterFromSnapshot.CopyTagsToSnapshot` | CopyTagsToSnapshot | false |  |
+| AWS::DocDB::DBCluster | `RestoreDBClusterFromSnapshot.EngineVersion` | EngineVersion | (documented) |  |
+| AWS::DocDB::DBCluster | `RestoreDBClusterFromSnapshot.StorageType` | StorageType | standard |  |
+| AWS::DocDB::DBCluster | `RestoreDBClusterToPointInTime.CopyTagsToSnapshot` | CopyTagsToSnapshot | false |  |
+| AWS::DocDB::DBCluster | `RestoreDBClusterToPointInTime.RestoreType` | RestoreType | (documented) |  |
+| AWS::DocDB::DBCluster | `RestoreDBClusterToPointInTime.StorageType` | StorageType | standard |  |
+| AWS::DocDB::DBCluster | `RestoreDBClusterToPointInTime.UseLatestRestorableTime` | UseLatestRestorableTime | false |  |
+| AWS::DocDB::DBInstance | `CreateDBInstance.AutoMinorVersionUpgrade` | AutoMinorVersionUpgrade | false |  |
+| AWS::DocDB::DBInstance | `CreateDBInstance.AvailabilityZone` | AvailabilityZone | (documented) |  |
+| AWS::DocDB::DBInstance | `CreateDBInstance.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | (documented) |  |
+| AWS::DynamoDB::GlobalTable | `CreateTable.BillingMode` | BillingMode | PROVISIONED |  |
+| AWS::DynamoDB::Table | `CreateTable.BillingMode` | BillingMode | PROVISIONED |  |
+| AWS::EC2::Instance | `RunInstances.BlockDeviceMappings` | BlockDeviceMappings | (documented) |  |
+| AWS::EC2::Instance | `RunInstances.CreditSpecification` | CreditSpecification | standard |  |
+| AWS::EC2::Instance | `RunInstances.DisableApiTermination` | DisableApiTermination | false |  |
+| AWS::EC2::Instance | `RunInstances.EbsOptimized` | EbsOptimized | false |  |
+| AWS::EC2::Instance | `RunInstances.InstanceInitiatedShutdownBehavior` | InstanceInitiatedShutdownBehavior | stop |  |
+| AWS::EC2::Instance | `RunInstances.KeyName` | KeyName | (documented) |  |
+| AWS::EC2::Instance | `RunInstances.SecurityGroups` | SecurityGroups | Amazon |  |
+| AWS::EC2::NatGateway | `CreateNatGateway.AvailabilityZoneAddresses` | AvailabilityZoneAddresses | (documented) |  |
+| AWS::EC2::NatGateway | `CreateNatGateway.ConnectivityType` | ConnectivityType | public |  |
+| AWS::EC2::NatGateway | `CreateNatGateway.PrivateIpAddress` | PrivateIpAddress | (documented) |  |
+| AWS::EC2::SecurityGroup | `CreateSecurityGroup.VpcId` | VpcId | (documented) |  |
+| AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.PrivateDnsEnabled` | PrivateDnsEnabled | false |  |
+| AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.SecurityGroupIds` | SecurityGroupIds | (documented) |  |
+| AWS::EC2::VPCEndpoint | `CreateVpcEndpoint.VpcEndpointType` | VpcEndpointType | Gateway |  |
+| AWS::ECS::Cluster | `CreateCluster.clusterName` | ClusterName | (documented) |  |
+| AWS::ECS::Service | `CreateService.availabilityZoneRebalancing` | AvailabilityZoneRebalancing | ENABLED |  |
+| AWS::ECS::Service | `CreateService.cluster` | Cluster | (documented) |  |
+| AWS::ECS::Service | `CreateService.desiredCount` | DesiredCount | 1 | #7365: sends 1 for a REPLICA service |
+| AWS::ECS::Service | `CreateService.healthCheckGracePeriodSeconds` | HealthCheckGracePeriodSeconds | 0 |  |
+| AWS::ECS::Service | `CreateService.platformVersion` | PlatformVersion | LATEST |  |
+| AWS::ECS::Service | `CreateService.propagateTags` | PropagateTags | (documented) |  |
+| AWS::ECS::Service | `CreateService.schedulingStrategy` | SchedulingStrategy | (documented) |  |
+| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.enableFaultInjection` | EnableFaultInjection | false |  |
+| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.ipcMode` | IpcMode | (documented) |  |
+| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.networkMode` | NetworkMode | bridge |  |
+| AWS::ECS::TaskDefinition | `RegisterTaskDefinition.pidMode` | PidMode | (documented) |  |
+| AWS::EFS::FileSystem | `CreateFileSystem.Encrypted` | Encrypted | (documented) |  |
+| AWS::EFS::FileSystem | `CreateFileSystem.KmsKeyId` | KmsKeyId | (documented) |  |
+| AWS::EFS::FileSystem | `CreateFileSystem.PerformanceMode` | PerformanceMode | generalPurpose |  |
+| AWS::EFS::FileSystem | `CreateFileSystem.ThroughputMode` | ThroughputMode | bursting |  |
+| AWS::EFS::MountTarget | `CreateMountTarget.IpAddress` | IpAddress | (documented) |  |
+| AWS::EFS::MountTarget | `CreateMountTarget.Ipv6Address` | Ipv6Address | (documented) |  |
+| AWS::ElastiCache::CacheCluster | `CreateCacheCluster.PreferredAvailabilityZone` | PreferredAvailabilityZone | System |  |
+| AWS::ElastiCache::CacheCluster | `CreateCacheCluster.PreferredAvailabilityZones` | PreferredAvailabilityZones | System |  |
+| AWS::ElastiCache::CacheCluster | `CreateCacheCluster.SnapshotRetentionLimit` | SnapshotRetentionLimit | 0 |  |
+| AWS::ElastiCache::CacheCluster | `CreateCacheCluster.SnapshotWindow` | SnapshotWindow | (documented) |  |
+| AWS::ElasticLoadBalancingV2::LoadBalancer | `CreateLoadBalancer.EnablePrefixForIpv6SourceNat` | EnablePrefixForIpv6SourceNat | off |  |
+| AWS::ElasticLoadBalancingV2::LoadBalancer | `CreateLoadBalancer.Scheme` | Scheme | (documented) |  |
+| AWS::ElasticLoadBalancingV2::LoadBalancer | `CreateLoadBalancer.Type` | Type | application |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckIntervalSeconds` | HealthCheckIntervalSeconds | 30 |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckPath` | HealthCheckPath | / |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckPort` | HealthCheckPort | traffic-port |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckProtocol` | HealthCheckProtocol | HTTP |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthCheckTimeoutSeconds` | HealthCheckTimeoutSeconds | 6 |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.HealthyThresholdCount` | HealthyThresholdCount | 5 |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.IpAddressType` | IpAddressType | ipv4 |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.TargetType` | TargetType | (documented) |  |
+| AWS::ElasticLoadBalancingV2::TargetGroup | `CreateTargetGroup.UnhealthyThresholdCount` | UnhealthyThresholdCount | 2 |  |
+| AWS::EMR::Cluster | `RunJobFlow.ScaleDownBehavior` | ScaleDownBehavior | (documented) |  |
+| AWS::EMR::Cluster | `RunJobFlow.StepConcurrencyLevel` | StepConcurrencyLevel | 1 |  |
+| AWS::EMR::Cluster | `RunJobFlow.VisibleToAllUsers` | VisibleToAllUsers | false | #7366: not an instance; the EMR API ignores false (the SDK model: no longer supported, always true), so both routes create true |
+| AWS::Events::Archive | `CreateArchive.KmsKeyIdentifier` | KmsKeyIdentifier | (documented) |  |
+| AWS::Events::Archive | `CreateArchive.RetentionDays` | RetentionDays | 0 |  |
+| AWS::Events::EventBus | `CreateEventBus.KmsKeyIdentifier` | KmsKeyIdentifier | (documented) |  |
+| AWS::Events::Rule | `PutRule.EventBusName` | EventBusName | (documented) |  |
+| AWS::FSx::FileSystem | `CreateFileSystem.FileSystemTypeVersion` | FileSystemTypeVersion | 2.10 |  |
+| AWS::FSx::FileSystem | `CreateFileSystem.StorageType` | StorageType | SSD |  |
+| AWS::FSx::FileSystem | `CreateFileSystemFromBackup.FileSystemTypeVersion` | FileSystemTypeVersion | 2.10 |  |
+| AWS::FSx::FileSystem | `CreateFileSystemFromBackup.StorageType` | StorageType | SSD |  |
+| AWS::Glue::Job | `CreateJob.GlueVersion` | GlueVersion | (documented) |  |
+| AWS::Glue::Job | `CreateJob.MaxCapacity` | MaxCapacity | 0.0625 |  |
+| AWS::Glue::Job | `CreateJob.Timeout` | Timeout | (documented) |  |
+| AWS::IAM::Group | `CreateGroup.Path` | Path | (documented) |  |
+| AWS::IAM::InstanceProfile | `CreateInstanceProfile.Path` | Path | (documented) |  |
+| AWS::IAM::ManagedPolicy | `CreatePolicy.Path` | Path | / |  |
+| AWS::IAM::Role | `CreateRole.MaxSessionDuration` | MaxSessionDuration | one |  |
+| AWS::IAM::Role | `CreateRole.Path` | Path | / |  |
+| AWS::IAM::User | `CreateUser.Path` | Path | (documented) |  |
+| AWS::KinesisFirehose::DeliveryStream | `CreateDeliveryStream.Tags` | Tags | (documented) |  |
+| AWS::KMS::Key | `CreateKey.BypassPolicyLockoutSafetyCheck` | BypassPolicyLockoutSafetyCheck | false |  |
+| AWS::KMS::Key | `CreateKey.KeySpec` | KeySpec | SYMMETRIC_DEFAULT |  |
+| AWS::KMS::Key | `CreateKey.KeyUsage` | KeyUsage | ENCRYPT_DECRYPT |  |
+| AWS::KMS::Key | `CreateKey.MultiRegion` | MultiRegion | false |  |
+| AWS::KMS::Key | `CreateKey.Origin` | Origin | AWS_KMS |  |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.BisectBatchOnFunctionError` | BisectBatchOnFunctionError | false |  |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.Enabled` | Enabled | True |  |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.MaximumRecordAgeInSeconds` | MaximumRecordAgeInSeconds | -1 |  |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.MaximumRetryAttempts` | MaximumRetryAttempts | -1 |  |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.ParallelizationFactor` | ParallelizationFactor | 1 |  |
+| AWS::Lambda::EventSourceMapping | `CreateEventSourceMapping.Tags` | Tags | (documented) |  |
+| AWS::Lambda::Function | `CreateFunction.Architectures` | Architectures | x86_64 |  |
+| AWS::Lambda::Function | `CreateFunction.EphemeralStorage` | EphemeralStorage | 512 |  |
+| AWS::Lambda::Function | `CreateFunction.KMSKeyArn` | KmsKeyArn | (documented) |  |
+| AWS::Lambda::Function | `CreateFunction.MemorySize` | MemorySize | 128 |  |
+| AWS::Lambda::Function | `CreateFunction.Tags` | Tags | (documented) |  |
+| AWS::Lambda::Function | `CreateFunction.Timeout` | Timeout | 3 |  |
+| AWS::Lambda::Url | `CreateFunctionUrlConfig.InvokeMode` | InvokeMode | (documented) |  |
+| AWS::Logs::LogGroup | `CreateLogGroup.deletionProtectionEnabled` | DeletionProtectionEnabled | false |  |
+| AWS::Logs::LogGroup | `CreateLogGroup.kmsKeyId` | KmsKeyId | (documented) |  |
+| AWS::Logs::LogGroup | `CreateLogGroup.logGroupClass` | LogGroupClass | STANDARD |  |
+| AWS::Neptune::DBCluster | `CreateDBCluster.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::Neptune::DBCluster | `RestoreDBClusterToPointInTime.RestoreType` | RestoreType | full-copy |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.BacktrackWindow` | BacktrackWindow | 0 |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.DatabaseName` | DatabaseName | (documented) |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.EnableHttpEndpoint` | EnableHttpEndpoint | (documented) |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.EngineLifecycleSupport` | EngineLifecycleSupport | open-source-rds-extended-support |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.MonitoringInterval` | MonitoringInterval | 0 |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.PerformanceInsightsKMSKeyId` | PerformanceInsightsKmsKeyId | (documented) |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | 7 |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.Port` | Port | EngineMode |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | (documented) |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.PubliclyAccessible` | PubliclyAccessible | true |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.StorageEncrypted` | StorageEncrypted | (documented) |  |
+| AWS::RDS::DBCluster | `CreateDBCluster.StorageType` | StorageType | aurora |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.BacktrackWindow` | BacktrackWindow | 0 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.DatabaseName` | DatabaseName | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.EngineLifecycleSupport` | EngineLifecycleSupport | open-source-rds-extended-support |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.MonitoringInterval` | MonitoringInterval | 0 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PerformanceInsightsKMSKeyId` | PerformanceInsightsKmsKeyId | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | 7 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Port` | Port | EngineMode |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.PubliclyAccessible` | PubliclyAccessible | true |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.StorageType` | StorageType | aurora |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BacktrackWindow` | BacktrackWindow | 0 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.CopyTagsToSnapshot` | CopyTagsToSnapshot | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.EngineLifecycleSupport` | EngineLifecycleSupport | open-source-rds-extended-support |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.MonitoringInterval` | MonitoringInterval | 0 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PerformanceInsightsKMSKeyId` | PerformanceInsightsKmsKeyId | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | 7 |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.Port` | Port | EngineMode |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.PubliclyAccessible` | PubliclyAccessible | true |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.RestoreType` | RestoreType | (documented) |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.StorageType` | StorageType | aurora |  |
+| AWS::RDS::DBCluster | `RestoreDBClusterToPointInTime.UseLatestRestorableTime` | UseLatestRestorableTime | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.AvailabilityZone` | AvailabilityZone | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.BackupTarget` | BackupTarget | region |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.DBName` | DBName | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.DBSystemId` | DBSystemId | RDSCDB |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.EngineLifecycleSupport` | EngineLifecycleSupport | open-source-rds-extended-support |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.MonitoringInterval` | MonitoringInterval | 0 |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.PerformanceInsightsKMSKeyId` | PerformanceInsightsKMSKeyId | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | 7 |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.Port` | Port | 50000 |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.PreferredMaintenanceWindow` | PreferredMaintenanceWindow | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.PromotionTier` | PromotionTier | 1 |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.StorageEncrypted` | StorageEncrypted | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstance.StorageType` | StorageType | io1 |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.AvailabilityZone` | AvailabilityZone | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.BackupTarget` | BackupTarget | region |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.MonitoringInterval` | MonitoringInterval | 0 |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.PerformanceInsightsKMSKeyId` | PerformanceInsightsKMSKeyId | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.PerformanceInsightsRetentionPeriod` | PerformanceInsightsRetentionPeriod | 7 |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.Port` | Port | 50000 |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.ReplicaMode` | ReplicaMode | open-read-only |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.SourceDBInstanceIdentifier` | SourceDBInstanceIdentifier | (documented) |  |
+| AWS::RDS::DBInstance | `CreateDBInstanceReadReplica.StorageType` | StorageType | io1 |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.AvailabilityZone` | AvailabilityZone | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.BackupTarget` | BackupTarget | region |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBName` | DBName | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBSnapshotIdentifier` | DBSnapshotIdentifier | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.EngineLifecycleSupport` | EngineLifecycleSupport | open-source-rds-extended-support |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.Port` | Port | 50000 |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceFromDBSnapshot.StorageType` | StorageType | io1 |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.AvailabilityZone` | AvailabilityZone | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupRetentionPeriod` | BackupRetentionPeriod | 1 |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.BackupTarget` | BackupTarget | region |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBName` | DBName | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBParameterGroupName` | DBParameterGroupName | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.DBSubnetGroupName` | DBSubnetGroupName | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.EngineLifecycleSupport` | EngineLifecycleSupport | open-source-rds-extended-support |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.Port` | Port | 50000 |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier` | SourceDBInstanceIdentifier | (documented) |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.StorageType` | StorageType | io1 |  |
+| AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.UseLatestRestorableTime` | UseLatestRestorableTime | (documented) |  |
+| AWS::RDS::DBProxyEndpoint | `CreateDBProxyEndpoint.VpcSecurityGroupIds` | VpcSecurityGroupIds | (documented) |  |
+| AWS::Route53::HostedZone | `CreateHostedZone.HostedZoneConfig` | HostedZoneConfig | (documented) |  |
+| AWS::SecretsManager::Secret | `CreateSecret.KmsKeyId` | KmsKeyId | (documented) |  |
+| AWS::SecretsManager::Secret | `CreateSecret.SecretString` | SecretString | (documented) |  |
+| AWS::SSM::Parameter | `PutParameter.DataType` | DataType | text |  |
+| AWS::StepFunctions::StateMachine | `CreateStateMachine.loggingConfiguration` | LoggingConfiguration | (documented) |  |
+| AWS::WAFv2::WebACL | `CreateWebACL.CaptchaConfig` | CaptchaConfig | (documented) |  |
+| AWS::WAFv2::WebACL | `CreateWebACL.ChallengeConfig` | ChallengeConfig | (documented) |  |
+| AWS::WAFv2::WebACL | `CreateWebACL.TokenDomains` | TokenDomains | (documented) |  |
 
 ## Create operations
 
@@ -366,7 +450,7 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::CloudFormation::WaitCondition | none |  | resolved in-process; no AWS call |
 | AWS::CloudFormation::WaitConditionHandle | none |  | resolved in-process; no AWS call |
 | AWS::CloudFront::CloudFrontOriginAccessIdentity | auto | cloudfront:CreateCloudFrontOriginAccessIdentity |  |
-| AWS::CloudFront::Distribution | auto | cloudfront:CreateDistribution |  |
+| AWS::CloudFront::Distribution | auto | cloudfront:CreateDistribution, cloudfront:CreateDistributionWithTags | extra: the create when Tags are declared |
 | AWS::CloudFront::OriginAccessControl | auto | cloudfront:CreateOriginAccessControl |  |
 | AWS::CloudTrail::Trail | auto | cloudtrail:CreateTrail |  |
 | AWS::CloudWatch::Alarm | override | cloudwatch:PutMetricAlarm | SDK names the metric alarm |
@@ -376,7 +460,7 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::Cognito::UserPool | auto | cognito-identity-provider:CreateUserPool |  |
 | AWS::Connect::Instance | auto | connect:CreateInstance |  |
 | AWS::DLM::LifecyclePolicy | auto | dlm:CreateLifecyclePolicy |  |
-| AWS::DocDB::DBCluster | auto | docdb:CreateDBCluster |  |
+| AWS::DocDB::DBCluster | auto | docdb:CreateDBCluster, docdb:RestoreDBClusterFromSnapshot, docdb:RestoreDBClusterToPointInTime | extra: SnapshotIdentifier / RestoreType |
 | AWS::DocDB::DBInstance | auto | docdb:CreateDBInstance |  |
 | AWS::DocDB::DBSubnetGroup | auto | docdb:CreateDBSubnetGroup |  |
 | AWS::DynamoDB::GlobalTable | override | dynamodb:CreateTable | a global table is a table with replicas |
@@ -417,7 +501,7 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::Events::Archive | auto | eventbridge:CreateArchive |  |
 | AWS::Events::EventBus | auto | eventbridge:CreateEventBus |  |
 | AWS::Events::Rule | auto | eventbridge:PutRule |  |
-| AWS::FSx::FileSystem | auto | fsx:CreateFileSystem |  |
+| AWS::FSx::FileSystem | auto | fsx:CreateFileSystem, fsx:CreateFileSystemFromBackup | extra: BackupId |
 | AWS::Glue::Connection | auto | glue:CreateConnection |  |
 | AWS::Glue::Crawler | auto | glue:CreateCrawler |  |
 | AWS::Glue::Database | auto | glue:CreateDatabase |  |
@@ -454,12 +538,12 @@ property omitted; `Settled` names the issue that settled it.
 | AWS::Logs::DeliveryDestination | auto | cloudwatch-logs:PutDeliveryDestination |  |
 | AWS::Logs::DeliverySource | auto | cloudwatch-logs:PutDeliverySource |  |
 | AWS::Logs::LogGroup | auto | cloudwatch-logs:CreateLogGroup |  |
-| AWS::Neptune::DBCluster | auto | neptune:CreateDBCluster |  |
+| AWS::Neptune::DBCluster | auto | neptune:CreateDBCluster, neptune:RestoreDBClusterFromSnapshot, neptune:RestoreDBClusterToPointInTime | extra: SnapshotIdentifier / RestoreType |
 | AWS::Neptune::DBInstance | auto | neptune:CreateDBInstance |  |
 | AWS::Neptune::DBSubnetGroup | auto | neptune:CreateDBSubnetGroup |  |
 | AWS::Pipes::Pipe | auto | pipes:CreatePipe |  |
-| AWS::RDS::DBCluster | auto | rds:CreateDBCluster |  |
-| AWS::RDS::DBInstance | auto | rds:CreateDBInstance |  |
+| AWS::RDS::DBCluster | auto | rds:CreateDBCluster, rds:RestoreDBClusterFromSnapshot, rds:RestoreDBClusterToPointInTime | extra: SnapshotIdentifier / RestoreType |
+| AWS::RDS::DBInstance | auto | rds:CreateDBInstance, rds:CreateDBInstanceReadReplica, rds:RestoreDBInstanceFromDBSnapshot, rds:RestoreDBInstanceToPointInTime | extra: SourceDBInstanceIdentifier / DBSnapshotIdentifier / RestoreTime |
 | AWS::RDS::DBProxy | auto | rds:CreateDBProxy |  |
 | AWS::RDS::DBProxyEndpoint | auto | rds:CreateDBProxyEndpoint |  |
 | AWS::RDS::DBProxyTargetGroup | override | rds:RegisterDBProxyTargets | the default group exists; create registers targets |

@@ -8,9 +8,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   DEFAULT_VALUE_PHRASE,
+  createOperationsFor,
   buildReport,
   cfnDocumentedDefault,
-  createOperationsFor,
   loadInputShape,
   loadReport,
   renderMarkdown,
@@ -22,6 +22,14 @@ import {
 import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.ts';
 
 const repoRoot = join(import.meta.dirname, '..', '..', '..');
+
+/** {@link createOperationsFor} on synthetic units: no repo extras or follow-ups unless passed. */
+const ops = (
+  units: readonly ProviderUnit[],
+  overrides: Parameters<typeof createOperationsFor>[1] = new Map(),
+  extras: Parameters<typeof createOperationsFor>[2] = new Map(),
+  notCreate: Parameters<typeof createOperationsFor>[3] = new Map()
+) => createOperationsFor(units, overrides, extras, notCreate);
 
 /**
  * The sites no documentation settles: the provider sends nothing (or refuses
@@ -42,6 +50,7 @@ const UNMEASURED = [
   'AWS::Logs::DeliverySource PutDeliverySource.resourceArn',
   'AWS::Neptune::DBInstance CreateDBInstance.DBClusterIdentifier',
   'AWS::RDS::DBCluster CreateDBCluster.Engine',
+  'AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.Engine',
   'AWS::RDS::DBInstance CreateDBInstance.DBInstanceClass',
   'AWS::Route53::HostedZone CreateHostedZone.Name',
   'AWS::ServiceDiscovery::PrivateDnsNamespace CreatePrivateDnsNamespace.Vpc',
@@ -137,7 +146,7 @@ const SPEC = {
 
 function run(source: string, classification: ReadonlyMap<string, SiteClassification>) {
   const units = [unit(source, { CreateThing: 'svc' })];
-  const { mappings } = createOperationsFor(units, new Map());
+  const { mappings } = ops(units, new Map());
   return buildReport({
     units,
     mappings,
@@ -188,7 +197,7 @@ describe('buildReport verdicts', () => {
 
   it('a required member no CloudFormation property matches is a site, with no property', () => {
     const units = [unit('genName(logicalId)', { CreateThing: 'svc' })];
-    const { mappings } = createOperationsFor(units, new Map());
+    const { mappings } = ops(units, new Map());
     const { report, errors } = buildReport({
       units,
       mappings,
@@ -204,7 +213,7 @@ describe('buildReport verdicts', () => {
 
   it('a settled entry with no candidate is an ORPHAN', () => {
     const units = [unit('genName(logicalId)', { CreateThing: 'svc' })];
-    const { mappings } = createOperationsFor(units, new Map());
+    const { mappings } = ops(units, new Map());
     const { errors } = buildReport({
       units,
       mappings,
@@ -224,7 +233,7 @@ describe('buildReport verdicts', () => {
         sendSources: new Map([['CreateThing', 'const name = properties.Name;']]),
       },
     ];
-    const { mappings } = createOperationsFor(units, new Map());
+    const { mappings } = ops(units, new Map());
     const { errors } = buildReport({
       units,
       mappings,
@@ -240,14 +249,14 @@ describe('buildReport verdicts', () => {
   it('an SDK-optional member with a documented CloudFormation default is a candidate', () => {
     const { report } = run('genName(logicalId)', ROW);
     expect(report.candidates.map((c) => [c.member, c.cfnDefault])).toEqual([
-      ['Mode', 'The default is `fast`.'],
+      ['Mode', 'fast'],
     ]);
   });
 });
 
 describe('createOperationsFor verdicts', () => {
   it('finds <Verb><Resource>, plural included', () => {
-    const { mappings, errors } = createOperationsFor(
+    const { mappings, errors } = ops(
       [unit('', { RunThings: 'svc', DescribeThing: 'svc' })],
       new Map()
     );
@@ -256,12 +265,12 @@ describe('createOperationsFor verdicts', () => {
   });
 
   it('a type with no create operation and no override fails', () => {
-    const { errors } = createOperationsFor([unit('', { DescribeThing: 'svc' })], new Map());
+    const { errors } = ops([unit('', { DescribeThing: 'svc' })], new Map());
     expect(errors).toEqual([expect.stringMatching(/no create operation found/)]);
   });
 
   it('an override naming an operation the unit does not send fails', () => {
-    const { errors } = createOperationsFor(
+    const { errors } = ops(
       [unit('', { MakeThing: 'svc' })],
       new Map([['AWS::Svc::Thing', { operations: ['MakeOtherThing'], reason: 'r' }]])
     );
@@ -269,7 +278,7 @@ describe('createOperationsFor verdicts', () => {
   });
 
   it('an override the automatic rule makes redundant fails', () => {
-    const { errors } = createOperationsFor(
+    const { errors } = ops(
       [unit('', { CreateThing: 'svc' })],
       new Map([['AWS::Svc::Thing', { operations: ['CreateThing'], reason: 'r' }]])
     );
@@ -277,15 +286,18 @@ describe('createOperationsFor verdicts', () => {
   });
 
   it('a no-create-call override on a unit that sends one fails', () => {
-    const { errors } = createOperationsFor(
+    const { errors } = ops(
       [unit('', { CreateThing: 'svc' })],
       new Map([['AWS::Svc::Thing', { none: 'r' }]])
     );
-    expect(errors).toEqual([expect.stringMatching(/says no create call/)]);
+    expect(errors).toEqual([
+      expect.stringMatching(/says no create call/),
+      expect.stringMatching(/sends CreateThing, which no create mapping names/),
+    ]);
   });
 
   it('an override for a type no provider serves fails', () => {
-    const { errors } = createOperationsFor(
+    const { errors } = ops(
       [unit('', { CreateThing: 'svc' })],
       new Map([['AWS::Svc::Other', { none: 'r' }]])
     );
@@ -295,12 +307,20 @@ describe('createOperationsFor verdicts', () => {
 
 describe('cfnDocumentedDefault', () => {
   it.each([
-    ['The default is false.', 'The default is false.'],
-    ['Size. Default: `0` seconds', 'Default: `0` seconds'],
-    ['If you do not specify a value, the default is 7.', 'If you do not specify a value, the default is 7.'],
-    ['For new services, if a desired count is not specified, a default value of `1` is used.', 'For new services, if a desired count is not specified, a default value of `1` is used.'],
-  ])('%j states a default', (doc, sentence) => {
-    expect(cfnDocumentedDefault({ documentation: doc })).toBe(sentence);
+    ['The default is false.', 'false'],
+    ['Size. Default: `0` seconds', '0'],
+    ['If you do not specify a value, the default is 7.', '7'],
+    ['For new services, if a desired count is not specified, a default value of `1` is used.', '1'],
+    ['If not specified, the default is `PROVISIONED` .', 'PROVISIONED'],
+    ['If you omit this, the default event bus is used.', '(documented)'],
+  ])('%j states %j', (doc, value) => {
+    expect(cfnDocumentedDefault({ documentation: doc })).toBe(value);
+  });
+
+  it('a reworded sentence with the same value keeps the same cell', () => {
+    expect(cfnDocumentedDefault({ documentation: 'Defaults to `1`.' })).toBe(
+      cfnDocumentedDefault({ documentation: 'If omitted, the default value is `1` for new services.' })
+    );
   });
 
   it.each([
@@ -312,9 +332,52 @@ describe('cfnDocumentedDefault', () => {
     expect(cfnDocumentedDefault({ documentation: doc })).toBeNull();
   });
 
-  it('a schema defaultValue wins over the documentation', () => {
-    expect(cfnDocumentedDefault({ defaultValue: false, documentation: 'The default is true.' })).toBe(
-      'defaultValue false'
-    );
+  it('a schema defaultValue wins over the documentation, a JSON string unquoted', () => {
+    expect(cfnDocumentedDefault({ defaultValue: false, documentation: 'The default is true.' })).toBe('false');
+    expect(cfnDocumentedDefault({ defaultValue: '"LATEST"' })).toBe('LATEST');
+  });
+});
+
+describe('create paths beyond the main operation (extra operations)', () => {
+  const sends = { CreateThing: 'svc', RestoreThingFromSnapshot: 'svc' };
+  const restoreShape: InputShape = { name: 'RestoreThingRequest', members: ['Name', 'SnapshotId'], required: ['Name', 'SnapshotId'] };
+  const extras = new Map([['AWS::Svc::Thing', { operations: ['RestoreThingFromSnapshot'], reason: 'r' }]]);
+
+  it("an extra operation's required member is a site, UNMAPPED until classified", () => {
+    const units = [unit('genName(logicalId)', sends)];
+    const { mappings, errors: mapErrors } = ops(units, new Map(), extras, new Map());
+    expect(mapErrors).toEqual([]);
+    const { errors } = buildReport({
+      units,
+      mappings,
+      shape: (_c, op) => (op === 'RestoreThingFromSnapshot' ? restoreShape : SHAPE),
+      schema: () => SCHEMA,
+      spec: SPEC,
+      classification: new Map([
+        ...ROW,
+        ['AWS::Svc::Thing RestoreThingFromSnapshot.Name', { kind: 'derived', evidence: 'genName(logicalId)', note: '' }],
+      ]),
+      settled: new Map(),
+    });
+    expect(errors).toEqual([expect.stringMatching(/^UNMAPPED AWS::Svc::Thing RestoreThingFromSnapshot\.SnapshotId /)]);
+  });
+
+  it('a create-verb send no mapping names fails', () => {
+    const { errors } = ops([unit('', sends)], new Map(), new Map(), new Map());
+    expect(errors).toEqual([expect.stringMatching(/sends RestoreThingFromSnapshot, which no create mapping names/)]);
+  });
+
+  it('a declared follow-up passes; one no provider sends is stale', () => {
+    expect(
+      ops([unit('', sends)], new Map(), new Map(), new Map([['RestoreThingFromSnapshot', 'f']])).errors
+    ).toEqual([]);
+    expect(
+      ops([unit('', { CreateThing: 'svc' })], new Map(), new Map(), new Map([['CreateGone', 'f']])).errors
+    ).toEqual([expect.stringMatching(/^NOT_A_CREATE_PATH CreateGone: no provider sends it/)]);
+  });
+
+  it('an extra operation the unit does not send fails', () => {
+    const { errors } = ops([unit('', { CreateThing: 'svc' })], new Map(), extras, new Map());
+    expect(errors).toEqual([expect.stringMatching(/extra create operation RestoreThingFromSnapshot, which .* no longer sends/)]);
   });
 });

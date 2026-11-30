@@ -81,7 +81,7 @@ export async function workflowCreate(
   // go-to-k/cdkd#7366: `Name` is optional; CloudFormation generates one, as
   // the sibling Job / Crawler / Trigger do.
   const name =
-    (properties['Name'] as string | undefined) ||
+    (properties['Name'] as string | undefined) ??
     generatedNameFor('AWS::Glue::Workflow', logicalId);
 
   // Glue Workflow Tags may arrive as a CFn tag map OR a `{Key,Value}[]` list;

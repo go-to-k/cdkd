@@ -3,15 +3,15 @@
   "summary": {
     "types": 151,
     "typesWithoutCreateCall": 5,
-    "createOperations": 151,
-    "requiredMembersCfnRequired": 173,
-    "sites": 116,
-    "constant": 10,
-    "derived": 69,
+    "createOperations": 162,
+    "requiredMembersCfnRequired": 174,
+    "sites": 135,
+    "constant": 12,
+    "derived": 85,
     "cfnRequired": 22,
-    "unmeasured": 15,
+    "unmeasured": 16,
     "unmapped": 0,
-    "candidates": 182
+    "candidates": 247
   },
   "types": [
     {
@@ -353,9 +353,13 @@
         {
           "client": "cloudfront",
           "operation": "CreateDistribution"
+        },
+        {
+          "client": "cloudfront",
+          "operation": "CreateDistributionWithTags"
         }
       ],
-      "note": ""
+      "note": "extra: the create when Tags are declared"
     },
     {
       "type": "AWS::CloudFront::OriginAccessControl",
@@ -473,9 +477,17 @@
         {
           "client": "docdb",
           "operation": "CreateDBCluster"
+        },
+        {
+          "client": "docdb",
+          "operation": "RestoreDBClusterFromSnapshot"
+        },
+        {
+          "client": "docdb",
+          "operation": "RestoreDBClusterToPointInTime"
         }
       ],
-      "note": ""
+      "note": "extra: SnapshotIdentifier / RestoreType"
     },
     {
       "type": "AWS::DocDB::DBInstance",
@@ -969,9 +981,13 @@
         {
           "client": "fsx",
           "operation": "CreateFileSystem"
+        },
+        {
+          "client": "fsx",
+          "operation": "CreateFileSystemFromBackup"
         }
       ],
-      "note": ""
+      "note": "extra: BackupId"
     },
     {
       "type": "AWS::Glue::Connection",
@@ -1421,9 +1437,17 @@
         {
           "client": "neptune",
           "operation": "CreateDBCluster"
+        },
+        {
+          "client": "neptune",
+          "operation": "RestoreDBClusterFromSnapshot"
+        },
+        {
+          "client": "neptune",
+          "operation": "RestoreDBClusterToPointInTime"
         }
       ],
-      "note": ""
+      "note": "extra: SnapshotIdentifier / RestoreType"
     },
     {
       "type": "AWS::Neptune::DBInstance",
@@ -1469,9 +1493,17 @@
         {
           "client": "rds",
           "operation": "CreateDBCluster"
+        },
+        {
+          "client": "rds",
+          "operation": "RestoreDBClusterFromSnapshot"
+        },
+        {
+          "client": "rds",
+          "operation": "RestoreDBClusterToPointInTime"
         }
       ],
-      "note": ""
+      "note": "extra: SnapshotIdentifier / RestoreType"
     },
     {
       "type": "AWS::RDS::DBInstance",
@@ -1481,9 +1513,21 @@
         {
           "client": "rds",
           "operation": "CreateDBInstance"
+        },
+        {
+          "client": "rds",
+          "operation": "CreateDBInstanceReadReplica"
+        },
+        {
+          "client": "rds",
+          "operation": "RestoreDBInstanceFromDBSnapshot"
+        },
+        {
+          "client": "rds",
+          "operation": "RestoreDBInstanceToPointInTime"
         }
       ],
-      "note": ""
+      "note": "extra: SourceDBInstanceIdentifier / DBSnapshotIdentifier / RestoreTime"
     },
     {
       "type": "AWS::RDS::DBProxy",
@@ -1967,6 +2011,17 @@
       "note": "the deploying account"
     },
     {
+      "key": "AWS::CloudFront::Distribution CreateDistributionWithTags.DistributionConfigWithTags",
+      "type": "AWS::CloudFront::Distribution",
+      "unit": "src/provisioning/providers/cloudfront-distribution-provider.ts",
+      "operation": "CreateDistributionWithTags",
+      "member": "DistributionConfigWithTags",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "DistributionConfigWithTags: { DistributionConfig: sdkConfig",
+      "note": "wraps the CFn-required DistributionConfig and the declared Tags"
+    },
+    {
       "key": "AWS::CloudTrail::Trail CreateTrail.Name",
       "type": "AWS::CloudTrail::Trail",
       "unit": "src/provisioning/providers/cloudtrail-provider.ts",
@@ -2086,6 +2141,61 @@
       "classification": "constant",
       "evidence": "Engine: 'docdb'",
       "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "const sharedInput = { DBClusterIdentifier: dbClusterIdentifier,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.Engine",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "Engine",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "Engine: 'docdb'",
+      "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "SnapshotIdentifier",
+      "cfnProperty": "SnapshotIdentifier",
+      "classification": "derived",
+      "evidence": "SnapshotIdentifier: restore.snapshotIdentifier",
+      "note": "the path runs only when SnapshotIdentifier is set"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "const sharedInput = { DBClusterIdentifier: dbClusterIdentifier,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.SourceDBClusterIdentifier",
+      "type": "AWS::DocDB::DBCluster",
+      "unit": "src/provisioning/providers/docdb-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "SourceDBClusterIdentifier",
+      "cfnProperty": "SourceDBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "SourceDBClusterIdentifier: restore.sourceDBClusterIdentifier",
+      "note": "the path runs only when SourceDBClusterIdentifier is set"
     },
     {
       "key": "AWS::DocDB::DBInstance CreateDBInstance.DBInstanceIdentifier",
@@ -2407,6 +2517,17 @@
       "note": "a generated physical name when the template names none"
     },
     {
+      "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.BackupId",
+      "type": "AWS::FSx::FileSystem",
+      "unit": "src/provisioning/providers/fsx-filesystem-provider.ts",
+      "operation": "CreateFileSystemFromBackup",
+      "member": "BackupId",
+      "cfnProperty": "BackupId",
+      "classification": "derived",
+      "evidence": "BackupId: backupId",
+      "note": "the path runs only when BackupId is set"
+    },
+    {
       "key": "AWS::Glue::Crawler CreateCrawler.Name",
       "type": "AWS::Glue::Crawler",
       "unit": "src/provisioning/providers/glue-provider.ts",
@@ -2682,6 +2803,61 @@
       "note": "the only engine of the type"
     },
     {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "const restoreInput = { ...sharedInput,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.Engine",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "Engine",
+      "cfnProperty": null,
+      "classification": "constant",
+      "evidence": "Engine: 'neptune'",
+      "note": "the only engine of the type"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "SnapshotIdentifier",
+      "cfnProperty": "SnapshotIdentifier",
+      "classification": "derived",
+      "evidence": "SnapshotIdentifier: restore.snapshotIdentifier",
+      "note": "the path runs only when SnapshotIdentifier is set"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "const restoreInput = { ...sharedInput,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterToPointInTime.SourceDBClusterIdentifier",
+      "type": "AWS::Neptune::DBCluster",
+      "unit": "src/provisioning/providers/neptune-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "SourceDBClusterIdentifier",
+      "cfnProperty": "SourceDBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "SourceDBClusterIdentifier: restore.sourceDBClusterIdentifier",
+      "note": "the path runs only when SourceDBClusterIdentifier is set"
+    },
+    {
       "key": "AWS::Neptune::DBInstance CreateDBInstance.DBClusterIdentifier",
       "type": "AWS::Neptune::DBInstance",
       "unit": "src/provisioning/providers/neptune-provider.ts",
@@ -2759,6 +2935,50 @@
       "note": "cdkd sends none outside a restore; the CFn schema leaves it optional for the restore paths"
     },
     {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "DBClusterIdentifier: dbClusterIdentifier, SnapshotIdentifier: restore.snapshotIdentifier,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.Engine",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "Engine",
+      "cfnProperty": "Engine",
+      "classification": "unmeasured",
+      "evidence": "Engine: string('Engine'),",
+      "note": "cdkd sends none when Engine is omitted; the RDS API requires it for a snapshot restore"
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "SnapshotIdentifier",
+      "cfnProperty": "SnapshotIdentifier",
+      "classification": "derived",
+      "evidence": "SnapshotIdentifier: restore.snapshotIdentifier",
+      "note": "the path runs only when SnapshotIdentifier is set"
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier",
+      "type": "AWS::RDS::DBCluster",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "DBClusterIdentifier",
+      "cfnProperty": "DBClusterIdentifier",
+      "classification": "derived",
+      "evidence": "pointInTimeRestoreInput( properties, restore, dbClusterIdentifier,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
       "key": "AWS::RDS::DBInstance CreateDBInstance.DBInstanceClass",
       "type": "AWS::RDS::DBInstance",
       "unit": "src/provisioning/providers/rds-provider.ts",
@@ -2790,6 +3010,39 @@
       "classification": "cfn-required",
       "evidence": "Engine: properties['Engine'] as string,",
       "note": "CFn: \"This property is required when creating a DB instance\""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.DBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "DBInstanceIdentifier",
+      "cfnProperty": "DBInstanceIdentifier",
+      "classification": "derived",
+      "evidence": "identifier: dbInstanceIdentifier, source: replicaSource,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBInstanceIdentifier",
+      "cfnProperty": "DBInstanceIdentifier",
+      "classification": "derived",
+      "evidence": "identifier: dbInstanceIdentifier, restore: snapshotRestore,",
+      "note": "the create's generated name when the template names none"
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.TargetDBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "unit": "src/provisioning/providers/rds-provider.ts",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "TargetDBInstanceIdentifier",
+      "cfnProperty": null,
+      "classification": "derived",
+      "evidence": "identifier: dbInstanceIdentifier, restore: pointInTime,",
+      "note": "the create's generated name when the template names none"
     },
     {
       "key": "AWS::RDS::DBSubnetGroup CreateDBSubnetGroup.DBSubnetGroupName",
@@ -3107,7 +3360,7 @@
       "operation": "CreateAuthorizer",
       "member": "authorizerResultTtlInSeconds",
       "cfnProperty": "AuthorizerResultTtlInSeconds",
-      "cfnDefault": "If this field is not set, the default value is 300.",
+      "cfnDefault": "300",
       "settled": ""
     },
     {
@@ -3116,7 +3369,7 @@
       "operation": "CreateRestApi",
       "member": "binaryMediaTypes",
       "cfnProperty": "BinaryMediaTypes",
-      "cfnDefault": "By default, the RestApi supports only UTF-8-encoded text payloads.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3125,7 +3378,7 @@
       "operation": "ImportRestApi",
       "member": "failOnWarnings",
       "cfnProperty": "FailOnWarnings",
-      "cfnDefault": "The default value is `false` .",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3134,7 +3387,7 @@
       "operation": "PutRestApi",
       "member": "failOnWarnings",
       "cfnProperty": "FailOnWarnings",
-      "cfnDefault": "The default value is `false` .",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3143,7 +3396,7 @@
       "operation": "PutRestApi",
       "member": "mode",
       "cfnProperty": "Mode",
-      "cfnDefault": "If you don't specify this property, a default value is chosen.",
+      "cfnDefault": "chosen",
       "settled": ""
     },
     {
@@ -3152,7 +3405,7 @@
       "operation": "CreateApi",
       "member": "RouteKey",
       "cfnProperty": "RouteKey",
-      "cfnDefault": "If you don't specify a `routeKey` , a default route of `$default` is created.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3161,7 +3414,7 @@
       "operation": "CreateApi",
       "member": "RouteSelectionExpression",
       "cfnProperty": "RouteSelectionExpression",
-      "cfnDefault": "If not provided, this will be the default for HTTP APIs.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3170,7 +3423,7 @@
       "operation": "CreateAuthorizer",
       "member": "EnableSimpleResponses",
       "cfnProperty": "EnableSimpleResponses",
-      "cfnDefault": "By default, a Lambda authorizer must return an IAM policy.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3179,7 +3432,7 @@
       "operation": "CreateIntegration",
       "member": "ConnectionType",
       "cfnProperty": "ConnectionType",
-      "cfnDefault": "The default value is `INTERNET` .",
+      "cfnDefault": "INTERNET",
       "settled": ""
     },
     {
@@ -3188,7 +3441,7 @@
       "operation": "CreateStage",
       "member": "AutoDeploy",
       "cfnProperty": "AutoDeploy",
-      "cfnDefault": "The default value is `false` .",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3197,7 +3450,7 @@
       "operation": "CreateGraphqlApi",
       "member": "introspectionConfig",
       "cfnProperty": "IntrospectionConfig",
-      "cfnDefault": "If no value is provided, the introspection configuration will be set to `ENABLED` by default.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3206,7 +3459,7 @@
       "operation": "CreateGraphqlApi",
       "member": "queryDepthLimit",
       "cfnProperty": "QueryDepthLimit",
-      "cfnDefault": "The default value is `0` (or unspecified), which indicates there's no depth limit.",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -3215,7 +3468,7 @@
       "operation": "CreateGraphqlApi",
       "member": "resolverCountLimit",
       "cfnProperty": "ResolverCountLimit",
-      "cfnDefault": "The default value is `0` (or unspecified), which will set the limit to `10000` .",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -3224,7 +3477,7 @@
       "operation": "CreateGraphqlApi",
       "member": "visibility",
       "cfnProperty": "Visibility",
-      "cfnDefault": "By default, the scope is set to `Global` if no value is provided.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3233,7 +3486,7 @@
       "operation": "CreateResolver",
       "member": "kind",
       "cfnProperty": "Kind",
-      "cfnDefault": "A UNIT resolver is the default resolver type.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3242,7 +3495,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "DefaultInstanceWarmup",
       "cfnProperty": "DefaultInstanceWarmup",
-      "cfnDefault": "Default: None",
+      "cfnDefault": "None",
       "settled": ""
     },
     {
@@ -3251,7 +3504,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "DesiredCapacity",
       "cfnProperty": "DesiredCapacity",
-      "cfnDefault": "If you do not specify a desired capacity when creating the stack, the default is the minimum size of the group.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3260,7 +3513,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "HealthCheckGracePeriod",
       "cfnProperty": "HealthCheckGracePeriod",
-      "cfnDefault": "Default: `0` seconds",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -3269,7 +3522,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "HealthCheckType",
       "cfnProperty": "HealthCheckType",
-      "cfnDefault": "`EC2` is the default health check and cannot be disabled.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3278,7 +3531,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "LaunchConfigurationName",
       "cfnProperty": "LaunchConfigurationName",
-      "cfnDefault": "Required only if you don't specify `LaunchTemplate` , `MixedInstancesPolicy` , or `InstanceId` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3287,7 +3540,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "LaunchTemplate",
       "cfnProperty": "LaunchTemplate",
-      "cfnDefault": "If you omit this property, you must specify `MixedInstancesPolicy` , `LaunchConfigurationName` , or `InstanceId` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3296,7 +3549,7 @@
       "operation": "CreateAutoScalingGroup",
       "member": "MaxInstanceLifetime",
       "cfnProperty": "MaxInstanceLifetime",
-      "cfnDefault": "The default is null.",
+      "cfnDefault": "null",
       "settled": ""
     },
     {
@@ -3305,7 +3558,7 @@
       "operation": "RequestCertificate",
       "member": "CertificateAuthorityArn",
       "cfnProperty": "CertificateAuthorityArn",
-      "cfnDefault": "If you do not provide an ARN and you are trying to request a private certificate, ACM will attempt to issue a public certificate.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3314,7 +3567,7 @@
       "operation": "RequestCertificate",
       "member": "KeyAlgorithm",
       "cfnProperty": "KeyAlgorithm",
-      "cfnDefault": "RSA is the default key algorithm for ACM certificates.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3323,7 +3576,7 @@
       "operation": "RequestCertificate",
       "member": "ValidationMethod",
       "cfnProperty": "ValidationMethod",
-      "cfnDefault": "If not specified, this property defaults to email validation.",
+      "cfnDefault": "email",
       "settled": ""
     },
     {
@@ -3332,7 +3585,7 @@
       "operation": "CreateTrail",
       "member": "EnableLogFileValidation",
       "cfnProperty": "EnableLogFileValidation",
-      "cfnDefault": "The default is false.",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3341,7 +3594,7 @@
       "operation": "CreateTrail",
       "member": "IsMultiRegionTrail",
       "cfnProperty": "IsMultiRegionTrail",
-      "cfnDefault": "The default is false.",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3350,7 +3603,7 @@
       "operation": "CreateTrail",
       "member": "IsOrganizationTrail",
       "cfnProperty": "IsOrganizationTrail",
-      "cfnDefault": "The default is false, and cannot be true unless the call is made on behalf of an AWS account that is the management account for an organization in AWS Organi...",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3359,7 +3612,7 @@
       "operation": "CreateTrail",
       "member": "RecursiveLogging",
       "cfnProperty": "RecursiveLogging",
-      "cfnDefault": "The default is true.",
+      "cfnDefault": "true",
       "settled": ""
     },
     {
@@ -3368,7 +3621,7 @@
       "operation": "PutMetricAlarm",
       "member": "ActionsEnabled",
       "cfnProperty": "ActionsEnabled",
-      "cfnDefault": "defaultValue true",
+      "cfnDefault": "true",
       "settled": ""
     },
     {
@@ -3377,7 +3630,7 @@
       "operation": "PutMetricAlarm",
       "member": "DatapointsToAlarm",
       "cfnProperty": "DatapointsToAlarm",
-      "cfnDefault": "If you omit this parameter, CloudWatch uses the same value here that you set for `EvaluationPeriods` , and the alarm goes to alarm state if that many consecu...",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3386,7 +3639,7 @@
       "operation": "PutMetricAlarm",
       "member": "EvaluationWindow",
       "cfnProperty": "EvaluationWindow",
-      "cfnDefault": "If you don't set ``EvaluationWindow``, the alarm uses a ``SlidingWindow`` by default.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3395,7 +3648,7 @@
       "operation": "PutMetricAlarm",
       "member": "TreatMissingData",
       "cfnProperty": "TreatMissingData",
-      "cfnDefault": "If you omit this parameter, the default behavior of `missing` is used.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3404,7 +3657,7 @@
       "operation": "CreateProject",
       "member": "encryptionKey",
       "cfnProperty": "EncryptionKey",
-      "cfnDefault": "If you don't specify a value, CodeBuild uses the managed CMK for Amazon Simple Storage Service (Amazon S3).",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3413,7 +3666,7 @@
       "operation": "CreateProject",
       "member": "sourceVersion",
       "cfnProperty": "SourceVersion",
-      "cfnDefault": "If not specified, the latest version is used.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3422,7 +3675,7 @@
       "operation": "CreateProject",
       "member": "timeoutInMinutes",
       "cfnProperty": "TimeoutInMinutes",
-      "cfnDefault": "The default is 60 minutes.",
+      "cfnDefault": "60",
       "settled": ""
     },
     {
@@ -3431,7 +3684,7 @@
       "operation": "CreateUserPool",
       "member": "UserPoolTier",
       "cfnProperty": "UserPoolTier",
-      "cfnDefault": "Defaults to `ESSENTIALS` .",
+      "cfnDefault": "ESSENTIALS",
       "settled": ""
     },
     {
@@ -3440,7 +3693,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "CopyTags",
       "cfnProperty": "CopyTags",
-      "cfnDefault": "If you do not specify a value, the default is `false` .",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3449,7 +3702,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "CreateInterval",
       "cfnProperty": "CreateInterval",
-      "cfnDefault": "If you do not specify a value, the default is 1.",
+      "cfnDefault": "1",
       "settled": ""
     },
     {
@@ -3458,7 +3711,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "CrossRegionCopyTargets",
       "cfnProperty": "CrossRegionCopyTargets",
-      "cfnDefault": "If you do not want to create cross-Region copies, omit this parameter.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3467,7 +3720,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "ExtendDeletion",
       "cfnProperty": "ExtendDeletion",
-      "cfnDefault": "If you do not specify a value, the default is `false` .",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3476,7 +3729,7 @@
       "operation": "CreateLifecyclePolicy",
       "member": "RetainInterval",
       "cfnProperty": "RetainInterval",
-      "cfnDefault": "If you do not specify a value, the default is 7.",
+      "cfnDefault": "7",
       "settled": ""
     },
     {
@@ -3485,7 +3738,7 @@
       "operation": "CreateDBCluster",
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
-      "cfnDefault": "Default: 1 Constraints: - Must be a value from 1 to 35.",
+      "cfnDefault": "1",
       "settled": ""
     },
     {
@@ -3494,7 +3747,7 @@
       "operation": "CreateDBCluster",
       "member": "CopyTagsToSnapshot",
       "cfnProperty": "CopyTagsToSnapshot",
-      "cfnDefault": "The default is `false` .",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3503,7 +3756,7 @@
       "operation": "CreateDBCluster",
       "member": "EngineVersion",
       "cfnProperty": "EngineVersion",
-      "cfnDefault": "The `--engine-version` will default to the latest major engine version.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3512,7 +3765,7 @@
       "operation": "CreateDBCluster",
       "member": "MasterUserSecretKmsKeyId",
       "cfnProperty": "MasterUserSecretKmsKeyId",
-      "cfnDefault": "If you don't specify `MasterUserSecretKmsKeyId` , then the `aws/secretsmanager` KMS key is used to encrypt the secret.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3521,7 +3774,7 @@
       "operation": "CreateDBCluster",
       "member": "PreferredBackupWindow",
       "cfnProperty": "PreferredBackupWindow",
-      "cfnDefault": "The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3530,7 +3783,7 @@
       "operation": "CreateDBCluster",
       "member": "PreferredMaintenanceWindow",
       "cfnProperty": "PreferredMaintenanceWindow",
-      "cfnDefault": "Format: `ddd:hh24:mi-ddd:hh24:mi` The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region , occurring on a rand...",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3539,7 +3792,70 @@
       "operation": "CreateDBCluster",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "Valid values for storage type - `standard | iopt1` Default value is `standard` > When you create an Amazon DocumentDB cluster with the storage type set to `i...",
+      "cfnDefault": "standard",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.CopyTagsToSnapshot",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "false",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.EngineVersion",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "EngineVersion",
+      "cfnProperty": "EngineVersion",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.StorageType",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "standard",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.CopyTagsToSnapshot",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "false",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.RestoreType",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "RestoreType",
+      "cfnProperty": "RestoreType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.StorageType",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "standard",
+      "settled": ""
+    },
+    {
+      "key": "AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.UseLatestRestorableTime",
+      "type": "AWS::DocDB::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "UseLatestRestorableTime",
+      "cfnProperty": "UseLatestRestorableTime",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3548,7 +3864,7 @@
       "operation": "CreateDBInstance",
       "member": "AutoMinorVersionUpgrade",
       "cfnProperty": "AutoMinorVersionUpgrade",
-      "cfnDefault": "Default: `false`",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3557,7 +3873,7 @@
       "operation": "CreateDBInstance",
       "member": "AvailabilityZone",
       "cfnProperty": "AvailabilityZone",
-      "cfnDefault": "Default: A random, system-chosen Availability Zone in the endpoint's AWS Region .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3566,7 +3882,7 @@
       "operation": "CreateDBInstance",
       "member": "PreferredMaintenanceWindow",
       "cfnProperty": "PreferredMaintenanceWindow",
-      "cfnDefault": "Format: `ddd:hh24:mi-ddd:hh24:mi` The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region , occurring on a rand...",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3575,7 +3891,7 @@
       "operation": "CreateTable",
       "member": "BillingMode",
       "cfnProperty": "BillingMode",
-      "cfnDefault": "The default value of this property is `PROVISIONED` .",
+      "cfnDefault": "PROVISIONED",
       "settled": ""
     },
     {
@@ -3584,7 +3900,7 @@
       "operation": "CreateTable",
       "member": "BillingMode",
       "cfnProperty": "BillingMode",
-      "cfnDefault": "If not specified, the default is `PROVISIONED` .",
+      "cfnDefault": "PROVISIONED",
       "settled": ""
     },
     {
@@ -3593,7 +3909,7 @@
       "operation": "RunInstances",
       "member": "BlockDeviceMappings",
       "cfnProperty": "BlockDeviceMappings",
-      "cfnDefault": "By default, the block devices specified in the block device mapping for the AMI are used.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3602,7 +3918,7 @@
       "operation": "RunInstances",
       "member": "CreditSpecification",
       "cfnProperty": "CreditSpecification",
-      "cfnDefault": "Default: `standard` (T2 instances) or `unlimited` (T3/T3a/T4g instances) For T3 instances with `host` tenancy, only `standard` is supported.",
+      "cfnDefault": "standard",
       "settled": ""
     },
     {
@@ -3611,7 +3927,7 @@
       "operation": "RunInstances",
       "member": "DisableApiTermination",
       "cfnProperty": "DisableApiTermination",
-      "cfnDefault": "The default is `false` , which means that you can terminate the instance using the Amazon EC2 console, command line tools, or API.",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3620,7 +3936,7 @@
       "operation": "RunInstances",
       "member": "EbsOptimized",
       "cfnProperty": "EbsOptimized",
-      "cfnDefault": "Default: `false`",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3629,7 +3945,7 @@
       "operation": "RunInstances",
       "member": "InstanceInitiatedShutdownBehavior",
       "cfnProperty": "InstanceInitiatedShutdownBehavior",
-      "cfnDefault": "Default: `stop`",
+      "cfnDefault": "stop",
       "settled": ""
     },
     {
@@ -3638,7 +3954,7 @@
       "operation": "RunInstances",
       "member": "KeyName",
       "cfnProperty": "KeyName",
-      "cfnDefault": "> If you do not specify a key pair, you can't connect to the instance unless you choose an AMI that is configured to allow users another way to log in.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3647,7 +3963,7 @@
       "operation": "RunInstances",
       "member": "SecurityGroups",
       "cfnProperty": "SecurityGroups",
-      "cfnDefault": "Default: Amazon EC2 uses the default security group.",
+      "cfnDefault": "Amazon",
       "settled": ""
     },
     {
@@ -3656,7 +3972,7 @@
       "operation": "CreateNatGateway",
       "member": "AvailabilityZoneAddresses",
       "cfnProperty": "AvailabilityZoneAddresses",
-      "cfnDefault": "If not specified, the NAT gateway will automatically expand to new AZs and associate EIPs upon detection of an elastic network interface.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3665,7 +3981,7 @@
       "operation": "CreateNatGateway",
       "member": "ConnectivityType",
       "cfnProperty": "ConnectivityType",
-      "cfnDefault": "The default is public connectivity.",
+      "cfnDefault": "public",
       "settled": ""
     },
     {
@@ -3674,7 +3990,7 @@
       "operation": "CreateNatGateway",
       "member": "PrivateIpAddress",
       "cfnProperty": "PrivateIpAddress",
-      "cfnDefault": "If you don't provide an address, a private IPv4 address will be automatically assigned.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3683,7 +3999,7 @@
       "operation": "CreateSecurityGroup",
       "member": "VpcId",
       "cfnProperty": "VpcId",
-      "cfnDefault": "If you do not specify a VPC, the default is to use the default VPC for the Region.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3692,7 +4008,7 @@
       "operation": "CreateVpcEndpoint",
       "member": "PrivateDnsEnabled",
       "cfnProperty": "PrivateDnsEnabled",
-      "cfnDefault": "Default: `false`",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3701,7 +4017,7 @@
       "operation": "CreateVpcEndpoint",
       "member": "SecurityGroupIds",
       "cfnProperty": "SecurityGroupIds",
-      "cfnDefault": "If this parameter is not specified, we use the default security group for the VPC.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3710,7 +4026,7 @@
       "operation": "CreateVpcEndpoint",
       "member": "VpcEndpointType",
       "cfnProperty": "VpcEndpointType",
-      "cfnDefault": "Default: Gateway",
+      "cfnDefault": "Gateway",
       "settled": ""
     },
     {
@@ -3719,7 +4035,7 @@
       "operation": "CreateCluster",
       "member": "clusterName",
       "cfnProperty": "ClusterName",
-      "cfnDefault": "If you don't specify a name, AWS CloudFormation generates a unique physical ID for the name.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3728,7 +4044,7 @@
       "operation": "CreateService",
       "member": "availabilityZoneRebalancing",
       "cfnProperty": "AvailabilityZoneRebalancing",
-      "cfnDefault": "defaultValue \"ENABLED\"",
+      "cfnDefault": "ENABLED",
       "settled": ""
     },
     {
@@ -3737,7 +4053,7 @@
       "operation": "CreateService",
       "member": "cluster",
       "cfnProperty": "Cluster",
-      "cfnDefault": "If you do not specify a cluster, the default cluster is assumed.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3746,7 +4062,7 @@
       "operation": "CreateService",
       "member": "desiredCount",
       "cfnProperty": "DesiredCount",
-      "cfnDefault": "For new services, if a desired count is not specified, a default value of `1` is used.",
+      "cfnDefault": "1",
       "settled": "#7365: sends 1 for a REPLICA service"
     },
     {
@@ -3755,7 +4071,7 @@
       "operation": "CreateService",
       "member": "healthCheckGracePeriodSeconds",
       "cfnProperty": "HealthCheckGracePeriodSeconds",
-      "cfnDefault": "If you do not specify a health check grace period value, the default value of 0 is used.",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -3764,7 +4080,7 @@
       "operation": "CreateService",
       "member": "platformVersion",
       "cfnProperty": "PlatformVersion",
-      "cfnDefault": "defaultValue \"LATEST\"",
+      "cfnDefault": "LATEST",
       "settled": ""
     },
     {
@@ -3773,7 +4089,7 @@
       "operation": "CreateService",
       "member": "propagateTags",
       "cfnProperty": "PropagateTags",
-      "cfnDefault": "If no value is specified, the tags aren't propagated.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3782,7 +4098,7 @@
       "operation": "CreateService",
       "member": "schedulingStrategy",
       "cfnProperty": "SchedulingStrategy",
-      "cfnDefault": "By default, the service scheduler spreads tasks across Availability Zones.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3791,7 +4107,7 @@
       "operation": "RegisterTaskDefinition",
       "member": "enableFaultInjection",
       "cfnProperty": "EnableFaultInjection",
-      "cfnDefault": "The default value is `false` .",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -3800,7 +4116,7 @@
       "operation": "RegisterTaskDefinition",
       "member": "ipcMode",
       "cfnProperty": "IpcMode",
-      "cfnDefault": "If no value is specified, then the IPC resource namespace sharing depends on the Docker daemon setting on the container instance.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3809,7 +4125,7 @@
       "operation": "RegisterTaskDefinition",
       "member": "networkMode",
       "cfnProperty": "NetworkMode",
-      "cfnDefault": "If no network mode is specified, the default is `bridge` .",
+      "cfnDefault": "bridge",
       "settled": ""
     },
     {
@@ -3818,7 +4134,7 @@
       "operation": "RegisterTaskDefinition",
       "member": "pidMode",
       "cfnProperty": "PidMode",
-      "cfnDefault": "If no value is specified, the The default is a private namespace for each container.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3827,7 +4143,7 @@
       "operation": "CreateFileSystem",
       "member": "Encrypted",
       "cfnProperty": "Encrypted",
-      "cfnDefault": "If you don't specify a KMS key , then the default KMS key for Amazon EFS , `/aws/elasticfilesystem` , is used to protect the encrypted file system.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3836,7 +4152,7 @@
       "operation": "CreateFileSystem",
       "member": "KmsKeyId",
       "cfnProperty": "KmsKeyId",
-      "cfnDefault": "If this parameter is not specified, the default KMS key for Amazon EFS is used.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3845,7 +4161,7 @@
       "operation": "CreateFileSystem",
       "member": "PerformanceMode",
       "cfnProperty": "PerformanceMode",
-      "cfnDefault": "Default is `generalPurpose` .",
+      "cfnDefault": "generalPurpose",
       "settled": ""
     },
     {
@@ -3854,7 +4170,7 @@
       "operation": "CreateFileSystem",
       "member": "ThroughputMode",
       "cfnProperty": "ThroughputMode",
-      "cfnDefault": "Default is `bursting` .",
+      "cfnDefault": "bursting",
       "settled": ""
     },
     {
@@ -3863,7 +4179,7 @@
       "operation": "CreateMountTarget",
       "member": "IpAddress",
       "cfnProperty": "IpAddress",
-      "cfnDefault": "If you do not specify an `IpAddress` , then Amazon EFS selects an unused IP address from the subnet specified for `SubnetId` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3872,7 +4188,7 @@
       "operation": "CreateMountTarget",
       "member": "Ipv6Address",
       "cfnProperty": "Ipv6Address",
-      "cfnDefault": "If you do not specify an `Ipv6Address` , then Amazon EFS selects an unused IP address from the subnet specified for `SubnetId` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3881,7 +4197,7 @@
       "operation": "CreateCacheCluster",
       "member": "PreferredAvailabilityZone",
       "cfnProperty": "PreferredAvailabilityZone",
-      "cfnDefault": "Default: System chosen Availability Zone.",
+      "cfnDefault": "System",
       "settled": ""
     },
     {
@@ -3890,7 +4206,7 @@
       "operation": "CreateCacheCluster",
       "member": "PreferredAvailabilityZones",
       "cfnProperty": "PreferredAvailabilityZones",
-      "cfnDefault": "Default: System chosen Availability Zones.",
+      "cfnDefault": "System",
       "settled": ""
     },
     {
@@ -3899,7 +4215,7 @@
       "operation": "CreateCacheCluster",
       "member": "SnapshotRetentionLimit",
       "cfnProperty": "SnapshotRetentionLimit",
-      "cfnDefault": "Default: 0 (i.e., automatic backups are disabled for this cache cluster).",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -3908,7 +4224,7 @@
       "operation": "CreateCacheCluster",
       "member": "SnapshotWindow",
       "cfnProperty": "SnapshotWindow",
-      "cfnDefault": "Example: `05:00-09:00` If you do not specify this parameter, ElastiCache automatically chooses an appropriate time range.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3917,7 +4233,7 @@
       "operation": "CreateLoadBalancer",
       "member": "EnablePrefixForIpv6SourceNat",
       "cfnProperty": "EnablePrefixForIpv6SourceNat",
-      "cfnDefault": "The default value is `off` .",
+      "cfnDefault": "off",
       "settled": ""
     },
     {
@@ -3926,7 +4242,7 @@
       "operation": "CreateLoadBalancer",
       "member": "Scheme",
       "cfnProperty": "Scheme",
-      "cfnDefault": "The default is an Internet-facing load balancer.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -3935,7 +4251,7 @@
       "operation": "CreateLoadBalancer",
       "member": "Type",
       "cfnProperty": "Type",
-      "cfnDefault": "The default is `application` .",
+      "cfnDefault": "application",
       "settled": ""
     },
     {
@@ -3944,7 +4260,7 @@
       "operation": "CreateTargetGroup",
       "member": "HealthCheckIntervalSeconds",
       "cfnProperty": "HealthCheckIntervalSeconds",
-      "cfnDefault": "If the target group protocol is TCP, TLS, UDP, TCP_UDP, QUIC, TCP_QUIC, HTTP or HTTPS, the default is 30 seconds.",
+      "cfnDefault": "30",
       "settled": ""
     },
     {
@@ -3953,7 +4269,7 @@
       "operation": "CreateTargetGroup",
       "member": "HealthCheckPath",
       "cfnProperty": "HealthCheckPath",
-      "cfnDefault": "The default is /.",
+      "cfnDefault": "/",
       "settled": ""
     },
     {
@@ -3962,7 +4278,7 @@
       "operation": "CreateTargetGroup",
       "member": "HealthCheckPort",
       "cfnProperty": "HealthCheckPort",
-      "cfnDefault": "If the protocol is HTTP, HTTPS, TCP, TLS, UDP, TCP_UDP, QUIC, or TCP_QUIC the default is `traffic-port` , which is the port on which each target receives tra...",
+      "cfnDefault": "traffic-port",
       "settled": ""
     },
     {
@@ -3971,7 +4287,7 @@
       "operation": "CreateTargetGroup",
       "member": "HealthCheckProtocol",
       "cfnProperty": "HealthCheckProtocol",
-      "cfnDefault": "For Application Load Balancers, the default is HTTP.",
+      "cfnDefault": "HTTP",
       "settled": ""
     },
     {
@@ -3980,7 +4296,7 @@
       "operation": "CreateTargetGroup",
       "member": "HealthCheckTimeoutSeconds",
       "cfnProperty": "HealthCheckTimeoutSeconds",
-      "cfnDefault": "For target groups with a protocol of HTTP, the default is 6 seconds.",
+      "cfnDefault": "6",
       "settled": ""
     },
     {
@@ -3989,7 +4305,7 @@
       "operation": "CreateTargetGroup",
       "member": "HealthyThresholdCount",
       "cfnProperty": "HealthyThresholdCount",
-      "cfnDefault": "If the target group protocol is TCP, TCP_UDP, UDP, TLS, HTTP or HTTPS, the default is 5.",
+      "cfnDefault": "5",
       "settled": ""
     },
     {
@@ -3998,7 +4314,7 @@
       "operation": "CreateTargetGroup",
       "member": "IpAddressType",
       "cfnProperty": "IpAddressType",
-      "cfnDefault": "The default value is `ipv4` .",
+      "cfnDefault": "ipv4",
       "settled": ""
     },
     {
@@ -4007,7 +4323,7 @@
       "operation": "CreateTargetGroup",
       "member": "TargetType",
       "cfnProperty": "TargetType",
-      "cfnDefault": "This is the default value.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4016,7 +4332,7 @@
       "operation": "CreateTargetGroup",
       "member": "UnhealthyThresholdCount",
       "cfnProperty": "UnhealthyThresholdCount",
-      "cfnDefault": "If the target group protocol is TCP, TCP_UDP, UDP, TLS, QUIC, TCP_QUIC, HTTP or HTTPS, the default is 2.",
+      "cfnDefault": "2",
       "settled": ""
     },
     {
@@ -4025,7 +4341,7 @@
       "operation": "RunJobFlow",
       "member": "ScaleDownBehavior",
       "cfnProperty": "ScaleDownBehavior",
-      "cfnDefault": "This option is only available with Amazon EMR 5.1.0 and later and is the default for clusters created using that version.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4034,7 +4350,7 @@
       "operation": "RunJobFlow",
       "member": "StepConcurrencyLevel",
       "cfnProperty": "StepConcurrencyLevel",
-      "cfnDefault": "The default value is `1` .",
+      "cfnDefault": "1",
       "settled": ""
     },
     {
@@ -4043,7 +4359,7 @@
       "operation": "RunJobFlow",
       "member": "VisibleToAllUsers",
       "cfnProperty": "VisibleToAllUsers",
-      "cfnDefault": "However, for `AWS::EMR::Cluster` resources in CloudFormation, the default is `false` .",
+      "cfnDefault": "false",
       "settled": "#7366: not an instance; the EMR API ignores false (the SDK model: no longer supported, always true), so both routes create true"
     },
     {
@@ -4052,7 +4368,7 @@
       "operation": "CreateArchive",
       "member": "KmsKeyIdentifier",
       "cfnProperty": "KmsKeyIdentifier",
-      "cfnDefault": "If you do not specify a customer managed key identifier, EventBridge uses an AWS owned key to encrypt the archive.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4061,7 +4377,7 @@
       "operation": "CreateArchive",
       "member": "RetentionDays",
       "cfnProperty": "RetentionDays",
-      "cfnDefault": "Default value is 0.",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -4070,7 +4386,7 @@
       "operation": "CreateEventBus",
       "member": "KmsKeyIdentifier",
       "cfnProperty": "KmsKeyIdentifier",
-      "cfnDefault": "If you do not specify a customer managed key identifier, EventBridge uses an AWS owned key to encrypt events on the event bus.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4079,7 +4395,7 @@
       "operation": "PutRule",
       "member": "EventBusName",
       "cfnProperty": "EventBusName",
-      "cfnDefault": "If you omit this, the default event bus is used.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4088,7 +4404,7 @@
       "operation": "CreateFileSystem",
       "member": "FileSystemTypeVersion",
       "cfnProperty": "FileSystemTypeVersion",
-      "cfnDefault": "Default value is `2.10` , except for the following deployments: - Default value is `2.12` when `DeploymentType` is set to `PERSISTENT_2` without a metadata c...",
+      "cfnDefault": "2.10",
       "settled": ""
     },
     {
@@ -4097,7 +4413,25 @@
       "operation": "CreateFileSystem",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "Default value is `SSD` .",
+      "cfnDefault": "SSD",
+      "settled": ""
+    },
+    {
+      "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.FileSystemTypeVersion",
+      "type": "AWS::FSx::FileSystem",
+      "operation": "CreateFileSystemFromBackup",
+      "member": "FileSystemTypeVersion",
+      "cfnProperty": "FileSystemTypeVersion",
+      "cfnDefault": "2.10",
+      "settled": ""
+    },
+    {
+      "key": "AWS::FSx::FileSystem CreateFileSystemFromBackup.StorageType",
+      "type": "AWS::FSx::FileSystem",
+      "operation": "CreateFileSystemFromBackup",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "SSD",
       "settled": ""
     },
     {
@@ -4106,7 +4440,7 @@
       "operation": "CreateJob",
       "member": "GlueVersion",
       "cfnProperty": "GlueVersion",
-      "cfnDefault": "Jobs that are created without specifying a Glue version default to the latest Glue version available.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4115,7 +4449,7 @@
       "operation": "CreateJob",
       "member": "MaxCapacity",
       "cfnProperty": "MaxCapacity",
-      "cfnDefault": "The default is 0.0625 DPU.",
+      "cfnDefault": "0.0625",
       "settled": ""
     },
     {
@@ -4124,7 +4458,7 @@
       "operation": "CreateJob",
       "member": "Timeout",
       "cfnProperty": "Timeout",
-      "cfnDefault": "The default is 2,880 minutes (48 hours).",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4133,7 +4467,7 @@
       "operation": "CreateGroup",
       "member": "Path",
       "cfnProperty": "Path",
-      "cfnDefault": "If it is not included, it defaults to a slash (/).",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4142,7 +4476,7 @@
       "operation": "CreateInstanceProfile",
       "member": "Path",
       "cfnProperty": "Path",
-      "cfnDefault": "If it is not included, it defaults to a slash (/).",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4151,7 +4485,7 @@
       "operation": "CreatePolicy",
       "member": "Path",
       "cfnProperty": "Path",
-      "cfnDefault": "defaultValue \"/\"",
+      "cfnDefault": "/",
       "settled": ""
     },
     {
@@ -4160,7 +4494,7 @@
       "operation": "CreateRole",
       "member": "MaxSessionDuration",
       "cfnProperty": "MaxSessionDuration",
-      "cfnDefault": "If you do not specify a value for this setting, the default value of one hour is applied.",
+      "cfnDefault": "one",
       "settled": ""
     },
     {
@@ -4169,7 +4503,7 @@
       "operation": "CreateRole",
       "member": "Path",
       "cfnProperty": "Path",
-      "cfnDefault": "defaultValue \"/\"",
+      "cfnDefault": "/",
       "settled": ""
     },
     {
@@ -4178,7 +4512,7 @@
       "operation": "CreateUser",
       "member": "Path",
       "cfnProperty": "Path",
-      "cfnDefault": "If it is not included, it defaults to a slash (/).",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4187,7 +4521,7 @@
       "operation": "CreateDeliveryStream",
       "member": "Tags",
       "cfnProperty": "Tags",
-      "cfnDefault": "If you do not provide this permission, requests to create new Firehose streams with IAM resource tags will fail with an `AccessDeniedException` such as follo...",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4196,7 +4530,7 @@
       "operation": "CreateKey",
       "member": "BypassPolicyLockoutSafetyCheck",
       "cfnProperty": "BypassPolicyLockoutSafetyCheck",
-      "cfnDefault": "defaultValue false",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -4205,7 +4539,7 @@
       "operation": "CreateKey",
       "member": "KeySpec",
       "cfnProperty": "KeySpec",
-      "cfnDefault": "defaultValue \"SYMMETRIC_DEFAULT\"",
+      "cfnDefault": "SYMMETRIC_DEFAULT",
       "settled": ""
     },
     {
@@ -4214,7 +4548,7 @@
       "operation": "CreateKey",
       "member": "KeyUsage",
       "cfnProperty": "KeyUsage",
-      "cfnDefault": "defaultValue \"ENCRYPT_DECRYPT\"",
+      "cfnDefault": "ENCRYPT_DECRYPT",
       "settled": ""
     },
     {
@@ -4223,7 +4557,7 @@
       "operation": "CreateKey",
       "member": "MultiRegion",
       "cfnProperty": "MultiRegion",
-      "cfnDefault": "defaultValue false",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -4232,7 +4566,7 @@
       "operation": "CreateKey",
       "member": "Origin",
       "cfnProperty": "Origin",
-      "cfnDefault": "defaultValue \"AWS_KMS\"",
+      "cfnDefault": "AWS_KMS",
       "settled": ""
     },
     {
@@ -4241,7 +4575,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "BisectBatchOnFunctionError",
       "cfnProperty": "BisectBatchOnFunctionError",
-      "cfnDefault": "The default value is false.",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -4250,7 +4584,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "Enabled",
       "cfnProperty": "Enabled",
-      "cfnDefault": "Default: True",
+      "cfnDefault": "True",
       "settled": ""
     },
     {
@@ -4259,7 +4593,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "MaximumRecordAgeInSeconds",
       "cfnProperty": "MaximumRecordAgeInSeconds",
-      "cfnDefault": "The default value is -1, which sets the maximum age to infinite.",
+      "cfnDefault": "-1",
       "settled": ""
     },
     {
@@ -4268,7 +4602,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "MaximumRetryAttempts",
       "cfnProperty": "MaximumRetryAttempts",
-      "cfnDefault": "The default value is -1, which sets the maximum number of retries to infinite.",
+      "cfnDefault": "-1",
       "settled": ""
     },
     {
@@ -4277,7 +4611,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "ParallelizationFactor",
       "cfnProperty": "ParallelizationFactor",
-      "cfnDefault": "The default value is 1.",
+      "cfnDefault": "1",
       "settled": ""
     },
     {
@@ -4286,7 +4620,7 @@
       "operation": "CreateEventSourceMapping",
       "member": "Tags",
       "cfnProperty": "Tags",
-      "cfnDefault": "If you don't have these permissions, there might be unexpected behavior with stack-level tags propagating to the resource during resource creation and update.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4295,7 +4629,7 @@
       "operation": "CreateFunction",
       "member": "Architectures",
       "cfnProperty": "Architectures",
-      "cfnDefault": "The default value is `x86_64` .",
+      "cfnDefault": "x86_64",
       "settled": ""
     },
     {
@@ -4304,7 +4638,7 @@
       "operation": "CreateFunction",
       "member": "EphemeralStorage",
       "cfnProperty": "EphemeralStorage",
-      "cfnDefault": "The default value is 512, but it can be any whole number between 512 and 10,240 MB.",
+      "cfnDefault": "512",
       "settled": ""
     },
     {
@@ -4313,7 +4647,7 @@
       "operation": "CreateFunction",
       "member": "KMSKeyArn",
       "cfnProperty": "KmsKeyArn",
-      "cfnDefault": "If you don't provide a customer managed key, Lambda uses an [AWS owned key](https://docs.aws.amazon.com/kms/latest/developerguide/concepts.html#aws-owned-cmk...",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4322,7 +4656,7 @@
       "operation": "CreateFunction",
       "member": "MemorySize",
       "cfnProperty": "MemorySize",
-      "cfnDefault": "The default value is 128 MB.",
+      "cfnDefault": "128",
       "settled": ""
     },
     {
@@ -4331,7 +4665,7 @@
       "operation": "CreateFunction",
       "member": "Tags",
       "cfnProperty": "Tags",
-      "cfnDefault": "If you don't have these permissions, there might be unexpected behavior with stack-level tags propagating to the resource during resource creation and update.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4340,7 +4674,7 @@
       "operation": "CreateFunction",
       "member": "Timeout",
       "cfnProperty": "Timeout",
-      "cfnDefault": "The default is 3 seconds.",
+      "cfnDefault": "3",
       "settled": ""
     },
     {
@@ -4349,7 +4683,7 @@
       "operation": "CreateFunctionUrlConfig",
       "member": "InvokeMode",
       "cfnProperty": "InvokeMode",
-      "cfnDefault": "Use one of the following options: - `BUFFERED` – This is the default option.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4358,7 +4692,7 @@
       "operation": "CreateLogGroup",
       "member": "deletionProtectionEnabled",
       "cfnProperty": "DeletionProtectionEnabled",
-      "cfnDefault": "defaultValue false",
+      "cfnDefault": "false",
       "settled": ""
     },
     {
@@ -4367,7 +4701,7 @@
       "operation": "CreateLogGroup",
       "member": "kmsKeyId",
       "cfnProperty": "KmsKeyId",
-      "cfnDefault": "If you omit this key, the encryption does not use AWS .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4376,7 +4710,7 @@
       "operation": "CreateLogGroup",
       "member": "logGroupClass",
       "cfnProperty": "LogGroupClass",
-      "cfnDefault": "defaultValue \"STANDARD\"",
+      "cfnDefault": "STANDARD",
       "settled": ""
     },
     {
@@ -4385,7 +4719,16 @@
       "operation": "CreateDBCluster",
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
-      "cfnDefault": "defaultValue 1",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::Neptune::DBCluster RestoreDBClusterToPointInTime.RestoreType",
+      "type": "AWS::Neptune::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "RestoreType",
+      "cfnProperty": "RestoreType",
+      "cfnDefault": "full-copy",
       "settled": ""
     },
     {
@@ -4394,7 +4737,7 @@
       "operation": "CreateDBCluster",
       "member": "BacktrackWindow",
       "cfnProperty": "BacktrackWindow",
-      "cfnDefault": "Valid for Cluster Type: Aurora MySQL DB clusters only Default: `0` Constraints: - If specified, this value must be set to a number from 0 to 259,200 (72 hours).",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -4403,7 +4746,7 @@
       "operation": "CreateDBCluster",
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
-      "cfnDefault": "defaultValue 1",
+      "cfnDefault": "1",
       "settled": ""
     },
     {
@@ -4412,7 +4755,7 @@
       "operation": "CreateDBCluster",
       "member": "CopyTagsToSnapshot",
       "cfnProperty": "CopyTagsToSnapshot",
-      "cfnDefault": "The default is not to copy them.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4421,7 +4764,7 @@
       "operation": "CreateDBCluster",
       "member": "DatabaseName",
       "cfnProperty": "DatabaseName",
-      "cfnDefault": "If you don't provide a name, then Amazon RDS won't create a database in this DB cluster.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4430,7 +4773,7 @@
       "operation": "CreateDBCluster",
       "member": "EnableHttpEndpoint",
       "cfnProperty": "EnableHttpEndpoint",
-      "cfnDefault": "By default, the HTTP endpoint isn't enabled.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4439,7 +4782,7 @@
       "operation": "CreateDBCluster",
       "member": "EngineLifecycleSupport",
       "cfnProperty": "EngineLifecycleSupport",
-      "cfnDefault": "For more information, see the following sections: - Amazon Aurora - [Amazon RDS Extended Support with Amazon Aurora](https://docs.aws.amazon.com/AmazonRDS/la...",
+      "cfnDefault": "open-source-rds-extended-support",
       "settled": ""
     },
     {
@@ -4448,7 +4791,7 @@
       "operation": "CreateDBCluster",
       "member": "MonitoringInterval",
       "cfnProperty": "MonitoringInterval",
-      "cfnDefault": "Valid for Cluster Type: Aurora DB clusters and Multi-AZ DB clusters Valid Values: `0 | 1 | 5 | 10 | 15 | 30 | 60` Default: `0`",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -4457,7 +4800,7 @@
       "operation": "CreateDBCluster",
       "member": "PerformanceInsightsKMSKeyId",
       "cfnProperty": "PerformanceInsightsKmsKeyId",
-      "cfnDefault": "If you don't specify a value for `PerformanceInsightsKMSKeyId` , then Amazon RDS uses your default KMS key.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4466,7 +4809,7 @@
       "operation": "CreateDBCluster",
       "member": "PerformanceInsightsRetentionPeriod",
       "cfnProperty": "PerformanceInsightsRetentionPeriod",
-      "cfnDefault": "Examples: `93` (3 months * 31), `341` (11 months * 31), `589` (19 months * 31) - `731` Default: `7` days If you specify a retention period that isn't valid, ...",
+      "cfnDefault": "7",
       "settled": ""
     },
     {
@@ -4475,7 +4818,7 @@
       "operation": "CreateDBCluster",
       "member": "Port",
       "cfnProperty": "Port",
-      "cfnDefault": "Default: - When `EngineMode` is `provisioned` , `3306` (for both Aurora MySQL and Aurora PostgreSQL) - When `EngineMode` is `serverless` : - `3306` when `Eng...",
+      "cfnDefault": "EngineMode",
       "settled": ""
     },
     {
@@ -4484,7 +4827,7 @@
       "operation": "CreateDBCluster",
       "member": "PreferredMaintenanceWindow",
       "cfnProperty": "PreferredMaintenanceWindow",
-      "cfnDefault": "Format: `ddd:hh24:mi-ddd:hh24:mi` The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region, occurring on a rando...",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4493,7 +4836,7 @@
       "operation": "CreateDBCluster",
       "member": "PubliclyAccessible",
       "cfnProperty": "PubliclyAccessible",
-      "cfnDefault": "If `DBSubnetGroup` isn't specified, `PubliclyAccessible` defaults to `true` .",
+      "cfnDefault": "true",
       "settled": ""
     },
     {
@@ -4502,7 +4845,7 @@
       "operation": "CreateDBCluster",
       "member": "StorageEncrypted",
       "cfnProperty": "StorageEncrypted",
-      "cfnDefault": "If you don't want the restored DB cluster to be encrypted, then don't set this property or set it to `false` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4511,7 +4854,214 @@
       "operation": "CreateDBCluster",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "Valid for Cluster Type: Aurora DB clusters and Multi-AZ DB clusters Valid Values: - Aurora DB clusters - `aurora | aurora-iopt1` - Multi-AZ DB clusters - `io...",
+      "cfnDefault": "aurora",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.BacktrackWindow",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "BacktrackWindow",
+      "cfnProperty": "BacktrackWindow",
+      "cfnDefault": "0",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.CopyTagsToSnapshot",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.DatabaseName",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "DatabaseName",
+      "cfnProperty": "DatabaseName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "open-source-rds-extended-support",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.MonitoringInterval",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "MonitoringInterval",
+      "cfnProperty": "MonitoringInterval",
+      "cfnDefault": "0",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.PerformanceInsightsKMSKeyId",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "PerformanceInsightsKMSKeyId",
+      "cfnProperty": "PerformanceInsightsKmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.PerformanceInsightsRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "PerformanceInsightsRetentionPeriod",
+      "cfnProperty": "PerformanceInsightsRetentionPeriod",
+      "cfnDefault": "7",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.Port",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "EngineMode",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.PubliclyAccessible",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "PubliclyAccessible",
+      "cfnProperty": "PubliclyAccessible",
+      "cfnDefault": "true",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.StorageType",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterFromSnapshot",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "aurora",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BacktrackWindow",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "BacktrackWindow",
+      "cfnProperty": "BacktrackWindow",
+      "cfnDefault": "0",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.CopyTagsToSnapshot",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "CopyTagsToSnapshot",
+      "cfnProperty": "CopyTagsToSnapshot",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "open-source-rds-extended-support",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.MonitoringInterval",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "MonitoringInterval",
+      "cfnProperty": "MonitoringInterval",
+      "cfnDefault": "0",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PerformanceInsightsKMSKeyId",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "PerformanceInsightsKMSKeyId",
+      "cfnProperty": "PerformanceInsightsKmsKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PerformanceInsightsRetentionPeriod",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "PerformanceInsightsRetentionPeriod",
+      "cfnProperty": "PerformanceInsightsRetentionPeriod",
+      "cfnDefault": "7",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.Port",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "EngineMode",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.PubliclyAccessible",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "PubliclyAccessible",
+      "cfnProperty": "PubliclyAccessible",
+      "cfnDefault": "true",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.RestoreType",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "RestoreType",
+      "cfnProperty": "RestoreType",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.StorageType",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "aurora",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBCluster RestoreDBClusterToPointInTime.UseLatestRestorableTime",
+      "type": "AWS::RDS::DBCluster",
+      "operation": "RestoreDBClusterToPointInTime",
+      "member": "UseLatestRestorableTime",
+      "cfnProperty": "UseLatestRestorableTime",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4520,7 +5070,7 @@
       "operation": "CreateDBInstance",
       "member": "AvailabilityZone",
       "cfnProperty": "AvailabilityZone",
-      "cfnDefault": "Aurora automatically chooses an appropriate Availability Zone if you don't specify one.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4529,7 +5079,7 @@
       "operation": "CreateDBInstance",
       "member": "BackupRetentionPeriod",
       "cfnProperty": "BackupRetentionPeriod",
-      "cfnDefault": "Default: 1 Constraints: - Must be a value from 0 to 35 - Can't be set to 0 if the DB instance is a source to read replicas",
+      "cfnDefault": "1",
       "settled": ""
     },
     {
@@ -4538,7 +5088,7 @@
       "operation": "CreateDBInstance",
       "member": "BackupTarget",
       "cfnProperty": "BackupTarget",
-      "cfnDefault": "Valid Values: - `local` (Dedicated Local Zone) - `outposts` ( AWS Outposts) - `region` ( AWS Region ) Default: `region` For more information, see [Working wi...",
+      "cfnDefault": "region",
       "settled": ""
     },
     {
@@ -4547,7 +5097,7 @@
       "operation": "CreateDBInstance",
       "member": "DBName",
       "cfnProperty": "DBName",
-      "cfnDefault": "If this parameter is not specified, no database is created in the DB instance.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4556,7 +5106,7 @@
       "operation": "CreateDBInstance",
       "member": "DBParameterGroupName",
       "cfnProperty": "DBParameterGroupName",
-      "cfnDefault": "If you don't specify a value for `DBParameterGroupName` property, the default DB parameter group for the specified engine and engine version is used.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4565,7 +5115,7 @@
       "operation": "CreateDBInstance",
       "member": "DBSubnetGroupName",
       "cfnProperty": "DBSubnetGroupName",
-      "cfnDefault": "If you don't specify a DB subnet group, RDS uses the default DB subnet group if one exists.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4574,7 +5124,7 @@
       "operation": "CreateDBInstance",
       "member": "DBSystemId",
       "cfnProperty": "DBSystemId",
-      "cfnDefault": "If you don't specify a SID, the value defaults to `RDSCDB` .",
+      "cfnDefault": "RDSCDB",
       "settled": ""
     },
     {
@@ -4583,7 +5133,7 @@
       "operation": "CreateDBInstance",
       "member": "EngineLifecycleSupport",
       "cfnProperty": "EngineLifecycleSupport",
-      "cfnDefault": "Valid Values: `open-source-rds-extended-support | open-source-rds-extended-support-disabled` Default: `open-source-rds-extended-support`",
+      "cfnDefault": "open-source-rds-extended-support",
       "settled": ""
     },
     {
@@ -4592,7 +5142,7 @@
       "operation": "CreateDBInstance",
       "member": "MonitoringInterval",
       "cfnProperty": "MonitoringInterval",
-      "cfnDefault": "Valid Values: `0 | 1 | 5 | 10 | 15 | 30 | 60` Default: `0`",
+      "cfnDefault": "0",
       "settled": ""
     },
     {
@@ -4601,7 +5151,7 @@
       "operation": "CreateDBInstance",
       "member": "PerformanceInsightsKMSKeyId",
       "cfnProperty": "PerformanceInsightsKMSKeyId",
-      "cfnDefault": "If you do not specify a value for `PerformanceInsightsKMSKeyId` , then Amazon RDS uses your default KMS key.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4610,7 +5160,7 @@
       "operation": "CreateDBInstance",
       "member": "PerformanceInsightsRetentionPeriod",
       "cfnProperty": "PerformanceInsightsRetentionPeriod",
-      "cfnDefault": "Examples: `93` (3 months * 31), `341` (11 months * 31), `589` (19 months * 31) - `731` Default: `7` days If you specify a retention period that isn't valid, ...",
+      "cfnDefault": "7",
       "settled": ""
     },
     {
@@ -4619,7 +5169,7 @@
       "operation": "CreateDBInstance",
       "member": "Port",
       "cfnProperty": "Port",
-      "cfnDefault": "Valid Values: `1150-65535` Default: - RDS for Db2 - `50000` - RDS for MariaDB - `3306` - RDS for Microsoft SQL Server - `1433` - RDS for MySQL - `3306` - RDS...",
+      "cfnDefault": "50000",
       "settled": ""
     },
     {
@@ -4628,7 +5178,7 @@
       "operation": "CreateDBInstance",
       "member": "PreferredMaintenanceWindow",
       "cfnProperty": "PreferredMaintenanceWindow",
-      "cfnDefault": "Format: `ddd:hh24:mi-ddd:hh24:mi` The default is a 30-minute window selected at random from an 8-hour block of time for each AWS Region, occurring on a rando...",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4637,7 +5187,7 @@
       "operation": "CreateDBInstance",
       "member": "PromotionTier",
       "cfnProperty": "PromotionTier",
-      "cfnDefault": "Default: `1` Valid Values: `0 - 15`",
+      "cfnDefault": "1",
       "settled": ""
     },
     {
@@ -4646,7 +5196,7 @@
       "operation": "CreateDBInstance",
       "member": "StorageEncrypted",
       "cfnProperty": "StorageEncrypted",
-      "cfnDefault": "By default, it isn't encrypted.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4655,7 +5205,295 @@
       "operation": "CreateDBInstance",
       "member": "StorageType",
       "cfnProperty": "StorageType",
-      "cfnDefault": "Valid Values: `gp2 | gp3 | io1 | io2 | standard` Default: `io1` , if the `Iops` parameter is specified.",
+      "cfnDefault": "io1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.AvailabilityZone",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "AvailabilityZone",
+      "cfnProperty": "AvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.BackupTarget",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "BackupTarget",
+      "cfnProperty": "BackupTarget",
+      "cfnDefault": "region",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.DBParameterGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "DBParameterGroupName",
+      "cfnProperty": "DBParameterGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.DBSubnetGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.MonitoringInterval",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "MonitoringInterval",
+      "cfnProperty": "MonitoringInterval",
+      "cfnDefault": "0",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.PerformanceInsightsKMSKeyId",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "PerformanceInsightsKMSKeyId",
+      "cfnProperty": "PerformanceInsightsKMSKeyId",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.PerformanceInsightsRetentionPeriod",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "PerformanceInsightsRetentionPeriod",
+      "cfnProperty": "PerformanceInsightsRetentionPeriod",
+      "cfnDefault": "7",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.Port",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "50000",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.ReplicaMode",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "ReplicaMode",
+      "cfnProperty": "ReplicaMode",
+      "cfnDefault": "open-read-only",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.SourceDBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "SourceDBInstanceIdentifier",
+      "cfnProperty": "SourceDBInstanceIdentifier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance CreateDBInstanceReadReplica.StorageType",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "CreateDBInstanceReadReplica",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "io1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.AvailabilityZone",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "AvailabilityZone",
+      "cfnProperty": "AvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.BackupTarget",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "BackupTarget",
+      "cfnProperty": "BackupTarget",
+      "cfnDefault": "region",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBName",
+      "cfnProperty": "DBName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBParameterGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBParameterGroupName",
+      "cfnProperty": "DBParameterGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBSnapshotIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBSnapshotIdentifier",
+      "cfnProperty": "DBSnapshotIdentifier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBSubnetGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "open-source-rds-extended-support",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.Port",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "50000",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.StorageType",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceFromDBSnapshot",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "io1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.AvailabilityZone",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "AvailabilityZone",
+      "cfnProperty": "AvailabilityZone",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupRetentionPeriod",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "BackupRetentionPeriod",
+      "cfnProperty": "BackupRetentionPeriod",
+      "cfnDefault": "1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.BackupTarget",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "BackupTarget",
+      "cfnProperty": "BackupTarget",
+      "cfnDefault": "region",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.DBName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "DBName",
+      "cfnProperty": "DBName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.DBParameterGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "DBParameterGroupName",
+      "cfnProperty": "DBParameterGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.DBSubnetGroupName",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "DBSubnetGroupName",
+      "cfnProperty": "DBSubnetGroupName",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.EngineLifecycleSupport",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "EngineLifecycleSupport",
+      "cfnProperty": "EngineLifecycleSupport",
+      "cfnDefault": "open-source-rds-extended-support",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.Port",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "Port",
+      "cfnProperty": "Port",
+      "cfnDefault": "50000",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.SourceDBInstanceIdentifier",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "SourceDBInstanceIdentifier",
+      "cfnProperty": "SourceDBInstanceIdentifier",
+      "cfnDefault": "(documented)",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.StorageType",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "StorageType",
+      "cfnProperty": "StorageType",
+      "cfnDefault": "io1",
+      "settled": ""
+    },
+    {
+      "key": "AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.UseLatestRestorableTime",
+      "type": "AWS::RDS::DBInstance",
+      "operation": "RestoreDBInstanceToPointInTime",
+      "member": "UseLatestRestorableTime",
+      "cfnProperty": "UseLatestRestorableTime",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4664,7 +5502,7 @@
       "operation": "CreateDBProxyEndpoint",
       "member": "VpcSecurityGroupIds",
       "cfnProperty": "VpcSecurityGroupIds",
-      "cfnDefault": "The default is the default security group for the VPC.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4673,7 +5511,7 @@
       "operation": "CreateHostedZone",
       "member": "HostedZoneConfig",
       "cfnProperty": "HostedZoneConfig",
-      "cfnDefault": "If you don't want to specify a comment, omit the `HostedZoneConfig` and `Comment` elements.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4682,7 +5520,7 @@
       "operation": "CreateSecret",
       "member": "KmsKeyId",
       "cfnProperty": "KmsKeyId",
-      "cfnDefault": "If you don't specify this value, then Secrets Manager uses the key `aws/secretsmanager` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4691,7 +5529,7 @@
       "operation": "CreateSecret",
       "member": "SecretString",
       "cfnProperty": "SecretString",
-      "cfnDefault": "If you omit both `GenerateSecretString` and `SecretString` , you create an empty secret.",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4700,7 +5538,7 @@
       "operation": "PutParameter",
       "member": "DataType",
       "cfnProperty": "DataType",
-      "cfnDefault": "The default is `text` .",
+      "cfnDefault": "text",
       "settled": ""
     },
     {
@@ -4709,7 +5547,7 @@
       "operation": "CreateStateMachine",
       "member": "loggingConfiguration",
       "cfnProperty": "LoggingConfiguration",
-      "cfnDefault": "> By default, the `level` is set to `OFF` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4718,7 +5556,7 @@
       "operation": "CreateWebACL",
       "member": "CaptchaConfig",
       "cfnProperty": "CaptchaConfig",
-      "cfnDefault": "If you don't specify this, AWS WAF uses its default settings for `CaptchaConfig` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4727,7 +5565,7 @@
       "operation": "CreateWebACL",
       "member": "ChallengeConfig",
       "cfnProperty": "ChallengeConfig",
-      "cfnDefault": "If you don't specify this, AWS WAF uses its default settings for `ChallengeConfig` .",
+      "cfnDefault": "(documented)",
       "settled": ""
     },
     {
@@ -4736,7 +5574,7 @@
       "operation": "CreateWebACL",
       "member": "TokenDomains",
       "cfnProperty": "TokenDomains",
-      "cfnDefault": "If you don't specify a list of token domains, AWS WAF accepts tokens only for the domain of the protected resource.",
+      "cfnDefault": "(documented)",
       "settled": ""
     }
   ]

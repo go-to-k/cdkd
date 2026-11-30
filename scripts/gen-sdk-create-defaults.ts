@@ -47,8 +47,8 @@
  *
  * `--check` FAILS on an UNMAPPED site, on a type whose create operation cannot
  * be found and has no {@link CREATE_OPERATION_OVERRIDES} entry, on an override
- * naming an operation the unit no longer sends (or one the automatic rule
- * already finds), on a classification row with no site or stale evidence, and
+ * or extra operation naming an operation the unit no longer sends (or one the
+ * automatic rule already finds), on an unnamed create-verb send, on a classification row with no site or stale evidence, and
  * on generated files that differ from what this script writes.
  *
  * THE MEASURED HALF (NOT GATED — A CANDIDATE LIST)
@@ -77,8 +77,21 @@
  *   the restore) keeps vouching after one copy is deleted. Pick a literal the
  *   site's own assignment spells (`roleName = generateResourceNameWithFallback(
  *   properties['RoleName']`), never a bare helper name.
- * - The override's operations are trusted as the whole create: an operation
- *   the create starts sending later is not audited until it is named there.
+ * - Every create path must be named: an automatic or overridden operation,
+ *   plus {@link EXTRA_CREATE_OPERATIONS} (a restore, a read replica, a
+ *   create-from-backup). `--check` fails on an operation a unit sends with a
+ *   {@link CREATE_PATH_VERBS} verb that no mapping names and
+ *   {@link NOT_A_CREATE_PATH} does not list. `Put` / `Add` / `Set` operations
+ *   are outside that rule (most are configuration follow-ups), so a NEW create
+ *   path spelled with one of them is not caught; and a follow-up's own
+ *   required members are not audited, since it is sent only when its source
+ *   property is present.
+ * - The candidate column holds the default VALUE, normalized
+ *   ({@link defaultValueOf}), never the documentation sentence, so a spec bump
+ *   that only rewords it leaves the table unchanged. A new SDK member or a
+ *   changed default still moves the table: a dependabot PR bumping the SDK or
+ *   `@aws-cdk/aws-service-spec` regenerates it through `gen:all-matrices`, as
+ *   it does `gen-getatt-attributes`'s.
  * - The classification is about the PROVIDER's code; whether the value it
  *   sends equals CloudFormation's is the reviewer's reading, recorded in the
  *   row's note.
@@ -171,6 +184,58 @@ export const CREATE_OPERATION_OVERRIDES: ReadonlyMap<string, CreateOperationOver
   ['AWS::SQS::QueuePolicy', { operations: ['SetQueueAttributes'], reason: 'the policy is a queue attribute' }],
 ]);
 
+/**
+ * Create paths a type has BESIDES its automatic or overridden operation: a
+ * restore, a read replica, a create-from-backup, a create-with-tags. Each is
+ * audited like the main create.
+ */
+export const EXTRA_CREATE_OPERATIONS: ReadonlyMap<string, { readonly operations: readonly string[]; readonly reason: string }> = new Map([
+  ['AWS::CloudFront::Distribution', { operations: ['CreateDistributionWithTags'], reason: 'the create when Tags are declared' }],
+  ['AWS::DocDB::DBCluster', { operations: ['RestoreDBClusterFromSnapshot', 'RestoreDBClusterToPointInTime'], reason: 'SnapshotIdentifier / RestoreType' }],
+  ['AWS::FSx::FileSystem', { operations: ['CreateFileSystemFromBackup'], reason: 'BackupId' }],
+  ['AWS::Neptune::DBCluster', { operations: ['RestoreDBClusterFromSnapshot', 'RestoreDBClusterToPointInTime'], reason: 'SnapshotIdentifier / RestoreType' }],
+  ['AWS::RDS::DBCluster', { operations: ['RestoreDBClusterFromSnapshot', 'RestoreDBClusterToPointInTime'], reason: 'SnapshotIdentifier / RestoreType' }],
+  [
+    'AWS::RDS::DBInstance',
+    {
+      operations: ['CreateDBInstanceReadReplica', 'RestoreDBInstanceFromDBSnapshot', 'RestoreDBInstanceToPointInTime'],
+      reason: 'SourceDBInstanceIdentifier / DBSnapshotIdentifier / RestoreTime',
+    },
+  ],
+]);
+
+/**
+ * The verbs that START a resource. Every operation a provider unit sends with
+ * one of them must be named by a mapping of that unit (automatic, override or
+ * {@link EXTRA_CREATE_OPERATIONS}) or listed in {@link NOT_A_CREATE_PATH}, so a
+ * new create path cannot go unaudited. `Put` / `Add` / `Set` are left out: most
+ * of those are configuration follow-ups.
+ */
+export const CREATE_PATH_VERBS = /^(Create|Run|Register|Allocate|Request|Import|Publish|Restore|Copy|Clone|Subscribe)/;
+
+/**
+ * Operations a provider sends with a {@link CREATE_PATH_VERBS} verb that do not
+ * create the resource itself: a follow-up the create sends only when its own
+ * source property is present, or an update-path call.
+ */
+export const NOT_A_CREATE_PATH: ReadonlyMap<string, string> = new Map([
+  ['CreateAssociation', 'EC2 instance SsmAssociations follow-up'],
+  ['CreateBucketMetadataConfiguration', 'S3 MetadataConfiguration follow-up'],
+  ['CreateCommit', 'CodeCommit Code follow-up'],
+  ['CreateLoginProfile', 'IAM user LoginProfile follow-up'],
+  ['CreateNotification', 'Budgets NotificationsWithSubscribers follow-up'],
+  ['CreateOrUpdateTags', 'Auto Scaling tag follow-up'],
+  ['CreatePolicyVersion', 'IAM managed policy update path'],
+  ['CreateQueryLoggingConfig', 'Route 53 QueryLoggingConfig follow-up'],
+  ['CreateSubscriber', 'Budgets subscriber follow-up'],
+  ['CreateTags', 'EC2 tag follow-up'],
+  ['CreateWebhook', 'CodeBuild Triggers follow-up'],
+  ['PublishVersion', 'Lambda version follow-up'],
+  ['RegisterScalableTarget', 'DynamoDB global table auto scaling follow-up'],
+  ['RegisterTargets', 'ELBv2 target group Targets follow-up'],
+  ['Subscribe', 'SNS topic Subscription follow-up (AWS::SNS::Subscription maps it as its own create)'],
+]);
+
 export type SiteKind = 'constant' | 'derived' | 'cfn-required' | 'unmeasured';
 
 export interface SiteClassification {
@@ -188,6 +253,82 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   string,
   SiteClassification
 >([
+  [
+    'AWS::CloudFront::Distribution CreateDistributionWithTags.DistributionConfigWithTags',
+    { kind: 'derived', evidence: 'DistributionConfigWithTags: { DistributionConfig: sdkConfig', note: 'wraps the CFn-required DistributionConfig and the declared Tags' },
+  ],
+  [
+    'AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier',
+    { kind: 'derived', evidence: 'const sharedInput = { DBClusterIdentifier: dbClusterIdentifier,', note: 'the create\'s generated name when the template names none' },
+  ],
+  [
+    'AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.Engine',
+    { kind: 'constant', evidence: 'Engine: \'docdb\'', note: 'the only engine of the type' },
+  ],
+  [
+    'AWS::DocDB::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier',
+    { kind: 'derived', evidence: 'SnapshotIdentifier: restore.snapshotIdentifier', note: 'the path runs only when SnapshotIdentifier is set' },
+  ],
+  [
+    'AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier',
+    { kind: 'derived', evidence: 'const sharedInput = { DBClusterIdentifier: dbClusterIdentifier,', note: 'the create\'s generated name when the template names none' },
+  ],
+  [
+    'AWS::DocDB::DBCluster RestoreDBClusterToPointInTime.SourceDBClusterIdentifier',
+    { kind: 'derived', evidence: 'SourceDBClusterIdentifier: restore.sourceDBClusterIdentifier', note: 'the path runs only when SourceDBClusterIdentifier is set' },
+  ],
+  [
+    'AWS::FSx::FileSystem CreateFileSystemFromBackup.BackupId',
+    { kind: 'derived', evidence: 'BackupId: backupId', note: 'the path runs only when BackupId is set' },
+  ],
+  [
+    'AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier',
+    { kind: 'derived', evidence: 'const restoreInput = { ...sharedInput,', note: 'the create\'s generated name when the template names none' },
+  ],
+  [
+    'AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.Engine',
+    { kind: 'constant', evidence: 'Engine: \'neptune\'', note: 'the only engine of the type' },
+  ],
+  [
+    'AWS::Neptune::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier',
+    { kind: 'derived', evidence: 'SnapshotIdentifier: restore.snapshotIdentifier', note: 'the path runs only when SnapshotIdentifier is set' },
+  ],
+  [
+    'AWS::Neptune::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier',
+    { kind: 'derived', evidence: 'const restoreInput = { ...sharedInput,', note: 'the create\'s generated name when the template names none' },
+  ],
+  [
+    'AWS::Neptune::DBCluster RestoreDBClusterToPointInTime.SourceDBClusterIdentifier',
+    { kind: 'derived', evidence: 'SourceDBClusterIdentifier: restore.sourceDBClusterIdentifier', note: 'the path runs only when SourceDBClusterIdentifier is set' },
+  ],
+  [
+    'AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.DBClusterIdentifier',
+    { kind: 'derived', evidence: 'DBClusterIdentifier: dbClusterIdentifier, SnapshotIdentifier: restore.snapshotIdentifier,', note: 'the create\'s generated name when the template names none' },
+  ],
+  [
+    'AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.Engine',
+    { kind: 'unmeasured', evidence: 'Engine: string(\'Engine\'),', note: 'cdkd sends none when Engine is omitted; the RDS API requires it for a snapshot restore' },
+  ],
+  [
+    'AWS::RDS::DBCluster RestoreDBClusterFromSnapshot.SnapshotIdentifier',
+    { kind: 'derived', evidence: 'SnapshotIdentifier: restore.snapshotIdentifier', note: 'the path runs only when SnapshotIdentifier is set' },
+  ],
+  [
+    'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.DBClusterIdentifier',
+    { kind: 'derived', evidence: 'pointInTimeRestoreInput( properties, restore, dbClusterIdentifier,', note: 'the create\'s generated name when the template names none' },
+  ],
+  [
+    'AWS::RDS::DBInstance CreateDBInstanceReadReplica.DBInstanceIdentifier',
+    { kind: 'derived', evidence: 'identifier: dbInstanceIdentifier, source: replicaSource,', note: 'the create\'s generated name when the template names none' },
+  ],
+  [
+    'AWS::RDS::DBInstance RestoreDBInstanceFromDBSnapshot.DBInstanceIdentifier',
+    { kind: 'derived', evidence: 'identifier: dbInstanceIdentifier, restore: snapshotRestore,', note: 'the create\'s generated name when the template names none' },
+  ],
+  [
+    'AWS::RDS::DBInstance RestoreDBInstanceToPointInTime.TargetDBInstanceIdentifier',
+    { kind: 'derived', evidence: 'identifier: dbInstanceIdentifier, restore: pointInTime,', note: 'the create\'s generated name when the template names none' },
+  ],
   [
     'AWS::ApiGateway::Method PutMethod.authorizationType',
     { kind: 'constant', evidence: 'properties[\'AuthorizationType\'], \'NONE\'', note: 'NONE, CloudFormation\'s documented default' },
@@ -744,7 +885,9 @@ export interface MappingFindings {
 /** {@link autoCreateOperations} plus {@link CREATE_OPERATION_OVERRIDES}, with staleness findings. */
 export function createOperationsFor(
   units: readonly ProviderUnit[],
-  overrides: ReadonlyMap<string, CreateOperationOverride> = CREATE_OPERATION_OVERRIDES
+  overrides: ReadonlyMap<string, CreateOperationOverride> = CREATE_OPERATION_OVERRIDES,
+  extras: ReadonlyMap<string, { readonly operations: readonly string[]; readonly reason: string }> = EXTRA_CREATE_OPERATIONS,
+  notCreate: ReadonlyMap<string, string> = NOT_A_CREATE_PATH
 ): MappingFindings {
   const mappings: TypeMapping[] = [];
   const errors: string[] = [];
@@ -799,8 +942,51 @@ export function createOperationsFor(
   for (const type of overrides.keys()) {
     if (!seen.has(type)) errors.push(`${type}: override for a type no SDK provider serves`);
   }
-  mappings.sort((a, b) => a.type.localeCompare(b.type));
-  return { mappings, errors };
+  const unitByName = new Map(units.map((u) => [u.unit, u]));
+  const withExtras = mappings.map((m): TypeMapping => {
+    const e = extras.get(m.type);
+    if (!e) return m;
+    const u = unitByName.get(m.unit)!;
+    const have = new Set(m.operations.map((o) => o.operation));
+    const missing = e.operations.filter((op) => !u.sends.has(op));
+    if (missing.length > 0) {
+      errors.push(`${m.type}: extra create operation ${missing.join(', ')}, which ${m.unit} no longer sends`);
+    }
+    const dup = e.operations.filter((op) => have.has(op));
+    if (dup.length > 0) errors.push(`${m.type}: extra create operation ${dup.join(', ')} is already mapped`);
+    const added = e.operations
+      .filter((op) => u.sends.has(op) && !have.has(op))
+      .map((operation) => ({ client: u.sends.get(operation)!, operation }));
+    return {
+      ...m,
+      operations: [...m.operations, ...added],
+      note: [m.note, `extra: ${e.reason}`].filter((x) => x !== '').join('; '),
+    };
+  });
+  for (const type of extras.keys()) {
+    if (!seen.has(type)) errors.push(`${type}: extra create operations for a type no SDK provider serves`);
+  }
+  // A create-verb send no mapping of its unit names, and that is not a
+  // declared follow-up, is a create path the audit does not see.
+  const sentAnywhere = new Set<string>();
+  for (const u of units) {
+    const named = new Set(
+      withExtras.filter((m) => m.unit === u.unit).flatMap((m) => m.operations.map((o) => o.operation))
+    );
+    for (const op of u.sends.keys()) {
+      sentAnywhere.add(op);
+      if (CREATE_PATH_VERBS.test(op) && !named.has(op) && !notCreate.has(op)) {
+        errors.push(
+          `${u.unit} sends ${op}, which no create mapping names: add it to EXTRA_CREATE_OPERATIONS, or to NOT_A_CREATE_PATH when it is a follow-up`
+        );
+      }
+    }
+  }
+  for (const op of notCreate.keys()) {
+    if (!sentAnywhere.has(op)) errors.push(`NOT_A_CREATE_PATH ${op}: no provider sends it`);
+  }
+  withExtras.sort((a, b) => a.type.localeCompare(b.type));
+  return { mappings: withExtras, errors };
 }
 
 // ---------------------------------------------------------------------------
@@ -910,17 +1096,47 @@ export const DEFAULT_VALUE_PHRASE =
   /\b(default (value )?(is|of|was)\b|defaults? to\b|default:|(is|are) (the|used as the) default\b|is used by default|by default, (the|a|it)\b|if (you )?(do not|don't|omit)\b|if (it is |this (field|property|parameter) is )?not (specified|provided|set)\b|if no value)/i;
 
 /** A spec property's CloudFormation default: `defaultValue`, else a documentation sentence naming one. */
+/**
+ * The value a documentation sentence states as the default, normalized so a
+ * reworded sentence with the same value leaves the table unchanged: the first
+ * code span after the default phrase (`1`, `OFF`), else the word that follows
+ * it (`false`, `60`), else `(documented)` when the sentence names no value
+ * ("If you omit this, the default event bus is used.").
+ */
+export function defaultValueOf(sentence: string): string {
+  const after = /\b(?:default(?: value)?(?: of this property)?(?: is| of| was|:)|defaults? to)\s*(.*)$/i.exec(sentence)?.[1];
+  if (after === undefined) return '(documented)';
+  const span = /^[^`]{0,40}?`([^`]+)`/.exec(after)?.[1];
+  if (span !== undefined) return span.trim();
+  const word = /^([A-Za-z0-9_.:/-]+?)[.,;]?(?:\s|$)/.exec(after)?.[1];
+  if (word !== undefined && !/^(the|a|an|to|is|not)$/i.test(word)) return word;
+  return '(documented)';
+}
+
+/**
+ * A spec property's CloudFormation default, NORMALIZED: the `defaultValue`,
+ * else {@link defaultValueOf} the first documentation sentence stating one.
+ * Never the sentence itself, so a spec bump that only rewords it does not
+ * stale the generated table.
+ */
 export function cfnDocumentedDefault(prop: { defaultValue?: unknown; documentation?: unknown }): string | null {
   if (prop.defaultValue !== undefined && prop.defaultValue !== null) {
-    return `defaultValue ${typeof prop.defaultValue === 'string' ? prop.defaultValue : JSON.stringify(prop.defaultValue)}`;
+    // The spec stores a string default as its JSON text (`"LATEST"`).
+    const v = prop.defaultValue;
+    if (typeof v !== 'string') return JSON.stringify(v);
+    try {
+      const parsed: unknown = JSON.parse(v);
+      return typeof parsed === 'string' ? parsed : v;
+    } catch {
+      return v;
+    }
   }
   if (typeof prop.documentation !== 'string') return null;
   const sentence = prop.documentation
     .replace(/\s+/g, ' ')
     .split(/(?<=\.)\s+/)
     .find((s) => DEFAULT_VALUE_PHRASE.test(s));
-  if (!sentence) return null;
-  return sentence.length > 160 ? `${sentence.slice(0, 157)}...` : sentence;
+  return sentence === undefined ? null : defaultValueOf(sentence);
 }
 
 export interface SpecProps {
