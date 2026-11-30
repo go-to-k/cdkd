@@ -44,6 +44,7 @@ import {
   type MaskerFn,
 } from '../masked-retry-logger.js';
 import { markNotGone } from '../not-gone.js';
+import { waitForGoneAfterDelete } from '../delete-gone-wait.js';
 import {
   wrapMaskedAwsError,
   markRedactedCause,
@@ -51,6 +52,14 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource } from '../created-resource-sink.js';
+
+/**
+ * Poll cadence and cap for the post-delete gone-wait (issue #7420). The
+ * DELETING window measured 3-4 s (us-east-1), so the cap is headroom, well
+ * under the 30-min per-resource deadline.
+ */
+const CONSUMER_DELETE_POLL_INTERVAL_MS = 1_000;
+const CONSUMER_DELETE_MAX_WAIT_MS = 5 * 60 * 1000;
 
 /**
  * The stream ARN and consumer name a consumer ARN carries
@@ -434,11 +443,13 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
   /**
    * Deregister a Kinesis stream consumer.
    *
-   * Per CFn semantics, DELETE returns once `DeregisterStreamConsumer`
-   * returns — AWS handles eventual disappearance asynchronously, but
-   * cdkd does not need to poll for that. `ResourceNotFoundException`
-   * is treated as idempotent success (subject to the standard region
-   * verification for delete idempotency).
+   * The consumer stays `DELETING` for 3-4 s after `DeregisterStreamConsumer`
+   * returns and keeps its NAME on the stream meanwhile: a register of that
+   * name is refused with the `already exists` text a live consumer gets.
+   * CloudFormation reports the delete complete only once it is gone, so
+   * cdkd waits too (issue #7420). `ResourceNotFoundException` is treated as
+   * idempotent success (subject to the standard region verification for
+   * delete idempotency).
    */
   async delete(
     logicalId: string,
@@ -450,7 +461,6 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     this.logger.debug(`Deregistering Kinesis stream consumer ${logicalId}: ${physicalId}`);
     try {
       await this.getClient().send(new DeregisterStreamConsumerCommand({ ConsumerARN: physicalId }));
-      this.logger.debug(`Successfully deregistered Kinesis stream consumer ${logicalId}`);
     } catch (error) {
       if (error instanceof ResourceNotFoundException) {
         const clientRegion = await this.getClient().config.region();
@@ -483,6 +493,30 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(thrown)
         : thrown;
+    }
+
+    // Outside the try: with no `failedStatus` passed, the wait never throws.
+    await waitForGoneAfterDelete({
+      what: `Kinesis stream consumer ${physicalId}`,
+      resourceType,
+      describe: () => this.readConsumerStatusForDelete(physicalId),
+      logger: this.logger,
+      pollIntervalMs: CONSUMER_DELETE_POLL_INTERVAL_MS,
+      maxWaitMs: CONSUMER_DELETE_MAX_WAIT_MS,
+    });
+    this.logger.debug(`Successfully deregistered Kinesis stream consumer ${logicalId}`);
+  }
+
+  /** The consumer's status for the gone-wait, or `undefined` once it is gone. */
+  private async readConsumerStatusForDelete(consumerArn: string): Promise<string | undefined> {
+    try {
+      const response = await this.getClient().send(
+        new DescribeStreamConsumerCommand({ ConsumerARN: consumerArn })
+      );
+      return response.ConsumerDescription?.ConsumerStatus ?? 'UNKNOWN';
+    } catch (error) {
+      if (error instanceof ResourceNotFoundException) return undefined;
+      throw error;
     }
   }
 

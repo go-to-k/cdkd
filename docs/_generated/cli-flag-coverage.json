@@ -4003,6 +4003,7 @@
     "--statement-id",
     "--status",
     "--status-code",
+    "--status-filter",
     "--stream-arn",
     "--stream-mode-details",
     "--stream-name",

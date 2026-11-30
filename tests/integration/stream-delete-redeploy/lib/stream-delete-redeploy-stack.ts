@@ -26,6 +26,10 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
  * (`CDKD_SRD_PHASE`) instead: S3 can hold a just-deleted bucket name too, and
  * that would fail the redeploy for a reason this probe is not about.
  *
+ * `CDKD_SRD_NO_CONSUMER=1` drops the consumer for one deploy: a deregistered
+ * consumer keeps its name on the stream while DELETING, so `delete()` waits
+ * for it to disappear before the re-add (issue #7420).
+ *
  * `CDKD_SRD_TAG` sets the delivery stream's one tag; verify.sh's Phase 3b
  * changes it, an in-place update through the Firehose provider's `update()`
  * and its recorded-region guard (issue #2613).
@@ -68,10 +72,14 @@ export class StreamDeleteRedeployStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    new kinesis.CfnStreamConsumer(this, 'Consumer', {
-      consumerName: `cdkd-stream-redeploy-${runId}`,
-      streamArn: stream.streamArn,
-    });
+    // `CDKD_SRD_NO_CONSUMER=1` removes the consumer while its stream stays, so
+    // the next deploy registers the same name again at once (issue #7420).
+    if (process.env.CDKD_SRD_NO_CONSUMER !== '1') {
+      new kinesis.CfnStreamConsumer(this, 'Consumer', {
+        consumerName: `cdkd-stream-redeploy-${runId}`,
+        streamArn: stream.streamArn,
+      });
+    }
 
     const bucket = new s3.Bucket(this, 'DeliveryBucket', {
       bucketName: `cdkd-stream-redeploy-${this.account}-${runId}-${phase}`,

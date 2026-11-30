@@ -465,17 +465,24 @@ describe('AWS::StepFunctions::StateMachine (go-to-k/cdkd#6665)', () => {
     expect(result.attributes?.['CreationDate']).toBe(SM_ID);
   });
 
+  // Every delete first lists RUNNING executions (#7420); none here, so no wait.
   it('no recorded CreationDate: no read, the by-name delete', async () => {
+    sfnSend.mockResolvedValueOnce({ executions: [] });
     sfnSend.mockResolvedValueOnce({});
     await provider.delete('Sm', SM_ARN, SM_TYPE, undefined, ctx({ Arn: SM_ARN }));
-    expect(names(sfnSend)).toEqual(['DeleteStateMachineCommand']);
+    expect(names(sfnSend)).toEqual(['ListExecutionsCommand', 'DeleteStateMachineCommand']);
   });
 
   it('the recorded state machine: one read, then the delete', async () => {
     sfnSend.mockResolvedValueOnce({ creationDate: SM_DATE });
+    sfnSend.mockResolvedValueOnce({ executions: [] });
     sfnSend.mockResolvedValueOnce({});
     await provider.delete('Sm', SM_ARN, SM_TYPE, undefined, ctx({ CreationDate: SM_ID }));
-    expect(names(sfnSend)).toEqual(['DescribeStateMachineCommand', 'DeleteStateMachineCommand']);
+    expect(names(sfnSend)).toEqual([
+      'DescribeStateMachineCommand',
+      'ListExecutionsCommand',
+      'DeleteStateMachineCommand',
+    ]);
   });
 
   it('a mismatch whose re-read finds it gone: the typed not-found arm, no delete sent', async () => {
@@ -503,9 +510,10 @@ describe('AWS::StepFunctions::StateMachine (go-to-k/cdkd#6665)', () => {
   it.each([SECRET_MASK, '{{resolve:secretsmanager:s}}'])(
     'a recorded CreationDate that is no id (%j): no read, the by-name delete',
     async (value) => {
+      sfnSend.mockResolvedValueOnce({ executions: [] });
       sfnSend.mockResolvedValueOnce({});
       await provider.delete('Sm', SM_ARN, SM_TYPE, undefined, ctx({ CreationDate: value }));
-      expect(names(sfnSend)).toEqual(['DeleteStateMachineCommand']);
+      expect(names(sfnSend)).toEqual(['ListExecutionsCommand', 'DeleteStateMachineCommand']);
     }
   );
 
