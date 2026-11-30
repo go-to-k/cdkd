@@ -3,6 +3,7 @@ import type { ResourceState } from '../../../types/state.js';
 import { isNameCollisionErrorFrom } from '../../retryable-errors.js';
 import { nameKeyFor } from '../../replacement-name-holder/holder-probe.js';
 import { usableRecordedName } from '../../secret-redaction/recorded-secrecy.js';
+import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
 import {
   SENT_NAME_REWRITTEN,
   ownEntry,
@@ -99,14 +100,6 @@ function rawAt(
   return { present: true, value: current };
 }
 
-/** The usable string at `path` of `bag`, or `undefined`. */
-function valueAt(
-  bag: Record<string, unknown> | undefined,
-  path: readonly string[]
-): string | undefined {
-  return usableRecordedName(rawAt(bag, path).value);
-}
-
 /**
  * The scope at `path`: the usable string there, `fallback` ONLY when the key
  * is absent, and `undefined` for a present value cdkd cannot read (masked, a
@@ -145,19 +138,30 @@ function stackRecordHoldingSentName(input: {
   if (ownEntry(SENT_NAME_REWRITTEN, input.resourceType) !== undefined) return undefined;
   const key = nameKeyFor(input.resourceType);
   if (key === undefined) return undefined;
-  const firstName = (bag: Record<string, unknown> | undefined): string | undefined => {
+  // The FIRST name path present is the name, as a provider's `??` reads it:
+  // one present but unreadable (masked, a `{{resolve:` reference, a
+  // non-string) leaves the name unknown, and a later path must not stand in.
+  const firstName = (
+    bag: Record<string, unknown> | undefined
+  ): { present: boolean; value: string | undefined } => {
     for (const path of key.name) {
-      const value = valueAt(bag, path);
-      if (value !== undefined) return value;
+      const raw = rawAt(bag, path);
+      if (raw.present) return { present: true, value: usableRecordedName(raw.value) };
     }
-    return undefined;
+    return { present: false, value: undefined };
   };
-  const sent = firstName(input.attemptedProperties);
+  const sent = firstName(input.attemptedProperties).value;
   if (sent === undefined) return undefined;
   const scoped = (key.scope ?? []).length > 0;
+  // A record a failed update left uncertain on its name or scope (its
+  // `unsettledProperties`) does not say what AWS holds now.
+  const keyProperties = [...key.name, ...(key.scope ?? [])].map((path) => path[0]!);
   const holder = Object.entries(input.resources).find(([otherId, record]) => {
     if (otherId === input.logicalId || record.resourceType !== input.resourceType) return false;
-    const held = firstName(record.properties) ?? (scoped ? undefined : record.physicalId);
+    const unsettled = unsettledPropertiesOf(record);
+    if (keyProperties.some((property) => unsettled.has(property))) return false;
+    const recorded = firstName(record.properties);
+    const held = recorded.present ? recorded.value : scoped ? undefined : record.physicalId;
     if (typeof held !== 'string' || !samePhysicalId(input.resourceType, held, sent)) return false;
     return (key.scope ?? []).every((path, i) => {
       const fallback = key.scopeDefaults?.[i];

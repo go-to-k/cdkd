@@ -517,3 +517,77 @@ describe('an unreadable scope never reads as the default', () => {
     }
   });
 });
+
+// go-to-k/cdkd#7367 review (S5): the FIRST present name path is the name, as
+// the provider's `??` reads it. A present but unreadable earlier path leaves
+// that side's name unknown; a later path never stands in for it.
+describe('an unreadable earlier name path is no name (every multi-path name key)', () => {
+  const multiPath = Object.entries(REVERSE_REPLACEMENT_NAME_KEYS).filter(([, key]) => key.name.length > 1);
+  const UNREADABLE: ReadonlyArray<[string, unknown]> = [
+    ['masked', '***'],
+    ['a resolve reference', '{{resolve:ssm:/db/name}}'],
+    ['a non-string', 42],
+  ];
+  it('covers the Glue multi-path types', () => {
+    expect(multiPath.map(([t]) => t)).toEqual(expect.arrayContaining(['AWS::Glue::Database', 'AWS::Glue::Table']));
+  });
+  it.each(multiPath)('%s', (resourceType, key) => {
+    // The scope agrees on both sides, so only the name decides.
+    const scopes: Array<[readonly string[], string]> = (key.scope ?? []).map((path, i) => [path, `scope-${i}`]);
+    const withPaths = (entries: ReadonlyArray<[readonly string[], unknown]>): Record<string, unknown> => {
+      const bag = bagWith(scopes);
+      for (const [path, value] of entries) {
+        let cursor = bag;
+        for (const segment of path.slice(0, -1)) {
+          cursor[segment] ??= {};
+          cursor = cursor[segment] as Record<string, unknown>;
+        }
+        cursor[path[path.length - 1]!] = value;
+      }
+      return bag;
+    };
+    for (let i = 0; i < key.name.length - 1; i++) {
+      const later = key.name[i + 1]!;
+      // Control: the later path alone, on both sides, holds.
+      expect(holderFor(resourceType, withPaths([[later, NAME]]), withPaths([[later, NAME]])), `path ${later.join('.')} control`).toBe('Holder');
+      for (const [label, value] of UNREADABLE) {
+        const shadowed = withPaths([[key.name[i]!, value], [later, NAME]]);
+        expect(holderFor(resourceType, shadowed, withPaths([[later, NAME]])), `${key.name[i]!.join('.')} ${label} on the create`).toBeUndefined();
+        expect(holderFor(resourceType, withPaths([[later, NAME]]), shadowed), `${key.name[i]!.join('.')} ${label} on the holder`).toBeUndefined();
+      }
+    }
+  });
+});
+
+// go-to-k/cdkd#7367 review (N5): a record a failed update left uncertain on
+// its name or scope (`unsettledProperties`) is no evidence of what AWS holds.
+describe('a record whose name or scope is unsettled is no holder', () => {
+  const holderWithUnsettled = (resourceType: string, bag: Record<string, unknown>, unsettled: string[]): string | undefined => {
+    const cause = COLLISIONS[0]![1]();
+    return nameTakenCreateFields({
+      error: markCreateNameTaken(new ProvisioningError(`Failed to create resource ${ID}`, resourceType, ID, undefined, cause), cause, ID, 'CREATE'),
+      logicalId: ID,
+      resourceType,
+      recordsNoResource: true,
+      attemptedProperties: bag,
+      resources: {
+        Holder: { physicalId: NAME, resourceType, properties: bag, attributes: {}, dependencies: [], unsettledProperties: unsettled } as ResourceState,
+      },
+    }).nameHeldBy;
+  };
+  it('the name property unsettled', () => {
+    expect(holderWithUnsettled(TYPE, { TableName: NAME }, ['TableName'])).toBeUndefined();
+    // Control: another property unsettled leaves the holder.
+    expect(holderWithUnsettled(TYPE, { TableName: NAME }, ['BillingMode'])).toBe('Holder');
+  });
+  it('the scope property unsettled', () => {
+    const bag = { Name: NAME, EventBusName: 'bus-a' };
+    expect(holderWithUnsettled('AWS::Events::Rule', bag, ['EventBusName'])).toBeUndefined();
+    expect(holderWithUnsettled('AWS::Events::Rule', bag, [])).toBe('Holder');
+  });
+  it('a nested name path unsettled at its top-level property', () => {
+    const bag = { DatabaseInput: { Name: NAME } };
+    expect(holderWithUnsettled('AWS::Glue::Database', bag, ['DatabaseInput'])).toBeUndefined();
+    expect(holderWithUnsettled('AWS::Glue::Database', bag, [])).toBe('Holder');
+  });
+});
