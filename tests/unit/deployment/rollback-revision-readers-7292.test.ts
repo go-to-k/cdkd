@@ -227,8 +227,8 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     const LAMBDA = 'AWS::Lambda::Function';
     const s = state(LAMBDA);
     const result = await replayRollback([jdOp(LAMBDA), policyOp(), paramOp()], s, 'S', ctx);
-    // Reverse completion order, each reader at its old value.
-    expect(calls).toEqual(['update Param', 'update Pol', 'update Jd']);
+    // Dependencies first (#7377), each reader at its old value.
+    expect(calls).toEqual(['update Jd', 'update Param', 'update Pol']);
     expect(policyResource(sent['Pol'])).toBe(PRE);
     expect(sent['Param']!['Value']).toBe(PRE);
     expect(result.revisionMoves).toBeUndefined();
@@ -375,7 +375,9 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     const plan = planRollback([jdOp(), policyOp(), paramOp()], state());
     expect(plan.map((p) => p.op.logicalId)).toEqual(['Jd', 'Param', 'Pol']);
     const other = planRollback([jdOp('AWS::Lambda::Function'), policyOp()], state());
-    expect(other.map((p) => p.op.logicalId)).toEqual(['Pol', 'Jd']);
+    // No revision moves, but an in-place reader still waits for its
+    // dependency's in-place revert (#7377).
+    expect(other.map((p) => p.op.logicalId)).toEqual(['Jd', 'Pol']);
   });
 });
 

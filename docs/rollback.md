@@ -27,7 +27,11 @@ cdkd rollback MyStack               # roll back a partial stack later
 
 The rollback handles each resource according to what the failed deploy had
 done to it. It works through them in the reverse of the order the deploy
-used. One exception: when restoring a Secrets Manager secret makes AWS
+used, except that a resource updated in place is restored after the
+in-place updates of what it depends on, also through resources the deploy did
+not change, as in CloudFormation's rollback: a Lambda event source mapping
+whose failure destination needs the function role's policy is restored after
+that policy. Another exception: when restoring a Secrets Manager secret makes AWS
 generate a new value (the deploy had changed its `GenerateSecretString`), the
 secret is restored before the resources that read it through a
 `{{resolve:secretsmanager:...}}` reference, and they get its new value, as in

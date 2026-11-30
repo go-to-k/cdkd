@@ -3,6 +3,7 @@ import type { ResourceState } from '../../types/state.js';
 import { type CompletedOperation } from './types.js';
 import { deepEqual, isReplacementOp } from './plan/classify.js';
 import { blocksMove } from './revision-readers.js';
+import { opReach } from './plan/op-reach.js';
 import { dynamicReferenceTokens } from '../secret-redaction.js';
 
 /**
@@ -106,6 +107,7 @@ export function orderAfterRegeneratedSecrets(
     ops.filter((op) => revertRegeneratesSecret(op, stateResources)).map((op) => op.logicalId)
   );
   if (secrets.size === 0) return out;
+  const reach = opReach(ops, stateResources);
   for (let pass = 0; pass < out.length; pass++) {
     let moved = false;
     for (const op of [...out].reverse()) {
@@ -126,7 +128,7 @@ export function orderAfterRegeneratedSecrets(
       if (last <= from) continue;
       const between = out.slice(from + 1, last + 1);
       // go-to-k/cdkd#7292: nor past a replacement it depends on itself.
-      if (blocksMove(between, op, deps, stateResources)) continue;
+      if (blocksMove(between, op, deps, reach)) continue;
       out.splice(from, 1);
       out.splice(last, 0, op);
       moved = true;

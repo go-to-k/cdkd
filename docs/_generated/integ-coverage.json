@@ -1740,6 +1740,7 @@
         "remove-protection",
         "rename-refactor",
         "renamed-named-table-create-advice",
+        "rollback-inplace-revert-order",
         "rollback-same-id-recreate",
         "s3-event-notification",
         "schema-v14-to-v15-migration",
@@ -1862,6 +1863,9 @@
         "renamed-named-table-create-advice": [
           "l2",
           "literal"
+        ],
+        "rollback-inplace-revert-order": [
+          "l2"
         ],
         "rollback-same-id-recreate": [
           "l2",
@@ -8894,6 +8898,7 @@
         "rename-refactor",
         "replaced-user-of-removed-resource",
         "rollback-failure-injection",
+        "rollback-inplace-revert-order",
         "rollback-regenerated-secret",
         "s3-asset-deploy",
         "s3-event-notification",
@@ -9372,6 +9377,9 @@
           "l2"
         ],
         "rollback-failure-injection": [
+          "l2"
+        ],
+        "rollback-inplace-revert-order": [
           "l2"
         ],
         "rollback-regenerated-secret": [
@@ -11408,6 +11416,7 @@
         "rollback-deletion-policy-snapshot",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
+        "rollback-inplace-revert-order",
         "rollback-nested-cross-region-secret",
         "rollback-observed-baseline-refresh",
         "rollback-regenerated-secret",
@@ -11732,6 +11741,11 @@
         ],
         "rollback-failure-injection": [
           "l1"
+        ],
+        "rollback-inplace-revert-order": [
+          "l1",
+          "l2",
+          "literal"
         ],
         "rollback-nested-cross-region-secret": [
           "l1"

@@ -589,6 +589,21 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     await replayRollback(ops, state, 'App', m.ctx);
     expect(m.calls).toEqual(['update X', 'update Y', 'create R', 'delete R r-new']);
   });
+
+  it('one whose old record reaches an op still to revert through an unchanged record keeps its slot (#7377)', async () => {
+    // R's old record names U, unchanged, which depends on Y (in place); Y
+    // reverts between X and R. Re-created ahead at X, R would read Y's NEW values.
+    const m = plainModel();
+    const state: Record<string, ResourceState> = {
+      R: record('r-new', TOPIC, { TopicName: 'r-new' }, ['U']),
+      U: record('u', QUEUE, { V: 1 }, ['Y']),
+      Y: record('q-Y', QUEUE, { V: 2 }, []),
+      X: record('q-X', QUEUE, { V: 2 }, ['R']),
+    };
+    const ops = [topicOp('R', 'r-old', 'r-new', ['U']), inPlaceOp('Y', []), inPlaceOp('X', ['R'])];
+    await replayRollback(ops, state, 'App', m.ctx);
+    expect(m.calls).toEqual(['update X', 'update Y', 'create R', 'delete R r-new']);
+  });
 });
 
 describe('the deferred delete of the new resource (review of go-to-k/cdkd#5064)', () => {

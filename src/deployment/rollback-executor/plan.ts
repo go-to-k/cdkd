@@ -8,6 +8,10 @@ import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
 import { nearestMemberDependencies, recordedDependencies } from '../deploy-engine/dependencies.js';
 import { orderAfterRegeneratedSecrets } from './regenerated-secrets.js';
 import { orderAfterRevisionReverts } from './revision-readers.js';
+import { orderInPlaceRevertsAfterDependencies } from './plan/in-place-order.js';
+import { opReach } from './plan/op-reach.js';
+
+export { orderInPlaceRevertsAfterDependencies } from './plan/in-place-order.js';
 
 export {
   resolveReplacementOldType,
@@ -45,7 +49,8 @@ export {
 
 /**
  * Build the full ordered plan for a list of ops (one segment). Mirrors the
- * replay order: UPDATE/DELETE first (reverse completion order), then CREATE
+ * replay order: UPDATE/DELETE first (reverse completion order, an in-place
+ * revert after the in-place reverts it depends on, #7377), then CREATE
  * deletions in dependency-aware order.
  */
 export function planRollback(
@@ -57,8 +62,12 @@ export function planRollback(
   const ordered: CompletedOperation[] = [
     ...orderAfterRevisionReverts(
       orderAfterRegeneratedSecrets(
-        orderDeleteFirstAfterDependencies(
-          [...otherOps].reverse(),
+        orderInPlaceRevertsAfterDependencies(
+          orderDeleteFirstAfterDependencies(
+            [...otherOps].reverse(),
+            stateResources,
+            orphanLogicalIds
+          ),
           stateResources,
           orphanLogicalIds
         ),
@@ -169,9 +178,9 @@ export function revertReferences(
  *    (`renamedReverseReplacement`, #5064) does not count: moving past its
  *    slot would run the slot that deletes its new copy while the moved op's
  *    new copy still uses it;
- *  - never past an op that depends on the moved one, nor past a standalone
- *    inline policy (#4821's writer-before-policy order): the op keeps its
- *    slot instead;
+ *  - never past an op that depends on the moved one (also through records no
+ *    op changed, #7377), nor past a standalone inline policy (#4821's
+ *    writer-before-policy order): the op keeps its slot instead;
  *  - processed latest-first and repeated until nothing moves, so a chain of
  *    delete-first reversals settles (C, then B, then A); a cycle stops at the
  *    bound.
@@ -182,6 +191,8 @@ export function orderDeleteFirstAfterDependencies(
   orphanLogicalIds: Set<string> = new Set()
 ): CompletedOperation[] {
   const out = [...ops];
+  // go-to-k/cdkd#7377: through records no op changed, not only direct.
+  const reach = opReach(ops, stateResources);
   const renamed = new Set(
     ops
       .filter((op) => renamedReverseReplacement(op, stateResources, orphanLogicalIds))
@@ -208,7 +219,7 @@ export function orderDeleteFirstAfterDependencies(
         between.some(
           (other) =>
             isStandaloneInlinePolicyType(other.resourceType) ||
-            revertReferences(other, stateResources).has(op.logicalId)
+            reach(other.logicalId).has(op.logicalId)
         )
       ) {
         continue;

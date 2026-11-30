@@ -46,9 +46,11 @@ import {
   unroutableReplacementError,
   markDeleteFirstBlocked,
   orderDeleteFirstAfterDependencies,
+  orderInPlaceRevertsAfterDependencies,
   renamedReverseReplacement,
   revertReferences,
 } from './plan.js';
+import { opReach } from './plan/op-reach.js';
 import { createOpMasker, addRecordNames } from './names.js';
 import {
   safe,
@@ -230,14 +232,20 @@ export async function replayRollbackUnbound(
   // The re-create of one it depends on runs before its own.
   // go-to-k/cdkd#6423: and a delete-first reversal runs after the reverts of
   // the ops its old record depends on.
+  // go-to-k/cdkd#7377: and an in-place revert runs after the in-place reverts
+  // of what its old record depends on, through unchanged records.
   // go-to-k/cdkd#6591: and an op whose old record depends on a secret whose
   // revert regenerates its value runs after that revert.
   // go-to-k/cdkd#7292: and an op whose old record reads a revision ARN a
   // revert moves runs after that revert, sent the revision it recorded.
   const stepOne = orderAfterRevisionReverts(
     orderAfterRegeneratedSecrets(
-      orderDeleteFirstAfterDependencies(
-        orderInlinePolicyReversals([...otherOps].reverse(), stateResources),
+      orderInPlaceRevertsAfterDependencies(
+        orderDeleteFirstAfterDependencies(
+          orderInlinePolicyReversals([...otherOps].reverse(), stateResources),
+          stateResources,
+          orphanLogicalIds
+        ),
         stateResources,
         orphanLogicalIds
       ),
@@ -256,6 +264,8 @@ export async function replayRollbackUnbound(
       .filter((op) => revertRegeneratesSecret(op, stateResources))
       .map((op) => [op.logicalId, regeneratedSecretAddresses(op)] as const)
   );
+  // go-to-k/cdkd#7377: the ops each step-1 op reaches through unchanged records.
+  const stepReach = opReach(stepOne, stateResources);
   const stepOneIds = new Map<string, CompletedOperation>();
   const stepOneIndex = new Map<CompletedOperation, number>();
   stepOne.forEach((op, at) => {
@@ -357,10 +367,11 @@ export async function replayRollbackUnbound(
       // Its own old record names an op still to revert BEFORE its slot that is
       // not a renamed reversal: re-created now, it would read that op's NEW
       // values. It keeps its slot, after that op. One reverting after its slot
-      // ran after the re-create before too.
+      // ran after the re-create before too. go-to-k/cdkd#7377: also one it
+      // reaches only through a record no op changed.
       const ownRefs = revertReferences(target, stateResources);
       if (
-        [...ownRefs].some((id) => {
+        [...ownRefs, ...stepReach(target.logicalId)].some((id) => {
           const named = stepOneIds.get(id);
           return (
             named !== undefined &&

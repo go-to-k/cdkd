@@ -233,7 +233,8 @@ describe('rollback of a regenerated secret (#6591)', () => {
     const op = secretOp(20);
     const result = await replayRollback([op, fnOp()], s, 'S', ctx);
     expect(result.failures).toBe(0);
-    expect(calls).toEqual(['update Fn', 'update Sec']);
+    // Dependencies first (#7377), the reader still at its pin.
+    expect(calls).toEqual(['update Sec', 'update Fn']);
     expect(fnPw()).toBe('pre-deploy-pw');
   });
 
@@ -246,22 +247,25 @@ describe('rollback of a regenerated secret (#6591)', () => {
     expect(fnPw()).toBe('pre-deploy-pw');
   });
 
-  it('warns when an op depending on the reader keeps it before the secret', async () => {
+  it('warns when a blocked move keeps the reader before the secret', async () => {
     const s = state();
-    const aliasOp: CompletedOperation = {
-      logicalId: 'Alias',
+    // A standalone inline policy between them: nothing moves past one (#4821),
+    // so the reader stays ahead of the secret. (An in-place op depending on the
+    // reader no longer blocks it: it moves along after it, #7377.)
+    const inlineOp: CompletedOperation = {
+      logicalId: 'Inline',
       changeType: 'UPDATE',
-      resourceType: 'AWS::Lambda::Alias',
+      resourceType: 'AWS::IAM::RolePolicy',
       provisionedBy: 'sdk',
-      physicalId: 'alias',
-      previousState: rec('alias', 'AWS::Lambda::Alias', { Description: 'one' }, ['Fn']),
+      physicalId: 'inline',
+      previousState: rec('inline', 'AWS::IAM::RolePolicy', { Description: 'one' }),
       oldResourceRetained: false,
     };
-    s['Alias'] = rec('alias', 'AWS::Lambda::Alias', { Description: 'two' }, ['Fn']);
-    // Completion order Sec, Alias, Fn: reversed, the alias sits between them.
-    const result = await replayRollback([secretOp(), aliasOp, fnOp()], s, 'S', ctx);
+    s['Inline'] = rec('inline', 'AWS::IAM::RolePolicy', { Description: 'two' });
+    // Completion order Sec, Inline, Fn: reversed, the policy sits between them.
+    const result = await replayRollback([secretOp(), inlineOp, fnOp()], s, 'S', ctx);
     expect(result.failures).toBe(0);
-    expect(calls).toEqual(['update Fn', 'update Alias', 'update Sec']);
+    expect(calls).toEqual(['update Fn', 'update Inline', 'update Sec']);
     expect(fnPw()).toBe('pre-deploy-pw');
     const warned = (ctx.logger.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
     expect(warned.some((m) => m.includes('before secret Sec') && m.includes("cdkd drift S --revert"))).toBe(true);
@@ -279,9 +283,15 @@ describe('rollback of a regenerated secret (#6591)', () => {
       oldResourceRetained: false,
     });
     const policy = mk('Pol', { Resource: ARN, V: 1 }, ['Sec']);
-    const dependent = mk('Dep', { V: 1 }, ['Pol']);
+    // A standalone inline policy between them blocks every move (#4821), so
+    // Pol stays ahead of the secret.
+    const dependent: CompletedOperation = {
+      ...mk('Dep', { V: 1 }, []),
+      resourceType: 'AWS::IAM::RolePolicy',
+      previousState: rec('Dep', 'AWS::IAM::RolePolicy', { V: 1 }),
+    };
     s['Pol'] = rec('Pol', 'AWS::IAM::Policy', { Resource: ARN, V: 2 }, ['Sec']);
-    s['Dep'] = rec('Dep', 'AWS::IAM::Policy', { V: 2 }, ['Pol']);
+    s['Dep'] = rec('Dep', 'AWS::IAM::RolePolicy', { V: 2 });
     await replayRollback([secretOp(), dependent, policy], s, 'S', ctx);
     expect(calls).toEqual(['update Pol', 'update Dep', 'update Sec']);
     const warned = (ctx.logger.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
