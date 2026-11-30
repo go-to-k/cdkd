@@ -546,22 +546,57 @@ describe('keepRecordedLiteralLeaves', () => {
 
   it('never undoes a mask over a recorded literal', () => {
     expect(
-      keepRecordedLiteralLeaves({ A: ['postgresql'] }, { A: [SECRET_MASK] }, { A: ['postgresql'] })
+      keepRecordedLiteralLeaves(
+        { A: ['postgresql'] },
+        { A: [SECRET_MASK] },
+        { A: ['postgresql'], User: USERNAME }
+      )
     ).toEqual({ A: [SECRET_MASK] });
   });
 
   it('never undoes a leaf mixing a reference and the mask', () => {
     const mixed = `${USERNAME}-${SECRET_MASK}`;
     expect(
-      keepRecordedLiteralLeaves({ A: ['postgresql'] }, { A: [mixed] }, { A: ['postgresql'] })
+      keepRecordedLiteralLeaves({ A: ['postgresql'] }, { A: [mixed] }, { A: ['postgresql'], User: USERNAME })
     ).toEqual({ A: [mixed] });
+  });
+
+  it('returns the redacted bag untouched when properties hold no reference, reading them once', () => {
+    // A re-spelling needs a needle, and a needle comes from a token the
+    // record's own properties spell: with none, the bag is not walked at all.
+    const untouchable = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('the redacted bag was walked');
+        },
+        ownKeys() {
+          throw new Error('the redacted bag was walked');
+        },
+      }
+    );
+    let reads = 0;
+    const properties = new Proxy(
+      { A: ['postgresql'] },
+      {
+        ownKeys(target) {
+          reads++;
+          return Reflect.ownKeys(target);
+        },
+      }
+    );
+    expect(keepRecordedLiteralLeaves({ A: ['postgresql'] }, untouchable, properties)).toBe(untouchable);
+    const first = reads;
+    expect(first).toBeGreaterThan(0);
+    expect(keepRecordedLiteralLeaves({ A: ['postgresql'] }, untouchable, properties)).toBe(untouchable);
+    expect(reads).toBe(first);
   });
 
   it('pairs a key containing a dot exactly, never a sibling', () => {
     const out = keepRecordedLiteralLeaves(
       { 'a.b': 'postgresql', a: { b: 'postgresql' } },
       { 'a.b': `${USERNAME}ql`, a: { b: `${USERNAME}ql` } },
-      { a: { b: 'postgresql' } }
+      { a: { b: 'postgresql' }, User: USERNAME }
     );
     expect(out).toEqual({ 'a.b': `${USERNAME}ql`, a: { b: 'postgresql' } });
   });

@@ -167,17 +167,40 @@ export function restoreRecordedLiterals(
 }
 
 /**
+ * Whether a record's `properties` hold a reference anywhere, memoized per bag
+ * object: the deploy persist scrubs every record on every save, so an
+ * unchanged record costs one lookup. A bag mutated in place after its first
+ * answer keeps that answer; a stale `false` only skips the keep (the
+ * pre-#7353 spelling, never less redacted), a stale `true` only walks.
+ */
+const propertiesReferenceVerdicts = new WeakMap<object, boolean>();
+
+function propertiesHoldReference(properties: unknown): boolean {
+  if (properties === null || typeof properties !== 'object') return holdsReference(properties);
+  const known = propertiesReferenceVerdicts.get(properties);
+  if (known !== undefined) return known;
+  const verdict = holdsReference(properties);
+  propertiesReferenceVerdicts.set(properties, verdict);
+  return verdict;
+}
+
+/**
  * A whole redacted bag with {@link restoreRecordedLiterals} applied at every
  * string leaf and list, against what the record's `properties` holds there
  * (go-to-k/cdkd#7353): the state-sourced `observedProperties` writers, whose
  * readback list no longer pairs with `properties` once AWS adds an element.
  * `raw` is the readback BEFORE redaction; objects pair by own key. Only a
  * re-spelled leaf holds a reference, so a bag (or a leaf, or a list) holding
- * none is returned at once: the walk costs an unchanged record a scan. Returns
+ * none is returned at once. So is any bag when `properties` hold no reference:
+ * a re-spelling needs a needle, and a needle comes from a token the record's
+ * own `properties` spell (a writer's map is resolved from them, or learned
+ * where they hold one). A needle with no such token (a mask-only one masks,
+ * never re-spells) only leaves the leaf re-spelled, as before #7353. Returns
  * `redacted` by identity when nothing is put back, and never writes into an
  * input.
  */
 export function keepRecordedLiteralLeaves<T>(raw: unknown, redacted: T, properties: unknown): T {
+  if (!propertiesHoldReference(properties)) return redacted;
   if (!holdsReference(redacted)) return redacted;
   const walk = (rawNode: unknown, node: unknown, segments: readonly string[]): unknown => {
     if (typeof node === 'string' || Array.isArray(node)) {
