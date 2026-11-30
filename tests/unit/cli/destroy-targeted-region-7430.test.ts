@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import type { StackState } from '../../../src/types/state.js';
 
 /**
  * Issue [#7430](https://github.com/go-to-k/cdkd/issues/7430): a stack the run
@@ -269,6 +270,9 @@ describe('cdkd destroy targets only the region the run names (#7430)', () => {
     const warn = logged.warn.join('\n');
     expect(warn).toContain("No state found for stack Shared in us-west-2 (the app's env.region), skipping");
     expect(warn).toContain('Its name has state in us-east-1, another deployment this run does not target');
+    expect(warn).toMatch(
+      /^Destroy it by region with: cdkd state destroy Shared --stack-region '<region>' --state-bucket test-bucket$/m
+    );
   });
 
   it('the pinned region beats a named one: AWS_REGION=us-east-1 still targets the app region', async () => {

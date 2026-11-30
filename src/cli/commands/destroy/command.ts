@@ -2,14 +2,7 @@
  * `cdkd destroy`: the command handler. Split out of `../destroy.ts`.
  */
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
-import {
-  cdkdRemedy,
-  pasteableCommand,
-  plainOrDescribed,
-  quotedOrDescribed,
-  withheldTargetClause,
-  proseQuoted,
-} from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import { validateResourceTimeouts, type ResourceTimeoutOption } from '../../options.js';
 import { getLogger } from '../../../utils/logger.js';
 import { asIsMessage, displaySafe, safeMsg } from '../../../utils/display-safe.js';
@@ -54,6 +47,9 @@ import { skippedDestroyMessage } from '../destroy-skip-message.js';
 import { TemplateNoEchoReresolver } from '../../../deployment/noecho-delete-reresolution.js';
 import { selectDestroyTargets, orderDestroyTargets, type DestroyTarget } from './select-targets.js';
 import {
+  multiRegionRefusal,
+  namedDestroyRegion,
+  otherRegionSkipWarning,
   plannedDestroyRegion,
   protectionNotNamed,
   purgeEventsAfterDestroy,
@@ -461,12 +457,7 @@ export async function destroyCommand(
       }
       for (const t of accountPinned) if (t.synth!.account !== callerAccount) wrongAccount.add(t);
     }
-    // `--region` or `AWS_REGION` -- read off the resolution, as
-    // `exportInferredRegionForSdk` has since copied an inferred one into AWS_REGION.
-    const namedRegion =
-      effectiveRegion.source === 'flag' || effectiveRegion.source === 'env'
-        ? effectiveRegion.region
-        : undefined;
+    const namedRegion = namedDestroyRegion(effectiveRegion);
     const targetedRegionFor = (target: DestroyTarget): string | undefined =>
       targetedDestroyRegion(target.synth?.region, namedRegion);
     const plannedRegionFor = (target: DestroyTarget): string | undefined => {
@@ -569,43 +560,27 @@ export async function destroyCommand(
         targetedRegionFor(target) !== undefined &&
         refs.every((r) => r.region !== undefined)
       ) {
-        // go-to-k/cdkd#7430: the name's records are in other regions, which
-        // are other deployments' -- never destroyed in place of this one. A
-        // legacy region-less record among them may be this stack's own, so
-        // that case keeps the multiple-regions refusal below.
-        const targeted = targetedRegionFor(target)!;
-        const elsewhere = refs.map((r) => plainOrDescribed(r.region!, 'region')).join(', ');
-        const basis = target.synth?.region ? "the app's env.region" : 'the region you named';
+        // go-to-k/cdkd#7430: other regions' records are other deployments'. A
+        // legacy one among them may be this stack's: the refusal below.
         logger.warn(
-          safeMsg`No state found for stack ${describeTarget(target)} in ${targeted} (${basis}), skipping. Its name has state in ${elsewhere}, another deployment this run does not target, and nothing there was touched. To destroy that one, run destroy with its region (an app pinned to it, or --region for an env-agnostic stack), or cdkd state destroy with --stack-region.`
+          otherRegionSkipWarning({
+            target: describeTarget(target),
+            stackName,
+            targeted: targetedRegionFor(target)!,
+            pinned: Boolean(target.synth?.region),
+            regions: refs.map((r) => r.region!),
+            accountArgs: stateCommandAccount.args,
+          })
         );
         continue;
       } else {
-        // Regions come from S3 KEY segments and sit beside a labelled line, so
-        // each is named only when it is a plain identifier (go-to-k/cdkd#3759).
-        const regions = refs
-          .map((r) => (r.region === undefined ? '(legacy)' : plainOrDescribed(r.region, 'region')))
-          .join(', ');
-        // Both the name AND the `<region>` hole are quoted on a trailing
-        // labelled line: bare, `<region>` reads stdin from a file `region`
-        // and truncates the next word (go-to-k/cdkd#3436). A withheld name is
-        // explained in the prose before it (go-to-k/cdkd#3759).
-        const orphanOneClause = withheldAccountClause(
-          accountRecovery,
-          'the command below prints'
-        ).trimEnd();
-        const orphanOne = pasteableCommand('cdkd state orphan', [
-          { value: stackName, hole: 'stack', opts: { plainIdent: true } },
-          { flag: '--stack-region', hole: 'region' },
-          ...stateCommandAccount.args,
-        ]);
         throw new Error(
-          `Stack ${quotedOrDescribed(stackName, 'stack name')} has state in multiple regions: ${regions}. ` +
-            `Remove cdkd's record for ONE region with the command below (fill in the ` +
-            `region), or run destroy from a CDK app whose env.region matches one of them.` +
-            withheldTargetClause(orphanOne, 'stack', 'cdkd state orphan', "This stack's name") +
-            (orphanOneClause === '' ? '' : ` ${orphanOneClause}`) +
-            `\nRemove one record with: ${orphanOne.command}`
+          multiRegionRefusal({
+            stackName,
+            regions: refs.map((r) => r.region),
+            accountArgs: stateCommandAccount.args,
+            accountClause: withheldAccountClause(accountRecovery, 'the command below prints'),
+          })
         );
       }
 
