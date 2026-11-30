@@ -461,6 +461,7 @@ remove-protection	2026-11-29T17:44:20Z	PASS	797	verify.sh	rc ok, orph clean (#72
 remove-protection-compensation	2026-11-29T10:53:01Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 remove-protection-journaled-orphan	2026-11-28T18:52:45Z	PASS	673	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 rename-refactor	2026-11-29T12:33:51Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
+renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
 replace-delete-first-failed-rollback	2026-11-30T03:26:04Z	PASS	186	verify.sh	rc ok, orph clean; #7340 auto rollback + cdkd rollback re-create a custom-named role --replace deleted first
 replace-predelete-snapshot-failed-rollback	2026-11-29T11:39:12Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 replace-resource-flag	2026-11-29T12:41:26Z	PASS	83	verify.sh	rc ok, orph clean; #7208 full sweep

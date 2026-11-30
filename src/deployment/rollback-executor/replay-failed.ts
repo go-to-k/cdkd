@@ -75,6 +75,7 @@ import { skippedAsDeletedOutsideCdkd } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
+import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 
 /**
  * Revert a segment's FAILED in-flight operations (issue #1198). Opt-in via
@@ -232,6 +233,8 @@ export async function replayFailedOperationsUnbound(
         }
 
         case 'skip-failed-unknown': {
+          // go-to-k/cdkd#7367: a create AWS refused for a taken name made nothing.
+          if (skipNameTakenCreate(skipScope, logger, op)) break;
           logger.warn(
             `  Rollback: failed CREATE of ${safe(op.logicalId)} (${safe(op.resourceType)}) recorded no ` +
               `physical id — if it was partially created in AWS, delete it manually`

@@ -2104,6 +2104,49 @@ describe('rollbackCommand — a planted journal cannot forge a plan row (#3064)'
     expect(forgedRowCount(lines)).toBe(0);
   });
 
+  // go-to-k/cdkd#7367: a create AWS refused for a taken name made nothing, so
+  // the plan names no --revert-failed for it and names the record holding the
+  // name as not to be deleted; an op without the verdict keeps the old line.
+  it('a failed CREATE AWS refused for a taken name is left as-is without --revert-failed advice (go-to-k/cdkd#7367)', async () => {
+    const base = { logicalId: 'TableB', resourceType: 'AWS::DynamoDB::Table', changeType: 'CREATE', physicalId: undefined };
+    const lines = await forgedPlanLines('failed', {}, { ...base, nameTakenAtCreate: true, nameHeldBy: 'TableA' });
+    expect(lines.findLast((l) => l.includes('(left as-is)'))).toBe(
+      '  - (left as-is) TableB (AWS::DynamoDB::Table) — its CREATE FAILED mid-deploy: AWS refused its create ' +
+        'because another resource already holds its name, so nothing was created and there is nothing of it to ' +
+        "revert or delete. This stack's TableA holds that name — a construct moved or renamed keeps its explicit " +
+        "name under a new logical id. Do not delete or import that resource: it is already this stack's. Keep " +
+        "the construct's old logical id, or give the new resource another name"
+    );
+    const control = await forgedPlanLines('failed', {}, base);
+    expect(control.findLast((l) => l.includes('(left as-is)'))).toBe(
+      '  - (left as-is) TableB (AWS::DynamoDB::Table) — its CREATE FAILED mid-deploy; pass --revert-failed to attempt reverting it'
+    );
+    // No holder of the stack's own: the row asks to confirm the holder, and
+    // still suggests no --revert-failed (it has nothing to act on).
+    const unknown = await forgedPlanLines('failed', {}, { ...base, nameTakenAtCreate: true });
+    const unknownRow = unknown.findLast((l) => l.includes('(left as-is)'));
+    expect(unknownRow).toContain('confirm who holds the name before deleting it');
+    expect(unknownRow).not.toContain('nothing was created');
+    expect(unknownRow).not.toContain('pass --revert-failed');
+  }, 120_000);
+
+  // go-to-k/cdkd#7367: the `--revert-failed` plan's skip row, through the command.
+  it('the --revert-failed plan row of a create AWS refused for a taken name carries the name-taken advice (go-to-k/cdkd#7367)', async () => {
+    const base = { logicalId: 'TableB', resourceType: 'AWS::DynamoDB::Table', changeType: 'CREATE', physicalId: undefined };
+    const held = await forgedPlanLines('failed', { revertFailed: true }, { ...base, nameTakenAtCreate: true, nameHeldBy: 'TableA' });
+    const heldRow = held.findLast((l) => l.includes('- skip     TableB'));
+    expect(heldRow).toContain('— failed CREATE: AWS refused its create because another resource already holds its name, so nothing was created');
+    expect(heldRow).toContain("This stack's TableA holds that name");
+    const unknown = await forgedPlanLines('failed', { revertFailed: true }, { ...base, nameTakenAtCreate: true });
+    const unknownRow = unknown.findLast((l) => l.includes('- skip     TableB'));
+    expect(unknownRow).toContain('confirm who holds the name before deleting it');
+    expect(unknownRow).not.toContain('nothing was created');
+    const control = await forgedPlanLines('failed', { revertFailed: true }, base);
+    expect(control.findLast((l) => l.includes('- skip     TableB'))).toBe(
+      '  - skip     TableB (AWS::DynamoDB::Table) — failed CREATE recorded no physical id'
+    );
+  }, 120_000);
+
   it('a payload id, type, change type or role ARN is described beside --revert-failed / --role-arn (go-to-k/cdkd#4214)', async () => {
     for (const { value: payload } of PASTE_PAYLOADS) {
       const lines = await forgedPlanLines(

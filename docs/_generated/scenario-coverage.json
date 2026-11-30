@@ -2932,6 +2932,11 @@
       "scenarios": []
     },
     {
+      "name": "renamed-named-table-create-advice",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "replace-delete-first-failed-rollback",
       "annotated": false,
       "scenarios": []
@@ -4761,6 +4766,7 @@
     "remove-protection-compensation",
     "remove-protection-journaled-orphan",
     "rename-refactor",
+    "renamed-named-table-create-advice",
     "replace-delete-first-failed-rollback",
     "replace-predelete-snapshot-failed-rollback",
     "replace-resource-flag",

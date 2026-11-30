@@ -575,6 +575,33 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
       );
     }
   }
+  // go-to-k/cdkd#7367: COMPUTED by the deploy engine on a CREATE AWS refused
+  // for a taken name. Advice only, but it says nothing was created, so it is
+  // refused anywhere a resource may have been made.
+  const nameTaken: unknown = o['nameTakenAtCreate'];
+  const heldBy: unknown = o['nameHeldBy'];
+  if (nameTaken !== undefined) {
+    if (nameTaken !== true) fail('nameTakenAtCreate', nameTaken, 'true when present');
+    if (
+      o['changeType'] !== 'CREATE' ||
+      o['physicalId'] !== undefined ||
+      o['physicalIdRecoveredFromError'] !== undefined ||
+      o['pendingCloudControlRequest'] !== undefined
+    ) {
+      refuseMalformed(
+        shownStack,
+        `${where}.nameTakenAtCreate is only valid on a CREATE with no physicalId.`
+      );
+    }
+  }
+  if (heldBy !== undefined) {
+    if (typeof heldBy !== 'string' || heldBy === '') {
+      fail('nameHeldBy', heldBy, 'a non-empty string when present');
+    }
+    if (nameTaken === undefined) {
+      refuseMalformed(shownStack, `${where}.nameHeldBy is only valid beside nameTakenAtCreate.`);
+    }
+  }
   if (
     o['deletionPolicy'] !== undefined &&
     !(['Delete', 'Retain', 'Snapshot', 'RetainExceptOnCreate'] as unknown[]).includes(

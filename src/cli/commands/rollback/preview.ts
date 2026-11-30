@@ -1,5 +1,9 @@
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { plainOrDescribed } from '../../../utils/pasteable-command.js';
+import {
+  createRefusedForTakenName,
+  nameTakenCreateNote,
+} from '../../../deployment/rollback-executor/plan/name-taken-create.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import { refusesFinalSnapshot } from '../../../provisioning/final-snapshot.js';
 import {
@@ -124,10 +128,14 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       for (const fop of failedOps.replay.filter((op) => !failedToReplay.includes(op))) {
         // Each journal value is named only when plain, described
         // otherwise: the line names `--revert-failed` (go-to-k/cdkd#4214).
+        // go-to-k/cdkd#7367: a create AWS refused for a taken name made
+        // nothing, so `--revert-failed` has nothing to revert for it.
         logger.info(
           `  - (left as-is) ${logicalIdShown(fop.logicalId)} (${resourceTypeShown(fop.resourceType)}) ` +
-            `— its ${plainOrDescribed(fop.changeType, 'change type')} ` +
-            `FAILED mid-deploy; pass --revert-failed to attempt reverting it`
+            (createRefusedForTakenName(fop)
+              ? `— its CREATE FAILED mid-deploy: ${nameTakenCreateNote(fop)}`
+              : `— its ${plainOrDescribed(fop.changeType, 'change type')} ` +
+                `FAILED mid-deploy; pass --revert-failed to attempt reverting it`)
         );
       }
     }

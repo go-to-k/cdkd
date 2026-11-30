@@ -135,6 +135,11 @@ export async function settleReportedCreates(
     if (report === undefined) continue;
     let orphanOp: FailedOperation;
     if (replaced === undefined) {
+      // go-to-k/cdkd#7367: a create that reported its resource made one, so
+      // no "name taken, nothing created" verdict may ride on it (the journal
+      // refuses the pair).
+      delete failedOp.nameTakenAtCreate;
+      delete failedOp.nameHeldBy;
       failedOp.provisionedBy = 'sdk';
       failedOp.physicalId = report.physicalId;
       failedOp.physicalIdRecoveredFromError = true;

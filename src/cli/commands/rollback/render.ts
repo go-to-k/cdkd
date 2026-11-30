@@ -39,6 +39,10 @@ import {
   earlyDeletedOld,
 } from '../../../deployment/rollback-executor/early-deleted-old.js';
 import { recreatesDeletedOld } from '../../../deployment/rollback-executor/plan.js';
+import {
+  createRefusedForTakenName,
+  nameTakenCreateNote,
+} from '../../../deployment/rollback-executor/plan/name-taken-create.js';
 
 /**
  * The `Re-run with: cdkd rollback` line that a warning and two refusals here
@@ -488,7 +492,10 @@ export function failedActionLabel(item: FailedOpPlanItem, skipFinalSnapshot: boo
     case 'orphan-failed-create-retain':
       return `  - orphan   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED create, DeletionPolicy Retain — left in AWS]`;
     case 'skip-failed-unknown':
-      return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — failed CREATE recorded no physical id`;
+      // go-to-k/cdkd#7367: AWS refused the create for a taken name.
+      return createRefusedForTakenName(op)
+        ? `  - skip     ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) — failed CREATE: ${nameTakenCreateNote(op)}`
+        : `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — failed CREATE recorded no physical id`;
     case 'skip-failed-noop':
       return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — failed ${safe(op.changeType)} left nothing to revert`;
     case 'skip-failed-replaced-deleted':
