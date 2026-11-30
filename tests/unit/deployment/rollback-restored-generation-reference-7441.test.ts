@@ -184,8 +184,14 @@ describe('DeployEngine - a record the automatic rollback restored keeps its own 
     };
   }
 
-  async function deployIntoReference(previous: Record<string, unknown>, desired: Record<string, unknown>) {
-    mockStateBackend.getState!.mockResolvedValue({ state: priorState(previous), etag: 'etag-1' });
+  async function deployIntoReference(
+    previous: Record<string, unknown>,
+    desired: Record<string, unknown>,
+    seedState = true
+  ) {
+    if (seedState) {
+      mockStateBackend.getState!.mockResolvedValue({ state: priorState(previous), etag: 'etag-1' });
+    }
     const template: CloudFormationTemplate = {
       Resources: {
         Param: { Type: TYPE, Properties: desired },
@@ -305,6 +311,29 @@ describe('DeployEngine - a record the automatic rollback restored keeps its own 
 
     expect(mockProvider.update).toHaveBeenCalledTimes(2);
     expect(saved.resources['Param']!.properties['Value']).toBe(`port:${PIN_EXPR}`);
+  });
+
+  it('the readback of a record left at the previous generation keeps its own value too', async () => {
+    // `observedProperties` is the drift baseline: a reference there resolves
+    // to the secret against a live previous value (phantom drift, and a
+    // `drift --revert` pushing the value the rollback took back).
+    for (const failUpdate of [false, true]) {
+      mockProvider.update!.mockReset();
+      if (failUpdate) mockProvider.update!.mockRejectedValue(new Error('AWS rejected the UPDATE'));
+      else mockProvider.update!.mockResolvedValue({ physicalId: 'param-phys', wasReplaced: false });
+      mockStateBackend.saveState!.mockClear();
+      const previous = { Name: '/hunt/p', Type: 'String', Value: OLD };
+      const state = priorState(previous);
+      state.resources['Param']!.observedProperties = { ...previous };
+      mockStateBackend.getState!.mockResolvedValue({ state, etag: 'etag-1' });
+
+      const saved = await deployIntoReference(previous, { ...previous, Value: EXPR }, false);
+
+      const record = saved.resources['Param']!;
+      expect(record.properties['Value'], `failUpdate=${failUpdate}`).toBe(OLD);
+      expect(record.observedProperties?.['Value'], `failUpdate=${failUpdate}`).toBe(OLD);
+      expect(JSON.stringify(saved)).not.toContain(SECRET);
+    }
   });
 
   it('a template literal equal to a secret value stays as written on a record left at the previous generation', async () => {

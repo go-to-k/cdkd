@@ -159,10 +159,15 @@ export function scrubResourceRecord<
     // `next.properties` holds in the clear: `postgresql` around the username
     // `postgres`. The walk puts such a leaf back (its last argument,
     // `keepRecordedLiteralLeaves`); a mask stays.
+    // go-to-k/cdkd#7441: a previous-generation record's readback is of THAT
+    // generation, so it is positioned against its own `properties`, never
+    // against the template it was not deployed from.
+    const observedSource =
+      claims.propertiesPreviousGeneration === true ? undefined : sourceProperties;
     next.observedProperties = redactAtProvenance(
       record.observedProperties,
       secrets,
-      sourceProperties ?? next.properties,
+      observedSource ?? next.properties,
       observedProvenance ??
         // This branch redacts `observedProperties` SPECIFICALLY, so the
         // DESTINATION is known here and the fail-closed refusal of issue #2852
@@ -235,7 +240,7 @@ export function scrubResourceRecord<
         // evidence, not where the bag lands.
         //
         // A caller that supplied `observedProvenance` keeps its own choice.
-        (sourceProperties !== undefined
+        (observedSource !== undefined
           ? 'template-sourced'
           : secrets.size === 0 && observedClaimed
             ? 'state-baseline'
@@ -247,7 +252,7 @@ export function scrubResourceRecord<
       // plaintext the observed walk positions onto its token (an unproven
       // properties claim beside a claimed readback): putting that back would
       // write a second copy of it.
-      sourceProperties === undefined ? next.properties : undefined
+      observedSource === undefined ? next.properties : undefined
     );
   }
   return next;

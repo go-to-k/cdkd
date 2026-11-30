@@ -341,6 +341,20 @@ else
   echo "FAIL: the secret is still ACTIVE after destroy (no DeletedDate set)" >&2
   exit 1
 fi
+# The named Hold secret: gone, or scheduled for deletion (DeletedDate set).
+if gone_probe aws secretsmanager describe-secret --secret-id CdkdRollbackRegeneratedSecret-hold --region "${REGION}"; then
+  echo "    OK: Hold secret is gone"
+else
+  HOLD_DELETED_DATE=$(aws secretsmanager describe-secret --secret-id CdkdRollbackRegeneratedSecret-hold \
+    --region "${REGION}" --query 'DeletedDate' --output text 2>&1) \
+    || { echo "FAIL: Hold describe-secret requery undetermined: ${HOLD_DELETED_DATE}" >&2; exit 1; }
+  if [ -n "${HOLD_DELETED_DATE}" ] && [ "${HOLD_DELETED_DATE}" != "None" ]; then
+    echo "    OK: Hold secret is deleted (DeletedDate=${HOLD_DELETED_DATE})"
+  else
+    echo "FAIL: the Hold secret is still ACTIVE after destroy (no DeletedDate set)" >&2
+    exit 1
+  fi
+fi
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "==> Final teardown + state-version sweep"
