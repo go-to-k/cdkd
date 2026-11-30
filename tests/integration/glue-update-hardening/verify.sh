@@ -170,16 +170,30 @@ TAGGED_LG_NAME="/cdkd-integ/${STACK}-tagged"
 CRAWLER_DB_NAME="${LOWER}-crawler-db"
 DESTROY_LOG="${TMPDIR:-/tmp}/cdkd-6752-glue-destroy.$$.log"
 CRAWL_EVENTS="${TMPDIR:-/tmp}/cdkd-7398-glue-crawl.$$.log"
+CRAWL_STOP="${TMPDIR:-/tmp}/cdkd-7398-glue-crawl.$$.stop"
 CRAWL_DRIVER_PID=""
+
+# End the crawl driver and reap it. The stop file lets an in-flight `aws` call
+# finish rather than orphaning it; the kill is the fallback for a driver that
+# has not ended after 60 s.
+stop_crawl_driver() {
+  ( set +eu
+    [ -n "${CRAWL_DRIVER_PID}" ] || exit 0
+    touch "${CRAWL_STOP}"
+    for _ in $(seq 1 120); do
+      kill -0 "${CRAWL_DRIVER_PID}" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill "${CRAWL_DRIVER_PID}" 2>/dev/null
+    exit 0 )
+  wait "${CRAWL_DRIVER_PID:-0}" 2>/dev/null || true
+}
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  if [ -n "${CRAWL_DRIVER_PID}" ]; then
-    kill "${CRAWL_DRIVER_PID}" 2>/dev/null
-    wait "${CRAWL_DRIVER_PID}" 2>/dev/null
-    CRAWL_DRIVER_PID=""
-  fi
+  [ -n "${CRAWL_DRIVER_PID}" ] && stop_crawl_driver
+  CRAWL_DRIVER_PID=""
   local t
   for t in "${PIPE_TABLE_NAME}" "${DECOY_TABLE_NAME}" "${RENAME_TO}" "${SEP_TABLE_NAME}"; do
     aws glue delete-table --database-name "${TABLE_DB_NAME}" --name "${t}" \
@@ -224,7 +238,7 @@ cleanup() {
       echo "WARN: teardown sweep refused: STACK '${STACK}' is not this fixture's stack" >&2
       ;;
   esac
-  rm -f "${DESTROY_LOG}" "${CRAWL_EVENTS}"
+  rm -f "${DESTROY_LOG}" "${CRAWL_EVENTS}" "${CRAWL_STOP}"
   if [ -n "${STATE_BUCKET:-}" ] && [ "${destroy_rc}" -eq 0 ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -1135,15 +1149,26 @@ echo "    OK: removed Workflow / Trigger properties cleared in place, tags and a
 # It writes one line per event to CRAWL_EVENTS (UTC times, comparable with the
 # destroy log's): `hook`, each crawler state it reads when the state changes
 # (suffixed `after-delete` if the delete line was already in the log when the
-# read returned), each start-crawler, and `delete-reached`.
-crawl_keepalive_driver() { # $1=destroy log  $2=hook line  $3=delete line  $4=event log
-  local log="$1" hook="$2" sentinel="$3" events="$4"
-  local state="" last="" err="" late=""
+# read returned), each start-crawler, and on exit one of `delete-reached`
+# (with `last-read <time> <state>`: the last read before the delete line),
+# `stopped`, `parent-gone` or `budget-exhausted`.
+#
+# It ends itself: the script touches the stop file (so no `aws` call is cut
+# off mid-flight and orphaned), and should the script die without its cleanup
+# (SIGKILL, a runner timeout killing only bash), the parent check and the
+# budget keep it from re-starting the crawler forever. `$$` is the script's PID
+# inside the background subshell too.
+crawl_keepalive_driver() { # $1=destroy log  $2=hook line  $3=delete line  $4=event log  $5=stop file  [$6=budget s]
+  local log="$1" hook="$2" sentinel="$3" events="$4" stop="$5" budget="${6:-900}"
+  local state="" last="" err="" late="" last_read="" last_read_at=""
+  local deadline=$((SECONDS + budget))
   until [ -s "${log}" ] && grep -qF "${hook}" "${log}"; do
+    crawl_driver_should_end "${stop}" "${deadline}" "${events}" && return 0
     sleep 0.5
   done
   printf '%s hook\n' "$(date -u +%H:%M:%S)" >>"${events}"
   until grep -qF "${sentinel}" "${log}"; do
+    crawl_driver_should_end "${stop}" "${deadline}" "${events}" && return 0
     if state="$(aws glue get-crawler --name "${CRAWLER_NAME}" --region "${REGION}" \
       --query 'Crawler.State' --output text 2>&1)"; then
       # Checked AFTER the read returned: no delete line here means the state
@@ -1151,6 +1176,10 @@ crawl_keepalive_driver() { # $1=destroy log  $2=hook line  $3=delete line  $4=ev
       # the READY read may be the provider's own stop settling, so no restart.
       late=""
       grep -qF "${sentinel}" "${log}" && late=" after-delete"
+      if [ -z "${late}" ]; then
+        last_read="${state}"
+        last_read_at="$(date -u +%H:%M:%S)"
+      fi
       if [ "${state}" != "${last}" ]; then
         printf '%s %s%s\n' "$(date -u +%H:%M:%S)" "${state}" "${late}" >>"${events}"
         last="${state}"
@@ -1158,6 +1187,8 @@ crawl_keepalive_driver() { # $1=destroy log  $2=hook line  $3=delete line  $4=ev
       if [ "${state}" = "READY" ] && [ -z "${late}" ]; then
         if err="$(aws glue start-crawler --name "${CRAWLER_NAME}" --region "${REGION}" 2>&1 >/dev/null)"; then
           printf '%s start-crawler\n' "$(date -u +%H:%M:%S)" >>"${events}"
+          last_read="start-crawler"
+          last_read_at="$(date -u +%H:%M:%S)"
         else
           printf '%s start-crawler refused: %s\n' "$(date -u +%H:%M:%S)" "${err}" >>"${events}"
         fi
@@ -1168,6 +1199,20 @@ crawl_keepalive_driver() { # $1=destroy log  $2=hook line  $3=delete line  $4=ev
     sleep 1
   done
   printf '%s delete-reached\n' "$(date -u +%H:%M:%S)" >>"${events}"
+  printf 'last-read %s %s\n' "${last_read_at:-none}" "${last_read:-none}" >>"${events}"
+  return 0
+}
+
+crawl_driver_should_end() { # $1=stop file  $2=deadline (SECONDS)  $3=event log; rc 0 = end now
+  if [ -e "$1" ]; then
+    printf '%s stopped\n' "$(date -u +%H:%M:%S)" >>"$3"
+  elif ! kill -0 $$ 2>/dev/null; then
+    printf '%s parent-gone\n' "$(date -u +%H:%M:%S)" >>"$3"
+  elif [ "${SECONDS}" -ge "$2" ]; then
+    printf '%s budget-exhausted\n' "$(date -u +%H:%M:%S)" >>"$3"
+  else
+    return 1
+  fi
   return 0
 }
 
@@ -1196,17 +1241,17 @@ echo "==> Phase 3a: the crawl driver starts the crawler once the destroy takes t
 echo "==> Phase 3: destroy"
 : >"${DESTROY_LOG}"
 : >"${CRAWL_EVENTS}"
-crawl_keepalive_driver "${DESTROY_LOG}" "${CRAWL_HOOK_LINE}" "${CRAWLER_DELETE_SENTINEL}" "${CRAWL_EVENTS}" &
+rm -f "${CRAWL_STOP}"
+crawl_keepalive_driver "${DESTROY_LOG}" "${CRAWL_HOOK_LINE}" "${CRAWLER_DELETE_SENTINEL}" "${CRAWL_EVENTS}" "${CRAWL_STOP}" &
 CRAWL_DRIVER_PID=$!
 DESTROY_RC=0
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --force --verbose >"${DESTROY_LOG}" 2>&1 || DESTROY_RC=$?
-# Kill rather than wait: a driver still looping here never saw its hook or the
-# delete line, which the assertions below report.
-kill "${CRAWL_DRIVER_PID}" 2>/dev/null || true
-wait "${CRAWL_DRIVER_PID}" 2>/dev/null || true
+# Stop rather than wait it out: a driver still looping here never saw its hook
+# or the delete line, which the assertions below report.
+stop_crawl_driver
 CRAWL_DRIVER_PID=""
 cat "${DESTROY_LOG}"
 echo "    crawl driver events (UTC):"
@@ -1220,27 +1265,30 @@ if ! grep -qF "${CRAWLER_DELETE_SENTINEL}" <<<"${DESTROY_PLAIN}"; then
   echo "FAIL: the --verbose destroy log has no '${CRAWLER_DELETE_SENTINEL}' line: debug output was not captured or its wording changed" >&2
   exit 1
 fi
-if ! grep -qE '^[0-9:]+ hook$' "${CRAWL_EVENTS}"; then
-  echo "FAIL: issue #7398 — the destroy log has no '${CRAWL_HOOK_LINE}' line, so the crawl driver never started the crawl (the lock line was reworded)" >&2
-  exit 1
-fi
-if ! grep -qE '^[0-9:]+ RUNNING$' "${CRAWL_EVENTS}"; then
-  echo "FAIL: issue #7398 — the crawl driver never read the crawler RUNNING before the destroy reached it (see its events above): a fixture timing miss, not a verdict on the provider" >&2
-  exit 1
-fi
 # The crawl was still running when the delete reached it, and the provider
-# stopped it. Without the stop line, the last state the driver read before the
-# delete tells a crawl that ended in the gap before a restart (a fixture timing
-# miss) from a RUNNING crawl the destroy went through without stopping.
+# stopped it: the stop line is direct proof, whatever the driver read. Without
+# it, the driver's events tell a fixture timing miss (no crawl started, none
+# read RUNNING, or the last read before the delete not RUNNING) from a RUNNING
+# crawl the destroy went through without stopping.
 if ! grep -qF "${CRAWLER_STOP_NEEDLE}" <<<"${DESTROY_PLAIN}"; then
-  # A trailing start-crawler counts as RUNNING: StartCrawler returned, and the
-  # delete came before the next read.
-  CRAWL_LAST_STATE="$(grep -E '^[0-9:]+ ([A-Z_]+|start-crawler)$' "${CRAWL_EVENTS}" | tail -n 1 | cut -d' ' -f2 || true)"
-  if [ "${CRAWL_LAST_STATE}" != "RUNNING" ] && [ "${CRAWL_LAST_STATE}" != "start-crawler" ]; then
-    echo "FAIL: issue #7398 — the last crawler state the driver read before the delete was '${CRAWL_LAST_STATE}', not RUNNING (see its events above): the crawl ended before a restart, a fixture timing miss, not a verdict on the provider" >&2
+  if ! grep -qE '^[0-9:]+ hook$' "${CRAWL_EVENTS}"; then
+    echo "FAIL: issue #7398 — the destroy log has no '${CRAWL_HOOK_LINE}' line, so the crawl driver never started the crawl (the lock line was reworded)" >&2
     exit 1
   fi
-  echo "FAIL: issue #6752 — DeleteCrawler was not refused as running: the destroy's delete went through without stopping a crawl (the driver's events above show the last state it read before the delete), or the stop line was reworded" >&2
+  if ! grep -qE '^[0-9:]+ RUNNING$' "${CRAWL_EVENTS}"; then
+    echo "FAIL: issue #7398 — the crawl driver never read the crawler RUNNING before the destroy reached it (see its events above): a fixture timing miss, not a verdict on the provider" >&2
+    exit 1
+  fi
+  # A trailing start-crawler counts as RUNNING: StartCrawler returned, and the
+  # delete came before the next read.
+  CRAWL_LAST_READ="$(grep -E '^last-read ' "${CRAWL_EVENTS}" | tail -n 1 || true)"
+  CRAWL_LAST_AT="$(cut -d' ' -f2 <<<"${CRAWL_LAST_READ}")"
+  CRAWL_LAST_STATE="$(cut -d' ' -f3 <<<"${CRAWL_LAST_READ}")"
+  if [ "${CRAWL_LAST_STATE}" != "RUNNING" ] && [ "${CRAWL_LAST_STATE}" != "start-crawler" ]; then
+    echo "FAIL: issue #7398 — the last crawler read before the delete was '${CRAWL_LAST_STATE}' (at ${CRAWL_LAST_AT}), not RUNNING (see its events above): the crawl ended before a restart, a fixture timing miss, not a verdict on the provider" >&2
+    exit 1
+  fi
+  echo "FAIL: issue #6752 — DeleteCrawler was not refused as running: the driver's last read before the delete line was '${CRAWL_LAST_STATE}' at ${CRAWL_LAST_AT}, and the delete went through without the provider's stop line. A provider regression (or a reworded stop line), unless the crawl ended in the second or two between that read and the delete: compare with the delete line's timestamp" >&2
   exit 1
 fi
 echo "    OK: the destroy stopped the running crawler and deleted it (issue #6752)"
