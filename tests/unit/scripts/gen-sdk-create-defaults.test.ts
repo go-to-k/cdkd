@@ -320,6 +320,27 @@ describe('cfnDocumentedDefault', () => {
     expect(cfnDocumentedDefault({ documentation: doc })).toBe(value);
   });
 
+  it("skips a code span spelling the property's or member's own name", () => {
+    const doc = "If you don't specify a `routeKey` , a default route of `$default` is created.";
+    expect(cfnDocumentedDefault({ documentation: doc }, ['RouteKey', 'RouteKey'])).toBe('$default');
+    expect(
+      cfnDocumentedDefault({ documentation: "If you don't set ``EvaluationWindow``, the alarm uses a ``SlidingWindow`` by default." }, [
+        'EvaluationWindow',
+        'EvaluationWindow',
+      ])
+    ).toBe('SlidingWindow');
+    expect(
+      cfnDocumentedDefault({ documentation: 'If you do not specify an `IpAddress` , then EFS selects one.' }, ['IpAddress', 'IpAddress'])
+    ).toBe('(documented)');
+    // Another property of the type is not a default either.
+    expect(
+      cfnDocumentedDefault(
+        { documentation: 'If you do not specify an `IpAddress` , EFS picks one from `SubnetId`.' },
+        ['IpAddress', 'IpAddress', 'SubnetId']
+      )
+    ).toBe('(documented)');
+  });
+
   it('a reworded sentence with the same value keeps the same cell', () => {
     expect(cfnDocumentedDefault({ documentation: 'Defaults to `1`.' })).toBe(
       cfnDocumentedDefault({ documentation: 'If omitted, the default value is `1` for new services.' })

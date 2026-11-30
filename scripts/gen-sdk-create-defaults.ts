@@ -1032,6 +1032,12 @@ export function loadInputShape(client: string, operation: string): InputShape {
 export interface CfnSchema {
   readonly properties: readonly string[];
   readonly required: readonly string[];
+  /**
+   * Every property name of the type, nested ones included (each segment of
+   * `nestedPropertyPaths`): a documentation code span spelling one names a
+   * property, never a default value.
+   */
+  readonly names?: readonly string[];
 }
 
 export function loadCfnSchema(type: string, dir: string = FIXTURE_DIR): CfnSchema {
@@ -1040,8 +1046,17 @@ export function loadCfnSchema(type: string, dir: string = FIXTURE_DIR): CfnSchem
   const j = JSON.parse(readFileSync(path, 'utf8')) as {
     properties?: string[];
     definitionRequired?: Record<string, string[]>;
+    nestedPropertyPaths?: Record<string, string[]>;
   };
-  return { properties: j.properties ?? [], required: j.definitionRequired?.['#top'] ?? [] };
+  const names = new Set(j.properties ?? []);
+  for (const paths of Object.values(j.nestedPropertyPaths ?? {})) {
+    for (const path of paths) for (const segment of path.split('.')) names.add(segment);
+  }
+  return {
+    properties: j.properties ?? [],
+    required: j.definitionRequired?.['#top'] ?? [],
+    names: [...names].sort(),
+  };
 }
 
 const matchProperty = (schema: CfnSchema, member: string): string | null =>
@@ -1107,20 +1122,39 @@ export const DEFAULT_VALUE_PHRASE =
  * reworded sentence with the same value leaves the table unchanged: the first
  * code span after the default phrase (`1`, `OFF`), else the word that follows
  * it (`false`, `60`), else the sentence's first code span (`missing` in "the
- * default behavior of `missing` is used"), else `(documented)` when the
+ * default behavior of `missing` is used"), skipping a span or word that
+ * spells one of `ownNames` (the CloudFormation property, the SDK member and
+ * every property name of the type, nested ones included), else
+ * `(documented)` when the
  * sentence names no value in a form these rules read ("If you omit this, the
  * default event bus is used.").
  */
-export function defaultValueOf(sentence: string): string {
-  const after = /\b(?:default(?: value)?(?: of this property)?(?: is| of| was|:)|defaults? to)\s*(.*)$/i.exec(sentence)?.[1];
+export function defaultValueOf(sentence: string, ownNames: readonly string[] = []): string {
+  // A code span or word spelling the property's or member's own name is not
+  // its default (`If you don't specify a \`routeKey\` ...`): skip it.
+  const own = new Set(ownNames.map((n) => n.toLowerCase()));
+  // CloudFormation's docs sometimes double the backticks (``SlidingWindow``).
+  const text = sentence.replace(/``/g, '`');
+  const isValue = (v: string): boolean => !own.has(v.toLowerCase());
+  const after = /\b(?:default(?: value)?(?: of this property)?(?: is| of| was|:)|defaults? to)\s*(.*)$/i.exec(text)?.[1];
   if (after !== undefined) {
-    const span = /^[^`]{0,40}?`([^`]+)`/.exec(after)?.[1];
-    if (span !== undefined) return span.trim();
+    const span = /^[^`]{0,40}?`([^`]+)`/.exec(after)?.[1]?.trim();
+    if (span !== undefined && isValue(span)) return span;
     const word = /^([A-Za-z0-9_.:/-]+?)[.,;]?(?:\s|$)/.exec(after)?.[1];
-    if (word !== undefined && !/^(the|a|an|to|is|not)$/i.test(word)) return word;
+    if (
+      word !== undefined &&
+      /[A-Za-z0-9]/.test(word) &&
+      !/^(the|a|an|to|is|not)$/i.test(word) &&
+      isValue(word)
+    ) {
+      return word;
+    }
   }
-  const anySpan = /`([^`]+)`/.exec(sentence)?.[1];
-  return anySpan !== undefined ? anySpan.trim() : '(documented)';
+  for (const m of text.matchAll(/`([^`]+)`/g)) {
+    const span = m[1]!.trim();
+    if (isValue(span)) return span;
+  }
+  return '(documented)';
 }
 
 /**
@@ -1129,7 +1163,10 @@ export function defaultValueOf(sentence: string): string {
  * Never the sentence itself, so a spec bump that only rewords it does not
  * stale the generated table.
  */
-export function cfnDocumentedDefault(prop: { defaultValue?: unknown; documentation?: unknown }): string | null {
+export function cfnDocumentedDefault(
+  prop: { defaultValue?: unknown; documentation?: unknown },
+  ownNames: readonly string[] = []
+): string | null {
   if (prop.defaultValue !== undefined && prop.defaultValue !== null) {
     // The spec stores a string default as its JSON text (`"LATEST"`).
     const v = prop.defaultValue;
@@ -1146,7 +1183,7 @@ export function cfnDocumentedDefault(prop: { defaultValue?: unknown; documentati
     .replace(/\s+/g, ' ')
     .split(/(?<=\.)\s+/)
     .find((s) => DEFAULT_VALUE_PHRASE.test(s));
-  return sentence === undefined ? null : defaultValueOf(sentence);
+  return sentence === undefined ? null : defaultValueOf(sentence, ownNames);
 }
 
 export interface SpecProps {
@@ -1205,7 +1242,9 @@ export function buildReport(inputs: BuildInputs): BuildResult {
         if (!isRequired) {
           if (!cfnProperty || schema.required.includes(cfnProperty)) continue;
           const spec = inputs.spec.get(m.type, cfnProperty);
-          const cfnDefault = spec ? cfnDocumentedDefault(spec) : null;
+          const cfnDefault = spec
+            ? cfnDocumentedDefault(spec, [cfnProperty, member, ...(schema.names ?? [])])
+            : null;
           if (cfnDefault) {
             candidates.push({
               key,
