@@ -500,7 +500,13 @@ describe('IAMManagedPolicyProvider', () => {
             previous,
             { desiredFromAwsReadback: true }
           )
-        ).rejects.toThrow(new RegExp(`${field} cannot be reverted .*never replaces`));
+        ).rejects.toThrow(
+          // go-to-k/cdkd#7360: a deploy leaves the policy NO_CHANGE, so the
+          // remedy re-creates it.
+          new RegExp(
+            `${field} cannot be reverted .*never replaces.*Nothing was changed; re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again\\.$`
+          )
+        );
         expect(mockSend).not.toHaveBeenCalled();
       });
 

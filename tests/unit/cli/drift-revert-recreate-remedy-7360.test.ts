@@ -200,9 +200,9 @@ describe('cdkd drift --revert names a remedy that re-creates an unrevertable res
         `resource. Nothing was changed; ${REMEDY}`
     );
     expect(warnings).toContain(
-      '1 resource(s) cannot be reverted in place, and a deploy does not re-create them: the template ' +
-        'still matches cdkd state, so a deploy (with or without --replace) leaves them unchanged. ' +
-        `To put the cdkd-state values back into AWS, for each one ${REMEDY}.`
+      '1 resource(s) cannot be reverted in place, and a deploy does not re-create them: after a drift ' +
+        'the template still matches cdkd state, so a deploy (with or without --replace) leaves them ' +
+        `unchanged. To put the cdkd-state values back into AWS, for each of them, ${REMEDY}.`
     );
     expect(warnings).not.toContain('cdkd deploy --replace');
     expect(warnings).not.toContain('re-deploy with');

@@ -669,8 +669,8 @@ export async function runRevert(
   if (totalUnsupported > 0) {
     logger.warn(
       `${totalUnsupported} resource(s) cannot be reverted in place, and a deploy does not re-create them: ` +
-        `the template still matches cdkd state, so a deploy (with or without --replace) leaves them unchanged. ` +
-        `To put the cdkd-state values back into AWS, for each one ${REVERT_RECREATE_REMEDY}.`
+        `after a drift the template still matches cdkd state, so a deploy (with or without --replace) ` +
+        `leaves them unchanged. To put the cdkd-state values back into AWS, for each of them, ${REVERT_RECREATE_REMEDY}.`
     );
   }
 

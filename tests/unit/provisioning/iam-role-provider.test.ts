@@ -844,7 +844,11 @@ describe('IAMRoleProvider', () => {
             { RoleName: 'MyStack-my-role', Path: '/', AssumeRolePolicyDocument: DOC },
             { desiredFromAwsReadback: true }
           )
-        ).rejects.toThrow(/Path cannot be reverted to \/other\/ .*never replaces the role MyStack-my-role/);
+        ).rejects.toThrow(
+          // go-to-k/cdkd#7360: a deploy leaves the role NO_CHANGE, so the
+          // remedy re-creates it.
+          /Path cannot be reverted to \/other\/ .*never replaces the role MyStack-my-role\. Nothing was changed; re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again\.$/
+        );
         expect(mockSend).not.toHaveBeenCalled();
       });
 
