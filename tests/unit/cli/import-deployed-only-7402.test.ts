@@ -10,6 +10,8 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   planDeployedOnlyResources,
   removedFromCodeNote,
+  settleDeployedOnly,
+  withoutRowsHeldByTemplateRows,
   warnUnadoptedDeployedOnly,
   withDeployedOnlyResources,
   withRemovedFromCodeNote,
@@ -165,6 +167,114 @@ describe('planDeployedOnlyResources', () => {
   });
 });
 
+describe('planDeployedOnlyResources: DependsOn and malformed rows', () => {
+  it('keeps a DependsOn between two removed rows, and drops a DependsOn left naming nothing', () => {
+    const deployed = tpl({
+      Policy: { Type: 'AWS::SQS::QueuePolicy', Properties: { Queues: ['q'] } },
+      // CDK's SqsSubscription shape: the subscription waits for the queue policy.
+      Sub: { Type: 'AWS::SNS::Subscription', DependsOn: ['Policy'] },
+      Lone: { Type: 'AWS::SNS::Topic', DependsOn: 'CDKMetadata' },
+    });
+    const plan = planDeployedOnlyResources(
+      synth,
+      deployed,
+      new Map([
+        ['Policy', 'p'],
+        ['Sub', 's'],
+        ['Lone', 'l'],
+      ])
+    );
+    const byId = Object.fromEntries(plan.adoptable.map((r) => [r.logicalId, r.resource]));
+    expect(byId['Sub']!.DependsOn).toEqual(['Policy']);
+    expect(byId['Lone']).not.toHaveProperty('DependsOn');
+  });
+
+  it('blocks a row with no Type, and skips one CloudFormation answers an empty id for', () => {
+    const plan = planDeployedOnlyResources(
+      synth,
+      tpl({ NoType: {} as never, EmptyId: { Type: 'AWS::SNS::Topic' } }),
+      new Map([
+        ['NoType', 'x'],
+        ['EmptyId', ''],
+      ])
+    );
+    expect(plan.adoptable).toEqual([]);
+    expect(plan.blocked).toEqual([
+      { logicalId: 'NoType', resourceType: '(none)', physicalId: 'x', reason: 'its deployed definition has no Type' },
+    ]);
+  });
+});
+
+describe('settleDeployedOnly', () => {
+  const deployed = tpl({
+    Topic: { Type: 'AWS::SNS::Topic' },
+    Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: { Ref: 'Topic' } } },
+    Other: { Type: 'AWS::SQS::Queue' },
+  });
+  const plan = planDeployedOnlyResources(
+    synth,
+    deployed,
+    new Map([
+      ['Topic', 't'],
+      ['Sub', 's'],
+      ['Other', 'o'],
+    ])
+  );
+  const row = (logicalId: string, outcome: ImportRow['outcome']): ImportRow => ({
+    logicalId,
+    resourceType: 'AWS::SNS::Topic',
+    outcome,
+    ...(outcome === 'imported' && { physicalId: logicalId }),
+  });
+
+  it('changes nothing when every adoptable row imported', () => {
+    const rows = [row('Topic', 'imported'), row('Sub', 'imported'), row('Other', 'imported')];
+    const settled = settleDeployedOnly(plan, rows, synth, deployed);
+    expect(settled.plan).toBe(plan);
+    expect([...settled.adopted].sort()).toEqual(['Other', 'Sub', 'Topic']);
+  });
+
+  it('leaves a removed row referencing one that did not import, with a reason, and drops its row', () => {
+    const rows = [row('Topic', 'failed'), row('Sub', 'imported'), row('Other', 'imported')];
+    const settled = settleDeployedOnly(plan, rows, synth, deployed);
+    expect([...settled.adopted].sort()).toEqual(['Other']);
+    expect(settled.rows.map((r) => r.logicalId)).toEqual(['Topic', 'Other']);
+    expect(settled.plan.blocked).toEqual([
+      {
+        logicalId: 'Sub',
+        resourceType: 'AWS::SNS::Subscription',
+        physicalId: 's',
+        reason: 'they reference Topic, which the synthesized template does not declare',
+      },
+    ]);
+    // The failed one is still warned through its row, the dropped one through `blocked`.
+    const warn = vi.fn();
+    expect(warnUnadoptedDeployedOnly({ warn } as unknown as ConsoleLogger, settled.plan, settled.rows, 'S')).toBe(2);
+  });
+});
+
+describe('withoutRowsHeldByTemplateRows', () => {
+  it('drops a removed row whose AWS resource a template row imported, naming both', () => {
+    const info = vi.fn();
+    const rows: ImportRow[] = [
+      { logicalId: 'NewBucket', resourceType: 'AWS::S3::Bucket', outcome: 'imported', physicalId: 'data' },
+      { logicalId: 'OldBucket', resourceType: 'AWS::S3::Bucket', outcome: 'imported', physicalId: 'data' },
+      // Same id, other type: not the same resource.
+      { logicalId: 'OldTopic', resourceType: 'AWS::SNS::Topic', outcome: 'imported', physicalId: 'data' },
+    ];
+    const kept = withoutRowsHeldByTemplateRows(
+      { info } as unknown as ConsoleLogger,
+      rows,
+      new Set(['OldBucket', 'OldTopic']),
+      'S'
+    );
+    expect(kept.map((r) => r.logicalId)).toEqual(['NewBucket', 'OldTopic']);
+    expect(String(info.mock.calls[0]![0])).toContain(
+      'OldBucket (AWS::S3::Bucket) in S, which the code removed, is the same AWS resource as NewBucket'
+    );
+  });
+});
+
 describe('withDeployedOnlyResources', () => {
   it('adds each adopted row, own-key, without touching the input', () => {
     const plan = planDeployedOnlyResources(
@@ -195,12 +305,21 @@ describe('removedFromCodeNote', () => {
     expect(note).toContain(expected);
   });
 
-  it('notes an imported row only', () => {
+  it('notes an imported row, and gives any other cdkd\'s reason instead of a --resource remedy', () => {
     const resource = { Type: 'AWS::SNS::Topic' };
     const imported: ImportRow = { logicalId: 'T', resourceType: 'AWS::SNS::Topic', outcome: 'imported', physicalId: 't' };
-    const failed: ImportRow = { logicalId: 'T', resourceType: 'AWS::SNS::Topic', outcome: 'failed', reason: 'x' };
-    expect(withRemovedFromCodeNote(imported, resource).note).toContain('deletes it');
-    expect(withRemovedFromCodeNote(failed, resource)).toBe(failed);
+    const notFound: ImportRow = {
+      logicalId: 'T',
+      resourceType: 'AWS::SNS::Topic',
+      outcome: 'skipped-not-found',
+      reason: 'no matching AWS resource — pass --resource T=<physicalId> to adopt it explicitly',
+    };
+    const noted = withRemovedFromCodeNote(imported, resource);
+    expect(noted.note).toContain('deletes it');
+    expect(noted.deployedOnly).toBe(true);
+    const reasoned = withRemovedFromCodeNote(notFound, resource);
+    expect(reasoned.reason).toBe('removed from the code; its provider did not find it in AWS');
+    expect(reasoned.note).toBeUndefined();
   });
 });
 

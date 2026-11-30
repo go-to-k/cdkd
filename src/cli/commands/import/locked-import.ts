@@ -32,9 +32,11 @@ import { dispatchInRefOrder } from './sibling-refs.js';
 import { resolveImportedProperties } from './resolve-properties.js';
 import {
   planDeployedOnlyResources,
+  settleDeployedOnly,
   warnUnadoptedDeployedOnly,
   withDeployedOnlyResources,
   withRemovedFromCodeNote,
+  withoutRowsHeldByTemplateRows,
   type DeployedOnlyPlan,
 } from './deployed-only.js';
 import {
@@ -236,6 +238,47 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   recordTemplate = await applyStackTagsToTemplate(recordTemplate, recordStackTags, (line) =>
     logger.warn(line)
   );
+  const plannedDeployedOnly = deployedOnly;
+  const plannedRecordTemplate = recordTemplate;
+  // go-to-k/cdkd#7402: what the dispatch decides for the deployed-only rows.
+  // A row whose AWS resource a template row also imported (the code renamed
+  // it) is recorded once, under the template row. An adoptable row that did
+  // not import makes the deployed properties naming it unresolvable: the
+  // deployed-only rows doing so are left with it, and the overlay is redone
+  // admitting only what imported, so no record names an id state lacks.
+  const settleRows = async (dispatched: ImportRow[]): Promise<ImportRow[]> => {
+    if (deployedTemplate === undefined || deployedOnlyIds.size === 0) return dispatched;
+    const settled = settleDeployedOnly(
+      plannedDeployedOnly,
+      withoutRowsHeldByTemplateRows(
+        logger,
+        dispatched,
+        deployedOnlyIds,
+        displaySafe(stackInfo.stackName)
+      ),
+      stateTemplate,
+      deployedTemplate
+    );
+    deployedOnly = settled.plan;
+    recordTemplate =
+      settled.adopted.size === deployedOnlyIds.size
+        ? plannedRecordTemplate
+        : await applyStackTagsToTemplate(
+            withDeployedOnlyResources(
+              overlayDeployedProperties(
+                stateTemplate,
+                deployedTemplate,
+                logger,
+                displaySafe(stackInfo.stackName),
+                settled.adopted
+              ).template,
+              settled.plan.adoptable.filter((r) => settled.adopted.has(r.logicalId))
+            ),
+            recordStackTags,
+            (line) => logger.warn(line)
+          );
+    return settled.rows;
+  };
 
   // The dispatch over every template resource. A closure so the Retain
   // update below can re-run it when CloudFormation REPLACED a resource and
@@ -302,16 +345,18 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       const removed = deployedOnlyResource.get(logicalId);
       return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;
     });
-  let rows = await collectRows();
+  let rows = await settleRows(await collectRows());
 
   printSummary(rows);
   // Before the confirmation, as a failed import's line is: each deployed-only
   // resource this run leaves with no record (go-to-k/cdkd#7402).
+  const warnedDeployedOnly = new Set<string>();
   let unadoptedDeployedOnly = warnUnadoptedDeployedOnly(
     logger,
     deployedOnly,
     rows,
-    displaySafe(stackInfo.stackName)
+    displaySafe(stackInfo.stackName),
+    warnedDeployedOnly
   );
 
   // Write the resolved logicalId→physicalId mapping out for re-use in
@@ -529,14 +574,15 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         // dependent resource's import pre-resolves `{Ref: <replaced>}`
         // through `overrides` (`substituteOverrideRefs`), so its row is
         // stale too.
-        rows = await collectRows();
+        rows = await settleRows(await collectRows());
         printSummary(rows);
         stackState = assembleStackState();
         unadoptedDeployedOnly = warnUnadoptedDeployedOnly(
           logger,
           deployedOnly,
           rows,
-          displaySafe(stackInfo.stackName)
+          displaySafe(stackInfo.stackName),
+          warnedDeployedOnly
         );
         // A row the first dispatch adopted and this one lost (a new copy
         // not yet readable, say) would be orphaned by the DeleteStack below

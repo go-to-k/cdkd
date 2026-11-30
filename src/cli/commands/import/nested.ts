@@ -60,7 +60,9 @@ import {
 import type { ImportRow } from './types.js';
 import {
   planDeployedOnlyResources,
+  settleDeployedOnly,
   warnUnadoptedDeployedOnly,
+  withoutRowsHeldByTemplateRows,
   withDeployedOnlyResources,
   withRemovedFromCodeNote,
 } from './deployed-only.js';
@@ -404,20 +406,20 @@ export async function importNestedStackChildrenRecursive(args: {
         args.parentDeployedTemplate,
         childLogicalId
       );
-      const childRecordTemplate = await applyStackTagsToTemplate(
+      let childRecordTemplate = await applyStackTagsToTemplate(
         withDeployedOnlyResources(childOverlay.template, childDeployedOnly.adoptable),
         childStackTags,
         (line) => logger.warn(line)
       );
 
       // Dispatch + collect rows (same shape as the root's dispatch loop).
-      const rows: ImportRow[] = [];
+      const dispatched: ImportRow[] = [];
       for (const { logicalId, resource } of [
         ...withDeployedDefinitions(childResources, childOverlay),
         ...childDeployedOnly.adoptable,
       ]) {
         if (resource.Type === NESTED_STACK_RESOURCE_TYPE && childTreeNode.nested.has(logicalId)) {
-          rows.push({
+          dispatched.push({
             logicalId,
             resourceType: resource.Type,
             outcome: 'imported',
@@ -437,8 +439,39 @@ export async function importNestedStackChildrenRecursive(args: {
           overrideFromCloudFormation: true,
           cloudFormationDeployedProperties: deployedPropertiesOf(childDeployedTemplate, logicalId),
         });
-        rows.push(
+        dispatched.push(
           childDeployedOnlyIds.has(logicalId) ? withRemovedFromCodeNote(outcome, resource) : outcome
+        );
+      }
+      // go-to-k/cdkd#7402: as the root's `settleRows` does — a row a template
+      // row also imported is recorded once, and a deployed-only row that did
+      // not import leaves the deployed properties naming it unrecorded.
+      const settled = settleDeployedOnly(
+        childDeployedOnly,
+        withoutRowsHeldByTemplateRows(
+          logger,
+          dispatched,
+          childDeployedOnlyIds,
+          displaySafe(childStackName)
+        ),
+        childStateTemplate,
+        childDeployedTemplate
+      );
+      const rows = settled.rows;
+      if (settled.adopted.size !== childDeployedOnlyIds.size) {
+        childRecordTemplate = await applyStackTagsToTemplate(
+          withDeployedOnlyResources(
+            overlayDeployedProperties(
+              childStateTemplate,
+              childDeployedTemplate,
+              logger,
+              displaySafe(childStackName),
+              settled.adopted
+            ).template,
+            settled.plan.adoptable.filter((r) => settled.adopted.has(r.logicalId))
+          ),
+          childStackTags,
+          (line) => logger.warn(line)
         );
       }
 
@@ -476,7 +509,7 @@ export async function importNestedStackChildrenRecursive(args: {
       leftUnmanaged +=
         childResources.length -
         childImportedTemplateRows +
-        warnUnadoptedDeployedOnly(logger, childDeployedOnly, rows, displaySafe(childStackName));
+        warnUnadoptedDeployedOnly(logger, settled.plan, rows, displaySafe(childStackName));
 
       // Build child state (auto / whole-stack mode — no pre-existing
       // selective merge for a fresh nested child). Populate the v6

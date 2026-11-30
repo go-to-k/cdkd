@@ -185,6 +185,14 @@ export function withDeployedOnlyResources(
   return { ...template, Resources: resources };
 }
 
+const UNADOPTED_REASON: Record<Exclude<ImportOutcome, 'imported'>, string> = {
+  'skipped-no-impl': 'cdkd has no import for its type',
+  'skipped-not-found': 'its provider did not find it in AWS',
+  // Unreachable: a migration imports the whole stack.
+  'skipped-out-of-scope': 'it was out of scope',
+  failed: 'its import failed (the error is logged above)',
+};
+
 /** What the next `cdkd deploy` does with an adopted deployed-only resource. */
 export function removedFromCodeNote(resource: TemplateResource): string {
   return shouldRetainResource(resource.DeletionPolicy)
@@ -193,20 +201,106 @@ export function removedFromCodeNote(resource: TemplateResource): string {
     : `removed from the code after the last 'cdk deploy': the next 'cdkd deploy' deletes it`;
 }
 
-/** `row` with the note {@link removedFromCodeNote} gives it, when the row was adopted. */
+/**
+ * A deployed-only `row` as the plan prints it: an adopted one with the note
+ * {@link removedFromCodeNote} gives it; any other with cdkd's reason, never
+ * the row's own (a not-found row's offers `--resource`, which refuses a
+ * logical id the synthesized template does not declare).
+ */
 export function withRemovedFromCodeNote(row: ImportRow, resource: TemplateResource): ImportRow {
-  return row.outcome === 'imported'
-    ? { ...row, note: removedFromCodeNote(resource), deployedOnly: true }
-    : row;
+  if (row.outcome === 'imported') {
+    return { ...row, note: removedFromCodeNote(resource), deployedOnly: true };
+  }
+  return { ...row, reason: `removed from the code; ${UNADOPTED_REASON[row.outcome]}` };
 }
 
-const UNADOPTED_REASON: Record<Exclude<ImportOutcome, 'imported'>, string> = {
-  'skipped-no-impl': 'cdkd has no import for its type',
-  'skipped-not-found': 'its provider did not find it in AWS',
-  // Unreachable: a migration imports the whole stack.
-  'skipped-out-of-scope': 'it was out of scope',
-  failed: 'its import failed (the error is logged above)',
-};
+/**
+ * The plan and rows once the dispatch has run: an adoptable row that did not
+ * import leaves the deployed-only rows whose properties reference it (directly
+ * or through another) unresolvable, so those move to `blocked` and their rows
+ * are dropped, never recorded with a reference to an id state does not hold.
+ * `adopted` is the ids whose records the run writes, for the overlay to admit.
+ */
+export function settleDeployedOnly(
+  plan: DeployedOnlyPlan,
+  rows: readonly ImportRow[],
+  synthTemplate: CloudFormationTemplate,
+  deployedTemplate: CloudFormationTemplate
+): { plan: DeployedOnlyPlan; rows: ImportRow[]; adopted: ReadonlySet<string> } {
+  const imported = new Set(
+    rows.filter((r) => r.outcome === 'imported').map((r) => r.logicalId)
+  );
+  const standing = new Map(
+    plan.adoptable.filter((r) => imported.has(r.logicalId)).map((r) => [r.logicalId, r])
+  );
+  if (standing.size === plan.adoptable.length) {
+    return { plan, rows: [...rows], adopted: new Set(standing.keys()) };
+  }
+  const blocked = [...plan.blocked];
+  const dropped = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const ids = new Set(standing.keys());
+    for (const [logicalId, candidate] of standing) {
+      const blocker = deployedPropertiesBlocker(
+        candidate.resource.Properties ?? {},
+        {},
+        synthTemplate,
+        deployedTemplate,
+        ids
+      );
+      if (blocker === undefined) continue;
+      standing.delete(logicalId);
+      dropped.add(logicalId);
+      blocked.push({
+        logicalId,
+        resourceType: candidate.resource.Type,
+        physicalId: candidate.physicalId,
+        reason: blocker,
+      });
+      changed = true;
+    }
+  }
+  return {
+    plan: { adoptable: plan.adoptable.filter((r) => !dropped.has(r.logicalId)), blocked },
+    rows: rows.filter((r) => !dropped.has(r.logicalId)),
+    adopted: new Set(standing.keys()),
+  };
+}
+
+/**
+ * `rows` without each adopted deployed-only row whose AWS resource a
+ * template row this run imported records too (same type and physical id):
+ * the code renamed its logical id and the import found it under the new one
+ * (a `--resource` value, or a lookup by its name). Recording it twice would
+ * make the next deploy delete, as a removal, the resource the new id still
+ * manages. Each dropped row is named at info level; it is not unmanaged.
+ */
+export function withoutRowsHeldByTemplateRows(
+  logger: Pick<ConsoleLogger, 'info'>,
+  rows: readonly ImportRow[],
+  deployedOnlyIds: ReadonlySet<string>,
+  stackLabel: string
+): ImportRow[] {
+  const held = new Map<string, string>();
+  for (const row of rows) {
+    if (row.outcome !== 'imported' || row.physicalId === undefined) continue;
+    if (deployedOnlyIds.has(row.logicalId)) continue;
+    held.set(`${row.resourceType}\u0000${row.physicalId}`, row.logicalId);
+  }
+  return rows.filter((row) => {
+    if (!deployedOnlyIds.has(row.logicalId) || row.outcome !== 'imported') return true;
+    const holder = held.get(`${row.resourceType}\u0000${row.physicalId ?? ''}`);
+    if (holder === undefined) return true;
+    logger.info(
+      safeMsg`--migrate-from-cloudformation: ${logicalIdShown(row.logicalId)} (${resourceTypeShown(row.resourceType)}) ` +
+        safeMsg`in ${stackLabel}, which the code removed, is the same AWS resource as ${logicalIdShown(holder)}, ` +
+        `so cdkd records it once, under the logical id the code declares, and the next deploy does not delete it.`
+    );
+    return false;
+  });
+}
 
 /**
  * Warn, naming each one, about deployed-only resources this migration leaves
@@ -217,7 +311,9 @@ export function warnUnadoptedDeployedOnly(
   logger: Pick<ConsoleLogger, 'warn'>,
   plan: DeployedOnlyPlan,
   rows: readonly ImportRow[],
-  stackLabel: string
+  stackLabel: string,
+  /** Ids warned about by an earlier call (a re-dispatch): counted, not repeated. Updated. */
+  alreadyWarned: Set<string> = new Set()
 ): number {
   const left: BlockedDeployedOnlyResource[] = [...plan.blocked];
   for (const { logicalId, resource, physicalId } of plan.adoptable) {
@@ -233,6 +329,8 @@ export function warnUnadoptedDeployedOnly(
     });
   }
   for (const { logicalId, resourceType, physicalId, reason } of left) {
+    if (alreadyWarned.has(logicalId)) continue;
+    alreadyWarned.add(logicalId);
     logger.warn(
       safeMsg`--migrate-from-cloudformation: ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}, ` +
         safeMsg`${String(displayPhysicalId(resourceType, physicalId))}) in ${stackLabel} was removed from the code ` +
