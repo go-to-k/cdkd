@@ -491,7 +491,7 @@ rollback-inplace-revert-order	2026-11-30T12:03:50Z	PASS	190	verify.sh	rc ok, orp
 rollback-minted-id-survivor	2026-11-30T12:24:12Z	PASS	65	verify.sh	rc ok, orph clean
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-11-29T17:44:20Z	PASS	111	verify.sh	rc ok, orph clean (#7298)
-rollback-regenerated-secret	2026-11-30T18:45:08Z	PASS	211	verify.sh	rc ok, orph clean (#7441 Phase 4)
+rollback-regenerated-secret	2026-11-30T20:11:58Z	PASS	251	verify.sh	rc ok, orph clean (#7441 Phase 4, merged head)
 rollback-replacement-retain	2026-11-29T12:52:17Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-replay-cc-generated-name	2026-11-29T11:39:57Z	PASS	153	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
