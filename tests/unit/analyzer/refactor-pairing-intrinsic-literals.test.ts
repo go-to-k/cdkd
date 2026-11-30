@@ -9,7 +9,7 @@ import { looselyEqual } from '../../../src/analyzer/refactor-pairing.js';
  * any ONE literal character must not, whatever the intrinsics resolve to.
  */
 
-const LITERALS = ['arn:', '/*/*/b', '.', '-', '(x)', '$', 'a b'];
+const LITERALS = ['arn:', '/*/*/b', '.', '-', '(x)', '$', 'a b', '${Lit}'];
 const VALUES = ['', 'aws', 'abc123', '/*/*/c', 'b'];
 
 type Part = { literal: string } | { value: string };

@@ -165,6 +165,36 @@ describe('looselyEqual', () => {
     expect(looselyEqual({ 'Fn::Sub': 'a.b(${X})' }, 'a.b(1)')).toBe(true);
   });
 
+  it('reads a nested Fn::Join inside a Fn::Join', () => {
+    const nested = { 'Fn::Join': [':', ['a', { 'Fn::Join': ['/', ['b', { Ref: 'X' }]] }, 'c']] };
+    expect(looselyEqual(nested, 'a:b/zz:c')).toBe(true);
+    expect(looselyEqual(nested, 'a:q/zz:c')).toBe(false);
+  });
+
+  it('stays loose where the recorded text may legitimately differ from the template literal', () => {
+    // A dynamic reference is recorded resolved.
+    expect(looselyEqual({ 'Fn::Join': ['', ['{{resolve:ssm:/prefix}}-', { Ref: 'X' }]] }, 'prod-abc')).toBe(true);
+    expect(looselyEqual({ 'Fn::Sub': 'x-{{resolve:ssm:/p}}-${X}' }, 'x-v-1')).toBe(true);
+    expect(looselyEqual({ 'Fn::Sub': 'x-{{resolve:ssm:/p}}-${X}' }, 'y-v-1')).toBe(false);
+    // A record masked whole for a secret it embeds.
+    expect(looselyEqual({ 'Fn::Join': ['', ['user:', { Ref: 'Secret' }]] }, '***')).toBe(true);
+    // An element Fn::Join may drop, with its delimiter.
+    const optional = { 'Fn::Join': [',', ['a', { 'Fn::If': ['C', 'x', { Ref: 'AWS::NoValue' }] }, 'b']] };
+    expect(looselyEqual(optional, 'a,b')).toBe(true);
+    expect(looselyEqual({ 'Fn::Join': [',', ['a', { Ref: 'AWS::NoValue' }, 'b']] }, 'a,b')).toBe(true);
+  });
+
+  it('matches in linear time: many adjacent intrinsics against a long record', () => {
+    const parts = [...Array.from({ length: 8 }, (_, i) => ({ Ref: `R${i}` })), 'tail'];
+    const record = 'x'.repeat(20000);
+    const started = performance.now();
+    expect(looselyEqual({ 'Fn::Join': ['', parts] }, record)).toBe(false);
+    expect(looselyEqual({ 'Fn::Join': ['"', parts] }, record)).toBe(false);
+    expect(looselyEqual({ 'Fn::Join': ['', parts] }, `${record}tail`)).toBe(true);
+    // A backtracking matcher takes seconds to minutes here; linear takes ~1 ms.
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('stays loose for a recorded value that is not a string, and a shape it cannot read', () => {
     expect(looselyEqual({ 'Fn::Join': ['', ['a', { Ref: 'X' }]] }, ['b'])).toBe(true);
     expect(looselyEqual({ 'Fn::Join': ['', { 'Fn::Split': [',', 'a,b'] }] }, 'zzz')).toBe(true);

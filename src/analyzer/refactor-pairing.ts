@@ -12,6 +12,7 @@
  */
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
+import { SECRET_MASK } from '../deployment/secret-redaction/pairs.js';
 
 /** Types `cdkd refactor` never pairs. */
 const UNPAIRABLE_TYPES: ReadonlySet<string> = new Set([
@@ -304,46 +305,94 @@ function isIntrinsic(value: unknown): boolean {
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
 }
 
-/** Matches any text: the value of an intrinsic the pairing cannot resolve. */
-const ANY_TEXT = '[\\s\\S]*';
+/** Stands for any text: the value of an intrinsic the pairing cannot resolve. */
+const ANY_TEXT = Symbol('any text');
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Literal text, and wildcards standing for any text. */
+type TextPattern = Array<string | typeof ANY_TEXT>;
+
+/**
+ * A template literal as a pattern: a dynamic reference inside it
+ * (`{{resolve:...}}`) is recorded resolved, so it stands for any text.
+ */
+function literalPattern(text: string): TextPattern {
+  return text
+    .split(/(\{\{resolve:[\s\S]*?\}\})/)
+    .map((piece) => (piece.startsWith('{{resolve:') ? ANY_TEXT : piece));
+}
+
+/** Is `part` an element `Fn::Join` may drop (`Ref: AWS::NoValue`, maybe behind `Fn::If`)? */
+function mayDropFromList(part: unknown): boolean {
+  return (
+    isIntrinsic(part) &&
+    ('Fn::If' in (part as object) || (part as { Ref?: unknown }).Ref === 'AWS::NoValue')
+  );
 }
 
 /**
- * The regular-expression source for the strings `value` can resolve to: its
- * literal text kept, and each intrinsic or `Fn::Sub` placeholder inside it
- * matching anything. `undefined` when `value` is not a string-valued shape it
- * can read.
+ * The pattern of the strings `value` can resolve to: its literal text kept, and
+ * each intrinsic or `Fn::Sub` placeholder inside it standing for any text.
+ * `undefined` when `value` is not a string-valued shape it can read.
  */
-function stringPattern(value: unknown): string | undefined {
-  if (typeof value === 'string') return escapeRegExp(value);
-  if (typeof value === 'number' || typeof value === 'boolean') return escapeRegExp(String(value));
+function stringPattern(value: unknown): TextPattern | undefined {
+  if (typeof value === 'string') return literalPattern(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return [String(value)];
   if (!isIntrinsic(value)) return undefined;
   const [fn, args] = Object.entries(value as Record<string, unknown>)[0]!;
   if (fn === 'Fn::Join') {
-    if (!Array.isArray(args) || args.length !== 2) return ANY_TEXT;
+    if (!Array.isArray(args) || args.length !== 2) return [ANY_TEXT];
     const [delimiter, parts] = args as [unknown, unknown];
-    if (typeof delimiter !== 'string' || !Array.isArray(parts)) return ANY_TEXT;
-    return parts.map((part) => stringPattern(part) ?? ANY_TEXT).join(escapeRegExp(delimiter));
+    if (typeof delimiter !== 'string' || !Array.isArray(parts)) return [ANY_TEXT];
+    // A dropped element takes its delimiter with it: not a fixed shape.
+    if (parts.some(mayDropFromList)) return [ANY_TEXT];
+    return parts.flatMap((part, i) => [
+      ...(i > 0 ? literalPattern(delimiter) : []),
+      ...(stringPattern(part) ?? [ANY_TEXT]),
+    ]);
   }
   if (fn === 'Fn::Sub') {
     const body = Array.isArray(args) ? args[0] : args;
-    if (typeof body !== 'string') return ANY_TEXT;
+    if (typeof body !== 'string') return [ANY_TEXT];
     // `${!Name}` is the literal `${Name}`; any other `${...}` is a value.
     return body
       .split(/(\$\{[^}]*\})/)
-      .map((piece) =>
+      .flatMap((piece) =>
         !piece.startsWith('${')
-          ? escapeRegExp(piece)
+          ? literalPattern(piece)
           : piece.startsWith('${!')
-            ? escapeRegExp('${' + piece.slice(3))
-            : ANY_TEXT
-      )
-      .join('');
+            ? literalPattern('${' + piece.slice(3))
+            : [ANY_TEXT]
+      );
   }
-  return ANY_TEXT;
+  return [ANY_TEXT];
+}
+
+/**
+ * Does `text` match `pattern`? Linear: the first literal run is a prefix, the
+ * last a suffix, and each one between is found leftmost, which is exact when
+ * the only wildcard stands for any text. A regular expression of several
+ * wildcards backtracks exponentially on a long record.
+ */
+function matchesPattern(pattern: TextPattern, text: string): boolean {
+  // Literal runs between wildcards: `runs.length - 1` wildcards in all.
+  const runs: string[] = [''];
+  for (const token of pattern) {
+    if (token === ANY_TEXT) runs.push('');
+    else runs[runs.length - 1] += token;
+  }
+  if (runs.length === 1) return text === runs[0];
+  const first = runs[0]!;
+  const last = runs[runs.length - 1]!;
+  if (first.length + last.length > text.length) return false;
+  if (!text.startsWith(first) || !text.endsWith(last)) return false;
+  let at = first.length;
+  const end = text.length - last.length;
+  for (const run of runs.slice(1, -1)) {
+    const found = text.indexOf(run, at);
+    if (found < 0 || found + run.length > end) return false;
+    at = found + run.length;
+  }
+  return true;
 }
 
 /**
@@ -353,14 +402,15 @@ function stringPattern(value: unknown): string | undefined {
  * resource cannot be compared before the rename -- because the command's
  * confirming diff is the authority. A `Fn::Join` or `Fn::Sub` is compared to a
  * recorded string by its literal text, though: one differing there resolves to
- * another value whatever its intrinsics resolve to (go-to-k/cdkd#7389).
- * Exported for its unit tests.
+ * another value whatever its intrinsics resolve to (go-to-k/cdkd#7389). A
+ * record masked for a secret it embeds (`***`) stays loose. Exported for its
+ * unit tests.
  */
 export function looselyEqual(desired: unknown, recorded: unknown): boolean {
   if (isIntrinsic(desired)) {
-    if (typeof recorded !== 'string') return true;
+    if (typeof recorded !== 'string' || recorded.includes(SECRET_MASK)) return true;
     const pattern = stringPattern(desired);
-    return pattern === undefined || new RegExp(`^${pattern}$`).test(recorded);
+    return pattern === undefined || matchesPattern(pattern, recorded);
   }
   if (Array.isArray(desired)) {
     return (
