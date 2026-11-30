@@ -9,7 +9,8 @@ import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { AssetManifest } from '../../../types/assets.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { displayAwsMessage } from '../../../utils/display-safe.js';
+import { displayAwsMessage, safeMsg } from '../../../utils/display-safe.js';
+import { s3ClientDefaults } from '../../../utils/s3-client-defaults.js';
 import { getLogger } from '../../../utils/logger.js';
 import { quotedOrNotShown, quotedRegion } from './render.js';
 
@@ -58,14 +59,14 @@ export async function publishAssetsForExport(
   if (!manifest) return 0;
   const logger = getLogger();
   // Unflattened until the account is known: a failed STS call still names them.
-  let assets = describeManifestAssets(manifest, '${AWS::AccountId}', opts.region);
+  let assets = describeManifestAssets(manifest, undefined, opts.region);
   const publisher = opts.publisher ?? new AssetPublisher();
   try {
     const accountId = await (opts.accountId ?? callerAccountId)(opts.region);
     assets = describeManifestAssets(manifest, accountId, opts.region);
     logger.info(
-      `Publishing ${assets.length} asset(s) of ${quotedOrNotShown(stack.stackName)} to the ` +
-        `locations its template references, which phase 2 reads...`
+      safeMsg`Publishing ${assets.length} asset(s) of ${quotedOrNotShown(stack.stackName)} to the ` +
+        'locations its template references, which phase 2 reads...'
     );
     for (const [bucket, region] of fileDestinationBuckets(manifest, accountId, opts.region)) {
       await (opts.assertBucketOwner ?? assertBucketOwnedBy)(bucket, accountId, region);
@@ -85,7 +86,7 @@ export async function publishAssetsForExport(
   } catch (err) {
     const failure = describeAwsFailure(err);
     // AWS's own text can name the caller's identity: debug only.
-    if (failure.redacted) logger.debug(`Asset publish failed: ${failure.detail}`);
+    if (failure.redacted) logger.debug(safeMsg`Asset publish failed: ${failure.detail}`);
     throw new Error(
       `Refusing to export ${quotedOrNotShown(stack.stackName)}: phase 2 creates resources from ` +
         `the synthesized template, which reads the stack's assets at the locations below, and ` +
@@ -98,25 +99,24 @@ export async function publishAssetsForExport(
       { cause: err instanceof Error ? err : undefined }
     );
   }
-  logger.info(`  ✓ ${assets.length} asset(s) in place`);
+  logger.info(safeMsg`  ✓ ${assets.length} asset(s) in place`);
   return assets.length;
 }
 
 /** One line per publishable asset: its name and every destination the template references. */
 export function describeManifestAssets(
   manifest: AssetManifest,
-  accountId: string,
+  /** `undefined` before the account is known: the placeholder stays as written. */
+  accountId: string | undefined,
   region: string
 ): string[] {
+  const flat = (v: string): string =>
+    accountId === undefined ? v : flattenAssetPlaceholders(v, accountId, region);
   const lines: string[] = [];
   for (const [hash, asset] of Object.entries(manifest.files ?? {})) {
     if (isCfnTemplateAssetPath(asset.source.path)) continue;
     const where = Object.values(asset.destinations).map(
-      (d) =>
-        's3://' +
-        flattenAssetPlaceholders(d.bucketName, accountId, region) +
-        '/' +
-        flattenAssetPlaceholders(d.objectKey, accountId, region)
+      (d) => 's3://' + flat(d.bucketName) + '/' + flat(d.objectKey)
     );
     lines.push(
       `${quotedOrNotShown(asset.displayName || hash)} → ${where.map(quotedOrNotShown).join(', ')}`
@@ -124,7 +124,7 @@ export function describeManifestAssets(
   }
   for (const [hash, asset] of Object.entries(manifest.dockerImages ?? {})) {
     const where = Object.values(asset.destinations).map(
-      (d) => flattenAssetPlaceholders(d.repositoryName, accountId, region) + ':' + d.imageTag
+      (d) => flat(d.repositoryName) + ':' + d.imageTag
     );
     lines.push(
       `${quotedOrNotShown(asset.displayName || hash)} → ${where.map(quotedOrNotShown).join(', ')}`
@@ -158,7 +158,7 @@ async function assertBucketOwnedBy(
   region: string
 ): Promise<void> {
   const { S3Client, HeadBucketCommand } = await import('@aws-sdk/client-s3');
-  const s3 = new S3Client({ ...ambientClientDefaults(), region });
+  const s3 = new S3Client({ ...ambientClientDefaults(), ...s3ClientDefaults(), region });
   try {
     await s3.send(new HeadBucketCommand({ Bucket: bucket, ExpectedBucketOwner: accountId }));
   } catch (err) {

@@ -20,6 +20,14 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  "src/cli/commands/export/pre-delete-restore.ts#usableRecordedDocument#mentionsMask(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#7435: a hit REFUSES the recorded policy document as a put-back copy (the export then stops before the delete); it never unmasks or prints anything",
+  },
+  "src/cli/commands/export/pre-delete-restore.ts#usableRecordedDocument#valueMentionsDynamicReference(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#7435: a hit REFUSES a document holding a `{{resolve:` reference, which IAM would store verbatim; refusing more is the safe side",
+  },
   "src/analyzer/diff-calculator/redaction-masks.ts#maskUnmovedRedactionMasks#holdsMaskLeaf(current[key])": {
     count: 1,
     why: "copies the record's literal mask positions onto the desired side to hide a non-change: a wider `masked` would hide real changes on plaintext keys, and masks no output",

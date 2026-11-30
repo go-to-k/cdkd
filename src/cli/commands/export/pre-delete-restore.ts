@@ -1,8 +1,12 @@
 import { DescribeStacksCommand } from '@aws-sdk/client-cloudformation';
 import type { IAMClient } from '@aws-sdk/client-iam';
-import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { type AwsClients } from '../../../utils/aws-clients.js';
-import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
+import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { getLogger } from '../../../utils/logger.js';
 
@@ -88,12 +92,10 @@ export function usableRecordedDocument(recorded: unknown): string | undefined {
   if (typeof recorded !== 'string' && (typeof recorded !== 'object' || Array.isArray(recorded))) {
     return undefined;
   }
-  if (holdsMaskLeaf(recorded)) return undefined;
-  const text = typeof recorded === 'string' ? recorded : JSON.stringify(recorded);
-  // A mask embedded in a longer string, or a `{{resolve:...}}` reference only
-  // CloudFormation expands: either would be stored as written.
-  if (text.includes('***') || text.includes('{{resolve:')) return undefined;
-  return text;
+  // The mask anywhere (an embedded one included), or a `{{resolve:...}}`
+  // reference only CloudFormation expands: IAM would store either as written.
+  if (mentionsMask(recorded) || valueMentionsDynamicReference(recorded)) return undefined;
+  return typeof recorded === 'string' ? recorded : JSON.stringify(recorded);
 }
 
 /** The outcome of {@link restorePreDeletedPolicies}. */
@@ -114,7 +116,7 @@ export async function restorePreDeletedPolicies(
   const outcome: RestoreOutcome = { restored: [], failed: [] };
   if (journal.length === 0) return outcome;
   const iam = await import('@aws-sdk/client-iam');
-  const client = injectedClient ?? new iam.IAMClient({ ...awsClientDefaults() });
+  const client = injectedClient ?? new iam.IAMClient({ ...ambientClientDefaults() });
   for (const entry of journal) {
     const input = { PolicyName: entry.policyName, PolicyDocument: entry.document };
     try {
@@ -130,7 +132,7 @@ export async function restorePreDeletedPolicies(
       const failure = describeAwsFailure(err);
       // AWS's own text can name the caller's identity: debug only.
       if (failure.redacted)
-        getLogger().debug(`Put-back of an inline policy failed: ${failure.detail}`);
+        getLogger().debug(safeMsg`Put-back of an inline policy failed: ${failure.detail}`);
       outcome.failed.push({ entry, reason: failure.summary });
     }
   }

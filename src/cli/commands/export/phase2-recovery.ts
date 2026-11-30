@@ -1,7 +1,7 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { type AwsClients } from '../../../utils/aws-clients.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { displayAwsMessage } from '../../../utils/display-safe.js';
+import { displayAwsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
 import { phase2RetryCommand } from './command-helpers.js';
 import { type RecreateBeforePhase2Entry } from './plan-types.js';
@@ -56,8 +56,8 @@ export async function putBackPreDeleted(args: {
   let status: string | undefined;
   if (args.stack) {
     logger.info(
-      `Waiting for CloudFormation to finish with ${quotedOrNotShown(args.stack.cfnStackName)} ` +
-        `before putting back the ${journal.length} inline policy attachment(s) cdkd removed...`
+      safeMsg`Waiting for CloudFormation to finish with ${quotedOrNotShown(args.stack.cfnStackName)} ` +
+        safeMsg`before putting back the ${journal.length} inline policy attachment(s) cdkd removed...`
     );
     status = await waitForStackToSettle(
       args.stack.cfnClient,
@@ -86,7 +86,9 @@ export async function putBackPreDeleted(args: {
       };
     }
   }
-  logger.info(`Putting back the ${journal.length} inline policy attachment(s) cdkd removed...`);
+  logger.info(
+    safeMsg`Putting back the ${journal.length} inline policy attachment(s) cdkd removed...`
+  );
   const outcome = await (args.restore ?? restorePreDeletedPolicies)(journal);
   let text = '';
   if (outcome.restored.length > 0) {
