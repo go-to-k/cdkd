@@ -42,7 +42,7 @@ const LISTENER_NOT_FOUND = 'ListenerNotFoundException';
 
 /** One certificate on one listener. */
 function certificateKey(listenerArn: string, certificateArn: string): string {
-  return `${listenerArn}\u0000${certificateArn}`;
+  return JSON.stringify([listenerArn, certificateArn]);
 }
 
 /**

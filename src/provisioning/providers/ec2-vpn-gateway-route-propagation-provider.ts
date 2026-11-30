@@ -485,7 +485,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
 
 /** One gateway's propagation to one route table. */
 function propagationKey(gatewayId: string, routeTableId: string): string {
-  return `${gatewayId}\u0000${routeTableId}`;
+  return JSON.stringify([gatewayId, routeTableId]);
 }
 
 /** The fixed skip reason of a delete whose record addresses no propagation. */

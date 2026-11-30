@@ -57,7 +57,7 @@ const MEMBERSHIP_OWNER: PolicyOwner = {
 };
 /** One user in one group; IAM names are case-insensitive. */
 const membershipKey = (group: string, user: string): string =>
-  `${group.toLowerCase()}\u0000${user.toLowerCase()}`;
+  JSON.stringify([group.toLowerCase(), user.toLowerCase()]);
 
 const membership = (group: string, user: string): MembershipPrincipals => [
   ['group', group],
