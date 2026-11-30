@@ -412,6 +412,9 @@ function isIntrinsicNode(node: object): boolean {
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
 }
 
+/** What {@link literalStringsOf} adds for a bag too deep to scan: never a JSON spelling. */
+const UNREADABLE = '\u0000unreadable';
+
 /**
  * The literals a template node holds (each a JSON spelling, so a number and
  * the string of its digits differ): every string, number or boolean leaf, apart from
@@ -419,8 +422,6 @@ function isIntrinsicNode(node: object): boolean {
  * `Fn::If` condition) and an `Fn::Sub` string's `${...}` variables. What a
  * deployed bag could hold a pasted-in secret as.
  */
-const UNREADABLE = '\u0000unreadable';
-
 function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0): Set<string> {
   if (depth > 256) {
     // Fail-closed: a bag too deep to read holds a literal no other bag does.
