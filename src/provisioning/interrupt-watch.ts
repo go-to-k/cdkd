@@ -138,8 +138,17 @@
 import { pasteableCommand } from '../utils/pasteable-command.js';
 
 export class InterruptedWaitError extends Error {
-  constructor(what: string) {
-    super(`${what} interrupted by user (SIGINT)`);
+  /**
+   * go-to-k/cdkd#7404: `'sibling-failure'` is a wait the deploy engine
+   * cancelled because another resource failed. Same class (the engine
+   * classifies both alike), but no claim of a Ctrl-C nobody pressed.
+   */
+  constructor(what: string, cause: 'user' | 'sibling-failure' = 'user') {
+    super(
+      cause === 'user'
+        ? `${what} interrupted by user (SIGINT)`
+        : `${what} aborted after another resource failed`
+    );
     this.name = 'InterruptedWaitError';
     Object.setPrototypeOf(this, InterruptedWaitError.prototype);
   }

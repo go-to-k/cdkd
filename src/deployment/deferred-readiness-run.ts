@@ -1,4 +1,8 @@
-import { isInterruptedWaitError, startInterruptWatch } from '../provisioning/interrupt-watch.js';
+import {
+  InterruptedWaitError,
+  isInterruptedWaitError,
+  startInterruptWatch,
+} from '../provisioning/interrupt-watch.js';
 import type { DeferredReadinessEntry } from '../provisioning/deferred-readiness.js';
 import type { Logger } from '../types/config.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
@@ -21,6 +25,8 @@ export interface DeferredReadinessRunDeps {
   ) => { warnAfterMs: number; timeoutMs: number };
   /** The engine's interrupt flag: Ctrl-C, or a sibling resource that failed. */
   interrupted: () => boolean;
+  /** Why the engine interrupted, when it did (go-to-k/cdkd#7404). */
+  interruptCause?: () => 'user' | 'sibling-failure' | null;
   /**
    * Mask `text` with what `logicalId` resolved from secrets (its own
    * secret-derived name included). Every line and error naming a waited
@@ -226,7 +232,8 @@ export class DeferredReadinessRun {
       );
     }
     const controller = new AbortController();
-    const watch = startInterruptWatch(`Readiness wait for ${logicalId}`);
+    const what = `Readiness wait for ${logicalId}`;
+    const watch = startInterruptWatch(what);
     let poll: NodeJS.Timeout | undefined;
     const { warnAfterMs, timeoutMs } = this.deps.budget(resourceType, operation);
     // The readiness deadline opens INSIDE each wait's captured context, with
@@ -259,7 +266,12 @@ export class DeferredReadinessRun {
           if (watch.isInterrupted() || this.deps.interrupted()) {
             clearInterval(poll);
             controller.abort();
-            reject(watch.onInterrupted());
+            // go-to-k/cdkd#7404: a Ctrl-C wins; an engine interrupt names its cause.
+            reject(
+              !watch.isInterrupted() && this.deps.interruptCause?.() === 'sibling-failure'
+                ? new InterruptedWaitError(what, 'sibling-failure')
+                : watch.onInterrupted()
+            );
           }
         }, deferredReadinessPoll.intervalMs);
         Promise.all(

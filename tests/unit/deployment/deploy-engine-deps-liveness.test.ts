@@ -135,6 +135,23 @@ describe('DeployEngine per-call deps helpers read per-deploy state LIVE', () => 
     expect(deps.userInterrupted()).toBe(true);
   });
 
+  // go-to-k/cdkd#7404: the readiness run names a sibling-failure cancel from it.
+  it('the deferred readiness run reads interrupted and interruptCause live', () => {
+    const engine = makeEngine();
+    engine.rebaseline({});
+    const deps = (
+      engine.deferredReadiness as unknown as {
+        deps: { interrupted: () => boolean; interruptCause?: () => string | null };
+      }
+    ).deps;
+
+    engine.interrupted = true;
+    expect(deps.interrupted()).toBe(true);
+
+    engine.interruptCause = 'sibling-failure';
+    expect(deps.interruptCause?.()).toBe('sibling-failure');
+  });
+
   it('rollbackDeps reads secretsRun, noEchoRun, outputsRun, recordedImports, recordedOutputReads, resumedCreates, absentJournalVersionPurge and interrupted live, and resets resumedCreates on the engine', () => {
     const engine = makeEngine();
     const deps = engine.rollbackDeps();
