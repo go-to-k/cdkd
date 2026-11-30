@@ -11,7 +11,6 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { recordAfterRollbackUpdate } from '../../../deployment/rollback-executor/replay-retry.js';
 import { withRetry } from '../../../deployment/retry.js';
 import { isUpdateUnsupportedError } from '../../../deployment/retryable-errors.js';
-import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import {
   revertStackRecordsView,
   withStackRecords,
@@ -497,21 +496,20 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // (exception name / async code down the cause chain, anchored on this
     // logical id), never by AWS's prose.
     //
-    // The remedy is `--recreate-via-cc-api <id>`, not `--replace`: after a
-    // drift the template still matches state, so a plain deploy plans no
-    // change for the resource, while the recreate flag promotes a NO_CHANGE
-    // target and re-creates it through Cloud Control from the template.
+    // No single deploy flag is the remedy: after a drift the template still
+    // matches state, so a deploy (`--replace` or not) plans no change for the
+    // resource, and `--recreate-via-cc-api` refuses a target already on Cloud
+    // Control (`recreate-targets/validate.ts`). Re-creating it takes a stack
+    // destroy + redeploy, or a deploy without the resource and one with it
+    // (the summary line's `--replace` remedy: go-to-k/cdkd#7360).
     if (isUpdateUnsupportedError(err, outcome.logicalId)) {
       tally.totalUnsupported++;
-      const recreate = pasteableCommand('cdkd deploy', [
-        { flag: '--recreate-via-cc-api', value: outcome.logicalId, hole: 'logical-id' },
-      ]).command;
       logger.warn(
         `  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ` +
           maskSecretsInText(
             `${outcome.resourceType} has no in-place update in Cloud Control (the type ships no UPDATE handler), ` +
               `so reverting it would replace the resource, which a drift revert never does: ` +
-              `re-create it from the template with ${recreate}.`,
+              `re-create it by destroying and re-deploying the stack, or by deploying the stack without it and then with it again.`,
             secrets
           )
       );

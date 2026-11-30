@@ -3,8 +3,8 @@
  * no UPDATE handler (every property create-only, e.g.
  * `AWS::Lambda::LayerVersionPermission`). The revert cannot succeed in place
  * and would need a replacement, which a drift revert never runs, so it is
- * counted update-not-supported (a `⊘` line naming
- * `cdkd deploy --recreate-via-cc-api <id>`, which re-creates a NO_CHANGE target),
+ * counted update-not-supported (a `⊘` line naming a stack destroy + redeploy,
+ * the re-create that works for a resource already on Cloud Control),
  * not an AWS update failure telling the user the type is unsupported and to
  * file an issue.
  *
@@ -91,7 +91,7 @@ function harness(update: ResourceProvider["update"]) {
 const lines = (fn: ReturnType<typeof vi.fn>): string[] => fn.mock.calls.map((c) => String(c[0]));
 
 describe('applyRevertUpdate: a Cloud Control type with no UPDATE handler (#7357)', () => {
-  it('is counted update-not-supported with a ⊘ line naming cdkd deploy --recreate-via-cc-api', async () => {
+  it('is counted update-not-supported with a ⊘ line naming a re-create that works', async () => {
     const h = harness(() => Promise.reject(wrapped(noUpdateHandler(), 'UPDATE')));
     await applyRevertUpdate(h.args);
 
@@ -102,8 +102,11 @@ describe('applyRevertUpdate: a Cloud Control type with no UPDATE handler (#7357)
     expect(warns[0]).toContain(`⊘ MyStack/${LOGICAL_ID} (${TYPE}): could not revert — `);
     expect(warns[0]).toContain('has no in-place update in Cloud Control');
     expect(warns[0]).toContain('which a drift revert never does');
-    expect(warns[0]).toContain(`cdkd deploy --recreate-via-cc-api ${LOGICAL_ID}`);
+    expect(warns[0]).toContain('re-create it by destroying and re-deploying the stack');
+    // Neither flag re-creates it: a no-diff deploy ignores --replace, and
+    // --recreate-via-cc-api refuses a target already on Cloud Control.
     expect(warns[0]).not.toContain('--replace');
+    expect(warns[0]).not.toContain('--recreate-via');
     expect(warns[0]).not.toContain('Please report this issue');
     expect(warns[0]).not.toContain('not supported by Cloud Control API');
     // No retry: the provider was asked once.
