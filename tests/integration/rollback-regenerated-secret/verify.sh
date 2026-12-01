@@ -14,6 +14,10 @@
 # secret's update: the rollback must revert the failed function after the
 # secret, at its regenerated value.
 #
+# Phase 4 (go-to-k/cdkd#7441) moves an SSM parameter from a plain value into
+# the secret's reference with the failing queue last: the rollback restores the
+# plain value, and state must record it, so that the same change without the
+# queue reaches AWS instead of reading as NO_CHANGE.
 # Secret values are compared inside node and never printed.
 
 set -euo pipefail
@@ -77,6 +81,21 @@ secret_password() { # the secret's current password (kept in a variable, never p
     --query SecretString --output text)" || return 1
   node -e 'process.stdout.write(JSON.parse(process.argv[1]).password)' "${raw}"
 }
+HOLD_PARAM="/CdkdRollbackRegeneratedSecret/hold"
+hold_value() { # the Hold parameter's live value (kept in a variable, never printed)
+  aws ssm get-parameter --name "${HOLD_PARAM}" --region "${REGION}" \
+    --query 'Parameter.Value' --output text
+}
+hold_state_value() { # the Value the state record of the Hold parameter holds
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=Object.entries(JSON.parse(s).resources).find(([id,v])=>id.startsWith("Hold")&&v.resourceType==="AWS::SSM::Parameter");process.stdout.write(r?String(r[1].properties.Value):"")})'
+}
+hold_secret_password() { # the named Hold secret's password (kept in a variable, never printed)
+  local raw
+  raw="$(aws secretsmanager get-secret-value --secret-id CdkdRollbackRegeneratedSecret-hold --region "${REGION}" \
+    --query SecretString --output text)" || return 1
+  node -e 'process.stdout.write(JSON.parse(process.argv[1]).password)' "${raw}"
+}
 function_pw() { # the function's PW variable (kept in a variable, never printed)
   aws lambda get-function-configuration --function-name "${FN_NAME}" --region "${REGION}" \
     --query 'Environment.Variables.PW' --output text
@@ -87,6 +106,9 @@ cleanup() {
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  aws ssm delete-parameter --name "/CdkdRollbackRegeneratedSecret/hold" --region "${REGION}" >/dev/null 2>&1
+  aws secretsmanager delete-secret --secret-id CdkdRollbackRegeneratedSecret-hold \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   [ -n "${FN_NAME}" ] && aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${SECRET_ARN}" ] && aws secretsmanager delete-secret --secret-id "${SECRET_ARN}" \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
@@ -238,11 +260,67 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    OK: no drift after the v3 rollback"
 
+echo "==> Phase 4: deploy v4 (a parameter moves into the secret's reference, failing queue last) -- expect FAILURE"
+expect_eq "pre-v4 Hold value" "$(hold_value)" "plain-v1"
+set +e
+ROLLBACK_SECRET_FAIL=into-ref node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v4.log" 2>&1
+DEPLOY_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-v4.log" || true
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: the v4 deploy unexpectedly SUCCEEDED (the failing queue did not fail)" >&2
+  exit 1
+fi
+echo "    OK: v4 deploy failed (rc=${DEPLOY_RC})"
+V4_PW="$(hold_secret_password)"
+if grep -qF -- "${V4_PW}" "${LOG_DIR}/deploy-v4.log"; then
+  echo "FAIL: the deploy log carries the secret's plaintext" >&2
+  exit 1
+fi
+# The premise: the rollback restored the Hold parameter, which it does only
+# for an update that completed.
+if ! grep -qE 'Rollback: Hold[A-Za-z0-9]* restored successfully' "${LOG_DIR}/deploy-v4.log"; then
+  echo "FAIL: premise not reproduced: the rollback did not restore the Hold parameter" >&2
+  exit 1
+fi
+# Plaintext checks first, and the value comparisons below print only
+# plain-v1 or yes/no: a regression must not print the secret.
+if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | grep -qF -- "${V4_PW}"; then
+  echo "FAIL: the state record carries the secret's plaintext" >&2
+  exit 1
+fi
+echo "    OK: state carries no plaintext"
+HOLD_LIVE="$(hold_value)"
+expect_eq "rolled-back Hold value in AWS is plain-v1" \
+  "$([ "${HOLD_LIVE}" = "plain-v1" ] && echo yes || echo no)" "yes"
+HOLD_STATE="$(hold_state_value)"
+expect_eq "rolled-back Hold value in state is plain-v1 (go-to-k/cdkd#7441)" \
+  "$([ "${HOLD_STATE}" = "plain-v1" ] && echo yes || echo no)" "yes"
+
+echo "==> Phase 4: the same change without the failing queue reaches AWS"
+ROLLBACK_SECRET_FAIL=into-ref-ok node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v4ok.log" 2>&1
+expect_eq "Hold value equals the secret's password after the successful deploy" \
+  "$([ "$(hold_value)" = "${V4_PW}" ] && echo yes || echo no)" "yes"
+if grep -qF -- "${V4_PW}" "${LOG_DIR}/deploy-v4ok.log"; then
+  echo "FAIL: the deploy log carries the secret's plaintext" >&2
+  exit 1
+fi
+if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | grep -qF -- "${V4_PW}"; then
+  echo "FAIL: the state record carries the secret's plaintext" >&2
+  exit 1
+fi
+echo "    OK: state carries no plaintext"
+
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "function ${FN_NAME} still exists after destroy" \
   aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
 echo "    OK: function gone"
+assert_gone "parameter ${HOLD_PARAM} still exists after destroy" \
+  aws ssm get-parameter --name "${HOLD_PARAM}" --region "${REGION}"
+echo "    OK: parameter gone"
 # A deleted secret can still answer describe-secret with DeletedDate set (a
 # scheduled deletion, or a force delete not yet applied): that is deleted. Only
 # a secret still ACTIVE, with no DeletedDate, is a leak.
@@ -261,6 +339,24 @@ elif [ -n "${SECRET_DELETED_DATE}" ] && [ "${SECRET_DELETED_DATE}" != "None" ]; 
   echo "    OK: secret is deleted (DeletedDate=${SECRET_DELETED_DATE})"
 else
   echo "FAIL: the secret is still ACTIVE after destroy (no DeletedDate set)" >&2
+  exit 1
+fi
+# The named Hold secret: gone, or scheduled for deletion (DeletedDate set).
+if gone_probe aws secretsmanager describe-secret --secret-id CdkdRollbackRegeneratedSecret-hold --region "${REGION}"; then
+  HOLD_DELETED_DATE="GONE"
+elif ! HOLD_DELETED_DATE=$(aws secretsmanager describe-secret --secret-id CdkdRollbackRegeneratedSecret-hold \
+    --region "${REGION}" --query 'DeletedDate' --output text 2>&1); then
+  # TOCTOU: the secret can vanish between gone_probe and this requery.
+  grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<< "${HOLD_DELETED_DATE}" \
+    && HOLD_DELETED_DATE="GONE" \
+    || { echo "FAIL: Hold describe-secret requery undetermined: ${HOLD_DELETED_DATE}" >&2; exit 1; }
+fi
+if [ "${HOLD_DELETED_DATE}" = "GONE" ]; then
+  echo "    OK: Hold secret is gone"
+elif [ -n "${HOLD_DELETED_DATE}" ] && [ "${HOLD_DELETED_DATE}" != "None" ]; then
+  echo "    OK: Hold secret is deleted (DeletedDate=${HOLD_DELETED_DATE})"
+else
+  echo "FAIL: the Hold secret is still ACTIVE after destroy (no DeletedDate set)" >&2
   exit 1
 fi
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

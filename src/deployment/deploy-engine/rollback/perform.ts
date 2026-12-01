@@ -117,6 +117,10 @@ export async function performRollback(
   /** go-to-k/cdkd#5505: the engine's side of {@link revertUnsettledFailedUpdates}. */
   unsettledRevert?: UnsettledRevertHooks
 ): Promise<PerformRollbackResult> {
+  // go-to-k/cdkd#7441: a record this replay restores is the previous
+  // generation; a revert that fails leaves the forward record, still marked
+  // as this deploy's write, which the save keeps positioning.
+  for (const op of completedOperations) deps.secretsRun().previousGenerationIds.add(op.logicalId);
   // go-to-k/cdkd#4584: CloudFormation parity — a CREATE whose provider proved
   // it made the resource before failing is deleted by the rollback, per its
   // journaled DeletionPolicy, exactly as `--revert-failed` would. Replayed on

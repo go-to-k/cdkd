@@ -360,6 +360,8 @@ export async function provisionCreateUpdateNode(
       ),
     };
     failedOperations.push(failedOp);
+    // go-to-k/cdkd#7441: its record stays at the previous generation.
+    engine.secretsRun.previousGenerationIds.add(logicalId);
     // go-to-k/cdkd#5064 phase 2: the failed replacement's create may have
     // made a resource under the generation it asked for. The record moves
     // past it however the failure is then rolled back (or left), so no

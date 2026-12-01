@@ -105,6 +105,15 @@ export class SecretsRunState {
    * Reset per `deploy()`.
    */
   perResourceTemplateProps = new Map<string, Record<string, unknown>>();
+  /**
+   * go-to-k/cdkd#7441: the logical ids whose record this deploy may have left
+   * at the PREVIOUS generation: an op that failed, or one the automatic
+   * rollback replayed. Such a record is not this deploy's resolution of
+   * {@link perResourceTemplateProps}, so the save must not position it against
+   * that bag (a `{{resolve:...}}` leaf there would be written over the
+   * previous value AWS holds). Reset per `deploy()`.
+   */
+  previousGenerationIds = new Set<string>();
 
   /**
    * The resource TYPE each logical id was resolved as during THIS deploy

@@ -12152,6 +12152,7 @@
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-nested-cross-region-secret",
+        "rollback-regenerated-secret",
         "rollback-replacement-retain",
         "s3-directory-bucket",
         "s3-tables",
@@ -12600,6 +12601,9 @@
         ],
         "rollback-nested-cross-region-secret": [
           "l1",
+          "l2"
+        ],
+        "rollback-regenerated-secret": [
           "l2"
         ],
         "rollback-replacement-retain": [
