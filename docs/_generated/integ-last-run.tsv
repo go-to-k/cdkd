@@ -312,7 +312,7 @@ intrinsics-torture	2026-11-29T13:00:54Z	PASS	47	verify.sh	rc ok, orph clean; #72
 intrinsics-torture-2	2026-11-29T13:01:42Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 iot-topic-rule-role	2026-11-29T09:58:34Z	PASS	704	verify.sh	rc ok, orph clean; #7208 full sweep
 kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-kinesis-stream-mode-switch	2026-12-01T16:34:51Z	PASS	246	verify.sh	rc ok, phases 2c/2r pass, orph clean (#7506)
+kinesis-stream-mode-switch	2026-12-01T19:58:53Z	PASS	276	verify.sh	rc ok, phases 2c/2r/2d/2e pass, orph clean (#7538)
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-01T17:28:05Z	PASS	115	verify.sh	rc ok, orph clean (#7525 PR #7530 sha 81f8ffe93)

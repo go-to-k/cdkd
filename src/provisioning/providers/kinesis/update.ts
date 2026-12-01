@@ -18,6 +18,7 @@ import {
   type RecordDistributionStrategy,
 } from '@aws-sdk/client-kinesis';
 import { restoredShardLevelMetrics } from './metrics-restore.js';
+import { absentRetentionTarget } from './retention-restore.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { readConfigString } from '../../config-shape.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -166,12 +167,25 @@ export async function update(
       }
     }
 
-    // Update RetentionPeriodHours if changed
-    const effectiveNewRetention =
-      desiredRetention.kind === 'usable' ? (desiredRetention.hours ?? 24) : 24;
+    // Update RetentionPeriodHours if changed. An ABSENT desired side is a
+    // template REMOVAL, which sends nothing: CloudFormation keeps the live
+    // retention (go-to-k/cdkd#7538, measured: 48 stayed 48, no
+    // DecreaseStreamRetentionPeriod call). A `cdkd drift --revert` takes that
+    // arm too: its desired bag overlays the baseline onto the live readback,
+    // which always emits the retention. Only a rollback revert
+    // (`replayingState`) converges an absent side, to the retention AWS
+    // reported after the restored record's deploy, and a template-path update
+    // finding the key UNSETTLED (go-to-k/cdkd#5487) converges it to the
+    // current record's pre-deploy reading (`retention-restore.ts`).
+    const effectiveNewRetention: number | undefined =
+      desiredRetention.kind === 'usable'
+        ? (desiredRetention.hours ?? 24)
+        : desiredRetention.kind === 'absent'
+          ? absentRetentionTarget(context, previousRetention.kind === 'usable', warn, physicalId)
+          : undefined;
     const effectiveOldRetention =
       previousRetention.kind === 'usable' ? (previousRetention.hours ?? 24) : 24;
-    if (desiredRetention.kind !== 'unusable' && effectiveNewRetention !== effectiveOldRetention) {
+    if (effectiveNewRetention !== undefined && effectiveNewRetention !== effectiveOldRetention) {
       this.logger.debug(
         `Updating retention period for ${physicalId}: from ${effectiveOldRetention} to ${effectiveNewRetention}`
       );

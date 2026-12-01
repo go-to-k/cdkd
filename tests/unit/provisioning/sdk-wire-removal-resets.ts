@@ -38,7 +38,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 449;
+export const MAX_UNMEASURED = 432;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -277,20 +277,20 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     WriteProvisionedThroughputSettings: UNMEASURED,
   },
   'AWS::DynamoDB::Table': {
-    ContributorInsightsSpecification: UNMEASURED,
-    DeletionProtectionEnabled: UNMEASURED,
-    GlobalSecondaryIndexes: UNMEASURED,
-    KinesisStreamSpecification: UNMEASURED,
-    OnDemandThroughput: UNMEASURED,
-    PointInTimeRecoverySpecification: UNMEASURED,
+    ContributorInsightsSpecification: '#7538',
+    DeletionProtectionEnabled: '#7538',
+    GlobalSecondaryIndexes: '#7538',
+    KinesisStreamSpecification: '#7538',
+    OnDemandThroughput: '#7538',
+    PointInTimeRecoverySpecification: '#7538',
     ProvisionedThroughput: UNMEASURED,
-    ResourcePolicy: UNMEASURED,
-    SSESpecification: UNMEASURED,
+    ResourcePolicy: '#7538',
+    SSESpecification: '#7538',
     StreamSpecification: '#7506',
-    TableClass: UNMEASURED,
-    Tags: UNMEASURED,
-    TimeToLiveSpecification: UNMEASURED,
-    VectorIndexes: UNMEASURED,
+    TableClass: '#7538',
+    Tags: '#7538',
+    TimeToLiveSpecification: '#7538',
+    VectorIndexes: '#7538',
   },
   'AWS::EC2::EIP': {
     InstanceId: UNMEASURED,
@@ -524,13 +524,12 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::Kinesis::Stream': {
-    MaxRecordSizeInKiB: UNMEASURED,
-    RecordDistributionStrategy: UNMEASURED,
-    RetentionPeriodHours: UNMEASURED,
+    MaxRecordSizeInKiB: '#7538',
+    RecordDistributionStrategy: '#2762',
     ShardCount: UNMEASURED,
     StreamEncryption: '#7506',
-    StreamModeDetails: UNMEASURED,
-    Tags: UNMEASURED,
+    StreamModeDetails: '#7538',
+    Tags: '#7538',
   },
   'AWS::KinesisFirehose::DeliveryStream': {
     AmazonOpenSearchServerlessDestinationConfiguration: UNMEASURED,

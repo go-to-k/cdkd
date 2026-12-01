@@ -23,15 +23,19 @@
 #      The first stream also drops MaxRecordSizeInKiB (4096) and must reset
 #      to 1024 (go-to-k/cdkd#1160), and drops DesiredShardLevelMetrics (ALL),
 #      whose seven metrics must stay enabled, as CloudFormation keeps them
-#      (go-to-k/cdkd#7506).
-#   2r. The first stream declares [IncomingBytes] again beside a queue SQS
-#      refuses, so the deploy rolls back to a record declaring no metrics; the
-#      rollback must converge to the seven its observed snapshot holds, where
-#      a blind removal disables IncomingBytes (go-to-k/cdkd#7506).
+#      (go-to-k/cdkd#7506), and drops RetentionPeriodHours (48), which must
+#      stay 48 (go-to-k/cdkd#7538).
+#   2r. The first stream declares [IncomingBytes] and a 72h retention beside a
+#      queue SQS refuses, so the deploy rolls back to a record declaring
+#      neither; the rollback must converge to the seven metrics and the 48h its
+#      observed snapshot holds, where a blind removal disables IncomingBytes
+#      (go-to-k/cdkd#7506) and lowers the retention to 24h (go-to-k/cdkd#7538).
 #   2d. Raise the second stream's retention to 48h under a 2s per-type
 #      deadline, with --no-rollback: the deploy fails mid-update and the record must name
 #      RetentionPeriodHours unsettled; once ACTIVE at 48h, a redeploy of the
-#      24h template must decrease it and clear the name (go-to-k/cdkd#5487).
+#      template (declaring no retention since 2c) must decrease it to the 24h
+#      the record's observed snapshot holds and clear the name
+#      (go-to-k/cdkd#5487, go-to-k/cdkd#7538).
 #   2e. The same cut-short raise WITHOUT --no-rollback (go-to-k/cdkd#5505):
 #      the automatic rollback waits for the stream to leave UPDATING and
 #      reverts it, so right after the failed deploy returns retention reads 24h
@@ -162,6 +166,10 @@ max_record_size() {
   aws kinesis describe-stream-summary --stream-name "${STREAM_NAME}" --region "${REGION}" \
     --query 'StreamDescriptionSummary.MaxRecordSizeInKiB' --output text
 }
+retention_of() { # usage: retention_of <stream name>
+  aws kinesis describe-stream-summary --stream-name "$1" --region "${REGION}" \
+    --query 'StreamDescriptionSummary.RetentionPeriodHours' --output text
+}
 assert_eq() { # usage: assert_eq "<what>" "<expected>" "<actual>"
   if [ "$2" != "$3" ]; then
     echo "FAIL: $1 — expected '$2', got '$3'" >&2
@@ -282,6 +290,9 @@ assert_eq "DesiredShardLevelMetrics after Phase 2 (ALL must expand to seven)" \
 SIZE_P2="$(max_record_size)"
 echo "    AWS MaxRecordSizeInKiB (Phase 2): ${SIZE_P2}"
 assert_eq "MaxRecordSizeInKiB after Phase 2 (UpdateMaxRecordSize)" "4096" "${SIZE_P2}"
+# go-to-k/cdkd#7538: the baseline Phase 2c's retention removal must keep.
+assert_eq "RetentionPeriodHours on ${STREAM_NAME} after Phase 2 (raised to 48)" \
+  "48" "$(retention_of "${STREAM_NAME}")"
 echo "    update-path DesiredShardLevelMetrics + MaxRecordSizeInKiB reached AWS"
 
 # go-to-k/cdkd#2762 update path: AUTO arrives with the switch to ON_DEMAND, so
@@ -388,6 +399,15 @@ assert_eq "DesiredShardLevelMetrics after its removal (kept enabled, CFn parity,
   "${ALL_METRICS_SORTED}" "${METRICS_REMOVED}"
 echo "    removal kept the seven shard-level metrics enabled"
 
+# go-to-k/cdkd#7538: the first stream dropped RetentionPeriodHours (48 in
+# Phase 2, asserted above) in this same update. CloudFormation keeps the live
+# retention (CFn A/B); pre-fix cdkd decreased it to 24.
+RETENTION_REMOVED="$(retention_of "${STREAM_NAME}")"
+echo "    AWS RetentionPeriodHours on ${STREAM_NAME} (Phase 2c): ${RETENTION_REMOVED}"
+assert_eq "RetentionPeriodHours after its removal (kept, CFn parity, go-to-k/cdkd#7538)" \
+  "48" "${RETENTION_REMOVED}"
+echo "    removal kept the 48h retention"
+
 # --- Phase 2r: a rollback keeps the observed metrics (go-to-k/cdkd#7506) ----
 # The restored record no longer names DesiredShardLevelMetrics, so only its
 # observed snapshot (the seven, read after Phase 2c) says what was on before
@@ -405,6 +425,10 @@ fi
 # the deploy failed on the queue, and it rolled back.
 grep -qE "Enabling 1 shard-level metric\(s\) on ${STREAM_NAME}" "${DEPLOY_2R_LOG}" ||
   { echo "FAIL: the forward update did not enable IncomingBytes. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
+# go-to-k/cdkd#7538: the forward update raised the retention to 72 (the
+# record it starts from declares none, so the log's "from" side reads 24).
+grep -qE "Updating retention period for ${STREAM_NAME}: from [0-9]+ to 72" "${DEPLOY_2R_LOG}" ||
+  { echo "FAIL: the forward update did not raise the retention to 72h. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
 grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${DEPLOY_2R_LOG}" >/dev/null ||
   { echo "FAIL: no failure line names DoomedQueue. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
 grep -qiF "rollback completed" "${DEPLOY_2R_LOG}" ||
@@ -424,17 +448,22 @@ echo "    AWS shard-level metrics on ${STREAM_NAME} (Phase 2r): ${METRICS_2R}"
 assert_eq "DesiredShardLevelMetrics after the rollback (the observed seven, go-to-k/cdkd#7506)" \
   "${ALL_METRICS_SORTED}" "${METRICS_2R}"
 echo "    the rollback kept the seven observed shard-level metrics"
+# go-to-k/cdkd#7538: the restored record declares no retention, so only its
+# observed snapshot (48h, read after Phase 2c) says what it was. Pre-fix, the
+# rollback lowered it to AWS's 24h default.
+RETENTION_2R="$(retention_of "${STREAM_NAME}")"
+echo "    AWS RetentionPeriodHours on ${STREAM_NAME} (Phase 2r): ${RETENTION_2R}"
+assert_eq "RetentionPeriodHours after the rollback (the observed 48h, go-to-k/cdkd#7538)" \
+  "48" "${RETENTION_2R}"
+echo "    the rollback converged the retention to the observed 48h"
 
 # --- Phase 2d: a retention change the deadline cut short (go-to-k/cdkd#5487)
 # IncreaseStreamRetentionPeriod puts the stream in UPDATING; a 2s per-type
 # deadline fails the update after that call. Before the fix the record kept 24,
 # so the redeploy of the 24h template below diffed empty and the stream stayed
 # at 48. Now the record names RetentionPeriodHours unsettled, and the redeploy
-# compares it with the live period and decreases it.
-retention_of() { # usage: retention_of <stream name>
-  aws kinesis describe-stream-summary --stream-name "$1" --region "${REGION}" \
-    --query 'StreamDescriptionSummary.RetentionPeriodHours' --output text
-}
+# compares it with the live period and decreases it to the 24h the record's
+# observed snapshot holds (the template declares none, go-to-k/cdkd#7538).
 status_of() { # usage: status_of <stream name>
   aws kinesis describe-stream-summary --stream-name "$1" --region "${REGION}" \
     --query 'StreamDescriptionSummary.StreamStatus' --output text
@@ -468,7 +497,7 @@ for _ in $(seq 1 60); do
 done
 assert_eq "${STRATEGY_STREAM_NAME} status once the cut-short increase finished" "ACTIVE" "${P2D_STATUS}"
 assert_eq "retention on ${STRATEGY_STREAM_NAME} once the increase finished" "48" "$(retention_of "${STRATEGY_STREAM_NAME}")"
-echo "==> Phase 2d: redeploy the 24h template (the record's own value)"
+echo "==> Phase 2d: redeploy the template declaring no retention (the record's own; its snapshot holds 24h)"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_eq "retention on ${STRATEGY_STREAM_NAME} after redeploying the recorded template (go-to-k/cdkd#5487: the redeploy diffed empty and left 48h)" \
