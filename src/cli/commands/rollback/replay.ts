@@ -284,8 +284,6 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       journal.segments,
       Array.isArray(record.state.orphans) ? record.state.orphans : []
     );
-    journal = await setAsideSuperseded(setup, stackName, region, journal, record.state);
-    if (journal.segments.length === 0 && orphanedPending === 0) return;
     // Issue #3754: a nested child whose OWN deploy failed in a segment's run
     // left its completed ops in its journal, and only `--revert-failed`
     // replays that failed row. Without it the parent's older segments would
@@ -363,6 +361,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         .flatMap((seg) => seg.failedOperations ?? [])
         .filter((op) => op.physicalIdRecoveredFromError === true).length
     );
+    journal = await setAsideSuperseded(setup, stackName, region, journal, record.state);
+    if (journal.segments.length === 0 && orphanedPending === 0) return;
     const stateResources: Record<string, ResourceState> = { ...baseState.resources };
     // Resources THIS command's replays leave in AWS under `DeletionPolicy:
     // Retain` (issue #2934). Read inside the state literal, not captured, so

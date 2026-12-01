@@ -11,8 +11,10 @@ import type { StateSetup } from '../state.js';
 
 /**
  * go-to-k/cdkd#7524, `cdkd rollback`'s step: run after `demoteSupersededOrphans`
- * (so a newer superseded segment's ops still demote an older orphan) and before
- * every check, the plan and the prompt, which then see the returned journal.
+ * (so a newer superseded segment's ops still demote an older orphan) and after
+ * the record refusals (a refused record drops nothing), before the plan and the
+ * prompt, which then see the returned journal. The nested-row refusal above it
+ * still sees a superseded segment's failed rows: it can only refuse.
  * Warns when the record names a segment, and drops a segment left with nothing
  * from the stored journal at once, by identity: journal-only, nothing in AWS,
  * and never replayable, so it needs no confirmation. The replay's positional
