@@ -66,7 +66,7 @@ cc-to-sdk-reroute	2026-11-29T11:22:20Z	PASS	182	verify.sh	rc ok, orph clean; #72
 cc-to-sdk-reroute-cloudfront-distribution	2026-11-29T09:59:38Z	PASS	478	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types	2026-11-29T10:52:37Z	PASS	327	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-to-sdk-reroute-common-types-11	2026-11-29T08:19:49Z	PASS	2318	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
 cc-to-sdk-reroute-common-types-12	2026-11-29T11:20:11Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-2	2026-11-29T16:00:37Z	PASS	438	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-3	2026-11-29T10:50:27Z	PASS	272	verify.sh	rc ok, orph clean; #7208 full sweep

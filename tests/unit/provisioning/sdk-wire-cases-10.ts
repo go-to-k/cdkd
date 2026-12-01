@@ -702,6 +702,8 @@ const ENDPOINT_CASE: TypeCase = {
       },
       expectedSilent: {
         'update-vary:TargetRole': TARGET_ROLE_REFUSED.why,
+        'update-remove:VpcSecurityGroupIds':
+          'kept on removal: CloudFormation keeps the live security groups when VpcSecurityGroupIds is removed (real CloudFormation A/B, go-to-k/cdkd#7506), so update() sends nothing; only a rollback revert puts back the observed list (rds-dbproxy/endpoint-security-groups.ts)',
       },
       expectedRemovalThrows: {
         'create:DBProxyName': REQUIRED(
