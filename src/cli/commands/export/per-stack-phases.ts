@@ -58,6 +58,7 @@ import {
   recreateSplit,
 } from './pre-delete.js';
 import { type PreDeleteJournal } from './pre-delete-restore.js';
+import * as bucketRules from './bucket-notification-release.js';
 import { forceQuitPhase2Lines, putBackPreDeleted } from './phase2-recovery.js';
 import { ExportInterruptedError, watchPutBackInterrupt } from './interrupt-put-back.js';
 import { forceQuitRecoveryClause } from '../../../state/lock-contention-message.js';
@@ -581,9 +582,10 @@ export async function runPerStackImportPhases(
         phase2Sent: progress.phase2Sent,
         recreate: plan.recreateBeforePhase2,
         journal: preDeleted,
+        releases: plan.releases,
       }) + `${nestedResumeTail(i, 'phase2')}\n`;
     const watch =
-      plan.recreateBeforePhase2.length > 0
+      plan.recreateBeforePhase2.length > 0 || plan.releases.length > 0
         ? watchPutBackInterrupt({
             journal: preDeleted,
             forceQuit: () => {
@@ -645,6 +647,9 @@ export async function runPerStackImportPhases(
                 .map((line) => `  ${line}\n`)
                 .join('')
             : '') +
+          (putBack.phase2Completed
+            ? ''
+            : bucketRules.bucketRulesBeforeRerunLines(plan.releases, '')) +
           nestedResumeTail(i, 'phase2')
       );
     };
@@ -699,7 +704,8 @@ export async function runPerStackImportPhases(
                   `then `
                 : `cause, then `) +
               `run the phase-2 UPDATE for ${quotedOrNotShown(plan.cfnName)} by hand with ` +
-              `its full synth template. ` +
+              `its full synth template.\n` +
+              bucketRules.bucketRulesBeforeRerunLines(plan.releases, '') +
               nestedResumeTail(i, 'phase2'),
             { cause: err instanceof Error ? err : undefined }
           );
@@ -709,6 +715,36 @@ export async function runPerStackImportPhases(
         );
       }
 
+      // go-to-k/cdkd#7491: the bucket rules phase 2 re-creates come off last.
+      if (plan.releases.length > 0) {
+        // An interrupt before or between buckets stops it; the UPDATE's first
+        // check then acts on it.
+        const at = { release: plan.releases[0]! };
+        try {
+          await bucketRules.releaseBucketNotificationRules({
+            releases: plan.releases,
+            journal: preDeleted,
+            stop: () => source?.interrupted() ?? false,
+            onBucket: (r) => (at.release = r),
+          });
+        } catch (err) {
+          const putBack = await putBackPreDeleted({
+            journal: preDeleted,
+            recreate: plan.recreateBeforePhase2,
+          });
+          throw bucketRules.bucketReleaseFailureError({
+            release: at.release,
+            err,
+            stackLabel: ` for cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ${quotedOrNotShown(plan.cfnName)})`,
+            releases: plan.releases,
+            putBackText: putBack.text,
+            recreate: plan.recreateBeforePhase2,
+            policiesPutBack: putBack.restored,
+            phase2Step: `Run the phase-2 UPDATE for ${quotedOrNotShown(plan.cfnName)} by hand with its full synth template.\n`,
+            finish: nestedResumeTail(i, 'phase2'),
+          });
+        }
+      }
       // go-to-k/cdkd#7436: also with nothing to create, for the `Outputs` and
       // the rest of what Phase 1A / 1B leave out of the template.
       if (stackNeedsPhase2(plan)) {
@@ -770,6 +806,9 @@ export async function runPerStackImportPhases(
                     .map((line) => `  ${line}\n`)
                     .join('')
                 : '') +
+              (putBack.phase2Completed
+                ? ''
+                : bucketRules.bucketRulesBeforeRerunLines(plan.releases, '')) +
               nestedResumeTail(i, 'phase2'),
             { cause: err instanceof Error ? err : undefined }
           );

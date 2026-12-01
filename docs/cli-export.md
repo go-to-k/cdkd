@@ -161,7 +161,7 @@ blocks, including a damaged state record and a recorded value of `***`.
 | `--template <path>` | — | Use this CloudFormation template (JSON or YAML) and skip synthesis. |
 | `-t`, `--tags <key=value>` | the stack's tags | Tags for the CloudFormation stack in place of the stack's own, as [`cdkd deploy --tags`](cli-deploy.md#stack-tags) applies them. Repeatable. Also read from `tags` in `cdk.json`. |
 | `--stack-region <region>` | — | Region of the cdkd state record. Required when the stack name has state in several regions, or only in a region other than the app's `env.region`. |
-| `--include-non-importable` | off | Migrate Custom Resources in a second phase instead of refusing. |
+| `--include-non-importable` | off | Migrate Custom Resources in a second phase instead of refusing. [Notifications on a bucket the stack does not own](cli-export-two-phase.md#notifications-on-a-bucket-the-stack-does-not-own) pause briefly. |
 | `--no-recreate-import-unsupported` | off | Refuse on `AWS::IAM::Policy`, `AWS::SQS::QueuePolicy` and `AWS::SNS::TopicPolicy` instead of re-creating them in phase 2. |
 | `--parameter <key=value>` | template `Default` | Template Parameter value. Repeatable. |
 | `--accept-transient-context` | off | Allow `-c` overrides at export time. |

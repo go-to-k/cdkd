@@ -212,7 +212,7 @@ describe('the IAM::Policy pre-delete journals the live document before each dele
       policyEntry({ Roles: ['RoleA'], PolicyDocument: JSON.parse(DOC) }),
       journal
     );
-    expect(journal.map((j) => j.document)).toEqual([DOC]);
+    expect(journal.map((j) => ('document' in j ? j.document : undefined))).toEqual([DOC]);
   });
 
   it.each([

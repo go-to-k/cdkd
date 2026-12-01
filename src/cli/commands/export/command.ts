@@ -83,6 +83,7 @@ import {
 } from './pre-delete.js';
 import { PHASE2_UPDATE_ONLY_PLAN_LINE, singleStackForceQuitRecovery } from './phase2-recovery.js';
 import { runSingleStackPreDeleteAndPhase2 } from './single-stack-phase2.js';
+import * as bucketRules from './bucket-notification-release.js';
 import { publishAssetsForExport } from './phase2-assets.js';
 import {
   applyExportedStackTags,
@@ -615,6 +616,12 @@ export async function exportCommand(
 
       const phase2Count = phase2Creates.length + recreateBeforePhase2.length;
       const records = state.resources;
+      // go-to-k/cdkd#7491: the bucket rules taken off right before phase 2.
+      const releases = await bucketRules.planBucketNotificationReleases(
+        phase2Creates,
+        records,
+        targetRegion
+      );
       const runsPhase2 = phase2UpdateNeeded({ template, phase1Imports, records, phase2Count });
       printPlan(phase1Imports, cfnStackName);
       if (runsPhase2 && phase2Count === 0) logger.info(PHASE2_UPDATE_ONLY_PLAN_LINE);
@@ -623,6 +630,7 @@ export async function exportCommand(
         for (const p of phase2Creates) {
           logger.info(`  ${rowIdent(p.logicalId)} (${rowIdent(p.resourceType)})`);
         }
+        for (const line of bucketRules.bucketNotificationPlanLines(releases)) logger.info(line);
         logger.info('');
       }
       if (recreateBeforePhase2.length > 0) {
@@ -706,6 +714,7 @@ export async function exportCommand(
           `Create CloudFormation stack ${quotedOrNotShown(cfnStackName)} by importing ${phase1Imports.length} ` +
             `resource(s) from cdkd state ${quotedOrNotShown(resolvedStackName)} (${quotedRegion(targetRegion)})?` +
             phase2Note +
+            bucketRules.bucketNotificationConfirmNote(releases.length) +
             recreateNote +
             unchangedClaim +
             ` cdkd state for ${quotedOrNotShown(resolvedStackName)} will be deleted on success.`
@@ -828,6 +837,7 @@ export async function exportCommand(
                       recreate: recreateBeforePhase2,
                       journal: [],
                       orphan,
+                      releases,
                     })
                   : `Clean up cdkd's stale state record.${orphan.note}\nRun: ${orphan.command}\n`,
               failed: () => failedImportLines(cfnStackName, resolvedStackName),
@@ -854,6 +864,7 @@ export async function exportCommand(
         cfnClient: awsClients.cloudFormation,
         cfnStackName,
         recreate: recreateBeforePhase2,
+        releases,
         phase2Creates: phase2Creates.length,
         runsPhase2,
         // Apply the same conditional overlay to phase-2 that phase-1 applied

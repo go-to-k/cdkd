@@ -157,7 +157,11 @@ export function createExportCommand(): Command {
       'Run a 2-phase migration when the stack contains non-importable resources ' +
         '(Custom::*). Phase 1 imports the importable resources; phase 2 CFn-CREATEs ' +
         "the non-importable ones, which re-invokes each Custom Resource's onCreate " +
-        'handler. Make sure onCreate is idempotent before enabling.',
+        'handler. Make sure onCreate is idempotent before enabling. A notification ' +
+        'on a bucket the stack does not own (addEventNotification on an imported ' +
+        'bucket) has its rules taken off the bucket right before phase 2, which ' +
+        're-creates them: S3 events matching them are not delivered for a few seconds ' +
+        'to about a minute.',
       false
     )
     .option(

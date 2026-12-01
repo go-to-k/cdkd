@@ -8,6 +8,7 @@ import {
   type Phase2CreateEntry,
   type RecreateBeforePhase2Entry,
 } from './plan-types.js';
+import { type BucketNotificationRelease } from './bucket-notification-release.js';
 import { type NestedStackRow } from './stack-tree.js';
 import { phase2UpdateNeeded } from './template-overlay.js';
 
@@ -52,6 +53,8 @@ export interface PerStackPlan {
   phase1Imports: ImportPlanEntry[];
   phase2Creates: Phase2CreateEntry[];
   recreateBeforePhase2: RecreateBeforePhase2Entry[];
+  /** go-to-k/cdkd#7491: the bucket rules taken off right before its phase 2. */
+  releases: BucketNotificationRelease[];
   nestedStackRows: NestedStackRow[];
 }
 

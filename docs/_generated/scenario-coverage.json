@@ -1642,6 +1642,13 @@
       ]
     },
     {
+      "name": "export-imported-bucket-notification",
+      "annotated": true,
+      "scenarios": [
+        "export-to-cfn-handover"
+      ]
+    },
+    {
       "name": "export-nested-stack",
       "annotated": false,
       "scenarios": []
@@ -4073,7 +4080,8 @@
       "description": "cdkd → CloudFormation migration via 2-phase IMPORT changeset + phase-2 UPDATE.",
       "fixtures": [
         "export",
-        "export-common-shapes"
+        "export-common-shapes",
+        "export-imported-bucket-notification"
       ]
     },
     {

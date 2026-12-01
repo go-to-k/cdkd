@@ -42,12 +42,60 @@ export interface PreDeletedResourcePolicy {
 export type PreDeletedPolicy = PreDeletedInlinePolicy | PreDeletedResourcePolicy;
 
 /** A journaled queue / topic policy, as opposed to an inline IAM policy. */
-export function isPreDeletedResourcePolicy(e: PreDeletedPolicy): e is PreDeletedResourcePolicy {
+export function isPreDeletedResourcePolicy(
+  e: PreDeleteJournalEntry
+): e is PreDeletedResourcePolicy {
   return e.kind === 'queue' || e.kind === 'topic';
 }
 
+/** A journaled inline IAM policy. */
+export function isPreDeletedInlinePolicy(e: PreDeleteJournalEntry): e is PreDeletedInlinePolicy {
+  return e.kind === 'role' || e.kind === 'user' || e.kind === 'group';
+}
+
+/** One S3 notification rule as `GetBucketNotificationConfiguration` returns it. */
+export interface BucketNotificationRule {
+  Id?: string | undefined;
+  [key: string]: unknown;
+}
+
+/** The three rule lists of a bucket's notification configuration. */
+export const BUCKET_NOTIFICATION_RULE_LISTS = [
+  'TopicConfigurations',
+  'QueueConfigurations',
+  'LambdaFunctionConfigurations',
+] as const;
+export type BucketNotificationRuleList = (typeof BUCKET_NOTIFICATION_RULE_LISTS)[number];
+
+/**
+ * The notification rules an unmanaged `Custom::S3BucketNotifications` wrote
+ * on an imported bucket, taken off it right before phase 2 (go-to-k/cdkd#7491):
+ * phase 2 CREATEs the custom resource under the CloudFormation stack's new
+ * StackId, and the CDK handler's `Create` keeps every rule already on the
+ * bucket, so the old ones would duplicate the new and S3 refuses the pair.
+ */
+export interface ReleasedBucketNotificationRules {
+  logicalId: string;
+  kind: 'bucket-notification';
+  bucket: string;
+  region: string;
+  /** `<the StackId the custom resource was created with>-`: every rule it wrote starts with it. */
+  idPrefix: string;
+  /** The rules taken off, per list, as the bucket held them. */
+  rules: Partial<Record<BucketNotificationRuleList, BucketNotificationRule[]>>;
+}
+
+export type PreDeleteJournalEntry = PreDeletedPolicy | ReleasedBucketNotificationRules;
+
+/** A journaled bucket's notification rules, as opposed to a policy. */
+export function isReleasedBucketNotificationRules(
+  e: PreDeleteJournalEntry
+): e is ReleasedBucketNotificationRules {
+  return e.kind === 'bucket-notification';
+}
+
 /** What one export run's pre-delete removed, in removal order. */
-export type PreDeleteJournal = PreDeletedPolicy[];
+export type PreDeleteJournal = PreDeleteJournalEntry[];
 
 /**
  * The document `kind` `principal` holds as inline policy `policyName`, read
@@ -213,15 +261,19 @@ export interface RestoreOutcome {
 }
 
 /**
- * Put every journaled inline policy back on its principal. Each `Put*Policy`
+ * Put every journaled policy back on its principal, queue or topic. Each `Put*Policy`
  * is independent: one failing does not stop the rest, and each failure is
  * returned by its error class (AWS's text can quote the caller's identity).
  */
 export async function restorePreDeletedPolicies(
-  journal: readonly PreDeletedPolicy[],
+  entries: readonly PreDeleteJournalEntry[],
   injectedClient?: IAMClient
 ): Promise<RestoreOutcome> {
   const outcome: RestoreOutcome = { restored: [], failed: [] };
+  // go-to-k/cdkd#7491: a bucket's notification rules go back through their own path.
+  const journal = entries.filter(
+    (e): e is PreDeletedPolicy => !isReleasedBucketNotificationRules(e)
+  );
   if (journal.length === 0) return outcome;
   const iam = await import('@aws-sdk/client-iam');
   let client: IAMClient | undefined = injectedClient;
