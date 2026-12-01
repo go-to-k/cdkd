@@ -2911,6 +2911,7 @@
         "import-reimport-masked-attrs",
         "import-secret-observed",
         "infra-security",
+        "kinesis-stream-mode-switch",
         "lambda-capacity-provider-default-name",
         "lambda-url-authtype-replay",
         "lambda-vpc-update-while-pending",

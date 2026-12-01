@@ -11673,6 +11673,7 @@
         "import-retain-destroy",
         "intrinsics-torture",
         "iot-topic-rule-role",
+        "kinesis-stream-mode-switch",
         "lambda-destinations",
         "lambda-event-invoke-config-update",
         "lambda-url-authtype-replay",
@@ -11939,6 +11940,9 @@
         ],
         "iot-topic-rule-role": [
           "l2"
+        ],
+        "kinesis-stream-mode-switch": [
+          "l1"
         ],
         "lambda-destinations": [
           "l2",
