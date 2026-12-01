@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 const mockCloudControlSend = vi.fn();
 const mockAthenaSend = vi.fn();
 const athenaClientConfigs: Array<Record<string, unknown>> = [];
+const athenaClientDestroys: Array<ReturnType<typeof vi.fn>> = [];
 let ccRegion: string | (() => Promise<string>) = 'us-east-1';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -31,6 +32,7 @@ vi.mock('@aws-sdk/client-athena', () => ({
   AthenaClient: class {
     constructor(config: Record<string, unknown>) {
       athenaClientConfigs.push(config);
+      athenaClientDestroys.push(this.destroy);
     }
     send = mockAthenaSend;
     destroy = vi.fn();
@@ -80,6 +82,7 @@ describe('CloudControlProvider.delete: Athena WorkGroup RecursiveDeleteOption (#
   beforeEach(() => {
     vi.clearAllMocks();
     athenaClientConfigs.length = 0;
+    athenaClientDestroys.length = 0;
     ccRegion = 'us-east-1';
     mockAthenaSend.mockResolvedValue({});
     mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
@@ -117,6 +120,7 @@ describe('CloudControlProvider.delete: Athena WorkGroup RecursiveDeleteOption (#
       const deletes = callsOf(mockAthenaSend, 'DeleteWorkGroupCommand');
       expect(deletes).toHaveLength(1);
       expect(deletes[0]![0].input).toEqual({ WorkGroup: WG, RecursiveDeleteOption: true });
+      expect(athenaClientDestroys[0]).toHaveBeenCalledTimes(1);
       expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(0);
     }
   );
@@ -160,6 +164,9 @@ describe('CloudControlProvider.delete: Athena WorkGroup RecursiveDeleteOption (#
       )
     ).rejects.toBeInstanceOf(ProvisioningError);
     expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(0);
+    // The one-shot client is released on the failure path too.
+    expect(athenaClientDestroys).toHaveLength(1);
+    expect(athenaClientDestroys[0]).toHaveBeenCalledTimes(1);
   });
 
   it('a region mismatch is refused before any Athena call', async () => {

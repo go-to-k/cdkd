@@ -20,8 +20,9 @@ import { ProvisioningError } from '../../utils/error-handler.js';
  * - `sdk-provider`: the type's SDK provider sends it, and every record of the
  *   type reaches that provider's delete (`note` says how).
  * - `not-on-delete`: a create / update parameter that the delete does not read.
- * - `not-forwarded`: a delete parameter cdkd drops on the Cloud Control route,
- *   tracked in `issue`.
+ * - `not-forwarded`: a value the delete reads that cdkd drops on the Cloud
+ *   Control route (for some or all records, `note` says which), tracked in
+ *   `issue`.
  */
 export type WriteOnlyDeleteParameterVerdict =
   | { readonly kind: 'forwarded'; readonly forward: DirectDelete }
@@ -76,13 +77,13 @@ const athenaWorkGroupRecursiveDelete: DirectDelete = {
 /** go-to-k/cdkd#7515: the delete parameters still dropped on the Cloud Control route. */
 const NOT_FORWARDED_ISSUE = 7515;
 
-const notForwarded = (type: string, path: string): WriteOnlyDeleteParameterRow => ({
+const notForwarded = (type: string, path: string, note?: string): WriteOnlyDeleteParameterRow => ({
   type,
   path,
   verdict: {
     kind: 'not-forwarded',
     issue: NOT_FORWARDED_ISSUE,
-    note: 'a parameter of the delete call, dropped by Cloud Control DeleteResource',
+    note: note ?? 'a parameter of the delete call, dropped by Cloud Control DeleteResource',
   },
 });
 
@@ -96,9 +97,10 @@ const notOnDelete = (type: string, path: string, note?: string): WriteOnlyDelete
 });
 
 const RDS_NOTE =
-  'RDSProvider sends it (rds/shared.ts); a Cloud Control record under a Delete policy is ' +
-  'deleted by that provider (#3993), and a Snapshot policy is refused on that route. Gap: a ' +
-  'cluster recording GlobalClusterIdentifier is deleted through Cloud Control (#7515)';
+  'RDSProvider sends it (rds/shared.ts), and a Cloud Control record under a Delete policy is ' +
+  'deleted by that provider (#3993); two Cloud Control records still reach DeleteResource and ' +
+  'drop it: a cluster recording a non-string GlobalClusterIdentifier (deletesThroughSdkProvider), ' +
+  'and a live read replica or cluster member under a Snapshot policy (#6047)';
 
 /** One row per (type, write-only path joined with `/`). */
 export interface WriteOnlyDeleteParameterRow {
@@ -130,15 +132,17 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     },
   },
   {
-    type: 'AWS::RDS::DBCluster',
-    path: 'DeleteAutomatedBackups',
-    verdict: { kind: 'sdk-provider', note: RDS_NOTE },
+    type: 'AWS::KMS::Key',
+    path: 'PendingWindowInDays',
+    verdict: {
+      kind: 'sdk-provider',
+      note: 'KMSKeyProvider sends it to ScheduleKeyDeletion (kms/delete.ts); the type has no SDK-unwired property and is STICKY_CC_MIGRATION_EXEMPT',
+    },
   },
-  {
-    type: 'AWS::RDS::DBInstance',
-    path: 'DeleteAutomatedBackups',
-    verdict: { kind: 'sdk-provider', note: RDS_NOTE },
-  },
+  notForwarded('AWS::RDS::DBCluster', 'DeleteAutomatedBackups', RDS_NOTE),
+  notForwarded('AWS::RDS::DBInstance', 'DeleteAutomatedBackups', RDS_NOTE),
+  notForwarded('AWS::KMS::ReplicaKey', 'PendingWindowInDays'),
+  notForwarded('AWS::WorkspacesInstances::VolumeAssociation', 'DisassociateMode'),
   notForwarded('AWS::AppConfig::ConfigurationProfile', 'DeletionProtectionCheck'),
   notForwarded('AWS::Bedrock::Agent', 'SkipResourceInUseCheckOnDelete'),
   notForwarded('AWS::Bedrock::AutomatedReasoningPolicy', 'ForceDelete'),
@@ -147,7 +151,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
   notForwarded('AWS::ElastiCache::ServerlessCache', 'FinalSnapshotName'),
   notForwarded('AWS::FMS::Policy', 'DeleteAllPolicyResources'),
   notForwarded('AWS::GameLift::GameServerGroup', 'DeleteOption'),
-  notForwarded('AWS::ImageBuilder::Image', 'DeletionSettings'),
+  notForwarded(
+    'AWS::ImageBuilder::Image',
+    'DeletionSettings',
+    'not an argument of DeleteImage: the handler reads it (an execution role) to delete the image resources, which Cloud Control DeleteResource never hands it'
+  ),
   notForwarded('AWS::Location::APIKey', 'ForceDelete'),
   notForwarded('AWS::MemoryDB::Cluster', 'FinalSnapshotName'),
   notForwarded('AWS::ODB::OdbNetwork', 'DeleteAssociatedResources'),

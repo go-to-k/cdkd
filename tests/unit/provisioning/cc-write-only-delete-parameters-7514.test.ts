@@ -18,7 +18,7 @@ import {
  * row, a missed one is the bug this file exists for.
  */
 const DELETE_OPTION_NAME =
-  /Delet|Recursive|Force|Skip|Final|Retain|Retention|Bypass|Purge|Cascade|Remov|Terminat|Empty|Preserve|Destroy|Orphan/;
+  /Delet|Recursive|Force|Skip|Final|Retain|Retention|Bypass|Purge|Cascade|Remov|Terminat|Empty|Preserve|Destroy|Orphan|PendingWindow|Disassoc|Detach|Deregist|Revoke|Release|Unassign/;
 
 function candidates(): Set<string> {
   const out = new Set<string>();
@@ -37,7 +37,7 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
     // A floor, so a regex or snapshot change that matches nothing cannot pass
     // as "every candidate has a row". The two measured instances are in it.
     const found = candidates();
-    expect(found.size).toBeGreaterThanOrEqual(45);
+    expect(found.size).toBeGreaterThanOrEqual(50);
     expect(found).toContain('AWS::Athena::WorkGroup RecursiveDeleteOption');
     expect(found).toContain('AWS::AppConfig::Environment DeletionProtectionCheck');
   });
