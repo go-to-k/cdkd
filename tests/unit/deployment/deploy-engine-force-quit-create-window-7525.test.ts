@@ -299,6 +299,8 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
     resourceType?: string;
     /** The old resource is still live (a deferred delete); else it was deleted inline. */
     oldSurvives?: boolean;
+    /** The old resource is live because it was retained, or left for the cleanup. */
+    survivesVia?: 'retained' | 'left-for-cleanup';
     /** SLOW's record is built only during the flush's wait. */
     builtDuringWait?: boolean;
   }): Promise<{ failed: Array<Record<string, unknown>>; saveRecords: ReturnType<typeof vi.fn> }> {
@@ -318,9 +320,11 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         attemptedResolvedProps: new Map(),
         replacementRun: {
           oldDeletedBeforeCreate: new Set(),
-          replacedOldMaySurvive: new Map(opts.oldSurvives === false ? [] : [[SLOW, 'deferred']]),
-          retainedOldOnReplacement: new Set(),
-          oldIdLeftForCleanup: new Set(),
+          replacedOldMaySurvive: new Map(
+            opts.oldSurvives === false || opts.survivesVia !== undefined ? [] : [[SLOW, 'deferred']]
+          ),
+          retainedOldOnReplacement: new Set(opts.survivesVia === 'retained' ? [SLOW] : []),
+          oldIdLeftForCleanup: new Set(opts.survivesVia === 'left-for-cleanup' ? [SLOW] : []),
           updateWasReplaced: new Map(
             opts.wasReplaced === undefined ? [] : [[SLOW, opts.wasReplaced]]
           ),
@@ -441,6 +445,20 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
     expect(failed[1]).toMatchObject({ physicalId: 'phys-new', replacedPhysicalId: 'phys-old' });
     expect(failed[1]!['replacedResourceDeleted']).toBeUndefined();
   });
+
+  it.each(['retained', 'left-for-cleanup'] as const)(
+    'a replacement whose old resource was %s is never journaled as delete-first',
+    async (survivesVia) => {
+      const { failed } = await flushWith({
+        changeType: 'UPDATE',
+        survivesVia,
+        saveRecords: () => Promise.resolve(false),
+      });
+      expect(failed[0]).toMatchObject({ replacementOrphaned: 'create-first' });
+      expect(failed[0]!['oldDeletedBeforeCreate']).toBeUndefined();
+      expect(failed[1]!['replacedResourceDeleted']).toBeUndefined();
+    }
+  );
 
   it('a replacement that already deleted its old resource inline is journaled as delete-first, so the rollback re-creates it', async () => {
     const { failed } = await flushWith({
