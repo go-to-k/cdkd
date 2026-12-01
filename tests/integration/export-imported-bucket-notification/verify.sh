@@ -185,7 +185,7 @@ if [ "$(grep -c . <<<"${IDS}")" != "1" ] || [[ "${IDS}" != "${CDKD_STACK_ID}-"* 
   echo "[verify] FAIL: expected ONE in/ rule under ${CDKD_STACK_ID}-, got: '${IDS}'"
   exit 1
 fi
-aws s3api put-object --bucket "${BUCKET}" --key "in/before-${RUN_ID}.txt" --body /dev/null --region "${REGION}" >/dev/null
+aws s3api put-object --bucket "${BUCKET}" --key "in/before-${RUN_ID}.txt" --region "${REGION}" >/dev/null
 expect_delivered "${FN_NAME}" "in/before-${RUN_ID}.txt"
 echo "[verify] step 2 ok: one in/ rule under cdkd's StackId, delivered"
 
@@ -245,8 +245,8 @@ fi
 [ "$(rule_ids_for_prefix foreign/)" = "${FOREIGN_ID}" ] || { echo "[verify] FAIL: the foreign rule is gone after the export"; exit 1; }
 notif_config | jq -e 'has("EventBridgeConfiguration")' >/dev/null \
   || { echo "[verify] FAIL: EventBridge delivery is gone after the export"; exit 1; }
-aws s3api put-object --bucket "${BUCKET}" --key "in/after-${RUN_ID}.txt" --body /dev/null --region "${REGION}" >/dev/null
-aws s3api put-object --bucket "${BUCKET}" --key "foreign/after-${RUN_ID}.txt" --body /dev/null --region "${REGION}" >/dev/null
+aws s3api put-object --bucket "${BUCKET}" --key "in/after-${RUN_ID}.txt" --region "${REGION}" >/dev/null
+aws s3api put-object --bucket "${BUCKET}" --key "foreign/after-${RUN_ID}.txt" --region "${REGION}" >/dev/null
 expect_delivered "${FN_NAME}" "in/after-${RUN_ID}.txt"
 expect_delivered "${FN_NAME}" "foreign/after-${RUN_ID}.txt"
 echo "[verify] step 5 ok: one in/ rule under CloudFormation's StackId, foreign rule kept, both delivered"
