@@ -601,10 +601,14 @@ function isRefusedRequest(err: unknown): boolean {
 }
 
 /**
- * True only when CloudFormation reports the change set `AVAILABLE`, i.e. never
- * executed; any other answer, or none, leaves the UPDATE possibly started.
+ * After an ExecuteChangeSet whose outcome is unknown: retire the change set if
+ * it never ran, and say whether it did. A read of `AVAILABLE` is only a
+ * snapshot (a lost request may still be on its way), so the PROOF is the
+ * delete: CloudFormation refuses to delete a change set executing or executed,
+ * and a deleted one can no longer be executed. Any refusal or failure answers
+ * `false`, leaving the UPDATE possibly started.
  */
-async function changeSetUnexecuted(
+async function retireUnexecutedChangeSet(
   cfnClient: AwsClients['cloudFormation'],
   stackName: string,
   changeSetName: string
@@ -613,7 +617,11 @@ async function changeSetUnexecuted(
     const desc = await cfnClient.send(
       new DescribeChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
     );
-    return desc.ExecutionStatus === 'AVAILABLE';
+    if (desc.ExecutionStatus !== 'AVAILABLE') return false;
+    await cfnClient.send(
+      new DeleteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
+    );
+    return true;
   } catch {
     return false;
   }
@@ -725,12 +733,11 @@ export async function executeUpdateChangeSet(
       } catch (err) {
         // A first-attempt 4xx is a refusal: the stack was not touched. Anything
         // else (a retried 4xx, a 5xx, a timeout, no answer) may have started it,
-        // unless the change set still reads unexecuted (one read, on this
-        // failure path only).
+        // unless the change set is retired unexecuted (on this failure path only).
         if (
           phase2Opts.progress &&
           (isRefusedRequest(err) ||
-            (await changeSetUnexecuted(cfnClient, stackName, changeSetName)))
+            (await retireUnexecutedChangeSet(cfnClient, stackName, changeSetName)))
         ) {
           phase2Opts.progress.phase2Sent = false;
         }

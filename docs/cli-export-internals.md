@@ -197,7 +197,7 @@ the policies CloudFormation created under the same names, so a put during it
 would be undone. A stack still changing, or one that reached `UPDATE_COMPLETE`
 after all, is left alone; for the latter the error asks only for the record
 clean-up. The poll runs only once the `ExecuteChangeSet` request was sent
-and not refused with a 4xx answer on its first attempt (a retried one may follow an attempt that ran; any other failure reads the change set once, and an `AVAILABLE` one never ran): a failure before it changed nothing on the
+and not refused with a 4xx answer on its first attempt (a retried one may follow an attempt that ran; after any other failure an `AVAILABLE` change set that cdkd then deletes never ran: CloudFormation refuses to delete one executing or executed): a failure before it changed nothing on the
 stack, whose status (a non-root nested stack is already `UPDATE_COMPLETE`)
 says nothing about phase 2. The
 single-stack and nested paths share this code.

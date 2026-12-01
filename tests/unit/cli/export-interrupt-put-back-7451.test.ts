@@ -490,8 +490,8 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
     expect(names[names.length - 1]).toBe('DescribeStacks');
   });
 
-  it('a failed ExecuteChangeSet whose change set still reads AVAILABLE did not run: puts back at once', async () => {
-    iam();
+  /** ExecuteChangeSet fails after retries; DescribeChangeSet / DeleteChangeSet answer as given. */
+  function ambiguousExecute(opts: { describe: () => unknown; deleteRefused?: boolean }) {
     // A non-root nested stack is UPDATE_COMPLETE already: a settle read would
     // call phase 2 completed.
     const client = cfn(() => 'UPDATE_COMPLETE');
@@ -502,15 +502,50 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
           $metadata: { httpStatusCode: 400, attempts: 3 },
         });
       }
-      if (cmd._name === 'DescribeChangeSet') return { ExecutionStatus: 'AVAILABLE' };
+      if (cmd._name === 'DescribeChangeSet') return opts.describe();
+      if (cmd._name === 'DeleteChangeSet' && opts.deleteRefused) {
+        throw new Error('InvalidChangeSetStatus');
+      }
       return base(cmd);
     }) as never);
+    return client;
+  }
+
+  it('an ambiguous execute whose AVAILABLE change set is deleted did not run: puts back at once', async () => {
+    iam();
+    const client = ambiguousExecute({ describe: () => ({ ExecutionStatus: 'AVAILABLE' }) });
     await rejection(single(client));
+    expect(client.names()).toContain('DeleteChangeSet');
     expect(client.names()).not.toContain('DescribeStacks');
     expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([
       'PutRolePolicy:RoleA',
       'PutRolePolicy:RoleB',
     ]);
+  });
+
+  it('an AVAILABLE read whose delete is refused proves nothing: waits for the stack', async () => {
+    iam();
+    const client = ambiguousExecute({
+      describe: () => ({ ExecutionStatus: 'AVAILABLE' }),
+      deleteRefused: true,
+    });
+    await rejection(single(client));
+    const names = client.names();
+    expect(names[names.length - 1]).toBe('DescribeStacks');
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([]);
+  });
+
+  it('an unreadable change set after an ambiguous execute proves nothing: waits for the stack', async () => {
+    iam();
+    const client = ambiguousExecute({
+      describe: () => {
+        throw new Error('Throttling');
+      },
+    });
+    await rejection(single(client));
+    const names = client.names();
+    expect(names[names.length - 1]).toBe('DescribeStacks');
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([]);
   });
 
   it('an ExecuteChangeSet failing without an answer may have run: waits for the stack first', async () => {
