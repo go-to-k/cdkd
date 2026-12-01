@@ -3,7 +3,7 @@
  *
  * Runs two real deploy flows -- `LockManager.acquireLockWithRetry`, a
  * `getState` read, `persistStateAfterOutputFailure` saves (the ETag-mismatch
- * retry path of #7523), `releaseLock` -- plus, on some seeds, a real
+ * retry path #7523 made own-write-only), `releaseLock` -- plus, on some seeds, a real
  * `forceReleaseLock`, against `ConditionalS3`. Every S3 call on lock.json /
  * state.json parks at a gate; a seeded scheduler picks which parked call S3
  * applies next, when the fake clock advances (renewal timers, retry sleeps,
@@ -40,13 +40,22 @@ const SEEDS = 50;
 const EPOCH = Date.UTC(2026, 0, 1);
 const STACK = 'TraceStack';
 const REGION = 'us-east-1';
-const CONFIG = { bucket: 'trace-bucket', prefix: 'cdkd' };
+/**
+ * One bucket NAME per process and seed. The fake ignores `Bucket` (one store),
+ * but `readOwnStateWrite` remembers what a process landed in a module-level map
+ * keyed by bucket + key (state-record.ts): two real processes do not share it,
+ * and these in-process "processes" must not either.
+ */
+const configFor = (seed: number, proc: string) => ({
+  bucket: `trace-${seed}-${proc}`,
+  prefix: 'cdkd',
+});
 const LOCK_KEY = `cdkd/${STACK}/${REGION}/lock.json`;
 const STATE_KEY = `cdkd/${STACK}/${REGION}/state.json`;
 /** 6000 ms TTL, renewed every 1500 ms (renewalIntervalFor). CdkdLockTrace.cfg's TTL mirrors it. */
 const TTL_MINUTES = 0.1;
 /** Mirrored by CdkdLockTrace.cfg's Saves. */
-const SAVES = 2;
+const SAVES = 3;
 const MAX_RETRIES = 20;
 const RETRY_DELAY_MS = 1000;
 const MAX_STEPS = 3000;
@@ -114,11 +123,13 @@ async function settle(): Promise<void> {
 
 async function deployFlow(
   s3: ConditionalS3,
+  seed: number,
   proc: string,
   work: () => number
 ): Promise<string> {
-  const lock = new LockManager(s3.clientFor(proc), CONFIG, { ttlMinutes: TTL_MINUTES });
-  const backend = new S3StateBackend(s3.clientFor(proc), CONFIG);
+  const config = configFor(seed, proc);
+  const lock = new LockManager(s3.clientFor(proc), config, { ttlMinutes: TTL_MINUTES });
+  const backend = new S3StateBackend(s3.clientFor(proc), config);
   try {
     await lock.acquireLockWithRetry(STACK, REGION, `trace-${proc}`, 'deploy', MAX_RETRIES, RETRY_DELAY_MS);
   } catch (error) {
@@ -156,8 +167,10 @@ async function deployFlow(
   }
 }
 
-async function forceUnlockFlow(s3: ConditionalS3): Promise<string> {
-  const lock = new LockManager(s3.clientFor('force'), CONFIG, { ttlMinutes: TTL_MINUTES });
+async function forceUnlockFlow(s3: ConditionalS3, seed: number): Promise<string> {
+  const lock = new LockManager(s3.clientFor('force'), configFor(seed, 'force'), {
+    ttlMinutes: TTL_MINUTES,
+  });
   await lock.forceReleaseLock(STACK, REGION);
   return 'forced';
 }
@@ -183,8 +196,8 @@ async function runSeed(seed: number): Promise<TraceEvent[]> {
   };
   const work = rng(seed * 104729 + 3);
   const workMs = (): number => Math.floor(work() * profile.workMs);
-  start(0, deployFlow(s3, 'p1', workMs));
-  start(1, deployFlow(s3, 'p2', workMs));
+  start(0, deployFlow(s3, seed, 'p1', workMs));
+  start(1, deployFlow(s3, seed, 'p2', workMs));
   let forceStarted = !profile.forceUnlock;
 
   for (let step = 0; ; step++) {
@@ -197,7 +210,7 @@ async function runSeed(seed: number): Promise<TraceEvent[]> {
     const canAdvance = !lockPutParked && vi.getTimerCount() > 0;
     if (!forceStarted && r() < 0.05) {
       forceStarted = true;
-      start(2, forceUnlockFlow(s3));
+      start(2, forceUnlockFlow(s3, seed));
       continue;
     }
     if (s3.parked.length === 0 || (canAdvance && r() < profile.advanceWeight)) {
@@ -296,12 +309,16 @@ describe('lock trace harness (specs/tla/lock/CdkdLockTrace.tla)', () => {
           e.outcome === 'ok' &&
           !t.slice(0, i).some((x) => x.proc === e.proc && x.obj === 'state')
       );
-    const retrySaves = (t: TraceEvent[]): boolean =>
+    // #7523's retry re-reads the record after a 412 (when this process has
+    // landed a write) and overwrites only its own last write.
+    const retryRereads = (t: TraceEvent[]): boolean =>
       t.some(
         (e, i) =>
           isStatePut(e) &&
           e.outcome === '412' &&
-          t.slice(i + 1).some((x) => x.proc === e.proc && isStatePut(x) && x.outcome === 'ok')
+          t[i + 1] !== undefined &&
+          t.slice(i + 1).find((x) => x.proc === e.proc)?.obj === 'state' &&
+          t.slice(i + 1).find((x) => x.proc === e.proc)?.op === 'get'
       );
     const all = traces.flat();
     const coverage = {
@@ -310,7 +327,7 @@ describe('lock trace harness (specs/tla/lock/CdkdLockTrace.tla)', () => {
       lostRenewal: all.some((e) => isRenewal(e) && (e.outcome === '412' || e.outcome === '404')),
       transientRenewal: all.some((e) => isRenewal(e) && e.outcome === '503'),
       stateSave412: all.some((e) => isStatePut(e) && e.outcome === '412'),
-      stateRetrySaved: traces.some(retrySaves),
+      stateRetryRereads: traces.some(retryRereads),
       releaseRefused: traces.some((t) =>
         t.some((e, i) => isLockDel(e) && e.proc !== 'force' && e.outcome !== 'ok' && i > 0)
       ),

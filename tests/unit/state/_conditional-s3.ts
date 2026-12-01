@@ -69,14 +69,16 @@ export function preconditionFailed(): S3ServiceException {
   return new S3ServiceException({
     name: 'PreconditionFailed',
     $fault: 'client',
-    $metadata: { httpStatusCode: 412 },
+    // `attempts`: the SDK records it; readOwnStateWrite treats a 412 without it
+    // as a PUT that may still have landed (state-record.ts putMayHaveLanded).
+    $metadata: { httpStatusCode: 412, attempts: 1 },
     message: 'At least one of the pre-conditions you specified did not hold',
   });
 }
 
 export function noSuchKey(): NoSuchKey {
   return new NoSuchKey({
-    $metadata: { httpStatusCode: 404 },
+    $metadata: { httpStatusCode: 404, attempts: 1 },
     message: 'The specified key does not exist.',
   });
 }

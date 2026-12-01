@@ -32,10 +32,10 @@
                    (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
                     create-token-ledger.ts:661, generated-name-guard.ts:40) -> constant WriteAhead
      Create/Update execute/provision-node.ts (provider call; record into newResources)
-     SaveState     execute.ts:210-230  per-resource save, async, best-effort
-     Fail          execute.ts:446      a provider op fails
-     FailSave      execute.ts:474-511  pre-rollback save of newResources
-     FailJournal   execute/rollback-after-failure.ts:168-178 (--no-rollback) appends a segment
+     SaveState     execute.ts:211-231  per-resource save, async, best-effort
+     Fail          execute.ts:459      a provider op fails
+     FailSave      execute.ts:487-524  pre-rollback save of newResources
+     FailJournal   execute/rollback-after-failure.ts:173-183 (--no-rollback) appends a segment
                    (s3-state-backend/rollback-journal.ts:54-72)
      FinalSave     deploy-flow.ts:870  success save; deploy-flow.ts:848 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
@@ -45,12 +45,12 @@
      SettleDelFail rollback/settle.ts:282-302: DeleteObject failed -> markRollbackJournalSuperseded
                    (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:361,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
-     RbStart       cli/commands/rollback/replay.ts:209 load journal; :364 set aside a
-                   superseded segment's completed ops; :654 newest-first loop
+     RbStart       cli/commands/rollback/replay.ts:213 load journal; :368 set aside a
+                   superseded segment's completed ops; :653 newest-first loop
      RbAct         rollback-executor/plan/classify.ts:330-352 (CREATE: delete iff state record
                    has the op's physical id), :354-437 (in-place UPDATE: revert iff same id)
-     RbSave        replay.ts:585-603 per-op state save
-     RbPop         replay.ts:879 -> rollback-journal.ts:248 popRollbackJournalSegment
+     RbSave        replay.ts:589-613 per-op state save
+     RbPop         replay.ts:878 -> rollback-journal.ts:248 popRollbackJournalSegment
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
 
    Abstractions: a resource's properties are one number (the deploy epoch that last
@@ -152,25 +152,25 @@ Update(r) ==
   /\ UNCHANGED <<aws, pidRes, st, jr, ledger, pc, ep, mem, nextPid, deploysLeft,
                  crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-SaveState ==      \* execute.ts:210-230
+SaveState ==      \* execute.ts:211-231
   /\ pc = "run" /\ unsaved
   /\ st' = mem /\ unsaved' = FALSE
   /\ UNCHANGED <<aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-Fail ==           \* execute.ts:446
+Fail ==           \* execute.ts:459
   /\ pc = "run" /\ todo /= {}
   /\ pc' = "failSave"
   /\ UNCHANGED <<aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailSave ==       \* execute.ts:474-511
+FailSave ==       \* execute.ts:487-524
   /\ pc = "failSave"
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "failJournal"
   /\ UNCHANGED <<aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailJournal ==    \* rollback-after-failure.ts:171 -> rollback-journal.ts:54
+FailJournal ==    \* rollback-after-failure.ts:176 -> rollback-journal.ts:54
   /\ pc = "failJournal"
   /\ jr' = Append(jr, [ep |-> ep, ops |-> done]) /\ pc' = "idle"
   /\ UNCHANGED <<aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,
@@ -198,10 +198,10 @@ SettleDelFail ==  \* settle.ts:282-302: journal survives; supersede ids not read
 
 \* ---------------- cdkd rollback ----------------
 \* A segment the record names as superseded keeps none of its completed ops
-\* (cli/commands/rollback/superseded-segments.ts:23, replay.ts:364).
+\* (cli/commands/rollback/superseded-segments.ts:23, replay.ts:368).
 LoadOps(seg) == IF StampSuperseded /\ seg.ep \in sup THEN {} ELSE seg.ops
 
-RbStart ==        \* replay.ts:209, 654
+RbStart ==        \* replay.ts:213, 653
   /\ pc = "idle" /\ rbLeft > 0 /\ jr /= <<>>
   /\ rbLeft' = rbLeft - 1 /\ pc' = "rb"
   /\ rbSeg' = jr[Len(jr)].ep /\ rbOps' = LoadOps(jr[Len(jr)]) /\ rbPend' = NoOp
@@ -221,14 +221,14 @@ RbAct(op) ==      \* classify.ts:330-352 (CREATE), :425-437 (in-place UPDATE)
   /\ UNCHANGED <<pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, lastSuccess, popped, dupPop, sup, atStart>>
 
-RbSave ==         \* replay.ts:585-603
+RbSave ==         \* replay.ts:589-613
   /\ pc = "rb" /\ rbPend /= NoOp
   /\ IF rbPend.kind = "C" THEN st' = [st EXCEPT ![rbPend.r] = 0] ELSE st' = st
   /\ rbOps' = rbOps \ {rbPend} /\ rbPend' = NoOp
   /\ UNCHANGED <<aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, Ghost, sup, atStart>>
 
-RbPop ==          \* replay.ts:879 -> rollback-journal.ts:248
+RbPop ==          \* replay.ts:878 -> rollback-journal.ts:248
   /\ pc = "rb" /\ rbPend = NoOp /\ rbOps = {}
   /\ LET seg == jr[Len(jr)] IN
      /\ dupPop' = (dupPop \/ seg.ep \in popped)

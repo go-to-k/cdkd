@@ -39,7 +39,7 @@
 EXTENDS Naturals, Sequences, TraceData
 
 CONSTANTS Procs, TTL, MaxTime, Saves, MaxAttempts,
-          TimelyRenewal, RetryOnMismatch, ForceUnlocks
+          TimelyRenewal, RetryMode, ForceUnlocks
 
 VARIABLES now, lock, etag, state, pc, heldEtag, lost, seen, curEtag,
           incorporated, savesLeft, attempts, forced, lostUpdate, renewedAt,

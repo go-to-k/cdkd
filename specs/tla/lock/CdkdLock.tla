@@ -15,6 +15,7 @@
      src/state/lock-manager/renewal.ts
      src/state/lock-manager/shared.ts
      src/state/s3-state-backend/state-record.ts
+     src/state/state-save-conflict.ts
      src/deployment/deploy-engine/execute.ts
      tests/unit/state/lock-trace.test.ts         (the trace harness)
      tests/unit/state/_conditional-s3.ts
@@ -28,10 +29,15 @@
      Release        lock-manager/release.ts:68   DELETE lock IfMatch:<held etag>, skip if lost
      ForceUnlock    lock-manager/release.ts:288  DELETE lock, unconditional
      ReadState      state/s3-state-backend/state-record.ts:218 GET state
-     Save           deployment/deploy-engine/execute.ts:867  PUT state IfMatch:<currentEtag>
-     RetryRead/Save deployment/deploy-engine/execute.ts:882  re-read ETag only, PUT
-                                    the SAME in-memory body IfMatch:<fresh etag>
-                    (state/s3-state-backend/state-record.ts:378 is the PUT itself)
+     Save           deployment/deploy-engine/execute.ts:881  PUT state IfMatch:<currentEtag>
+     RetryRead/Save deployment/deploy-engine/execute.ts:897 -> state/state-save-conflict.ts:39
+                    RetryMode "own" (main since #7523's fix): readOwnStateWrite
+                    (state/s3-state-backend/state-record.ts:362) GETs the body only
+                    when this process has landed a write, and the retry PUTs only
+                    over this process's own last write; otherwise it refuses.
+                    RetryMode "blind" (before the fix): re-read the ETag only and
+                    PUT the SAME in-memory body IfMatch:<fresh etag>.
+                    (state/s3-state-backend/state-record.ts:472 is the PUT itself)
 
    Modelling assumptions:
      L1 One S3 call = one atomic step; S3 is strongly consistent per key.
@@ -64,7 +70,7 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS Procs, TTL, MaxTime, Saves, MaxAttempts,
           TimelyRenewal,   \* TRUE: a live holder always renews before expiry
-          RetryOnMismatch, \* TRUE: execute.ts:877 retry path is present
+          RetryMode,       \* "none" | "blind" (before #7523's fix) | "own" (main)
           ForceUnlocks     \* how many `cdkd force-unlock` runs may happen
 
 NoLock == [owner |-> "none", exp |-> 0, ver |-> 0]
@@ -169,14 +175,21 @@ Save(p) ==
   /\ pc[p] = "working"
   /\ IF state.ver = curEtag[p]
      THEN WriteState(p)
-     ELSE /\ pc' = [pc EXCEPT ![p] = IF RetryOnMismatch THEN "retryRead" ELSE "releasing"]
+     \* "own" asks S3 only when this process landed a write (state-record.ts:372).
+     ELSE /\ pc' = [pc EXCEPT ![p] =
+                     IF RetryMode = "blind" \/ (RetryMode = "own" /\ savesLeft[p] < Saves)
+                     THEN "retryRead" ELSE "releasing"]
           /\ UNCHANGED <<state, etag, curEtag, incorporated, savesLeft, lostUpdate>>
   /\ UNCHANGED <<now, lock, heldEtag, lost, seen, attempts, forced, renewedAt, stamp>>
 
 RetryRead(p) ==
   /\ pc[p] = "retryRead"
-  /\ curEtag' = [curEtag EXCEPT ![p] = state.ver]   \* ETag only, not the content
-  /\ pc' = [pc EXCEPT ![p] = "retrySave"]
+  /\ IF RetryMode = "blind"
+     THEN /\ curEtag' = [curEtag EXCEPT ![p] = state.ver]   \* ETag only, not the content
+          /\ pc' = [pc EXCEPT ![p] = "retrySave"]
+     ELSE \* "own": overwrite only this process's own last write, else refuse
+          /\ pc' = [pc EXCEPT ![p] = IF state.ver = curEtag[p] THEN "retrySave" ELSE "releasing"]
+          /\ UNCHANGED curEtag
   /\ UNCHANGED <<now, lock, etag, state, heldEtag, lost, seen, incorporated, savesLeft, attempts, forced, lostUpdate, renewedAt, stamp>>
 
 RetrySave(p) ==
