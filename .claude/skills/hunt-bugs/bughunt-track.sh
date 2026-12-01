@@ -19,14 +19,14 @@
 #     * `add` / `verify` / `clear` operate ONLY on the caller's own owner file,
 #       so one agent's `clear` can NEVER release another agent's pending
 #       resources (the old single-file `rm -f` wiped everyone's — a real SPOF).
-#     * The merge gate ties each owner file to the SESSION that armed it
-#       (`.markgate-bughunt-sessions.d/<owner-key>`, written by the gate) and
-#       waits on this session's files, unattributed ones, and stale ones; a
-#       peer's fresh hunt only prints a notice. A missing record over-blocks
-#       (safe), never releases early. An `add` whose owner the gate cannot
-#       read lists the SESSION in `+unreadable`, which holds that session's
-#       merges on every owner file; `clear` never drops it (it lapses with the
-#       session id).
+#     * The merge gate records the STACK NAMES each session's `add` arms
+#       (`.markgate-bughunt-sessions.d/<session-key>`, written by the gate)
+#       and waits on files holding this session's stacks, unrecorded stacks,
+#       or stale ones; a peer's fresh hunt only prints a notice. A missing
+#       record over-blocks (safe), never releases early. An `add` whose stack
+#       arguments the gate cannot read lists the SESSION in `+unreadable`,
+#       which holds its merges on every owner file. `clear` drops neither (they
+#       name stacks or sessions, not owners).
 #   No file locking is needed: each owner writes only its own file, and append
 #   (`>>`) is atomic for the small writes involved. This also dodges the macOS
 #   lack of `flock` (see feedback_macos_bsd_grep_date_portability).
@@ -49,7 +49,7 @@
 #                               NOT clear the sentinel.
 #   clear                       Remove THIS OWNER's stacks (releases this
 #                               owner's commit / PR creation at once, and its
-#                               session's merges; drops its session record). Run ONLY
+#                               session's merges). Run ONLY
 #                               after destroy + orphan-zero is verified.
 #   list [--all]                Print this owner's tracked stacks (or, with
 #                               --all, every owner's, prefixed by owner key).
@@ -175,9 +175,6 @@ case "${cmd}" in
     # point of the per-owner design). Also drop the legacy single-file sentinel
     # if present, since in a single-agent upgrade it is this owner's.
     rm -f "${OWNER_FILE}" "${LEGACY_SENTINEL}"
-    # go-to-k/cdkd#7473: and the session record bughunt-clean-gate.sh keeps for it.
-    rm -f "${REPO_ROOT}/.markgate-bughunt-sessions.d/${OWNER_KEY}"
-    rmdir "${REPO_ROOT}/.markgate-bughunt-sessions.d" 2>/dev/null || true
     # Tidy the dir if no owners remain (cosmetic; gate treats empty/absent same).
     if [ -d "${PENDING_DIR}" ] && [ -z "$(ls -A "${PENDING_DIR}" 2>/dev/null)" ]; then
       rmdir "${PENDING_DIR}" 2>/dev/null || true

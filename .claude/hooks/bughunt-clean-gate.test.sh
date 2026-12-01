@@ -270,21 +270,28 @@ parallel_test
 # ---------------------------------------------------------------------------
 # Part 3 — session attribution on the merge path (go-to-k/cdkd#7473)
 #
-# A foreign owner file blocks `gh pr merge` when it is THIS session's (its
-# sessions sidecar lists the payload's session_id), UNATTRIBUTED (no sidecar,
-# or no session_id in the payload), or STALE (older than
-# CDKD_BUGHUNT_STALE_MINUTES, default 720). A fresh file attributed to another
-# session only passes with a notice. The gate also WRITES the sidecar on a
-# `bughunt-track.sh add` and on any call made in a tree holding an owner file.
+# The gate records the STACK NAMES each session's `bughunt-track.sh add` arms
+# (`.markgate-bughunt-sessions.d/<session key>`). On `gh pr merge` another
+# owner's file holds when it lists a stack THIS session armed, a stack NO
+# session recorded, or when the payload has no session id / the session is
+# `+unreadable`; it also holds once stale (CDKD_BUGHUNT_STALE_MINUTES, default
+# 720). A fresh file whose stacks other sessions armed passes with a notice.
 # ---------------------------------------------------------------------------
-session_repo() { # session_repo -> path of a fresh repo with one foreign owner file
+session_repo() { # session_repo -> a fresh repo with one foreign owner file "peer"
   local tmp
   tmp=$(mktemp -d)
   git -C "$tmp" init -q -b main
   git -C "$tmp" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
-  mkdir -p "$tmp/.markgate-bughunt-pending.d"
+  mkdir -p "$tmp/.markgate-bughunt-pending.d" "$tmp/.claude/skills/hunt-bugs"
+  cp "$TRACK" "$tmp/.claude/skills/hunt-bugs/"
   printf 'CdkdBughuntPeer\n' >"$tmp/.markgate-bughunt-pending.d/peer"
   printf '%s' "$tmp"
+}
+armed() { # armed <repo> <session> <stack>...: record what a session armed
+  local r="$1" sess="$2"
+  shift 2
+  mkdir -p "$r/.markgate-bughunt-sessions.d"
+  printf '%s\n' "$@" >>"$r/.markgate-bughunt-sessions.d/$sess"
 }
 gate_s() { # gate_s <repo> <cmd> <session> [stale-minutes] -> rc; stderr in $GATE_ERR
   local payload rc
@@ -308,18 +315,19 @@ expect_s() { # expect_s <name> <want rc> <got rc> [stderr substring]
   fi
   rm -f "$GATE_ERR"
 }
+recorded() { # recorded <repo> <session> <stack>: did the gate record it?
+  grep -qxF -- "$3" "$1/.markgate-bughunt-sessions.d/$2" 2>/dev/null
+}
+run_quiet() { gate_s "$@" || true; rm -f "$GATE_ERR"; }
 
 session_test() {
-  local r rc
-  # A peer's live hunt (sidecar names another session): merge passes, noting it.
-  r=$(session_repo); mkdir -p "$r/.markgate-bughunt-sessions.d"
-  printf 'sess-peer\n' >"$r/.markgate-bughunt-sessions.d/peer"
+  local r rc shape
+  # A peer's live hunt (another session armed its stack): merge passes, noting it.
+  r=$(session_repo); armed "$r" sess-peer CdkdBughuntPeer
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" || rc=$?
   expect_s "peer's fresh hunt -> merge passes with a notice" 0 "$rc" "[bughunt-clean-gate notice]"
-  # ...but not without a session id in the payload (fail closed).
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "" || rc=$?
   expect_s "no session_id in payload -> merge blocks" 2 "$rc"
-  # ...and not once it is stale (default threshold and an override).
   touch -t 202001010000 "$r/.markgate-bughunt-pending.d/peer"
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" || rc=$?
   expect_s "peer's stale hunt -> merge blocks, ask the maintainer" 2 "$rc" "ask the"
@@ -329,130 +337,73 @@ session_test() {
   expect_s "2h-old peer file, default threshold -> merge passes" 0 "$rc"
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" 60 || rc=$?
   expect_s "2h-old peer file, threshold 60 -> merge blocks" 2 "$rc"
+  # A stack nobody recorded beside the peer's: the file is unattributed.
+  printf 'CdkdBughuntNobody\n' >>"$r/.markgate-bughunt-pending.d/peer"
+  rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" || rc=$?
+  expect_s "a file with an unrecorded stack -> merge blocks" 2 "$rc" "carry no session record"
   rm -rf "$r"
 
-  # This session's own hunt in another tree: merge blocks, naming it as ours.
-  r=$(session_repo); mkdir -p "$r/.markgate-bughunt-sessions.d"
-  printf 'sess-other\nsess-me\n' >"$r/.markgate-bughunt-sessions.d/peer"
+  # This session armed a stack in ANOTHER owner's file (its hunt's tree is not
+  # the merging tree): the merge holds as its own; pr create stays owner-scoped.
+  r=$(session_repo); armed "$r" sess-other CdkdBughuntOther; armed "$r" sess-me CdkdBughuntPeer
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" || rc=$?
-  expect_s "own session's hunt in another tree -> merge blocks" 2 "$rc" "a /hunt-bugs run this session armed"
-  # ...while gh pr create / git commit stay owner-scoped (the tree's own key).
+  expect_s "own session's stack in another tree -> merge blocks" 2 "$rc" "a /hunt-bugs run this session armed"
   rc=0; gate_s "$r" "gh pr create --fill" "sess-me" || rc=$?
-  expect_s "own session's hunt elsewhere -> pr create passes" 0 "$rc"
+  expect_s "own session's stack elsewhere -> pr create passes" 0 "$rc"
   rm -rf "$r"
 
-  # Unattributed foreign file (no sidecar): merge blocks.
+  # Recording: the add's stack names, whatever the tree, owner, cd or path.
   r=$(session_repo)
-  rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" || rc=$?
-  expect_s "unattributed foreign file -> merge blocks" 2 "$rc" "carry no session record"
-  rm -rf "$r"
-
-  # Recording (1): `bughunt-track.sh add` binds the owner to the session --
-  # the inline CDKD_BUGHUNT_OWNER, else the tree holding the script.
-  r=$(session_repo)
-  mkdir -p "$r/.claude/skills/hunt-bugs"; cp "$TRACK" "$r/.claude/skills/hunt-bugs/"
-  gate_s "$r" "CDKD_BUGHUNT_OWNER=run-42 .claude/skills/hunt-bugs/bughunt-track.sh add CdkdX" "sess-add" || true
-  rm -f "$GATE_ERR"
-  if grep -qxF sess-add "$r/.markgate-bughunt-sessions.d/run-42" 2>/dev/null; then ok "add with inline owner records the session"; else bad "add with inline owner records the session"; fi
-  local key
-  key="$(printf '%s' "$(git -C "$r" rev-parse --show-toplevel)" | sed 's#[^A-Za-z0-9._-]#_#g')"
-  gate_s "$r" "bash .claude/skills/hunt-bugs/bughunt-track.sh add CdkdY" "sess-add2" || true
-  rm -f "$GATE_ERR"
-  if grep -qxF sess-add2 "$r/.markgate-bughunt-sessions.d/${key}" 2>/dev/null; then ok "add without owner records the script tree's key"; else bad "add without owner records the script tree's key"; fi
-
-  # No other call binds: an unrelated session working in the hunt's tree must
-  # not attribute (and so release) an owner file it did not arm.
-  rm -rf "$r/.markgate-bughunt-sessions.d"
-  printf 'CdkdBughuntTree\n' >"$r/.markgate-bughunt-pending.d/${key}"
-  gate_s "$r" "ls" "sess-bystander" || true
-  rm -f "$GATE_ERR"
-  if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "a plain call in the hunt tree records nothing"; else ok "a plain call in the hunt tree records nothing"; fi
-
+  run_quiet "$r" ".claude/skills/hunt-bugs/bughunt-track.sh add CdkdA CdkdB" "sess-add"
+  if recorded "$r" sess-add CdkdA && recorded "$r" sess-add CdkdB; then ok "add records every stack name"; else bad "add records every stack name"; fi
+  for shape in "(cd \$W && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdC)" \
+    "{ cd \$W; bash .claude/skills/hunt-bugs/bughunt-track.sh add CdkdC; }" \
+    "if cd /x; then CDKD_BUGHUNT_OWNER=o /abs/bughunt-track.sh add CdkdC >/dev/null 2>&1; fi" \
+    "pushd /x && CDKD_BUGHUNT_OWNER=\"q x\" ./bughunt-track.sh add CdkdC # tracked"; do
+    rm -rf "$r/.markgate-bughunt-sessions.d"
+    run_quiet "$r" "$shape" "sess-shape"
+    if [ "$(cat "$r/.markgate-bughunt-sessions.d/sess-shape" 2>/dev/null)" = "CdkdC" ] &&
+      [ "$(ls -A "$r/.markgate-bughunt-sessions.d")" = "sess-shape" ]; then
+      ok "records CdkdC alone from: ${shape%% *}"
+    else
+      bad "records CdkdC alone from: ${shape%% *} (got: $(cat "$r/.markgate-bughunt-sessions.d/"* 2>/dev/null | tr '\n' ' '))"
+    fi
+  done
   # A mention outside command position records nothing.
-  rm -rf "$r/.markgate-bughunt-sessions.d" "$r/.markgate-bughunt-pending.d/${key}"
-  gate_s "$r" "echo 'later: bughunt-track.sh add CdkdZ'" "sess-text" || true
-  rm -f "$GATE_ERR"
+  rm -rf "$r/.markgate-bughunt-sessions.d"
+  run_quiet "$r" "echo 'later: bughunt-track.sh add CdkdZ'" "sess-text"
   if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "a quoted mention of add records nothing"; else ok "a quoted mention of add records nothing"; fi
-  # A quoted owner value is unreadable: no owner key is recorded, the SESSION
-  # is marked unreadable instead.
-  gate_s "$r" "CDKD_BUGHUNT_OWNER=\"q x\" .claude/skills/hunt-bugs/bughunt-track.sh add CdkdQ" "sess-q" || true
-  rm -f "$GATE_ERR"
-  if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = "+unreadable" ] \
-    && grep -qxF sess-q "$r/.markgate-bughunt-sessions.d/+unreadable"; then
-    ok "a quoted owner records only the session as unreadable"
-  else
-    bad "a quoted owner records only the session as unreadable"
-  fi
-  # ...and that session's merge holds even on a file a PEER is recorded for
-  # (a shared key), which would otherwise read as the peer's live hunt.
-  printf 'CdkdBughuntShared\n' >"$r/.markgate-bughunt-pending.d/shared"
-  printf 'sess-peer\n' >"$r/.markgate-bughunt-sessions.d/shared"
-  rm -f "$r/.markgate-bughunt-pending.d/peer"
+  # Stack arguments this parse cannot read mark the SESSION unreadable.
+  for shape in ".claude/skills/hunt-bugs/bughunt-track.sh add \"\$S\"" \
+    ".claude/skills/hunt-bugs/bughunt-track.sh add \$S" \
+    ".claude/skills/hunt-bugs/bughunt-track.sh add CdkdBug*"; do
+    rm -rf "$r/.markgate-bughunt-sessions.d"
+    run_quiet "$r" "$shape" "sess-q"
+    if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = "+unreadable" ] &&
+      grep -qxF sess-q "$r/.markgate-bughunt-sessions.d/+unreadable"; then
+      ok "unreadable stack args mark the session: ${shape##* }"
+    else
+      bad "unreadable stack args mark the session: ${shape##* }"
+    fi
+  done
+  # ...and that session's merge holds even on a file only a peer armed.
+  armed "$r" sess-peer CdkdBughuntPeer
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-q" || rc=$?
-  expect_s "an unreadable-add session's merge holds on a peer-recorded file" 2 "$rc" "could not read"
+  expect_s "an unreadable session's merge holds on a peer-armed file" 2 "$rc" "could not read"
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-other" || rc=$?
   expect_s "...while another session's merge passes it as a peer's live hunt" 0 "$rc"
-  rm -f "$r/.markgate-bughunt-pending.d/shared"
-  printf 'CdkdBughuntPeer\n' >"$r/.markgate-bughunt-pending.d/peer"
-  rm -rf "$r/.markgate-bughunt-sessions.d"
-  # The owner is read from the add segment's own assignment, not an echo.
-  gate_s "$r" "echo CDKD_BUGHUNT_OWNER=zz && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdE" "sess-echo" || true
-  rm -f "$GATE_ERR"
-  if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = "+unreadable" ]; then ok "an echoed owner makes the add unreadable"; else bad "an echoed owner makes the add unreadable"; fi
-  rm -rf "$r/.markgate-bughunt-sessions.d"
-  # Other shapes the gate cannot resolve to the tracker's key: an unexpanded
-  # owner, an unresolvable `cd` before a relative script, and a script path
-  # whose directory does not exist. Each marks the session unreadable.
-  local shape
-  for shape in "CDKD_BUGHUNT_OWNER=\$X .claude/skills/hunt-bugs/bughunt-track.sh add CdkdV" \
-    "cd \$WT && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdW" \
-    "/nonexistent-dir-7473/bughunt-track.sh add CdkdN"; do
-    gate_s "$r" "$shape" "sess-shape" || true
-    rm -f "$GATE_ERR"
-    if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = "+unreadable" ]; then
-      ok "unresolvable add marks the session unreadable: ${shape%% *}"
-    else
-      bad "unresolvable add marks the session unreadable: ${shape%% *} (got: $(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null | tr '\n' ' '))"
-    fi
-    rm -rf "$r/.markgate-bughunt-sessions.d"
-  done
-  # ...while an `export` earlier in the command is what the tracker reads.
-  gate_s "$r" "export CDKD_BUGHUNT_OWNER=ex1 && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdX1" "sess-export" || true
-  rm -f "$GATE_ERR"
-  if grep -qxF sess-export "$r/.markgate-bughunt-sessions.d/ex1" 2>/dev/null; then ok "an exported owner is recorded"; else bad "an exported owner is recorded"; fi
-  rm -rf "$r/.markgate-bughunt-sessions.d"
+  rm -rf "$r"
 
-  # A second worktree of the same repo: scripts called across trees.
-  local w wkey
-  w="$(mktemp -d)/w"
-  git -C "$r" worktree add -q "$w" 2>/dev/null
-  mkdir -p "$w/.claude/skills/hunt-bugs"; cp "$TRACK" "$w/.claude/skills/hunt-bugs/"
-  wkey="$(printf '%s' "$(git -C "$w" rev-parse --show-toplevel)" | sed 's#[^A-Za-z0-9._-]#_#g')"
-  # `cd <w> && <relative script>`: keyed on w's tree, not the payload cwd's.
-  gate_s "$r" "cd $w && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdC" "sess-cd" || true
-  rm -f "$GATE_ERR"
-  if grep -qxF sess-cd "$r/.markgate-bughunt-sessions.d/${wkey}" 2>/dev/null; then ok "cd <tree> && add records that tree's key"; else bad "cd <tree> && add records that tree's key"; fi
-
-  # An inline owner armed from tree r; a RESUMED session (new id) re-runs the
-  # idempotent add, which re-binds it, so a merge from the other tree w is
-  # held as this session's.
-  rm -rf "$r/.markgate-bughunt-sessions.d"
-  rm -f "$r/.markgate-bughunt-pending.d/peer"   # an unattributed file would hold the merge
-  printf 'CdkdBughuntInline\n' >"$r/.markgate-bughunt-pending.d/hunt-x"
-  gate_s "$r" "CDKD_BUGHUNT_OWNER=hunt-x .claude/skills/hunt-bugs/bughunt-track.sh add CdkdI" "sess-before" || true
-  rm -f "$GATE_ERR"
-  rc=0; gate_s "$w" "gh pr merge 5 --squash" "sess-after" || rc=$?
+  # A RESUMED session (new id) sees its old stacks as a peer's until it re-runs
+  # the idempotent add, which re-binds them.
+  r=$(session_repo); rm -f "$r/.markgate-bughunt-pending.d/peer"
+  printf 'CdkdBughuntI\n' >"$r/.markgate-bughunt-pending.d/hunt-x"
+  run_quiet "$r" "CDKD_BUGHUNT_OWNER=hunt-x .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntI" "sess-before"
+  rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-after" || rc=$?
   expect_s "before the re-add, the resumed session sees a peer's hunt (notice)" 0 "$rc" "Re-run bughunt-track.sh add"
-  gate_s "$r" "CDKD_BUGHUNT_OWNER=hunt-x .claude/skills/hunt-bugs/bughunt-track.sh add CdkdI" "sess-after" || true
-  rm -f "$GATE_ERR"
-  rc=0; gate_s "$w" "gh pr merge 5 --squash" "sess-after" || rc=$?
-  expect_s "after the re-add, the resumed session's hunt holds a merge from another tree" 2 "$rc" "a /hunt-bugs run this session armed"
-  git -C "$r" worktree remove --force "$w" 2>/dev/null || true
-
-  # The tracker's clear drops the owner's session record with its file.
-  mkdir -p "$r/.markgate-bughunt-sessions.d"; printf 'sess-add\n' >"$r/.markgate-bughunt-sessions.d/run-42"
-  (cd "$r" && CDKD_BUGHUNT_OWNER=run-42 bash .claude/skills/hunt-bugs/bughunt-track.sh clear >/dev/null)
-  if [ -e "$r/.markgate-bughunt-sessions.d/run-42" ]; then bad "clear drops the owner's session record"; else ok "clear drops the owner's session record"; fi
+  run_quiet "$r" "CDKD_BUGHUNT_OWNER=hunt-x .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntI" "sess-after"
+  rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-after" || rc=$?
+  expect_s "after the re-add, the resumed session's hunt holds the merge" 2 "$rc" "a /hunt-bugs run this session armed"
   rm -rf "$r"
 }
 
