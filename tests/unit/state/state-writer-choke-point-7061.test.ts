@@ -211,7 +211,7 @@ const SITES: Record<string, Site> = {
     count: 4,
   },
   ['src/cli/commands/rollback/replay.ts#set#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  ['src/deployment/nested-child-journal.ts#save#nextState()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
+  ['src/deployment/nested-child-state-saver.ts#save#nextState()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/deployment/nested-child-journal.ts#recordChildTemplateDependencies#{ ...state, ...stackInstanceIdCarriedFrom(state), resources, lastModified: Date.now(), }']:
     { kind: 'carry', why: "rewrites only the loaded records' dependency lists", count: 1 },
   // `cdkd orphan` / `cdkd state orphan`: splices a sibling's `Fn::GetAtt`
@@ -436,7 +436,7 @@ describe('every state writer goes through the redaction choke point (go-to-k/cdk
       `src/cli/commands/rollback/replay.ts#saveState#next(): ${rel}#redactRollbackRecord does not call scrubResourceRecord`
     );
     expect(problems).toContain(
-      `src/deployment/nested-child-journal.ts#save#nextState(): ${rel}#redactRollbackRecord does not call scrubResourceRecord`
+      `src/deployment/nested-child-state-saver.ts#save#nextState(): ${rel}#redactRollbackRecord does not call scrubResourceRecord`
     );
   });
 

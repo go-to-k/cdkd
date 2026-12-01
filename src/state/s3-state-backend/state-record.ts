@@ -330,8 +330,9 @@ function putMayHaveLanded(error: unknown): boolean {
   return typeof $metadata?.attempts !== 'number' || $metadata.attempts > 1;
 }
 
+/** A bucket name holds no `/`, so the pair is unambiguous. */
 function ownStateWriteSlot(bucket: string, key: string): string {
-  return `${bucket}\u0000${key}`;
+  return `${bucket}/${key}`;
 }
 
 /** What a failure path's 412 retry found at the state key (go-to-k/cdkd#7523). */

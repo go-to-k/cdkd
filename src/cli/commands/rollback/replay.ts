@@ -102,7 +102,7 @@ import {
 import type { RollbackOptions } from './options.js';
 import {
   refuseDivergentRecordRegionForRollback,
-  divergedDuringRollbackMessage,
+  declineRefusedRewrite,
   judgeNestedPendingRecords,
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
@@ -178,8 +178,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
   // journal — and every older segment; the run then exits partial.
   let declinedRewrite = false;
   let declinedRewriteReason = '';
-  // What the exit names as the condition for a re-run.
-  let declinedRewriteRemedy = '';
+  let declinedRewriteRemedy = ''; // what the exit names as the re-run's condition
   const sigintHandler = () => {
     process.stderr.write('\nInterrupted — stopping rollback after the current operation...\n');
     interrupted = true;
@@ -609,33 +608,14 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
           // partial once this segment's replay returns.
           if (retryError instanceof StateOverwriteRefusedError) {
             declinedRewrite = true;
-            const fresh = await setup.stateBackend
-              .getState(stackName, region)
-              .catch(() => undefined);
-            // A rewrite carrying a body region that is not the key's
-            // (go-to-k/cdkd#3370) gets its own text: the generic "re-run to
-            // reconcile" would send the operator straight into the
-            // start-of-run refusal, which holds until the record's region
-            // field is repaired.
-            if (fresh?.divergentBodyRegion !== undefined) {
-              declinedRewriteReason = divergedDuringRollbackMessage(fresh.divergentBodyRegion);
-              declinedRewriteRemedy =
-                "re-run the rollback once the record's region field matches its key";
-              logger.warn(
-                `Did not persist state after a rollback operation: ${declinedRewriteReason}. ` +
-                  `The resource was reverted in AWS. Repair the record's region field to match ` +
-                  `the key it is stored under, then run the rollback again to reconcile state.`
-              );
-              return;
-            }
-            declinedRewriteReason =
-              "the state record could not be confirmed as this run's own write, so it was not overwritten";
-            declinedRewriteRemedy =
-              'wait for any other cdkd process on this stack to finish, then re-run the rollback';
-            logger.warn(
-              `Did not persist state after a rollback operation: ${backendErrorText(retryError, stackName, region)}. ` +
-                `The resource was reverted in AWS.`
-            );
+            ({ reason: declinedRewriteReason, remedy: declinedRewriteRemedy } =
+              await declineRefusedRewrite(
+                setup.stateBackend,
+                stackName,
+                region,
+                retryError,
+                logger
+              ));
             return;
           }
           logger.warn(

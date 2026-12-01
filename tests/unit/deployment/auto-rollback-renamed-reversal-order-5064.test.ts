@@ -248,6 +248,9 @@ describe('the automatic rollback re-creates a renamed replacement before its dep
       {
         getState: vi.fn().mockResolvedValue({ state, etag: 'etag-0' }),
         saveState,
+        // go-to-k/cdkd#7523: a retried save finds this process's own write.
+        readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
+        stackRef: (stack: string, region: string) => `${stack} (${region})`,
         appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         reduceRollbackJournalToFailedOperations: vi.fn().mockResolvedValue(1),
