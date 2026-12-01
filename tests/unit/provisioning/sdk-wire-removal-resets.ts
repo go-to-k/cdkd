@@ -38,7 +38,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 489;
+export const MAX_UNMEASURED = 459;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -213,7 +213,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::CloudTrail::Trail': {
     AdvancedEventSelectors: UNMEASURED,
-    AggregationConfigurations: UNMEASURED,
+    AggregationConfigurations: '#7506',
     EnableLogFileValidation: '#1160',
     EventSelectors: '#1563',
     IncludeGlobalServiceEvents: '#1160',
@@ -286,7 +286,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     ProvisionedThroughput: UNMEASURED,
     ResourcePolicy: UNMEASURED,
     SSESpecification: UNMEASURED,
-    StreamSpecification: UNMEASURED,
+    StreamSpecification: '#7506',
     TableClass: UNMEASURED,
     Tags: UNMEASURED,
     TimeToLiveSpecification: UNMEASURED,
@@ -371,8 +371,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     ImageScanningConfiguration: UNMEASURED,
     ImageTagMutability: UNMEASURED,
     ImageTagMutabilityExclusionFilters: UNMEASURED,
-    LifecyclePolicy: UNMEASURED,
-    RepositoryPolicyText: UNMEASURED,
+    LifecyclePolicy: '#7506',
+    RepositoryPolicyText: '#7506',
     Tags: UNMEASURED,
   },
   'AWS::ECS::Cluster': {
@@ -408,11 +408,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Instances: UNMEASURED,
     ManagedScalingPolicy: UNMEASURED,
     Tags: UNMEASURED,
-    VisibleToAllUsers: UNMEASURED,
-  },
-  'AWS::EMR::InstanceFleetConfig': {
-    TargetOnDemandCapacity: UNMEASURED,
-    TargetSpotCapacity: UNMEASURED,
   },
   'AWS::EMR::InstanceGroupConfig': {
     AutoScalingPolicy: UNMEASURED,
@@ -503,7 +498,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::IAM::Role': {
     Description: '#5004',
     ManagedPolicyArns: UNMEASURED,
-    PermissionsBoundary: UNMEASURED,
+    PermissionsBoundary: '#7506',
     Policies: UNMEASURED,
     Tags: UNMEASURED,
   },
@@ -529,12 +524,11 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::Kinesis::Stream': {
-    DesiredShardLevelMetrics: UNMEASURED,
     MaxRecordSizeInKiB: UNMEASURED,
     RecordDistributionStrategy: UNMEASURED,
     RetentionPeriodHours: UNMEASURED,
     ShardCount: UNMEASURED,
-    StreamEncryption: UNMEASURED,
+    StreamEncryption: '#7506',
     StreamModeDetails: UNMEASURED,
     Tags: UNMEASURED,
   },
@@ -579,7 +573,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::Lambda::Function': {
     Architectures: UNMEASURED,
-    CodeSigningConfigArn: UNMEASURED,
+    CodeSigningConfigArn: '#7506',
     DeadLetterConfig: '#5004',
     Description: '#5004',
     DurableConfig: UNMEASURED,
@@ -594,7 +588,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     LoggingConfig: '#5004',
     MemorySize: '#5004',
     RecursiveLoop: UNMEASURED,
-    ReservedConcurrentExecutions: UNMEASURED,
+    ReservedConcurrentExecutions: '#7506',
     Role: UNMEASURED,
     Runtime: UNMEASURED,
     RuntimeConfig: UNMEASURED,
@@ -630,7 +624,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::Logs::DeliveryDestination': {
-    DeliveryDestinationPolicy: UNMEASURED,
+    DeliveryDestinationPolicy: '#7506',
     Tags: UNMEASURED,
   },
   'AWS::Logs::DeliverySource': {
@@ -639,11 +633,11 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::Logs::LogGroup': {
     BearerTokenAuthenticationEnabled: UNMEASURED,
-    DataProtectionPolicy: UNMEASURED,
+    DataProtectionPolicy: '#7506',
     DeletionProtectionEnabled: UNMEASURED,
-    FieldIndexPolicies: UNMEASURED,
-    KmsKeyId: UNMEASURED,
-    RetentionInDays: UNMEASURED,
+    FieldIndexPolicies: '#7506',
+    KmsKeyId: '#7506',
+    RetentionInDays: '#7506',
     Tags: UNMEASURED,
   },
   'AWS::Neptune::DBCluster': {
@@ -706,7 +700,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::RDS::DBProxyEndpoint': {
     Tags: UNMEASURED,
-    VpcSecurityGroupIds: UNMEASURED,
   },
   'AWS::RDS::DBProxyTargetGroup': {
     ConnectionPoolConfigurationInfo: UNMEASURED,
@@ -727,24 +720,23 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::S3::Bucket': {
     AbacStatus: UNMEASURED,
-    AccelerateConfiguration: UNMEASURED,
-    AnalyticsConfigurations: UNMEASURED,
-    BucketEncryption: UNMEASURED,
-    CorsConfiguration: UNMEASURED,
+    AnalyticsConfigurations: '#7506',
+    BucketEncryption: '#7506',
+    CorsConfiguration: '#7506',
     DefaultStorageClass: UNMEASURED,
-    IntelligentTieringConfigurations: UNMEASURED,
-    InventoryConfigurations: UNMEASURED,
-    LifecycleConfiguration: UNMEASURED,
+    IntelligentTieringConfigurations: '#7506',
+    InventoryConfigurations: '#7506',
+    LifecycleConfiguration: '#7506',
     LoggingConfiguration: UNMEASURED,
     MetadataConfiguration: UNMEASURED,
-    MetricsConfigurations: UNMEASURED,
+    MetricsConfigurations: '#7506',
     NotificationConfiguration: UNMEASURED,
     ObjectLockConfiguration: UNMEASURED,
-    OwnershipControls: UNMEASURED,
-    ReplicationConfiguration: UNMEASURED,
+    OwnershipControls: '#7506',
+    ReplicationConfiguration: '#7506',
     Tags: UNMEASURED,
-    VersioningConfiguration: UNMEASURED,
-    WebsiteConfiguration: UNMEASURED,
+    VersioningConfiguration: '#7506',
+    WebsiteConfiguration: '#7506',
   },
   'AWS::S3Express::DirectoryBucket': {
     BucketEncryption: UNMEASURED,
