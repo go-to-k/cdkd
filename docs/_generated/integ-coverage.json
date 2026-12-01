@@ -11632,6 +11632,7 @@
         "cc-getatt-readback",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
+        "cc-to-sdk-reroute-common-types-11",
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
         "cloudwatch-anomaly-detector",
@@ -11782,6 +11783,9 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "cc-to-sdk-reroute-common-types-11": [
+          "l1"
         ],
         "cc-write-only-create-only": [
           "l2"

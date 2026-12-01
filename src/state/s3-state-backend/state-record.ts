@@ -300,6 +300,97 @@ export async function getState(
 }
 
 /**
+ * The bodies THIS process may have left as a state record, per bucket + key
+ * (go-to-k/cdkd#7523): `landed`, the last body a save of the key returned an
+ * ETag for, and `mayHaveLanded`, the bodies of PUTs since that threw but may
+ * have been applied (a write whose response was lost throws, and an
+ * SDK-internal retry of it answers 412). A 412 on the FIRST attempt was
+ * applied by nobody, so its body is not kept — a run whose saves keep
+ * conflicting would otherwise hold one copy of the record per save. The
+ * maybe-list is capped too: dropping an old entry can only turn an own write
+ * into a refusal, the safe direction. A failure path's 412 retry overwrites
+ * the record only when it still holds one of these — see
+ * {@link readOwnStateWrite}. Module-level because one process builds several
+ * `S3StateBackend`s over the same bucket. The strings are kept (not hashed)
+ * so the ordinary save pays nothing; only the rare conflict path compares
+ * them.
+ */
+const ownStateWrites = new Map<string, { landed?: string; mayHaveLanded: string[] }>();
+const MAX_MAY_HAVE_LANDED = 4;
+
+/** Whether a failed PUT may still have been applied by S3. */
+function putMayHaveLanded(error: unknown): boolean {
+  const { name, $metadata } = (error ?? {}) as {
+    name?: unknown;
+    $metadata?: { attempts?: unknown };
+  };
+  if (name !== 'PreconditionFailed') return true;
+  // A 412 answers the attempt that carried it; only an SDK-internal retry
+  // can follow an earlier attempt that S3 applied.
+  return typeof $metadata?.attempts !== 'number' || $metadata.attempts > 1;
+}
+
+/** A bucket name holds no `/`, so the pair is unambiguous. */
+function ownStateWriteSlot(bucket: string, key: string): string {
+  return `${bucket}/${key}`;
+}
+
+/** What a failure path's 412 retry found at the state key (go-to-k/cdkd#7523). */
+export type OwnStateWriteRead =
+  /** The record is a body this process wrote; `etag` is its current ETag. */
+  | { kind: 'own'; etag: string }
+  /** The record is a body this process did not write. */
+  | { kind: 'foreign' }
+  /** No record is stored at the key. */
+  | { kind: 'absent' }
+  /** The record could not be read, so ownership is unproven. */
+  | { kind: 'unreadable'; error: unknown };
+
+/**
+ * Re-read the state record to decide whether a conditional save that failed
+ * may be retried under the record's current ETag (go-to-k/cdkd#7523).
+ *
+ * The retry exists for the self-inflicted 412: this process's own previous
+ * PUT landed but its answer was lost, so the ETag it holds is stale while the
+ * record is its own body. Any other body means another process wrote the
+ * record (the lock lease was lost), and overwriting it would drop that
+ * process's records — so only a byte-for-byte match with a body this process
+ * sent counts, as `adoptOwnWrite` does for the lock object. The body and the
+ * ETag come from the same GET, so the retry's `If-Match` fences any write
+ * after this read.
+ */
+export async function readOwnStateWrite(
+  this: S3StateBackend,
+  stackName: string,
+  region: string
+): Promise<OwnStateWriteRead> {
+  try {
+    await this.ensureClientForBucket();
+    const key = this.getStateKey(stackName, region);
+    const sent = ownStateWrites.get(ownStateWriteSlot(this.config.bucket, key));
+    // Nothing this process sent can be there, whatever is.
+    if (sent === undefined) return { kind: 'foreign' };
+    const response = await this.s3Client.send(
+      new GetObjectCommand({
+        Bucket: this.config.bucket,
+        ...(await this.ownerParam()),
+        Key: key,
+      })
+    );
+    if (!response.Body || !response.ETag) {
+      return { kind: 'unreadable', error: new Error('the state record has no body or ETag') };
+    }
+    const body = await response.Body.transformToString();
+    return body === sent.landed || sent.mayHaveLanded.includes(body)
+      ? { kind: 'own', etag: response.ETag }
+      : { kind: 'foreign' };
+  } catch (error) {
+    if (isNoSuchKey(error)) return { kind: 'absent' };
+    return { kind: 'unreadable', error };
+  }
+}
+
+/**
  * Save state for a stack with optimistic locking.
  *
  * Always writes to the new region-scoped key. The state body is rewritten
@@ -363,6 +454,8 @@ export async function saveState(
     stackName,
     region,
   };
+  const ownWriteSlot = ownStateWriteSlot(this.config.bucket, newKey);
+  let bodySent: string | undefined;
 
   try {
     this.logger.debug(
@@ -373,6 +466,7 @@ export async function saveState(
     const bodyString = timePhaseSync('state saves (every stack)', 'serialize', () =>
       JSON.stringify(body, null, 2)
     );
+    bodySent = bodyString;
     const response = await timePhase('state saves (every stack)', 'put state.json', async () =>
       this.s3Client.send(
         new PutObjectCommand({
@@ -394,6 +488,8 @@ export async function saveState(
         `No ETag returned after saving state for stack ${this.stackRef(stackName, region)}`
       );
     }
+    // go-to-k/cdkd#7523: the record now holds this body and nothing earlier.
+    ownStateWrites.set(ownWriteSlot, { landed: bodyString, mayHaveLanded: [] });
     this.logger.debug(
       `State saved: ${this.stackRef(stackName, region)}, new ETag: ${response.ETag}`
     );
@@ -446,6 +542,20 @@ export async function saveState(
     if (options.deferCleanup === undefined) await siblingCleanup;
     return response.ETag;
   } catch (error) {
+    // go-to-k/cdkd#7523: a PUT that threw may still have landed (its answer
+    // lost), so its body joins the ones the record may now hold. Not after a
+    // success: an error past the ETag leaves the body just recorded.
+    const sent = ownStateWrites.get(ownWriteSlot) ?? { mayHaveLanded: [] };
+    if (
+      bodySent !== undefined &&
+      putMayHaveLanded(error) &&
+      sent.landed !== bodySent &&
+      !sent.mayHaveLanded.includes(bodySent)
+    ) {
+      sent.mayHaveLanded.push(bodySent);
+      if (sent.mayHaveLanded.length > MAX_MAY_HAVE_LANDED) sent.mayHaveLanded.shift();
+      ownStateWrites.set(ownWriteSlot, sent);
+    }
     if ((error as { name: string }).name === 'PreconditionFailed') {
       throw new StateError(
         `State has been modified by another process. Expected ETag: ${expectedEtag}, but state has changed.`,

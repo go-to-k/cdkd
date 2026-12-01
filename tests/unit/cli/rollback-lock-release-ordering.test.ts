@@ -132,6 +132,9 @@ function installSetup(
       claimRegistryMarker: vi.fn().mockResolvedValue('claimed'),
       listStacks: vi.fn().mockResolvedValue([{ stackName: STACK, region: REGION }]),
       listRawKeys: vi.fn().mockResolvedValue([]),
+      // go-to-k/cdkd#7523: a retried save finds this process's own write.
+      readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
+      stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
       getState: vi.fn().mockResolvedValue({ state: { resources: {}, outputs: {} }, etag: 'e' }),
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
@@ -194,6 +197,9 @@ function installReplayableSetup(
       claimRegistryMarker: vi.fn().mockResolvedValue('claimed'),
       listStacks: vi.fn().mockResolvedValue([{ stackName: STACK, region: REGION }]),
       listRawKeys: vi.fn().mockResolvedValue([]),
+      // go-to-k/cdkd#7523: a retried save finds this process's own write.
+      readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
+      stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
       getState: vi.fn().mockResolvedValue({
         state: {
           version: 8,

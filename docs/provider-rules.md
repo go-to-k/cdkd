@@ -1564,6 +1564,21 @@ Measured per type (#5004): ElastiCache `CacheCluster` KEEPS
 (so `update()` sends nothing for a removed one) and RESETS
 `LogDeliveryConfigurations` (delivery disabled).
 
+**Every removal reset cites its measurement, inline ones included (#7506).**
+A reset written inside `update()` (a `?? []`, an empty-string sentinel,
+`false`, a `Delete*` / `Disable*` / `Stop*` call on an absent property) sits
+in no table, so the unit suite finds it from the wire instead: the SDK wire
+harness's `update-remove` probe flags every top-level property whose removal
+makes `update()` send something, and each one needs a row in
+`tests/unit/provisioning/sdk-wire-removal-resets.ts` citing the issue that
+carries its CloudFormation A/B (the #5004 method above). A reset that
+changes the wire with no row fails the wire suite naming the type and
+property; measure it, and where CloudFormation keeps the value, send nothing
+instead. Rows marked `UNMEASURED` predate the check and only shrink. Outside
+it: the rollback revert arms (`replayingState`), nested members, a removal
+that throws, and a default an `update()` sending one call every time also
+fills in when the property was never declared (the wire does not change).
+
 `drift --revert` injects nothing: its previous side is an AWS readback, not a
 template, so `UpdateContext.removedProperties` is empty there. A local
 `clearOnUpdateRemoval` still reads that readback, which is what reverts a

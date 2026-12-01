@@ -59,7 +59,7 @@ describe('forceQuitFlusher', () => {
     const run = fakeRun();
     const flush = forceQuitFlusher(
       run,
-      { executors: () => [], saveChain: () => new Promise<void>(() => undefined) },
+      { executors: () => [], saveChain: () => new Promise<void>(() => undefined), saveRecords: () => Promise.resolve(false) },
       false
     );
     const done = flush();
@@ -77,7 +77,7 @@ describe('forceQuitFlusher', () => {
     let saved!: () => void;
     const flush = forceQuitFlusher(
       fakeRun(),
-      { executors: () => [], saveChain: () => new Promise<void>((r) => (saved = r)) },
+      { executors: () => [], saveChain: () => new Promise<void>((r) => (saved = r)), saveRecords: () => Promise.resolve(false) },
       true
     );
     const done = flush();
@@ -93,7 +93,7 @@ describe('forceQuitFlusher', () => {
   it('a nested child writes its segment but names no stack for the rollback line', async () => {
     const flush = forceQuitFlusher(
       fakeRun({ parentStackName: 'Parent', logicalId: 'Child' }),
-      { executors: () => [], saveChain: () => Promise.resolve() },
+      { executors: () => [], saveChain: () => Promise.resolve(), saveRecords: () => Promise.resolve(false) },
       false
     );
     await expect(flush()).resolves.toBeUndefined();
@@ -104,7 +104,7 @@ describe('forceQuitFlusher', () => {
     writes.fn.mockResolvedValue(false);
     const flush = forceQuitFlusher(
       fakeRun(),
-      { executors: () => [], saveChain: () => Promise.resolve() },
+      { executors: () => [], saveChain: () => Promise.resolve(), saveRecords: () => Promise.resolve(false) },
       false
     );
     await expect(flush()).resolves.toBeUndefined();
@@ -125,7 +125,7 @@ describe('forceQuitFlusher', () => {
     });
     const flush = forceQuitFlusher(
       run,
-      { executors: () => [executor], saveChain: () => Promise.resolve() },
+      { executors: () => [executor], saveChain: () => Promise.resolve(), saveRecords: () => Promise.resolve(false) },
       false
     );
     await flush();
