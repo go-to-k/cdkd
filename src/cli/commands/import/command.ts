@@ -70,6 +70,7 @@ import {
   stackShown,
 } from './overrides.js';
 import { runLockedImport } from './locked-import.js';
+import { clearMigratedStackIds, registerMigratedStackIds } from './migrated-stack-ids.js';
 import type { ImportOptions } from './types.js';
 
 export async function importCommand(
@@ -405,6 +406,9 @@ export async function importCommand(
         migrationCfnStackName,
         regionClients.cloudFormation
       );
+      // go-to-k/cdkd#7411: each stack's own StackId, recorded on the custom
+      // resources it owns (`buildStackState`); cleared in the `finally` below.
+      registerMigratedStackIds(stackInfo.stackName, targetRegion, migrationTree);
       // Shared filter (see `mergeCfnDerivedOverrides`): non-importable rows,
       // nested-stack rows, and ids the user already supplied are all dropped.
       const mergeStats = mergeCfnDerivedOverrides({
@@ -767,6 +771,7 @@ export async function importCommand(
       });
     }
   } finally {
+    clearMigratedStackIds();
     targetClients?.destroy();
     awsClients.destroy();
   }

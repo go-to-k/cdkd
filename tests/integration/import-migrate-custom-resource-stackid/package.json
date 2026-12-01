@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-import-migrate-custom-resource-stackid",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-AWS test: a custom resource adopted by cdkd import --migrate-from-cloudformation keeps the CloudFormation StackId its handler wrote under, so cdkd destroy removes the S3 notification CloudFormation added to an imported bucket (issue #7411)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1135.1",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

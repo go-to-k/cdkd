@@ -52,7 +52,13 @@ async function walkCfnStackTree(
   const resp = await cfnClient.send(new DescribeStackResourcesCommand({ StackName: physicalId }));
   const resources = new Map<string, string>();
   const nestedChildren: { logicalId: string; childArn: string }[] = [];
+  // go-to-k/cdkd#7411: the StackId each row reports is the stack that OWNS it,
+  // the value CloudFormation sent that stack's custom resources.
+  let stackId: string | undefined;
   for (const r of resp.StackResources ?? []) {
+    if (stackId === undefined && typeof r.StackId === 'string' && r.StackId.length > 0) {
+      stackId = r.StackId;
+    }
     if (!r.LogicalResourceId || !r.PhysicalResourceId) continue;
     resources.set(r.LogicalResourceId, r.PhysicalResourceId);
     if (r.ResourceType === NESTED_STACK_RESOURCE_TYPE) {
@@ -69,7 +75,7 @@ async function walkCfnStackTree(
   for (const { logicalId, node } of childPairs) {
     nested.set(logicalId, node);
   }
-  return { stackName, physicalId, resources, nested };
+  return { stackName, physicalId, ...(stackId !== undefined && { stackId }), resources, nested };
 }
 
 /** One resource whose physical id differs between two reads of a stack tree. */

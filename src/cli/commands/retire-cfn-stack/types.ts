@@ -49,6 +49,14 @@ export interface CfnStackResourceTree {
    */
   physicalId: string;
   /**
+   * This stack's own `StackId` (its full ARN) as `DescribeStackResources`
+   * reports it on each row, or absent when no row carried one. A nested
+   * child's is the CHILD stack's ARN, never the root's: it is the request
+   * `StackId` CloudFormation sent each custom resource this stack owns
+   * (go-to-k/cdkd#7411).
+   */
+  stackId?: string | undefined;
+  /**
    * `logicalId → physicalId` for every resource directly owned by this
    * stack. Includes nested-stack rows (whose `physicalId` is the child
    * stack ARN) so the flat-map view stays a faithful representation of

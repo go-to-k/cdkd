@@ -11594,6 +11594,7 @@
         "held-key-rename",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
+        "import-migrate-custom-resource-stackid",
         "import-migrate-removed-resource",
         "import-retain-destroy",
         "intrinsics-torture",
@@ -11840,6 +11841,10 @@
         "iam-role-policies-drift-clean": [
           "l1",
           "l2"
+        ],
+        "import-migrate-custom-resource-stackid": [
+          "l2",
+          "literal"
         ],
         "import-migrate-removed-resource": [
           "l2",
@@ -12090,6 +12095,7 @@
         "drift-verbatim-readback",
         "export-common-shapes",
         "iam-propagation-stress",
+        "import-migrate-custom-resource-stackid",
         "import-migrate-removed-resource",
         "local-aws-emulator",
         "migrate-from-cfn",
@@ -12110,6 +12116,9 @@
           "literal"
         ],
         "iam-propagation-stress": [
+          "literal"
+        ],
+        "import-migrate-custom-resource-stackid": [
           "literal"
         ],
         "import-migrate-removed-resource": [

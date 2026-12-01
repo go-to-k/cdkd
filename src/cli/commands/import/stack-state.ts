@@ -37,6 +37,12 @@ import {
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { stackShown } from './overrides.js';
 import type { ImportRow } from './types.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
+import {
+  customResourceStackIdField,
+  recordedCustomResourceStackIdOf,
+} from '../../../provisioning/custom-resource-stack-id.js';
+import { migratedStackIdFor } from './migrated-stack-ids.js';
 
 /**
  * go-to-k/cdkd#4705: point a top-level stack's registry marker at this prefix
@@ -534,6 +540,9 @@ export function buildStackState(
       // back to the absent-field "sdk legacy default". A type with no SDK
       // provider is `cc-api`, as a deploy records it (go-to-k/cdkd#4706).
       provisionedBy: row.provisionedBy ?? 'sdk',
+      // go-to-k/cdkd#7411: the request `StackId` a custom resource's handler
+      // wrote under, which its later `Update` / `Delete` must send back.
+      ...customResourceStackIdField(importedCustomResourceStackId(stackName, region, row, prior)),
       // Issue #3462: an unverifiable-parameter refusal is carried across the
       // rebuild, because THIS literal is otherwise the one place it is lost —
       // and the run that rebuilds may have no way to re-judge it. After a
@@ -613,6 +622,32 @@ export function buildStackState(
     // cannot. Either way the diff stops asserting that nothing is coming.
     lastModified: Date.now(),
   };
+}
+
+/**
+ * go-to-k/cdkd#7411: the `customResourceStackId` an imported custom resource
+ * records. Under `--migrate-from-cloudformation` it is the `StackId` of the
+ * CloudFormation stack that owns the resource (`migratedStackIdFor`): the
+ * value its handler saw at `Create`. Otherwise a prior record of the SAME
+ * physical id keeps its value (the field's carry rule: a re-import keeps the
+ * resource), and anything else stays absent, the legacy value. Never set on a
+ * non-custom type.
+ *
+ * @internal Exported for its unit test.
+ */
+export function importedCustomResourceStackId(
+  stackName: string,
+  region: string,
+  row: { resourceType: string; physicalId?: string | undefined },
+  prior: ResourceState | null | undefined
+): string | undefined {
+  if (!isCustomResourceType(row.resourceType)) return undefined;
+  const migrated = migratedStackIdFor(stackName, region);
+  if (migrated !== undefined) return migrated;
+  if (prior === null || typeof prior !== 'object' || prior.physicalId !== row.physicalId) {
+    return undefined;
+  }
+  return recordedCustomResourceStackIdOf(prior.customResourceStackId);
 }
 
 /** `{ constructPath }` when the template declares one, else nothing. */

@@ -1,0 +1,421 @@
+/**
+ * go-to-k/cdkd#7411: a custom resource adopted by `cdkd import
+ * --migrate-from-cloudformation` records `customResourceStackId` (#7400) as the
+ * `StackId` of the CloudFormation stack that OWNS it — the value its handler
+ * saw at `Create` — so a later `Update` / `Delete` sends that back instead of
+ * cdkd's legacy per-logical-id value. CDK's `Custom::S3BucketNotifications`
+ * on an imported bucket deletes only the configurations under its
+ * `<StackId>-` prefix, so the legacy value left the CloudFormation-era
+ * configuration on the bucket after `cdkd destroy`.
+ *
+ * Driven through `cdkd import` itself (the walk's answer reaching the saved
+ * records, root and nested child), plus the tree walk that reads each stack's
+ * own `StackId`.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { CfnStackResourceTree } from '../../../src/cli/commands/retire-cfn-stack.js';
+
+const errorSpy = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/utils/logger.js', () => ({
+  getLogger: () => ({
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: errorSpy,
+    child: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  }),
+}));
+
+vi.mock('../../../src/cli/config-loader.js', () => ({
+  loadCdkJson: vi.fn(() => null),
+  resolveStateBucketWithDefault: vi.fn(async () => 'test-bucket'),
+  resolveApp: vi.fn(() => 'cdk-out'),
+  resolveUseCdkBootstrapAssets: vi.fn(() => false),
+}));
+
+vi.mock('../../../src/assets/asset-redirect.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/assets/asset-redirect.js')>()),
+  createAssetRedirectResolver: vi.fn(() => async (): Promise<unknown> => undefined),
+  createLazyAssetModeContext: () => ({
+    accountId: async () => '111111111111',
+    resolveMode: async () => ({
+      mode: 'cdkd-assets',
+      marker: { assetBucket: 'cdkd-assets-111111111111-us-east-1' },
+    }),
+  }),
+}));
+vi.mock('../../../src/assets/cdk-toolkit-bucket.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/assets/cdk-toolkit-bucket.js')>()),
+  lookupCdkToolkitBucket: vi.fn(async () => 'cdk-hnb659fds-assets-111111111111-us-east-1'),
+}));
+
+const stsSend = vi.hoisted(() => vi.fn(async () => ({ Account: '123456789012' })));
+// DescribeStacks (deployed parameters): no stack, so no parameter arm runs.
+const cfnSend = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/utils/aws-clients.ts', () => ({
+  AwsClients: vi.fn(() => ({
+    get s3() {
+      return {};
+    },
+    get cloudFormation() {
+      return { send: cfnSend };
+    },
+    get sts() {
+      return { send: stsSend };
+    },
+    destroy: vi.fn(),
+  })),
+  setAwsClients: vi.fn(),
+  getAwsClients: vi.fn(() => ({
+    sts: { send: stsSend },
+    secretsManager: { send: vi.fn() },
+    ssm: { send: vi.fn() },
+  })),
+}));
+
+const mockReadDeployedTemplate = vi.hoisted(() =>
+  vi.fn<(...args: unknown[]) => Promise<unknown>>()
+);
+vi.mock('../../../src/cli/commands/import/deployed-properties.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/cli/commands/import/deployed-properties.js')>()),
+  readDeployedTemplate: mockReadDeployedTemplate,
+  readDeployedStackTags: vi.fn(async () => ({})),
+}));
+vi.mock('../../../src/provisioning/stack-tag-targets.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/stack-tag-targets.js')>()),
+  applyStackTagsToTemplate: vi.fn(async (t: CloudFormationTemplate) => t),
+}));
+
+const mockGetCfnResourceTree = vi.hoisted(() =>
+  vi.fn<(...args: unknown[]) => Promise<CfnStackResourceTree>>()
+);
+vi.mock('../../../src/cli/commands/retire-cfn-stack.js', async () => {
+  const actual = await vi.importActual<typeof import('../../../src/cli/commands/retire-cfn-stack.js')>(
+    '../../../src/cli/commands/retire-cfn-stack.js'
+  );
+  return {
+    prepareCloudFormationStackRetirement: vi.fn(async () => ({
+      outcome: 'ready',
+      templateUpdated: false,
+    })),
+    deleteRetiredCloudFormationStack: vi.fn(async () => undefined),
+    findReplacedCfnResources: actual.findReplacedCfnResources,
+    SUPERSEDED_COPY_HINT: actual.SUPERSEDED_COPY_HINT,
+    cfnFailureText: actual.cfnFailureText,
+    getCloudFormationResourceTree: mockGetCfnResourceTree,
+    tryGetCloudFormationResourceMap: vi.fn(async () => null),
+    NESTED_STACK_RESOURCE_TYPE: actual.NESTED_STACK_RESOURCE_TYPE,
+  };
+});
+
+const mockGetState = vi.hoisted(() =>
+  vi.fn<(s: string, r: string) => Promise<{ state: unknown; etag: string } | null>>()
+);
+const mockSaveState = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<string>>());
+vi.mock('../../../src/state/s3-state-backend.js', () => ({
+  S3StateBackend: vi.fn(() => ({
+    prefix: 'cdkd',
+    destroyClient: vi.fn(),
+    verifyBucketExists: vi.fn(async () => undefined),
+    getState: mockGetState,
+    saveState: mockSaveState,
+    stackInstanceIdForFirstWrite: vi.fn(async () => '00000000-0000-4000-8000-000000000000'),
+    peekStackInstanceSibling: vi.fn(async () => null),
+    markRollbackJournalImported: vi.fn(async () => []),
+    getRegistryMarker: vi.fn(async () => null),
+    claimRegistryMarker: vi.fn(async () => 'claimed' as const),
+    listTopLevelPrefixes: vi.fn(async () => [] as string[]),
+  })),
+}));
+vi.mock('../../../src/state/lock-manager.js', () => ({
+  LockManager: vi.fn(() => ({
+    acquireLock: vi.fn(async () => true),
+    getLockInfo: vi.fn(async () => null),
+    releaseLock: vi.fn(async () => undefined),
+  })),
+}));
+
+const mockSynthesize = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
+vi.mock('../../../src/synthesis/synthesizer.js', () => ({
+  Synthesizer: vi.fn(() => ({ synthesize: mockSynthesize })),
+  synthesisStatusMessage: (_app: unknown, msg: string) => msg,
+}));
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: vi.fn(async () => ({})),
+  registerAllProviders: vi.fn(),
+}));
+
+// Every type but a nested stack has a provider whose import answers the id
+// it was handed (the CloudFormation-derived one under a migration).
+const providerImport = vi.hoisted(() =>
+  vi.fn(async (input: { logicalId: string; knownPhysicalId?: string }) => ({
+    physicalId: input.knownPhysicalId ?? `id-${input.logicalId}`,
+    attributes: {},
+  }))
+);
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => ({
+    hasProvider: (t: string) => t !== 'AWS::CloudFormation::Stack',
+    getProvider: () => ({ import: providerImport }),
+    getProviderFor: () => ({ provider: { import: providerImport }, provisionedBy: 'sdk' }),
+  })),
+}));
+
+import { createImportCommand } from '../../../src/cli/commands/import.js';
+import { getCloudFormationResourceTree } from '../../../src/cli/commands/retire-cfn-stack/resource-tree.js';
+import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-function-resolver.js';
+
+const ROOT_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:stack/Src/11111111-aaaa';
+const CHILD_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:stack/Src-Child-X/22222222-bbbb';
+
+async function runImport(args: string[]): Promise<void> {
+  const cmd = createImportCommand();
+  cmd.exitOverride();
+  const original = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (() => true) as typeof process.stdout.write;
+  try {
+    await cmd.parseAsync(args, { from: 'user' });
+  } finally {
+    process.stdout.write = original;
+  }
+}
+
+function template(resources: CloudFormationTemplate['Resources']): CloudFormationTemplate {
+  return { AWSTemplateFormatVersion: '2010-09-09', Resources: resources };
+}
+
+function stackInfo(name: string, tmpl: CloudFormationTemplate) {
+  return {
+    stackName: name,
+    displayName: name,
+    artifactId: name,
+    template: tmpl,
+    dependencyNames: [],
+    region: 'us-east-1',
+  };
+}
+
+const rootResources = (): CloudFormationTemplate['Resources'] => ({
+  Notifications: {
+    Type: 'Custom::S3BucketNotifications',
+    Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h', BucketName: 'b' },
+  },
+  Generic: {
+    Type: 'AWS::CloudFormation::CustomResource',
+    Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' },
+  },
+  Queue: { Type: 'AWS::SQS::Queue', Properties: {} },
+});
+
+type Saved = Record<string, { physicalId: string; customResourceStackId?: string }>;
+function savedResources(stackName: string): Saved {
+  const call = mockSaveState.mock.calls.find((c) => c[0] === stackName);
+  expect(call, `no state saved for ${stackName}`).toBeDefined();
+  return (call![2] as { resources: Saved }).resources;
+}
+
+describe('cdkd import records customResourceStackId (go-to-k/cdkd#7411)', () => {
+  let exitSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    mockGetState.mockResolvedValue(null);
+    mockSaveState.mockResolvedValue('"etag"');
+    mockReadDeployedTemplate.mockResolvedValue({ Resources: {} });
+    cfnSend.mockImplementation(async () => {
+      const err = new Error('Stack with id Src does not exist');
+      err.name = 'ValidationError';
+      throw err;
+    });
+    resetAccountInfoCache();
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit-mock');
+    }) as never);
+  });
+  afterEach(() => {
+    exitSpy.mockRestore();
+  });
+
+  it('a migrated root records the CloudFormation StackId on every custom-resource row, and on no other', async () => {
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', template(rootResources()))] });
+    mockGetCfnResourceTree.mockResolvedValue({
+      stackName: 'Src',
+      physicalId: 'Src',
+      stackId: ROOT_ARN,
+      resources: new Map([
+        ['Notifications', 'cfn-notifications'],
+        ['Generic', 'cfn-generic'],
+        ['Queue', 'https://sqs/q'],
+      ]),
+      nested: new Map(),
+    });
+
+    await runImport(['S', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+    const saved = savedResources('S');
+    expect(saved['Notifications']!.physicalId).toBe('cfn-notifications');
+    expect(saved['Notifications']!.customResourceStackId).toBe(ROOT_ARN);
+    expect(saved['Generic']!.customResourceStackId).toBe(ROOT_ARN);
+    expect(saved['Queue']!.physicalId).toBe('https://sqs/q');
+    expect('customResourceStackId' in saved['Queue']!).toBe(false);
+  });
+
+  it("a nested child's custom resource records the CHILD stack's ARN, not the root's", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7411-'));
+    try {
+      const childPath = join(dir, 'Child.nested.template.json');
+      writeFileSync(
+        childPath,
+        JSON.stringify({
+          Resources: {
+            ChildNotifications: {
+              Type: 'Custom::S3BucketNotifications',
+              Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' },
+            },
+          },
+        })
+      );
+      const tmpl = template({
+        ...rootResources(),
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'u' } },
+      });
+      mockSynthesize.mockResolvedValue({
+        stacks: [{ ...stackInfo('P', tmpl), nestedTemplates: { Child: childPath } }],
+      });
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'Src',
+        physicalId: 'Src',
+        stackId: ROOT_ARN,
+        resources: new Map([
+          ['Notifications', 'cfn-notifications'],
+          ['Generic', 'cfn-generic'],
+          ['Queue', 'https://sqs/q'],
+          ['Child', CHILD_ARN],
+        ]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: CHILD_ARN,
+              physicalId: CHILD_ARN,
+              stackId: CHILD_ARN,
+              resources: new Map([['ChildNotifications', 'cfn-child-notifications']]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+
+      await runImport(['P', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+      expect(savedResources('P')['Notifications']!.customResourceStackId).toBe(ROOT_ARN);
+      const child = savedResources('P~Child');
+      expect(child['ChildNotifications']!.physicalId).toBe('cfn-child-notifications');
+      expect(child['ChildNotifications']!.customResourceStackId).toBe(CHILD_ARN);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a plain import records none, even right after a migration in the same process', async () => {
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', template(rootResources()))] });
+    mockGetCfnResourceTree.mockResolvedValue({
+      stackName: 'Src',
+      physicalId: 'Src',
+      stackId: ROOT_ARN,
+      resources: new Map([['Notifications', 'cfn-notifications']]),
+      nested: new Map(),
+    });
+    await runImport(['S', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+    expect(savedResources('S')['Notifications']!.customResourceStackId).toBe(ROOT_ARN);
+
+    mockSaveState.mockClear();
+    await runImport([
+      'S',
+      '--app',
+      'x',
+      '--yes',
+      '--resource',
+      'Notifications=cfn-notifications',
+    ]);
+    expect('customResourceStackId' in savedResources('S')['Notifications']!).toBe(false);
+  });
+
+  it.each([
+    ['carries a prior record of the SAME physical id', 'cfn-notifications', 'arn:recorded'],
+    ['drops it for a DIFFERENT physical id', 'other-id', undefined],
+  ])('a plain re-import %s', async (_label, physicalId, expected) => {
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', template(rootResources()))] });
+    mockGetState.mockResolvedValue({
+      etag: '"e"',
+      state: {
+        version: 18,
+        stackName: 'S',
+        region: 'us-east-1',
+        resources: {
+          Notifications: {
+            physicalId: 'cfn-notifications',
+            resourceType: 'Custom::S3BucketNotifications',
+            properties: {},
+            attributes: {},
+            dependencies: [],
+            customResourceStackId: 'arn:recorded',
+          },
+        },
+        outputs: {},
+        lastModified: 0,
+      },
+    });
+    await runImport([
+      'S',
+      '--app',
+      'x',
+      '--yes',
+      '--force',
+      '--resource',
+      `Notifications=${physicalId}`,
+    ]);
+    const row = savedResources('S')['Notifications']!;
+    expect(row.physicalId).toBe(physicalId);
+    expect(row.customResourceStackId).toBe(expected);
+  });
+});
+
+describe('getCloudFormationResourceTree reads each stack its OWN StackId (go-to-k/cdkd#7411)', () => {
+  it('root and nested child each keep the StackId their DescribeStackResources rows report', async () => {
+    const send = vi.fn(async (command: { input: { StackName?: string } }) =>
+      command.input.StackName === 'Src'
+        ? {
+            StackResources: [
+              { StackId: ROOT_ARN, LogicalResourceId: 'N', PhysicalResourceId: 'n', ResourceType: 'Custom::X' },
+              {
+                StackId: ROOT_ARN,
+                LogicalResourceId: 'Child',
+                PhysicalResourceId: CHILD_ARN,
+                ResourceType: 'AWS::CloudFormation::Stack',
+              },
+            ],
+          }
+        : {
+            StackResources: [
+              { StackId: CHILD_ARN, LogicalResourceId: 'M', PhysicalResourceId: 'm', ResourceType: 'Custom::X' },
+            ],
+          }
+    );
+    const tree = await getCloudFormationResourceTree('Src', { send } as never);
+    expect(tree.stackId).toBe(ROOT_ARN);
+    expect(tree.nested.get('Child')!.stackId).toBe(CHILD_ARN);
+  });
+
+  it('leaves it absent when no row reports one', async () => {
+    const send = vi.fn(async () => ({
+      StackResources: [{ LogicalResourceId: 'N', PhysicalResourceId: 'n', ResourceType: 'Custom::X' }],
+    }));
+    const tree = await getCloudFormationResourceTree('Src', { send } as never);
+    expect('stackId' in tree).toBe(false);
+  });
+});

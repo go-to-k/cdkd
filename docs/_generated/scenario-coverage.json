@@ -1964,6 +1964,13 @@
       ]
     },
     {
+      "name": "import-migrate-custom-resource-stackid",
+      "annotated": true,
+      "scenarios": [
+        "migrate-from-cfn-handover"
+      ]
+    },
+    {
       "name": "import-migrate-pending-change",
       "annotated": true,
       "scenarios": [
@@ -4286,6 +4293,7 @@
         "import-heal-prefix-record",
         "import-lambda-url-attributes",
         "import-migrate-appsync",
+        "import-migrate-custom-resource-stackid",
         "import-migrate-pending-change",
         "import-migrate-removed-resource",
         "import-migrate-vpc",

@@ -1084,6 +1084,12 @@ record this cdkd created and an older cdkd then updates or destroys is sent
 the legacy value, so the S3 notification update can fail and a destroy can
 leave its configuration behind. This caveat goes away at v1 (#6441).
 
+`cdkd import --migrate-from-cloudformation` records it on every custom
+resource it adopts, as the `StackId` of the CloudFormation stack that owns the
+resource (a nested child's own stack ARN), which is what CloudFormation sent
+its `Create` (#7411). Any other `cdkd import` keeps the value a record of the
+same physical id carried, and otherwise records none.
+
 #### How a deploy compares a masked value
 
 AWS still receives the real value: cdkd resolves the parameter on every deploy
