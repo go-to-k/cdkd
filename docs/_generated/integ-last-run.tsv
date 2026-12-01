@@ -289,7 +289,7 @@ import-deployed-parameter-secret	2026-11-29T10:47:35Z	PASS	358	verify.sh	rc ok, 
 import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
-import-migrate-custom-resource-stackid	2026-12-01T06:14:56Z	PASS	180	verify.sh	#7411 PR #7476 at db0b384e3 (rebased on #7454); own state bucket; rc ok, orph clean
+import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-11-30T17:30:45Z	PASS	135	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
 import-migrate-removed-resource	2026-12-01T04:48:23Z	PASS	241	verify.sh	#7449 PR #7454 at 7b5a21571; own state bucket; rc ok, orph clean
 import-migrate-vpc	2026-11-30T17:30:45Z	PASS	331	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
