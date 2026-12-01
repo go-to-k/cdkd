@@ -167,6 +167,12 @@ describe('ECS service <- ScalableTarget (ecs:service:DesiredCount)', () => {
     expect(siblingOwnedRevertDesired('AWS::ECS::Service', physicalId, desired(1), desired(3), properties, c)['DesiredCount']).toBe(3);
   });
 
+  it('--revert sends the live DesiredCount when the template sets none', () => {
+    const c = ctx({ S: target('service/my-cluster/svc', 'ecs:service:DesiredCount') });
+    const physicalId = 'arn:aws:ecs:us-east-1:123456789012:service/my-cluster/svc';
+    expect(siblingOwnedRevertDesired('AWS::ECS::Service', physicalId, { ServiceName: 'svc' }, desired(3), {}, c)).toEqual(desired(3));
+  });
+
   it('a short ARN with no recorded Cluster is the default cluster', () => {
     const c = ctx({ S: target('service/default/svc', 'ecs:service:DesiredCount') });
     const out = stripSiblingOwnedParentMembers('AWS::ECS::Service', 'arn:aws:ecs:us-east-1:1:service/svc', desired(1), desired(3), {}, c);
