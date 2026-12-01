@@ -47,7 +47,7 @@ bootstrap-free-region	2026-11-29T13:11:23Z	PASS	112	verify.sh	rc ok, orph clean;
 bucket-deployment	2026-11-28T19:08:05Z	PASS	112	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 budgets	2026-11-29T12:32:03Z	PASS	97	verify.sh	rc ok, orph clean; #7208 full sweep
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
-cache-streaming	2026-11-29T16:02:25Z	PASS	4552	verify.sh	rc ok, orph clean; #7208 full sweep
+cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-11-29T12:36:16Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-api-fallback	2026-11-29T11:17:01Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-api-fallback-transitions	2026-11-29T12:38:42Z	PASS	85	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -180,9 +180,9 @@ dynamodb-globaltable	2026-12-01T02:14:36Z	PASS	1719	verify.sh	rc ok, orph clean 
 dynamodb-globaltable-implied-stream	2026-11-29T10:45:51Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-globaltable-replica-settings	2026-12-01T02:14:36Z	PASS	4081	verify.sh	rc ok, orph clean (#7464 pre-rebase sha)
 dynamodb-globaltable-unsettled-index-insights	2026-11-30T19:46:40Z	PASS	145	verify.sh	rc ok, orph clean
-dynamodb-globaltable-unsettled-replica-capacity	2026-12-01T02:14:36Z	PASS	451	verify.sh	rc ok, orph clean
+dynamodb-globaltable-unsettled-replica-capacity	2026-12-01T04:36:05Z	PASS	637	verify.sh	rc ok, orph clean
 dynamodb-gsi-update	2026-11-29T14:49:36Z	PASS	4045	verify.sh	rc ok, orph clean; #7208 full sweep
-dynamodb-ondemand	2026-11-30T18:47:33Z	PASS	576	verify.sh	rc ok, orph clean
+dynamodb-ondemand	2026-12-01T04:36:05Z	PASS	607	verify.sh	rc ok, orph clean
 dynamodb-sse	2026-11-29T12:53:28Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-stream-filter	2026-11-29T11:38:20Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-streams	2026-11-30T18:47:33Z	PASS	450	verify.sh	rc ok, orph clean
@@ -306,7 +306,7 @@ intrinsics-torture	2026-11-29T13:00:54Z	PASS	47	verify.sh	rc ok, orph clean; #72
 intrinsics-torture-2	2026-11-29T13:01:42Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 iot-topic-rule-role	2026-11-29T09:58:34Z	PASS	704	verify.sh	rc ok, orph clean; #7208 full sweep
 kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-kinesis-stream-mode-switch	2026-11-29T11:07:54Z	PASS	228	verify.sh	rc ok, orph clean; #7208 full sweep
+kinesis-stream-mode-switch	2026-12-01T04:36:05Z	PASS	231	verify.sh	rc ok, orph clean
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-11-30T18:48:07Z	PASS	141	verify.sh	rc ok, orph clean (#7441)

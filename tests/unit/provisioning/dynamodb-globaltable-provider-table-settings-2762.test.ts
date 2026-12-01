@@ -1366,14 +1366,21 @@ describe('update', () => {
         expect(replicaUpdates().filter((u) => (u as { Update?: Rec }).Update?.['ProvisionedThroughputOverride'])).toEqual([]);
       });
 
-      it('leaves a plain read free of the flat replica read', async () => {
+      // go-to-k/cdkd#7462 reversed #5604's plain-read exclusion: `cdkd drift`
+      // compares each replica's flat read, and a baseline written without it is
+      // completed from the template (`completeCapacityBaseline`).
+      it('a plain read carries the flat replica read too', async () => {
         const read = (await new DynamoDBGlobalTableProvider().readCurrentState(
           TABLE,
           'T',
           RESOURCE_TYPE
         )) as Rec;
         for (const replica of read['Replicas'] as Rec[]) {
-          expect(replica).not.toHaveProperty('ReadProvisionedThroughputSettings');
+          expect(
+            typeof (replica['ReadProvisionedThroughputSettings'] as Rec | undefined)?.[
+              'ReadCapacityUnits'
+            ]
+          ).toBe('number');
         }
       });
     });

@@ -56,11 +56,11 @@ export function replicaIndexReportable(region: string, indexName: string): boole
  * the auto-scaling settings when a target-tracking policy owns the dimension,
  * else the flat `ReadCapacityUnits` the region serves.
  *
- * Only the strict read of an unsettled `Replicas` calls it, like the replica's
- * table-level flat read (go-to-k/cdkd#5604): without it the convergence
- * previous side and the proof after the update lacked a member the template
- * declares, so `Replicas` never settled and every deploy re-planned the index
- * capacity. Only declared indexes are read ({@link replicaIndexReportable});
+ * Without it the convergence previous side and the proof after the update
+ * lacked a member the template declares, so `Replicas` never settled and every
+ * deploy re-planned the index capacity; and `cdkd drift` never compared it
+ * (go-to-k/cdkd#7462, which made every provisioned read call it). Inside
+ * `readUnsettled` only declared indexes are read ({@link replicaIndexReportable});
  * an index with neither shape is left out.
  */
 export async function readReplicaIndexReadCapacity(

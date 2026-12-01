@@ -134,6 +134,9 @@ const regionDouble =
             TableArn: arn,
             TableStatus: 'ACTIVE',
             LatestStreamArn: stream,
+            // The on-demand table `declared()` describes: DynamoDB reports its
+            // mode (go-to-k/cdkd#7462 reads capacity unless it does).
+            BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
             ...(live.protection !== undefined && { DeletionProtectionEnabled: live.protection }),
             ...table,
           },

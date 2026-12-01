@@ -12,6 +12,7 @@ import type { ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { isUsableMetricsList, expandShardLevelMetrics } from './shared.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
+import { readUnlessReported } from '../../reported-mode.js';
 
 /**
  * Narrow the desired bag the same way the provisioning path does, so the
@@ -233,7 +234,10 @@ export async function readCurrentState(
     // placeholder there would surface as a `cdkd drift --revert`
     // failure on the round-trip. ON_DEMAND streams report shards too
     // (capacity is managed by AWS), so the type discriminator is
-    // `StreamMode`.
+    // `StreamMode`. Skipped only when AWS REPORTS `ON_DEMAND`
+    // (go-to-k/cdkd#7462, `readUnlessReported`): the SDK models the mode as
+    // optional, and a stream reporting none is a provisioned one (the
+    // field arrived with on-demand), whose count must still be compared.
     //
     // go-to-k/cdkd#6933: the OPEN shard count, which is what the template's
     // `ShardCount` and `UpdateShardCount` mean. `DescribeStream`'s `Shards`
@@ -245,7 +249,7 @@ export async function readCurrentState(
       stream.Shards,
       stream.HasMoreShards
     );
-    if (streamMode === 'PROVISIONED' && openShards !== undefined && openShards > 0) {
+    if (readUnlessReported(streamMode, 'ON_DEMAND') && openShards !== undefined && openShards > 0) {
       result['ShardCount'] = openShards;
     }
     const maxRecordSize = summaryResp.StreamDescriptionSummary?.MaxRecordSizeInKiB;

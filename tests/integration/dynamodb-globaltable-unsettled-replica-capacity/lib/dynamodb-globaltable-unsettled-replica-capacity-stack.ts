@@ -8,7 +8,8 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
  * the index. A failed update leaves `Replicas` unsettled; every later deploy
  * used to fail (and so did its rollback) with "The provisioned throughput for
  * the index byG will not change". The next successful deploys must settle it
- * and the deploy after that must plan no change.
+ * and the deploy after that must plan no change. go-to-k/cdkd#7462: `cdkd
+ * drift` must report a capacity changed out of band on the same table.
  *
  * covers: AWS::DynamoDB::GlobalTable
  *
