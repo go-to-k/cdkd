@@ -76,7 +76,9 @@ export function orderInPlaceRevertsAfterDependencies(
   // direct-only check misses an op that reaches another through one.
   const reach = opReach(ops, stateResources);
 
-  // Nodes are input positions; a logical id listed twice keeps both entries.
+  // Nodes are input positions. Edges aim at an id's FIRST position, the one
+  // the replay itself reads (`stepOneIds` in `replay-completed.ts`); a segment
+  // lists each logical id once, so a second position only keeps its place.
   const n = ops.length;
   const firstAt = new Map<string, number>();
   ops.forEach((op, at) => {

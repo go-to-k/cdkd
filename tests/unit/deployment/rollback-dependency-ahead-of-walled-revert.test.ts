@@ -197,12 +197,16 @@ describe('a dependency walled off from its dependent reverts ahead of it (#7535)
   });
 });
 
-// The class: over random graphs of unchanged, in-place and replaced records,
-// in any input order, the order holds every HARD pair (one op reaches the other
-// and they are not two in-place reverts: kept from the input) and every SOFT
-// pair (an in-place revert after the in-place reverts it reaches) that can
-// hold beside them: a soft pair left broken must be impossible, i.e. the hard
-// pairs plus the soft pairs the order keeps already put its op first.
+// The class: over random graphs of unchanged, in-place and replaced records
+// (some of them standalone inline policies, some with an old record whose
+// dependencies differ from the current one), in any completion order, the
+// whole step-1 plan holds every HARD pair (one op reaches the other through
+// either record and they are not an in-place revert and the in-place revert
+// its OLD record reaches: kept from the input), keeps every standalone inline
+// policy where it was against every other op (#4821), and holds every SOFT
+// pair (an in-place revert after the in-place reverts its old record reaches)
+// that can hold beside them: a soft pair left broken must be impossible, i.e.
+// the hard pairs plus the soft pairs the plan keeps already put its op first.
 describe('generated: every satisfiable dependency pair holds (#7535)', () => {
   function prng(seed: number): () => number {
     let s = seed >>> 0;
@@ -211,16 +215,24 @@ describe('generated: every satisfiable dependency pair holds (#7535)', () => {
       return s / 2 ** 32;
     };
   }
+  const POLICY_TYPE = 'AWS::IAM::RolePolicy';
 
   // Seed 414 of the first version's generator is the review's counterexample.
   const seeds = [414, ...Array.from({ length: 2000 }, (_, i) => i + 1)];
   for (const seed of seeds) {
     it(`seed ${seed}`, () => {
       const rand = prng(seed + 7535);
-      const n = 3 + Math.floor(rand() * 9);
+      const n = 3 + Math.floor(rand() * 12);
       const ids = Array.from({ length: n }, (_, i) => `R${i}`);
       const deps = new Map<string, string[]>(
         ids.map((id, i) => [id, ids.slice(0, i).filter(() => rand() < 0.35)])
+      );
+      // The old record's dependencies drift from the current ones for a few ids.
+      const prevDeps = new Map<string, string[]>(
+        ids.map((id, i) => [
+          id,
+          rand() < 0.2 ? ids.slice(0, i).filter(() => rand() < 0.35) : deps.get(id)!,
+        ])
       );
       const kind = new Map<string, 'none' | 'inplace' | 'replace'>(
         ids.map((id) => {
@@ -228,44 +240,69 @@ describe('generated: every satisfiable dependency pair holds (#7535)', () => {
           return [id, r < 0.3 ? 'none' : r < 0.75 ? 'inplace' : 'replace'];
         })
       );
+      const type = new Map<string, string>(
+        ids.map((id) => [id, rand() < 0.12 ? POLICY_TYPE : QUEUE])
+      );
       const resources: Record<string, ResourceState> = {};
       for (const id of ids) {
         const live = kind.get(id) === 'replace' ? `${id}-new` : id;
-        resources[id] = rec(live, QUEUE, { v: 'new' }, deps.get(id)!);
+        resources[id] = rec(live, type.get(id)!, { v: 'new' }, deps.get(id)!);
       }
-      // Forward completion follows the DAG; the replay starts from its reverse,
-      // or from any order an earlier reorder left.
-      const ops = ids
+      // Forward completion follows the DAG, or any order a parallel deploy
+      // could leave for unrelated ops.
+      const completed = ids
         .filter((id) => kind.get(id) !== 'none')
-        .map((id) => op(id, QUEUE, deps.get(id)!, kind.get(id) === 'replace'));
-      const input = [...ops].reverse();
+        .map((id) => {
+          const o = op(id, type.get(id)!, prevDeps.get(id)!, kind.get(id) === 'replace');
+          return o;
+        });
       if (seed % 3 === 0 && seed !== 414) {
-        for (let i = input.length - 1; i > 0; i--) {
+        for (let i = completed.length - 1; i > 0; i--) {
           const j = Math.floor(rand() * (i + 1));
-          [input[i], input[j]] = [input[j]!, input[i]!];
+          [completed[i], completed[j]] = [completed[j]!, completed[i]!];
         }
       }
-      const out = orderInPlaceRevertsAfterDependencies(input, resources).map((o) => o.logicalId);
-      expect([...out].sort()).toEqual(ops.map((o) => o.logicalId).sort());
+      const out = planRollback(completed, resources).map((i) => i.op.logicalId);
+      expect([...out].sort()).toEqual(completed.map((o) => o.logicalId).sort());
 
-      const reach = opReach(input, resources);
-      const inIds = input.map((o) => o.logicalId);
+      const input = [...completed].reverse().map((o) => o.logicalId);
+      const reach = opReach([...completed].reverse(), resources);
       const pos = (list: string[], id: string) => list.indexOf(id);
-      // first -> second edges the order must respect.
+      const isOp = (id: string) => kind.get(id) !== 'none';
+      // What an in-place revert's OLD record reaches through unchanged records.
+      const oldReach = (id: string): Set<string> => {
+        const found = new Set<string>();
+        const seen = new Set<string>();
+        const stack = [...prevDeps.get(id)!];
+        while (stack.length > 0) {
+          const next = stack.pop()!;
+          if (seen.has(next)) continue;
+          seen.add(next);
+          if (isOp(next)) found.add(next);
+          else stack.push(...deps.get(next)!);
+        }
+        return found;
+      };
       const edges: Array<[string, string]> = [];
       const soft: Array<[string, string]> = [];
-      for (const a of inIds) {
+      const keep = (a: string, b: string): [string, string] =>
+        pos(input, a) < pos(input, b) ? [a, b] : [b, a];
+      for (const a of input) {
         for (const b of reach(a)) {
-          if (kind.get(a) === 'inplace' && kind.get(b) === 'inplace') {
+          if (kind.get(a) === 'inplace' && kind.get(b) === 'inplace' && oldReach(a).has(b)) {
             soft.push([b, a]);
           } else {
-            const pair: [string, string] = pos(inIds, a) < pos(inIds, b) ? [a, b] : [b, a];
-            expect(pos(out, pair[0]), `hard ${pair.join('<')} in ${out.join(',')}`).toBeLessThan(
-              pos(out, pair[1])
-            );
-            edges.push(pair);
+            edges.push(keep(a, b));
           }
         }
+        if (type.get(a) === POLICY_TYPE) {
+          for (const b of input) if (b !== a) edges.push(keep(a, b));
+        }
+      }
+      for (const [first, second] of edges) {
+        expect(pos(out, first), `hard ${first}<${second} in ${out.join(',')}`).toBeLessThan(
+          pos(out, second)
+        );
       }
       const kept = soft.filter(([d, x]) => pos(out, d) < pos(out, x));
       const graph = [...edges, ...kept];
