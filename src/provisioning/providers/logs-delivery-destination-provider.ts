@@ -223,6 +223,7 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
         properties['DeliveryDestinationPolicy'] === undefined &&
         previousProperties['DeliveryDestinationPolicy'] !== undefined
       ) {
+        // Removed -> delete. CloudFormation resets it too (measured, #7506).
         try {
           await this.client.send(
             new DeleteDeliveryDestinationPolicyCommand({

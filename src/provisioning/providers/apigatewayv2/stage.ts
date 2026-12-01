@@ -340,7 +340,8 @@ export async function updateStage(
   // stage keeps its AccessLogSettings verbatim through an UpdateStage that
   // omits it. Both therefore have DEDICATED delete APIs, handled out-of-band
   // below exactly like CorsConfiguration on ::Api. CloudFormation RESETS both on
-  // removal (real CloudFormation A/B, #5004), so cdkd keeps the deletes.
+  // removal (real CloudFormation A/B, #5004; measured again, #7506), so cdkd
+  // keeps the deletes.
   if (
     properties['AccessLogSettings'] !== undefined &&
     !this.deepEqual(properties['AccessLogSettings'], previousProperties['AccessLogSettings'])
@@ -361,6 +362,7 @@ export async function updateStage(
   // Per-ROUTE-KEY removal: the map merges, so a key dropped from the
   // template (or the whole block removed) survives unless it is deleted by
   // name. Live-probed 2026-08-11: DeleteRouteSettings clears exactly one key.
+  // CloudFormation clears a dropped key too (measured, #7506).
   const droppedRouteSettingKeys = this.droppedKeys(
     properties['RouteSettings'],
     previousProperties['RouteSettings']

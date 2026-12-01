@@ -424,7 +424,7 @@ export async function updateApi(
     changed = true;
   }
   // CorsConfiguration: CloudFormation RESETS it on removal (real CloudFormation
-  // A/B, #5004), so cdkd keeps the reset. Set here on change; REMOVAL is handled
+  // A/B, #5004; measured again, #7506), so cdkd keeps the reset. Set here on change; REMOVAL is handled
   // out-of-band via DeleteCorsConfiguration below (an empty Cors in UpdateApi does not
   // clear it — live-probed #1160).
   if (

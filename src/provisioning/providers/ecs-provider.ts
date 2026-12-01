@@ -377,7 +377,8 @@ export class ECSProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     log: MaskedLogSinks,
     replayingState = false,
-    restoredObservedProperties?: Readonly<Record<string, unknown>>
+    restoredObservedProperties?: Readonly<Record<string, unknown>>,
+    desiredFromAwsReadback = false
   ): Promise<ResourceUpdateResult> {
     return updateCluster.call(
       this,
@@ -388,7 +389,8 @@ export class ECSProvider implements ResourceProvider {
       previousProperties,
       log,
       replayingState,
-      restoredObservedProperties
+      restoredObservedProperties,
+      desiredFromAwsReadback
     );
   }
 

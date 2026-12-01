@@ -383,7 +383,8 @@ export async function update(
     // would fail with `CodeVerificationFailedException` if the detach ran
     // after the code update. The ATTACH arm deliberately stays below the
     // code update for the mirror-image reason: enforcement should only be
-    // turned on once the newly-signed artifact is in place.
+    // turned on once the newly-signed artifact is in place. A removal
+    // detaches: CloudFormation resets it too (measured, #7506).
     const newCodeSigningConfigArn = properties['CodeSigningConfigArn'] as string | undefined;
     const prevCodeSigningConfigArn = previousProperties['CodeSigningConfigArn'] as
       | string
@@ -478,7 +479,8 @@ export async function update(
     // (`prev: number, next: undefined`) maps to DeleteFunctionConcurrency
     // so a user dropping the property from their template actually
     // un-throttles the function instead of silently leaving the old
-    // reserved value pinned. 0 is a meaningful value (zero concurrency
+    // reserved value pinned; CloudFormation resets it too (measured,
+    // #7506). 0 is a meaningful value (zero concurrency
     // = full throttle), so the gates use `!== undefined` / `!==` strict
     // compare.
     const newReservedConcurrentExecutions = properties['ReservedConcurrentExecutions'] as

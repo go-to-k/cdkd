@@ -641,6 +641,10 @@ const CLUSTER_CASE: TypeCase = {
       expectedSilent: {
         'update-remove:ClusterSettings':
           'kept on removal, as CloudFormation keeps it (ecs/cluster-task-definition.ts, #7505)',
+        // Removing the only setting leaves a declared [], which CloudFormation
+        // keeps live too.
+        'update-remove:ClusterSettings.0':
+          'a declared empty list is kept, as CloudFormation keeps it (ecs/cluster-task-definition.ts, #7506)',
         'update-remove:ServiceConnectDefaults':
           'kept on removal, as CloudFormation keeps it (ecs/cluster-task-definition.ts, #7505)',
         'update-remove:Configuration':

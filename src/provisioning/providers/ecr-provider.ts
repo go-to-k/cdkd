@@ -474,6 +474,7 @@ export class ECRProvider implements ResourceProvider {
           );
           this.logger.debug(`Updated lifecycle policy for ${physicalId}`);
         } else if (oldLifecycle?.LifecyclePolicyText) {
+          // Removed -> delete. CloudFormation resets it too (measured, #7506).
           try {
             await this.getClient().send(
               new DeleteLifecyclePolicyCommand({ repositoryName: physicalId })
@@ -501,6 +502,7 @@ export class ECRProvider implements ResourceProvider {
           );
           this.logger.debug(`Updated repository policy for ${physicalId}`);
         } else if (oldPolicy !== undefined && oldPolicy !== null && oldPolicy !== '') {
+          // Removed -> delete. CloudFormation resets it too (measured, #7506).
           try {
             await this.getClient().send(
               new DeleteRepositoryPolicyCommand({ repositoryName: physicalId })
