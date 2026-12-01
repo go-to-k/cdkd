@@ -252,6 +252,7 @@ gates:
       - "src/deployment/deploy-engine/create.ts"
       - "src/deployment/deploy-engine/deploy-flow.ts"
       - "src/deployment/deploy-engine/deploy-flow/journal-at-start.ts"
+      - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
       - "src/deployment/deploy-engine/deploy-flow/success-settle.ts"
       - "src/deployment/deploy-engine/execute.ts"
       - "src/deployment/deploy-engine/execute/force-quit-flush.ts"

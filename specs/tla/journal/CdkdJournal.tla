@@ -8,6 +8,7 @@
    tla-sync gate in .markgate.yml covers every one):
      src/deployment/deploy-engine/deploy-flow.ts
      src/deployment/deploy-engine/deploy-flow/journal-at-start.ts
+     src/deployment/deploy-engine/deploy-flow/no-change.ts
      src/deployment/deploy-engine/deploy-flow/success-settle.ts
      src/deployment/deploy-engine/execute.ts
      src/deployment/deploy-engine/execute/provision-node.ts
@@ -25,7 +26,7 @@
      src/types/state/superseded-journal-segments.ts
 
    Code map (main @ 664c27275, #7524's fix merged):
-     DeployStart   deploy-flow/journal-at-start.ts:113  journal is advisory; deploy proceeds;
+     DeployStart   deploy-flow/journal-at-start.ts:114  journal is advisory; deploy proceeds;
                    :126 records the segments read (journalSegmentsAtStart)
      LedgerPut     create-token-ledger.ts:24-34          `sent` recorded BEFORE the create
                    (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
@@ -56,7 +57,19 @@
    wrote it, 0 = never).  Replacement UPDATEs, nested stacks, failedOperations,
    the automatic (in-process) rollback and output failures are NOT modelled; only
    --no-rollback failures write segments.  A deploy chooses a non-empty subset of
-   Res to change (CREATE if unrecorded, else in-place UPDATE). *)
+   Res to change (CREATE if unrecorded, else in-place UPDATE).
+
+   Not modelled around #7524's fix (each named so a change there is reviewed
+   against this list):
+     J1 The journal read at start never fails.  When it does,
+        journal-at-start.ts:126 records nothing and the success keeps the old
+        stamp, so a kill before the journal delete leaves an UNSTAMPED stale
+        segment that `cdkd rollback` replays: #7529's own "known residual"
+        (two independent failures on one run).
+     J2 Nested stacks: a child's success never stamps (journal-at-start.ts:126).
+     J3 A no-change success, which stamps through its refresh save only when a
+        journal holds an unnamed segment (deploy-flow/no-change.ts:457): every
+        modelled deploy changes at least one resource. *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Res, MaxDeploys, MaxCrashes, MaxRollbacks,
@@ -188,7 +201,7 @@ SettleDelFail ==  \* settle.ts:282-302: journal survives; supersede ids not read
 \* (cli/commands/rollback/superseded-segments.ts:23, replay.ts:364).
 LoadOps(seg) == IF StampSuperseded /\ seg.ep \in sup THEN {} ELSE seg.ops
 
-RbStart ==        \* replay.ts:209, 651-653
+RbStart ==        \* replay.ts:209, 654
   /\ pc = "idle" /\ rbLeft > 0 /\ jr /= <<>>
   /\ rbLeft' = rbLeft - 1 /\ pc' = "rb"
   /\ rbSeg' = jr[Len(jr)].ep /\ rbOps' = LoadOps(jr[Len(jr)]) /\ rbPend' = NoOp
