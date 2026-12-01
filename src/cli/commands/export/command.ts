@@ -773,7 +773,6 @@ export async function exportCommand(
       // default if the user had deployed via plain CFn. See
       // injectDeletionPolicyForImport's docstring for the Retain-vs-Delete
       // rationale.
-      stopBeforeImport();
       // go-to-k/cdkd#7435: a custom resource phase 2 creates reads the
       // template's asset locations; publish there before the first change.
       if (phase2Creates.length > 0) {
@@ -796,6 +795,7 @@ export async function exportCommand(
             `default for resources without RemovalPolicy).`
         );
       }
+      // After the prompt and the asset publish, before the first CloudFormation change.
       stopBeforeImport();
       // go-to-k/cdkd#6705: the stack's own signal receiver holds the name until now.
       if (typeof state.signalReceiverStackId === 'string' && cfnStackName === resolvedStackName) {
