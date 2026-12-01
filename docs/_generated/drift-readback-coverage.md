@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **151** (without a readback, reported as `drift unknown`: **2**)
-- Handled properties classified: **1592**
-- Named on the readback path: **1449**
+- Handled properties classified: **1593**
+- Named on the readback path: **1450**
 - Declared unreadable by `getDriftUnknownPaths`: **119**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
@@ -188,7 +188,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Route53::HostedZone` | `Route53Provider` | DelegationSetId, HostedZoneConfig, HostedZoneFeatures, HostedZoneTags, Name, QueryLoggingConfig, VPCs |  |
 | `AWS::Route53::RecordSet` | `Route53Provider` | AliasTarget, AZAffinity, CidrRoutingConfig, Failover, GeoLocation, GeoProximityLocation, HealthCheckId, HostedZoneId, MultiValueAnswer, Name, Region, ResourceRecords, SetIdentifier, TTL, Type, Weight |  |
 | `AWS::Route53::RecordSetGroup` | `Route53Provider` | HostedZoneId, HostedZoneName, RecordSets |  |
-| `AWS::S3::Bucket` | `S3BucketProvider` | AbacStatus, AccelerateConfiguration, AnalyticsConfigurations, BucketEncryption, BucketName, CorsConfiguration, IntelligentTieringConfigurations, InventoryConfigurations, LifecycleConfiguration, LoggingConfiguration, MetadataConfiguration, MetricsConfigurations, NotificationConfiguration, ObjectLockConfiguration, ObjectLockEnabled, OwnershipControls, PublicAccessBlockConfiguration, ReplicationConfiguration, Tags, VersioningConfiguration, WebsiteConfiguration | BucketNamePrefix, BucketNamespace |
+| `AWS::S3::Bucket` | `S3BucketProvider` | AbacStatus, AccelerateConfiguration, AnalyticsConfigurations, BucketEncryption, BucketName, CorsConfiguration, DefaultStorageClass, IntelligentTieringConfigurations, InventoryConfigurations, LifecycleConfiguration, LoggingConfiguration, MetadataConfiguration, MetricsConfigurations, NotificationConfiguration, ObjectLockConfiguration, ObjectLockEnabled, OwnershipControls, PublicAccessBlockConfiguration, ReplicationConfiguration, Tags, VersioningConfiguration, WebsiteConfiguration | BucketNamePrefix, BucketNamespace |
 | `AWS::S3::BucketPolicy` | `S3BucketPolicyProvider` | Bucket, PolicyDocument |  |
 | `AWS::S3Express::DirectoryBucket` | `S3DirectoryBucketProvider` | BucketEncryption, BucketName, DataRedundancy, InventoryConfigurations, LifecycleConfiguration, MetricsConfigurations, Tags |  |
 | `AWS::S3Tables::Namespace` | `S3TablesProvider` | Namespace, TableBucketARN |  |

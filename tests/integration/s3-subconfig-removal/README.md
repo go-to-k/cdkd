@@ -20,6 +20,11 @@ of both properties, drift over each, and a re-add over the tables S3 kept, which
 warns and completes. It leaves three tables in the account's
 AWS managed `aws-s3` table bucket, which `verify.sh` deletes.
 
+The first bucket also declares `DefaultStorageClass` (go-to-k/cdkd#7461) and is
+asserted on the SDK route: drift over it declared and undeclared, and its reset
+on removal. `storage-class.mjs` reads and writes it through cdkd's own
+`@aws-sdk/client-s3`, since the AWS CLI may not model the API.
+
 ## Why the expectations are not uniform
 
 CloudFormation resets a removed property to its type default, but "the default"
@@ -33,6 +38,7 @@ below was pinned by a **live CloudFormation A/B** on this same template pair
 | `OwnershipControls` | deleted | `DeleteBucketOwnershipControls` |
 | `BucketEncryption` | reset to `AES256` | `DeleteBucketEncryption` |
 | `PublicAccessBlockConfiguration` | **kept** | **no call** — already at parity |
+| `DefaultStorageClass` (go-to-k/cdkd#7461) | reset to `STANDARD` | `PutBucketDefaultStorageClass(STANDARD)` |
 
 The `PublicAccessBlockConfiguration` row is the reason this fixture asserts a
 *negative*. In the provider source it looks identical to the other three, so

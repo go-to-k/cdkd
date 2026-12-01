@@ -1168,11 +1168,13 @@ describe('drift readback (go-to-k/cdkd#2762)', () => {
     expect(provider.getDriftAbsentMeansDefaultKeys(TYPE, {})).toEqual([
       'AbacStatus',
       'MetadataConfiguration',
+      'DefaultStorageClass',
     ]);
     expect(
       provider.getDriftAbsentMeansDefaultKeys(TYPE, {
         AbacStatus: 'Enabled',
         MetadataConfiguration: METADATA,
+        DefaultStorageClass: 'INTELLIGENT_TIERING',
       })
     ).toEqual([]);
     expect(provider.getDriftAbsentMeansDefaultKeys(TYPE, { AbacStatus: 'Disabled' })).toContain(

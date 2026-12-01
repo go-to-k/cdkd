@@ -1094,6 +1094,8 @@ const FULL: Bag = {
     { Key: 'tk2', Value: 'tv2' },
   ],
   OwnershipControls: { Rules: [{ ObjectOwnership: 'BucketOwnerEnforced' }] },
+  // go-to-k/cdkd#7461: a removal resets it with a `STANDARD` Put.
+  DefaultStorageClass: 'INTELLIGENT_TIERING',
   PublicAccessBlockConfiguration: {
     BlockPublicAcls: true,
     BlockPublicPolicy: true,

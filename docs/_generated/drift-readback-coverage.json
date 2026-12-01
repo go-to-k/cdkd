@@ -2,8 +2,8 @@
   "summary": {
     "types": 151,
     "noReadback": 2,
-    "properties": 1592,
-    "read": 1449,
+    "properties": 1593,
+    "read": 1450,
     "unknown": 119,
     "baseline": 24,
     "gap": 0,
@@ -6893,6 +6893,10 @@
         },
         {
           "property": "CorsConfiguration",
+          "status": "read"
+        },
+        {
+          "property": "DefaultStorageClass",
           "status": "read"
         },
         {

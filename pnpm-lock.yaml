@@ -317,8 +317,8 @@ importers:
         specifier: ^3.1178.0
         version: 3.1178.0
       '@aws-sdk/client-s3':
-        specifier: ^3.1178.0
-        version: 3.1178.0
+        specifier: ^3.1180.0
+        version: 3.1180.0
       '@aws-sdk/client-s3-control':
         specifier: ^3.1178.0
         version: 3.1178.0
@@ -360,7 +360,7 @@ importers:
         version: 3.972.99
       '@aws-sdk/lib-storage':
         specifier: ^3.1178.0
-        version: 3.1178.0(@aws-sdk/client-s3@3.1178.0)
+        version: 3.1178.0(@aws-sdk/client-s3@3.1180.0)
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1178.0
         version: 3.1178.0
@@ -775,8 +775,8 @@ packages:
     resolution: {integrity: sha512-unwMwTZ8OYLF1Ze0MYzpPtIYewFDlvSQc9DKV6VfZ1S2498FB7w7pmMlc2xaSJTFA/55Nrk4cjqOZlL+fGevIg==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-s3@3.1178.0':
-    resolution: {integrity: sha512-T71AGkyhQTx8l0Neb79dtM+3HOSIjIwWfPXWoNESeDF7oiJgRV2Hk5CCjDX5fK1LhPjwF3mtr653XDJB9TnHJQ==}
+  '@aws-sdk/client-s3@3.1180.0':
+    resolution: {integrity: sha512-74/DcPCDr/NpGRJHWla93haIwZsj2GXuDAE/4gXyTON64vISsjFsGWJSGdVkE10njSqmcK+Oas83Kg+/PMQJhA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-s3tables@3.1178.0':
@@ -5088,11 +5088,11 @@ snapshots:
       '@aws-cdk/cloud-assembly-api': 2.2.4(@aws-cdk/cloud-assembly-schema@55.6.0)
       '@aws-cdk/cloud-assembly-schema': 55.6.0
       '@aws-sdk/client-ecr': 3.1178.0
-      '@aws-sdk/client-s3': 3.1178.0
+      '@aws-sdk/client-s3': 3.1180.0
       '@aws-sdk/client-secrets-manager': 3.1178.0
       '@aws-sdk/client-sts': 3.1178.0
       '@aws-sdk/credential-providers': 3.1169.0
-      '@aws-sdk/lib-storage': 3.1178.0(@aws-sdk/client-s3@3.1178.0)
+      '@aws-sdk/lib-storage': 3.1178.0(@aws-sdk/client-s3@3.1180.0)
       '@smithy/config-resolver': 4.7.2
       '@smithy/node-config-provider': 4.6.2
       archiver: 7.0.1
@@ -5172,14 +5172,14 @@ snapshots:
       '@aws-sdk/client-kms': 3.1178.0
       '@aws-sdk/client-lambda': 3.1178.0
       '@aws-sdk/client-route-53': 3.1178.0
-      '@aws-sdk/client-s3': 3.1178.0
+      '@aws-sdk/client-s3': 3.1180.0
       '@aws-sdk/client-secrets-manager': 3.1178.0
       '@aws-sdk/client-sfn': 3.1178.0
       '@aws-sdk/client-ssm': 3.1178.0
       '@aws-sdk/client-sts': 3.1178.0
       '@aws-sdk/credential-providers': 3.1169.0
       '@aws-sdk/ec2-metadata-service': 3.1169.0
-      '@aws-sdk/lib-storage': 3.1178.0(@aws-sdk/client-s3@3.1178.0)
+      '@aws-sdk/lib-storage': 3.1178.0(@aws-sdk/client-s3@3.1180.0)
       '@smithy/middleware-endpoint': 4.7.2
       '@smithy/property-provider': 4.5.2
       '@smithy/shared-ini-file-loader': 4.7.2
@@ -5797,7 +5797,7 @@ snapshots:
       '@smithy/types': 4.20.0
       tslib: 2.8.1
 
-  '@aws-sdk/client-s3@3.1178.0':
+  '@aws-sdk/client-s3@3.1180.0':
     dependencies:
       '@aws-sdk/checksums': 3.1002.7
       '@aws-sdk/core': 3.981.2
@@ -6157,9 +6157,9 @@ snapshots:
       mnemonist: 0.38.3
       tslib: 2.8.1
 
-  '@aws-sdk/lib-storage@3.1178.0(@aws-sdk/client-s3@3.1178.0)':
+  '@aws-sdk/lib-storage@3.1178.0(@aws-sdk/client-s3@3.1180.0)':
     dependencies:
-      '@aws-sdk/client-s3': 3.1178.0
+      '@aws-sdk/client-s3': 3.1180.0
       '@smithy/core': 3.41.1
       '@smithy/types': 4.20.0
       buffer: 5.6.0
@@ -8139,7 +8139,7 @@ snapshots:
       '@aws-sdk/client-iam': 3.1178.0
       '@aws-sdk/client-kinesis': 3.1178.0
       '@aws-sdk/client-lambda': 3.1178.0
-      '@aws-sdk/client-s3': 3.1178.0
+      '@aws-sdk/client-s3': 3.1180.0
       '@aws-sdk/client-secrets-manager': 3.1178.0
       '@aws-sdk/client-sfn': 3.1178.0
       '@aws-sdk/client-sns': 3.1178.0

@@ -1,8 +1,8 @@
 {
   "summary": {
     "types": 151,
-    "properties": 1589,
-    "update": 1157,
+    "properties": 1590,
+    "update": 1158,
     "replacement": 411,
     "allowListed": 21,
     "gap": 0,
@@ -7276,6 +7276,10 @@
         },
         {
           "property": "CorsConfiguration",
+          "status": "update"
+        },
+        {
+          "property": "DefaultStorageClass",
           "status": "update"
         },
         {
