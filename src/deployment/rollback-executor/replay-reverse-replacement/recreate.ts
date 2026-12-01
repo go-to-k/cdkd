@@ -31,7 +31,7 @@ import {
   describedPhysicalIdPointer,
   collisionLine,
 } from '../messages.js';
-import { createWithRollbackRetry } from '../replay-retry.js';
+import { createWithRollbackRetry, deleteWithRollbackRetry } from '../replay-retry.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { deleteMarkedRecreate, embeddedFailureText, stampRedacted } from './failures.js';
@@ -84,39 +84,47 @@ export async function recreateOldResource(
       op.provisionedBy
     );
     const deleteNewFirstRoute = resolveNewDeleteRoute();
-    const deleteNewFirst = await withReplayDeletePrinting(s, () =>
-      deleteNewFirstRoute.provider.delete(
-        op.logicalId,
-        current.physicalId,
-        op.resourceType,
-        current.properties,
-        {
-          expectedRegion: ctx.region,
-          maskStackSecretNames: replayStackMask(s), // #6772: printing only
-          ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
-          ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-          deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-          // go-to-k/cdkd#6770: both routes free the name the old copy is
-          // re-created under, while the stack's own profile or membership
-          // still holds it.
-          stackHoldersStillAttached: true,
-          // go-to-k/cdkd#6655: never the deleted old resource's dead id.
-          recordedAttributes: newCopyDeleteAttributes(
-            op.resourceType,
-            current.attributes,
-            op.oldDeletedBeforeCreate,
-            op.previousState?.attributes
-          ),
-          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-          // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
-          recordedNoEchoLeaves: current.noEchoLeaves,
-          // go-to-k/cdkd#6309: a custom resource's Delete payload types.
-          recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-          recordedCustomResourceStackId: current.customResourceStackId, // #7400
-          // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
-          maskSecrets: mask,
-        }
-      )
+    // go-to-k/cdkd#7532: retried as the deploy's delete is.
+    const sendDeleteNewFirst = () =>
+      withReplayDeletePrinting(s, () =>
+        deleteNewFirstRoute.provider.delete(
+          op.logicalId,
+          current.physicalId,
+          op.resourceType,
+          current.properties,
+          {
+            expectedRegion: ctx.region,
+            maskStackSecretNames: replayStackMask(s), // #6772: printing only
+            ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
+            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+            // go-to-k/cdkd#6770: both routes free the name the old copy is
+            // re-created under, while the stack's own profile or membership
+            // still holds it.
+            stackHoldersStillAttached: true,
+            // go-to-k/cdkd#6655: never the deleted old resource's dead id.
+            recordedAttributes: newCopyDeleteAttributes(
+              op.resourceType,
+              current.attributes,
+              op.oldDeletedBeforeCreate,
+              op.previousState?.attributes
+            ),
+            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+            // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
+            recordedNoEchoLeaves: current.noEchoLeaves,
+            // go-to-k/cdkd#6309: a custom resource's Delete payload types.
+            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+            recordedCustomResourceStackId: current.customResourceStackId, // #7400
+            // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
+            maskSecrets: mask,
+          }
+        )
+      );
+    const deleteNewFirst = await deleteWithRollbackRetry(
+      deleteNewFirstRoute.provider,
+      sendDeleteNewFirst,
+      op.logicalId,
+      s
     );
     // Issue #1762: this delete exists to make room for the re-create, so a
     // skip means the re-create below collides — fail the op now, with the

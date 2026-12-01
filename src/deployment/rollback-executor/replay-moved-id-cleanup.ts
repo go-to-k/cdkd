@@ -25,6 +25,7 @@ import {
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import { replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
+import { deleteWithRollbackRetry } from './replay-retry.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
@@ -287,32 +288,40 @@ export async function runMovedIdCleanups(
     }
     let deleted = false;
     try {
-      const outcome = await withReplayDeletePrinting(
-        {
-          ctx,
-          op: { logicalId, changeType: 'UPDATE', resourceType: sent.resourceType },
-          secrets: entry.secrets,
-        },
-        () =>
-          entry.provider.delete(logicalId, sent.physicalId, sent.resourceType, sent.properties, {
-            expectedRegion: ctx.region,
-            maskStackSecretNames: replayStackMask({
-              ctx,
-              op: { logicalId },
-              secrets: entry.secrets,
-            }),
-            deletionPolicy: replacementDeletePolicy(sent.updateReplacePolicy),
-            recordedAttributes: sent.attributes,
-            recordedCreateOnlyDrops: sent.acceptedCreateOnlyDrops,
-            // go-to-k/cdkd#4043: a custom resource's delete skips, never
-            // sends, a payload still holding a NoEcho mask.
-            recordedNoEchoLeaves: sent.noEchoLeaves,
-            // go-to-k/cdkd#6309: a custom resource's Delete payload types.
-            recordedTypedPayloadLeaves: sent.typedPayloadLeaves,
-            recordedCustomResourceStackId: sent.customResourceStackId, // #7400
-            maskSecrets: mask,
-          })
-      );
+      // go-to-k/cdkd#7532: retried as the deploy's delete is.
+      const sendOutcome = () =>
+        withReplayDeletePrinting(
+          {
+            ctx,
+            op: { logicalId, changeType: 'UPDATE', resourceType: sent.resourceType },
+            secrets: entry.secrets,
+          },
+          () =>
+            entry.provider.delete(logicalId, sent.physicalId, sent.resourceType, sent.properties, {
+              expectedRegion: ctx.region,
+              maskStackSecretNames: replayStackMask({
+                ctx,
+                op: { logicalId },
+                secrets: entry.secrets,
+              }),
+              deletionPolicy: replacementDeletePolicy(sent.updateReplacePolicy),
+              recordedAttributes: sent.attributes,
+              recordedCreateOnlyDrops: sent.acceptedCreateOnlyDrops,
+              // go-to-k/cdkd#4043: a custom resource's delete skips, never
+              // sends, a payload still holding a NoEcho mask.
+              recordedNoEchoLeaves: sent.noEchoLeaves,
+              // go-to-k/cdkd#6309: a custom resource's Delete payload types.
+              recordedTypedPayloadLeaves: sent.typedPayloadLeaves,
+              recordedCustomResourceStackId: sent.customResourceStackId, // #7400
+              maskSecrets: mask,
+            })
+        );
+      const outcome = await deleteWithRollbackRetry(entry.provider, sendOutcome, logicalId, {
+        logger,
+        // The queue reads an interrupt once, before it runs (`interrupted`).
+        isInterrupted: undefined,
+        mask,
+      });
       throwIfDeleteSkipped(
         outcome,
         logicalId,

@@ -109,6 +109,31 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
         },
       ])
     ),
+    // #7515's force / skip-in-use / pending-window rows.
+    'AWS::CodeBuild::ReportGroup DeleteReports': {
+      declared: [{ DeleteReports: true }, { DeleteReports: 'true' }],
+      undeclared: [{ DeleteReports: false }, { DeleteReports: 'false' }],
+    },
+    'AWS::AppConfig::ConfigurationProfile DeletionProtectionCheck': {
+      declared: [{ DeletionProtectionCheck: 'BYPASS' }, { DeletionProtectionCheck: 'APPLY' }],
+      undeclared: [{ DeletionProtectionCheck: 'ACCOUNT_DEFAULT' }],
+    },
+    'AWS::KMS::ReplicaKey PendingWindowInDays': {
+      declared: [{ PendingWindowInDays: 7 }, { PendingWindowInDays: '30' }],
+      undeclared: [{ PendingWindowInDays: 6 }, { PendingWindowInDays: true }],
+    },
+    'AWS::Location::APIKey ForceDelete': {
+      declared: [{ ForceDelete: true }, { ForceDelete: 'true' }],
+      undeclared: [{ ForceDelete: false }],
+    },
+    'AWS::EKS::Addon PreserveOnDelete': {
+      declared: [{ PreserveOnDelete: true }, { PreserveOnDelete: 'true' }],
+      undeclared: [{ PreserveOnDelete: false }],
+    },
+    'AWS::Bedrock::Agent SkipResourceInUseCheckOnDelete': {
+      declared: [{ SkipResourceInUseCheckOnDelete: true }],
+      undeclared: [{ SkipResourceInUseCheckOnDelete: false }],
+    },
     // The period rides the name's delete and means nothing without it.
     'AWS::RedshiftServerless::Namespace FinalSnapshotRetentionPeriod': {
       declared: [{ FinalSnapshotName: 'final-1', FinalSnapshotRetentionPeriod: 7 }],

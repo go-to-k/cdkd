@@ -726,8 +726,9 @@ const OTHER_TRANSIENT_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   // is being torn down in the same destroy run). This is a transient
   // state-lifecycle lock that clears on its own within seconds-to-a-minute
   // — a manual `cdkd destroy` re-run deletes it cleanly. Match the message
-  // substring so the retry fires on both destroy paths (deploy-engine's
-  // delete loop and destroy-runner's). Confirmed by the multi-resource
+  // substring so the retry fires on every delete path (deploy-engine's
+  // delete loop, destroy-runner's, and the rollback replay's,
+  // go-to-k/cdkd#7532). Confirmed by the multi-resource
   // real-AWS regression sweep (2026-06-02). Matched by message (not the
   // bare `ResourceInUseException` name) to stay specific to the "in use"
   // teardown lock and avoid retrying unrelated create-already-exists

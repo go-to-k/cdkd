@@ -91,7 +91,7 @@ function ctxWith(
 }
 
 describe('failed-CREATE orphan delete under --remove-protection (go-to-k/cdkd#4678)', () => {
-  it('forwards removeProtection to the delete, as its single and final attempt', async () => {
+  it('forwards removeProtection to the delete, its first attempt scoped as not final', async () => {
     const { del, seen } = recordingDelete();
     const result = await replayFailedOperations(
       [orphan()],
@@ -102,9 +102,11 @@ describe('failed-CREATE orphan delete under --remove-protection (go-to-k/cdkd#46
     );
     expect(del).toHaveBeenCalledOnce();
     expect(seen[0]!.context['removeProtection']).toBe(true);
-    // No outer loop re-enters this delete: a retryable refusal is the last
-    // one, so a protection flip is compensated rather than left off.
-    expect(seen[0]!.throttleTerminal).toBe(true);
+    // go-to-k/cdkd#7532: the delete is retried as destroy's is, so a retryable
+    // refusal on the first attempt is re-entered, and the compensation leaves
+    // the guard to the attempt that ends the delete (the last one is final:
+    // `rollback-delete-retry-7532.test.ts`).
+    expect(seen[0]!.throttleTerminal).toBe(false);
     expect(result.failures).toBe(0);
     expect(result.remainingFailedOps).toEqual([]);
   });

@@ -27,7 +27,7 @@ import {
   maskedRollbackEventError,
   retainedSurvivorId,
 } from '../messages.js';
-import { recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
+import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import type { SupersededResourceRecord } from '../../../types/state.js';
@@ -397,41 +397,49 @@ export async function finishReverseReplacement(
           op.provisionedBy
         );
         const deleteNewAfterRecreateRoute = resolveNewDeleteRoute();
-        const deleteNewAfterRecreate = await withReplayDeletePrinting(s, () =>
-          deleteNewAfterRecreateRoute.provider.delete(
-            op.logicalId,
-            current.physicalId,
-            op.resourceType,
-            current.properties,
-            {
-              expectedRegion: ctx.region,
-              maskStackSecretNames: replayStackMask(s), // #6772: printing only
-              // go-to-k/cdkd#6770 / #6808: the new copy is the rolled-back
-              // run's, so the holders the records or journal name are its.
-              stackHoldersStillAttached: true,
-              ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
-              ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-              deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-              // go-to-k/cdkd#6655: never the deleted old resource's dead id. Reached
-              // for a delete-first op only when its delete-first route is blocked
-              // (`deleteFirstBlocker`); the record then names the new copy, whose id
-              // its create recorded, so the dead-id arm is a guard that cannot fire.
-              recordedAttributes: newCopyDeleteAttributes(
-                op.resourceType,
-                current.attributes,
-                op.oldDeletedBeforeCreate,
-                op.previousState?.attributes
-              ),
-              recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-              // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
-              recordedNoEchoLeaves: current.noEchoLeaves,
-              // go-to-k/cdkd#6309: a custom resource's Delete payload types.
-              recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-              recordedCustomResourceStackId: current.customResourceStackId, // #7400
-              // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
-              maskSecrets: mask,
-            }
-          )
+        // go-to-k/cdkd#7532: retried as the deploy's delete is.
+        const sendDeleteNewAfterRecreate = () =>
+          withReplayDeletePrinting(s, () =>
+            deleteNewAfterRecreateRoute.provider.delete(
+              op.logicalId,
+              current.physicalId,
+              op.resourceType,
+              current.properties,
+              {
+                expectedRegion: ctx.region,
+                maskStackSecretNames: replayStackMask(s), // #6772: printing only
+                // go-to-k/cdkd#6770 / #6808: the new copy is the rolled-back
+                // run's, so the holders the records or journal name are its.
+                stackHoldersStillAttached: true,
+                ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
+                ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+                deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+                // go-to-k/cdkd#6655: never the deleted old resource's dead id. Reached
+                // for a delete-first op only when its delete-first route is blocked
+                // (`deleteFirstBlocker`); the record then names the new copy, whose id
+                // its create recorded, so the dead-id arm is a guard that cannot fire.
+                recordedAttributes: newCopyDeleteAttributes(
+                  op.resourceType,
+                  current.attributes,
+                  op.oldDeletedBeforeCreate,
+                  op.previousState?.attributes
+                ),
+                recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+                // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
+                recordedNoEchoLeaves: current.noEchoLeaves,
+                // go-to-k/cdkd#6309: a custom resource's Delete payload types.
+                recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+                recordedCustomResourceStackId: current.customResourceStackId, // #7400
+                // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
+                maskSecrets: mask,
+              }
+            )
+          );
+        const deleteNewAfterRecreate = await deleteWithRollbackRetry(
+          deleteNewAfterRecreateRoute.provider,
+          sendDeleteNewAfterRecreate,
+          op.logicalId,
+          s
         );
         // Issue #1762: the old resource is already re-created and state
         // already points at it, so the site's existing policy for a
