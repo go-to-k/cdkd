@@ -1,0 +1,173 @@
+import { type Parameter } from '@aws-sdk/client-cloudformation';
+import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { type LockManager } from '../../../state/lock-manager.js';
+import {
+  forceQuitRecoveryClause,
+  type LockRecoveryContext,
+} from '../../../state/lock-contention-message.js';
+import { type AwsClients } from '../../../utils/aws-clients.js';
+import { getLogger } from '../../../utils/logger.js';
+import { type TemplateFormat } from '../../yaml-cfn.js';
+import { executeUpdateChangeSet, type ChangeSetUploadOpts } from './changeset.js';
+import { watchPutBackInterrupt, type PutBackInterruptWatch } from './interrupt-put-back.js';
+import {
+  phase2DoneLine,
+  phase2FailureError,
+  preDeleteFailureError,
+  putBackPreDeleted,
+  singleStackForceQuitRecovery,
+} from './phase2-recovery.js';
+import { type RecreateBeforePhase2Entry } from './plan-types.js';
+import { PRE_DELETE_HANDLERS, deletesBeforePhase2, preDeleteStepLine } from './pre-delete.js';
+import { type PreDeleteJournal } from './pre-delete-restore.js';
+import { plainOrNotShown, preDeletedLine } from './render.js';
+
+/**
+ * The single-stack export after its phase-1 IMPORT: the pre-delete of the
+ * IMPORT-unsupported resources, then the phase-2 UPDATE. A failure puts back
+ * what the pre-delete removed (go-to-k/cdkd#7435), and so does an interrupt
+ * (Ctrl-C / SIGTERM) landing in between (go-to-k/cdkd#7451).
+ *
+ * An interrupt never stops a pre-delete mid-entry (its delete could land after
+ * the put-back); it is acted on before the next entry, and before the UPDATE is
+ * executed. Once the UPDATE was executed, CloudFormation goes on with it whatever
+ * cdkd does: cdkd neither cancels it (that rolls back a phase 2 which may be
+ * about to complete) nor puts the policies back at once (the rollback of a phase
+ * 2 that fails later deletes the policies under the same names); it waits until
+ * the stack settles, and puts them back unless phase 2 completed, as after a
+ * failure. A second signal exits at once.
+ */
+export async function runSingleStackPreDeleteAndPhase2(args: {
+  cfnClient: AwsClients['cloudFormation'];
+  cfnStackName: string;
+  recreate: readonly RecreateBeforePhase2Entry[];
+  phase2Creates: number;
+  runsPhase2: boolean;
+  phase2Template: () => Record<string, unknown>;
+  cfnParameters: Parameter[];
+  templateFormat: TemplateFormat;
+  uploadOpts: ChangeSetUploadOpts;
+  orphan: { note: string; command: string };
+  lock: {
+    manager: Pick<LockManager, 'releaseLock'>;
+    stackName: string;
+    region: string;
+    recovery: LockRecoveryContext;
+  };
+}): Promise<void> {
+  const logger = getLogger();
+  const { recreate, cfnStackName, orphan } = args;
+  const preDeleted: PreDeleteJournal = [];
+  // Set right before the ExecuteChangeSet request (a closure writes it).
+  const progress = { phase2Sent: false };
+  // Armed only when something is removed or replaced: with nothing to put
+  // back an interrupt keeps Node's default exit.
+  const watch: PutBackInterruptWatch | undefined =
+    recreate.length > 0
+      ? watchPutBackInterrupt({
+          journal: preDeleted,
+          forceQuit: () =>
+            singleStackForceQuitRecovery({
+              cfnStackName,
+              phase2Sent: progress.phase2Sent,
+              recreate,
+              orphan,
+            }) +
+            `${forceQuitRecoveryClause(args.lock.stackName, args.lock.region, args.lock.recovery).trimStart()}\n`,
+          releaseLocks: () => {
+            void args.lock.manager
+              .releaseLock(args.lock.stackName, args.lock.region)
+              .catch(() => undefined);
+          },
+        })
+      : undefined;
+  const interruptedError = async (): Promise<Error> => {
+    const putBack = await putBackPreDeleted({
+      journal: preDeleted,
+      recreate,
+      ...(progress.phase2Sent && { stack: { cfnClient: args.cfnClient, cfnStackName } }),
+    });
+    return phase2FailureError({
+      err: new Error('interrupted'),
+      cfnStackName,
+      phase2Creates: args.phase2Creates,
+      recreate,
+      putBack,
+      orphan,
+      interrupted: { phase2Sent: progress.phase2Sent },
+    });
+  };
+  try {
+    // Pre-delete IMPORT-unsupported resources: phase 1 left them out because
+    // AWS rejects them in IMPORT changesets, and phase 2's CREATE of each
+    // would collide with the still-existing AWS-side one. A failure here is
+    // fatal; cdkd state is intact (the lock is released in the caller).
+    for (const entry of recreate) {
+      if (watch?.interrupted()) throw await interruptedError();
+      const handler = PRE_DELETE_HANDLERS[entry.resourceType];
+      if (!handler) {
+        throw new Error(
+          `No pre-delete handler registered for ${plainOrNotShown(entry.resourceType)} ` +
+            `(${plainOrNotShown(entry.logicalId)}). This is a cdkd bug — the resource is in ` +
+            `IMPORT_UNSUPPORTED_RECREATABLE_TYPES but lacks a PRE_DELETE_HANDLERS entry. ` +
+            `Phase 1 IMPORT already succeeded; cdkd state is intact. To recover, ` +
+            `delete the AWS resource manually and run the phase 2 UPDATE.`
+        );
+      }
+      logger.info(preDeleteStepLine(entry));
+      try {
+        await handler(entry, preDeleted);
+        logger.info(
+          `  ${preDeletedLine(displayPhysicalId(entry.resourceType, entry.physicalId), !deletesBeforePhase2(entry.resourceType))}`
+        );
+      } catch (err) {
+        // go-to-k/cdkd#7435: what an earlier entry removed goes back first.
+        const putBack = await putBackPreDeleted({ journal: preDeleted, recreate });
+        throw preDeleteFailureError({ entry, err, cfnStackName, recreate, putBack, orphan });
+      }
+    }
+    // An interrupt during the last pre-delete is acted on by the UPDATE's
+    // own first check (phase 2 always runs when something was pre-deleted).
+
+    // Phase 2: UPDATE changeset with the full template: the non-importable
+    // resources, and what phase 1 left out (`Outputs`, go-to-k/cdkd#7436).
+    if (!args.runsPhase2) return;
+    try {
+      await executeUpdateChangeSet(
+        args.cfnClient,
+        cfnStackName,
+        args.phase2Template(),
+        args.cfnParameters,
+        args.templateFormat,
+        args.uploadOpts,
+        {
+          ...(watch && { abortSignal: watch.signal }),
+          onExecuteSent: () => {
+            progress.phase2Sent = true;
+          },
+        }
+      );
+      logger.info(phase2DoneLine(args.phase2Creates, recreate.length));
+    } catch (err) {
+      if (watch?.interrupted()) throw await interruptedError();
+      // go-to-k/cdkd#7435: the inline policies removed above go back once
+      // CloudFormation's rollback of the UPDATE has ended. A failure before the
+      // UPDATE was executed changed nothing on the stack, so nothing to wait for.
+      const putBack = await putBackPreDeleted({
+        journal: preDeleted,
+        recreate,
+        ...(progress.phase2Sent && { stack: { cfnClient: args.cfnClient, cfnStackName } }),
+      });
+      throw phase2FailureError({
+        err,
+        cfnStackName,
+        phase2Creates: args.phase2Creates,
+        recreate,
+        putBack,
+        orphan,
+      });
+    }
+  } finally {
+    watch?.dispose();
+  }
+}

@@ -3,7 +3,10 @@ import { type AwsClients } from '../../../utils/aws-clients.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displayAwsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
-import { phase2RetryCommand } from './command-helpers.js';
+import { pasteableCommand } from '../../../utils/pasteable-command.js';
+import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js';
+import { awsStackNameArg, phase2RetryCommand } from './command-helpers.js';
+import { ExportInterruptedError } from './interrupt-put-back.js';
 import { type RecreateBeforePhase2Entry } from './plan-types.js';
 import { preDeleteManualCommands } from './pre-delete.js';
 import {
@@ -207,6 +210,61 @@ export function phase2DoneLine(creates: number, recreates: number): string {
     : "✓ Phase 2: the stack's Outputs and the rest of the synthesized template applied.";
 }
 
+/** Every journaled attachment, for a message: `X on role R, the policy of queue Q`. */
+export function describeJournal(journal: PreDeleteJournal): string {
+  return journal.map(attachment).join(', ');
+}
+
+/**
+ * What a force-quit between the pre-delete and the end of phase 2 leaves to
+ * do on one stack (go-to-k/cdkd#7451): the second signal exits without the
+ * put-back, so the policies may be removed, and running phase 2 by hand
+ * re-CREATEs them from the template. Each line ends in a newline.
+ */
+export function forceQuitPhase2Lines(args: {
+  cfnStackName: string;
+  phase2Sent: boolean;
+  recreate: readonly RecreateBeforePhase2Entry[];
+}): string {
+  const { recreate } = args;
+  const status = pasteableCommand(withPasteableAwsProfile('aws cloudformation describe-stacks'), [
+    awsStackNameArg(args.cfnStackName),
+    { literal: "--query 'Stacks[0].StackStatus'" },
+  ]).command;
+  return (
+    `cdkd state is UNCHANGED; DO NOT run \`cdkd deploy\` against ` +
+    `${quotedOrNotShown(args.cfnStackName)}.\n` +
+    (args.phase2Sent
+      ? `Phase 2's UPDATE was submitted, and CloudFormation goes on with it. Wait until the ` +
+        `stack is no longer *_IN_PROGRESS:\n  ${status}\n` +
+        `If it is UPDATE_COMPLETE, phase 2 re-created the policies: skip the UPDATE below.\n`
+      : `Phase 2 was not started.\n`) +
+    `Run the phase-2 UPDATE by hand with the full synth template; it re-creates the policies` +
+    (recreate.some((r) => r.resourceType === 'AWS::IAM::Policy')
+      ? `. Delete the inline policies right before it (a NoSuchEntity answer means one is ` +
+        `already gone):\n` +
+        preDeleteManualCommands(recreate)
+          .map((line) => `  ${line}\n`)
+          .join('')
+      : `:\n`) +
+    `  ${phase2RetryCommand(args.cfnStackName)}\n`
+  );
+}
+
+/** The single-stack export's force-quit recovery: {@link forceQuitPhase2Lines}, then the record clean-up. */
+export function singleStackForceQuitRecovery(args: {
+  cfnStackName: string;
+  phase2Sent: boolean;
+  recreate: readonly RecreateBeforePhase2Entry[];
+  orphan: { note: string; command: string };
+}): string {
+  return (
+    forceQuitPhase2Lines(args) +
+    `Once phase 2 succeeds, clean up cdkd's stale state record.${args.orphan.note}\n` +
+    `Run: ${args.orphan.command}\n`
+  );
+}
+
 /** The single-stack export's error for a failed phase-2 UPDATE. */
 export function phase2FailureError(args: {
   err: unknown;
@@ -215,20 +273,33 @@ export function phase2FailureError(args: {
   recreate: readonly RecreateBeforePhase2Entry[];
   putBack: PutBackResult;
   orphan: { note: string; command: string };
+  /**
+   * go-to-k/cdkd#7451: the export stopped on an interrupt rather than a
+   * failure; `phase2Sent` once the UPDATE may have been executed.
+   */
+  interrupted?: { phase2Sent: boolean };
 }): Error {
-  const { recreate, orphan } = args;
+  const { recreate, orphan, interrupted } = args;
   const msg = describeAwsFailure(args.err).detail;
   const phase2Count = args.phase2Creates + recreate.length;
+  const hasInline = recreate.some((r) => r.resourceType === 'AWS::IAM::Policy');
   // Only an inline IAM policy is deleted again before a re-run: a queue's or
   // topic's policy is overwritten by phase 2's CREATE (go-to-k/cdkd#7437).
+  // Interrupted before the UPDATE ran, each inline policy is attached again
+  // (never deleted, or put back), whatever the put-back count.
   const deleteFirst =
-    args.putBack.restored > 0 && recreate.some((r) => r.resourceType === 'AWS::IAM::Policy');
+    hasInline &&
+    (args.putBack.restored > 0 || (interrupted !== undefined && !interrupted.phase2Sent));
+  const make = (text: string): Error =>
+    interrupted ? new ExportInterruptedError(text) : new Error(text);
   if (args.putBack.phase2Completed) {
     // The waiter gave up (or a call failed) after the UPDATE was accepted, and
     // it completed: nothing is left to re-run.
-    return new Error(
-      `Phase 1 (IMPORT) succeeded; waiting for phase 2 (UPDATE) failed: ` +
-        `${displayAwsMessage(msg)}\n\n` +
+    return make(
+      (interrupted
+        ? `Phase 1 (IMPORT) succeeded; interrupted while waiting for phase 2 (UPDATE).\n\n`
+        : `Phase 1 (IMPORT) succeeded; waiting for phase 2 (UPDATE) failed: ` +
+          `${displayAwsMessage(msg)}\n\n`) +
         `CloudFormation reports ${quotedOrNotShown(args.cfnStackName)} UPDATE_COMPLETE: phase 2 ` +
         `completed, and the stack holds every resource. cdkd state is UNCHANGED; DO NOT run ` +
         `\`cdkd deploy\` against this stack. Finish by cleaning up cdkd's stale state ` +
@@ -244,23 +315,42 @@ export function phase2FailureError(args: {
         `Custom Resource(s) + ${recreate.length} IMPORT-unsupported)`
       : `holds every resource, but not yet the template's Outputs (nor the rest of what ` +
         `phase 1 leaves out, such as the CDK metadata)`;
-  return new Error(
-    `Phase 1 (IMPORT) succeeded; phase 2 (UPDATE) failed: ${displayAwsMessage(msg)}\n\n` +
-      `The CloudFormation stack ${quotedOrNotShown(args.cfnStackName)} now ${missing}. ` +
-      `cdkd state is UNCHANGED so you can inspect what's in it, but DO NOT run ` +
-      `\`cdkd deploy\` against this stack (the imported resources are now ` +
-      `CFn-managed). To recover:\n` +
-      args.putBack.text +
-      `  1. Fix the failure cause${phase2Count > 0 ? ' (typically an onCreate Lambda error)' : ''}.\n` +
-      `  2. Re-run the phase 2 UPDATE manually with the full synth template` +
+  const headline = !interrupted
+    ? `Phase 1 (IMPORT) succeeded; phase 2 (UPDATE) failed: ${displayAwsMessage(msg)}\n\n`
+    : interrupted.phase2Sent
+      ? `Phase 1 (IMPORT) succeeded; interrupted during phase 2 (UPDATE), which CloudFormation ` +
+        `did not complete.\n\n`
+      : `Phase 1 (IMPORT) succeeded; interrupted before phase 2 (UPDATE) was executed.\n\n`;
+  const steps = [
+    ...(interrupted
+      ? []
+      : [
+          `Fix the failure cause${phase2Count > 0 ? ' (typically an onCreate Lambda error)' : ''}.\n`,
+        ]),
+    `${interrupted && !interrupted.phase2Sent ? 'Run' : 'Re-run'} the phase 2 UPDATE manually ` +
+      `with the full synth template` +
       (deleteFirst
-        ? `, right after deleting the inline policies cdkd put back:\n` +
+        ? `, right after deleting the inline policies ` +
+          `${args.putBack.restored > 0 ? 'cdkd put back' : '(each is attached again)'}:\n` +
           preDeleteManualCommands(recreate)
             .map((line) => `       ${line}\n`)
             .join('')
         : ':\n') +
-      `       ${phase2RetryCommand(args.cfnStackName)}\n` +
-      `  3. Once phase 2 succeeds, clean up cdkd's stale state record.${orphan.note}\n` +
-      `     Run: ${orphan.command}`
+      `       ${phase2RetryCommand(args.cfnStackName)}\n`,
+    `Once phase 2 succeeds, clean up cdkd's stale state record.${orphan.note}\n` +
+      `     Run: ${orphan.command}`,
+  ];
+  return make(
+    headline +
+      `The CloudFormation stack ${quotedOrNotShown(args.cfnStackName)} now ${missing}. ` +
+      `cdkd state is UNCHANGED so you can inspect what's in it, but DO NOT run ` +
+      `\`cdkd deploy\` against this stack (the imported resources are now ` +
+      `CFn-managed). ` +
+      (interrupted
+        ? `Re-running \`cdkd export\` does NOT work — the existing-stack check rejects it. `
+        : '') +
+      `To recover:\n` +
+      args.putBack.text +
+      steps.map((step, n) => `  ${n + 1}. ${step}`).join('')
   );
 }

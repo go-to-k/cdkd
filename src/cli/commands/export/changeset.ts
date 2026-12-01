@@ -577,9 +577,21 @@ export async function executeUpdateChangeSet(
   template: Record<string, unknown>,
   parameters: Parameter[],
   templateFormat: TemplateFormat = 'json',
-  uploadOpts?: ChangeSetUploadOpts
+  uploadOpts?: ChangeSetUploadOpts,
+  /**
+   * go-to-k/cdkd#7451: an interrupt aborts `abortSignal`; the UPDATE is then
+   * not executed, or (once executed) its wait ends, CloudFormation going on.
+   * `onExecuteSent` runs right before the ExecuteChangeSet request: from
+   * there on CloudFormation may be changing the stack.
+   */
+  phase2Opts: { abortSignal?: AbortSignal; onExecuteSent?: () => void } = {}
 ): Promise<void> {
   const logger = getLogger();
+  const { abortSignal } = phase2Opts;
+  const stopIfInterrupted = (): void => {
+    if (abortSignal?.aborted) throw new Error('Interrupted before the phase-2 UPDATE was executed');
+  };
+  stopIfInterrupted();
   const changeSetName = `cdkd-phase2-${Date.now()}`;
   const templateBody = stringifyCfnTemplate(template, templateFormat);
 
@@ -654,13 +666,22 @@ export async function executeUpdateChangeSet(
 
     logger.info(`Executing UPDATE changeset...`);
     try {
+      // An interrupt during the change set's creation: never execute it.
+      stopIfInterrupted();
+      phase2Opts.onExecuteSent?.();
       await cfnClient.send(
         new ExecuteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
       );
       await waitUntilStackUpdateComplete(
         // Minutes-scale CFn operation: 10s polling is dense enough and stays
         // within the repo-wide waiter cap (issue #1291 item 5).
-        { client: cfnClient, maxWaitTime: 3600, minDelay: 5, maxDelay: 10 },
+        {
+          client: cfnClient,
+          maxWaitTime: 3600,
+          minDelay: 5,
+          maxDelay: 10,
+          ...(abortSignal && { abortSignal }),
+        },
         { StackName: stackName }
       );
     } catch (err) {

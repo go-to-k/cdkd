@@ -1,5 +1,4 @@
 import { resolveStackTagsOverride } from '../../options/stack-tags.js';
-import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   deleteSignalReceiver,
   removeSignalReceiverNamed,
@@ -45,14 +44,7 @@ import {
   printNextSteps,
   refuseTransientContextIfUnsafe,
 } from './command-helpers.js';
-import {
-  orphanCommandFor,
-  plainOrNotShown,
-  preDeletedLine,
-  quotedOrNotShown,
-  quotedRegion,
-  rowIdent,
-} from './render.js';
+import { orphanCommandFor, quotedOrNotShown, quotedRegion, rowIdent } from './render.js';
 import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './import-plan.js';
 import { phase1SubstitutionsMessage, preflightPhase1References } from './phase1-references.js';
 import {
@@ -85,28 +77,15 @@ import { bindLegacyStackAssetParameters } from '../../../assets/legacy-synthesiz
 import { runPerStackImportLoop } from './per-stack-loop.js';
 import { removeExportedStackRecord } from './per-stack-phases.js';
 import {
-  PRE_DELETE_HANDLERS,
-  deletesBeforePhase2,
   preDeleteListingLines,
-  preDeleteStepLine,
   recreateConfirmNote,
   recreateHow,
   recreateSplit,
 } from './pre-delete.js';
-import { type PreDeleteJournal } from './pre-delete-restore.js';
-import {
-  PHASE2_UPDATE_ONLY_PLAN_LINE,
-  phase2DoneLine,
-  phase2FailureError,
-  preDeleteFailureError,
-  putBackPreDeleted,
-} from './phase2-recovery.js';
+import { PHASE2_UPDATE_ONLY_PLAN_LINE } from './phase2-recovery.js';
+import { runSingleStackPreDeleteAndPhase2 } from './single-stack-phase2.js';
 import { publishAssetsForExport } from './phase2-assets.js';
-import {
-  applyExportedStackTags,
-  executeImportChangeSet,
-  executeUpdateChangeSet,
-} from './changeset.js';
+import { applyExportedStackTags, executeImportChangeSet } from './changeset.js';
 
 export async function exportCommand(
   stackArg: string | undefined,
@@ -821,7 +800,6 @@ export async function exportCommand(
           profile: options.profile,
         });
       }
-      const preDeleted: PreDeleteJournal = [];
       const phase1Template = filterTemplateForImport(
         template,
         phase1Imports,
@@ -858,95 +836,31 @@ export async function exportCommand(
           `${phase1Imports.length} resource(s) imported.`
       );
 
-      // Pre-delete IMPORT-unsupported resources (currently just
-      // AWS::IAM::Policy). These were skipped from phase 1
-      // because AWS rejects them in IMPORT changesets. The synth template
-      // still includes them, so phase-2 UPDATE will see them as new and
-      // CFn will issue CREATE — but only AFTER we delete the AWS-side
-      // resource here, or CFn's CREATE would collide with the
-      // already-existing one. Failure here is fatal: cdkd state is intact
-      // (release happens in outer finally) but a partial pre-delete may
-      // leave AWS in a half-state — the recovery path is to fix the
-      // underlying issue (permissions, AWS API throttling) and re-run
-      // the export command. The lock prevents concurrent cdkd activity.
-      if (recreateBeforePhase2.length > 0) {
-        for (const entry of recreateBeforePhase2) {
-          const handler = PRE_DELETE_HANDLERS[entry.resourceType];
-          if (!handler) {
-            throw new Error(
-              `No pre-delete handler registered for ${plainOrNotShown(entry.resourceType)} ` +
-                `(${plainOrNotShown(entry.logicalId)}). This is a cdkd bug — the resource is in ` +
-                `IMPORT_UNSUPPORTED_RECREATABLE_TYPES but lacks a PRE_DELETE_HANDLERS entry. ` +
-                `Phase 1 IMPORT already succeeded; cdkd state is intact. To recover, ` +
-                `delete the AWS resource manually and run the phase 2 UPDATE.`
-            );
-          }
-          logger.info(preDeleteStepLine(entry));
-          try {
-            await handler(entry, preDeleted);
-            logger.info(
-              `  ${preDeletedLine(displayPhysicalId(entry.resourceType, entry.physicalId), !deletesBeforePhase2(entry.resourceType))}`
-            );
-          } catch (err) {
-            // go-to-k/cdkd#7435: what an earlier entry removed goes back first.
-            const putBack = await putBackPreDeleted({
-              journal: preDeleted,
-              recreate: recreateBeforePhase2,
-            });
-            throw preDeleteFailureError({
-              entry,
-              err,
-              cfnStackName,
-              recreate: recreateBeforePhase2,
-              putBack,
-              orphan: orphanCommandFor(resolvedStackName, targetRegion, lockRecovery),
-            });
-          }
-        }
-      }
-
-      // Phase 2: UPDATE changeset with the full template: the non-importable
-      // resources, and what phase 1 left out (`Outputs`, go-to-k/cdkd#7436).
-      // A failure leaves the CFn stack and cdkd state for a manual recovery.
-      if (runsPhase2) {
-        try {
-          // Apply the same conditional overlay to phase-2 that phase-1
-          // applied, preserving symmetry — see
-          // applyImportOverlayForPhase2's docstring for the rule (only
-          // fires on literal-string mismatch, no-op for absent / intrinsic)
-          // and PR #316 for the silent-REPLACE incident that surfaced the
-          // symmetry requirement.
-          const phase2Template = applyImportOverlayForPhase2(template, phase1Imports);
-          await executeUpdateChangeSet(
-            awsClients.cloudFormation,
-            cfnStackName,
-            phase2Template,
-            cfnParameters,
-            templateFormat,
-            {
-              stateBucket,
-              ...(options.profile && { s3ClientOpts: { profile: options.profile } }),
-            }
-          );
-          logger.info(phase2DoneLine(phase2Creates.length, recreateBeforePhase2.length));
-        } catch (err) {
-          // go-to-k/cdkd#7435: the inline policies removed above go back once
-          // CloudFormation's rollback of the UPDATE has ended.
-          const putBack = await putBackPreDeleted({
-            journal: preDeleted,
-            recreate: recreateBeforePhase2,
-            stack: { cfnClient: awsClients.cloudFormation, cfnStackName },
-          });
-          throw phase2FailureError({
-            err,
-            cfnStackName,
-            phase2Creates: phase2Creates.length,
-            recreate: recreateBeforePhase2,
-            putBack,
-            orphan: orphanCommandFor(resolvedStackName, targetRegion, lockRecovery),
-          });
-        }
-      }
+      // The pre-delete, then phase 2, each failure or interrupt putting back
+      // what the pre-delete removed (go-to-k/cdkd#7435, go-to-k/cdkd#7451).
+      await runSingleStackPreDeleteAndPhase2({
+        cfnClient: awsClients.cloudFormation,
+        cfnStackName,
+        recreate: recreateBeforePhase2,
+        phase2Creates: phase2Creates.length,
+        runsPhase2,
+        // Apply the same conditional overlay to phase-2 that phase-1 applied
+        // (applyImportOverlayForPhase2's docstring; PR #316's silent REPLACE).
+        phase2Template: () => applyImportOverlayForPhase2(template, phase1Imports),
+        cfnParameters,
+        templateFormat,
+        uploadOpts: {
+          stateBucket,
+          ...(options.profile && { s3ClientOpts: { profile: options.profile } }),
+        },
+        orphan: orphanCommandFor(resolvedStackName, targetRegion, lockRecovery),
+        lock: {
+          manager: lockManager,
+          stackName: resolvedStackName,
+          region: targetRegion,
+          recovery: lockRecovery,
+        },
+      });
 
       // go-to-k/cdkd#6887: the stack tags, after the last change set.
       await applyExportedStackTags(

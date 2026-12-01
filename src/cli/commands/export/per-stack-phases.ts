@@ -52,7 +52,9 @@ import {
   recreateSplit,
 } from './pre-delete.js';
 import { type PreDeleteJournal } from './pre-delete-restore.js';
-import { putBackPreDeleted } from './phase2-recovery.js';
+import { forceQuitPhase2Lines, putBackPreDeleted } from './phase2-recovery.js';
+import { ExportInterruptedError, watchPutBackInterrupt } from './interrupt-put-back.js';
+import { forceQuitRecoveryClause } from '../../../state/lock-contention-message.js';
 import {
   applyImportOverlayForPhase2,
   filterTemplateForImport,
@@ -555,8 +557,74 @@ export async function runPerStackImportPhases(
     // What this stack's pre-delete removed, put back on a later failure
     // (go-to-k/cdkd#7435).
     const preDeleted: PreDeleteJournal = [];
-    if (plan.recreateBeforePhase2.length > 0) {
+    // go-to-k/cdkd#7451: an interrupt from the first pre-delete to the end of
+    // phase 2 puts the journal back too, as the single-stack path does
+    // (`single-stack-phase2.ts` explains when it acts and why phase 2 is
+    // waited for, not cancelled).
+    const progress = { phase2Sent: false };
+    const watch =
+      plan.recreateBeforePhase2.length > 0
+        ? watchPutBackInterrupt({
+            journal: preDeleted,
+            forceQuit: () => {
+              let text =
+                forceQuitPhase2Lines({
+                  cfnStackName: plan.cfnName,
+                  phase2Sent: progress.phase2Sent,
+                  recreate: plan.recreateBeforePhase2,
+                }) + `${nestedResumeTail(i, 'phase2')}\n`;
+              // Each through the lock-recovery builder, which gates the name.
+              for (const n of leafFirst) {
+                text += `${forceQuitRecoveryClause(n.stackName, n.region, args.lockRecovery).trimStart()}\n`;
+              }
+              return text;
+            },
+            // Every lock of the tree is held here: the root's by the command,
+            // each child's by the loop.
+            releaseLocks: () => {
+              for (const n of leafFirst) {
+                void deps.lockManager.releaseLock(n.stackName, n.region).catch(() => undefined);
+              }
+            },
+          })
+        : undefined;
+    const interruptedError = async (): Promise<Error> => {
+      const putBack = await putBackPreDeleted({
+        journal: preDeleted,
+        recreate: plan.recreateBeforePhase2,
+        ...(progress.phase2Sent && {
+          stack: { cfnClient: deps.cfnClient, cfnStackName: plan.cfnName },
+        }),
+      });
+      const hasInline = recreateSplit(plan.recreateBeforePhase2).deleted > 0;
+      return new ExportInterruptedError(
+        `Interrupted ` +
+          (progress.phase2Sent
+            ? `during phase 2 (UPDATE)`
+            : `before phase 2 (UPDATE) was executed`) +
+          ` for cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
+          `${quotedOrNotShown(plan.cfnName)}). Its phase-1 IMPORT succeeded and cdkd state is ` +
+          `preserved; run the phase-2 UPDATE by hand with its full synth template.\n` +
+          putBack.text +
+          (putBack.phase2Completed
+            ? `Its phase 2 completed after all: skip that UPDATE, and only clean up its record.\n`
+            : '') +
+          (hasInline && putBack.restored > 0
+            ? `Delete them again right before that UPDATE:\n`
+            : hasInline && !progress.phase2Sent
+              ? `Delete the inline policies right before that UPDATE (each is attached again):\n`
+              : '') +
+          (hasInline && (putBack.restored > 0 || !progress.phase2Sent)
+            ? preDeleteManualCommands(plan.recreateBeforePhase2)
+                .map((line) => `  ${line}\n`)
+                .join('')
+            : '') +
+          nestedResumeTail(i, 'phase2')
+      );
+    };
+    try {
       for (const entry of plan.recreateBeforePhase2) {
+        if (watch?.interrupted()) throw await interruptedError();
         const handler = PRE_DELETE_HANDLERS[entry.resourceType];
         if (!handler) {
           throw new Error(
@@ -614,73 +682,87 @@ export async function runPerStackImportPhases(
           `    ${preDeletedLine(displayPhysicalId(entry.resourceType, entry.physicalId), !deletesBeforePhase2(entry.resourceType))}`
         );
       }
-    }
 
-    // go-to-k/cdkd#7436: also with nothing to create, for the `Outputs` and
-    // the rest of what Phase 1A / 1B leave out of the template.
-    if (stackNeedsPhase2(plan)) {
-      // Phase-2 template must include the nested-stack rows we
-      // injected (so CFn does not try to remove them) AND must apply
-      // the same conditional `ResourceIdentifier` overlay as phase-1
-      // to avoid silent REPLACEMENT of any immutable Name property.
-      // Start from `applyImportOverlayForPhase2`'s output (which
-      // operates against the full template) and re-inject the
-      // Retain-bearing nested-stack rows we constructed during
-      // phase-1 — same `Properties.TemplateURL` rewrite so CFn
-      // continues to see the AWS-canonicalized child template.
-      const phase2Template = applyImportOverlayForPhase2(plan.template, plan.phase1Imports);
-      for (const row of plan.nestedStackRows) {
-        const overlaidResources = phase2Template['Resources'] as Record<string, unknown>;
-        const rewrittenRow = rewrittenNestedRows.get(row.logicalId);
-        if (rewrittenRow !== undefined) {
-          overlaidResources[row.logicalId] = rewrittenRow;
+      // go-to-k/cdkd#7436: also with nothing to create, for the `Outputs` and
+      // the rest of what Phase 1A / 1B leave out of the template.
+      if (stackNeedsPhase2(plan)) {
+        // Phase-2 template must include the nested-stack rows we
+        // injected (so CFn does not try to remove them) AND must apply
+        // the same conditional `ResourceIdentifier` overlay as phase-1
+        // to avoid silent REPLACEMENT of any immutable Name property.
+        // Start from `applyImportOverlayForPhase2`'s output (which
+        // operates against the full template) and re-inject the
+        // Retain-bearing nested-stack rows we constructed during
+        // phase-1 — same `Properties.TemplateURL` rewrite so CFn
+        // continues to see the AWS-canonicalized child template.
+        const phase2Template = applyImportOverlayForPhase2(plan.template, plan.phase1Imports);
+        for (const row of plan.nestedStackRows) {
+          const overlaidResources = phase2Template['Resources'] as Record<string, unknown>;
+          const rewrittenRow = rewrittenNestedRows.get(row.logicalId);
+          if (rewrittenRow !== undefined) {
+            overlaidResources[row.logicalId] = rewrittenRow;
+          }
         }
-      }
-      try {
-        await executeUpdateChangeSet(
-          deps.cfnClient,
-          plan.cfnName,
-          phase2Template,
-          stackParameters,
-          plan.templateFormat,
-          deps.uploadOpts
+        try {
+          await executeUpdateChangeSet(
+            deps.cfnClient,
+            plan.cfnName,
+            phase2Template,
+            stackParameters,
+            plan.templateFormat,
+            deps.uploadOpts,
+            {
+              ...(watch && { abortSignal: watch.signal }),
+              onExecuteSent: () => {
+                progress.phase2Sent = true;
+              },
+            }
+          );
+        } catch (err) {
+          if (watch?.interrupted()) throw await interruptedError();
+          // A failure before the UPDATE was executed changed nothing on the
+          // stack: no wait, and no false "completed" over a non-root stack its
+          // closing flip already left UPDATE_COMPLETE.
+          const putBack = await putBackPreDeleted({
+            journal: preDeleted,
+            recreate: plan.recreateBeforePhase2,
+            ...(progress.phase2Sent && {
+              stack: { cfnClient: deps.cfnClient, cfnStackName: plan.cfnName },
+            }),
+          });
+          // `executeUpdateChangeSet` rethrows the waiter's and
+          // ExecuteChangeSet's errors bare, so this is the one place that
+          // renders them on the nested path (go-to-k/cdkd#3910).
+          throw new Error(
+            `Phase 2 (UPDATE) failed for cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
+              `${quotedOrNotShown(plan.cfnName)}): ` +
+              `${displayAwsMessage(describeAwsFailure(err).detail)}. Its ` +
+              `phase-1 IMPORT succeeded and cdkd state is preserved; fix the cause and run the ` +
+              `phase-2 UPDATE by hand with its full synth template.\n` +
+              putBack.text +
+              (putBack.phase2Completed
+                ? `Its phase 2 completed after all: skip that UPDATE, and only clean up its record.\n`
+                : '') +
+              (putBack.restored > 0 && recreateSplit(plan.recreateBeforePhase2).deleted > 0
+                ? `Delete them again right before that UPDATE:\n` +
+                  preDeleteManualCommands(plan.recreateBeforePhase2)
+                    .map((line) => `  ${line}\n`)
+                    .join('')
+                : '') +
+              nestedResumeTail(i, 'phase2'),
+            { cause: err instanceof Error ? err : undefined }
+          );
+        }
+        logger.info(
+          `  ✓ Phase 2: stack ${quotedOrNotShown(plan.cfnName)} updated ` +
+            (plan.phase2Creates.length + plan.recreateBeforePhase2.length > 0
+              ? `(${plan.phase2Creates.length} non-importable CREATE, ` +
+                `${plan.recreateBeforePhase2.length} re-CREATE).`
+              : `to the full synthesized template, its Outputs included.`)
         );
-      } catch (err) {
-        const putBack = await putBackPreDeleted({
-          journal: preDeleted,
-          recreate: plan.recreateBeforePhase2,
-          stack: { cfnClient: deps.cfnClient, cfnStackName: plan.cfnName },
-        });
-        // `executeUpdateChangeSet` rethrows the waiter's and
-        // ExecuteChangeSet's errors bare, so this is the one place that
-        // renders them on the nested path (go-to-k/cdkd#3910).
-        throw new Error(
-          `Phase 2 (UPDATE) failed for cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
-            `${quotedOrNotShown(plan.cfnName)}): ` +
-            `${displayAwsMessage(describeAwsFailure(err).detail)}. Its ` +
-            `phase-1 IMPORT succeeded and cdkd state is preserved; fix the cause and run the ` +
-            `phase-2 UPDATE by hand with its full synth template.\n` +
-            putBack.text +
-            (putBack.phase2Completed
-              ? `Its phase 2 completed after all: skip that UPDATE, and only clean up its record.\n`
-              : '') +
-            (putBack.restored > 0 && recreateSplit(plan.recreateBeforePhase2).deleted > 0
-              ? `Delete them again right before that UPDATE:\n` +
-                preDeleteManualCommands(plan.recreateBeforePhase2)
-                  .map((line) => `  ${line}\n`)
-                  .join('')
-              : '') +
-            nestedResumeTail(i, 'phase2'),
-          { cause: err instanceof Error ? err : undefined }
-        );
       }
-      logger.info(
-        `  ✓ Phase 2: stack ${quotedOrNotShown(plan.cfnName)} updated ` +
-          (plan.phase2Creates.length + plan.recreateBeforePhase2.length > 0
-            ? `(${plan.phase2Creates.length} non-importable CREATE, ` +
-              `${plan.recreateBeforePhase2.length} re-CREATE).`
-            : `to the full synthesized template, its Outputs included.`)
-      );
+    } finally {
+      watch?.dispose();
     }
 
     // go-to-k/cdkd#6887: the root's stack tags, after its last change set (a

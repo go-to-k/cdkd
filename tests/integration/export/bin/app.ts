@@ -2,6 +2,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { ExportStack } from '../lib/export-stack.ts';
 import { NoPhase2Stack } from '../lib/no-phase2-stack.ts';
+import { InterruptStack } from '../lib/interrupt-stack.ts';
 
 const app = new cdk.App();
 
@@ -16,4 +17,10 @@ new ExportStack(app, 'CdkdExportExample', {
 // variant exports it after the main stack and asserts its outputs.
 new NoPhase2Stack(app, 'CdkdExportNoPhase2', {
   description: 'Real-AWS integ test for `cdkd export` of a stack without phase-2 resources.',
+});
+
+// go-to-k/cdkd#7451: verify.sh's default variant interrupts its export right
+// after the inline policy's pre-delete, and asserts the policy is back.
+new InterruptStack(app, 'CdkdExportInterrupt', {
+  description: 'Real-AWS integ test for an interrupted `cdkd export`.',
 });

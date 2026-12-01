@@ -230,6 +230,25 @@ stack turns out `UPDATE_COMPLETE`, phase 2 did complete: the error asks only
 for the `cdkd state orphan` step. Each
 policy's document is in the state record, which `cdkd state show` prints.
 
+## If the export is interrupted
+
+Ctrl-C (or SIGTERM) between the first policy delete and the end of phase 2
+does not leave the policies deleted. cdkd says it is stopping, then:
+
+| When the signal lands | What cdkd does |
+| --- | --- |
+| During the deletes, or before the phase-2 update starts | Finishes the delete in progress, starts no other and no update, and puts back the policies at once. |
+| While CloudFormation runs the phase-2 update | Stops watching it, but does not cancel it. Waits until the stack settles, then puts the policies back unless the update completed. |
+
+The message then says which policies it put back and prints the same
+recovery as a failed phase 2. cdkd exits with code 130.
+
+Press Ctrl-C a second time to quit at once. cdkd then puts nothing back. It
+prints the policies it had removed so far, how to check the stack's status,
+and the commands to finish by hand: delete the inline policies, run the
+phase-2 update (it re-creates them), then run `cdkd state orphan`. It also
+prints the `cdkd force-unlock` command, in case a stack lock is left behind.
+
 ## Related
 
 - [`cdkd export`](cli-export.md): the command, the run order and the options
