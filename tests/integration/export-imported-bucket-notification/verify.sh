@@ -200,6 +200,9 @@ notif_config | jq --arg id "${FOREIGN_ID}" --arg fn "${FN_ARN}" '
 aws s3api put-bucket-notification-configuration --bucket "${BUCKET}" --region "${REGION}" \
   --skip-destination-validation --notification-configuration "file://${WORK}/foreign.json"
 [ "$(rule_ids_for_prefix foreign/)" = "${FOREIGN_ID}" ] || { echo "[verify] FAIL: the foreign rule did not land"; exit 1; }
+# Delivered before the export too, so a missed delivery after it is the export's.
+aws s3api put-object --bucket "${BUCKET}" --key "foreign/before-${RUN_ID}.txt" --region "${REGION}" >/dev/null
+expect_delivered "${FN_NAME}" "foreign/before-${RUN_ID}.txt"
 echo "[verify] step 3 ok"
 
 echo "[verify] step 4: cdkd export --include-non-importable --yes"
