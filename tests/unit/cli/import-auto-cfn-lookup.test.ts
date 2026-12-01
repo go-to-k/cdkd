@@ -91,12 +91,12 @@ describe('tryGetCloudFormationResourceMap', () => {
     }));
 
     const map = await tryGetCloudFormationResourceMap('MyStack', client);
-    expect(map).toEqual(
-      new Map([
+    expect(map).toEqual({
+      resources: new Map([
         ['Policy', 'arn:aws:iam::1:policy/P'],
         ['Bucket', 'my-bucket'],
-      ])
-    );
+      ]),
+    });
   });
 
   it('returns null when the stack does not exist', async () => {
@@ -201,13 +201,24 @@ describe('tryGetCloudFormationResourceMap', () => {
       ],
     }));
 
-    expect(await tryGetCloudFormationResourceMap('MyStack', client)).toEqual(
-      new Map([['Good', 'p-1']])
-    );
+    expect(await tryGetCloudFormationResourceMap('MyStack', client)).toEqual({
+      resources: new Map([['Good', 'p-1']]),
+    });
+  });
+
+  it("carries the stack's own StackId from its rows (go-to-k/cdkd#7478)", async () => {
+    const arn = 'arn:aws:cloudformation:us-east-1:1:stack/MyStack/uuid';
+    const client = fakeClient(async () => ({
+      StackResources: [{ StackId: arn, LogicalResourceId: 'Cr', PhysicalResourceId: 'cr-1' }],
+    }));
+    expect(await tryGetCloudFormationResourceMap('MyStack', client)).toEqual({
+      resources: new Map([['Cr', 'cr-1']]),
+      stackId: arn,
+    });
   });
 
   it('returns an empty map for a stack with no resources', async () => {
     const client = fakeClient(async () => ({}));
-    expect(await tryGetCloudFormationResourceMap('MyStack', client)).toEqual(new Map());
+    expect(await tryGetCloudFormationResourceMap('MyStack', client)).toEqual({ resources: new Map() });
   });
 });

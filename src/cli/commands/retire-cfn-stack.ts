@@ -26,5 +26,6 @@ export {
   type ReplacedCfnResource,
   findReplacedCfnResources,
   tryGetCloudFormationResourceMap,
+  type CfnStackResourceMap,
   isStackNotFoundError,
 } from './retire-cfn-stack/resource-tree.js';

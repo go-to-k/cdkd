@@ -198,7 +198,7 @@ const mockGetCfnResourceTree = vi.hoisted(() =>
 // Defaults to `null` ("no CFn stack of that name") in `beforeEach`, which is
 // the shape every pre-#1128 test was implicitly written against.
 const mockTryGetCfnResourceMap = vi.hoisted(() =>
-  vi.fn<(...args: unknown[]) => Promise<Map<string, string> | null>>()
+  vi.fn<(...args: unknown[]) => Promise<{ resources: Map<string, string>; stackId?: string } | null>>()
 );
 vi.mock('../../../src/cli/commands/retire-cfn-stack.js', async () => {
   // Pull the real module's `NESTED_STACK_RESOURCE_TYPE` constant via
@@ -3538,7 +3538,7 @@ describe('cdkd import', () => {
       attributes: {},
     }));
     mockGetProvider.mockReturnValue({ import: importSpy });
-    mockTryGetCfnResourceMap.mockResolvedValue(new Map([['Other', 'other-queue']]));
+    mockTryGetCfnResourceMap.mockResolvedValue({ resources: new Map([['Other', 'other-queue']]) });
 
     await runImport(['import', '--app', 'x', '--dry-run']);
 
@@ -5952,7 +5952,7 @@ describe('cdkd import', () => {
 
       it('AUTO mode with a same-named CloudFormation stack asks about THAT stack and refuses', async () => {
         setup();
-        mockTryGetCfnResourceMap.mockResolvedValue(new Map([['MyBucket', 'b']]));
+        mockTryGetCfnResourceMap.mockResolvedValue({ resources: new Map([['MyBucket', 'b']]) });
         cfnSend.mockResolvedValue({
           Stacks: [{ Parameters: [{ ParameterKey: 'DbPassword', ParameterValue: '****' }] }],
         });
@@ -6374,7 +6374,7 @@ describe('cdkd import', () => {
     describe('auto-mode CloudFormation lookup (#1128)', () => {
       it('uses the CFn physical id when a stack of the same name exists', async () => {
         const { importSpy } = setupHappyPath();
-        mockTryGetCfnResourceMap.mockResolvedValue(new Map([['MyBucket', 'cfn-derived-bucket']]));
+        mockTryGetCfnResourceMap.mockResolvedValue({ resources: new Map([['MyBucket', 'cfn-derived-bucket']]) });
 
         await runImport(['import', '--app', 'x', '--yes']);
 
@@ -6392,7 +6392,7 @@ describe('cdkd import', () => {
         // are not user intent to narrow scope -- treating them as such would
         // mark every other template resource `out of scope`.
         setupHappyPath();
-        mockTryGetCfnResourceMap.mockResolvedValue(new Map([['MyBucket', 'cfn-derived-bucket']]));
+        mockTryGetCfnResourceMap.mockResolvedValue({ resources: new Map([['MyBucket', 'cfn-derived-bucket']]) });
 
         await runImport(['import', '--app', 'x', '--yes']);
 
@@ -6401,7 +6401,7 @@ describe('cdkd import', () => {
 
       it("hands the provider what the same-named stack DEPLOYED as evidence, recording the synthesized properties (#6841)", async () => {
         const { importSpy } = setupHappyPath();
-        mockTryGetCfnResourceMap.mockResolvedValue(new Map([['MyBucket', 'cfn-derived-bucket']]));
+        mockTryGetCfnResourceMap.mockResolvedValue({ resources: new Map([['MyBucket', 'cfn-derived-bucket']]) });
         mockReadDeployedTemplate.mockResolvedValue({
           Resources: { MyBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'deployed' } } },
         });
@@ -6423,7 +6423,7 @@ describe('cdkd import', () => {
 
       it('continues without the evidence when that read fails', async () => {
         const { importSpy } = setupHappyPath();
-        mockTryGetCfnResourceMap.mockResolvedValue(new Map([['MyBucket', 'cfn-derived-bucket']]));
+        mockTryGetCfnResourceMap.mockResolvedValue({ resources: new Map([['MyBucket', 'cfn-derived-bucket']]) });
         mockReadDeployedTemplate.mockRejectedValue(new Error('denied'));
 
         await runImport(['import', '--app', 'x', '--yes']);
@@ -6437,7 +6437,7 @@ describe('cdkd import', () => {
 
       it('lets a user --resource override win over the CFn-derived id', async () => {
         const { importSpy } = setupHappyPath();
-        mockTryGetCfnResourceMap.mockResolvedValue(new Map([['MyBucket', 'cfn-derived-bucket']]));
+        mockTryGetCfnResourceMap.mockResolvedValue({ resources: new Map([['MyBucket', 'cfn-derived-bucket']]) });
 
         await runImport(['import', '--app', 'x', '--yes', '--auto', '--resource', 'MyBucket=mine']);
 
@@ -7200,12 +7200,12 @@ describe('cdkd import', () => {
 
       it('leaves a plain (non-migration) auto import unchanged: no deployed-only row is adopted', async () => {
         setup([]);
-        mockTryGetCfnResourceMap.mockResolvedValue(
-          new Map([
+        mockTryGetCfnResourceMap.mockResolvedValue({
+          resources: new Map([
             ['MyBucket', 'b-new'],
             ['RemovedTopic', 'arn:aws:sns:us-east-1:123456789012:removed'],
-          ])
-        );
+          ]),
+        });
         mockReadDeployedTemplate.mockResolvedValue(
           deployedTemplate({ RemovedTopic: removedTopic } as never)
         );

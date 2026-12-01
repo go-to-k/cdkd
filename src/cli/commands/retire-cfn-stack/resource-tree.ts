@@ -117,8 +117,10 @@ export function findReplacedCfnResources(
 }
 
 /**
- * Flat `logicalId -> physicalId` map for ONE CloudFormation stack, or `null`
- * when no stack of that name exists.
+ * Flat `logicalId -> physicalId` map for ONE CloudFormation stack, with that
+ * stack's own `StackId` when a row reports one (go-to-k/cdkd#7478: the request
+ * `StackId` its custom resources were created with), or `null` when no stack
+ * of that name exists.
  *
  * This is the non-recursive, non-throwing sibling of
  * {@link getCloudFormationResourceTree}, used by `cdkd import`'s auto mode as
@@ -148,7 +150,7 @@ export function findReplacedCfnResources(
 export async function tryGetCloudFormationResourceMap(
   stackName: string,
   cfnClient: CloudFormationClient
-): Promise<Map<string, string> | null> {
+): Promise<CfnStackResourceMap | null> {
   const logger = getLogger();
   let resp;
   try {
@@ -178,11 +180,23 @@ export async function tryGetCloudFormationResourceMap(
   }
 
   const resources = new Map<string, string>();
+  let stackId: string | undefined;
   for (const r of resp.StackResources ?? []) {
+    if (stackId === undefined && typeof r.StackId === 'string' && r.StackId.length > 0) {
+      stackId = r.StackId;
+    }
     if (!r.LogicalResourceId || !r.PhysicalResourceId) continue;
     resources.set(r.LogicalResourceId, r.PhysicalResourceId);
   }
-  return resources;
+  return { resources, ...(stackId !== undefined && { stackId }) };
+}
+
+/** {@link tryGetCloudFormationResourceMap}'s answer for a stack that exists. */
+export interface CfnStackResourceMap {
+  /** `logicalId -> physicalId` for the stack's own resources. */
+  resources: Map<string, string>;
+  /** The stack's `StackId` (its ARN), absent when no row reported one. */
+  stackId?: string | undefined;
 }
 
 /**
