@@ -188,7 +188,13 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
     };
     const s = { ...state(), Other: rec('other2', QUEUE, {}, ['Esm']) };
     const reversed = [esmOp(), other, policyOp()];
-    expect(orderInPlaceRevertsAfterDependencies(reversed, s)).toEqual(reversed);
+    // The mapping keeps its slot ahead of Other; the policy, which reads
+    // neither, goes ahead of the mapping instead (#7535).
+    expect(orderInPlaceRevertsAfterDependencies(reversed, s).map((o) => o.logicalId)).toEqual([
+      'Policy',
+      'Esm',
+      'Other',
+    ]);
   });
 
   it('never moves past a delete-first reversal that depends on it through an unchanged record', () => {
@@ -228,7 +234,13 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
       D: rec('d', 'AWS::Scheduler::Schedule', { G: 'g2' }, ['U']),
     };
     const reversed = [x, d, y];
-    expect(orderInPlaceRevertsAfterDependencies(reversed, s)).toEqual(reversed);
+    // X keeps its slot ahead of D; Y, which reads neither, goes ahead of X
+    // instead (#7535), so D is re-created on X's OLD configuration.
+    expect(orderInPlaceRevertsAfterDependencies(reversed, s).map((o) => o.logicalId)).toEqual([
+      'Y',
+      'X',
+      'D',
+    ]);
     // The same wall holds in #6423's reorder and the shared #7292 limit.
     expect(orderDeleteFirstAfterDependencies(reversed, s)).toEqual(reversed);
     expect(blocksMove([d, y], x, new Set(['Y']), opReach(reversed, s))).toBe(true);
