@@ -29,6 +29,13 @@
 #      the tags it re-sent settle).
 #   4. CDKD_TEST_UPDATE=fixed again: "No changes detected" and no
 #      "does not yet show the template's" warning; the capacity is unchanged.
+#   4b. go-to-k/cdkd#7462: `cdkd drift` reports no drift on the untouched
+#      table; after the replica's index read override (2 -> 3) and the write
+#      auto-scaling maximum (2 -> 4) are changed out of band it reports both,
+#      and `drift --revert` restores the template's capacity.
+#   4c. The same against a baseline rewritten to the shape the earlier read
+#      captured (no BillingMode, `WriteProvisionedThroughputSettings: {}`, no
+#      index or replica capacity), which drift completes from the template.
 #   5. Destroy; assert the table in both regions and the state are gone.
 #
 # Required env vars:
@@ -84,6 +91,8 @@ BADTAG_LOG="${TMPDIR:-/tmp}/cdkd-7460-badtag.$$.log"
 ROLLBACK_LOG="${TMPDIR:-/tmp}/cdkd-7460-rollback.$$.log"
 FIXED_LOG="${TMPDIR:-/tmp}/cdkd-7460-fixed.$$.log"
 NOOP_LOG="${TMPDIR:-/tmp}/cdkd-7460-noop.$$.log"
+DRIFT_LOG="${TMPDIR:-/tmp}/cdkd-7462-drift.$$.log"
+STATE_FILE="${TMPDIR:-/tmp}/cdkd-7462-state.$$.json"
 CLEANED_UP=0
 
 reap_table() { # usage: reap_table <table-name> <region>
@@ -117,7 +126,8 @@ cleanup() {
   CLEANED_UP=1
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  rm -f "${BADTAG_LOG}" "${ROLLBACK_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}"
+  rm -f "${BADTAG_LOG}" "${ROLLBACK_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}" \
+    "${DRIFT_LOG}" "${STATE_FILE}" "${STATE_FILE}.legacy"
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
@@ -370,6 +380,124 @@ fi
 echo "    third fixed deploy: no changes, no unsettled warning"
 assert_capacity "Phase 4"
 
+# --- Phase 4b: cdkd drift sees provisioned capacity (go-to-k/cdkd#7462) ----
+# DynamoDB reports no BillingModeSummary for this table (Phase 1's premise), and
+# drift's read used to skip every capacity member then: a capacity changed out
+# of band was never reported. Run against the baseline the current read
+# captured, and against one in the shape the earlier read captured (no
+# BillingMode, an empty WriteProvisionedThroughputSettings, no index or replica
+# capacity), which drift completes from the template.
+# cdkd drift's exit code and output, into DRIFT_RC / DRIFT_LOG.
+run_drift() { # usage: run_drift [extra args...]
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" >"${DRIFT_LOG}" 2>&1
+  DRIFT_RC=$?
+  set -e
+}
+assert_no_drift() { # usage: assert_no_drift <phase>
+  run_drift
+  if [ "${DRIFT_RC}" != "0" ]; then
+    echo "FAIL (go-to-k/cdkd#7462): $1: cdkd drift exited ${DRIFT_RC} on an untouched table (1 = phantom drift, 2 = command error)" >&2
+    cat "${DRIFT_LOG}" >&2
+    exit 1
+  fi
+  if ! grep -q "no drift detected (1 resource checked, 0 unsupported)" "${DRIFT_LOG}"; then
+    echo "FAIL: $1: cdkd drift exited 0 without 'no drift detected (1 resource checked, 0 unsupported)' — the table may not have been compared, or the wording drifted" >&2
+    cat "${DRIFT_LOG}" >&2
+    exit 1
+  fi
+  echo "    $1: no drift"
+}
+# Both changes reported, each against the template's value: the replica list
+# (the index override, 2 -> 3) and the write maximum (2 -> 4).
+assert_capacity_drift() { # usage: assert_capacity_drift <phase>
+  run_drift
+  if [ "${DRIFT_RC}" != "1" ]; then
+    echo "FAIL (go-to-k/cdkd#7462): $1: cdkd drift exited ${DRIFT_RC}, expected 1 (drift) for a capacity changed out of band" >&2
+    cat "${DRIFT_LOG}" >&2
+    exit 1
+  fi
+  local marker
+  for marker in "- Replicas: [" "- WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.MaxCapacity: 2" "+ WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.MaxCapacity: 4"; do
+    if ! grep -qF -- "${marker}" "${DRIFT_LOG}"; then
+      echo "FAIL (go-to-k/cdkd#7462): $1: cdkd drift did not report '${marker}'" >&2
+      cat "${DRIFT_LOG}" >&2
+      exit 1
+    fi
+  done
+  echo "    $1: drift reported on the replica index override and the write maximum"
+}
+wait_table_active() {
+  local s=""
+  for _ in $(seq 1 90); do
+    s="$(aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" \
+      --query '[Table.TableStatus, Table.Replicas[0].ReplicaStatus]' --output text)" || return 1
+    [ "${s}" = "ACTIVE	ACTIVE" ] && return 0
+    sleep 10
+  done
+  echo "FAIL: table ${TABLE} did not return to ACTIVE (last: ${s})" >&2
+  exit 1
+}
+# Raise the replica's index read override and the table's write auto-scaling
+# maximum out of band (the template: 2 and 2).
+change_capacity_out_of_band() {
+  aws dynamodb update-table --table-name "${TABLE}" --region "${REGION}" \
+    --replica-updates "[{\"Update\":{\"RegionName\":\"${REPLICA_REGION}\",\"GlobalSecondaryIndexes\":[{\"IndexName\":\"${INDEX}\",\"ProvisionedThroughputOverride\":{\"ReadCapacityUnits\":3}}]}}]" >/dev/null
+  wait_table_active
+  aws application-autoscaling register-scalable-target --region "${REGION}" \
+    --service-namespace dynamodb --resource-id "table/${TABLE}" \
+    --scalable-dimension dynamodb:table:WriteCapacityUnits --min-capacity 1 --max-capacity 4 >/dev/null
+}
+assert_reverted() { # usage: assert_reverted <phase>
+  run_drift --revert --yes
+  if [ "${DRIFT_RC}" != "0" ] || ! grep -q "Revert summary: 1 reverted." "${DRIFT_LOG}"; then
+    echo "FAIL (go-to-k/cdkd#7462): $1: cdkd drift --revert exited ${DRIFT_RC} without 'Revert summary: 1 reverted.'" >&2
+    cat "${DRIFT_LOG}" >&2
+    exit 1
+  fi
+  wait_table_active
+  assert_capacity "$1"
+  local max
+  max="$(aws application-autoscaling describe-scalable-targets --region "${REGION}" \
+    --service-namespace dynamodb --resource-ids "table/${TABLE}" \
+    --scalable-dimension dynamodb:table:WriteCapacityUnits \
+    --query 'ScalableTargets[0].MaxCapacity' --output text)" || return 1
+  if [ "${max}" != "2" ]; then
+    echo "FAIL (go-to-k/cdkd#7462): $1: the write auto-scaling maximum is ${max} after --revert, expected 2" >&2
+    exit 1
+  fi
+  assert_no_drift "$1 (after revert)"
+}
+
+echo "==> Phase 4b: cdkd drift on the current baseline"
+assert_no_drift "Phase 4b untouched"
+change_capacity_out_of_band
+assert_capacity_drift "Phase 4b changed"
+assert_reverted "Phase 4b revert"
+
+echo "==> Phase 4c: cdkd drift on a baseline in the shape the earlier read captured"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_FILE}" --region "${REGION}" >/dev/null
+jq --arg name "${TABLE}" '(.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $name) | .observedProperties) |= (
+    del(.BillingMode)
+    | .WriteProvisionedThroughputSettings = {}
+    | .GlobalSecondaryIndexes |= map(del(.WriteProvisionedThroughputSettings))
+    | .Replicas |= map(del(.ReadProvisionedThroughputSettings, .GlobalSecondaryIndexes)))' \
+  "${STATE_FILE}" >"${STATE_FILE}.legacy"
+# Guard: the rewrite must have produced the legacy shape (a vacuous jq path
+# would leave the current baseline and pass this phase without the heal).
+LEGACY_SHAPE="$(jq -c --arg name "${TABLE}" '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $name) | .observedProperties | [has("BillingMode"), .WriteProvisionedThroughputSettings, ([.Replicas[] | has("ReadProvisionedThroughputSettings")] | any)]]' "${STATE_FILE}.legacy")"
+if [ "${LEGACY_SHAPE}" != '[[false,{},false]]' ]; then
+  echo "FAIL: the legacy-baseline rewrite produced ${LEGACY_SHAPE}, expected [[false,{},false]]" >&2
+  exit 1
+fi
+aws s3 cp "${STATE_FILE}.legacy" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+rm -f "${STATE_FILE}" "${STATE_FILE}.legacy"
+assert_no_drift "Phase 4c untouched"
+change_capacity_out_of_band
+assert_capacity_drift "Phase 4c changed"
+assert_reverted "Phase 4c revert"
+rm -f "${DRIFT_LOG}"
+
 # --- Phase 5: destroy -------------------------------------------------------
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -381,4 +509,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-
 
 trap - EXIT INT TERM
 rm -f "${BADTAG_LOG}" "${ROLLBACK_LOG}" "${FIXED_LOG}" "${FIXED_LOG}.settle" "${NOOP_LOG}"
-echo "PASS: go-to-k/cdkd#7460 — a PROVISIONED GlobalTable with a replica read override deploys and settles after a failed update"
+echo "PASS: go-to-k/cdkd#7460 / #7462 — a PROVISIONED GlobalTable with a replica read override deploys and settles after a failed update, and cdkd drift reports and reverts its capacity"
