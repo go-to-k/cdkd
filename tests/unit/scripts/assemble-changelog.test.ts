@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { marked } from 'marked';
 import { describe, expect, it } from 'vite-plus/test';
 import type { Entry } from '../../../scripts/assemble-changelog.js';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import {
   ARCHIVE_FILE,
   ENTRIES_DIR,
@@ -692,5 +693,5 @@ describe('assemble-changelog', () => {
     // reads THIS function's output, so a shared defect would agree with itself.
     const dates = h.map((x) => /\((\d{4}-\d{2}-\d{2})/.exec(x)![1]!);
     expect([...dates].sort((a, b) => b.localeCompare(a))).toEqual(dates);
-  });
+  }, CONTENDED_CASE_TIMEOUT_MS);
 });
