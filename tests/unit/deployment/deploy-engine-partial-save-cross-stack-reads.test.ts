@@ -598,6 +598,7 @@ describe('the post-rollback retry save writes only over its own write (go-to-k/c
       const lines = await warned();
       expect(lines).toContain('Failed to save state after rollback: Did not overwrite');
       expect(lines).toContain(text);
+      expect(lines).toContain("The rollback journal is kept; run 'cdkd rollback'");
     });
   }
 });

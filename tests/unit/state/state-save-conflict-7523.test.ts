@@ -72,6 +72,7 @@ describe('retryStateSaveOverOwnWrite (go-to-k/cdkd#7523)', () => {
 
   for (const [label, read, pattern] of [
     ['another process wrote the record', { kind: 'foreign' }, /changed by another process/],
+    ['the record is gone', { kind: 'absent' }, /no longer exists/],
     [
       'the record cannot be read',
       { kind: 'unreadable', error: new Error('SlowDown') },

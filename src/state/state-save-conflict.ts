@@ -52,10 +52,12 @@ export async function retryStateSaveOverOwnWrite(
     const why =
       read.kind === 'foreign'
         ? 'it was changed by another process since this one last wrote it (this process may have lost its stack lock)'
-        : `it could not be re-read to confirm this process wrote it last (${describeAwsFailure(read.error).summary})`;
+        : read.kind === 'absent'
+          ? 'it no longer exists (another process may have removed it)'
+          : `it could not be re-read to confirm this process wrote it last (${describeAwsFailure(read.error).summary})`;
+    // No remedy here: each caller names its own re-run.
     throw new StateOverwriteRefusedError(
-      `Did not overwrite the state of stack ${backend.stackRef(stackName, region)}: ${why}. ` +
-        'Wait for any other cdkd process on this stack to finish, then re-run to reconcile',
+      `Did not overwrite the state of stack ${backend.stackRef(stackName, region)}: ${why}`,
       read.kind === 'unreadable' && read.error instanceof Error ? read.error : undefined
     );
   }

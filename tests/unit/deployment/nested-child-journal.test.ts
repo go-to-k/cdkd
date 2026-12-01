@@ -896,7 +896,9 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
       h.stateBackend.readOwnStateWrite.mockResolvedValue(read);
       h.stateBackend.saveState.mockRejectedValueOnce(new Error('PreconditionFailed'));
 
-      await expect(h.run('r')).rejects.toThrow(/its state record was not saved after the revert: Did not overwrite/);
+      await expect(h.run('r')).rejects.toThrow(
+        /Cannot record the revert of nested stack .*: Did not overwrite .*\. Its resources were reverted in AWS/
+      );
 
       // Only the lost first attempt: neither the retry nor any later op's
       // save (nor the final one) wrote over the record.

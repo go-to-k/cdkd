@@ -42,7 +42,11 @@ import {
 import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
 import type { DeployRun } from './run.js';
 import { movedOutputs } from '../../rollback-executor/revision-readers.js';
-import { retryStateSaveOverOwnWrite } from '../../../state/state-save-conflict.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import {
+  retryStateSaveOverOwnWrite,
+  StateOverwriteRefusedError,
+} from '../../../state/state-save-conflict.js';
 
 /**
  * The interrupted path's recovery. Not `recoveryHint`: a nested child's
@@ -436,7 +440,11 @@ export async function rollbackFailedDeploy(
       }
     } catch (retryError) {
       engine.logger.warn(
-        safeMsg`Failed to save state after rollback: ${asIsMessage(describeAwsFailure(retryError).detail)}`
+        safeMsg`Failed to save state after rollback: ${asIsMessage(describeAwsFailure(retryError).detail)}` +
+          // go-to-k/cdkd#7523: the segment was not settled, so a re-run reconciles.
+          (retryError instanceof StateOverwriteRefusedError
+            ? `. The rollback journal is kept; run ${proseQuoted(cdkdRemedy('cdkd rollback'))} once no other cdkd process is working on this stack.`
+            : '')
       );
       // go-to-k/cdkd#5064: the rollback said these stay in state; that save
       // is the one that failed, so name them. An id can spell a

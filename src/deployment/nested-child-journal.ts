@@ -984,7 +984,15 @@ export async function revertNestedChildFromJournal(args: {
     }
     await save();
     if (declinedRewrite !== undefined) {
-      refuse(`its state record was not saved after the revert: ${declinedRewrite}`);
+      // Not `refuse`: its text says the child was not reverted, and it was.
+      throw markNonRetryable(
+        new Error(
+          `Cannot record the revert of nested stack ${shownChild} (row ${displayIdent(logicalId)}): ` +
+            `${declinedRewrite}. Its resources were reverted in AWS, but its state record does not ` +
+            `say so. Re-run the rollback once no other cdkd process is working on this stack (its ` +
+            `journal is kept).`
+        )
+      );
     }
     // Only what was PERSISTED is published: the index must not serve outputs
     // the child's record does not hold.
