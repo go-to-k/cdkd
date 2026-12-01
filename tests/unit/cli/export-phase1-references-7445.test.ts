@@ -638,6 +638,28 @@ describe('a position cdkd cannot write is refused before the lock', () => {
     expect(refuse(t, rec).reason).toBe('the attribute holds a secret-derived name');
   });
 
+  it("when the replaced expression also reads another stack's output", () => {
+    for (const other of [
+      { 'Fn::ImportValue': 'SharedName' },
+      { 'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Name' } },
+    ]) {
+      const t = template({
+        X: { 'Fn::Join': ['-', [other, { 'Fn::GetAtt': ['Deployment', 'DestinationBucketArn'] }]] },
+      });
+      expect(refuse(t, records({ X: 'shared-arn' })).reason).toBe(
+        "reads another stack's output, which cdkd cannot classify here"
+      );
+    }
+  });
+
+  it('when the referenced record has no resource type', () => {
+    const rec = records({ BUCKET: 'deployed-bucket' }) as Record<string, Record<string, unknown>>;
+    delete rec['Deployment']!['resourceType'];
+    expect(refuse(template({ BUCKET: DEPLOYED_BUCKET_NAME }), rec).reason).toBe(
+      'the referenced record has no resource type'
+    );
+  });
+
   it('when the referenced resource has no record', () => {
     const rec = records({ BUCKET: 'deployed-bucket' }) as Record<string, unknown>;
     delete rec['Deployment'];

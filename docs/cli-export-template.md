@@ -141,7 +141,8 @@ takes the lock), naming the resource, the property and the reference, when:
 | The reference reads a custom resource's attribute or physical id | Its handler may return a secret; a `BucketDeployment`'s are the exception |
 | A resource the replaced expression reads marks its value secret | A `NoEcho` attribute, a credential, a name derived from a secret; imported resources it also reads included |
 | State holds no record of the referenced resource, or no attributes for it | The value cannot be shown to be safe |
-| The `Fn::GetAtt` attribute name is not a literal | The attribute cannot be judged |
+| The `Fn::GetAtt` attribute name is not a literal, or the referenced record has no type | The value cannot be judged |
+| The replaced expression also reads `Fn::ImportValue` or `Fn::GetStackOutput` | The producer stack's record is not read here |
 
 To proceed, remove the reference or pass the value another way (a
 parameter, a dynamic reference), deploy with cdkd, and export again.

@@ -102,6 +102,16 @@ function mayVanish(value: unknown): boolean {
   return Object.hasOwn(value, 'Fn::If') || value['Ref'] === 'AWS::NoValue';
 }
 
+/** Whether `value` holds an `Fn::ImportValue` or `Fn::GetStackOutput` at any depth. */
+function readsAnotherStack(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(readsAnotherStack);
+  if (!isPlainObject(value)) return false;
+  return Object.entries(value).some(
+    ([key, child]) =>
+      key === 'Fn::ImportValue' || key === 'Fn::GetStackOutput' || readsAnotherStack(child)
+  );
+}
+
 /** Every `${X}` / `${X.attr}` placeholder of an `Fn::Sub` string, `${!...}` literals excepted. */
 function subPlaceholders(text: string): Phase1Reference[] {
   const out: Phase1Reference[] = [];
@@ -207,11 +217,11 @@ function secretReferenceReason(records: Records, ref: Phase1Reference): string |
   if (secretPhysicalIdSegment(record.resourceType, record.physicalId) !== undefined) {
     return "the referenced resource's identifier is a credential";
   }
-  const type = typeof record.resourceType === 'string' ? record.resourceType : undefined;
+  // Every type-keyed arm below needs the type: refuse rather than skip them.
+  if (typeof record.resourceType !== 'string') return 'the referenced record has no resource type';
+  const type = record.resourceType;
   const customOutsideKnown =
-    type !== undefined &&
-    isCustomResourceType(type) &&
-    !Object.hasOwn(KNOWN_HANDLER_ATTRIBUTES, type);
+    isCustomResourceType(type) && !Object.hasOwn(KNOWN_HANDLER_ATTRIBUTES, type);
   // A name minted from a secret (go-to-k/cdkd#3869): its record keeps it
   // log-masked only, and a template is no log. Its ARN and other attributes
   // spell it too.
@@ -233,7 +243,7 @@ function secretReferenceReason(records: Records, ref: Phase1Reference): string |
   if (isSensitiveAttributeName(attribute) || isSecretValuedAttribute(type, attribute)) {
     return 'the attribute is credential-bearing';
   }
-  if (type !== undefined && isCustomResourceType(type) && !servedByKnownHandler(type, attribute)) {
+  if (isCustomResourceType(type) && !servedByKnownHandler(type, attribute)) {
     return (
       "a custom resource's attribute is whatever its handler returned (an AwsCustomResource " +
       'can return a decrypted parameter or secret), and only the attributes of handlers cdkd ' +
@@ -326,6 +336,11 @@ export function substitutePhase1References(
       isPlainObject(properties) ? properties[path[0] as string] : undefined,
       noEchoParameters
     );
+    // Another stack's output: its producer's record is not loaded here, so a
+    // secret-derived name in it (go-to-k/cdkd#3869) cannot be classified.
+    if (reason === undefined && readsAnotherStack(template)) {
+      reason = "reads another stack's output, which cdkd cannot classify here";
+    }
     // Every resource the replaced expression reads is judged, the imported
     // ones beside the omitted one included: the recorded value spells them all
     // (a credential attribute of an imported resource is kept unmasked).
