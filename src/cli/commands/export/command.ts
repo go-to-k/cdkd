@@ -76,6 +76,7 @@ import {
   crossStackRefLine,
   filterTemplateForImport,
   injectDeletionPolicyForImport,
+  phase2UpdateNeeded,
   printPlan,
   scanCrossStackReferences,
 } from './template-overlay.js';
@@ -93,7 +94,13 @@ import {
   recreateSplit,
 } from './pre-delete.js';
 import { type PreDeleteJournal } from './pre-delete-restore.js';
-import { phase2FailureError, preDeleteFailureError, putBackPreDeleted } from './phase2-recovery.js';
+import {
+  PHASE2_UPDATE_ONLY_PLAN_LINE,
+  phase2DoneLine,
+  phase2FailureError,
+  preDeleteFailureError,
+  putBackPreDeleted,
+} from './phase2-recovery.js';
 import { publishAssetsForExport } from './phase2-assets.js';
 import {
   applyExportedStackTags,
@@ -621,7 +628,11 @@ export async function exportCommand(
         );
       }
 
+      const phase2Count = phase2Creates.length + recreateBeforePhase2.length;
+      const records = state.resources;
+      const runsPhase2 = phase2UpdateNeeded({ template, phase1Imports, records, phase2Count });
       printPlan(phase1Imports, cfnStackName);
+      if (runsPhase2 && phase2Count === 0) logger.info(PHASE2_UPDATE_ONLY_PLAN_LINE);
       if (phase2Creates.length > 0) {
         logger.info(`Phase 2 will CREATE ${phase2Creates.length} non-importable resource(s):`);
         for (const p of phase2Creates) {
@@ -894,13 +905,10 @@ export async function exportCommand(
         }
       }
 
-      // Phase 2: UPDATE changeset to add the non-importable resources via
-      // CREATE. Skipped when there are none. A phase-2 failure leaves the
-      // CFn stack in a partial state (phase 1 resources imported, phase 2
-      // missing) and cdkd state intact so the user can recover manually
-      // via `aws cloudformation update-stack` + `cdkd state orphan`.
-      const phase2Count = phase2Creates.length + recreateBeforePhase2.length;
-      if (phase2Count > 0) {
+      // Phase 2: UPDATE changeset with the full template: the non-importable
+      // resources, and what phase 1 left out (`Outputs`, go-to-k/cdkd#7436).
+      // A failure leaves the CFn stack and cdkd state for a manual recovery.
+      if (runsPhase2) {
         try {
           // Apply the same conditional overlay to phase-2 that phase-1
           // applied, preserving symmetry — see
@@ -920,14 +928,7 @@ export async function exportCommand(
               ...(options.profile && { s3ClientOpts: { profile: options.profile } }),
             }
           );
-          const parts: string[] = [];
-          if (phase2Creates.length > 0) {
-            parts.push(`${phase2Creates.length} non-importable resource(s) CREATEd`);
-          }
-          if (recreateBeforePhase2.length > 0) {
-            parts.push(`${recreateBeforePhase2.length} IMPORT-unsupported resource(s) re-CREATEd`);
-          }
-          logger.info(`✓ Phase 2: ${parts.join('; ')}.`);
+          logger.info(phase2DoneLine(phase2Creates.length, recreateBeforePhase2.length));
         } catch (err) {
           // go-to-k/cdkd#7435: the inline policies removed above go back once
           // CloudFormation's rollback of the UPDATE has ended.

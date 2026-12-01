@@ -47,7 +47,11 @@ import {
   resumePreDeleteBlock,
 } from './pre-delete.js';
 import { assertCfnStackAbsent, awsStackNameArg, confirmPrompt } from './command-helpers.js';
-import { type PerStackPlan, runPerStackImportPhases } from './per-stack-phases.js';
+import {
+  type PerStackPlan,
+  runPerStackImportPhases,
+  stackNeedsPhase2,
+} from './per-stack-phases.js';
 import { exportedStackTagsByStack, refuseFlipTagBudget } from './exported-stack-tags.js';
 
 /**
@@ -446,6 +450,11 @@ export async function runPerStackImportLoop(args: {
         (plan.phase2Creates.length > 0 ? `, ${plan.phase2Creates.length} phase-2 CREATE(s)` : '') +
         (plan.recreateBeforePhase2.length > 0
           ? `, ${recreateSummary(plan.recreateBeforePhase2)}`
+          : '') +
+        // go-to-k/cdkd#7436: a phase 2 with nothing to create, for the Outputs.
+        (plan.phase2Creates.length + plan.recreateBeforePhase2.length === 0 &&
+        stackNeedsPhase2(plan)
+          ? ', a phase-2 UPDATE restoring its Outputs'
           : '')
     );
     // Each row named, as the single-stack plan does: the tree-wide
@@ -635,8 +644,9 @@ export async function runPerStackImportLoop(args: {
               }\n`;
       if (failed === 'phase1' && completed.length === 0) return refusal.trimEnd();
       // Only the steps stack i still needs (go-to-k/cdkd#3988): a stack with
-      // no phase-2 work is not told to run one.
-      const hasPhase2 = plan.phase2Creates.length + plan.recreateBeforePhase2.length > 0;
+      // no phase-2 work is not told to run one (go-to-k/cdkd#7436: Outputs alone
+      // are phase-2 work).
+      const hasPhase2 = stackNeedsPhase2(plan);
       const steps = [
         ...(failed === 'phase1' ? ['IMPORT'] : []),
         ...(failed === 'imported' && plan.nestedStackRows.length > 0
@@ -650,6 +660,16 @@ export async function runPerStackImportLoop(args: {
         ...(plan.cdkdName !== rootStackName && failed !== 'phase2' && !hasPhase2
           ? [
               'closing no-op tag update (which moves it out of IMPORT_COMPLETE, for the adoption by its parent)',
+            ]
+          : []),
+        // go-to-k/cdkd#7436: a phase 2 with nothing to create can be answered
+        // "didn't contain changes", which leaves the stack IMPORT_COMPLETE.
+        ...(plan.cdkdName !== rootStackName &&
+        failed !== 'phase2' &&
+        hasPhase2 &&
+        plan.phase2Creates.length + plan.recreateBeforePhase2.length === 0
+          ? [
+              'closing no-op tag update if CloudFormation answers that phase 2 with no changes (which moves it out of IMPORT_COMPLETE, for the adoption by its parent)',
             ]
           : []),
       ];

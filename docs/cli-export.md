@@ -203,8 +203,9 @@ modifying them.
                   ▼
 ┌────────────────────────────────────┐
 │ Phase 2: UPDATE changeset          │  A failure here leaves the
-│  only with Custom Resources or     │  CloudFormation stack and
-│  IAM, queue or topic policies      │  the cdkd state in place
+│  full template: restores outputs,  │  CloudFormation stack and
+│  creates Custom Resources/policies │  the cdkd state in place
+│  inline IAM policies deleted first │
 └─────────────────┬──────────────────┘
                   ▼
 ┌────────────────────────────────────┐
@@ -215,13 +216,15 @@ modifying them.
 The lock keeps a concurrent `cdkd deploy` or `cdkd destroy` out of the stack
 for the whole run.
 
-Most stacks need only phase 1. Phase 2 runs when the stack has Custom
-Resources, `AWS::IAM::Policy`, `AWS::SQS::QueuePolicy` or
-`AWS::SNS::TopicPolicy` resources, which CloudFormation cannot import and has
-to create instead.
+Phase 2 submits the full synthesized template. It restores what an IMPORT
+changeset may not carry, such as the stack's outputs, as
+[What cdkd changes in the template](cli-export-template.md#what-cdkd-changes-in-the-template)
+lists. It also creates the Custom Resources, `AWS::IAM::Policy`,
+`AWS::SQS::QueuePolicy` and `AWS::SNS::TopicPolicy` resources, which
+CloudFormation cannot import.
 [cdkd export: custom resources and policies](cli-export-two-phase.md)
-describes it. When phase 2 creates a Custom Resource, the stack's assets are
-also published to the locations its template names, before phase 1.
+describes those. When phase 2 creates a Custom Resource, the stack's assets
+are also published to the locations its template names, before phase 1.
 
 cdkd deletes its state record only after the last changeset completes. A
 failure before that point leaves the record intact.

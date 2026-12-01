@@ -17,7 +17,12 @@
 #   3. cdkd export CdkdExportExample --include-non-importable --yes
 #   4. Verify CFn stack exists / has every imported type / has the CR
 #   5. Verify cdkd state for the stack is GONE
-#   6. aws cloudformation delete-stack → wait for delete-complete
+#   6. aws cloudformation delete-stack → wait for delete-complete, then sweep
+#      the BucketDeployment handler's log group its late log delivery
+#      re-creates, and assert none is left
+#   7. cdkd deploy + export CdkdExportNoPhase2 (nothing for phase 2 to
+#      create): its CFn stack holds the template's Outputs and export
+#      (go-to-k/cdkd#7436), then delete-stack
 #
 # Auto-resolves AWS account ID + state bucket. Run from anywhere.
 set -euo pipefail
@@ -73,6 +78,86 @@ empty_fixture_bucket() {
         ;;
     esac
   done
+}
+
+# The BucketDeployment handler's own log group (`SiteHandlerLogs`, DESTROY)
+# goes with the stack, but the handler's late log delivery from its Delete
+# invocation re-creates it right after, so every teardown sweeps it by its
+# exact prefix. Prints each group it deleted, one per line.
+sweep_site_handler_logs() {
+  case "${SITE_LOG_PREFIX:-}" in
+    /cdkd/CdkdExport?*) ;;
+    *)
+      echo "[verify] teardown sweep refused: log-group prefix '${SITE_LOG_PREFIX:-}' is outside /cdkd/CdkdExport*" >&2
+      return 1
+      ;;
+  esac
+  local names name
+  names="$(aws logs describe-log-groups --log-group-name-prefix "${SITE_LOG_PREFIX}" --region "${REGION}" \
+    --query 'logGroups[].logGroupName' --output text)" || return 1
+  for name in ${names}; do
+    [ "${name}" = None ] && continue
+    aws logs delete-log-group --log-group-name "${name}" --region "${REGION}" || return 1
+    echo "${name}"
+  done
+}
+
+# After a stack teardown: sweep over three 15 s waits (the late delivery's
+# window), then prove each swept group and the whole prefix are gone.
+assert_site_handler_logs_swept() {
+  local round deleted swept="" remaining name
+  for round in 1 2 3; do
+    sleep 15
+    if ! deleted="$(sweep_site_handler_logs)"; then
+      echo "[verify] FAIL: could not sweep the ${SITE_LOG_PREFIX}* log groups (round ${round})"
+      exit 1
+    fi
+    swept="${swept} ${deleted}"
+  done
+  for name in ${swept}; do
+    assert_gone "log group ${name} still exists after the teardown sweep" \
+      aws logs describe-log-streams --log-group-name "${name}" --limit 1 --region "${REGION}"
+  done
+  if ! remaining="$(aws logs describe-log-groups --log-group-name-prefix "${SITE_LOG_PREFIX}" --region "${REGION}" \
+    --query 'logGroups[].logGroupName' --output text)"; then
+    echo "[verify] FAIL: could not list the ${SITE_LOG_PREFIX}* log groups (probe failed, result undetermined)"
+    exit 1
+  fi
+  if [ -n "${remaining}" ] && [ "${remaining}" != None ]; then
+    echo "[verify] FAIL: log group(s) leaked after the teardown: ${remaining}"
+    exit 1
+  fi
+  echo "[verify] no ${SITE_LOG_PREFIX}* log group left (swept:${swept:- none})"
+}
+
+# go-to-k/cdkd#7436: the CloudFormation stack's output keys equal the
+# synthesized template's, so phase 1's stripped Outputs came back.
+# usage: assert_cfn_outputs_match_template <cfn-stack> <template-file>
+assert_cfn_outputs_match_template() {
+  local cfn="$1" tpl="$2" got want
+  if [ ! -f "${tpl}" ]; then
+    echo "[verify] FAIL: synthesized template ${tpl} is missing"
+    exit 1
+  fi
+  if ! want="$(python3 -c 'import json, sys; print(" ".join(sorted(json.load(open(sys.argv[1])).get("Outputs", {}))))' "${tpl}")"; then
+    echo "[verify] FAIL: could not read the Outputs of ${tpl}"
+    exit 1
+  fi
+  if [ -z "${want}" ]; then
+    echo "[verify] FAIL: ${tpl} declares no Outputs (the assertion's premise)"
+    exit 1
+  fi
+  if ! got="$(aws cloudformation describe-stacks --stack-name "${cfn}" --region "${REGION}" \
+    --query 'sort(Stacks[0].Outputs[].OutputKey || `[]`)' --output text)"; then
+    echo "[verify] FAIL: could not read the outputs of ${cfn} (probe failed, result undetermined)"
+    exit 1
+  fi
+  got="$(printf '%s' "${got}" | tr -s '\t ' '  ')"
+  if [ "${got}" != "${want}" ]; then
+    echo "[verify] FAIL: CFn stack ${cfn} outputs are '${got}', the template declares '${want}' (go-to-k/cdkd#7436)"
+    exit 1
+  fi
+  echo "[verify]   ${cfn} outputs: ${got}"
 }
 
 # --- issue #1771: composite-id identifier assertions ------------------------
@@ -198,6 +283,10 @@ VARIANT="${VARIANT:-default}"
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
 STACK="CdkdExportExample"
+SITE_LOG_PREFIX="/cdkd/${STACK}-SiteHandlerLogs"
+# go-to-k/cdkd#7436: the default variant's second stack, with nothing for
+# phase 2 to create. Its CFn stack name is its cdkd name.
+NOPHASE2_STACK="CdkdExportNoPhase2"
 
 # CFn stack name defaults to the cdkd stack name; the cfn-stack-name
 # variant overrides it.
@@ -231,6 +320,7 @@ cd "${TEST_DIR}"
 # is added next. Sourced before the trap is installed so `cleanup` can call it.
 . ../s3-versions.sh
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
+NOPHASE2_STATE_PREFIX="$(s3_stack_prefix "${NOPHASE2_STACK}" "${REGION}")"
 # Vendored cdk CLI (issue 1485): the guard installs when node_modules is
 # absent OR pre-exists without the cdk bin (stale checkout from before
 # aws-cdk was pinned), and the PATH prepend guarantees `npx cdk` resolves
@@ -257,6 +347,20 @@ cleanup() {
       empty_fixture_bucket || true
       ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force || true
     fi
+    # go-to-k/cdkd#7436's second stack, by either route as above.
+    if aws cloudformation describe-stacks --stack-name "${NOPHASE2_STACK}" --region "${REGION}" >/dev/null 2>&1; then
+      echo "[verify] cleanup: aws cloudformation delete-stack ${NOPHASE2_STACK}"
+      aws cloudformation delete-stack --stack-name "${NOPHASE2_STACK}" --region "${REGION}" || true
+      aws cloudformation wait stack-delete-complete --stack-name "${NOPHASE2_STACK}" --region "${REGION}" || true
+    fi
+    if aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${NOPHASE2_STACK}/${REGION}/state.json" --region "${REGION}" >/dev/null 2>&1; then
+      echo "[verify] cleanup: cdkd destroy ${NOPHASE2_STACK}"
+      ${CLI} destroy "${NOPHASE2_STACK}" --state-bucket "${STATE_BUCKET}" --force || true
+    fi
+    # The handler's late log delivery re-creates its log group after the
+    # teardown: wait out that window once, then sweep.
+    sleep 15
+    sweep_site_handler_logs >/dev/null || true
   fi
   # The state bucket is versioned, so every `state.json` write leaves a
   # readable prior version behind (no secret-bearing resource is in the
@@ -268,6 +372,7 @@ cleanup() {
   # The success path below does the full sweep plus the zero-assertion
   # (docs/integ-fixture-conventions.md).
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent || true
+  s3_purge_prefix_versions "${STATE_BUCKET:-}" "${NOPHASE2_STATE_PREFIX:-}" noncurrent || true
   exit "${rc}"
 }
 trap cleanup EXIT
@@ -381,6 +486,7 @@ case "${VARIANT}" in
     echo "[verify] step 6: cdkd destroy cleanup"
     empty_fixture_bucket
     ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
+    assert_site_handler_logs_swept
     echo "[verify] step 6 ok"
     ;;
 
@@ -418,6 +524,7 @@ case "${VARIANT}" in
     empty_fixture_bucket
     aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}"
     aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" --region "${REGION}"
+    assert_site_handler_logs_swept
     echo "[verify] step 5 ok"
     ;;
 
@@ -449,6 +556,7 @@ case "${VARIANT}" in
     empty_fixture_bucket
     aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}"
     aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" --region "${REGION}"
+    assert_site_handler_logs_swept
     echo "[verify] step 5 ok"
     ;;
 
@@ -799,6 +907,10 @@ for lid in sorted(deleted):
     fi
     echo "[verify] step 4e ok: ${WORKER_ROLE} holds ${WORKER_POLICIES}; site/index.html deployed"
 
+    echo "[verify] step 4g: the CFn stack's outputs are the template's (go-to-k/cdkd#7436)"
+    assert_cfn_outputs_match_template "${CFN_STACK}" "${TEST_DIR}/cdk.out/${STACK}.template.json"
+    echo "[verify] step 4g ok"
+
     echo "[verify] step 5: verify cdkd state is GONE"
     STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
     assert_gone "cdkd state still present at s3://${STATE_BUCKET}/${STATE_KEY}" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"
@@ -852,7 +964,84 @@ for lid in sorted(deleted):
     empty_fixture_bucket
     aws cloudformation delete-stack --stack-name "${CFN_STACK}" --region "${REGION}"
     aws cloudformation wait stack-delete-complete --stack-name "${CFN_STACK}" --region "${REGION}"
+    assert_site_handler_logs_swept
     echo "[verify] step 6 ok: CFn stack deleted"
+
+    # go-to-k/cdkd#7436: a stack with nothing for phase 2 to create still ends
+    # with its Outputs and exports in CloudFormation. Phase 1's IMPORT refuses
+    # Outputs; before the fix only a phase 2 with resources to create put them
+    # back, so this stack's CFn outputs were null.
+    echo "[verify] step 7: cdkd deploy + export ${NOPHASE2_STACK} (nothing for phase 2 to create)"
+    ${CLI} deploy "${NOPHASE2_STACK}" --state-bucket "${STATE_BUCKET}" --verbose
+    NOPHASE2_LOG="$(mktemp)"
+    if ! ${CLI} export "${NOPHASE2_STACK}" \
+      --state-bucket "${STATE_BUCKET}" \
+      -y \
+      --verbose 2>&1 | tee "${NOPHASE2_LOG}"; then
+      echo "[verify] FAIL: cdkd export ${NOPHASE2_STACK} exited non-zero"
+      exit 1
+    fi
+    # Premise: nothing for phase 2 to create (no CREATE / re-CREATE plan line).
+    if grep -qE 'Phase 2 will (also re-)?CREATE' "${NOPHASE2_LOG}"; then
+      echo "[verify] FAIL: ${NOPHASE2_STACK} has phase-2 resources; the arm's premise is gone"
+      exit 1
+    fi
+    assert_cfn_outputs_match_template "${NOPHASE2_STACK}" "${TEST_DIR}/cdk.out/${NOPHASE2_STACK}.template.json"
+    if ! EXPORT_NAME="$(aws cloudformation describe-stacks --stack-name "${NOPHASE2_STACK}" --region "${REGION}" \
+      --query "Stacks[0].Outputs[?OutputKey=='QueueName'].ExportName | [0]" --output text)"; then
+      echo "[verify] FAIL: could not read ${NOPHASE2_STACK}'s outputs (probe failed, result undetermined)"
+      exit 1
+    fi
+    if [ "${EXPORT_NAME}" != "${NOPHASE2_STACK}-QueueName" ]; then
+      echo "[verify] FAIL: output QueueName exports '${EXPORT_NAME}', expected '${NOPHASE2_STACK}-QueueName'"
+      exit 1
+    fi
+    # Sentinel for the premise grep above: phase 2 ran with nothing to create.
+    if ! grep -qF "✓ Phase 2: the stack's Outputs and the rest of the synthesized template applied." "${NOPHASE2_LOG}"; then
+      echo "[verify] FAIL: the export log has no phase-2 line for a stack with nothing to create (log wording changed?)"
+      exit 1
+    fi
+    assert_gone "cdkd state for ${NOPHASE2_STACK} still present" aws s3api head-object --bucket "${STATE_BUCKET}" \
+      --key "cdkd/${NOPHASE2_STACK}/${REGION}/state.json" --region "${REGION}"
+    # The doc's claim: phase 2 takes the injected DeletionPolicy back out, so
+    # `cdk diff` after the export lists nothing (pre-fix: Outputs, metadata).
+    set +e
+    NOPHASE2_DIFF="$(npx cdk diff "${NOPHASE2_STACK}" --region "${REGION}" 2>&1)"
+    NOPHASE2_DIFF_RC=$?
+    set -e
+    if ! grep -q "Stack ${NOPHASE2_STACK}" <<<"${NOPHASE2_DIFF}"; then
+      echo "[verify] FAIL: 'cdk diff' did not produce a 'Stack ${NOPHASE2_STACK}' header (rc=${NOPHASE2_DIFF_RC})"
+      echo "${NOPHASE2_DIFF}" | sed 's/^/  /'
+      exit 1
+    fi
+    if ! grep -q 'There were no differences' <<<"${NOPHASE2_DIFF}"; then
+      echo "[verify] FAIL: 'cdk diff' after the export of ${NOPHASE2_STACK} lists differences:"
+      echo "${NOPHASE2_DIFF}" | sed 's/^/  /'
+      exit 1
+    fi
+    if ! NOPHASE2_QUEUE="$(aws cloudformation describe-stack-resources --stack-name "${NOPHASE2_STACK}" --region "${REGION}" \
+      --query "StackResources[?ResourceType=='AWS::SQS::Queue'].PhysicalResourceId | [0]" --output text)" \
+      || ! [[ "${NOPHASE2_QUEUE}" =~ ^https://sqs\. ]]; then
+      echo "[verify] FAIL: could not read ${NOPHASE2_STACK}'s queue URL (got '${NOPHASE2_QUEUE:-}')"
+      exit 1
+    fi
+    rm -f "${NOPHASE2_LOG}"
+    echo "[verify] step 7 ok: outputs and export restored without phase-2 resources"
+    echo "[verify] step 8: delete-stack ${NOPHASE2_STACK}"
+    aws cloudformation delete-stack --stack-name "${NOPHASE2_STACK}" --region "${REGION}"
+    aws cloudformation wait stack-delete-complete --stack-name "${NOPHASE2_STACK}" --region "${REGION}"
+    # SQS can take up to 60 s to drop a deleted queue: poll before failing.
+    for attempt in $(seq 1 18); do
+      if gone_probe aws sqs get-queue-attributes --queue-url "${NOPHASE2_QUEUE}" --attribute-names QueueArn --region "${REGION}"; then
+        break
+      fi
+      if [ "${attempt}" -eq 18 ]; then
+        echo "[verify] FAIL: queue ${NOPHASE2_QUEUE} still exists 90 s after the delete-stack"
+        exit 1
+      fi
+      sleep 5
+    done
+    echo "[verify] step 8 ok"
     ;;
 
   *)
@@ -867,4 +1056,8 @@ trap - EXIT INT TERM
 # (kept for the class; see the note at the helper's `source`).
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "export state teardown"
+if [ "${VARIANT}" = default ]; then
+  s3_purge_prefix_versions "${STATE_BUCKET}" "${NOPHASE2_STATE_PREFIX}" all || true
+  s3_assert_versions_swept "${STATE_BUCKET}" "${NOPHASE2_STATE_PREFIX}" "export no-phase-2 state teardown"
+fi
 echo "[verify] PASS (variant=${VARIANT})"

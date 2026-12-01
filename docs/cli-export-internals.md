@@ -25,9 +25,12 @@ the edge cases they summarize.
 7. Preprocess the phase-1 template, then
    `CreateChangeSet --change-set-type IMPORT`, wait, `ExecuteChangeSet`, wait
    for the import to complete.
-8. If the stack has Custom Resources or IMPORT-unsupported types, delete the
-   IMPORT-unsupported AWS resources and submit the phase-2 UPDATE changeset
-   carrying the full template.
+8. Delete the IMPORT-unsupported AWS resources, if any, and submit the
+   phase-2 UPDATE changeset carrying the full template. It runs whenever the
+   phase-1 template differs from the full one (`Outputs`, the
+   `AWS::CDK::Metadata` row and the injected `DeletionPolicy` are enough), so
+   a stack with nothing to create still ends with its outputs and exports.
+   CloudFormation's "didn't contain changes" refusal ends it as done.
 9. Delete cdkd state for the migrated stack and release the lock.
 
 The whole plan is built before the lock is acquired (step 4 precedes step 5).

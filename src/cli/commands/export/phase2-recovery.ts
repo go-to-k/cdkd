@@ -188,6 +188,25 @@ export function preDeleteFailureError(args: {
   );
 }
 
+/** The plan's line for a phase-2 UPDATE with nothing to create (go-to-k/cdkd#7436). */
+export const PHASE2_UPDATE_ONLY_PLAN_LINE =
+  'Phase 2 will then UPDATE the stack to the full synthesized template, restoring its Outputs ' +
+  '(nothing to create).';
+
+/**
+ * The line after a phase-2 UPDATE, which also runs with nothing to create
+ * (go-to-k/cdkd#7436: it restores what phase 1 left out of the template).
+ */
+export function phase2DoneLine(creates: number, recreates: number): string {
+  const parts = [
+    ...(creates > 0 ? [`${creates} non-importable resource(s) CREATEd`] : []),
+    ...(recreates > 0 ? [`${recreates} IMPORT-unsupported resource(s) re-CREATEd`] : []),
+  ];
+  return parts.length > 0
+    ? `✓ Phase 2: ${parts.join('; ')}.`
+    : "✓ Phase 2: the stack's Outputs and the rest of the synthesized template applied.";
+}
+
 /** The single-stack export's error for a failed phase-2 UPDATE. */
 export function phase2FailureError(args: {
   err: unknown;
@@ -217,16 +236,22 @@ export function phase2FailureError(args: {
         `     Run: ${orphan.command}`
     );
   }
+  // go-to-k/cdkd#7436: an UPDATE with nothing to create only puts back what
+  // phase 1 left out of the template; nothing was deleted before it.
+  const missing =
+    phase2Count > 0
+      ? `contains the imported resources but is missing ${phase2Count} resource(s) (${args.phase2Creates} ` +
+        `Custom Resource(s) + ${recreate.length} IMPORT-unsupported)`
+      : `holds every resource, but not yet the template's Outputs (nor the rest of what ` +
+        `phase 1 leaves out, such as the CDK metadata)`;
   return new Error(
     `Phase 1 (IMPORT) succeeded; phase 2 (UPDATE) failed: ${displayAwsMessage(msg)}\n\n` +
-      `The CloudFormation stack ${quotedOrNotShown(args.cfnStackName)} now contains the imported ` +
-      `resources but is missing ${phase2Count} resource(s) (${args.phase2Creates} ` +
-      `Custom Resource(s) + ${recreate.length} IMPORT-unsupported). ` +
+      `The CloudFormation stack ${quotedOrNotShown(args.cfnStackName)} now ${missing}. ` +
       `cdkd state is UNCHANGED so you can inspect what's in it, but DO NOT run ` +
       `\`cdkd deploy\` against this stack (the imported resources are now ` +
       `CFn-managed). To recover:\n` +
       args.putBack.text +
-      `  1. Fix the failure cause (typically an onCreate Lambda error).\n` +
+      `  1. Fix the failure cause${phase2Count > 0 ? ' (typically an onCreate Lambda error)' : ''}.\n` +
       `  2. Re-run the phase 2 UPDATE manually with the full synth template` +
       (deleteFirst
         ? `, right after deleting the inline policies cdkd put back:\n` +

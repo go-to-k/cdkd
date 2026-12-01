@@ -410,6 +410,37 @@ expect_tag "$(param_tag "${CHILD_PARAM_NAME}" cdkd-integ-stack-tag)" export-nest
 expect_tag "$(param_tag "${CHILD_PARAM_NAME}" cdkd-integ-row-tag)" child-6887 "child parameter's row tag"
 echo "[verify] step 10b ok: root, child and the child's parameter hold their stack tags"
 
+echo "[verify] step 10c: the child CFn stack holds its template's Outputs (go-to-k/cdkd#7436)"
+# The child's IMPORT refuses Outputs and it has nothing for phase 2 to create;
+# the export's phase 2 for it must still put them back.
+# The child template the parent's `Child` row names (a stale cdk.out may hold
+# older nested templates beside it).
+if ! WANT_OUTPUTS="$(python3 -c '
+import json, os, sys
+out = sys.argv[1]
+parent = json.load(open(os.path.join(out, sys.argv[2] + ".template.json")))
+child = json.load(open(os.path.join(out, parent["Resources"]["Child"]["Metadata"]["aws:asset:path"])))
+print(" ".join(sorted(child.get("Outputs", {}))))
+' "${TEST_DIR}/cdk.out" "${PARENT_STACK}")"; then
+  echo "[verify] FAIL: could not read the child template's Outputs from ${TEST_DIR}/cdk.out"
+  exit 1
+fi
+if [ -z "${WANT_OUTPUTS}" ]; then
+  echo "[verify] FAIL: the child template declares no Outputs (the assertion's premise)"
+  exit 1
+fi
+if ! GOT_OUTPUTS="$(aws cloudformation describe-stacks --stack-name "${CHILD_ROW_PHYSICAL}" --region "${REGION}" \
+  --query 'sort(Stacks[0].Outputs[].OutputKey || `[]`)' --output text)"; then
+  echo "[verify] FAIL: could not read the child CFn stack's outputs (probe failed, result undetermined)"
+  exit 1
+fi
+GOT_OUTPUTS="$(printf '%s' "${GOT_OUTPUTS}" | tr -s '\t ' '  ')"
+if [ "${GOT_OUTPUTS}" != "${WANT_OUTPUTS}" ]; then
+  echo "[verify] FAIL: child CFn stack outputs are '${GOT_OUTPUTS}', its template declares '${WANT_OUTPUTS}'"
+  exit 1
+fi
+echo "[verify] step 10c ok: child outputs ${GOT_OUTPUTS}"
+
 echo "[verify] step 11: assert cdkd state files GONE (per-stack leaf-first cleanup)"
 assert_gone "parent cdkd state still present at s3://${STATE_BUCKET}/${PARENT_STATE_KEY}" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PARENT_STATE_KEY}" --region "${REGION}"
 assert_gone "child cdkd state still present at s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" --region "${REGION}"

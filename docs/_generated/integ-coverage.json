@@ -11585,6 +11585,7 @@
         "eventbridge-input-transformer",
         "eventbridge-pipes",
         "eventsourcemapping-race",
+        "export",
         "export-common-shapes",
         "fifo-sqs-event-source",
         "full-stack-demo",
@@ -11807,6 +11808,9 @@
         "eventsourcemapping-race": [
           "l2",
           "literal"
+        ],
+        "export": [
+          "l2"
         ],
         "export-common-shapes": [
           "l2",
