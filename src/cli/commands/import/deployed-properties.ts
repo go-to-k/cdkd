@@ -342,11 +342,18 @@ function collectNames(value: unknown, out: ReferencedNames): void {
  *    `NoEcho` source (an SSM parameter's `Value`), as the import's positional
  *    arm declares it.
  *
- * Fail-closed: a bag too deep to walk reads as a source.
+ * Fail-closed: a bag too deep to walk reads as a source. A nested child also
+ * counts the parameters its parent's row fills from a secret source
+ * (`inheritedNoEchoParameters`, go-to-k/cdkd#7449; `nested-noecho.ts`).
+ * `producerAttributes: false` drops the first two attribute arms, leaving the
+ * attributes the import's positional arm itself declares (#7449: what the
+ * next deploy will also find declared).
  */
 export function migrationNoEchoSources(
   synthTemplate: CloudFormationTemplate,
-  deployedTemplate: CloudFormationTemplate
+  deployedTemplate: CloudFormationTemplate,
+  inheritedNoEchoParameters: ReadonlySet<string> = new Set(),
+  producerAttributes = true
 ): NoEchoPositionSources {
   const rows = [section(synthTemplate, 'Resources'), section(deployedTemplate, 'Resources')];
   const visiting = new Set<string>();
@@ -358,14 +365,19 @@ export function migrationNoEchoSources(
     parameters: new Set([
       ...noEchoParameterNamesOf(synthTemplate),
       ...noEchoParameterNamesOf(deployedTemplate),
+      ...inheritedNoEchoParameters,
     ]),
     attributeIsNoEcho: (logicalId, attribute) => {
       for (const [index, resources] of rows.entries()) {
         if (!hasOwn(resources, logicalId)) continue;
         const row = resources[logicalId] as { Type?: unknown; Properties?: unknown } | null;
         if (row === null || typeof row !== 'object') continue;
-        if (isCustomResourceType(row.Type)) return true;
-        if (row.Type === NESTED_STACK_RESOURCE_TYPE && attribute.startsWith('Outputs.'))
+        if (producerAttributes && isCustomResourceType(row.Type)) return true;
+        if (
+          producerAttributes &&
+          row.Type === NESTED_STACK_RESOURCE_TYPE &&
+          attribute.startsWith('Outputs.')
+        )
           return true;
         const properties = row.Properties;
         if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) {
@@ -871,10 +883,16 @@ export function overlayDeployedProperties(
   deployedTemplate: CloudFormationTemplate,
   logger: ConsoleLogger,
   stackLabel: string,
-  adoptedDeployedOnly: ReadonlySet<string> = new Set()
+  adoptedDeployedOnly: ReadonlySet<string> = new Set(),
+  /** A nested child's parent-fed secret parameters (go-to-k/cdkd#7449). */
+  inheritedNoEchoParameters: ReadonlySet<string> = new Set()
 ): DeployedPropertiesOverlay {
   const deployedResources = section(deployedTemplate, 'Resources');
-  const noEchoSources = migrationNoEchoSources(synthTemplate, deployedTemplate);
+  const noEchoSources = migrationNoEchoSources(
+    synthTemplate,
+    deployedTemplate,
+    inheritedNoEchoParameters
+  );
   const resources: Record<string, TemplateResource> = {};
   const pending: string[] = [];
   for (const [logicalId, resource] of Object.entries(synthTemplate.Resources)) {

@@ -9,6 +9,7 @@ import {
 } from '../../../deployment/intrinsic-function-resolver.js';
 import { maskSecretsInText, redactForState } from '../../../deployment/secret-redaction.js';
 import { divergentParameterNames, type DeployedParameters } from '../import-deployed-parameters.js';
+import { recordImportConditionVerdicts, type ParentFedParameters } from './nested-noecho.js';
 import {
   computeParameterTaint,
   reachableDivergentParameters,
@@ -247,7 +248,13 @@ export async function resolveImportedProperties(
    * is then no deployed-parameter source at all, and the arm does not run.
    * COMPARISON-ONLY: never bound into the resolve below.
    */
-  deployedParameters?: DeployedParameters
+  deployedParameters?: DeployedParameters,
+  /**
+   * A nested child's parameters its parent's row fills from a secret source
+   * (go-to-k/cdkd#7449): `positioned` ones as `NoEcho` parameters, and every
+   * `secret` one never proven equal to its `Default` by ARM 4.
+   */
+  parentFed?: ParentFedParameters
 ): Promise<ObservedBaselineRefusals> {
   const unsafeObservedBaselineLogicalIds = new ObservedBaselineRefusals();
   unsafeObservedBaselineLogicalIds.hadDeployedParameterSource = deployedParameters !== undefined;
@@ -342,6 +349,7 @@ export async function resolveImportedProperties(
       resources: stackState.resources,
       parameters,
     });
+    recordImportConditionVerdicts(stackState, conditions);
   } catch (err) {
     const message = `Template condition evaluation failed during import-time property resolution: ${describeAwsFailure(err).detail} — continuing without conditions.`;
     // go-to-k/cdkd#6181: a condition `cdkd deploy` refuses is worth a WARN.
@@ -369,7 +377,7 @@ export async function resolveImportedProperties(
     try {
       divergentParameters = reachableDivergentParameters(
         template,
-        divergentParameterNames(template, parameters, deployedParameters),
+        divergentParameterNames(template, parameters, deployedParameters, parentFed?.secret),
         entries.map(([, resource]) => resource.properties)
       );
     } catch {
@@ -738,7 +746,8 @@ export async function resolveImportedProperties(
     template,
     conditions,
     unsafeObservedBaselineLogicalIds,
-    logger
+    logger,
+    parentFed?.positioned
   );
 
   await recordCrossStackReadNodes(

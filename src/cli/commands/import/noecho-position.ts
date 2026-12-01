@@ -49,7 +49,13 @@ export function positionImportedNoEcho(
   template: CloudFormationTemplate,
   conditions: Record<string, boolean>,
   refusals: ObservedBaselineRefusals,
-  logger: ReturnType<typeof getLogger>
+  logger: ReturnType<typeof getLogger>,
+  /**
+   * A nested child's parameters its parent's row fills from a secret source
+   * (go-to-k/cdkd#7449), positioned as `NoEcho` parameters, as the deploy's
+   * `inheritedNoEchoParameters` are.
+   */
+  inheritedNoEchoParameters: ReadonlySet<string> = new Set()
 ): void {
   if (inputs.size === 0) return;
   const resources = stackState.resources ?? {};
@@ -59,7 +65,7 @@ export function positionImportedNoEcho(
     if (names !== undefined) declared.set(id, new Set(names));
   }
   const sources = {
-    parameters: noEchoParametersOrAll(template),
+    parameters: new Set([...noEchoParametersOrAll(template), ...inheritedNoEchoParameters]),
     attributeIsNoEcho: (id: string, attribute: string): boolean =>
       declared.get(id)?.has(attribute) === true,
     ...(Object.keys(conditions).length > 0 && { conditions }),
