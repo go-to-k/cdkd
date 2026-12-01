@@ -39,8 +39,11 @@
 (*  A8 FlushRechecks: the flush's last re-check that finds nothing new and *)
 (*     the process exit are one step (A1): the flusher returns, and        *)
 (*     startForceQuitFlushes' `done` and exitAfterAbortingUploads' `finish`*)
-(*     chain on promises with no I/O between them (an upload abort still   *)
-(*     in flight is the exception, deploy/helpers.ts:155-162).             *)
+(*     chain on promises with no I/O between them. Exceptions: an upload   *)
+(*     abort still in flight (deploy/helpers.ts:155-162), and another      *)
+(*     stack's flush still writing (`done` waits for every flusher,        *)
+(*     force-quit-journal.ts:139-145). The re-check's 3-round cap and its  *)
+(*     stop on a failed write are not modelled (3 nodes: at most 3 adds).  *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
