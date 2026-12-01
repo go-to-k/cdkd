@@ -281,7 +281,7 @@ if grep -E "WriteCapacityUnits|DesiredCount" "${DRIFT_LOG}" | grep -vqF "set by"
   exit 1
 fi
 REVERT_WORK="$(mktemp -d)"
-revert_identity_snapshot "${REVERT_WORK}/revert-ids-3-before" "${STACK}" Table || exit 1
+revert_identity_snapshot "${REVERT_WORK}/revert-ids-3-before" "${STACK}" TableCD117FA1 || exit 1
 run_drift --revert -y
 revert_identity_verify "${REVERT_WORK}/revert-ids-3-before" "${REVERT_WORK}/revert-ids-3-after" 1 "${DRIFT_LOG}" || exit 1
 expect_drift_rc 0 "Phase 3 (--revert)"
