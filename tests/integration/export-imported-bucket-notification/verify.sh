@@ -124,6 +124,13 @@ expect_rule_delivers() { # usage: expect_rule_delivers <function name> <prefix> 
     grep -qF "CDKD_NOTIF_KEY $2$3-" <<<"${out}" && return 0
   done
   echo "[verify] FAIL: no object under $2$3- reached the function in 12 tries"
+  echo "[verify] keys the function logged:"
+  aws logs filter-log-events --log-group-name "/aws/lambda/$1" --region "${REGION}" \
+    --filter-pattern CDKD_NOTIF_KEY --query 'events[].message' --output text 2>&1 | grep -o 'CDKD_NOTIF_KEY [^[:space:]]*' || true
+  echo "[verify] the bucket's notification configuration:"
+  notif_config || true
+  echo "[verify] the function's resource policy:"
+  aws lambda get-policy --function-name "$1" --region "${REGION}" --query Policy --output text 2>&1 || true
   return 1
 }
 
