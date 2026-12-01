@@ -113,6 +113,7 @@ vi.mock('../../../src/state/lock-manager.js', () => ({
 
 import { createExportCommand } from '../../../src/cli/commands/export.js';
 import { phase2UpdateNeeded } from '../../../src/cli/commands/export/template-overlay.js';
+import { PHASE2_UPDATE_ONLY_PLAN_LINE } from '../../../src/cli/commands/export/phase2-recovery.js';
 import { type ImportPlanEntry } from '../../../src/cli/commands/export/plan-types.js';
 
 const STACK = 'Exported';
@@ -230,9 +231,12 @@ describe('cdkd export restores what phase 1 leaves out without phase-2 resources
     // Nothing is created, so nothing is published.
     expect(publishAssets).not.toHaveBeenCalled();
     expect(mockDeleteState).toHaveBeenCalled();
-    expect(infoSpy.mock.calls.map((c) => String(c[0]))).toContain(
+    const info = infoSpy.mock.calls.map((c) => String(c[0]));
+    expect(info).toContain(
       "✓ Phase 2: the stack's Outputs and the rest of the synthesized template applied."
     );
+    // The plan says so before anything runs.
+    expect(info).toContain(PHASE2_UPDATE_ONLY_PLAN_LINE);
   });
 
   it('takes the injected DeletionPolicy back out, so CloudFormation holds the synthesized template', async () => {
@@ -266,17 +270,20 @@ describe('cdkd export restores what phase 1 leaves out without phase-2 resources
     expect(await runExport(tpl)).toBeUndefined();
 
     expect(changeSets().map((s) => s.type)).toEqual(['IMPORT']);
+    expect(infoSpy.mock.calls.map((c) => String(c[0]))).not.toContain(PHASE2_UPDATE_ONLY_PLAN_LINE);
     expect(mockDeleteState).toHaveBeenCalled();
   });
 
-  it('finishes when CloudFormation finds the UPDATE has no changes', async () => {
+  it.each([
+    "The submitted information didn't contain changes. Submit different information to create a change set.",
+    'No updates are to be performed.',
+  ])('finishes when CloudFormation finds the UPDATE has no changes: %s', async (reason) => {
     waiters.changeSetCreate.mockImplementation(async () => {
       // The IMPORT's change set is created; the UPDATE's has no changes.
       if (changeSets().length > 1) throw new Error('Waiter has timed out');
       return undefined;
     });
-    changeSetReason.value =
-      "The submitted information didn't contain changes. Submit different information to create a change set.";
+    changeSetReason.value = reason;
 
     const message = await runExport(template({}, { Outputs: OUTPUTS }));
 

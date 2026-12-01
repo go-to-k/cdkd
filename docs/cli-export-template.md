@@ -124,9 +124,9 @@ IMPORT changeset requires each of them.
 cdkd leaves an identifier property alone when the template omits it, or sets
 it with `Ref` or `Fn::GetAtt`.
 
-Phase 2 then submits the synthesized template as an UPDATE changeset, which
-undoes these changes and creates the `AWS::CDK::Metadata` resource phase 1
-does not import. It runs for a stack with nothing for phase 2 to create too,
+Phase 2 then submits the synthesized template as an UPDATE changeset. It
+undoes every change above except the identifier overwrite, which stays, and
+creates the `AWS::CDK::Metadata` resource phase 1 does not import. It runs for a stack with nothing for phase 2 to create too,
 so the CloudFormation stack ends with the template's outputs and exports. It
 is skipped only when phase 1 already submitted the whole template.
 

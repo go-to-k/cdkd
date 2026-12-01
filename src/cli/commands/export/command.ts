@@ -95,6 +95,7 @@ import {
 } from './pre-delete.js';
 import { type PreDeleteJournal } from './pre-delete-restore.js';
 import {
+  PHASE2_UPDATE_ONLY_PLAN_LINE,
   phase2DoneLine,
   phase2FailureError,
   preDeleteFailureError,
@@ -627,7 +628,11 @@ export async function exportCommand(
         );
       }
 
+      const phase2Count = phase2Creates.length + recreateBeforePhase2.length;
+      const records = state.resources;
+      const runsPhase2 = phase2UpdateNeeded({ template, phase1Imports, records, phase2Count });
       printPlan(phase1Imports, cfnStackName);
+      if (runsPhase2 && phase2Count === 0) logger.info(PHASE2_UPDATE_ONLY_PLAN_LINE);
       if (phase2Creates.length > 0) {
         logger.info(`Phase 2 will CREATE ${phase2Creates.length} non-importable resource(s):`);
         for (const p of phase2Creates) {
@@ -900,14 +905,10 @@ export async function exportCommand(
         }
       }
 
-      // Phase 2: UPDATE changeset with the full template — the non-importable
-      // resources via CREATE, and what phase 1 left out (go-to-k/cdkd#7436:
-      // `Outputs` even without phase-2 resources). Skipped only when phase 1
-      // submitted the full template. A phase-2 failure leaves the CFn stack
-      // as phase 1 left it and cdkd state intact for a manual recovery.
-      const phase2Count = phase2Creates.length + recreateBeforePhase2.length;
-      const records = state.resources;
-      if (phase2UpdateNeeded({ template, phase1Imports, records, phase2Count })) {
+      // Phase 2: UPDATE changeset with the full template: the non-importable
+      // resources, and what phase 1 left out (`Outputs`, go-to-k/cdkd#7436).
+      // A failure leaves the CFn stack and cdkd state for a manual recovery.
+      if (runsPhase2) {
         try {
           // Apply the same conditional overlay to phase-2 that phase-1
           // applied, preserving symmetry — see

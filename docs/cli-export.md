@@ -205,6 +205,7 @@ modifying them.
 │ Phase 2: UPDATE changeset          │  A failure here leaves the
 │  full template: restores outputs,  │  CloudFormation stack and
 │  creates Custom Resources/policies │  the cdkd state in place
+│  inline IAM policies deleted first │
 └─────────────────┬──────────────────┘
                   ▼
 ┌────────────────────────────────────┐

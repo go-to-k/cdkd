@@ -657,6 +657,16 @@ export async function runPerStackImportLoop(args: {
               'closing no-op tag update (which moves it out of IMPORT_COMPLETE, for the adoption by its parent)',
             ]
           : []),
+        // go-to-k/cdkd#7436: a phase 2 with nothing to create can be answered
+        // "didn't contain changes", which leaves the stack IMPORT_COMPLETE.
+        ...(plan.cdkdName !== rootStackName &&
+        failed !== 'phase2' &&
+        hasPhase2 &&
+        plan.phase2Creates.length + plan.recreateBeforePhase2.length === 0
+          ? [
+              'closing no-op tag update if CloudFormation answers that phase 2 with no changes (which moves it out of IMPORT_COMPLETE, for the adoption by its parent)',
+            ]
+          : []),
       ];
       // Phase 2 re-CREATEs the IMPORT-unsupported resources, which only a
       // delete makes room for: the pre-delete failure prints these deletes in

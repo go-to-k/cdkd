@@ -676,8 +676,10 @@ export async function runPerStackImportPhases(
       }
       logger.info(
         `  ✓ Phase 2: stack ${quotedOrNotShown(plan.cfnName)} updated ` +
-          `(${plan.phase2Creates.length} non-importable CREATE, ` +
-          `${plan.recreateBeforePhase2.length} re-CREATE, Outputs and the full template applied).`
+          (plan.phase2Creates.length + plan.recreateBeforePhase2.length > 0
+            ? `(${plan.phase2Creates.length} non-importable CREATE, ` +
+              `${plan.recreateBeforePhase2.length} re-CREATE).`
+            : `to the full synthesized template, its Outputs included.`)
       );
     }
 

@@ -2409,6 +2409,38 @@ describe('every failure after a Phase 1A IMPORT gives the recovery, and names on
     expect(message).toContain("Stacks not yet imported (still cdkd-managed): 'Root'.");
   });
 
+  it('B: a non-root leaf whose only phase-2 work is its Outputs owes the tag update only for a no-change phase 2 (go-to-k/cdkd#7436)', async () => {
+    const { message } = await run(
+      childTree(
+        tmp,
+        { ...LEAF_CHILD, Outputs: { Name: { Value: { Ref: 'ChildBucket' } } } },
+        { ChildBucket: bucket('b2') }
+      ),
+      cfnClient({ describeStacksThrowsOn: { name: 'Root-Child', call: 2 } })
+    );
+    expect(message).toContain(
+      "Once this stack's phase 2 and closing no-op tag update if CloudFormation answers that " +
+        'phase 2 with no changes (which moves it out of IMPORT_COMPLETE, for the adoption by its ' +
+        'parent) succeed by hand, clean up its record the same way:\n'
+    );
+  });
+
+  it('C: a failed phase 2 with nothing to create asks for no deletes (go-to-k/cdkd#7436)', async () => {
+    // The child's IMPORT change set is created; its phase-2 UPDATE's is not.
+    waitChangeSetCreate.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('boom'));
+    const { message } = await run(
+      childTree(
+        tmp,
+        { ...LEAF_CHILD, Outputs: { Name: { Value: { Ref: 'ChildBucket' } } } },
+        { ChildBucket: bucket('b2') }
+      )
+    );
+    expect(message).toContain("Phase 2 (UPDATE) failed for cdkd stack 'Root~Child'");
+    expect(message).toContain("Once this stack's phase 2 succeeds by hand");
+    expect(message).not.toContain('delete-role-policy');
+    expect(message).not.toContain('Delete them again');
+  });
+
   it('B: a failed read of a MIDDLE stack right after its IMPORT still asks for its adoption', async () => {
     const { message } = await run(
       grandTree(),

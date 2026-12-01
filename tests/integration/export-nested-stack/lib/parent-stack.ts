@@ -87,6 +87,11 @@ class ChildNestedStack extends cdk.NestedStack {
       description: 'cdkd #464 PR B2 export integ - SSM parameter inside the nested child',
     });
     (this.param.node.defaultChild as cdk.CfnResource).overrideLogicalId('ChildParam');
+
+    // go-to-k/cdkd#7436: the IMPORT of this child refuses Outputs, so the
+    // export's phase 2 for this stack (nothing to create) must put it back.
+    // verify.sh step 10c asserts the child CFn stack holds it.
+    new cdk.CfnOutput(this, 'ChildParamName', { value: this.param.parameterName });
   }
 }
 

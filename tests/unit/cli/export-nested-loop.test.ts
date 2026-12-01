@@ -899,6 +899,121 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     return abs;
   }
 
+  it('runs a CHILD stack\'s phase 2 for its Outputs alone, before its parent adopts it (go-to-k/cdkd#7436)', async () => {
+    const childTemplate = {
+      Resources: {
+        ChildBucket: {
+          Type: 'AWS::S3::Bucket',
+          DeletionPolicy: 'Retain',
+          Properties: { BucketName: 'child-bucket-456' },
+        },
+      },
+      Outputs: { BucketName: { Value: { Ref: 'ChildBucket' } } },
+    };
+    const childPath = writeFixture('Child.nested.template.json', childTemplate);
+
+    const root = makeState({
+      stackName: 'Root',
+      region: 'us-east-1',
+      resources: {
+        ParentBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'parent-bucket-789' },
+        Child: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:...' },
+      },
+    });
+    const child = makeState({
+      stackName: 'Root~Child',
+      region: 'us-east-1',
+      resources: {
+        ChildBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'child-bucket-456' },
+      },
+      parentStack: 'Root',
+      parentLogicalId: 'Child',
+    });
+    const { backend: stateBackend, deleted, events } = buildStateBackend({
+      'Root|us-east-1': root,
+      'Root~Child|us-east-1': child,
+    });
+    const { manager: lockManager, acquired, released } = buildLockManager();
+    const { client: cfnClient, calls } = buildCfnClient();
+
+    const rootTemplate = {
+      Resources: {
+        ParentBucket: {
+          Type: 'AWS::S3::Bucket',
+          DeletionPolicy: 'Retain',
+          Properties: { BucketName: 'parent-bucket-789' },
+        },
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'https://cdk-asset/.../Child.template.json' },
+          Metadata: { 'aws:asset:path': 'Child.nested.template.json' },
+        },
+      },
+    };
+    const tree: CdkdStateStackTree = {
+      stackName: 'Root',
+      region: 'us-east-1',
+      state: root,
+      nestedChildren: new Map([
+        [
+          'Child',
+          {
+            stackName: 'Root~Child',
+            region: 'us-east-1',
+            state: child,
+            nestedChildren: new Map(),
+          },
+        ],
+      ]),
+    };
+
+    const result = await runPerStackImportLoop({
+      lockRecovery: { stateBucket: 'bkt' },
+      rootStackName: 'Root',
+      rootRegion: 'us-east-1',
+      rootStackInfoNestedTemplates: { Child: childPath },
+      rootTemplateFormat: 'json',
+      tree,
+      rootTemplate,
+      cfnStackNameOverrides: { childMap: new Map() },
+      rootParameters: [],
+      deps: {
+        cfnClient,
+        stateBackend,
+        lockManager,
+        uploadOpts: { stateBucket: STATE_BUCKET },
+        lockOwner: 'tester@host:1234',
+        publishAssets: async () => 0,
+        ssmClient: UNUSED_SSM,
+      },
+      options: {
+        dryRun: false,
+        yes: true,
+        includeNonImportable: false,
+        recreateImportUnsupported: true,
+      },
+    });
+
+    expect(result.outcome).toBe('success');
+    const createCalls = calls.filter((c) => c.name === 'CreateChangeSet');
+    expect(
+      createCalls.map((c) => `${String(c.input['StackName'])}:${String(c.input['ChangeSetType'])}`)
+    ).toEqual(['Root-Child:IMPORT', 'Root-Child:UPDATE', 'Root:IMPORT', 'Root:IMPORT']);
+    const bodyOf = (i: number) =>
+      JSON.parse(String(createCalls[i]!.input['TemplateBody'])) as Record<string, unknown>;
+    expect(bodyOf(0)).not.toHaveProperty('Outputs');
+    expect(bodyOf(1)['Outputs']).toEqual(childTemplate.Outputs);
+    // The parent reads the child's template only after the child's phase 2.
+    const childUpdate = calls.findIndex(
+      (c) => c.name === 'CreateChangeSet' && c.input['ChangeSetType'] === 'UPDATE'
+    );
+    expect(childUpdate).toBeGreaterThan(-1);
+    expect(calls.findIndex((c) => c.name === 'GetTemplate')).toBeGreaterThan(childUpdate);
+    expect(infoSpy.mock.calls.map((c) => String(c[0]))).toContain(
+      "  ✓ Phase 2: stack 'Root-Child' updated to the full synthesized template, its Outputs included."
+    );
+  });
+
   it('imports leaf first, then parent with child-ARN adoption', async () => {
     const childTemplate = {
       Resources: {

@@ -973,16 +973,16 @@ for lid in sorted(deleted):
     # back, so this stack's CFn outputs were null.
     echo "[verify] step 7: cdkd deploy + export ${NOPHASE2_STACK} (nothing for phase 2 to create)"
     ${CLI} deploy "${NOPHASE2_STACK}" --state-bucket "${STATE_BUCKET}" --verbose
-    ${CLI} export "${NOPHASE2_STACK}" \
+    NOPHASE2_LOG="$(mktemp)"
+    if ! ${CLI} export "${NOPHASE2_STACK}" \
       --state-bucket "${STATE_BUCKET}" \
       -y \
-      --verbose 2>&1 | tee /tmp/verify-export-nophase2.log
-    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+      --verbose 2>&1 | tee "${NOPHASE2_LOG}"; then
       echo "[verify] FAIL: cdkd export ${NOPHASE2_STACK} exited non-zero"
       exit 1
     fi
     # Premise: nothing for phase 2 to create (no CREATE / re-CREATE plan line).
-    if grep -qE 'Phase 2 will (also re-)?CREATE' /tmp/verify-export-nophase2.log; then
+    if grep -qE 'Phase 2 will (also re-)?CREATE' "${NOPHASE2_LOG}"; then
       echo "[verify] FAIL: ${NOPHASE2_STACK} has phase-2 resources; the arm's premise is gone"
       exit 1
     fi
@@ -997,16 +997,40 @@ for lid in sorted(deleted):
       exit 1
     fi
     # Sentinel for the premise grep above: phase 2 ran with nothing to create.
-    if ! grep -qF "✓ Phase 2: the stack's Outputs and the rest of the synthesized template applied." /tmp/verify-export-nophase2.log; then
+    if ! grep -qF "✓ Phase 2: the stack's Outputs and the rest of the synthesized template applied." "${NOPHASE2_LOG}"; then
       echo "[verify] FAIL: the export log has no phase-2 line for a stack with nothing to create (log wording changed?)"
       exit 1
     fi
     assert_gone "cdkd state for ${NOPHASE2_STACK} still present" aws s3api head-object --bucket "${STATE_BUCKET}" \
       --key "cdkd/${NOPHASE2_STACK}/${REGION}/state.json" --region "${REGION}"
+    # The doc's claim: phase 2 takes the injected DeletionPolicy back out, so
+    # `cdk diff` after the export lists nothing (pre-fix: Outputs, metadata).
+    set +e
+    NOPHASE2_DIFF="$(npx cdk diff "${NOPHASE2_STACK}" --region "${REGION}" 2>&1)"
+    NOPHASE2_DIFF_RC=$?
+    set -e
+    if ! grep -q "Stack ${NOPHASE2_STACK}" <<<"${NOPHASE2_DIFF}"; then
+      echo "[verify] FAIL: 'cdk diff' did not produce a 'Stack ${NOPHASE2_STACK}' header (rc=${NOPHASE2_DIFF_RC})"
+      echo "${NOPHASE2_DIFF}" | sed 's/^/  /'
+      exit 1
+    fi
+    if ! grep -q 'There were no differences' <<<"${NOPHASE2_DIFF}"; then
+      echo "[verify] FAIL: 'cdk diff' after the export of ${NOPHASE2_STACK} lists differences:"
+      echo "${NOPHASE2_DIFF}" | sed 's/^/  /'
+      exit 1
+    fi
+    if ! NOPHASE2_QUEUE="$(aws cloudformation describe-stack-resources --stack-name "${NOPHASE2_STACK}" --region "${REGION}" \
+      --query "StackResources[?ResourceType=='AWS::SQS::Queue'].PhysicalResourceId | [0]" --output text)" \
+      || ! [[ "${NOPHASE2_QUEUE}" =~ ^https://sqs\. ]]; then
+      echo "[verify] FAIL: could not read ${NOPHASE2_STACK}'s queue URL (got '${NOPHASE2_QUEUE:-}')"
+      exit 1
+    fi
     echo "[verify] step 7 ok: outputs and export restored without phase-2 resources"
     echo "[verify] step 8: delete-stack ${NOPHASE2_STACK}"
     aws cloudformation delete-stack --stack-name "${NOPHASE2_STACK}" --region "${REGION}"
     aws cloudformation wait stack-delete-complete --stack-name "${NOPHASE2_STACK}" --region "${REGION}"
+    assert_gone "queue ${NOPHASE2_QUEUE} still exists after the delete-stack" \
+      aws sqs get-queue-attributes --queue-url "${NOPHASE2_QUEUE}" --attribute-names QueueArn --region "${REGION}"
     echo "[verify] step 8 ok"
     ;;
 

@@ -188,6 +188,11 @@ export function preDeleteFailureError(args: {
   );
 }
 
+/** The plan's line for a phase-2 UPDATE with nothing to create (go-to-k/cdkd#7436). */
+export const PHASE2_UPDATE_ONLY_PLAN_LINE =
+  'Phase 2 will then UPDATE the stack to the full synthesized template, restoring its Outputs ' +
+  '(nothing to create).';
+
 /**
  * The line after a phase-2 UPDATE, which also runs with nothing to create
  * (go-to-k/cdkd#7436: it restores what phase 1 left out of the template).
