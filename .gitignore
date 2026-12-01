@@ -85,6 +85,7 @@ tests/benchmark/results-*.md
 # owner — parallel-safe); the flat file is the legacy single-owner sentinel.
 .markgate-bughunt-pending
 .markgate-bughunt-pending.d/
+.markgate-bughunt-sessions.d/
 
 # Worktree-local scratch files used by sub-agents for `git commit -F` /
 # `gh --body-file` / `gh api --field body=@<file>` payloads. The

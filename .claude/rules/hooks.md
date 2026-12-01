@@ -74,10 +74,10 @@ refused for any commit**, and a merge waits on the six contexts.
 
 - **`bughunt-clean-gate.sh`** — blocks `git commit`, `gh pr create` and
   `gh pr merge` while `/hunt-bugs` has un-destroyed AWS resources in its
-  sentinel; only `bughunt-track.sh clear`, after destroy + orphan-zero
-  verification, releases it. Sentinels are per-owner: `git commit` and
-  `gh pr create` block on the CALLER's file alone, `gh pr merge` on all of them
-  (a hunt lands its fix from a lane tree that carries no owner key of its own).
+  sentinel, until `bughunt-track.sh clear` after a verified destroy.
+  `git commit` / `gh pr create` block on the CALLER's owner file; `gh pr merge`
+  on THIS session's in any tree (lane trees have no owner key), unattributed or
+  12h-stale ones; a peer's live hunt only notes (#7473).
 
 ## Another session's work
 

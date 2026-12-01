@@ -41,10 +41,10 @@ merging makes it release-please's subject, and a `fix:` / `feat:` title with no
 post-compaction), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A) and NO `--label` (the workflow copies the issue's; #6108,
 #6255), then STOP: the CI wait (`ship.md`'s "Read the merge state" poll) is
 the parent's or a probe lane's.
-A `gh pr merge` that `bughunt-clean-gate.sh` refuses over a PEER's sentinel is never
-routed around: wait out a LIVE hunt with a BACKGROUND poll on
-`<MAIN_CHECKOUT>/.markgate-bughunt-pending.d/` that reads a MISSING dir as
-clear (`find`, never a zsh glob, which dies with the dir; #6928), then retry
+A `gh pr merge` refused over a PEER's (unattributed or stale) sentinel is never
+routed around: wait out a LIVE hunt with a BACKGROUND poll until the owner
+files the refusal NAMES are gone (`find`, never a zsh glob; #6928): peers'
+live hunts may keep the dir non-empty. Then retry
 the verb ONCE; a stale one: ask, then destroy under
 `CDKD_BUGHUNT_OWNER=<that owner>` (#6227).
 

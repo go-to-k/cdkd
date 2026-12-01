@@ -5,10 +5,11 @@
 # The /hunt-bugs skill deploys real AWS resources. To make "always destroy them"
 # a structural guarantee (not a matter of remembering), every deployed stack is
 # tracked in a gitignored sentinel. The `bughunt-clean` markgate gate
-# (.claude/hooks/bughunt-clean-gate.sh) blocks `gh pr merge` while ANY tracked
-# stack remains, and `git commit` / `gh pr create` while the caller's own do —
-# so a bug-hunt session cannot land any work until its resources are destroyed
-# and verified gone.
+# (.claude/hooks/bughunt-clean-gate.sh) blocks `git commit` / `gh pr create`
+# while the caller's own tracked stacks remain, and `gh pr merge` while this
+# SESSION's do in any tree (go-to-k/cdkd#7473), or any owner's file is
+# unattributed or stale — so a bug-hunt session cannot land any work until its
+# resources are destroyed and verified gone.
 #
 # PARALLEL-SAFE DESIGN (per-owner files):
 #   The sentinel is NOT a single shared file. It is a directory
@@ -18,10 +19,14 @@
 #     * `add` / `verify` / `clear` operate ONLY on the caller's own owner file,
 #       so one agent's `clear` can NEVER release another agent's pending
 #       resources (the old single-file `rm -f` wiped everyone's — a real SPOF).
-#     * The merge gate blocks while ANY owner file is non-empty (conservative:
-#       a shared repo should not accept a merge while any hunt has live
-#       resources). So if owners cross-contend, the failure mode is over-block
-#       (safe), never premature release (dangerous).
+#     * The merge gate records the STACK NAMES each session's `add` arms
+#       (`.markgate-bughunt-sessions.d/<session-key>`, written by the gate)
+#       and waits on files holding this session's stacks, unrecorded stacks,
+#       or stale ones; a peer's fresh hunt only prints a notice. A missing
+#       record over-blocks (safe), never releases early. An `add` whose stack
+#       arguments the gate cannot read lists the SESSION in `+unreadable`,
+#       which holds its merges on every owner file. `clear` drops neither (they
+#       name stacks or sessions, not owners).
 #   No file locking is needed: each owner writes only its own file, and append
 #   (`>>`) is atomic for the small writes involved. This also dodges the macOS
 #   lack of `flock` (see feedback_macos_bsd_grep_date_portability).
@@ -43,8 +48,8 @@
 #                               succeeded). Non-zero exit if any remain. Does
 #                               NOT clear the sentinel.
 #   clear                       Remove THIS OWNER's stacks (releases this
-#                               owner's commit / PR creation at once, and
-#                               merges once no owner has pending stacks). Run ONLY
+#                               owner's commit / PR creation at once, and its
+#                               session's merges). Run ONLY
 #                               after destroy + orphan-zero is verified.
 #   list [--all]                Print this owner's tracked stacks (or, with
 #                               --all, every owner's, prefixed by owner key).
@@ -174,7 +179,7 @@ case "${cmd}" in
     if [ -d "${PENDING_DIR}" ] && [ -z "$(ls -A "${PENDING_DIR}" 2>/dev/null)" ]; then
       rmdir "${PENDING_DIR}" 2>/dev/null || true
     fi
-    echo "cleared owner '${OWNER_KEY}'; your commit / gh pr create are released, gh pr merge once no owner has pending stacks"
+    echo "cleared owner '${OWNER_KEY}'; your commit, gh pr create and gh pr merge are released (a merge still waits on this session's other trees, unattributed or stale owners)"
     ;;
 
   *)
