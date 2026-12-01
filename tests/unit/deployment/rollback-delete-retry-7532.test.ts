@@ -26,6 +26,7 @@ import type { ResourceUpdateResult } from '../../../src/types/resource.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation.js';
+import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { awsSdkError } from '../_aws-sdk-error.js';
 
 const { sleeps } = vi.hoisted(() => ({ sleeps: [] as number[] }));
@@ -510,5 +511,123 @@ describe('deleting a physical id a rollback Update moved off (moved-id cleanup)'
     const result = await replayRollback(ops(), live(), 'S', ctx);
     expect(deleteCallsTo(del, 'name-2')).toBe(4);
     expect(result.warnings).toBe(1);
+  });
+});
+
+describe('the retry and give-up lines go through the op masker', () => {
+  const SECRET = 'deploy-generation-secret-7532';
+  const lines = (): string[] =>
+    [
+      ...vi.mocked(logger.debug).mock.calls,
+      ...vi.mocked(logger.info).mock.calls,
+      ...vi.mocked(logger.warn).mock.calls,
+    ].map((c) => String(c[0]));
+  /** Always refused, quoting the failed deploy's secret back. */
+  const refusing = () =>
+    vi.fn(async () => {
+      throw awsSdkError(`${IN_USE} (${SECRET})`, 'DependencyViolation');
+    });
+  const withBag = (ctx: RollbackExecutorContext, logicalId: string): RollbackExecutorContext => ({
+    ...ctx,
+    logOnlyNeedlesFor: (id: string) =>
+      id === logicalId
+        ? new Map([[SECRET, '{{resolve:secretsmanager:x:SecretString:k::}}']])
+        : undefined,
+  });
+  const expectMasked = (): void => {
+    const all = lines();
+    // The per-attempt debug lines and the give-up summary were printed...
+    expect(all.filter((l) => l.includes(SECRET_MASK)).length).toBeGreaterThan(1);
+    // ...and none carries the secret.
+    expect(all.filter((l) => l.includes(SECRET))).toEqual([]);
+  };
+
+  beforeEach(() => {
+    vi.mocked(logger.debug).mockClear();
+    vi.mocked(logger.info).mockClear();
+    vi.mocked(logger.warn).mockClear();
+  });
+
+  it('a completed CREATE', async () => {
+    const del = refusing();
+    const { ctx } = ctxFor({ delete: del });
+    await replayRollback(
+      [{ logicalId: 'B', changeType: 'CREATE', resourceType: TYPE, physicalId: 'phys-B' }],
+      { B: res('phys-B') },
+      'S',
+      withBag(ctx, 'B')
+    );
+    expect(del).toHaveBeenCalledTimes(4);
+    expectMasked();
+  });
+
+  it('a failed CREATE', async () => {
+    const del = refusing();
+    const { ctx } = ctxFor({ delete: del });
+    await replayFailedOperations(
+      [
+        {
+          logicalId: 'B',
+          changeType: 'CREATE',
+          resourceType: TYPE,
+          physicalId: 'phys-B',
+          attemptedProperties: {},
+        },
+      ],
+      { B: res('phys-B') },
+      'S',
+      withBag(ctx, 'B'),
+      {}
+    );
+    expect(del).toHaveBeenCalledTimes(4);
+    expectMasked();
+  });
+
+  it('a moved-off physical id', async () => {
+    const CR = 'Custom::Thing';
+    const TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:handler';
+    const del = refusing();
+    const update = vi.fn(
+      async (): Promise<ResourceUpdateResult> => ({
+        physicalId: 'name-1',
+        wasReplaced: true,
+        oldPhysicalIdLeftForCleanup: true,
+        attributes: {},
+      })
+    );
+    const { ctx } = ctxFor({ delete: del, update });
+    await replayRollback(
+      [
+        {
+          logicalId: 'Res',
+          changeType: 'UPDATE',
+          resourceType: CR,
+          provisionedBy: 'sdk',
+          physicalId: 'name-2',
+          properties: { ServiceToken: TOKEN, Name: 'name-2' },
+          previousState: res('name-1', {
+            resourceType: CR,
+            properties: { ServiceToken: TOKEN, Name: 'name-1' },
+            provisionedBy: 'sdk',
+          }),
+          previousResourceType: CR,
+          oldResourceRetained: false,
+          oldDeletedBeforeCreate: false,
+          wasReplaced: true,
+          oldPhysicalIdLeftForCleanup: true,
+        },
+      ],
+      {
+        Res: res('name-2', {
+          resourceType: CR,
+          properties: { ServiceToken: TOKEN, Name: 'name-2' },
+          provisionedBy: 'sdk',
+        }),
+      },
+      'S',
+      withBag(ctx, 'Res')
+    );
+    expect(del).toHaveBeenCalledTimes(4);
+    expectMasked();
   });
 });
