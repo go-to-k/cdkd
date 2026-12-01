@@ -309,8 +309,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     provider,
     deleteCreated,
     op.logicalId,
-    s,
-    { removeProtection }
+    { ...s, removeProtection }
   );
   throwIfDeleteSkipped(
     createRollbackDelete,

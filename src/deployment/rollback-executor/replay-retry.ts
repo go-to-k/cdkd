@@ -460,10 +460,11 @@ export async function deleteWithRollbackRetry<T>(
     isInterrupted: (() => boolean) | undefined;
     /** The op's masker (`createOpMasker`) for the retry lines. */
     mask: MaskerFn;
-  },
-  options: { removeProtection?: boolean } = {}
+    /** The delete runs with `DeleteContext.removeProtection`. */
+    removeProtection?: boolean;
+  }
 ): Promise<T> {
-  const removeProtection = options.removeProtection === true;
+  const removeProtection = scope.removeProtection === true;
   if (provider.disableOuterRetry) {
     return removeProtection ? await runDeleteAttempt(true, attempt) : await attempt();
   }
