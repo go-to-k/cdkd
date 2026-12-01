@@ -106,6 +106,12 @@ each as a document in which the values of `Action`,
 key are sets, so a reorder is not reported. An added or removed value, a
 duplicated one and a changed statement order are still reported.
 
+A property whose value is a JSON object or array written as a string (an ECR
+lifecycle policy, a policy document on many types) is compared by its content,
+as CloudFormation's drift detection does: the same document with other
+whitespace or another key order is not reported. A changed value or a changed
+list order is.
+
 Drift compares only the properties that state records. Fields AWS manages and
 cdkd never stored, such as timestamps and generated identifiers, are ignored.
 For a resource read through Cloud Control, the snapshot does record the
