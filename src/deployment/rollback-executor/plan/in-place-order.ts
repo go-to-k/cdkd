@@ -24,21 +24,28 @@ import { opReach } from './op-reach.js';
  * never moves past any other op it names, directly or through unchanged
  * records.
  *
- * Each move goes to just after the last such dependency, taking along the
- * in-place reverts in between that depend on the moved op, with the limits
- * `orderDeleteFirstAfterDependencies` keeps: never past another op that
- * depends on a moved one, nor past a standalone inline policy (#4821's
- * writer-before-policy order). Processed latest-first and repeated until
- * nothing moves, so a chain settles dependencies-first; a cycle stops at the
- * bound. A move a wall refuses goes the other way: the dependency's revert
- * moves ahead of the op (`moveDependencyAhead`, #7535).
+ * The order is a stable topological order of the step-1 list (#7535). Two
+ * kinds of constraint feed it:
+ *  - HARD, kept from the input order and never broken: every pair one of whose
+ *    ops reaches the other (`opReach`, any kind) unless both are in-place
+ *    reverts and the reach is the revert's own dependency, and every pair with
+ *    a standalone inline policy (#4821's writer-before-policy order). A
+ *    replacement's reversal therefore keeps its place against every op it
+ *    reads or that reads it, as #6423's and #7292's reorders expect.
+ *  - SOFT: an in-place revert after each in-place revert its OLD record
+ *    reaches through unchanged records. Each is added unless, with the hard
+ *    ones and the soft ones already added, it would close a cycle; that
+ *    dependency then keeps its input-order place.
+ * Ties go to the earlier input position, so an op no constraint moves keeps
+ * its place. A function walled off from its role policy by the reversal of a
+ * layer it names thus still gets the policy reverted first: the policy goes
+ * ahead instead of the function going after (#7535).
  */
 export function orderInPlaceRevertsAfterDependencies(
   ops: readonly CompletedOperation[],
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string> = new Set()
 ): CompletedOperation[] {
-  const out = [...ops];
   const inPlace = new Set<string>();
   const opById = new Map<string, CompletedOperation>();
   for (const op of ops) {
@@ -50,7 +57,7 @@ export function orderInPlaceRevertsAfterDependencies(
       inPlace.add(op.logicalId);
     }
   }
-  if (inPlace.size < 2) return out;
+  if (inPlace.size < 2) return [...ops];
 
   const stringDeps = (deps: unknown): string[] =>
     Array.isArray(deps) ? deps.filter((d): d is string => typeof d === 'string') : [];
@@ -66,109 +73,82 @@ export function orderInPlaceRevertsAfterDependencies(
   };
   const nearest = nearestMemberDependencies(inPlace, dependenciesOf, (id) => inPlace.has(id));
   // The nearest ops of ANY kind, through unchanged records, for the walls: a
-  // direct-only check misses an op that reaches the moved one through one.
+  // direct-only check misses an op that reaches another through one.
   const reach = opReach(ops, stateResources);
-  const carriedBy = (other: CompletedOperation, c: CompletedOperation): boolean =>
-    nearest.get(other.logicalId)?.has(c.logicalId) === true;
 
-  // Each pass that moves settles at least one op for good, so out.length
-  // passes are enough for an acyclic graph; a cycle stops at the bound.
-  for (let pass = 0; pass <= out.length; pass++) {
-    let moved = false;
-    for (const op of [...out].reverse()) {
-      if (!inPlace.has(op.logicalId)) continue;
-      const deps = nearest.get(op.logicalId);
-      if (deps === undefined || deps.size === 0) continue;
-      const from = out.indexOf(op);
-      let last = -1;
-      out.forEach((other, at) => {
-        if (other !== op && inPlace.has(other.logicalId) && deps.has(other.logicalId)) last = at;
-      });
-      if (last <= from) continue;
-      const between = out.slice(from + 1, last + 1);
-      // The in-place reverts in between that depend on the moved op move WITH
-      // it, after it, so a chain settles instead of each link blocking the next.
-      const carried = new Set<CompletedOperation>([op]);
-      for (let grew = true; grew;) {
-        grew = false;
-        for (const other of between) {
-          if (carried.has(other) || !inPlace.has(other.logicalId)) continue;
-          if ([...carried].some((c) => carriedBy(other, c))) {
-            carried.add(other);
-            grew = true;
-          }
-        }
-      }
-      // The dependency itself depends on the moved op: a cycle.
-      if (carried.has(out[last]!)) continue;
-      const staying = between.filter((other) => !carried.has(other));
-      if (
-        staying.some(
-          (other) =>
-            isStandaloneInlinePolicyType(other.resourceType) ||
-            [...carried].some(
-              (c) =>
-                reach(other.logicalId).has(c.logicalId) ||
-                (!inPlace.has(other.logicalId) && reach(c.logicalId).has(other.logicalId))
-            )
-        )
-      ) {
-        // go-to-k/cdkd#7535: walled off from its dependencies, the op cannot
-        // go after them, so each dependency that can goes ahead of it instead.
-        for (let at = last; at > from; at--) {
-          if (deps.has(out[at]!.logicalId) && moveDependencyAhead(out, from, at, inPlace, reach)) {
-            moved = true;
-            break;
-          }
-        }
-        continue;
-      }
-      const movedOps = [op, ...between.filter((other) => carried.has(other))];
-      out.splice(from, last + 1 - from, ...staying, ...movedOps);
-      moved = true;
+  // Nodes are input positions; a logical id listed twice keeps both entries.
+  const n = ops.length;
+  const firstAt = new Map<string, number>();
+  ops.forEach((op, at) => {
+    if (!firstAt.has(op.logicalId)) firstAt.set(op.logicalId, at);
+  });
+  const after: Array<Set<number>> = ops.map(() => new Set<number>());
+  const hard = (a: number, b: number): void => {
+    if (a !== b) after[Math.min(a, b)]!.add(Math.max(a, b));
+  };
+  const isSoft = (from: string, to: string): boolean =>
+    inPlace.has(from) && inPlace.has(to) && nearest.get(from)?.has(to) === true;
+  ops.forEach((op, at) => {
+    for (const other of reach(op.logicalId)) {
+      const to = firstAt.get(other);
+      if (to !== undefined && !isSoft(op.logicalId, other)) hard(at, to);
     }
-    if (!moved) break;
+  });
+  // A standalone inline policy is a barrier no op crosses. Linking each op to
+  // the nearest barrier on either side is the same order in O(n) edges.
+  let barrier = -1;
+  for (let at = 0; at < n; at++) {
+    if (isStandaloneInlinePolicyType(ops[at]!.resourceType)) {
+      for (let before = barrier + 1; before < at; before++) hard(before, at);
+      if (barrier >= 0) hard(barrier, at);
+      barrier = at;
+    } else if (barrier >= 0) {
+      hard(barrier, at);
+    }
   }
-  return out;
-}
 
-/**
- * go-to-k/cdkd#7535: moves the in-place revert at `last` to just before the op
- * at `from` that depends on it, when a wall keeps that op from going after its
- * dependencies
- * (a replacement's reversal the op names: the function must leave the new
- * layer before the reversal deletes it, while the role policy it depends on
- * reverts after the reversal). CloudFormation's `UPDATE_ROLLBACK` reverts the
- * policy first; reverse completion order left it last, and the function's
- * event invoke config was restored against the NEW policy and refused.
- *
- * The dependency passes only ops it does not reach, and of the ops that reach
- * it only in-place reverts, which want it first: every other pair keeps its
- * order, as the forward move's walls do. Neither it nor a passed op may be a
- * standalone inline policy (#4821).
- */
-function moveDependencyAhead(
-  out: CompletedOperation[],
-  from: number,
-  last: number,
-  inPlace: ReadonlySet<string>,
-  reach: (logicalId: string) => ReadonlySet<string>
-): boolean {
-  const dependency = out[last]!;
-  if (isStandaloneInlinePolicyType(dependency.resourceType)) return false;
-  const passed = out.slice(from, last);
-  const dependencyReaches = reach(dependency.logicalId);
-  if (
-    passed.some(
-      (other) =>
-        isStandaloneInlinePolicyType(other.resourceType) ||
-        dependencyReaches.has(other.logicalId) ||
-        (!inPlace.has(other.logicalId) && reach(other.logicalId).has(dependency.logicalId))
-    )
-  ) {
+  const reaches = (from: number, target: number): boolean => {
+    const seen = new Set<number>([from]);
+    const stack = [from];
+    while (stack.length > 0) {
+      const next = stack.pop()!;
+      if (next === target) return true;
+      for (const to of after[next]!) {
+        if (!seen.has(to)) {
+          seen.add(to);
+          stack.push(to);
+        }
+      }
+    }
     return false;
+  };
+  ops.forEach((op, at) => {
+    if (!inPlace.has(op.logicalId)) return;
+    const deps = [...(nearest.get(op.logicalId) ?? [])]
+      .map((id) => firstAt.get(id))
+      .filter((d): d is number => d !== undefined && d !== at)
+      .sort((x, y) => x - y);
+    for (const dep of deps) {
+      // dep before op, unless op already has to precede dep.
+      if (!reaches(at, dep)) after[dep]!.add(at);
+    }
+  });
+
+  // Kahn's algorithm, always taking the earliest ready input position.
+  const indegree = new Array<number>(n).fill(0);
+  for (const tos of after) for (const to of tos) indegree[to]!++;
+  const ready: number[] = [];
+  for (let at = 0; at < n; at++) if (indegree[at] === 0) ready.push(at);
+  const out: CompletedOperation[] = [];
+  while (ready.length > 0) {
+    ready.sort((x, y) => x - y);
+    const next = ready.shift()!;
+    out.push(ops[next]!);
+    for (const to of after[next]!) {
+      indegree[to]!--;
+      if (indegree[to] === 0) ready.push(to);
+    }
   }
-  out.splice(last, 1);
-  out.splice(from, 0, dependency);
-  return true;
+  // Every edge is either along the input order or checked against a cycle.
+  return out.length === n ? out : [...ops];
 }

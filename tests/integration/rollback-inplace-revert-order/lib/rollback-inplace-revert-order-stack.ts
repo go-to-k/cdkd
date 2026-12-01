@@ -85,6 +85,18 @@ export class RollbackInPlaceRevertOrderStack extends cdk.Stack {
         : new destinations.SqsDestination(asyncQueue),
     });
 
+    // Review of #7535: a sibling sharing the role (so it depends on the same
+    // default policy) and renamed by v2, a replacement whose reversal reads the
+    // policy: the policy can neither pass it nor let the first function go
+    // after the layer, yet must still revert first.
+    new lambda.Function(this, 'SharedRoleFn', {
+      functionName: `${this.stackName}-shared-${fail ? 'b' : 'a'}`,
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => ({});'),
+      role: asyncFn.role,
+    });
+
     new cdk.CfnOutput(this, 'FunctionName', { value: fn.functionName });
     new cdk.CfnOutput(this, 'AsyncFunctionName', { value: asyncFn.functionName });
     new cdk.CfnOutput(this, 'AsyncQueueArn', { value: asyncQueue.queueArn });

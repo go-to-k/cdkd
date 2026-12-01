@@ -150,13 +150,24 @@ describe('a dependency walled off from its dependent reverts ahead of it (#7535)
     expect(at('Fn')).toBeLessThan(at('Layer'));
   });
 
-  it('keeps the walled order when the dependency reaches an op it would pass', () => {
-    // The policy reads the layer: it cannot go ahead of the layer's reversal.
+  it('reverts the shared role policy first when a sibling function using it is replaced too', () => {
+    // Review of #7535: Fn2 shares the role's default policy and was replaced, so
+    // its reversal is a wall on both sides: Fn cannot go after the layer, and
+    // the policy cannot pass Fn2 on its own. A valid order still exists.
     const { completed, state } = lambdaStack();
-    completed[0] = op('Policy', 'AWS::IAM::Policy', ['Role', 'Queue', 'Layer']);
-    state['Policy'] = rec('Policy', 'AWS::IAM::Policy', { v: 'new' }, ['Role', 'Topic', 'Layer']);
-    const order = planRollback(completed, state).map((i) => i.op.logicalId);
-    expect(order.indexOf('Layer')).toBeLessThan(order.indexOf('Policy'));
+    const fn2 = op('Fn2', 'AWS::Lambda::Function', ['Role', 'Policy'], true);
+    state['Fn2'] = rec('Fn2-new', 'AWS::Lambda::Function', { v: 'new' }, ['Role', 'Policy']);
+    for (const forward of [
+      [completed[0]!, fn2, completed[1]!, ...completed.slice(2)],
+      [completed[0]!, completed[1]!, fn2, ...completed.slice(2)],
+    ]) {
+      const order = planRollback(forward, state).map((i) => i.op.logicalId);
+      const at = (id: string) => order.indexOf(id);
+      expect(at('Policy'), order.join(',')).toBeLessThan(at('Fn'));
+      expect(at('Fn2'), order.join(',')).toBeLessThan(at('Policy'));
+      expect(at('Fn'), order.join(',')).toBeLessThan(at('Eic'));
+      expect(at('Fn'), order.join(',')).toBeLessThan(at('Layer'));
+    }
   });
 
   it('never moves a dependency ahead of a replacement that reads it', () => {
@@ -186,12 +197,13 @@ describe('a dependency walled off from its dependent reverts ahead of it (#7535)
   });
 });
 
-// The class: with replacement ops mixed in, an in-place revert runs after every
-// in-place revert it reaches, unless a non-in-place op stands between them in
-// the reach graph (the op reaches it, and it reaches the dependency), which no
-// order can satisfy without breaking a wall. Non-in-place pairs keep their
-// input order (the #7377 walls).
-describe('generated: dependencies first unless a replacement stands between (#7535)', () => {
+// The class: over random graphs of unchanged, in-place and replaced records,
+// in any input order, the order holds every HARD pair (one op reaches the other
+// and they are not two in-place reverts: kept from the input) and every SOFT
+// pair (an in-place revert after the in-place reverts it reaches) that can
+// hold beside them: a soft pair left broken must be impossible, i.e. the hard
+// pairs plus the soft pairs the order keeps already put its op first.
+describe('generated: every satisfiable dependency pair holds (#7535)', () => {
   function prng(seed: number): () => number {
     let s = seed >>> 0;
     return () => {
@@ -200,7 +212,9 @@ describe('generated: dependencies first unless a replacement stands between (#75
     };
   }
 
-  for (let seed = 1; seed <= 300; seed++) {
+  // Seed 414 of the first version's generator is the review's counterexample.
+  const seeds = [414, ...Array.from({ length: 2000 }, (_, i) => i + 1)];
+  for (const seed of seeds) {
     it(`seed ${seed}`, () => {
       const rand = prng(seed + 7535);
       const n = 3 + Math.floor(rand() * 9);
@@ -219,42 +233,60 @@ describe('generated: dependencies first unless a replacement stands between (#75
         const live = kind.get(id) === 'replace' ? `${id}-new` : id;
         resources[id] = rec(live, QUEUE, { v: 'new' }, deps.get(id)!);
       }
-      // Forward completion follows the DAG; the replay starts from its reverse.
+      // Forward completion follows the DAG; the replay starts from its reverse,
+      // or from any order an earlier reorder left.
       const ops = ids
         .filter((id) => kind.get(id) !== 'none')
         .map((id) => op(id, QUEUE, deps.get(id)!, kind.get(id) === 'replace'));
       const input = [...ops].reverse();
-      // The whole step-1 pipeline, as both rollback entry points run it.
-      const out = planRollback(ops, resources).map((i) => i.op.logicalId);
+      if (seed % 3 === 0 && seed !== 414) {
+        for (let i = input.length - 1; i > 0; i--) {
+          const j = Math.floor(rand() * (i + 1));
+          [input[i], input[j]] = [input[j]!, input[i]!];
+        }
+      }
+      const out = orderInPlaceRevertsAfterDependencies(input, resources).map((o) => o.logicalId);
       expect([...out].sort()).toEqual(ops.map((o) => o.logicalId).sort());
 
       const reach = opReach(input, resources);
-      const closure = (id: string): Set<string> => {
-        const seen = new Set<string>();
-        const stack = [...reach(id)];
-        while (stack.length > 0) {
-          const next = stack.pop()!;
-          if (seen.has(next)) continue;
-          seen.add(next);
-          stack.push(...reach(next));
-        }
-        return seen;
-      };
       const inIds = input.map((o) => o.logicalId);
-      const before = (list: string[], a: string, b: string) => list.indexOf(a) < list.indexOf(b);
+      const pos = (list: string[], id: string) => list.indexOf(id);
+      // first -> second edges the order must respect.
+      const edges: Array<[string, string]> = [];
+      const soft: Array<[string, string]> = [];
       for (const a of inIds) {
         for (const b of reach(a)) {
           if (kind.get(a) === 'inplace' && kind.get(b) === 'inplace') {
-            const walled = [...closure(a)].some(
-              (r) => kind.get(r) === 'replace' && closure(r).has(b)
-            );
-            if (!walled) {
-              expect(before(out, b, a), `${b} before ${a} in ${out.join(',')}`).toBe(true);
-            }
+            soft.push([b, a]);
           } else {
-            expect(before(out, a, b), `${a} vs ${b} in ${out.join(',')}`).toBe(before(inIds, a, b));
+            const pair: [string, string] = pos(inIds, a) < pos(inIds, b) ? [a, b] : [b, a];
+            expect(pos(out, pair[0]), `hard ${pair.join('<')} in ${out.join(',')}`).toBeLessThan(
+              pos(out, pair[1])
+            );
+            edges.push(pair);
           }
         }
+      }
+      const kept = soft.filter(([d, x]) => pos(out, d) < pos(out, x));
+      const graph = [...edges, ...kept];
+      const path = (from: string, to: string): boolean => {
+        const seen = new Set([from]);
+        const stack = [from];
+        while (stack.length > 0) {
+          const next = stack.pop()!;
+          if (next === to) return true;
+          for (const [f, t] of graph) {
+            if (f === next && !seen.has(t)) {
+              seen.add(t);
+              stack.push(t);
+            }
+          }
+        }
+        return false;
+      };
+      for (const [d, x] of soft) {
+        if (pos(out, d) < pos(out, x)) continue;
+        expect(path(x, d), `soft ${d}<${x} broken but satisfiable in ${out.join(',')}`).toBe(true);
       }
     });
   }

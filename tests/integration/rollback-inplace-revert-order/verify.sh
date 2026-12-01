@@ -96,6 +96,10 @@ assert_v1_async() { # assert_v1_async <phase label>
     --region "${REGION}" --query 'Layers[0].Arn' --output text)" "${LAYER_V1}"
 }
 assert_v2_rolled_back() { # assert_v2_rolled_back <log file> <phase label>
+  if grep -qF "Rollback failed for" "$1"; then
+    echo "FAIL: $2: a rollback op failed (go-to-k/cdkd#7377 / #7535)" >&2
+    exit 1
+  fi
   # The premise: v2 updated the policies, the mapping and the event invoke
   # config and replaced the layer before the queue failed. A reworded line
   # fails here instead of passing on any binary.
@@ -105,15 +109,13 @@ assert_v2_rolled_back() { # assert_v2_rolled_back <log file> <phase label>
       exit 1
     fi
   done
-  if ! grep -qE "Reversing replacement of Layer[A-Za-z0-9]* " "$1"; then
-    echo "FAIL: $2: no 'Reversing replacement of Layer...' line (the layer was not replaced, so nothing walled the function off)" >&2
-    exit 1
-  fi
-  echo "    OK: $2: the rollback restored the policies, the mapping and the event invoke config, and reversed the layer"
-  if grep -qF "Rollback failed for" "$1"; then
-    echo "FAIL: $2: a rollback op failed (go-to-k/cdkd#7377 / #7535)" >&2
-    exit 1
-  fi
+  for id in Layer SharedRoleFn; do
+    if ! grep -qE "Reversing replacement of ${id}[A-Za-z0-9]* " "$1"; then
+      echo "FAIL: $2: no 'Reversing replacement of ${id}...' line (not replaced, so nothing walled the policy in)" >&2
+      exit 1
+    fi
+  done
+  echo "    OK: $2: the rollback restored the policies, the mapping and the event invoke config, and reversed the layer and the shared-role function"
   assert_v1_mapping "$2"
   assert_v1_async "$2"
   if ! gone_probe aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"; then

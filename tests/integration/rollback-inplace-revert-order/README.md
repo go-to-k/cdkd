@@ -18,13 +18,16 @@ the dependency's revert moves ahead of it instead.
   `eventName: INSERT` filter, bisect and 2 retries. The default policy grants
   `sqs:SendMessage` on the destination. A second function uses a layer
   (`layer-v1/`) and sends failed async invocations to an SQS queue, with 2
-  retries.
+  retries. A third function shares the second one's role, so it also depends
+  on that role's default policy.
 - v2 (`ROLLBACK_ORDER_FAIL=true`): the mapping without those settings (the
   policy drops its SQS statement first, then the mapping updates), plus an
   `AWS::SQS::Queue` with `MessageRetentionPeriod: 10` (valid range
   `[60, 1209600]`) that depends on everything else and fails last. The second
   function's layer content changes (`layer-v2/`, a replacement) and its
-  failures go to an SNS topic with 0 retries.
+  failures go to an SNS topic with 0 retries. The third function is renamed
+  (a replacement), so the policy can neither pass its reversal nor let the
+  second function move after the layer's.
 
 ## Automated run (`verify.sh`)
 
@@ -33,8 +36,8 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required).
 1. Deploy v1. Assert the mapping's destination, filter, bisect and retries,
    and the second function's async destination, retries and layer.
 2. Deploy v2 and assert it fails. Assert the rollback restored both policies,
-   the mapping and the event invoke config and reversed the layer (the
-   premise), no rollback op failed, every v1 value is back, no queue is left,
+   the mapping and the event invoke config and reversed the layer and the
+   renamed function (the premise), no rollback op failed, every v1 value is back, no queue is left,
    and `cdkd drift` is clean.
 3. Deploy v2 with `--no-rollback`, then `cdkd rollback`, with the same
    assertions.
