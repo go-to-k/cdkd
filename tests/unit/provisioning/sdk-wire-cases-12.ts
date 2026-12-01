@@ -643,6 +643,8 @@ const CLUSTER_CASE: TypeCase = {
           'kept on removal, as CloudFormation keeps it (ecs/cluster-task-definition.ts, #7505)',
         'update-remove:ServiceConnectDefaults':
           'kept on removal, as CloudFormation keeps it (ecs/cluster-task-definition.ts, #7505)',
+        'update-remove:Configuration':
+          'kept on removal, as CloudFormation keeps it; no empty UpdateCluster is sent (ecs/cluster-task-definition.ts, #7507)',
       },
       expectedRemovalThrows: TAG_THROWS(ECS_ALL_DIRECTIONS, 2),
     },

@@ -26,11 +26,12 @@ import type { Construct } from 'constructs';
  *     ServiceConnectDefaults removed, exec logging DEFAULT. CloudFormation
  *     keeps both removed values, and so must cdkd; the logging change proves
  *     UpdateCluster was sent
- *   - ... plus CDKD_TEST_NO_CONFIG=true (issue #7507): Configuration removed
- *     too (kept live)
- *   - ... plus CDKD_TEST_ROLLBACK=true: Configuration (exec logging NONE)
+ *   - ... plus CDKD_TEST_EXEC_NONE=true (issue #7507): exec logging NONE again
+ *   - ... plus CDKD_TEST_NO_CONFIG=true: Configuration removed too (kept live,
+ *     NONE, so the record no longer names it)
+ *   - ... plus CDKD_TEST_ROLLBACK=true: Configuration (exec logging DEFAULT)
  *     added back beside a queue SQS refuses, created after the cluster, so
- *     the rollback must reset the Configuration the failed deploy added
+ *     the rollback must put back the pre-deploy NONE the record omits
  *
  * covers: AWS::ECS::Cluster, AWS::ServiceDiscovery::HttpNamespace
  */
@@ -45,13 +46,16 @@ export class EcsClusterCapacitySettingsStack extends cdk.Stack {
       const removed = process.env.CDKD_TEST_REMOVAL === 'true';
       const noConfig = removed && process.env.CDKD_TEST_NO_CONFIG === 'true';
       const failing = noConfig && process.env.CDKD_TEST_ROLLBACK === 'true';
+      const execNone = removed && process.env.CDKD_TEST_EXEC_NONE === 'true';
       const namespace = new servicediscovery.CfnHttpNamespace(this, 'Namespace', {
         name: `${this.stackName.toLowerCase()}-ns`,
       });
       const cluster = new ecs.CfnCluster(this, 'Cluster', {
         ...((!noConfig || failing) && {
           configuration: {
-            executeCommandConfiguration: { logging: removed && !failing ? 'DEFAULT' : 'NONE' },
+            executeCommandConfiguration: {
+              logging: failing ? 'DEFAULT' : removed && !execNone ? 'DEFAULT' : 'NONE',
+            },
           },
         }),
         ...(!removed && {

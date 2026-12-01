@@ -376,7 +376,8 @@ export class ECSProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
     log: MaskedLogSinks,
-    replayingState = false
+    replayingState = false,
+    restoredObservedProperties?: Readonly<Record<string, unknown>>
   ): Promise<ResourceUpdateResult> {
     return updateCluster.call(
       this,
@@ -386,7 +387,8 @@ export class ECSProvider implements ResourceProvider {
       properties,
       previousProperties,
       log,
-      replayingState
+      replayingState,
+      restoredObservedProperties
     );
   }
 

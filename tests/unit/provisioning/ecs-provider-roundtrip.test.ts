@@ -295,6 +295,8 @@ describe('ECSProvider read-update round-trip', () => {
 
     await provider.update('L', CLUSTER_NAME, 'AWS::ECS::Cluster', next, prev, {
       replayingState: true,
+      // The restored record's snapshot shows no default namespace (#7507).
+      restoredObservedProperties: { ClusterName: CLUSTER_NAME, ClusterSettings: [] },
     });
 
     const updates = mockSend.mock.calls.filter((c) => c[0] instanceof UpdateClusterCommand);

@@ -49,6 +49,11 @@ import {
 } from './cluster-attachments.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import {
+  restoredClusterConfiguration,
+  restoredClusterSettings,
+  restoredServiceConnectDefaults,
+} from './cluster-rollback-restore.js';
 
 // ─── AWS::ECS::Cluster ──────────────────────────────────────────
 
@@ -162,7 +167,9 @@ export async function updateCluster(
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
   /** `UpdateContext.replayingState`: a rollback revert arm. */
-  replayingState = false
+  replayingState = false,
+  /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
+  restoredObservedProperties?: Readonly<Record<string, unknown>>
 ): Promise<ResourceUpdateResult> {
   // The physical id is the cluster NAME, a template value: masked RAW.
   const shownCluster = log.value(physicalId);
@@ -215,9 +222,13 @@ export async function updateCluster(
     // go-to-k/cdkd#7505: a template that REMOVES ClusterSettings or
     // ServiceConnectDefaults sends nothing for it — CloudFormation keeps the
     // live value (measured: containerInsights stays enabled, the default
-    // namespace stays set). The rollback revert arms (`replayingState`) still
-    // reset it, so a failed deploy that added one does not leave it on.
+    // namespace stays set). The rollback revert arms (`replayingState`) put
+    // back what AWS held before the failed deploy instead
+    // (`cluster-rollback-restore.ts`, #7507).
     const keptOnRemoval = (key: string): boolean => !replayingState && properties[key] == null;
+    const replay = replayingState ? { restoredObservedProperties, log, logicalId } : undefined;
+    const restoring = (key: string): boolean =>
+      replay !== undefined && properties[key] == null && previousProperties[key] != null;
     const settingsChanged =
       !keptOnRemoval('ClusterSettings') &&
       JSON.stringify(previousProperties['ClusterSettings'] ?? null) !==
@@ -230,31 +241,45 @@ export async function updateCluster(
       JSON.stringify(previousProperties['ServiceConnectDefaults'] ?? null) !==
         JSON.stringify(properties['ServiceConnectDefaults'] ?? null);
 
-    if (settingsChanged || configChanged || svcConnectChanged) {
-      const settingsInput = settingsChanged
-        ? ((properties['ClusterSettings'] as Array<Record<string, unknown>> | undefined) ?? []).map(
+    // `undefined` sends nothing for that member.
+    const settingsInput = !settingsChanged
+      ? undefined
+      : restoring('ClusterSettings')
+        ? restoredClusterSettings(replay!)
+        : ((properties['ClusterSettings'] as Array<Record<string, unknown>> | undefined) ?? []).map(
             (s) => ({
               name: (s['Name'] || s['name']) as 'containerInsights',
               value: ((s['Value'] || s['value']) as string) ?? undefined,
             })
-          )
-        : undefined;
-
-      // AWS UpdateCluster accepts `serviceConnectDefaults: { namespace: '' }`
-      // as the "clear the cluster's default namespace" sentinel (per
-      // ClusterServiceConnectDefaultsRequest docs). Only a rollback revert
-      // reaches it with the property absent (#7505): it clears the value a
-      // failed deploy added, where an omitted member would keep it.
-      const svcConnectInput = svcConnectChanged
-        ? properties['ServiceConnectDefaults']
+          );
+    const svcConnectInput = !svcConnectChanged
+      ? undefined
+      : restoring('ServiceConnectDefaults')
+        ? restoredServiceConnectDefaults(replay!)
+        : properties['ServiceConnectDefaults']
           ? {
               namespace: (properties['ServiceConnectDefaults'] as Record<string, unknown>)[
                 'Namespace'
               ] as string,
             }
-          : { namespace: '' }
-        : undefined;
+          : undefined;
+    const configurationInput = !configChanged
+      ? undefined
+      : replay !== undefined
+        ? restoredClusterConfiguration(
+            properties['Configuration'],
+            previousProperties['Configuration'],
+            replay
+          )
+        : this.convertClusterConfiguration(
+            properties['Configuration'] as Record<string, unknown> | undefined
+          );
 
+    if (
+      settingsInput !== undefined ||
+      configurationInput !== undefined ||
+      svcConnectInput !== undefined
+    ) {
       const updateResponse = await sendWhenAttachmentsSettle(
         client,
         logicalId,
@@ -264,32 +289,20 @@ export async function updateCluster(
           client.send(
             new UpdateClusterCommand({
               cluster: physicalId,
-              ...(settingsChanged && { settings: settingsInput }),
-              ...(configChanged && {
-                configuration:
-                  replayingState && properties['Configuration'] == null
-                    ? // go-to-k/cdkd#7507: a rollback revert of a Configuration
-                      // the failed deploy added. An omitted member keeps it, and
-                      // `configuration: {}` changes nothing; these empty members
-                      // read back as the unset cluster's behavior (measured:
-                      // exec logging DEFAULT, no managed-storage key).
-                      { executeCommandConfiguration: {}, managedStorageConfiguration: {} }
-                    : this.convertClusterConfiguration(
-                        properties['Configuration'] as Record<string, unknown> | undefined
-                      ),
-              }),
-              ...(svcConnectChanged && { serviceConnectDefaults: svcConnectInput }),
+              ...(settingsInput !== undefined && { settings: settingsInput }),
+              ...(configurationInput !== undefined && { configuration: configurationInput }),
+              ...(svcConnectInput !== undefined && { serviceConnectDefaults: svcConnectInput }),
             })
           )
       );
       log.debug(
-        `Updated ECS cluster ${shownCluster} (settings=${settingsChanged}, config=${configChanged}, svcConnect=${svcConnectChanged})`
+        `Updated ECS cluster ${shownCluster} (settings=${settingsInput !== undefined}, config=${configurationInput !== undefined}, svcConnect=${svcConnectInput !== undefined})`
       );
       // go-to-k/cdkd#7132: a ServiceConnectDefaults change leaves the
       // attachments UPDATE_IN_PROGRESS for ~14 s after the call, and
       // CloudFormation's update completes only once they settle. A
       // settings-only update reads ACTIVE at once: no read is sent for it.
-      if (clusterWriteNeedsSettle(svcConnectChanged, updateResponse?.cluster)) {
+      if (clusterWriteNeedsSettle(svcConnectInput !== undefined, updateResponse?.cluster)) {
         await waitForClusterSettled(client, logicalId, physicalId, log, updateResponse?.cluster);
       }
     }
