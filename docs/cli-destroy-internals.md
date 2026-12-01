@@ -170,6 +170,21 @@ Two more cases fail the delete and keep the resource and its record:
 - A resource that returns to `available` after AWS accepted its delete: AWS
   gave the delete up, for example because the final snapshot failed.
 
+### Delete options named in the template
+
+These write-only properties are options of the service's delete call. When a
+resource declares one, cdkd sends the service's own delete with it, as
+CloudFormation does; a resource that does not keeps the Cloud Control delete.
+
+| Type | Property | Without it |
+| --- | --- | --- |
+| `AWS::CodeBuild::ReportGroup` | `DeleteReports` | A group holding reports cannot be deleted |
+| `AWS::Location::APIKey` | `ForceDelete` | A key used in the last 90 days cannot be deleted |
+| `AWS::KMS::ReplicaKey` | `PendingWindowInDays` | The replica is scheduled for deletion in 30 days |
+| `AWS::AppConfig::ConfigurationProfile` | `DeletionProtectionCheck` (`BYPASS` / `APPLY`) | The account's deletion protection setting applies |
+| `AWS::EKS::Addon` | `PreserveOnDelete` | The add-on's software is removed from the cluster |
+| `AWS::Bedrock::Agent` | `SkipResourceInUseCheckOnDelete` | An agent in use cannot be deleted |
+
 ## `--remove-protection`
 
 ### The exact call per type

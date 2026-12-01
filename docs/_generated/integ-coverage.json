@@ -844,6 +844,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "force-delete-options",
         "migrate-from-cfn"
       ],
       "signals": {
@@ -851,6 +852,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "force-delete-options": [
           "literal"
         ],
         "migrate-from-cfn": [
@@ -1438,6 +1442,7 @@
         "ci-cd",
         "codebuild-project",
         "codebuild-webhook",
+        "force-delete-options",
         "secrets-array-nested"
       ],
       "signals": {
@@ -1451,6 +1456,10 @@
           "literal"
         ],
         "codebuild-webhook": [
+          "l2",
+          "literal"
+        ],
+        "force-delete-options": [
           "l2",
           "literal"
         ],
@@ -7751,6 +7760,7 @@
         "drift-verbatim-readback",
         "export",
         "export-imported-bucket-notification",
+        "force-delete-options",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
         "iam-policy-foreign-holder",
@@ -7790,6 +7800,9 @@
           "literal"
         ],
         "export-imported-bucket-notification": [
+          "literal"
+        ],
+        "force-delete-options": [
           "literal"
         ],
         "generated-name-lifecycle": [
@@ -7894,6 +7907,7 @@
         "export-imported-bucket-notification",
         "firehose-iceberg-destination",
         "firehose-msk-source",
+        "force-delete-options",
         "gc-custom-asset-names",
         "generated-name-lifecycle",
         "getatt-cache-kinesis-lambda-ec2",
@@ -8181,6 +8195,9 @@
         ],
         "firehose-msk-source": [
           "l1"
+        ],
+        "force-delete-options": [
+          "literal"
         ],
         "gc-custom-asset-names": [
           "literal"
@@ -13359,6 +13376,7 @@
     "AWS::CloudFormation::Init",
     "AWS::CloudWatch::CompositeAlarm",
     "AWS::CloudWatch::MetricStream",
+    "AWS::CodeBuild::ReportGroup",
     "AWS::CodeDeploy::Application",
     "AWS::CodeDeploy::DeploymentGroup",
     "AWS::CodePipeline::CustomActionType",
@@ -13421,6 +13439,7 @@
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
     "AWS::KMS::Grant",
+    "AWS::KMS::ReplicaKey",
     "AWS::LakeFormation::Resource",
     "AWS::Lambda::Alias",
     "AWS::Lambda::CapacityProvider",
@@ -13429,6 +13448,7 @@
     "AWS::Lambda::Version",
     "AWS::Lambda::WebFunction",
     "AWS::Lightsail::Instance",
+    "AWS::Location::APIKey",
     "AWS::Logs::LogStream",
     "AWS::Logs::MetricFilter",
     "AWS::Logs::ResourcePolicy",

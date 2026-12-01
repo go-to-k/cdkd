@@ -243,6 +243,7 @@ fifo-sqs-event-source	2026-11-29T11:27:47Z	PASS	163	verify.sh	rc ok, orph clean;
 final-snapshot-delete-parameters	2026-12-01T19:00:38Z	PASS	3443	verify.sh	rc ok, orph clean; snapshots + retained replica backups asserted, us-east-1
 firehose-iceberg-destination	2026-11-29T11:33:30Z	PASS	187	verify.sh	rc ok, orph clean; #7208 full sweep
 firehose-msk-source	2026-11-28T22:30:29Z	PASS	511	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
+force-delete-options	2026-12-01T20:25:40Z	PASS	201	verify.sh	rc ok, orph clean; keys pending deletion (terminal), us-east-1 + us-west-2 primary
 fsx-lustre	2026-11-29T08:31:30Z	PASS	2644	verify.sh	rc ok, orph clean; #7208 full sweep
 fsx-ontap	2026-11-28T23:09:48Z	PASS	1444	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 fsx-openzfs	2026-11-29T09:10:31Z	PASS	1421	verify.sh	rc ok, orph clean; #7208 full sweep

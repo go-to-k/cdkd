@@ -1689,6 +1689,11 @@
       "scenarios": []
     },
     {
+      "name": "force-delete-options",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "foreign-holder-creates",
       "annotated": false,
       "scenarios": []
@@ -4781,6 +4786,7 @@
     "final-snapshot-delete-parameters",
     "firehose-iceberg-destination",
     "firehose-msk-source",
+    "force-delete-options",
     "foreign-holder-creates",
     "generated-name-security-group",
     "getatt-appsync-s3express-s3tables",
