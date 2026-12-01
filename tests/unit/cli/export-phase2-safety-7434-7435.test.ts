@@ -107,13 +107,13 @@ describe('filterTemplateForImport drops DependsOn entries outside the IMPORT set
   ];
 
   it('keeps the entries naming an imported resource and drops the rest (list form)', () => {
-    const out = filterTemplateForImport(template(), imports, false);
+    const out = filterTemplateForImport(template(), imports, false, undefined);
     const r = out['Resources'] as Record<string, Record<string, unknown>>;
     expect(r['Worker']!['DependsOn']).toEqual(['WorkerServiceRole']);
   });
 
   it('drops the key when nothing is left, in both the string and the list form', () => {
-    const r = filterTemplateForImport(template(), imports, false)['Resources'] as Record<
+    const r = filterTemplateForImport(template(), imports, false, undefined)['Resources'] as Record<
       string,
       Record<string, unknown>
     >;
@@ -124,7 +124,7 @@ describe('filterTemplateForImport drops DependsOn entries outside the IMPORT set
   });
 
   it('leaves no DependsOn naming a resource absent from the IMPORT template', () => {
-    const r = filterTemplateForImport(template(), imports, false)['Resources'] as Record<
+    const r = filterTemplateForImport(template(), imports, false, undefined)['Resources'] as Record<
       string,
       Record<string, unknown>
     >;
@@ -138,7 +138,7 @@ describe('filterTemplateForImport drops DependsOn entries outside the IMPORT set
 
   it('does not touch the template phase 2 submits', () => {
     const t = template();
-    filterTemplateForImport(t, imports, false);
+    filterTemplateForImport(t, imports, false, undefined);
     const r = t['Resources'] as Record<string, Record<string, unknown>>;
     expect(r['Worker']!['DependsOn']).toEqual(['WorkerServiceRoleDefaultPolicy', 'WorkerServiceRole']);
     expect(r['Table']!['DependsOn']).toBe('Site');

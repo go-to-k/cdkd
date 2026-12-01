@@ -408,7 +408,7 @@ describe('the identifier-overlay warning and refusal render the recorded scalar 
   function rewriteWarning(namespace: string): string {
     const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => undefined);
     try {
-      filterTemplateForImport(template(['analytics']), [entryFor(namespace)]);
+      filterTemplateForImport(template(['analytics']), [entryFor(namespace)], true, undefined);
       expect(warn).toHaveBeenCalledTimes(1);
       return String(warn.mock.calls[0]![0]);
     } finally {
@@ -431,13 +431,13 @@ describe('the identifier-overlay warning and refusal render the recorded scalar 
 
   it('JSON-quotes a forging recorded scalar in the unrepresentable-list refusal', () => {
     expect(() =>
-      filterTemplateForImport(template([{ Ref: 'Parent' }]), [entryFor(QUOTE_FORGE)])
+      filterTemplateForImport(template([{ Ref: 'Parent' }]), [entryFor(QUOTE_FORGE)], true, undefined)
     ).toThrow(`Declare Namespace as the scalar ${JSON.stringify(QUOTE_FORGE)} (or drop`);
   });
 
   it('renders an ordinary recorded scalar bare in the refusal', () => {
     expect(() =>
-      filterTemplateForImport(template([{ Ref: 'Parent' }]), [entryFor('analytics')])
+      filterTemplateForImport(template([{ Ref: 'Parent' }]), [entryFor('analytics')], true, undefined)
     ).toThrow('Declare Namespace as the scalar analytics (or drop');
   });
 });

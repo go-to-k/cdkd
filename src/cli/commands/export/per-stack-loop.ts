@@ -39,6 +39,7 @@ import {
   ssmParameterReader,
 } from './parameters.js';
 import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './import-plan.js';
+import { phase1StackLabel, preflightPhase1References } from './phase1-references.js';
 import { preDeleteListingLines, preDeleteManualCommands } from './pre-delete.js';
 import { assertCfnStackAbsent, awsStackNameArg, confirmPrompt } from './command-helpers.js';
 import { type PerStackPlan, runPerStackImportPhases } from './per-stack-phases.js';
@@ -385,6 +386,17 @@ export async function runPerStackImportLoop(args: {
           `migration:\n${lines.join('\n')}\n${blockedMigrationTail(plan.blocked)}`
       );
     }
+    // go-to-k/cdkd#7445: the property references Phase 1A / 1B cannot write.
+    // Asked for every stack before any change set; the root's lock is held.
+    preflightPhase1References({
+      template: meta.template,
+      importedLogicalIds: plan.phase1Imports.map((p) => p.logicalId),
+      records: meta.state.resources,
+      nestedRowLogicalIds: plan.nestedStackRows.map((r) => r.logicalId),
+      listOnDryRun: options.dryRun,
+      label: phase1StackLabel(meta.cdkdStackName),
+      info: (line) => logger.info(line),
+    });
     perStackPlans.push({
       cdkdName: meta.cdkdStackName,
       cfnName: cfnStackNameOf(meta.cdkdStackName),

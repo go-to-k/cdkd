@@ -134,7 +134,7 @@ describe('filterTemplateForImport', () => {
     };
     const result = filterTemplateForImport(template, [
       { logicalId: 'KeepMe', resourceType: 'AWS::S3::Bucket', physicalId: 'b', resourceIdentifier: { BucketName: 'b' } },
-    ]);
+    ], true, undefined);
     expect(result['Resources']).toEqual({
       KeepMe: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'b' } },
     });
@@ -166,7 +166,7 @@ describe('filterTemplateForImport', () => {
         physicalId: 'MyStack-user-declared-name',
         resourceIdentifier: { RoleName: 'MyStack-user-declared-name' },
       },
-    ]);
+    ], true, undefined);
     const role = (result['Resources'] as Record<string, Record<string, unknown>>)['Role']!;
     const properties = role['Properties'] as Record<string, unknown>;
     expect(properties['RoleName']).toBe('MyStack-user-declared-name');
@@ -201,7 +201,7 @@ describe('filterTemplateForImport', () => {
         physicalId: 'CdkSampleStack-MyRoleF44D44CF',
         resourceIdentifier: { RoleName: 'CdkSampleStack-MyRoleF44D44CF' },
       },
-    ]);
+    ], true, undefined);
     const role = (result['Resources'] as Record<string, Record<string, unknown>>)['Role']!;
     const properties = role['Properties'] as Record<string, unknown>;
     expect(properties).not.toHaveProperty('RoleName');
@@ -237,7 +237,7 @@ describe('filterTemplateForImport', () => {
         resourceIdentifier: { ApiId: 'api-xyz', IntegrationId: 'integ-abc' },
         propertiesOverlay: { ApiId: 'api-xyz' },
       },
-    ]);
+    ], true, undefined);
     const integration = (result['Resources'] as Record<string, Record<string, unknown>>)[
       'Integration'
     ]!;
@@ -270,7 +270,7 @@ describe('filterTemplateForImport', () => {
         physicalId: 'api123|res456|GET',
         resourceIdentifier: { RestApiId: 'api123', ResourceId: 'res456', HttpMethod: 'GET' },
       },
-    ]);
+    ], true, undefined);
     const method = (result['Resources'] as Record<string, Record<string, unknown>>)['Method']!;
     expect(method['Properties']).toEqual({
       RestApiId: 'api123',
@@ -290,7 +290,7 @@ describe('filterTemplateForImport', () => {
     };
     const result = filterTemplateForImport(template, [
       { logicalId: 'Bare', resourceType: 'AWS::S3::Bucket', physicalId: 'b', resourceIdentifier: { BucketName: 'b' } },
-    ]);
+    ], true, undefined);
     expect((result['Resources'] as Record<string, Record<string, unknown>>)['Bare']!['Properties']).toEqual({});
   });
 
@@ -305,7 +305,7 @@ describe('filterTemplateForImport', () => {
     };
     const result = filterTemplateForImport(template, [
       { logicalId: 'A', resourceType: 'AWS::S3::Bucket', physicalId: 'b', resourceIdentifier: { BucketName: 'b' } },
-    ]);
+    ], true, undefined);
     expect(result['AWSTemplateFormatVersion']).toBe('2010-09-09');
     expect(result['Description']).toBe('test');
     expect(result['Parameters']).toEqual({ P: { Type: 'String' } });
@@ -331,7 +331,7 @@ describe('filterTemplateForImport', () => {
     };
     const result = filterTemplateForImport(template, [
       { logicalId: 'Keep', resourceType: 'AWS::S3::Bucket', physicalId: 'b', resourceIdentifier: { BucketName: 'b' } },
-    ]);
+    ], true, undefined);
     expect('Outputs' in result).toBe(false);
   });
 
@@ -342,7 +342,7 @@ describe('filterTemplateForImport', () => {
     };
     const result = filterTemplateForImport(template, [
       { logicalId: 'Keep', resourceType: 'AWS::S3::Bucket', physicalId: 'b', resourceIdentifier: { BucketName: 'b' } },
-    ]);
+    ], true, undefined);
     expect('Outputs' in result).toBe(false);
   });
 
@@ -352,7 +352,7 @@ describe('filterTemplateForImport', () => {
     };
     const result = filterTemplateForImport(template, [
       { logicalId: 'Keep', resourceType: 'AWS::S3::Bucket', physicalId: 'b', resourceIdentifier: { BucketName: 'b' } },
-    ]);
+    ], true, undefined);
     expect('Outputs' in result).toBe(false);
   });
 });
@@ -1396,7 +1396,7 @@ describe('splitCompositePhysicalId — issue #1771 types', () => {
         },
       },
     };
-    const phase1 = filterTemplateForImport(structuredClone(template), [entry]);
+    const phase1 = filterTemplateForImport(structuredClone(template), [entry], true, undefined);
     const phase1Props = (
       (phase1['Resources'] as Record<string, Record<string, unknown>>)['Eip'] as Record<
         string,

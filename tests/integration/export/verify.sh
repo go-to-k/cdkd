@@ -645,6 +645,55 @@ print(" ".join(r["physicalId"] for k, r in rs.items() if k.startswith("Bucket") 
     assert_cfn_physical_id 'DefaultRouteV6' '^rtb-[0-9a-f]+\|::/0$'
     echo "[verify] step 4b2 ok"
 
+    # go-to-k/cdkd#7445: the Worker's DEPLOYED_BUCKET reads the
+    # BucketDeployment's custom resource, which the phase-1 IMPORT template
+    # leaves out. Phase 1 must write the recorded value in its place (the
+    # export prints the position), phase 2 must restore the intrinsic, and
+    # the live variable must still name the bucket. Before the fix, step 3's
+    # export failed at CreateChangeSet ("Unresolved resource dependencies").
+    echo "[verify] step 4f: phase 1 wrote the recorded value for the Worker's DEPLOYED_BUCKET (go-to-k/cdkd#7445)"
+    if ! grep -q "Phase 1 writes the value cdkd state records in place of" /tmp/verify-export.log; then
+      echo "[verify] FAIL: the export printed no phase-1 substitution header"
+      exit 1
+    fi
+    if ! grep -qE "Worker[A-Za-z0-9]*: Environment\.Variables\.DEPLOYED_BUCKET \(reads Site[A-Za-z0-9]*\." /tmp/verify-export.log; then
+      echo "[verify] FAIL: the substitution header printed, but no row for the Worker's DEPLOYED_BUCKET (row wording changed?)"
+      exit 1
+    fi
+    CFN_TEMPLATE_JSON="$(aws cloudformation get-template --stack-name "${CFN_STACK}" --region "${REGION}" \
+      --template-stage Original --output json)"
+    if ! WORKER_FROM_TEMPLATE="$(printf '%s' "${CFN_TEMPLATE_JSON}" | python3 -c '
+import json, sys
+body = json.load(sys.stdin)["TemplateBody"]
+if isinstance(body, str):
+    body = json.loads(body)
+hits = [
+    (lid, r["Properties"]["Environment"]["Variables"]["DEPLOYED_BUCKET"])
+    for lid, r in body["Resources"].items()
+    if r.get("Type") == "AWS::Lambda::Function"
+    and "DEPLOYED_BUCKET" in r.get("Properties", {}).get("Environment", {}).get("Variables", {})
+]
+if len(hits) != 1:
+    sys.exit("expected exactly one function with DEPLOYED_BUCKET, got %d" % len(hits))
+lid, value = hits[0]
+if not isinstance(value, dict):
+    sys.exit("DEPLOYED_BUCKET in the CloudFormation template is the literal %r, not the intrinsic" % value)
+print(lid)
+')"; then
+      echo "[verify] FAIL: phase 2 did not restore the Worker's DEPLOYED_BUCKET intrinsic"
+      exit 1
+    fi
+    WORKER_FN="$(aws cloudformation describe-stack-resource --stack-name "${CFN_STACK}" --region "${REGION}" \
+      --logical-resource-id "${WORKER_FROM_TEMPLATE}" \
+      --query 'StackResourceDetail.PhysicalResourceId' --output text)"
+    LIVE_BUCKET="$(aws lambda get-function-configuration --function-name "${WORKER_FN}" --region "${REGION}" \
+      --query 'Environment.Variables.DEPLOYED_BUCKET' --output text)"
+    if [ "${LIVE_BUCKET}" != "${SITE_BUCKET_BEFORE}" ]; then
+      echo "[verify] FAIL: live DEPLOYED_BUCKET is '${LIVE_BUCKET}', expected '${SITE_BUCKET_BEFORE}'"
+      exit 1
+    fi
+    echo "[verify] step 4f ok"
+
     # Regression guard: phase-2 UPDATE must NOT have caused silent
     # REPLACEMENT of any phase-1-imported resource. The bug discovered
     # via cdk-sample dogfooding 2026-05-12: cdkd export's phase-2 used

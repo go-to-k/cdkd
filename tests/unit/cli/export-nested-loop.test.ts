@@ -1199,6 +1199,186 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     expect(bodies[2]!.Resources['Child']!.DependsOn).toEqual(['ParentBucket', 'Seed', 'Child2']);
   });
 
+  describe('a property reading a resource Phase 1A / 1B leaves out (go-to-k/cdkd#7445)', () => {
+    function fixture(
+      child2Parameters: Record<string, unknown>,
+      parentTagsRecorded = true,
+      dryRun = false
+    ) {
+      const childPath = writeFixture('Child.nested.template.json', {
+        Resources: {
+          ChildBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'child-bucket-456' } },
+        },
+      });
+      const child2Path = writeFixture('Child2.nested.template.json', {
+        Resources: {
+          Child2Bucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'child2-bucket-1' } },
+        },
+      });
+      const root = makeState({
+        stackName: 'Root',
+        region: 'us-east-1',
+        resources: {
+          ParentBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'parent-bucket-789' },
+          Seed: { resourceType: 'Custom::CDKBucketDeployment', physicalId: 'seed-1' },
+          Child: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:...' },
+          Child2: { resourceType: 'AWS::CloudFormation::Stack', physicalId: 'arn:cdkd-local:2' },
+        },
+      });
+      root.resources['ParentBucket']!.properties = {
+        BucketName: 'parent-bucket-789',
+        ...(parentTagsRecorded && {
+          Tags: [
+            { Key: 'seed', Value: 'seed-name' },
+            { Key: 'child', Value: 'child-out' },
+          ],
+        }),
+      };
+      root.resources['Seed']!.attributes = { DestinationBucketArn: 'seed-name' };
+      root.resources['Child']!.attributes = { 'Outputs.Out': 'child-out' };
+      root.resources['Child2']!.properties = child2Parameters;
+      const child = makeState({
+        stackName: 'Root~Child',
+        region: 'us-east-1',
+        resources: { ChildBucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'child-bucket-456' } },
+        parentStack: 'Root',
+        parentLogicalId: 'Child',
+      });
+      const child2 = makeState({
+        stackName: 'Root~Child2',
+        region: 'us-east-1',
+        resources: { Child2Bucket: { resourceType: 'AWS::S3::Bucket', physicalId: 'child2-bucket-1' } },
+        parentStack: 'Root',
+        parentLogicalId: 'Child2',
+      });
+      const { backend: stateBackend } = buildStateBackend({
+        'Root|us-east-1': root,
+        'Root~Child|us-east-1': child,
+        'Root~Child2|us-east-1': child2,
+      });
+      const { manager: lockManager } = buildLockManager();
+      const { client: cfnClient, calls } = buildCfnClient();
+      const seedName = { 'Fn::GetAtt': ['Seed', 'DestinationBucketArn'] };
+      const rootTemplate = {
+        Resources: {
+          ParentBucket: {
+            Type: 'AWS::S3::Bucket',
+            Properties: {
+              BucketName: 'parent-bucket-789',
+              Tags: [
+                { Key: 'seed', Value: seedName },
+                { Key: 'child', Value: { 'Fn::GetAtt': ['Child', 'Outputs.Out'] } },
+              ],
+            },
+          },
+          Seed: { Type: 'Custom::CDKBucketDeployment', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:f' } },
+          Child: {
+            Type: 'AWS::CloudFormation::Stack',
+            Properties: { TemplateURL: 'https://cdk-asset/.../Child.template.json' },
+            Metadata: { 'aws:asset:path': 'Child.nested.template.json' },
+          },
+          Child2: {
+            Type: 'AWS::CloudFormation::Stack',
+            Properties: {
+              TemplateURL: 'https://cdk-asset/.../Child2.template.json',
+              Parameters: { P: seedName },
+            },
+            Metadata: { 'aws:asset:path': 'Child2.nested.template.json' },
+          },
+        },
+      };
+      const tree: CdkdStateStackTree = {
+        stackName: 'Root',
+        region: 'us-east-1',
+        state: root,
+        nestedChildren: new Map([
+          ['Child', { stackName: 'Root~Child', region: 'us-east-1', state: child, nestedChildren: new Map() }],
+          ['Child2', { stackName: 'Root~Child2', region: 'us-east-1', state: child2, nestedChildren: new Map() }],
+        ]),
+      };
+      const run = () =>
+        runPerStackImportLoop({
+          lockRecovery: { stateBucket: 'bkt' },
+          rootStackName: 'Root',
+          rootRegion: 'us-east-1',
+          rootStackInfoNestedTemplates: { Child: childPath, Child2: child2Path },
+          rootTemplateFormat: 'json',
+          tree,
+          rootTemplate,
+          cfnStackNameOverrides: { childMap: new Map() },
+          rootParameters: [],
+          deps: {
+            cfnClient,
+            stateBackend,
+            lockManager,
+            uploadOpts: { stateBucket: STATE_BUCKET },
+            lockOwner: 'tester@host:1234',
+            publishAssets: async () => 0,
+            ssmClient: UNUSED_SSM,
+          },
+          options: { dryRun, yes: true, includeNonImportable: true, recreateImportUnsupported: true },
+        });
+      return { run, calls, seedName };
+    }
+
+    it('writes the recorded values into Phase 1A and 1B, and phase 2 puts the intrinsics back', async () => {
+      const { run, calls, seedName } = fixture({ Parameters: { P: 'seed-name' } });
+      const result = await run();
+      expect(result.outcome).toBe('success');
+      type Body = { Resources: Record<string, { Properties?: Record<string, unknown> }> };
+      const bodies = calls
+        .filter((c) => c.name === 'CreateChangeSet' && c.input['StackName'] === 'Root')
+        .map((c) => JSON.parse(String(c.input['TemplateBody'])) as Body);
+      // [parent 1A, parent 1B, parent phase 2]
+      expect(bodies).toHaveLength(3);
+      const literalTags = [
+        { Key: 'seed', Value: 'seed-name' },
+        { Key: 'child', Value: 'child-out' },
+      ];
+      expect(bodies[0]!.Resources['ParentBucket']!.Properties!['Tags']).toEqual(literalTags);
+      // 1B repeats 1A's copy: an IMPORT may not change a resource the stack holds.
+      expect(bodies[1]!.Resources['ParentBucket']!.Properties!['Tags']).toEqual(literalTags);
+      expect(bodies[1]!.Resources['Child2']!.Properties!['Parameters']).toEqual({ P: 'seed-name' });
+      expect(bodies[2]!.Resources['ParentBucket']!.Properties!['Tags']).toEqual([
+        { Key: 'seed', Value: seedName },
+        { Key: 'child', Value: { 'Fn::GetAtt': ['Child', 'Outputs.Out'] } },
+      ]);
+      expect(bodies[2]!.Resources['Child2']!.Properties!['Parameters']).toEqual({ P: seedName });
+    });
+
+    it('lists the positions on --dry-run, never the values, and submits nothing', async () => {
+      const { run, calls } = fixture({ Parameters: { P: 'seed-name' } }, true, true);
+      await run();
+      expect(calls.filter((c) => c.name === 'CreateChangeSet')).toEqual([]);
+      const listed = infoSpy.mock.calls
+        .map((c) => String(c[0]))
+        .filter((l) => l.includes('writes the value cdkd state records'));
+      expect(listed).toHaveLength(1);
+      expect(listed[0]).toContain("Stack 'Root': Phase 1 writes the value cdkd state records in place of 3 reference(s)");
+      expect(listed[0]).toContain('ParentBucket: Tags[0].Value (reads Seed.DestinationBucketArn)');
+      expect(listed[0]).toContain('Child2: Parameters.P (reads Seed.DestinationBucketArn)');
+      expect(listed[0]).not.toContain('seed-name');
+    });
+
+    it("refuses before any changeset when a parent leaf's reference has no recorded value", async () => {
+      // The child stacks are IMPORTed before their parent's Phase 1A, so a
+      // refusal left to the template build would leave the tree half-migrated.
+      const { run, calls } = fixture({ Parameters: { P: 'seed-name' } }, false);
+      await expect(run()).rejects.toThrow(
+        /ParentBucket \(AWS::S3::Bucket\): Tags reads Seed\.DestinationBucketArn, Child\.Outputs\.Out/
+      );
+      expect(calls.filter((c) => c.name === 'CreateChangeSet')).toEqual([]);
+    });
+
+    it('refuses before any changeset when a row parameter has no recorded value', async () => {
+      const { run, calls } = fixture({});
+      await expect(run()).rejects.toThrow(
+        /Child2 \(AWS::CloudFormation::Stack\): Parameters reads Seed\.DestinationBucketArn, which the phase-1 IMPORT template leaves out/
+      );
+      expect(calls.filter((c) => c.name === 'CreateChangeSet')).toEqual([]);
+    });
+  });
+
   it('honors per-child --cfn-child-stack-name override', async () => {
     const childTemplate = {
       Resources: {
