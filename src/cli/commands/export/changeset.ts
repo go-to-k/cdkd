@@ -571,15 +571,84 @@ const NO_CHANGES_REASON = /didn't contain changes|No updates are to be performed
  * (cdkd state is intentionally NOT deleted between phases, so a phase-2
  * failure leaves a recoverable state).
  */
+/** The phase-2 UPDATE stopped on an interrupt before its ExecuteChangeSet (go-to-k/cdkd#7451). */
+export class Phase2InterruptedError extends Error {
+  constructor() {
+    super('Interrupted before the phase-2 UPDATE was executed');
+    this.name = 'Phase2InterruptedError';
+    Object.setPrototypeOf(this, Phase2InterruptedError.prototype);
+  }
+}
+
+/** The error an interrupt itself raises in the phase-2 UPDATE: no failure of its own. */
+export function isPhase2InterruptError(err: unknown): boolean {
+  return (
+    err instanceof Phase2InterruptedError || (err instanceof Error && err.name === 'AbortError')
+  );
+}
+
+/**
+ * An AWS answer refusing the request (HTTP 4xx) on its FIRST attempt, as
+ * opposed to a failure that may have applied it. A 4xx after an SDK retry does
+ * not qualify: an earlier attempt may have executed the change set and lost its
+ * answer, the retry then being refused because it is already executing.
+ */
+function isRefusedRequest(err: unknown): boolean {
+  const meta = (err as { $metadata?: { httpStatusCode?: unknown; attempts?: unknown } } | null)
+    ?.$metadata;
+  const status = meta?.httpStatusCode;
+  return typeof status === 'number' && status >= 400 && status < 500 && meta?.attempts === 1;
+}
+
+/**
+ * After an ExecuteChangeSet whose outcome is unknown: retire the change set if
+ * it never ran, and say whether it did. A read of `AVAILABLE` is only a
+ * snapshot (a lost request may still be on its way), so the PROOF is the
+ * delete: CloudFormation refuses to delete a change set executing or executed,
+ * and a deleted one can no longer be executed. Any refusal or failure answers
+ * `false`, leaving the UPDATE possibly started.
+ */
+async function retireUnexecutedChangeSet(
+  cfnClient: AwsClients['cloudFormation'],
+  stackName: string,
+  changeSetName: string
+): Promise<boolean> {
+  try {
+    const desc = await cfnClient.send(
+      new DescribeChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
+    );
+    if (desc.ExecutionStatus !== 'AVAILABLE') return false;
+    await cfnClient.send(
+      new DeleteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function executeUpdateChangeSet(
   cfnClient: AwsClients['cloudFormation'],
   stackName: string,
   template: Record<string, unknown>,
   parameters: Parameter[],
   templateFormat: TemplateFormat = 'json',
-  uploadOpts?: ChangeSetUploadOpts
+  uploadOpts?: ChangeSetUploadOpts,
+  /**
+   * go-to-k/cdkd#7451: an interrupt aborts `abortSignal`; the UPDATE is then
+   * not executed, or (once executed) its wait ends, CloudFormation going on.
+   * `progress.phase2Sent` turns true right before the ExecuteChangeSet
+   * request (from there on CloudFormation may be changing the stack), and back
+   * to false when CloudFormation refuses that request outright.
+   */
+  phase2Opts: { abortSignal?: AbortSignal; progress?: { phase2Sent: boolean } } = {}
 ): Promise<void> {
   const logger = getLogger();
+  const { abortSignal } = phase2Opts;
+  const stopIfInterrupted = (): void => {
+    if (abortSignal?.aborted) throw new Phase2InterruptedError();
+  };
+  stopIfInterrupted();
   const changeSetName = `cdkd-phase2-${Date.now()}`;
   const templateBody = stringifyCfnTemplate(template, templateFormat);
 
@@ -654,13 +723,36 @@ export async function executeUpdateChangeSet(
 
     logger.info(`Executing UPDATE changeset...`);
     try {
-      await cfnClient.send(
-        new ExecuteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
-      );
+      // An interrupt during the change set's creation: never execute it.
+      stopIfInterrupted();
+      if (phase2Opts.progress) phase2Opts.progress.phase2Sent = true;
+      try {
+        await cfnClient.send(
+          new ExecuteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
+        );
+      } catch (err) {
+        // A first-attempt 4xx is a refusal: the stack was not touched. Anything
+        // else (a retried 4xx, a 5xx, a timeout, no answer) may have started it,
+        // unless the change set is retired unexecuted (on this failure path only).
+        if (
+          phase2Opts.progress &&
+          (isRefusedRequest(err) ||
+            (await retireUnexecutedChangeSet(cfnClient, stackName, changeSetName)))
+        ) {
+          phase2Opts.progress.phase2Sent = false;
+        }
+        throw err;
+      }
       await waitUntilStackUpdateComplete(
         // Minutes-scale CFn operation: 10s polling is dense enough and stays
         // within the repo-wide waiter cap (issue #1291 item 5).
-        { client: cfnClient, maxWaitTime: 3600, minDelay: 5, maxDelay: 10 },
+        {
+          client: cfnClient,
+          maxWaitTime: 3600,
+          minDelay: 5,
+          maxDelay: 10,
+          ...(abortSignal && { abortSignal }),
+        },
         { StackName: stackName }
       );
     } catch (err) {

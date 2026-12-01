@@ -196,7 +196,24 @@ phase-2 failure it first polls `DescribeStacks` until the status is neither
 the policies CloudFormation created under the same names, so a put during it
 would be undone. A stack still changing, or one that reached `UPDATE_COMPLETE`
 after all, is left alone; for the latter the error asks only for the record
-clean-up. The single-stack and nested paths share this code.
+clean-up. The poll runs only once the `ExecuteChangeSet` request was sent
+and not refused with a 4xx answer on its first attempt (a retried one may follow an attempt that ran; after any other failure an `AVAILABLE` change set that cdkd then deletes never ran: CloudFormation refuses to delete one executing or executed): a failure before it changed nothing on the
+stack, whose status (a non-root nested stack is already `UPDATE_COMPLETE`)
+says nothing about phase 2. The
+single-stack and nested paths share this code.
+
+An interrupt replays the same journal. From the first pre-delete to the end of
+phase 2 a listener holds SIGINT and SIGTERM. The first signal aborts an
+`AbortSignal`: the pre-delete loop checks it before each entry (a delete in
+flight is never cut short, since it could land after the put), and phase 2
+checks it before `ExecuteChangeSet` (deleting the unexecuted change set) and
+passes it to the update waiter. The UPDATE is never cancelled; the put-back
+then runs as after a phase-2 failure, and the error exits 130, naming a
+failure of the step in flight beside the interrupt. A signal that lands once
+the UPDATE completed is acted on after it: the single-stack path and the
+tree's last stack finish the export, any other nested stack stops the loop. The second
+signal prints the by-hand recovery and the lock lines, releases the locks
+best-effort and exits 130.
 
 Phase 1B re-adds each nested-stack row after filtering, and filters the row's
 `DependsOn` the same way: CDK lifts a child's dependency on a parent resource

@@ -585,7 +585,7 @@ export async function runPerStackImportLoop(args: {
     // would create.
     const nestedResumeTail = (
       i: number,
-      failed: 'phase1' | 'imported' | 'adopted' | 'phase2'
+      failed: 'phase1' | 'not-started' | 'imported' | 'adopted' | 'phase2'
     ): string => {
       const plan = perStackPlans[i]!;
       const completed = perStackPlans.slice(0, i);
@@ -619,36 +619,43 @@ export async function runPerStackImportLoop(args: {
       // The WHOLE tree is refused on a re-run: `assertCfnStackAbsent` checks
       // every stack's CloudFormation name up front. No backticks: pasted, they
       // would run the command they quote (go-to-k/cdkd#3988).
+      // `not-started`: an interrupt stopped the loop before stack i's IMPORT
+      // (go-to-k/cdkd#7451), so it needs every step `phase1` does, and its
+      // CloudFormation stack does not exist.
+      const toImport = failed === 'phase1' || failed === 'not-started';
       const refusal =
-        failed !== 'phase1'
+        failed === 'not-started'
           ? `Re-running cdkd export is refused for the whole tree: CloudFormation stacks now ` +
-            `exist for this stack and every one IMPORTed before it. `
-          : completed.length > 0
+            `exist for every stack IMPORTed before this one. `
+          : failed !== 'phase1'
             ? `Re-running cdkd export is refused for the whole tree: CloudFormation stacks now ` +
-              `exist for every stack IMPORTed before this one, and this stack's may exist too ` +
-              `(a failed IMPORT can leave it behind). `
-            : // Nothing was imported: only this stack's own CloudFormation stack, if
-              // the failed IMPORT left one, stands in the way of a re-run.
-              // A stack left mid-IMPORT can hold imported resources, and the
-              // IMPORT template carries `DeletionPolicy: Delete`: deleting it
-              // would delete them, so the check is printed, not just named.
-              `No stack was imported. A failed IMPORT can leave CloudFormation stack ` +
-              `${quotedOrNotShown(plan.cfnName)} behind, and a re-run is refused while ` +
-              `it exists. Check that it holds no resources:\n  ${
-                pasteableCommand(
-                  withPasteableAwsProfile('aws cloudformation list-stack-resources'),
-                  [awsStackNameArg(plan.cfnName)]
-                ).command
-              }\nthen delete it, and re-run with: ${
-                pasteableCommand('cdkd export', [{ value: rootStackName, hole: 'stack' }]).command
-              }\n`;
+              `exist for this stack and every one IMPORTed before it. `
+            : completed.length > 0
+              ? `Re-running cdkd export is refused for the whole tree: CloudFormation stacks now ` +
+                `exist for every stack IMPORTed before this one, and this stack's may exist too ` +
+                `(a failed IMPORT can leave it behind). `
+              : // Nothing was imported: only this stack's own CloudFormation stack, if
+                // the failed IMPORT left one, stands in the way of a re-run.
+                // A stack left mid-IMPORT can hold imported resources, and the
+                // IMPORT template carries `DeletionPolicy: Delete`: deleting it
+                // would delete them, so the check is printed, not just named.
+                `No stack was imported. A failed IMPORT can leave CloudFormation stack ` +
+                `${quotedOrNotShown(plan.cfnName)} behind, and a re-run is refused while ` +
+                `it exists. Check that it holds no resources:\n  ${
+                  pasteableCommand(
+                    withPasteableAwsProfile('aws cloudformation list-stack-resources'),
+                    [awsStackNameArg(plan.cfnName)]
+                  ).command
+                }\nthen delete it, and re-run with: ${
+                  pasteableCommand('cdkd export', [{ value: rootStackName, hole: 'stack' }]).command
+                }\n`;
       if (failed === 'phase1' && completed.length === 0) return refusal.trimEnd();
       // Only the steps stack i still needs (go-to-k/cdkd#3988): a stack with
       // no phase-2 work is not told to run one (go-to-k/cdkd#7436: Outputs alone
       // are phase-2 work).
       const hasPhase2 = stackNeedsPhase2(plan);
       const steps = [
-        ...(failed === 'phase1' ? ['IMPORT'] : []),
+        ...(toImport ? ['IMPORT'] : []),
         ...(failed === 'imported' && plan.nestedStackRows.length > 0
           ? ['nested-child adoption']
           : []),
@@ -697,7 +704,7 @@ export async function runPerStackImportLoop(args: {
             `same way` +
             // Its children finished as standalone stacks and wait for this
             // stack's Phase 1B adoption, which the by-hand IMPORT must do too.
-            (failed === 'phase1' && plan.nestedStackRows.length > 0
+            (toImport && plan.nestedStackRows.length > 0
               ? ` (its IMPORT must also adopt its already-imported nested children, per the AWS ` +
                 `docs "Nest an existing stack" procedure)`
               : '') +
