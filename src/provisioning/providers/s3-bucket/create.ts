@@ -31,6 +31,7 @@ import { S3BucketProvider } from '../s3-bucket-provider.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { createMaskedLogSinks, withDerivedNameMasks } from '../../masked-retry-logger.js';
 import { declaresBucketObjectLock, manualBucketDeletionClause } from './shared.js';
+import { applyDefaultStorageClassForCreate } from './apply-default-storage-class.js';
 import {
   describeAwsFailure,
   verbosePointerSentence,
@@ -719,6 +720,7 @@ export async function create(
       )) {
         effectiveOverrides.set(key, value);
       }
+      await applyDefaultStorageClassForCreate.call(this, bucketName, properties);
       if (tagsThroughControl && desiredTags.length > 0) {
         await this.replaceAbacBucketTags(bucketName, desiredTags);
       }

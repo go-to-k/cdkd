@@ -79,6 +79,12 @@ export class S3SubconfigRemovalStack extends cdk.Stack {
     // explicitly so the fixture can never leak a bucket.
     bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
+    // go-to-k/cdkd#7461: -> expect reset to STANDARD after removal (a live
+    // CloudFormation update dropping it left the bucket reading STANDARD).
+    // Before the provider wired it, declaring it routed this bucket through
+    // Cloud Control, which verify.sh's SDK-route assertion catches.
+    if (!removed) bucket.addPropertyOverride('DefaultStorageClass', 'INTELLIGENT_TIERING');
+
     new cdk.CfnOutput(this, 'BucketName', { value: bucket.ref });
 
     // go-to-k/cdkd#2762: the SDK route of a name prefix, its namespace, ABAC and

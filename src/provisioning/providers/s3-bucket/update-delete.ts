@@ -1,6 +1,11 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return */
 import { ABAC_DISABLED, ABAC_ENABLED, abacStatusOf, metadataBag } from './metadata.js';
 import {
+  DEFAULT_STORAGE_CLASS_UNSET,
+  applyDefaultStorageClassDiff,
+  defaultStorageClassOf,
+} from './apply-default-storage-class.js';
+import {
   BUCKET_LIST_IDENTITY_ATTEMPTS,
   BUCKET_LIST_IDENTITY_BUDGET_MS,
   BUCKET_LIST_IDENTITY_DELAY_MS,
@@ -248,6 +253,7 @@ export async function update(
     )) {
       effectiveOverrides.set(key, value);
     }
+    await applyDefaultStorageClassDiff.call(this, physicalId, properties, previousProperties);
 
     // go-to-k/cdkd#2762: with ABAC on S3 refuses the two tag calls below, so
     // a turn-off goes first, a turn-on last, and a bucket staying on tags
@@ -661,9 +667,9 @@ export function canonicalizeDesiredProperties(
 }
 
 /**
- * `AbacStatus` and `MetadataConfiguration` are read back only while away from
- * their defaults, and `update()` resets each on removal
- * (docs/provider-rules.md, "getDriftAbsentMeansDefaultKeys()").
+ * `AbacStatus`, `MetadataConfiguration` and `DefaultStorageClass` are read
+ * back only while away from their defaults, and `update()` resets each on
+ * removal (docs/provider-rules.md, "getDriftAbsentMeansDefaultKeys()").
  */
 export function getDriftAbsentMeansDefaultKeys(
   this: S3BucketProvider,
@@ -673,6 +679,9 @@ export function getDriftAbsentMeansDefaultKeys(
   return [
     ...(abacStatusOf(properties) === ABAC_DISABLED ? ['AbacStatus'] : []),
     ...(properties['MetadataConfiguration'] === undefined ? ['MetadataConfiguration'] : []),
+    ...(defaultStorageClassOf(properties) === DEFAULT_STORAGE_CLASS_UNSET
+      ? ['DefaultStorageClass']
+      : []),
   ];
 }
 

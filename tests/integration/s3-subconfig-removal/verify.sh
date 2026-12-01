@@ -35,7 +35,14 @@
 #      the tables S3 kept, which must warn and complete. Destroy then runs with
 #      ABAC on and a live configuration, and cleanup deletes the tables. An
 #      annotation table takes its role and a role update throughout.
-#   4. Destroy; assert the bucket is gone and the state file is removed.
+#   4. go-to-k/cdkd#7461: the first bucket also declares DefaultStorageClass
+#      INTELLIGENT_TIERING on the SDK route (its provisionedBy is asserted, as
+#      a Cloud Control run would pass every value assertion). Phase 1b drives
+#      drift over it while declared, Phase 2's removal must reset it to
+#      STANDARD as CloudFormation does, and Phase 2d drives drift over it
+#      undeclared. The value is read through storage-class.mjs: the AWS CLI may
+#      not model the API.
+#   5. Destroy; assert the bucket is gone and the state file is removed.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -199,7 +206,7 @@ metadata_record() {
 }
 assert_sdk_route() {
   local by
-  by="$(metadata_record '.state.resources.MetadataBucket.provisionedBy // "sdk"')"
+  by="$(metadata_record '.state.resources.MetadataBucket.provisionedBy // "<absent>"')"
   if [ "${by}" != "sdk" ]; then
     echo "FAIL: MetadataBucket is recorded as provisionedBy=${by}, not the SDK route ($1)" >&2
     exit 1
@@ -231,12 +238,27 @@ assert_drift_path() { # usage: assert_drift_path "<what>" <path>
     *) echo "FAIL: $1: drift reports [${paths}], not $2" >&2; exit 1 ;;
   esac
 }
+# go-to-k/cdkd#7461: SubconfigBucket's route and its DefaultStorageClass.
+assert_subconfig_sdk_route() {
+  local by
+  by="$(metadata_record '.state.resources.SubconfigBucket.provisionedBy // "<absent>"')"
+  if [ "${by}" != "sdk" ]; then
+    echo "FAIL: SubconfigBucket is recorded as provisionedBy=${by}, not the SDK route ($1)" >&2
+    exit 1
+  fi
+}
+storage_class() { # usage: storage_class get | storage_class put <class>
+  node "${PWD}/storage-class.mjs" "$1" "${BUCKET_NAME}" "${REGION}" ${2:+"$2"}
+}
 abac_status() {
   aws s3api get-bucket-abac --bucket "${METADATA_BUCKET}" --region "${REGION}" \
     --query 'AbacStatus.Status' --output text
 }
 
 assert_sdk_route "Phase 1"
+assert_subconfig_sdk_route "Phase 1"
+SC_P1="$(storage_class get)"
+assert_equals "DefaultStorageClass after Phase 1" INTELLIGENT_TIERING "${SC_P1}"
 assert_equals "MetadataBucket physical id" "${METADATA_BUCKET}" \
   "$(metadata_record '.state.resources.MetadataBucket.physicalId')"
 assert_equals "AbacStatus after create" Enabled "$(abac_status)"
@@ -309,6 +331,11 @@ aws s3api update-bucket-metadata-journal-table-configuration --bucket "${METADAT
   --region "${REGION}" \
   --journal-table-configuration '{"RecordExpiration":{"Expiration":"ENABLED","Days":7}}'
 
+echo "==> Phase 1b: out-of-band DefaultStorageClass change must be detected as drift"
+storage_class put STANDARD
+assert_drift_path "an out-of-band DefaultStorageClass change" DefaultStorageClass
+storage_class put INTELLIGENT_TIERING
+
 # Restore so Phase 2 starts from the declared baseline again.
 aws s3api put-bucket-ownership-controls --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerPreferred}]'
@@ -366,6 +393,12 @@ if [ "${PAB_P2}" != "True" ]; then
 fi
 echo "    PublicAccessBlockConfiguration removed -> retained (CFn parity, not a bug)"
 
+# go-to-k/cdkd#7461: CFn resets a removed DefaultStorageClass to STANDARD.
+assert_subconfig_sdk_route "Phase 2"
+SC_P2="$(storage_class get)"
+assert_equals "removing DefaultStorageClass must reset it (CFn parity)" STANDARD "${SC_P2}"
+echo "    DefaultStorageClass removed -> reset to STANDARD"
+
 # go-to-k/cdkd#2762: S3 refuses PutBucketTagging while ABAC is on, so the tag
 # change had to go through S3 Control; the tables took their own update calls.
 assert_sdk_route "Phase 2"
@@ -422,6 +455,12 @@ assert_drift_path "an undeclared MetadataConfiguration created" MetadataConfigur
 aws s3api delete-bucket-metadata-configuration --bucket "${METADATA_BUCKET}" --region "${REGION}"
 assert_gone_eventually "the out-of-band MetadataConfiguration is still there" \
   aws s3api get-bucket-metadata-configuration --bucket "${METADATA_BUCKET}" --region "${REGION}"
+
+# go-to-k/cdkd#7461: read back only away from STANDARD, like the two above.
+echo "==> Phase 2d: an undeclared DefaultStorageClass changed out of band is drift"
+storage_class put INTELLIGENT_TIERING
+assert_drift_path "an undeclared DefaultStorageClass changed" DefaultStorageClass
+storage_class put STANDARD
 
 # --- Phase 2e: re-add over the tables the removal left (go-to-k/cdkd#2762) -----
 # S3 accepts it and fails the tables; CloudFormation completes, on a create and

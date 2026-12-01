@@ -214,6 +214,7 @@ export class S3BucketProvider implements ResourceProvider {
         'BucketNamePrefix',
         'BucketNamespace',
         'MetadataConfiguration',
+        'DefaultStorageClass',
       ]),
     ],
   ]);

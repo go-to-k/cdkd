@@ -3381,6 +3381,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'BucketNamePrefix',
         'BucketNamespace',
         'CorsConfiguration',
+        'DefaultStorageClass',
         'IntelligentTieringConfigurations',
         'InventoryConfigurations',
         'LifecycleConfiguration',
@@ -3402,7 +3403,6 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
           'AccessControl',
           'Legacy canned ACL; AWS disables ACLs by default since 2023-04 — use BucketOwnershipControls + BucketPolicy / PublicAccessBlockConfiguration instead',
         ],
-        ['DefaultStorageClass', 'not yet implemented by cdkd'],
         [
           'MetadataTableConfiguration',
           'V1 S3 Metadata, which the schema says to replace with MetadataConfiguration; S3 answered V1APIsNotAllowed where it was probed, so an SDK path could not be verified. Stays on Cloud Control',

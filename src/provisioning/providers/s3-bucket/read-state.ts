@@ -24,6 +24,10 @@ import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { lifecycleSettleTarget, takeLifecycleWrite } from './lifecycle-baseline.js';
 import { warnUnsettledMember } from '../../settle-after-own-write.js';
+import {
+  DEFAULT_STORAGE_CLASS_UNSET,
+  readDefaultStorageClass,
+} from './apply-default-storage-class.js';
 
 /**
  * Read the AWS-current S3 bucket configuration in CFn-property shape.
@@ -49,7 +53,8 @@ import { warnUnsettledMember } from '../../settle-after-own-write.js';
  * `ReplicationConfiguration`, `ObjectLockConfiguration`,
  * `AccelerateConfiguration`, `MetricsConfigurations`,
  * `AnalyticsConfigurations`, `IntelligentTieringConfigurations`,
- * `InventoryConfigurations`.
+ * `InventoryConfigurations`; and `AbacStatus`, `MetadataConfiguration` and
+ * `DefaultStorageClass` while away from their defaults or declared.
  */
 export async function readCurrentState(
   this: S3BucketProvider,
@@ -105,7 +110,7 @@ export async function readCurrentState(
     warnUnsettledMember(this.logger, logicalId, 'AWS::S3::Bucket', 'LifecycleConfiguration')
   );
 
-  // Fire all 18 GET / List calls in parallel. Each helper handles its own
+  // Fire every GET / List call in parallel. Each helper handles its own
   // "feature not configured" → placeholder fallback.
   const [
     versioning,
@@ -127,6 +132,7 @@ export async function readCurrentState(
     inventory,
     abac,
     metadata,
+    defaultStorageClass,
   ] = await Promise.all([
     this.readVersioning(physicalId),
     this.readEncryption(physicalId),
@@ -152,6 +158,7 @@ export async function readCurrentState(
     // baseline) instead of letting the declared value stand in for it.
     this.readAbacStatus(physicalId, true),
     this.readMetadataForDrift(physicalId, true),
+    readDefaultStorageClass.call(this, physicalId),
   ]);
 
   return {
@@ -181,6 +188,11 @@ export async function readCurrentState(
     // read (`NoSuchBucket`, the strict reads' one tolerated failure).
     ...(abac === ABAC_ENABLED || _properties?.['AbacStatus'] !== undefined
       ? { AbacStatus: abac ?? _properties?.['AbacStatus'] }
+      : {}),
+    // go-to-k/cdkd#7461: like AbacStatus, only while away from the default.
+    ...(defaultStorageClass !== DEFAULT_STORAGE_CLASS_UNSET ||
+    _properties?.['DefaultStorageClass'] !== undefined
+      ? { DefaultStorageClass: defaultStorageClass }
       : {}),
     ...(metadata === 'unread'
       ? _properties?.['MetadataConfiguration'] !== undefined
