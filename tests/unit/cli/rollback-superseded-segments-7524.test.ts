@@ -313,8 +313,12 @@ describe('cdkd rollback never replays a segment a later successful deploy supers
       },
     ]);
 
-    await rollbackCommand(STACK, opts(true)).catch((e: unknown) => e);
+    const thrown = await rollbackCommand(STACK, opts(true)).catch((e: unknown) => e);
 
+    // The orphan reached the orphan path, whose own identity proof (no
+    // recorded identity here) skips it with a warning: exit 2.
+    expect(String(thrown)).toContain('1 skipped/unrecoverable operation(s)');
+    expect(warnLines().some((l) => l.includes('Skipping failed CREATE of Stray'))).toBe(true);
     expect(provider.update).not.toHaveBeenCalled();
     // The kept CREATE is not deleted; the orphan no record holds still goes
     // through the orphan path (whose own identity proof decides its delete).
@@ -360,5 +364,48 @@ describe('cdkd rollback never replays a segment a later successful deploy supers
 
     expect(backend['popRollbackJournalSegment']).toHaveBeenCalledTimes(1);
     expect(backend['deleteState']).not.toHaveBeenCalled();
+  });
+
+  it('drops an emptied superseded segment by identity BEFORE the positional pops', async () => {
+    // Both stamped: the older keeps a proven orphan (replayed and popped), the
+    // newer is left with nothing (dropped). A pop before the drop would remove
+    // the newer one positionally and leave the older behind.
+    const older = {
+      ...STALE,
+      initialDeploy: false,
+      operations: [],
+      failedOperations: [
+        {
+          logicalId: 'Stray',
+          changeType: 'CREATE',
+          resourceType: TOPIC,
+          physicalId: 'stray-topic',
+          attemptedProperties: { TopicName: 'stray-topic' },
+          physicalIdRecoveredFromError: true,
+          deletionPolicy: 'Delete',
+          provisionedBy: 'sdk',
+        },
+      ],
+    };
+    const newer = {
+      timestamp: 2000,
+      runId: 'run-2',
+      reason: 'no-rollback-failure',
+      initialDeploy: false,
+      // Not a CREATE of the orphan's type, which would demote it.
+      operations: [updateQueue],
+    };
+    install([...STAMP, { timestamp: 2000, runId: 'run-2' }], [older, newer]);
+
+    await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
+
+    expect(backend['dropRollbackJournalSegments']).toHaveBeenCalledTimes(1);
+    expect(dropped(newer)).toBe(true);
+    expect(dropped(older)).toBe(false);
+    expect(backend['popRollbackJournalSegment']).toHaveBeenCalledTimes(1);
+    expect(backend['dropRollbackJournalSegments']!.mock.invocationCallOrder[0]!).toBeLessThan(
+      backend['popRollbackJournalSegment']!.mock.invocationCallOrder[0]!
+    );
+    expect(provider.update).not.toHaveBeenCalled();
   });
 });

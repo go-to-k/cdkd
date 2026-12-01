@@ -106,11 +106,7 @@ import {
   judgeNestedPendingRecords,
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
-import { setAsideSupersededSegments } from './superseded-segments.js';
-import {
-  isSegmentSupersededBySuccess,
-  supersededJournalSegmentsOf,
-} from '../../../types/state/superseded-journal-segments.js';
+import { setAsideSuperseded } from './superseded-segments.js';
 import {
   remainingAfterFailedReplay,
   replayDeferredReaders,
@@ -288,41 +284,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       journal.segments,
       Array.isArray(record.state.orphans) ? record.state.orphans : []
     );
-    // go-to-k/cdkd#7524: a segment a later successful deploy superseded (its
-    // journal delete never ran, or failed) is never replayed underneath it:
-    // only its proven orphans stay. After the demotion above, so a newer
-    // superseded segment's ops still demote an older orphan; before every
-    // check, the plan and the prompt, which then see the reduced journal.
-    const setAside = setAsideSupersededSegments(
-      journal.segments,
-      supersededJournalSegmentsOf(record.state)
-    );
-    if (setAside.superseded > 0) {
-      journal = { ...journal, segments: setAside.segments };
-      logger.warn(
-        safeMsg`${setAside.superseded} rollback journal segment(s) of ${displayStackName(stackName)} ` +
-          `predate a later successful deploy, whose record is the baseline now: ` +
-          safeMsg`their ${setAside.skippedOps} operation(s) are not replayed` +
-          (setAside.emptied.length < setAside.superseded
-            ? ' (their proven orphans still are).'
-            : '.')
-      );
-    }
-    const dropEmptiedSuperseded = async (): Promise<void> => {
-      if (setAside.emptied.length === 0) return;
-      // Journal-only: nothing in AWS. Matched by identity, not position.
-      await setup.stateBackend.dropRollbackJournalSegments(stackName, region, (s) =>
-        isSegmentSupersededBySuccess(setAside.emptied, s)
-      );
-    };
-    if (journal.segments.length === 0 && orphanedPending === 0) {
-      await dropEmptiedSuperseded();
-      logger.info(
-        `Nothing to roll back for ${stackRegionShown(stackName, region)}: ` +
-          `the rollback journal held only what a later successful deploy superseded (cleared).`
-      );
-      return;
-    }
+    journal = await setAsideSuperseded(setup, stackName, region, journal, record.state);
+    if (journal.segments.length === 0 && orphanedPending === 0) return;
     // Issue #3754: a nested child whose OWN deploy failed in a segment's run
     // left its completed ops in its journal, and only `--revert-failed`
     // replays that failed row. Without it the parent's older segments would
@@ -522,8 +485,6 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       }
     }
 
-    // go-to-k/cdkd#7524: likewise the superseded segments left with nothing.
-    await dropEmptiedSuperseded();
     // Issue #3754: the orphaned nested records go now — after the
     // confirmation, before the first pop, so the positional pops below act on
     // the journal the plan showed.

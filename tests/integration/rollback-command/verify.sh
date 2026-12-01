@@ -691,7 +691,7 @@ fi
 # The journal a kill after the next deploy's save (or its failed delete) leaves.
 aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" "${LOG_DIR}/stale-journal.json" >/dev/null
 J1_SEGMENT_TS="$(jq -r '.segments[-1].timestamp' "${LOG_DIR}/stale-journal.json")"
-J1_CREATES="$(jq -r '[.segments[-1].operations[] | select(.changeType == "CREATE" and .logicalId == "Extra")] | length' "${LOG_DIR}/stale-journal.json")"
+J1_CREATES="$(jq -r '[.segments[-1].operations[]? | select(.changeType == "CREATE" and .logicalId == "Extra")] | length' "${LOG_DIR}/stale-journal.json")"
 if [ "${J1_CREATES}" != "1" ]; then
   echo "[verify] FAIL: J1's journal segment holds ${J1_CREATES} completed CREATE(s) of Extra (expected 1: the op a stale replay would delete)"
   exit 1
@@ -746,7 +746,11 @@ if [ "${J4_COUNT}" != "3" ]; then
   echo "[verify] FAIL: after J4 state records ${J4_COUNT} resource(s) (expected 3)"
   exit 1
 fi
-echo "[verify] step J4 ok: back to the v1 resource set"
+if [ "$(ssm_value "${MARKER_NAME}")" != "v1" ]; then
+  echo "[verify] FAIL: after J4 Marker is not v1"
+  exit 1
+fi
+echo "[verify] step J4 ok: back to the v1 resource set, Marker=v1"
 
 # ---------------------------------------------------------------------------
 # PHASE R: reverse-replacement rollback (issue #1199)

@@ -460,7 +460,6 @@ export async function deployWithoutChanges(
     );
 
     if (
-      journalStampPending ||
       observedRefresh ||
       refreshedResources !== undefined ||
       outputProvenanceBackfill ||
@@ -478,7 +477,8 @@ export async function deployWithoutChanges(
       legacyLiteralsHealed ||
       nestedSsmNamesMarked ||
       healedAttributesPending ||
-      readsAdded
+      readsAdded ||
+      journalStampPending
     ) {
       // A first deploy with nothing to create still writes its record here.
       await resolveStackInstanceId();

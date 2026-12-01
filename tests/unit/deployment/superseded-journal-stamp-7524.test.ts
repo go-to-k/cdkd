@@ -8,11 +8,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
+const logged = vi.hoisted(() => ({ info: [] as string[] }));
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
     setLevel: vi.fn(),
     debug: vi.fn(),
-    info: vi.fn(),
+    info: vi.fn((m: unknown) => logged.info.push(String(m))),
     warn: vi.fn(),
     error: vi.fn(),
     child: () => fns,
@@ -127,6 +128,7 @@ const journalOf = (...segments: unknown[]) => ({
 describe('a successful deploy names the journal segments it superseded (go-to-k/cdkd#7524)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    logged.info.length = 0;
     backend = {
       getState: vi.fn(),
       listStacks: vi.fn().mockResolvedValue([{ stackName: STACK, region: REGION }]),
@@ -191,5 +193,53 @@ describe('a successful deploy names the journal segments it superseded (go-to-k/
 
     expect(savedRecords().length).toBeGreaterThan(0);
     for (const saved of savedRecords()) expect(saved.supersededJournalSegments).toEqual(earlier);
+  });
+
+  it.each([
+    ['change', 'v2'],
+    ['no-change', 'v1'],
+  ])('the %s path REPLACES a carried stamp with the segments read now', async (_path, value) => {
+    await deploy(record('v1', [{ timestamp: 1 }]), template(value), journalOf(SEGMENT));
+
+    expect(savedRecords().at(-1)!.supersededJournalSegments).toEqual([
+      { timestamp: 1000, runId: 'run-failed' },
+    ]);
+  });
+
+  it('the change path drops the stamp when no journal was there', async () => {
+    await deploy(record('v1', [{ timestamp: 1 }]), template('v2'), null);
+
+    expect(Object.hasOwn(savedRecords().at(-1)!, 'supersededJournalSegments')).toBe(false);
+  });
+
+  it('a nested child never stamps: its parent may still replay its older segments', async () => {
+    await deploy(record('v1'), template('v2'), journalOf(SEGMENT), {
+      parentStackInfo: { parentStack: 'Root', parentLogicalId: 'Child', parentRegion: REGION },
+    }).catch(() => undefined);
+
+    expect(savedRecords().length).toBeGreaterThan(0);
+    for (const saved of savedRecords()) {
+      expect(Object.hasOwn(saved, 'supersededJournalSegments')).toBe(false);
+    }
+  });
+
+  it('the deploy-start note for a fully superseded journal gives no "Revert it with" advice', async () => {
+    await deploy(
+      record('v1', [{ timestamp: 1000, runId: 'run-failed' }]),
+      template('v1'),
+      journalOf(SEGMENT)
+    );
+    expect(logged.info.some((l) => l.includes('outlived a later successful deploy'))).toBe(true);
+    expect(logged.info.some((l) => l.includes('Revert it with'))).toBe(false);
+
+    // One unnamed segment beside it: the usual advice.
+    logged.info.length = 0;
+    await deploy(
+      record('v1', [{ timestamp: 1000, runId: 'run-failed' }]),
+      template('v1'),
+      journalOf(SEGMENT, { ...SEGMENT, timestamp: 2000, runId: 'run-later' })
+    );
+    expect(logged.info.some((l) => l.includes('Revert it with'))).toBe(true);
+    expect(logged.info.some((l) => l.includes('outlived'))).toBe(false);
   });
 });

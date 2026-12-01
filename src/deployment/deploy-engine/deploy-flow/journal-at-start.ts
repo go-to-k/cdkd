@@ -120,7 +120,17 @@ export async function settleJournalAtStart(
     if (journalReadError !== undefined) throw journalReadError;
     const loaded = journalAtStart;
     // go-to-k/cdkd#7524: what this deploy's success save names as superseded.
-    engine.journalSegmentsAtStart = loaded?.segments ?? [];
+    // A body without a segment list is not known: the success keeps its stamp.
+    // A nested child never stamps: a parent's older segment may still replay
+    // the child's by run id (go-to-k/cdkd#3754); the ROOT's success clears them.
+    engine.journalSegmentsAtStart =
+      engine.options.parentStackInfo !== undefined
+        ? undefined
+        : loaded === null
+          ? []
+          : Array.isArray(loaded.segments)
+            ? loaded.segments
+            : undefined;
     // No journal: purge what an earlier delete's unfinished purge left, now,
     // beside the deploy, so the success settle need not touch the key.
     if (loaded === null && !engine.options.parentStackInfo && !engine.options.dryRun) {
@@ -142,12 +152,17 @@ export async function settleJournalAtStart(
     engine.writeOnlySecretSkipAllowed = loaded === null || loaded.segments.length === 0;
     // go-to-k/cdkd#7524: a journal a later successful deploy superseded (its
     // delete after that success never ran, or failed) holds nothing
-    // `cdkd rollback` replays, so it gets no "revert it" advice.
+    // `cdkd rollback` replays, so it gets no "revert it" advice. Not when a
+    // proven orphan is kept: the rollback still deletes that.
     const stamp = supersededJournalSegmentsOf(currentState);
     if (
       journal &&
       journal.segments.length > 0 &&
-      journal.segments.every((s) => isSegmentSupersededBySuccess(stamp, s))
+      journal.segments.every(
+        (s) =>
+          isSegmentSupersededBySuccess(stamp, s) &&
+          !(s.failedOperations ?? []).some((op) => op.physicalIdRecoveredFromError === true)
+      )
     ) {
       engine.logger.info(
         safeMsg`A rollback journal of ${displayStackName(stackName)} outlived a later successful deploy; ` +

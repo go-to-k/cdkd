@@ -70,8 +70,9 @@ export function isSegmentSupersededBySuccess(
 /**
  * The `supersededJournalSegments` field a SUCCESS save writes, from the
  * journal segments the deploy read at its start: `undefined` when the read
- * failed (keep what the record carried), `{}` when there were none (the
- * field is dropped), else every segment's identity.
+ * failed (keep what the record carried), `{}` when there were none (the change
+ * path's {@link stampSupersededJournalSegments} then drops the field; a
+ * spread over a carried stamp keeps it), else every segment's identity.
  */
 export function supersededJournalSegmentsField(
   segmentsAtStart: readonly RollbackJournalSegment[] | undefined

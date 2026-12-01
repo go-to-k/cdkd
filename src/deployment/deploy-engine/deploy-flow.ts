@@ -844,9 +844,7 @@ export async function doDeployWithPrefetch(
     }
     // go-to-k/cdkd#6871: every nested row's child now holds these tags.
     recordNestedStackTags(newState, expectedChildTags);
-    // go-to-k/cdkd#7524: this success supersedes every journal segment it read
-    // at its start. In the save below, so `cdkd rollback` skips them even when
-    // the journal delete after it never runs (a kill) or fails.
+    // go-to-k/cdkd#7524: the segments this root success superseded, in its save.
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
 
     // A part the drain cap stopped waiting for can record its secret after
