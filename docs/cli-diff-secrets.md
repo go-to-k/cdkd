@@ -139,6 +139,25 @@ it says so when it contains `Secret`, `Password` or `Credential` and does not
 end in `Arn`, `Id`, `Name`, `Url`, `Alias` or `Status`. A plural list name
 (`SecretArns`) does not end in one of those, so its values are masked too.
 
+The credential stays masked after it leaves its stack through an Output:
+
+- A nested child's Output built from it, read by the parent through
+  `Fn::GetAtt` on the child's `Outputs.<Key>`, prints `***` in the parent's
+  diff. A deploy records on the parent's nested-stack row which outputs of
+  the child hold a credential, and records an empty list when none does. When
+  the diff reads an output the row's list does not name, and the list is
+  missing (an older cdkd deployed the row) or names other outputs, the diff
+  reads the child's state once to find out. With `--recursive` that read also
+  serves the child's own diff. A child whose state cannot be read is named in
+  a warning.
+- A producer's export or output holding it, read by a consumer through
+  `Fn::ImportValue` or `Fn::GetStackOutput`, prints `***` in the consumer's
+  diff. The diff reads each producer's state once for this.
+
+`cdkd local` refuses to pass such an output to a container, as it refuses the
+child's own attribute. For a row with no such list, or one that names other
+outputs, it reads the child's state once when it loads the parent's.
+
 One case prints a credential in clear text. It applies when the diff reads an
 attribute from AWS because the state record lacks it, and the attribute is
 itself a credential that AWS returns unmasked. A Cognito user pool client's

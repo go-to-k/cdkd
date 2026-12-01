@@ -394,8 +394,9 @@ export function acceptedCreateOnlyDropsField(
  * (go-to-k/cdkd#3869): the result's `secretNamedAttributeNames` when it
  * reports them (a nested-stack row's create or update, which re-judged the
  * child), else `previous`'s, for an in-place update whose attributes were
- * carried forward. KEYS only. Empty when there is none, so a rebuilt record
- * drops a stale value.
+ * carried forward. KEYS only. A reported list is kept even empty, as `[]`
+ * (go-to-k/cdkd#7409), and so is an empty previous list; a previous list whose
+ * every entry is malformed is dropped, and a non-array is absent.
  */
 export function secretNamedAttributesField(
   result: { readonly secretNamedAttributeNames?: readonly string[] | undefined },
@@ -405,5 +406,10 @@ export function secretNamedAttributesField(
   const source: unknown = reported !== undefined ? reported : previous?.secretNamedAttributes;
   if (!Array.isArray(source)) return {};
   const names = source.filter((name): name is string => typeof name === 'string' && name !== '');
-  return names.length > 0 ? { secretNamedAttributes: names } : {};
+  // go-to-k/cdkd#7409: a nested row's create / update records the list even
+  // EMPTY, so a reader can tell a row whose outputs were judged for a child
+  // credential from one an older cdkd wrote (`nested-output-credentials.ts`).
+  return names.length > 0 || reported !== undefined || source.length === 0
+    ? { secretNamedAttributes: names }
+    : {};
 }

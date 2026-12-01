@@ -16,6 +16,7 @@ import {
   credentialFingerprint,
 } from '../../../utils/ambient-client-defaults.js';
 import { displayIdent, displayStackName } from '../../../utils/display-safe.js';
+import { credentialOutputAttributeNamesOf } from '../../nested-output-credentials.js';
 import { runAccountOf } from './shared.js';
 
 export async function getAttribute(
@@ -169,6 +170,16 @@ export async function readChildOutputsAsAttributes(
     childResources !== null && typeof childResources === 'object'
       ? secretNamedAttributeNamesOf(attributes, childResources, rowSecrets)
       : [];
+  // go-to-k/cdkd#7409: and the outputs carrying one of the child's
+  // credentials (an `AWS::IAM::AccessKey`'s `SecretAccessKey`, a typed
+  // credential attribute, a grandchild's marked output), judged from the same
+  // records, so the parent's diff, `cdkd state` and `cdkd local` treat
+  // `Outputs.<Key>` as they treat the child's own attribute. Same field, so
+  // every reader of it needs no change; KEYS only.
+  for (const name of credentialOutputAttributeNamesOf(attributes, childStateData.state)) {
+    if (!secretNamedAttributeNames.includes(name)) secretNamedAttributeNames.push(name);
+  }
+  secretNamedAttributeNames.sort();
   return { attributes, noEchoAttributeNames, secretNamedAttributeNames };
 }
 

@@ -105,6 +105,7 @@ export function maskSecretsRaw(
     hasLogOnlyNeedles(resolver, context) ||
     hasMaskableValues(context?.printingSecrets) ||
     hasMaskableValues(context?.secretNameSink) ||
+    hasMaskableValues(context?.producerCredentialSink) ||
     hasMaskableValues(displayOnlyBagOf(context))
   ) {
     const printed = maskRenderedNeedlesForLog(resolver, text, context);
@@ -232,8 +233,9 @@ export function maskPrintedNeedlesForLog(
 }
 
 /**
- * {@link maskPrintedNeedlesForLog} plus {@link ResolverContext.printingSecrets}
- * and {@link ResolverContext.secretNameSink}: the RENDER mask only
+ * {@link maskPrintedNeedlesForLog} plus {@link ResolverContext.printingSecrets},
+ * {@link ResolverContext.secretNameSink} and
+ * {@link ResolverContext.producerCredentialSink}: the RENDER mask only
  * (go-to-k/cdkd#4043, go-to-k/cdkd#3869), never a detector. A print carry
  * deciding whether a derived value (an `Fn::Base64` encoding, an `Fn::Split`
  * piece) belongs to one of those bags compares the masks with and without
@@ -252,6 +254,8 @@ export function maskRenderedNeedlesForLog(
     context,
     context?.printingSecrets,
     context?.secretNameSink,
+    // go-to-k/cdkd#7409: another stack's credential a cross-stack read served.
+    context?.producerCredentialSink,
     displayOnlyBagOf(context)
   );
 }

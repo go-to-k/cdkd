@@ -255,7 +255,8 @@ function namesAnything(field: unknown): boolean {
  * - the attribute's NAME is credential-bearing, the attribute is one
  *   {@link isSecretValuedAttribute} names, or it is a custom resource's;
  * - the provider declared it `NoEcho` (`noEchoAttributeNames`), or it holds a
- *   secret-derived resource name (`secretNamedAttributes`);
+ *   secret-derived resource name or a nested child's credential
+ *   (`secretNamedAttributes`, go-to-k/cdkd#7409);
  * - its recorded value carries the mask, a secret dynamic reference or a
  *   credential-named leaf: what state kept stands for a secret, and the live
  *   answer is that secret;
@@ -278,7 +279,9 @@ export function secretDerivedLiveAttribute(
   const declared = (field: unknown): boolean =>
     Array.isArray(field) && field.some((name) => name === attribute || name === top);
   if (declared(orphan.noEchoAttributeNames)) return 'an attribute its provider declared NoEcho';
-  if (declared(orphan.secretNamedAttributes)) return 'an attribute holding a secret-derived name';
+  if (declared(orphan.secretNamedAttributes)) {
+    return "an attribute holding a secret-derived name or a nested child's credential";
+  }
   const bag: unknown = orphan.attributes;
   const recorded = isReadableBag(bag)
     ? recordedAttributeValue(orphan, bag as Record<string, unknown>, attribute)

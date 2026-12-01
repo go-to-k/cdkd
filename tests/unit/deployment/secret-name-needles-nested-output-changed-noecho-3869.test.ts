@@ -242,7 +242,9 @@ describe('item 3: what a record stores where a NoEcho parameter served it (go-to
 describe('secretNamedAttributesField: the field a rebuilt row record takes (go-to-k/cdkd#3869)', () => {
   it.each([
     ['the result reports names', { secretNamedAttributeNames: ['Outputs.A'] }, ['Outputs.B'], { secretNamedAttributes: ['Outputs.A'] }],
-    ['the result reports none: a stale value is dropped', { secretNamedAttributeNames: [] }, ['Outputs.B'], {}],
+    // go-to-k/cdkd#7409: kept as `[]`, the mark of a row whose outputs were judged.
+    ['the result reports none: a stale value is replaced by the judged empty list', { secretNamedAttributeNames: [] }, ['Outputs.B'], { secretNamedAttributes: [] }],
+    ['the result is silent and the previous list is empty: kept', {}, [], { secretNamedAttributes: [] }],
     ['the result is silent: the previous names are carried', {}, ['Outputs.B'], { secretNamedAttributes: ['Outputs.B'] }],
     ['nothing anywhere', {}, undefined, {}],
     ['a malformed previous field reads as absent', {}, 'Outputs.B', {}],

@@ -54,6 +54,7 @@ import {
   getResourceFromTemplate,
   injectDeletionPolicyForImport,
   injectRetainAndRewriteTemplateUrl,
+  nestedRowWithPhase1References,
   withoutDependsOnOutside,
 } from './template-overlay.js';
 import type {
@@ -210,7 +211,12 @@ export async function runPerStackImportPhases(
     // the parent as a standalone stack containing its leaf resources
     // only; Phase 1B then UPDATE-IMPORTs the now-existing parent to
     // adopt the nested children.
-    const phase1ATemplate = filterTemplateForImport(plan.template, plan.phase1Imports);
+    const phase1ATemplate = filterTemplateForImport(
+      plan.template,
+      plan.phase1Imports,
+      true,
+      plan.state.resources
+    );
     const phase1AResources: ResourceToImport[] = plan.phase1Imports.map((entry) => ({
       ResourceType: entry.resourceType,
       LogicalResourceId: entry.logicalId,
@@ -316,7 +322,15 @@ export async function runPerStackImportPhases(
       // nested-stack rows back with DeletionPolicy: Retain + rewritten
       // TemplateURL pointing at the child's AWS-side template (fetched
       // via GetTemplate(Processed)).
-      const phase1BTemplate = filterTemplateForImport(plan.template, plan.phase1Imports, false);
+      // The leaf copies match Phase 1A's (go-to-k/cdkd#7445: a reference to a
+      // nested row takes the recorded value here too), since an IMPORT
+      // changeset may not change a resource the stack already holds.
+      const phase1BTemplate = filterTemplateForImport(
+        plan.template,
+        plan.phase1Imports,
+        false,
+        plan.state.resources
+      );
       injectDeletionPolicyForImport(phase1BTemplate);
       const phase1BResources: ResourceToImport[] = [];
       // What Phase 1B's template carries: the leaf imports and the adopted rows.
@@ -415,7 +429,16 @@ export async function runPerStackImportPhases(
         // 2 creates (CDK lifts a child's dependency on a parent role's
         // `DefaultPolicy` onto it). Phase 2 keeps the unfiltered row.
         (phase1BTemplate['Resources'] as Record<string, unknown>)[row.logicalId] =
-          withoutDependsOnOutside(rewrittenRow, phase1BKept);
+          withoutDependsOnOutside(
+            nestedRowWithPhase1References(
+              plan.template,
+              row.logicalId,
+              rewrittenRow,
+              plan.state.resources,
+              phase1BKept
+            ),
+            phase1BKept
+          );
         rewrittenNestedRows.set(row.logicalId, rewrittenRow);
 
         phase1BResources.push({

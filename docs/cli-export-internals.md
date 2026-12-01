@@ -199,6 +199,14 @@ Phase 1B re-adds each nested-stack row after filtering, and filters the row's
 `DependsOn` the same way: CDK lifts a child's dependency on a parent resource
 (a parent role's `DefaultPolicy`) onto the row.
 
+A property reading a resource the IMPORT template leaves out takes the
+value its state record holds at that position. Phase 1A leaves out the
+nested-stack rows as well as the phase-2 resources, so a parent resource
+reading a child's output takes the recorded value there; Phase 1B repeats
+Phase 1A's copy of each leaf (an IMPORT may not change a resource the stack
+already holds), and runs each re-added row's `Parameters` through the same
+substitution. Phase 2 submits the full template.
+
 ## Nested-stack changesets
 
 cdkd walks the cdkd state tree recursively and submits one IMPORT changeset per

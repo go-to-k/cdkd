@@ -216,7 +216,7 @@ export class ExportStack extends cdk.Stack {
       code: lambda.Code.fromInline('exports.handler = async () => 1;'),
     });
     bucket.grantRead(worker);
-    new s3deploy.BucketDeployment(this, 'Site', {
+    const site = new s3deploy.BucketDeployment(this, 'Site', {
       sources: [s3deploy.Source.asset(path.join(import.meta.dirname, '..', 'site'))],
       destinationBucket: bucket,
       destinationKeyPrefix: 'site/',
@@ -230,6 +230,12 @@ export class ExportStack extends cdk.Stack {
         removalPolicy: cdk.RemovalPolicy.DESTROY,
       }),
     });
+    // go-to-k/cdkd#7445: the worker (imported in phase 1) reads the
+    // deployment's `DestinationBucketArn` (an `Fn::GetAtt` on the
+    // `Custom::CDKBucketDeployment` phase 2 creates), so the phase-1 IMPORT
+    // template must carry the value cdkd state records in its place, and
+    // phase 2 must put the intrinsic back. verify.sh step 4f asserts both.
+    worker.addEnvironment('DEPLOYED_BUCKET', site.deployedBucket.bucketName);
 
     // ── HTTP API (composite-id splitters) ──
     // Minimal HttpApi → 1 ApiGwV2::Api (single-key import), 1

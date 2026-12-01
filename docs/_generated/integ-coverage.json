@@ -7661,6 +7661,7 @@
         "export",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
+        "iam-policy-foreign-holder",
         "iam-propagation-stress",
         "iam-recreate-reattach",
         "iam-role-policies-drift-clean",
@@ -7702,6 +7703,9 @@
         "getstackoutput-crossregion": [
           "l1",
           "literal"
+        ],
+        "iam-policy-foreign-holder": [
+          "l2"
         ],
         "iam-propagation-stress": [
           "literal"
@@ -7804,6 +7808,7 @@
         "iam-managed-policy",
         "iam-managed-policy-outside-principal",
         "iam-oidc-provider",
+        "iam-policy-foreign-holder",
         "iam-profile-policy-fix-forward-orphan",
         "iam-propagation-stress",
         "iam-recreate-reattach",
@@ -8109,6 +8114,9 @@
         "iam-oidc-provider": [
           "l2",
           "literal"
+        ],
+        "iam-policy-foreign-holder": [
+          "l2"
         ],
         "iam-profile-policy-fix-forward-orphan": [
           "l1"
@@ -12114,6 +12122,7 @@
         "fallback-recreate-children",
         "getatt-fallback-guard",
         "getstackoutput-crossregion",
+        "iam-access-key",
         "import-attribute-readback",
         "import-attribute-readback-final",
         "import-attribute-readback-misc",
@@ -12386,6 +12395,9 @@
         ],
         "getstackoutput-crossregion": [
           "l1",
+          "l2"
+        ],
+        "iam-access-key": [
           "l2"
         ],
         "import-attribute-readback": [

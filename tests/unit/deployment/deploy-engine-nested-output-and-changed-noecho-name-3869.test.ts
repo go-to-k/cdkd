@@ -199,8 +199,9 @@ describe("a parent reader of a nested child's secret-named output, the row NO_CH
       expect(all).toContain('Resolved Fn::GetAtt');
       expect(all.includes(ROLE_NAME)).toBe(!masked);
       const saved = h.saveState.mock.calls.at(-1)?.[2] as StackState;
+      // go-to-k/cdkd#7409: a judged row keeps the list even empty.
       expect(saved.resources['Child']?.secretNamedAttributes).toEqual(
-        masked ? ['Outputs.RoleName'] : undefined
+        masked ? ['Outputs.RoleName'] : []
       );
     }
   );
@@ -237,9 +238,10 @@ describe("an in-place update of the row rewrites or carries secretNamedAttribute
 
   it.each([
     [
-      'fresh attributes naming none drop the field',
+      // go-to-k/cdkd#7409: replaced by the judged empty list.
+      'fresh attributes naming none replace the field with an empty list',
       { attributes: { 'Outputs.RoleName': 'plain-role' }, secretNamedAttributeNames: [] },
-      undefined,
+      [],
     ],
     [
       'fresh attributes rewrite it',
@@ -407,7 +409,7 @@ describe('a replacement records the new resource\'s secretNamedAttributes from i
 
   it.each([
     ['the create names one', ['Endpoint.Address'], ['Endpoint.Address']],
-    ['negative control, it names none', [], undefined],
+    ['negative control, it names none (go-to-k/cdkd#7409: an empty list)', [], []],
   ])('a create-only change (update-replace): %s', async (_l, names, expected) => {
     const h = harness(state(), [['Db']], {}, () => ({
       physicalId: 'newdb',
@@ -427,7 +429,7 @@ describe('a replacement records the new resource\'s secretNamedAttributes from i
 
   it.each([
     ['the create names one', ['Endpoint.Address'], ['Endpoint.Address']],
-    ['negative control, it names none', [], undefined],
+    ['negative control, it names none (go-to-k/cdkd#7409: an empty list)', [], []],
   ])('the update-unsupported fallback (update-in-place): %s', async (_l, names, expected) => {
     const h = harness(
       state(),

@@ -17,11 +17,22 @@ const { mockSend, childLogger } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../../../src/utils/aws-clients.js', () => ({
+// go-to-k/cdkd#7432: the create's held-name read finds no inline policy of
+// that name, ahead of this file's sequenced answers.
+vi.mock('../../../src/utils/aws-clients.js', async () => {
+  const { NoSuchEntityException } = await import('@aws-sdk/client-iam');
+  return {
   getAwsClients: () => ({
-    iam: { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } },
+    iam: {
+      send: (command: { constructor: { name: string } }): unknown =>
+        /^Get(Role|Group|User)PolicyCommand$/.test(command.constructor.name)
+          ? Promise.reject(new NoSuchEntityException({ message: 'not found', $metadata: {} }))
+          : mockSend(command),
+      config: { region: () => Promise.resolve('us-east-1') },
+    },
   }),
-}));
+};
+});
 
 vi.mock('../../../src/utils/logger.js', () => {
   return {

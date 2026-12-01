@@ -93,7 +93,7 @@ You then have to pass those flags on every later `cdk` command for this stack.
 
 ## What cdkd changes in the template
 
-The template for phase 1 is the synthesized template with four changes. An
+The template for phase 1 is the synthesized template with five changes. An
 IMPORT changeset requires each of them.
 
 - **`Outputs` are removed.** An IMPORT changeset may not declare outputs.
@@ -103,6 +103,15 @@ IMPORT changeset requires each of them.
   something, naming the role's `AWS::IAM::Policy`, which phase 2 creates.
   CloudFormation would refuse it as an unresolved dependency. Phase 2
   restores every entry.
+- **A property reading a resource phase 1 does not import takes the value
+  cdkd state records.** A `Ref`, `Fn::GetAtt` or `Fn::Sub` naming a
+  resource phase 2 creates (a `Custom::*` resource such as a
+  `BucketDeployment`, a re-created `AWS::IAM::Policy`) would be refused as
+  unresolved. cdkd replaces the intrinsic expression holding the reference
+  (an `Fn::Select` over an `Fn::GetAtt` is replaced whole) with the value it
+  sent at that position, and prints each position it replaced, `--dry-run`
+  included. Phase 2 restores every intrinsic. See
+  [Property references to phase-2 resources](#property-references-to-phase-2-resources).
 - **`DeletionPolicy: Delete` is added to each resource that has no
   `DeletionPolicy`.** An IMPORT requires one on every resource. `Delete` is
   what CloudFormation applies by default, so the addition does not show up in
@@ -114,6 +123,29 @@ IMPORT changeset requires each of them.
 
 cdkd leaves an identifier property alone when the template omits it, or sets
 it with `Ref` or `Fn::GetAtt`.
+
+### Property references to phase-2 resources
+
+cdkd writes the recorded value rather than dropping the intrinsic: when
+phase 2 fails, CloudFormation rolls each imported resource back to its
+phase-1 template, so that template must hold what the resource holds.
+
+The export stops before it submits any changeset (a single stack: before it
+takes the lock), naming the resource, the property and the reference, when:
+
+| Case | Why |
+| --- | --- |
+| State records no value at that position | Nothing true can be written |
+| The whole `Properties` block is an intrinsic | There is no position to write |
+| The property holds a masked or `NoEcho` value, or its template reads a `NoEcho` parameter or a dynamic reference | A template is readable by `cloudformation:GetTemplate` |
+| The reference reads a custom resource's attribute or physical id | Its handler may return a secret; a `BucketDeployment`'s are the exception |
+| A resource the replaced expression reads marks its value secret | A `NoEcho` attribute, a credential, a name derived from a secret; imported resources it also reads included |
+| State holds no record of the referenced resource, or no attributes for it | The value cannot be shown to be safe |
+| The `Fn::GetAtt` attribute name is not a literal, or the referenced record has no type | The value cannot be judged |
+| The replaced expression also reads `Fn::ImportValue` or `Fn::GetStackOutput` | The producer stack's record is not read here |
+
+To proceed, remove the reference or pass the value another way (a
+parameter, a dynamic reference), deploy with cdkd, and export again.
 
 ### Template format and size
 
