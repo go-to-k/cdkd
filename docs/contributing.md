@@ -232,6 +232,16 @@ tests need only a Docker daemon and touch no AWS resources.
 
 When in doubt, open the PR and ask.
 
+## TLA+ models (optional)
+
+Most contributors need nothing here. TLC runs in the `tla-models` CI job, and
+`vp test` needs no Java. Only when you edit `specs/tla/` or reproduce a red
+`tla-models` job locally, have Java or Docker and run `specs/tla/run.sh ci`. It
+downloads the pinned `tla2tools.jar` and falls back to Docker when there is no
+working `java`. The
+[models' README](https://github.com/go-to-k/cdkd/blob/main/specs/tla/README.md)
+covers the rest.
+
 ## Code style
 
 - TypeScript in strict mode, checked by the native TypeScript 7 compiler (`tsc`).

@@ -132,6 +132,14 @@ lists are the `integ-destroy` and `integ-schema-migration` scopes in
 When in doubt, open the PR and ask; the maintainer will pick and run the
 right tests.
 
+## TLA+ Models (optional)
+
+Most contributors need nothing here: TLC runs in the `tla-models` CI job, and
+`vp test` needs no Java. Only when you edit `specs/tla/` or reproduce a red
+`tla-models` job locally, have Java or Docker and run `specs/tla/run.sh ci` —
+it downloads the pinned `tla2tools.jar` and falls back to Docker when there is
+no working `java`. See [specs/tla/README.md](specs/tla/README.md).
+
 ## Changing the Logo
 
 The cdkd symbol is defined once, as vector paths, in
