@@ -37,6 +37,7 @@ import {
   journalOrphanIdentity,
   journaledOrphanPolicy,
   recordUnsettledMarks,
+  NO_REPLACEMENT_ORPHAN_TYPES,
   replacementOrphanOpFor,
 } from './helpers.js';
 import type { DeployRun } from './run.js';
@@ -45,13 +46,6 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { journaledUpdatePolicy } from '../update-policy.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import { nameTakenCreateFields } from './name-taken-create.js';
-
-/** go-to-k/cdkd#4604: types whose replacement's new resource is never journaled (see execute). */
-const NO_REPLACEMENT_ORPHAN_TYPES: ReadonlySet<string> = new Set([
-  'AWS::CloudFormation::Stack',
-  'AWS::SQS::QueuePolicy',
-  'AWS::SNS::TopicPolicy',
-]);
 
 /**
  * One CREATE / UPDATE node of the create/update DAG phase (go-to-k/cdkd#5835:

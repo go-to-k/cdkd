@@ -191,6 +191,10 @@ function harness(opts: {
       .fn()
       .mockResolvedValue(opts.segments === null ? null : { segments: opts.segments ?? [] }),
     saveState: vi.fn().mockResolvedValue('e2'),
+    // go-to-k/cdkd#7523: a retried save finds this process's own write unless
+    // a case says otherwise.
+    readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'e-own' }),
+    stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
   };
@@ -865,11 +869,9 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
     expect(replay.calls).toHaveLength(0);
   });
 
-  it('retries a conflicting save once with the RE-READ record ETag', async () => {
+  it('retries a conflicting save once with the RE-READ record ETag when the record is its own write', async () => {
     const h = harness({ segments: [seg('r', ['Q'])] });
-    h.stateBackend.getState
-      .mockResolvedValueOnce({ state: childState(), etag: 'e1' })
-      .mockResolvedValue({ state: childState(), etag: 'e5' });
+    h.stateBackend.readOwnStateWrite.mockResolvedValue({ kind: 'own', etag: 'e5' });
     h.stateBackend.saveState.mockRejectedValueOnce(new Error('412')).mockResolvedValue('e9');
 
     await h.run('r');
@@ -880,7 +882,34 @@ describe('revertNestedChildFromJournal — review round (#3754)', () => {
     // ...and the saves after it chain on the ETag the retry returned.
     expect(calls[2]![3]).toEqual({ expectedEtag: 'e9' });
     expect(h.logger.warn).not.toHaveBeenCalled();
+    expect(h.scope.settled.has('Child')).toBe(true);
   });
+
+  // go-to-k/cdkd#7523: a 412 whose record another process wrote is not
+  // retried over; the row fails so the journal re-runs the revert.
+  for (const [label, read] of [
+    ['another process wrote the record', { kind: 'foreign' }],
+    ['the record cannot be re-read', { kind: 'unreadable', error: new Error('SlowDown') }],
+  ] as const) {
+    it(`does not overwrite the child record when ${label}: no later save, the row fails`, async () => {
+      const h = harness({ segments: [seg('r', ['Q', 'Ok'])] });
+      h.stateBackend.readOwnStateWrite.mockResolvedValue(read);
+      h.stateBackend.saveState.mockRejectedValueOnce(new Error('PreconditionFailed'));
+
+      await expect(h.run('r')).rejects.toThrow(
+        /Cannot record the revert of nested stack .*: Did not overwrite .*\. Its resources were reverted in AWS/
+      );
+
+      // Only the lost first attempt: neither the retry nor any later op's
+      // save (nor the final one) wrote over the record.
+      expect(h.stateBackend.saveState).toHaveBeenCalledTimes(1);
+      expect(h.stateBackend.readOwnStateWrite).toHaveBeenCalledTimes(1);
+      expect(h.scope.settled.has('Child')).toBe(false);
+      expect(h.exportIndexStore.updateForStack).not.toHaveBeenCalled();
+      expect(h.logger.warn).toHaveBeenCalledWith(expect.stringContaining('Failed to persist the state'));
+      expect(h.lockManager.releaseLock).toHaveBeenCalled();
+    });
+  }
 
   it('saves the child state once more after the replay, BEFORE refusing a failed one', async () => {
     replay.failuresFor.add('Q');

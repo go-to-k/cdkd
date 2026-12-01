@@ -1,5 +1,6 @@
 import { plainOrDescribed } from '../../../utils/pasteable-command.js';
 import { CdkdError } from '../../../utils/error-handler.js';
+import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { verboseAwareText } from '../../../utils/aws-failure-text.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { NESTED_PENDING_PARENT_REASON } from '../../../deployment/nested-child-journal.js';
@@ -109,6 +110,42 @@ export function divergedDuringRollbackMessage(divergentBodyRegion: unknown): str
     `of its own (${describeRegionValueKind(divergentBodyRegion)}) that is not the region of its ` +
     `key, so cdkd did not write over it`
   );
+}
+
+/**
+ * A `cdkd rollback` save whose retry declined to overwrite the record
+ * (go-to-k/cdkd#7523: not this run's own write): warn, and return what the
+ * run's partial-failure exit names. A rewrite carrying a divergent body region
+ * (go-to-k/cdkd#3370) gets its own text: the generic "re-run to reconcile"
+ * would send the operator straight into the start-of-run refusal, which holds
+ * until the record's region field is repaired.
+ */
+export async function declineRefusedRewrite(
+  stateBackend: Pick<S3StateBackend, 'getState'>,
+  stackName: string,
+  region: string,
+  refusal: unknown,
+  logger: { warn: (message: string) => void }
+): Promise<{ reason: string; remedy: string }> {
+  const fresh = await stateBackend.getState(stackName, region).catch(() => undefined);
+  if (fresh?.divergentBodyRegion !== undefined) {
+    const reason = divergedDuringRollbackMessage(fresh.divergentBodyRegion);
+    logger.warn(
+      safeMsg`Did not persist state after a rollback operation: ${asIsMessage(reason)}. ` +
+        `The resource was reverted in AWS. Repair the record's region field to match ` +
+        `the key it is stored under, then run the rollback again to reconcile state.`
+    );
+    return { reason, remedy: "re-run the rollback once the record's region field matches its key" };
+  }
+  logger.warn(
+    safeMsg`Did not persist state after a rollback operation: ${asIsMessage(backendErrorText(refusal, stackName, region))}. ` +
+      'The resource was reverted in AWS.'
+  );
+  return {
+    reason:
+      "the state record could not be confirmed as this run's own write, so it was not overwritten",
+    remedy: 'wait for any other cdkd process on this stack to finish, then re-run the rollback',
+  };
 }
 
 /**

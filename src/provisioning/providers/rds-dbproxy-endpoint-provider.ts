@@ -63,6 +63,7 @@ import {
   pauseBeforeNextPoll,
   waitForDBProxyDeleteGone,
 } from './rds-dbproxy/shared.js';
+import { endpointSecurityGroupsToSend } from './rds-dbproxy/endpoint-security-groups.js';
 
 /**
  * AWS RDS DBProxyEndpoint Provider
@@ -85,7 +86,9 @@ import {
  *   `attributes`.
  * - `update`: `ModifyDBProxyEndpointCommand` for the one mutable field
  *   (`VpcSecurityGroupIds` → SDK input `VpcSecurityGroupIds`), then polls
- *   until `Status === 'available'` again, as create does. A
+ *   until `Status === 'available'` again, as create does. A removed
+ *   `VpcSecurityGroupIds` keeps the live groups, as CloudFormation does
+ *   (go-to-k/cdkd#7506, `rds-dbproxy/endpoint-security-groups.ts`). A
  *   `DBProxyEndpointName` change is refused as immutable. Tags diff via separate
  *   `AddTagsToResource` / `RemoveTagsFromResource` calls. DBProxyName /
  *   VpcSubnetIds / TargetRole / EndpointNetworkType are immutable on AWS
@@ -385,10 +388,18 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
 
     // AWS only allows VpcSecurityGroupIds + NewDBProxyEndpointName on
     // ModifyDBProxyEndpoint. TargetRole / VpcSubnetIds / DBProxyName /
-    // EndpointNetworkType are immutable (rejected above).
-    const oldSG = (previousProperties['VpcSecurityGroupIds'] as string[]) ?? [];
-    const newSG = (properties['VpcSecurityGroupIds'] as string[]) ?? [];
-    if (JSON.stringify(oldSG) !== JSON.stringify(newSG)) {
+    // EndpointNetworkType are immutable (rejected above). A removed list sends
+    // nothing, as CloudFormation keeps the live groups; only a rollback revert
+    // puts back the restored record's observed list (go-to-k/cdkd#7506).
+    const newSG = endpointSecurityGroupsToSend({
+      desired: properties['VpcSecurityGroupIds'],
+      previous: previousProperties['VpcSecurityGroupIds'],
+      replayingState: context?.replayingState === true,
+      restoredObservedProperties: context?.restoredObservedProperties,
+      logicalId,
+      warn: (message) => this.logger.warn(message),
+    });
+    if (newSG !== undefined) {
       this.logger.debug(`Updating DBProxyEndpoint ${mask(physicalId)} security groups`);
       try {
         await client.send(

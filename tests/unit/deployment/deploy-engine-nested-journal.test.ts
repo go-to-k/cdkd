@@ -158,6 +158,9 @@ function build(opts: {
       )
     ),
     saveState: vi.fn().mockResolvedValue('etag-1'),
+    // go-to-k/cdkd#7523: a retried save finds this process's own write.
+    readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
+    stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     listStacks: vi.fn().mockResolvedValue([]),
     appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
