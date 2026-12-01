@@ -1,4 +1,5 @@
 import AdmZip from 'adm-zip';
+import { NoSuchEntityException } from '@aws-sdk/client-iam';
 import {
   ACCOUNT,
   TAG_THROWS,
@@ -187,6 +188,19 @@ export const CASES_3: TypeCase[] = [
     resourceType: 'AWS::IAM::Policy',
     provider: () => new IAMPolicyProvider(),
     physicalId: 'pol',
+    // go-to-k/cdkd#7432: a create first reads each principal for a holder of
+    // the name; none holds it yet (the fake would answer one that does).
+    arm: (_physicalId, bag) => {
+      if (Object.keys(bag).length > 0) return setOutputOverrides(undefined);
+      const absent = (): never => {
+        throw new NoSuchEntityException({ message: 'cannot be found', $metadata: {} });
+      };
+      setOutputOverrides({
+        GetRolePolicyCommand: absent,
+        GetGroupPolicyCommand: absent,
+        GetUserPolicyCommand: absent,
+      });
+    },
     createOnly: createOnlyOf('AWS::IAM::Policy'),
     // Put{Role,Group,User}Policy replaces the whole document.
     wholeFromNext: {
