@@ -177,17 +177,25 @@ export function forceQuitFlusher(
       initialDeploy
     );
     if (wrote) {
-      const runId = deps.options.eventRecorder?.runId;
-      await journalLateOutcomes(
-        run,
-        inFlight,
-        persisted,
-        failed,
-        (segment) =>
-          segment.reason === 'interrupted' &&
-          segment.timestamp >= startedAt &&
-          segment.runId === runId
-      );
+      // The segment is written: whatever the late pass meets, the flush still
+      // answers the stack name, so the `cdkd rollback` line is printed.
+      try {
+        const runId = deps.options.eventRecorder?.runId;
+        await journalLateOutcomes(
+          run,
+          inFlight,
+          persisted,
+          failed,
+          (segment) =>
+            segment.reason === 'interrupted' &&
+            segment.timestamp >= startedAt &&
+            segment.runId === runId
+        );
+      } catch (error) {
+        engine.logger.warn(
+          safeMsg`Force-quit: could not check the in-flight operations again after writing the rollback journal: ${asIsMessage(describeAwsFailure(error).detail)}`
+        );
+      }
     }
     // A nested child is reverted through its top-level stack, whose own
     // flusher answers that stack's name.
@@ -308,11 +316,21 @@ async function journalLateOutcomes(
   }
 }
 
-/** The (logical id, physical id) an op names, for {@link journalLateOutcomes}. */
+/**
+ * What an op names of a resource its run may have made, for
+ * {@link journalLateOutcomes}: its physical id, and an abandoned Cloud Control
+ * create's request token (go-to-k/cdkd#3252), which a later run re-polls.
+ */
 function resourceKeyOf(op: FailedOperation): string[] {
-  return typeof op.physicalId === 'string' && op.physicalId !== ''
-    ? [`${op.logicalId}\u0000${op.physicalId}`]
-    : [];
+  const keys: string[] = [];
+  if (typeof op.physicalId === 'string' && op.physicalId !== '') {
+    keys.push(`${op.logicalId}\u0000id\u0000${op.physicalId}`);
+  }
+  const token = op.pendingCloudControlRequest?.requestToken;
+  if (typeof token === 'string' && token !== '') {
+    keys.push(`${op.logicalId}\u0000token\u0000${token}`);
+  }
+  return keys;
 }
 
 /**

@@ -345,3 +345,135 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
     expect(out).toEqual([expect.objectContaining({ physicalId: 'phys-marked' })]);
   });
 });
+
+describe('forceQuitFlusher, an op settling during the write, in isolation (go-to-k/cdkd#7528)', () => {
+  const old: ResourceState = {
+    physicalId: 'phys-old',
+    resourceType: TYPE,
+    properties: {},
+    attributes: {},
+    dependencies: [],
+    provisionedBy: 'sdk',
+  };
+
+  /** Flush with SLOW in flight; `settle` runs while the segment is written. */
+  async function flushWith(
+    changeType: 'CREATE' | 'UPDATE',
+    settle: (failed: FailedOperation[]) => void
+  ): Promise<{ written: FailedOperation[]; replaced: FailedOperation[] | undefined }> {
+    const { forceQuitFlusher } = await import(
+      '../../../src/deployment/deploy-engine/execute/force-quit-flush.js'
+    );
+    const { DagExecutor } = await import('../../../src/deployment/dag-executor.js');
+    const journal = await import('../../../src/deployment/deploy-engine/rollback/journal-write.js');
+    const run = {
+      engine: {
+        interrupted: false,
+        interruptCause: null,
+        options: {},
+        logger: { warn: vi.fn(), debug: vi.fn() },
+        rollbackDeps: () => ({ options: {} }),
+        attemptedResolvedProps: new Map(),
+        replacementRun: {
+          oldDeletedBeforeCreate: new Set(),
+          replacedOldMaySurvive: new Map(),
+          retainedOldOnReplacement: new Set(),
+          oldIdLeftForCleanup: new Set(),
+          updateWasReplaced: new Map(),
+        },
+      },
+      stackName: STACK,
+      currentState: { resources: changeType === 'UPDATE' ? { [SLOW]: old } : {} },
+      newResources: (changeType === 'UPDATE' ? { [SLOW]: old } : {}) as Record<
+        string,
+        ResourceState
+      >,
+      completedOperations: [],
+      failedOperations: [] as FailedOperation[],
+      reportedCreatesToSettle: [],
+      inFlightCreatedSinks: new Map(),
+      template: { Resources: {} },
+    };
+    const executor = new DagExecutor<ResourceChange>();
+    executor.add({
+      id: SLOW,
+      dependencies: new Set(),
+      state: 'running',
+      data: { logicalId: SLOW, changeType, resourceType: TYPE } as never,
+    });
+    let written: FailedOperation[] = [];
+    const write = vi
+      .spyOn(journal, 'writeRollbackJournalSegment')
+      .mockImplementation(async (_d, _s, _c, failed) => {
+        written = JSON.parse(JSON.stringify(failed));
+        settle(run.failedOperations);
+        return true;
+      });
+    const replace = vi
+      .spyOn(journal, 'replaceForceQuitSegmentFailedOperations')
+      .mockResolvedValue(undefined);
+    try {
+      await forceQuitFlusher(
+        run as never,
+        {
+          executors: () => [executor],
+          saveChain: () => Promise.resolve(),
+          saveRecords: () => Promise.resolve(true),
+        },
+        false
+      )();
+    } finally {
+      write.mockRestore();
+    }
+    const replaced = replace.mock.calls[0]?.[2];
+    replace.mockRestore();
+    return { written, replaced };
+  }
+
+  it("an abandoned Cloud Control create's request token is added to the segment", async () => {
+    const { written, replaced } = await flushWith('CREATE', (failed) => {
+      failed.push({
+        logicalId: SLOW,
+        changeType: 'CREATE',
+        resourceType: TYPE,
+        provisionedBy: 'cc-api',
+        pendingCloudControlRequest: { requestToken: 'tok-1', abandonedAt: 1 },
+      });
+    });
+    expect(written).toEqual([expect.not.objectContaining({ pendingCloudControlRequest: expect.anything() })]);
+    expect(replaced).toEqual([
+      expect.objectContaining({
+        logicalId: SLOW,
+        pendingCloudControlRequest: expect.objectContaining({ requestToken: 'tok-1' }),
+      }),
+    ]);
+  });
+
+  it("a replacement failing with its new resource's mark: its UPDATE and orphan replace the caught UPDATE", async () => {
+    const { written, replaced } = await flushWith('UPDATE', (failed) => {
+      failed.push(
+        {
+          logicalId: SLOW,
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          physicalId: 'phys-old',
+          previousState: old,
+          replacementOrphaned: 'create-first',
+        },
+        {
+          logicalId: SLOW,
+          changeType: 'CREATE',
+          resourceType: TYPE,
+          physicalId: 'phys-new',
+          physicalIdRecoveredFromError: true,
+          replacedPhysicalId: 'phys-old',
+        }
+      );
+    });
+    expect(written.map((o) => o.physicalId)).toEqual(['phys-old']);
+    expect(replaced!.map((o) => [o.changeType, o.physicalId, o.replacementOrphaned])).toEqual([
+      ['UPDATE', 'phys-old', 'create-first'],
+      ['CREATE', 'phys-new', undefined],
+    ]);
+  });
+});

@@ -316,7 +316,7 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         interrupted: false,
         interruptCause: null,
         options: {},
-        rollbackDeps: () => ({}),
+        rollbackDeps: () => ({ options: {} }),
         attemptedResolvedProps: new Map(),
         replacementRun: {
           oldDeletedBeforeCreate: new Set(),
@@ -497,12 +497,13 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
             interrupted: false,
             interruptCause: null,
             options: {},
-            rollbackDeps: () => ({}),
+            rollbackDeps: () => ({ options: {} }),
           },
           stackName: STACK,
           newResources: {},
           completedOperations: [],
           failedOperations: [],
+          reportedCreatesToSettle: [],
         } as never,
         { executors: () => [], saveChain: () => Promise.resolve(), saveRecords },
         false
