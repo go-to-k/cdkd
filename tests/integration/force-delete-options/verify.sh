@@ -59,9 +59,10 @@ PRIMARY_KEY_ARN=""
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] && [ -n "${PRIMARY_KEY_ARN}" ]; then
-    PRIMARY_KEY_ARN="${PRIMARY_KEY_ARN}" node "${LOCAL_DIST}" destroy "${STACK}" \
-      --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
+  # Destroy reads the record; the template's primary ARN is a placeholder
+  # when this run never created its key.
+  if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
+    node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
@@ -86,13 +87,18 @@ cleanup() {
     aws appconfig delete-application --application-id "${id}" --region "${REGION}" >/dev/null 2>&1
   done
   # A key pending deletion is the terminal state of a deleted key (7 days is
-  # AWS's minimum); the replica is scheduled first, then its primary.
-  if [ -n "${PRIMARY_KEY_ARN}" ]; then
+  # AWS's minimum); the replica is scheduled first, then its primary. The
+  # primary carries the alias, so a run killed before its trap is found here.
+  [ -n "${PRIMARY_KEY_ARN}" ] || PRIMARY_KEY_ARN=$(aws kms describe-key --key-id "alias/${P}-primary" \
+    --region "${PRIMARY_REGION}" --query KeyMetadata.Arn --output text 2>/dev/null)
+  if [ -n "${PRIMARY_KEY_ARN}" ] && [ "${PRIMARY_KEY_ARN}" != "None" ]; then
     KID="${PRIMARY_KEY_ARN##*/}"
     aws kms schedule-key-deletion --key-id "${KID}" --pending-window-in-days 7 --region "${REGION}" >/dev/null 2>&1
     aws kms schedule-key-deletion --key-id "${PRIMARY_KEY_ARN}" --pending-window-in-days 7 \
       --region "${PRIMARY_REGION}" >/dev/null 2>&1
   fi
+  aws kms delete-alias --alias-name "alias/${P}-primary" --region "${PRIMARY_REGION}" >/dev/null 2>&1
+  PRIMARY_KEY_ARN=""
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -121,6 +127,8 @@ echo "==> Phase 0: Primary multi-Region key in ${PRIMARY_REGION}"
 PRIMARY_KEY_ARN=$(aws kms create-key --multi-region --region "${PRIMARY_REGION}" \
   --description "cdkd integ force-delete-options primary (issue 7515)" --query KeyMetadata.Arn --output text)
 [ -n "${PRIMARY_KEY_ARN}" ] || { echo "FAIL: no primary key" >&2; exit 1; }
+aws kms create-alias --alias-name "alias/${P}-primary" --target-key-id "${PRIMARY_KEY_ARN##*/}" \
+  --region "${PRIMARY_REGION}"
 export PRIMARY_KEY_ARN
 
 echo "==> Phase 1: Deploy"
@@ -141,8 +149,10 @@ echo "==> Phase 2: Use the report group and the API key"
 STATUS=""
 for attempt in 1 2 3 4 5; do
   # The project role's grants propagate after the deploy: retry the build.
-  BUILD=$(aws codebuild start-build --project-name "${P}-project" --region "${REGION}" --query build.id --output text)
+  BUILD=$(aws codebuild start-build --project-name "${P}-project" --region "${REGION}" --query build.id --output text) || BUILD=""
+  STATUS="NOT_STARTED"
   for _ in $(seq 1 60); do
+    [ -n "${BUILD}" ] || break
     STATUS=$(aws codebuild batch-get-builds --ids "${BUILD}" --region "${REGION}" --query 'builds[0].buildStatus' --output text)
     [ "${STATUS}" != "IN_PROGRESS" ] && break
     sleep 10

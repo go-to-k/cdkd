@@ -98,11 +98,12 @@ export async function deleteThenWaitGone(opts: {
  * that still shows the pre-delete status does not trip it.
  */
 function returnedAvailable(what: string, status: string): Error | undefined {
-  // `DELETE_FAILED` (EKS add-on): the delete failed on AWS's side (#7515).
-  if (!['available', 'delete_failed'].includes(status.toLowerCase())) return undefined;
+  // `DELETE_FAILED` (EKS add-on), `FAILED` (Bedrock agent): the delete
+  // failed on AWS's side (#7515).
+  if (!['available', 'delete_failed', 'failed'].includes(status.toLowerCase())) return undefined;
   return new Error(
     `${what} reads '${status}' after AWS accepted its delete, so AWS did not delete it ` +
-      `(its final snapshot may have failed). It is left in place and its record kept; ` +
+      `(the delete, or a final snapshot it takes, failed). It is left in place and its record kept; ` +
       `check its events, then re-run.`
   );
 }

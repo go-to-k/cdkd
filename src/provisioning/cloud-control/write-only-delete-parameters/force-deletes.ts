@@ -1,4 +1,5 @@
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
 import { deleteThenWaitGone, statusOrGone } from './direct-delete-wait.js';
 
@@ -17,12 +18,21 @@ function declaredTrue(value: unknown): boolean {
   return value === true || (typeof value === 'string' && value.trim().toLowerCase() === 'true');
 }
 
-/** A `|`-joined Cloud Control identifier's two parts, or `undefined` when it has another arity. */
-function twoPartId(physicalId: string): [string, string] | undefined {
+/**
+ * A `|`-joined Cloud Control identifier's two parts. Another arity is refused
+ * before any call: falling back to `DeleteResource` would silently drop the
+ * declared option (an `APPLY` protection check among them).
+ */
+function twoPartId(physicalId: string, what: string): [string, string] {
   const parts = physicalId.split('|');
-  return parts.length === 2 && parts[0] !== '' && parts[1] !== ''
-    ? [parts[0]!, parts[1]!]
-    : undefined;
+  if (parts.length === 2 && parts[0] !== '' && parts[1] !== '') return [parts[0]!, parts[1]!];
+  throw markNonRetryable(
+    new Error(
+      `${what}: its recorded identifier is not the two-part '<a>|<b>' Cloud Control id, so ` +
+        `cdkd cannot send its declared delete option. Repair the record, or remove the ` +
+        `resource by hand and drop the record with 'cdkd state orphan'.`
+    )
+  );
 }
 
 /**
@@ -75,9 +85,10 @@ export const appConfigConfigurationProfileProtectionCheck: DirectDelete = {
     return typeof value === 'string' && PROTECTION_CHECKS.has(value);
   },
   run: async ({ region, physicalId, properties, logger }) => {
-    const ids = twoPartId(physicalId);
-    if (ids === undefined) return 'use-cloud-control';
-    const [ApplicationId, ConfigurationProfileId] = ids;
+    const [ApplicationId, ConfigurationProfileId] = twoPartId(
+      physicalId,
+      `AppConfig configuration profile ${physicalId}`
+    );
     const check = properties?.['DeletionProtectionCheck'] as 'BYPASS' | 'APPLY';
     const { AppConfigClient, DeleteConfigurationProfileCommand, GetConfigurationProfileCommand } =
       await import('@aws-sdk/client-appconfig');
@@ -106,7 +117,6 @@ export const appConfigConfigurationProfileProtectionCheck: DirectDelete = {
     } finally {
       client.destroy();
     }
-    return undefined;
   },
 };
 
@@ -190,9 +200,7 @@ export const locationApiKeyForceDelete: DirectDelete = {
 export const eksAddonPreserveOnDelete: DirectDelete = {
   applies: (properties) => declaredTrue(properties?.['PreserveOnDelete']),
   run: async ({ region, physicalId, logger }) => {
-    const ids = twoPartId(physicalId);
-    if (ids === undefined) return 'use-cloud-control';
-    const [clusterName, addonName] = ids;
+    const [clusterName, addonName] = twoPartId(physicalId, `EKS add-on ${physicalId}`);
     const { EKSClient, DeleteAddonCommand, DescribeAddonCommand } =
       await import('@aws-sdk/client-eks');
     const client = new EKSClient({ ...ambientClientDefaults(), region });
@@ -214,7 +222,6 @@ export const eksAddonPreserveOnDelete: DirectDelete = {
     } finally {
       client.destroy();
     }
-    return undefined;
   },
 };
 

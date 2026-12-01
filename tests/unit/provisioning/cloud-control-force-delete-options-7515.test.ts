@@ -282,12 +282,39 @@ describe('CloudControlProvider.delete: force / skip-in-use delete options (#7515
     });
   });
 
-  it('an AppConfig profile id without its application part keeps the Cloud Control delete', async () => {
-    await provider.delete('Res', 'prof1', 'AWS::AppConfig::ConfigurationProfile', {
-      DeletionProtectionCheck: 'BYPASS',
-    });
+  it.each([
+    ['AWS::AppConfig::ConfigurationProfile', { DeletionProtectionCheck: 'APPLY' }],
+    ['AWS::EKS::Addon', { PreserveOnDelete: true }],
+  ])('a %s id without its two parts is refused before any call (the option is never dropped)', async (type, props) => {
+    await expect(provider.delete('Res', 'only-one-part', type, props)).rejects.toThrow(
+      /not the two-part/
+    );
     expect(mockServiceSend).not.toHaveBeenCalled();
-    expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(1);
+    expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(0);
+  });
+
+  it('a Bedrock agent reading FAILED after the accepted delete fails (record kept)', async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name !== 'GetAgentCommand') return Promise.resolve({});
+        reads++;
+        return Promise.resolve({ agent: { agentStatus: reads === 1 ? 'DELETING' : 'FAILED' } });
+      });
+      const pending = provider
+        .delete('Res', 'AGENT1', 'AWS::Bedrock::Agent', { SkipResourceInUseCheckOnDelete: true }, {
+          expectedRegion: 'us-east-1',
+        })
+        .then(
+          () => 'resolved',
+          (error: unknown) => error
+        );
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await pending).toBeInstanceOf(ProvisioningError);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('an EKS add-on reading DELETE_FAILED after the accepted delete fails (record kept)', async () => {

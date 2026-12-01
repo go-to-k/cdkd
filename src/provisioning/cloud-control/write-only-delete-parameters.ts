@@ -100,8 +100,8 @@ const athenaWorkGroupRecursiveDelete: DirectDelete = {
   },
 };
 
-/** go-to-k/cdkd#7515: the delete parameters still dropped on the Cloud Control route. */
-const NOT_FORWARDED_ISSUE = 7515;
+/** go-to-k/cdkd#7547 (follow-up of #7515): the delete parameters still dropped on the Cloud Control route. */
+const NOT_FORWARDED_ISSUE = 7547;
 
 const notForwarded = (type: string, path: string, note?: string): WriteOnlyDeleteParameterRow => ({
   type,
