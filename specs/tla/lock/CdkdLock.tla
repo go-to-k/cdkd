@@ -42,13 +42,20 @@
         and the takeover PUT after DelExpired reuses that body
         (acquire.ts:161): `stamp` carries that reading, so a takeover's lease
         is short by the takeover's own latency.  (Found by trace validation:
-        the first cut stamped every deadline at its PUT.)
+        the first cut stamped every deadline at its PUT.)  The harness relies
+        on the code getting from its clock read to the parked S3 call in
+        microtasks only (its settle() drains them before the clock may move):
+        a cited path that starts awaiting real I/O there breaks L2 in the
+        harness, not in the code.
      L3 A renewal that fails transiently (throttle, 5xx) changes nothing and is
         not a step.  `TimelyRenewal = FALSE` lets the clock pass a live
         holder's deadline: that is how starved renewals are represented.
      L4 A renewal already in flight when the process starts to release can
         still land: `releaseLock` awaits it (lock-manager/release.ts:36) before
         it reads the ETag.  Renew is therefore enabled in "releasing" too.
+        The code lands at most ONE such renewal (`releaseLock` stops the
+        timer first); the model allows more, an over-approximation the trace
+        check still tightens (a second renewal while releasing is no trace).
      L5 Acquisition retries are bounded by MaxAttempts; the free re-attempts
         after an empty read (acquire.ts:299) and the reads behind them change
         no S3 object, so they are not separate steps.
@@ -138,7 +145,7 @@ PutAfterDel(p) ==
   /\ pc[p] = "putAfterDel"
   /\ IF lock = NoLock
      THEN Take(p, stamp[p]) /\ UNCHANGED attempts   \* acquire.ts:161 reuses the lockInfo
-     ELSE GiveUpOrRetry(p) /\ UNCHANGED <<lock, etag, heldEtag, stamp>>
+     ELSE GiveUpOrRetry(p) /\ UNCHANGED <<lock, etag, heldEtag>>
   /\ UNCHANGED <<now, state, lost, seen, curEtag, incorporated, savesLeft, forced, lostUpdate, renewedAt, stamp>>
 
 \* The deploy reads state.json once after taking the lock.
@@ -164,7 +171,7 @@ Save(p) ==
   /\ IF state.ver = curEtag[p]
      THEN WriteState(p)
      ELSE /\ pc' = [pc EXCEPT ![p] = IF RetryOnMismatch THEN "retryRead" ELSE "releasing"]
-          /\ UNCHANGED <<state, etag, curEtag, incorporated, savesLeft, lostUpdate, stamp>>
+          /\ UNCHANGED <<state, etag, curEtag, incorporated, savesLeft, lostUpdate>>
   /\ UNCHANGED <<now, lock, heldEtag, lost, seen, attempts, forced, renewedAt, stamp>>
 
 RetryRead(p) ==
@@ -178,7 +185,7 @@ RetrySave(p) ==
   /\ IF state.ver = curEtag[p]
      THEN WriteState(p)
      ELSE /\ pc' = [pc EXCEPT ![p] = "releasing"]      \* warn and move on
-          /\ UNCHANGED <<state, etag, curEtag, incorporated, savesLeft, lostUpdate, stamp>>
+          /\ UNCHANGED <<state, etag, curEtag, incorporated, savesLeft, lostUpdate>>
   /\ UNCHANGED <<now, lock, heldEtag, lost, seen, attempts, forced, renewedAt, stamp>>
 
 Renew(p) ==
@@ -193,7 +200,7 @@ Renew(p) ==
           /\ heldEtag' = [heldEtag EXCEPT ![p] = etag + 1]
           /\ UNCHANGED lost
      ELSE /\ lost' = [lost EXCEPT ![p] = TRUE]   \* warns; the deploy keeps going
-          /\ UNCHANGED <<lock, etag, heldEtag, stamp>>
+          /\ UNCHANGED <<lock, etag, heldEtag>>
   /\ UNCHANGED <<now, state, pc, seen, curEtag, incorporated, savesLeft, attempts, forced, lostUpdate, stamp>>
 
 Release(p) ==

@@ -674,7 +674,7 @@ jobs:
         tla-models,
       ]
     runs-on: ubuntu-latest
-    # observed at least 5 s -- a shell loop over five strings.
+    # observed at least 5 s -- a shell loop over six strings.
     timeout-minutes: 10
     permissions: {}
     env:

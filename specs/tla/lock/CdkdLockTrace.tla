@@ -61,6 +61,7 @@ Init == L!Init /\ tr \in DOMAIN Traces /\ i = 1
 \* What S3 answers a conditional or unconditional DELETE on lock.json.
 DeleteOutcomeOK(e) ==
   /\ e.existed = (lock /= NoLock)
+  /\ e.outcome \in {"ok", "404", "412"}
   /\ IF e.cond = "none"
      THEN e.outcome = "ok"            \* an unconditional DELETE of nothing succeeds
      ELSE /\ (e.outcome = "404") = (lock = NoLock)
@@ -102,6 +103,7 @@ LockRenew(e) ==
 \* changes no CdkdLock variable.
 LockRead(e) ==
   LET p == e.proc IN
+  /\ e.outcome \in {"ok", "404"}
   /\ (e.outcome = "404") = (lock = NoLock)
   /\ e.outcome = "ok" => lock.ver = e.etag
   /\ IF p \in Procs /\ pc[p] = "readExisting"

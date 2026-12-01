@@ -19,11 +19,14 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 CI_CONFIGS="lock/A lock/C lock/E journal/P1w journal/P3 journal/P3b
 dag/S1 dag/S2 dag/S4 dag/S6 dag/S8 dag/D1 dag/D2 dag/L1 dag/L2"
 
-# Configs that MUST report a violation: a bug that is open on main (issue
-# number in README.md) or an assumption switched off on purpose. Not in CI.
-# When the fix for an issue merges, move its configs to CI_CONFIGS.
-BUG_CONFIGS="lock/B lock/D journal/P2 journal/P2d journal/P4 dag/S3 dag/S9
-journal/P1 dag/S5 dag/S7"
+# Configs that MUST report a violation of the NAMED invariant: a bug that is
+# open on main (issue number in README.md) or an assumption switched off on
+# purpose. Not in CI. When the fix for an issue merges, move its configs to
+# CI_CONFIGS.
+BUG_CONFIGS="lock/B:NoLostUpdate lock/D:NoLostUpdate
+journal/P2:NoStaleReplay journal/P2d:NoStaleReplay journal/P4:NoStaleJournal
+dag/S3:NoLostResource dag/S9:NoLostLearnedResource
+journal/P1:NoUntrackedOrphan dag/S5:NoDispatchAfterFailure dag/S7:NoLostResource"
 
 module_for() {
   case "$1" in
@@ -85,19 +88,21 @@ run_cfg() {
   # DAG model (with fairness and a Done self-loop) checks for deadlock.
   local extra=()
   [ "$model" = dag ] || extra=(-deadlock)
-  tlc "$HERE/$model" "$name.cfg" "$mod" "${extra[@]}"
+  # `${a[@]+...}`: bash 3.2 under `set -u` calls an empty array unbound.
+  tlc "$HERE/$model" "$name.cfg" "$mod" ${extra[@]+"${extra[@]}"}
 }
 
 expect_all() {
   local want=$1; shift
-  local failed=0 cfg out start secs
-  for cfg in "$@"; do
+  local failed=0 entry cfg inv out start secs
+  for entry in "$@"; do
+    cfg=${entry%%:*} inv=${entry#*:}
     start=$(date +%s)
     out="$(run_cfg "$cfg" 2>&1)" || true
     secs=$(( $(date +%s) - start ))
     if [ "$want" = hold ] && printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
       printf 'ok    %-12s %3ss  %s\n' "$cfg" "$secs" "$(printf '%s\n' "$out" | grep 'distinct states found' | tail -1)"
-    elif [ "$want" = violate ] && printf '%s\n' "$out" | grep -qE '^Error: (Invariant|Temporal properties?) .* violated|^Error: Invariant .* is violated'; then
+    elif [ "$want" = violate ] && printf '%s\n' "$out" | grep -qx "Error: Invariant $inv is violated."; then
       printf 'ok    %-12s %3ss  %s\n' "$cfg" "$secs" "$(printf '%s\n' "$out" | grep -m1 -E '^Error: ')"
     else
       printf 'FAIL  %-12s %3ss  expected: %s\n' "$cfg" "$secs" "$want"
