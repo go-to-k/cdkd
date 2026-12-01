@@ -109,16 +109,21 @@ rule_ids_for_prefix() { # usage: rule_ids_for_prefix <prefix>
     | .Id' <<<"${cfg}"
 }
 
-# Wait until the function logged `CDKD_NOTIF_KEY <key>`.
-expect_delivered() { # usage: expect_delivered <function name> <key>
-  local out
-  for _ in $(seq 1 24); do
+# Put `<prefix><tag>-<n>.txt` until the function logs one of them. S3 applies a
+# new notification configuration with a lag, and an object put inside it is
+# never delivered (measured: the first object after a rule was added was missed
+# twice in a row, a later one arrived in seconds), so a check right after the
+# rules change re-puts rather than waiting on one object.
+expect_rule_delivers() { # usage: expect_rule_delivers <function name> <prefix> <tag>
+  local n out
+  for n in $(seq 1 12); do
+    aws s3api put-object --bucket "${BUCKET}" --key "$2$3-${n}.txt" --region "${REGION}" >/dev/null
+    sleep 15
     out="$(aws logs filter-log-events --log-group-name "/aws/lambda/$1" --region "${REGION}" \
-      --filter-pattern "\"CDKD_NOTIF_KEY $2\"" --query 'events[].message' --output text 2>&1)" || out=''
-    grep -qF "CDKD_NOTIF_KEY $2" <<<"${out}" && return 0
-    sleep 5
+      --filter-pattern "\"CDKD_NOTIF_KEY $2$3-\"" --query 'events[].message' --output text 2>&1)" || out=''
+    grep -qF "CDKD_NOTIF_KEY $2$3-" <<<"${out}" && return 0
   done
-  echo "[verify] FAIL: the function never logged a notification for $2"
+  echo "[verify] FAIL: no object under $2$3- reached the function in 12 tries"
   return 1
 }
 
@@ -185,8 +190,7 @@ if [ "$(grep -c . <<<"${IDS}")" != "1" ] || [[ "${IDS}" != "${CDKD_STACK_ID}-"* 
   echo "[verify] FAIL: expected ONE in/ rule under ${CDKD_STACK_ID}-, got: '${IDS}'"
   exit 1
 fi
-aws s3api put-object --bucket "${BUCKET}" --key "in/before-${RUN_ID}.txt" --region "${REGION}" >/dev/null
-expect_delivered "${FN_NAME}" "in/before-${RUN_ID}.txt"
+expect_rule_delivers "${FN_NAME}" in/ "before-${RUN_ID}"
 echo "[verify] step 2 ok: one in/ rule under cdkd's StackId, delivered"
 
 echo "[verify] step 3: add a foreign rule and EventBridge delivery"
@@ -201,8 +205,7 @@ aws s3api put-bucket-notification-configuration --bucket "${BUCKET}" --region "$
   --skip-destination-validation --notification-configuration "file://${WORK}/foreign.json"
 [ "$(rule_ids_for_prefix foreign/)" = "${FOREIGN_ID}" ] || { echo "[verify] FAIL: the foreign rule did not land"; exit 1; }
 # Delivered before the export too, so a missed delivery after it is the export's.
-aws s3api put-object --bucket "${BUCKET}" --key "foreign/before-${RUN_ID}.txt" --region "${REGION}" >/dev/null
-expect_delivered "${FN_NAME}" "foreign/before-${RUN_ID}.txt"
+expect_rule_delivers "${FN_NAME}" foreign/ "before-${RUN_ID}"
 echo "[verify] step 3 ok"
 
 echo "[verify] step 4: cdkd export --include-non-importable --yes"
@@ -248,10 +251,8 @@ fi
 [ "$(rule_ids_for_prefix foreign/)" = "${FOREIGN_ID}" ] || { echo "[verify] FAIL: the foreign rule is gone after the export"; exit 1; }
 notif_config | jq -e 'has("EventBridgeConfiguration")' >/dev/null \
   || { echo "[verify] FAIL: EventBridge delivery is gone after the export"; exit 1; }
-aws s3api put-object --bucket "${BUCKET}" --key "in/after-${RUN_ID}.txt" --region "${REGION}" >/dev/null
-aws s3api put-object --bucket "${BUCKET}" --key "foreign/after-${RUN_ID}.txt" --region "${REGION}" >/dev/null
-expect_delivered "${FN_NAME}" "in/after-${RUN_ID}.txt"
-expect_delivered "${FN_NAME}" "foreign/after-${RUN_ID}.txt"
+expect_rule_delivers "${FN_NAME}" in/ "after-${RUN_ID}"
+expect_rule_delivers "${FN_NAME}" foreign/ "after-${RUN_ID}"
 echo "[verify] step 5 ok: one in/ rule under CloudFormation's StackId, foreign rule kept, both delivered"
 
 echo "[verify] step 6: cdkd state is gone"
