@@ -399,6 +399,7 @@ function deepEqual(
   if (stringLeafEqual && typeof a === 'string' && typeof b === 'string') {
     return stringLeafEqual(a, b);
   }
+  if (typeof a === 'string' && typeof b === 'string') return jsonDocumentStringsEqual(a, b);
   if (a === null || b === null || a === undefined || b === undefined) {
     return a === b;
   }
@@ -420,6 +421,37 @@ function deepEqual(
     if (!deepEqual(aObj[key], bObj[key], stringLeafEqual)) return false;
   }
   return true;
+}
+
+/**
+ * True when two different strings are both a JSON object or array document
+ * with the same content (go-to-k/cdkd#7496): a property carried as a JSON
+ * STRING (an ECR lifecycle policy, a policy document) that the console or
+ * another tool rewrote with other whitespace or key order is the same value.
+ * CloudFormation's drift detection compares such a string by content too.
+ * Array order still counts, and a string that is not a JSON object or array
+ * (a scalar, or text that does not parse) keeps the exact comparison, and so
+ * does a document holding a run of 16+ digits or a 3-digit exponent:
+ * `JSON.parse` rounds an integer past 2^53 and takes `1e400` / `1e-400` to
+ * `Infinity` / `0`, which would make two different values compare equal. Parsed only
+ * on a mismatch, so an equal string costs nothing.
+ */
+function jsonDocumentStringsEqual(a: string, b: string): boolean {
+  const aDoc = parseJsonDocument(a);
+  if (aDoc === undefined) return false;
+  const bDoc = parseJsonDocument(b);
+  return bDoc !== undefined && deepEqual(aDoc, bDoc);
+}
+
+function parseJsonDocument(text: string): unknown {
+  const first = text.trimStart()[0];
+  if (first !== '{' && first !== '[') return undefined;
+  if (/\d{16}|\d[eE][+-]?\d{3}/.test(text)) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

@@ -1244,6 +1244,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-json-string-content",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert",
       "annotated": true,
       "scenarios": [
@@ -4690,6 +4695,7 @@
     "docdb-restore",
     "drift-cc-read-only-props",
     "drift-ecs-capacity-association",
+    "drift-json-string-content",
     "drift-revert-batch-fargate",
     "drift-revert-cloudfront-dependents",
     "drift-revert-events-connection-basic",
