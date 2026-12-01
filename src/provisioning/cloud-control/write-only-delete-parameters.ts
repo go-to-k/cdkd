@@ -8,6 +8,14 @@ import {
   redshiftServerlessNamespaceFinalSnapshot,
 } from './write-only-delete-parameters/final-snapshot-deletes.js';
 import { rdsDbInstanceKeepAutomatedBackups } from './write-only-delete-parameters/rds-automated-backups.js';
+import {
+  appConfigConfigurationProfileProtectionCheck,
+  bedrockAgentSkipInUseCheck,
+  codeBuildReportGroupDeleteReports,
+  eksAddonPreserveOnDelete,
+  kmsReplicaKeyPendingWindow,
+  locationApiKeyForceDelete,
+} from './write-only-delete-parameters/force-deletes.js';
 
 /**
  * go-to-k/cdkd#7514 (recurrence of #5875): a WRITE-ONLY property that is a
@@ -188,13 +196,33 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     path: 'FinalSnapshotRetentionPeriod',
     verdict: { kind: 'forwarded', forward: redshiftServerlessNamespaceFinalSnapshot },
   },
-  notForwarded('AWS::KMS::ReplicaKey', 'PendingWindowInDays'),
+  {
+    type: 'AWS::KMS::ReplicaKey',
+    path: 'PendingWindowInDays',
+    verdict: { kind: 'forwarded', forward: kmsReplicaKeyPendingWindow },
+  },
   notForwarded('AWS::WorkspacesInstances::VolumeAssociation', 'DisassociateMode'),
-  notForwarded('AWS::AppConfig::ConfigurationProfile', 'DeletionProtectionCheck'),
-  notForwarded('AWS::Bedrock::Agent', 'SkipResourceInUseCheckOnDelete'),
+  {
+    type: 'AWS::AppConfig::ConfigurationProfile',
+    path: 'DeletionProtectionCheck',
+    verdict: { kind: 'forwarded', forward: appConfigConfigurationProfileProtectionCheck },
+  },
+  {
+    type: 'AWS::Bedrock::Agent',
+    path: 'SkipResourceInUseCheckOnDelete',
+    verdict: { kind: 'forwarded', forward: bedrockAgentSkipInUseCheck },
+  },
   notForwarded('AWS::Bedrock::AutomatedReasoningPolicy', 'ForceDelete'),
-  notForwarded('AWS::CodeBuild::ReportGroup', 'DeleteReports'),
-  notForwarded('AWS::EKS::Addon', 'PreserveOnDelete'),
+  {
+    type: 'AWS::CodeBuild::ReportGroup',
+    path: 'DeleteReports',
+    verdict: { kind: 'forwarded', forward: codeBuildReportGroupDeleteReports },
+  },
+  {
+    type: 'AWS::EKS::Addon',
+    path: 'PreserveOnDelete',
+    verdict: { kind: 'forwarded', forward: eksAddonPreserveOnDelete },
+  },
   notForwarded('AWS::FMS::Policy', 'DeleteAllPolicyResources'),
   notForwarded('AWS::GameLift::GameServerGroup', 'DeleteOption'),
   notForwarded(
@@ -202,10 +230,18 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     'DeletionSettings',
     'not an argument of DeleteImage: the handler reads it (an execution role) to delete the image resources, which Cloud Control DeleteResource never hands it'
   ),
-  notForwarded('AWS::Location::APIKey', 'ForceDelete'),
+  {
+    type: 'AWS::Location::APIKey',
+    path: 'ForceDelete',
+    verdict: { kind: 'forwarded', forward: locationApiKeyForceDelete },
+  },
   notForwarded('AWS::ODB::OdbNetwork', 'DeleteAssociatedResources'),
   notForwarded('AWS::Redshift::EndpointAuthorization', 'Force'),
-  notForwarded('AWS::Synthetics::Canary', 'DeleteLambdaResourcesOnCanaryDeletion'),
+  notOnDelete(
+    'AWS::Synthetics::Canary',
+    'DeleteLambdaResourcesOnCanaryDeletion',
+    'measured (#7515): the Cloud Control delete of a canary declaring it removes its Lambda function and layer already; CDK emits the stored ProvisionedResourceCleanup instead'
+  ),
   notOnDelete('AWS::AppStream::Application', 'AttributesToDelete'),
   notOnDelete('AWS::AppStream::Fleet', 'AttributesToDelete'),
   notOnDelete('AWS::AppStream::Stack', 'AttributesToDelete'),
