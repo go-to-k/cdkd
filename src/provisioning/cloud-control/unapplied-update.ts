@@ -13,9 +13,10 @@ import { accountKey } from '../policy-document-content.js';
  * recorded the new value, so the deploy said success over a resource that
  * never changed.
  *
- * Each named key is a warning that keeps the previous value in the record, or,
+ * Each named path is a warning that keeps the previous value in the record, or,
  * for a pair in {@link FAILS_ON_UNAPPLIED}, a failed update. This names the
- * top-level keys whose update did not apply, judged
+ * top-level keys whose update did not apply, or, when only some members of an
+ * object applied, the members that did not (go-to-k/cdkd#7504), judged
  * conservatively so an update that did apply can never be named:
  *
  *  - the key changed (previous and desired differ after normalization),
@@ -65,35 +66,96 @@ export function failsOnUnappliedUpdate(resourceType: string, key: string): boole
   return FAILS_ON_UNAPPLIED.get(resourceType)?.has(key) ?? false;
 }
 
-export function unappliedUpdateKeys(input: {
+/**
+ * A property path the detector names: the top-level key first, then the
+ * object members under it. A member is named on its own only when its
+ * top-level key as a whole was not (go-to-k/cdkd#7504: an applied sibling
+ * member makes the whole object match neither side).
+ */
+export type UnappliedPath = readonly string[];
+
+/** `SamplingRule.RuleName`, for a report line. */
+export function formatUnappliedPath(path: UnappliedPath): string {
+  return path.join('.');
+}
+
+export function unappliedUpdatePaths(input: {
   previous: Readonly<Record<string, unknown>>;
   desired: Readonly<Record<string, unknown>>;
   live: Readonly<Record<string, unknown>> | undefined;
   writeOnly: ReadonlySet<string>;
-}): string[] {
+}): UnappliedPath[] {
   const { previous, desired, live, writeOnly } = input;
   if (live === undefined) return [];
-  const out: string[] = [];
+  const out: UnappliedPath[] = [];
   for (const key of Object.keys(desired)) {
     if (writeOnly.has(key)) continue;
-    const before = previous[key];
-    const after = desired[key];
-    const now = live[key];
-    if (before === undefined || after === undefined || now === undefined) continue;
-    if (holdsStandIn(before) || holdsStandIn(after)) continue;
-    if (normalized(before) === normalized(after)) continue;
-    // Compare in the space the desired side declares AND the read model
-    // returns: a read model also returns members the template never declares
-    // (an EKS cluster's defaulted `ServiceIpv4Cidr`), a nested member the
-    // template REMOVED may be kept by AWS by design, as a top-level removal
-    // is, and a member the read model omits cannot be judged at all.
-    const p = normalized(cut(before, after, now));
-    const a = normalized(cut(after, after, now));
-    if (p === a) continue;
-    const n = normalized(cut(now, after, now));
-    if (n === p) out.push(key);
+    collectUnapplied([key], previous[key], desired[key], live[key], out);
   }
-  return out.sort();
+  return out.sort((x, y) => (formatUnappliedPath(x) < formatUnappliedPath(y) ? -1 : 1));
+}
+
+function collectUnapplied(
+  path: UnappliedPath,
+  before: unknown,
+  after: unknown,
+  now: unknown,
+  out: UnappliedPath[]
+): void {
+  if (before === undefined || after === undefined || now === undefined) return;
+  if (holdsStandIn(before) || holdsStandIn(after)) return;
+  if (normalized(before) === normalized(after)) return;
+  // Compare in the space the desired side declares AND the read model
+  // returns: a read model also returns members the template never declares
+  // (an EKS cluster's defaulted `ServiceIpv4Cidr`), a nested member the
+  // template REMOVED may be kept by AWS by design, as a top-level removal
+  // is, and a member the read model omits cannot be judged at all.
+  const p = normalized(cut(before, after, now));
+  const a = normalized(cut(after, after, now));
+  if (p === a) return;
+  const n = normalized(cut(now, after, now));
+  if (n === p) {
+    out.push(path);
+    return;
+  }
+  // The value as a whole matches neither side: some members applied. Judge
+  // each object member by the same rules, so one left at its previous value
+  // is still named (go-to-k/cdkd#7504). Lists are not descended into: their
+  // elements have no stable address once AWS reorders them.
+  if (!isObject(before) || !isObject(after) || !isObject(now)) return;
+  for (const member of Object.keys(after)) {
+    collectUnapplied([...path, member], before[member], after[member], now[member], out);
+  }
+}
+
+/**
+ * `properties` with the PREVIOUS value put back at each named path, copying
+ * only the objects on the way, so the record holds what AWS holds and the
+ * next diff plans the change again.
+ */
+export function withPreviousAtPaths(
+  properties: Readonly<Record<string, unknown>>,
+  previous: Readonly<Record<string, unknown>>,
+  paths: readonly UnappliedPath[]
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...properties };
+  for (const path of paths) {
+    let target: Plain = out;
+    let source: unknown = previous;
+    for (const [index, segment] of path.entries()) {
+      source = isObject(source) ? source[segment] : undefined;
+      if (index === path.length - 1) {
+        target[segment] = source;
+        break;
+      }
+      const next = target[segment];
+      if (!isObject(next)) break;
+      const copy: Plain = { ...next };
+      target[segment] = copy;
+      target = copy;
+    }
+  }
+  return out;
 }
 
 /** A secret reference or a mask: the read model never shows what was sent. */
