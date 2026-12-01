@@ -116,6 +116,8 @@ const STREAM_CASE: TypeCase = {
         ),
         'update-remove:DesiredShardLevelMetrics':
           'kept on removal: CloudFormation keeps the live metrics enabled when DesiredShardLevelMetrics is removed (real CloudFormation A/B, go-to-k/cdkd#7506), so update() sends nothing; only a rollback revert converges to the observed list (kinesis/update.ts, kinesis/metrics-restore.ts)',
+        'update-remove:RetentionPeriodHours':
+          'kept on removal: CloudFormation keeps the live retention when RetentionPeriodHours is removed (real CloudFormation A/B, go-to-k/cdkd#7538: 48 stayed 48), so update() sends nothing; only a rollback revert converges to the observed hours (kinesis/update.ts, kinesis/retention-restore.ts)',
       },
       expectedRemovalThrows: {
         ...TAG_THROWS(ALL, 2),

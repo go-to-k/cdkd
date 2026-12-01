@@ -844,6 +844,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "force-delete-options",
         "migrate-from-cfn"
       ],
       "signals": {
@@ -851,6 +852,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "force-delete-options": [
           "literal"
         ],
         "migrate-from-cfn": [
@@ -1438,6 +1442,7 @@
         "ci-cd",
         "codebuild-project",
         "codebuild-webhook",
+        "force-delete-options",
         "secrets-array-nested"
       ],
       "signals": {
@@ -1451,6 +1456,10 @@
           "literal"
         ],
         "codebuild-webhook": [
+          "l2",
+          "literal"
+        ],
+        "force-delete-options": [
           "l2",
           "literal"
         ],
@@ -7751,6 +7760,7 @@
         "drift-verbatim-readback",
         "export",
         "export-imported-bucket-notification",
+        "force-delete-options",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
         "iam-policy-foreign-holder",
@@ -7790,6 +7800,9 @@
           "literal"
         ],
         "export-imported-bucket-notification": [
+          "literal"
+        ],
+        "force-delete-options": [
           "literal"
         ],
         "generated-name-lifecycle": [
@@ -7894,6 +7907,7 @@
         "export-imported-bucket-notification",
         "firehose-iceberg-destination",
         "firehose-msk-source",
+        "force-delete-options",
         "gc-custom-asset-names",
         "generated-name-lifecycle",
         "getatt-cache-kinesis-lambda-ec2",
@@ -8181,6 +8195,9 @@
         ],
         "firehose-msk-source": [
           "l1"
+        ],
+        "force-delete-options": [
+          "literal"
         ],
         "gc-custom-asset-names": [
           "literal"
@@ -9699,7 +9716,8 @@
         "custom-resource-noecho-nested",
         "lambda",
         "lambda-layer-version-update",
-        "local-invoke-layers"
+        "local-invoke-layers",
+        "rollback-inplace-revert-order"
       ],
       "signals": {
         "custom-resource-noecho-nested": [
@@ -9713,6 +9731,9 @@
           "l2"
         ],
         "local-invoke-layers": [
+          "l2"
+        ],
+        "rollback-inplace-revert-order": [
           "l2"
         ]
       }
@@ -10370,6 +10391,7 @@
     {
       "resourceType": "AWS::RDS::DBInstance",
       "integs": [
+        "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "no-wait-getatt-rds-endpoint",
         "rds-aurora",
@@ -10386,6 +10408,10 @@
         "replace-snapshot-failed-rollback"
       ],
       "signals": {
+        "final-snapshot-delete-parameters": [
+          "l1",
+          "literal"
+        ],
         "getatt-rds-docdb-attributes": [
           "l1",
           "literal"
@@ -11275,6 +11301,7 @@
         "replacement-rename-onto-holder",
         "retain-orphan-redeploy",
         "role-arn-default-region",
+        "rollback-inplace-revert-order",
         "s3-lifecycle",
         "scheduled-task",
         "schema-v10-to-v11-migration",
@@ -11463,6 +11490,9 @@
           "literal"
         ],
         "role-arn-default-region": [
+          "l2"
+        ],
+        "rollback-inplace-revert-order": [
           "l2"
         ],
         "s3-lifecycle": [
@@ -11675,6 +11705,7 @@
         "intrinsics-torture",
         "iot-topic-rule-role",
         "kinesis-stream-mode-switch",
+        "lambda-config-field-removal",
         "lambda-destinations",
         "lambda-event-invoke-config-update",
         "lambda-url-authtype-replay",
@@ -11946,6 +11977,9 @@
           "l2"
         ],
         "kinesis-stream-mode-switch": [
+          "l1"
+        ],
+        "lambda-config-field-removal": [
           "l1"
         ],
         "lambda-destinations": [
@@ -12984,6 +13018,7 @@
         "drift-rotation-schedule-revert",
         "drift-verbatim-readback",
         "event-driven",
+        "final-snapshot-delete-parameters",
         "full-stack-demo",
         "iam-access-key",
         "import-secret-observed",
@@ -13042,6 +13077,10 @@
         ],
         "event-driven": [
           "l2"
+        ],
+        "final-snapshot-delete-parameters": [
+          "l1",
+          "literal"
         ],
         "full-stack-demo": [
           "l2"
@@ -13337,6 +13376,7 @@
     "AWS::CloudFormation::Init",
     "AWS::CloudWatch::CompositeAlarm",
     "AWS::CloudWatch::MetricStream",
+    "AWS::CodeBuild::ReportGroup",
     "AWS::CodeDeploy::Application",
     "AWS::CodeDeploy::DeploymentGroup",
     "AWS::CodePipeline::CustomActionType",
@@ -13383,6 +13423,7 @@
     "AWS::ELBv2::LoadBalancer",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
+    "AWS::ElastiCache::ServerlessCache",
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::EventSchemas::Discoverer",
     "AWS::Events::ApiDestination",
@@ -13398,6 +13439,7 @@
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
     "AWS::KMS::Grant",
+    "AWS::KMS::ReplicaKey",
     "AWS::LakeFormation::Resource",
     "AWS::Lambda::Alias",
     "AWS::Lambda::CapacityProvider",
@@ -13406,12 +13448,15 @@
     "AWS::Lambda::Version",
     "AWS::Lambda::WebFunction",
     "AWS::Lightsail::Instance",
+    "AWS::Location::APIKey",
     "AWS::Logs::LogStream",
     "AWS::Logs::MetricFilter",
     "AWS::Logs::ResourcePolicy",
     "AWS::Logs::SubscriptionFilter",
     "AWS::MSK::ClusterPolicy",
     "AWS::MSK::ServerlessCluster",
+    "AWS::MemoryDB::Cluster",
+    "AWS::MemoryDB::SubnetGroup",
     "AWS::Neptune::DBClusterParameterGroup",
     "AWS::Neptune::DBParameterGroup",
     "AWS::NeptuneGraph::Graph",

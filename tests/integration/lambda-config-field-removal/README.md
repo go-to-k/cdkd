@@ -75,6 +75,15 @@ fail the run); phase 2 also checks the two removal spellings above.
 extra `LayerVersion` resource for no additional coverage of the reset
 mechanism, which is shared across all seven fields.
 
+## Issue #7538 rider: a removed `Handler` is kept
+
+CloudFormation keeps a zip function's live handler when the template removes
+`Handler` (measured A/B), so phase 2 also removes it and asserts the live
+handler stays `index.handler`. Phase 2d then declares `other.handler` beside a
+queue SQS refuses (`CDKD_TEST_HANDLER_ROLLBACK=true`), so the deploy rolls back;
+the rollback must put back `index.handler` from the restored record's observed
+snapshot, since that record no longer names a handler.
+
 ## Run
 
 ```bash

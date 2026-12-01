@@ -545,6 +545,45 @@ describe('the next deploy converges an unsettled key (go-to-k/cdkd#5380)', () =>
     expect(run.saved?.resources['S']).not.toHaveProperty('unsettledProperties');
   });
 
+  it("hands the record's pre-deploy snapshot beside an unsettled key, and only then (go-to-k/cdkd#7538)", async () => {
+    const observedProperties = { DeliveryStreamName: 'stream', RetentionPeriodHours: 72 };
+    const unsettled = await deploy({
+      state: stateOf({ unsettledProperties: [ENC], observedProperties }),
+      template: templateOf(plain),
+      update: async (_id, pid) => ({ physicalId: pid, attributes: {} }),
+    });
+    expect(unsettled.contexts[0]?.currentRecordObservedProperties).toEqual(observedProperties);
+    const settled = await deploy({
+      state: stateOf({ observedProperties }),
+      template: templateOf(encrypted),
+      update: async (_id, pid) => ({ physicalId: pid, attributes: {} }),
+    });
+    expect(settled.contexts).toHaveLength(1);
+    expect(settled.contexts[0]).not.toHaveProperty('currentRecordObservedProperties');
+    const noSnapshot = await deploy({
+      state: stateOf({ unsettledProperties: [ENC] }),
+      template: templateOf(plain),
+      update: async (_id, pid) => ({ physicalId: pid, attributes: {} }),
+    });
+    expect(noSnapshot.contexts[0]).not.toHaveProperty('currentRecordObservedProperties');
+  });
+
+  it('a failed update keeps the record\'s pre-deploy snapshot beside the mark (go-to-k/cdkd#7538)', async () => {
+    const observedProperties = { DeliveryStreamName: 'stream', RetentionPeriodHours: 72 };
+    const run = await deploy({
+      state: stateOf({ observedProperties }),
+      template: templateOf(encrypted),
+      update: async (_id, _pid, _props, _prev, context) => {
+        context?.markUnsettled?.(ENC);
+        throw failure('cut short');
+      },
+      options: { noRollback: true },
+    });
+    expect(run.thrown).toBeDefined();
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual([ENC]);
+    expect(run.saved?.resources['S']?.observedProperties).toEqual(observedProperties);
+  });
+
   it('the same record without the field is skipped, and no context names a key unsettled', async () => {
     const skipped = await deploy({
       state: stateOf(),

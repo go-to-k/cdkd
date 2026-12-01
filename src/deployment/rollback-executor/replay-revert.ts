@@ -47,7 +47,11 @@ import {
 } from './messages.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
-import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
+import {
+  deleteWithRollbackRetry,
+  updateWithRollbackRetry,
+  recordAfterRollbackUpdate,
+} from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import type { ReplayOpScope } from './replay-scope.js';
@@ -282,33 +286,41 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       op.logicalId,
       stateResources
     );
-    const readoptDelete = await withReplayDeletePrinting(s, () =>
-      newDeleteProvider.delete(
-        op.logicalId,
-        current.physicalId,
-        op.resourceType,
-        current.properties,
-        {
-          expectedRegion: ctx.region,
-          maskStackSecretNames: replayStackMask(s), // #6772: printing only
-          // go-to-k/cdkd#6770 / #6808: the new copy is the rolled-back run's,
-          // so the holders the records or journal name are that run's.
-          stackHoldersStillAttached: true,
-          ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
-          ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
-          // Issue #4029: the NEW copy's UpdateReplacePolicy governs.
-          deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-          recordedAttributes: current.attributes,
-          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-          // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
-          recordedNoEchoLeaves: current.noEchoLeaves,
-          // go-to-k/cdkd#6309: a custom resource's Delete payload types.
-          recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-          recordedCustomResourceStackId: current.customResourceStackId, // #7400
-          // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
-          maskSecrets: mask,
-        }
-      )
+    // go-to-k/cdkd#7532: retried as the deploy's delete is.
+    const sendReadoptDelete = () =>
+      withReplayDeletePrinting(s, () =>
+        newDeleteProvider.delete(
+          op.logicalId,
+          current.physicalId,
+          op.resourceType,
+          current.properties,
+          {
+            expectedRegion: ctx.region,
+            maskStackSecretNames: replayStackMask(s), // #6772: printing only
+            // go-to-k/cdkd#6770 / #6808: the new copy is the rolled-back run's,
+            // so the holders the records or journal name are that run's.
+            stackHoldersStillAttached: true,
+            ...(readoptClaimed && { inlinePolicyClaimed: readoptClaimed }),
+            ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+            // Issue #4029: the NEW copy's UpdateReplacePolicy governs.
+            deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
+            recordedAttributes: current.attributes,
+            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+            // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
+            recordedNoEchoLeaves: current.noEchoLeaves,
+            // go-to-k/cdkd#6309: a custom resource's Delete payload types.
+            recordedTypedPayloadLeaves: current.typedPayloadLeaves,
+            recordedCustomResourceStackId: current.customResourceStackId, // #7400
+            // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
+            maskSecrets: mask,
+          }
+        )
+      );
+    const readoptDelete = await deleteWithRollbackRetry(
+      newDeleteProvider,
+      sendReadoptDelete,
+      op.logicalId,
+      s
     );
     // Issue #1762: BEFORE the state re-point, so a skip cannot leave
     // state naming the OLD resource while the NEW one is still

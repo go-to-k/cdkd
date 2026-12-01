@@ -1,0 +1,101 @@
+import * as cdk from 'aws-cdk-lib';
+import { Construct } from 'constructs';
+import * as appconfig from 'aws-cdk-lib/aws-appconfig';
+import * as codebuild from 'aws-cdk-lib/aws-codebuild';
+import * as kms from 'aws-cdk-lib/aws-kms';
+import * as location from 'aws-cdk-lib/aws-location';
+
+/**
+ * Integ probe for the write-only force / pending-window delete options Cloud
+ * Control `DeleteResource` drops (go-to-k/cdkd#7515).
+ *
+ * covers: AWS::CodeBuild::ReportGroup
+ * covers: AWS::CodeBuild::Project
+ * covers: AWS::IAM::Role
+ * covers: AWS::IAM::Policy
+ * covers: AWS::Location::APIKey
+ * covers: AWS::KMS::ReplicaKey
+ * covers: AWS::AppConfig::Application
+ * covers: AWS::AppConfig::Environment
+ * covers: AWS::AppConfig::ConfigurationProfile
+ *
+ * - `Reports` (`deleteReports: true`) holds a report from a build verify.sh
+ *   runs: CodeBuild refuses to delete it without `deleteReports`.
+ * - `Key` (`ForceDelete: true`) is used once by verify.sh: Location refuses to
+ *   delete a key used within 90 days without `ForceDelete`.
+ * - `Replica` (`PendingWindowInDays: 7`) replicates a multi-Region key
+ *   verify.sh creates in another region (`PRIMARY_KEY_ARN`): without the
+ *   window the replica is scheduled for the service default, 30 days.
+ * - `Profile` (`DeletionProtectionCheck: BYPASS`): its delete carries the value.
+ *
+ * Every type here has no SDK provider, so each goes through Cloud Control;
+ * verify.sh asserts that premise from the state records.
+ */
+export class ForceDeleteOptionsStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const prefix = 'cdkd-fdo';
+
+    const group = new codebuild.ReportGroup(this, 'Reports', {
+      reportGroupName: `${prefix}-reports`,
+      deleteReports: true,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const project = new codebuild.Project(this, 'Project', {
+      projectName: `${prefix}-project`,
+      buildSpec: codebuild.BuildSpec.fromObject({
+        version: '0.2',
+        phases: {
+          build: {
+            commands: [
+              'mkdir -p r',
+              'echo \'<testsuite name="s" tests="1"><testcase name="t"/></testsuite>\' > r/junit.xml',
+            ],
+          },
+        },
+        reports: { [group.reportGroupArn]: { files: ['r/junit.xml'], 'file-format': 'JUNITXML' } },
+      }),
+    });
+    group.grantWrite(project);
+
+    new location.CfnAPIKey(this, 'Key', {
+      keyName: `${prefix}-key`,
+      noExpiry: true,
+      forceDelete: true,
+      restrictions: {
+        allowActions: ['geo-places:Geocode'],
+        allowResources: [`arn:aws:geo-places:${this.region}::provider/default`],
+      },
+    });
+
+    new kms.CfnReplicaKey(this, 'Replica', {
+      primaryKeyArn: process.env.PRIMARY_KEY_ARN ?? 'arn:aws:kms:us-west-2:111111111111:key/mrk-unset',
+      pendingWindowInDays: 7,
+      keyPolicy: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { AWS: `arn:aws:iam::${this.account}:root` },
+            Action: 'kms:*',
+            Resource: '*',
+          },
+        ],
+      },
+    });
+
+    const app = new appconfig.CfnApplication(this, 'App', { name: `${prefix}-app` });
+    new appconfig.CfnEnvironment(this, 'Env', {
+      applicationId: app.ref,
+      name: 'e',
+      deletionProtectionCheck: 'BYPASS',
+    });
+    const profile = new appconfig.CfnConfigurationProfile(this, 'Profile', {
+      applicationId: app.ref,
+      name: 'p',
+      locationUri: 'hosted',
+      deletionProtectionCheck: 'BYPASS',
+    });
+    new cdk.CfnOutput(this, 'ProfileId', { value: profile.ref });
+  }
+}

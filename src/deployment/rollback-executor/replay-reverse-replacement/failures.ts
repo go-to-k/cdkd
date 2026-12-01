@@ -1,4 +1,5 @@
 import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
+import { deleteWithRollbackRetry } from '../replay-retry.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import { createdBeforeFailure } from '../../../provisioning/auxiliary-failure.js';
@@ -23,6 +24,7 @@ export interface MarkedRecreateScope {
   region: string;
   logger: ReplayOpScope['logger'];
   mask: ReplayOpScope['mask'];
+  isInterrupted: ReplayOpScope['isInterrupted'];
   /** The delete's printing bags ({@link withReplayDeletePrinting}). */
   ctx: ReplayOpScope['ctx'];
   secrets: ReplayOpScope['secrets'];
@@ -120,17 +122,24 @@ export async function deleteMarkedRecreate(
   );
   let failure: string | undefined;
   try {
-    const outcome = await withReplayDeletePrinting(s, () =>
-      s.provider.delete(s.op.logicalId, madeId, s.oldType, s.properties, {
-        expectedRegion: s.region,
-        maskStackSecretNames: replayStackMask(s), // #6772: printing only
-        // go-to-k/cdkd#6770 / #6808: the failed re-create made it, so the
-        // holders the records or journal name are this rollback's.
-        stackHoldersStillAttached: true,
-        deletionPolicy: 'Delete',
-        // go-to-k/cdkd#2007: the mask `id` above is rendered with.
-        maskSecrets: s.mask,
-      })
+    // go-to-k/cdkd#7532: retried as the deploy's delete is.
+    const outcome = await deleteWithRollbackRetry(
+      s.provider,
+      () =>
+        withReplayDeletePrinting(s, () =>
+          s.provider.delete(s.op.logicalId, madeId, s.oldType, s.properties, {
+            expectedRegion: s.region,
+            maskStackSecretNames: replayStackMask(s), // #6772: printing only
+            // go-to-k/cdkd#6770 / #6808: the failed re-create made it, so the
+            // holders the records or journal name are this rollback's.
+            stackHoldersStillAttached: true,
+            deletionPolicy: 'Delete',
+            // go-to-k/cdkd#2007: the mask `id` above is rendered with.
+            maskSecrets: s.mask,
+          })
+        ),
+      s.op.logicalId,
+      s
     );
     failure = deleteSkipReason(outcome);
   } catch (deleteError) {

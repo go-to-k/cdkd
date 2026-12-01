@@ -3,6 +3,20 @@ import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
 /**
+ * go-to-k/cdkd#7538: `UpdateContext.currentRecordObservedProperties`, the
+ * pre-deploy reading of what an earlier failed update left unsettled. Only
+ * when something is unsettled and the record holds a snapshot (a failed
+ * update keeps the record's snapshot, so it predates the attempt).
+ */
+export function unsettledObservedContext(
+  unsettled: ReadonlySet<string>,
+  currentResource: ResourceState
+): { currentRecordObservedProperties?: Readonly<Record<string, unknown>> } {
+  if (unsettled.size === 0 || currentResource.observedProperties === undefined) return {};
+  return { currentRecordObservedProperties: currentResource.observedProperties };
+}
+
+/**
  * The `UpdateContext.markUnsettled` / `markAttempted` sinks of an in-place
  * update (go-to-k/cdkd#5380, #5498), split out of `update-in-place.ts`.
  */

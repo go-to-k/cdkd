@@ -1674,12 +1674,22 @@
       "scenarios": []
     },
     {
+      "name": "final-snapshot-delete-parameters",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "firehose-iceberg-destination",
       "annotated": false,
       "scenarios": []
     },
     {
       "name": "firehose-msk-source",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "force-delete-options",
       "annotated": false,
       "scenarios": []
     },
@@ -4773,8 +4783,10 @@
     "export-nested-stack",
     "fallback-recreate-children",
     "fifo-sqs-event-source",
+    "final-snapshot-delete-parameters",
     "firehose-iceberg-destination",
     "firehose-msk-source",
+    "force-delete-options",
     "foreign-holder-creates",
     "generated-name-security-group",
     "getatt-appsync-s3express-s3tables",

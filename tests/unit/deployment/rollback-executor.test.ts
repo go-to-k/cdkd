@@ -1470,11 +1470,12 @@ describe('replayRollback', () => {
     // `withRetry` that passes neither a schedule nor an `isRetryable` — that is
     // exactly what re-arms the dense IAM-propagation path — so the literally
     // last call is the inner one and reading it would assert nothing.
-    const outerCalls = vi
-      .mocked(withRetry)
-      .mock.calls.filter(
-        (c) => (c[2] as { isRetryable?: unknown } | undefined)?.isRetryable !== undefined
-      );
+    // go-to-k/cdkd#7532: the delete of the new resource has its own classifier
+    // loop (the deploy delete's 5 s schedule), excluded here.
+    const outerCalls = vi.mocked(withRetry).mock.calls.filter((c) => {
+      const o = c[2] as { isRetryable?: unknown; initialDelayMs?: number } | undefined;
+      return o?.isRetryable !== undefined && o.initialDelayMs !== 5_000;
+    });
     expect(outerCalls).toHaveLength(2);
     const retryOpts = outerCalls.at(-1)?.[2] as
       | { maxRetries?: number; isRetryable?: (m: string) => boolean }

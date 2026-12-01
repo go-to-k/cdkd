@@ -18,7 +18,8 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 # Configs whose invariants hold on main. CI runs these.
 CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
 journal/P2 journal/P2d journal/P4 journal/P24x
-dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/D1 dag/D2 dag/L1 dag/L2"
+dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/D1 dag/D2 dag/L1 dag/L2
+traits/R"
 
 # Configs that MUST report a violation of the NAMED invariant: a bug that is
 # open on main (issue number in README.md) or an assumption switched off on
@@ -27,7 +28,7 @@ dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/D1 dag/D2 dag/L1 dag/L2"
 # merges, move its configs to CI_CONFIGS and keep a `-prefix` copy here.
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
 journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal
-dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9:NoLostLearnedResource
+dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9:NoLostLearnedResource traits/R-prefix:P2
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource"
 
 module_for() {
@@ -35,6 +36,7 @@ module_for() {
     lock) echo CdkdLock.tla ;;
     journal) echo CdkdJournal.tla ;;
     dag) echo MC.tla ;;
+    traits) echo CdkdTraits.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

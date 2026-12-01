@@ -382,6 +382,10 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       // which the state records carry; the fixture sweeps the prefix.
       'drift-revert-nested-write-only',
       'eventbridge-api-destination',
+      // go-to-k/cdkd#7515: a generated MySQL master password, resolved through
+      // a dynamic reference into the replica's source; the fixture sweeps the
+      // prefix.
+      'final-snapshot-delete-parameters',
       'iam-access-key',
       // Issue #5364: an AppSync API key, whose id is the credential and the
       // physical id the import records; the fixture sweeps the prefix.

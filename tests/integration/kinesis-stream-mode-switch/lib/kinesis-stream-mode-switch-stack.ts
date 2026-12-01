@@ -12,13 +12,15 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 //                 AUTO.
 // Phase 2c (+ CDKD_TEST_REMOVAL=true): the second, always-ON_DEMAND stream
 //                 drops its RecordDistributionStrategy (created as AUTO), and
-//                 the first stream drops its MaxRecordSizeInKiB (4096) and its
+//                 the first stream drops its MaxRecordSizeInKiB (4096), its
 //                 DesiredShardLevelMetrics (ALL), which CloudFormation keeps
-//                 enabled (go-to-k/cdkd#7506).
+//                 enabled (go-to-k/cdkd#7506), and its RetentionPeriodHours
+//                 (48), which CloudFormation keeps too (go-to-k/cdkd#7538).
 // Phase 2r (+ CDKD_TEST_METRICS_ROLLBACK=true): the first stream declares
-//                 [IncomingBytes] again beside a queue SQS refuses (created
-//                 after the stream), so the deploy rolls the stream back to a
-//                 record that declares no metrics (go-to-k/cdkd#7506).
+//                 [IncomingBytes] and a 72h retention beside a queue SQS
+//                 refuses (created after the stream), so the deploy rolls the
+//                 stream back to a record that declares neither
+//                 (go-to-k/cdkd#7506, go-to-k/cdkd#7538).
 //
 // The Phase 2 property changes are the issue #609 backfill of
 // `DesiredShardLevelMetrics` + `MaxRecordSizeInKiB`. Both are asserted against
@@ -78,6 +80,19 @@ export class KinesisStreamModeSwitchStack extends cdk.Stack {
     if (process.env.CDKD_TEST_REMOVAL !== 'true') {
       cfnStream.maxRecordSizeInKiB = toOnDemand ? 4096 : 2048;
     }
+    // go-to-k/cdkd#7538: Phase 2 raises the retention to 48h and
+    // CDKD_TEST_REMOVAL drops it; CloudFormation keeps the live 48h (CFn A/B),
+    // so cdkd must send nothing. Phase 2r raises it to 72h in the deploy that
+    // rolls back, which must converge to the observed 48h, not AWS's 24h.
+    // The L2 always declares RetentionPeriodHours (24 when unset), so the
+    // removal is a deletion override: without it the template declares 24.
+    if (metricsRollback) {
+      cfnStream.retentionPeriodHours = 72;
+    } else if (process.env.CDKD_TEST_REMOVAL === 'true') {
+      cfnStream.addPropertyDeletionOverride('RetentionPeriodHours');
+    } else if (toOnDemand) {
+      cfnStream.retentionPeriodHours = 48;
+    }
     // go-to-k/cdkd#2762 UPDATE path: `RecordDistributionStrategy` is ON_DEMAND
     // only, so it arrives with the Phase 2 mode switch and must be sent AFTER
     // UpdateStreamMode. Kept under CDKD_TEST_REMOVAL: it is the retained
@@ -106,6 +121,14 @@ export class KinesisStreamModeSwitchStack extends cdk.Stack {
     // which verify.sh's Phase 2d cuts short with a per-type deadline.
     if (process.env.CDKD_TEST_RETENTION === '48') {
       (strategyStream.node.defaultChild as kinesis.CfnStream).retentionPeriodHours = 48;
+    } else if (process.env.CDKD_TEST_REMOVAL === 'true') {
+      // go-to-k/cdkd#7538: from Phase 2c on the template declares no
+      // retention (the L2 would declare 24), so Phase 2d's redeploy converges
+      // the unsettled 48h through the record's observed snapshot (24h) and
+      // Phase 2e's rollback through the restored record's.
+      (strategyStream.node.defaultChild as kinesis.CfnStream).addPropertyDeletionOverride(
+        'RetentionPeriodHours'
+      );
     }
   }
 }
