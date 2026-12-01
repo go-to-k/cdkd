@@ -38,8 +38,13 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import {
   CC_SILENT_NOOP_TAG,
-  unappliedUpdateKeys,
+  formatUnappliedPath,
+  unappliedUpdatePaths,
+  withPreviousAtPaths,
 } from '../../../src/provisioning/cloud-control/unapplied-update.js';
+
+const unappliedUpdateKeys = (input: Parameters<typeof unappliedUpdatePaths>[0]): string[] =>
+  unappliedUpdatePaths(input).map(formatUnappliedPath);
 
 /**
  * Answer the Cloud Control calls: the update is accepted, its request ends
@@ -99,6 +104,71 @@ describe('a Cloud Control update that reports success but did not apply (go-to-k
       `${CC_SILENT_NOOP_TAG} R (AWS::Demo::Thing): Cloud Control reported success but Description still holds its previous value`
     );
     expect(result.effectiveProperties).toEqual({ Description: 'old', Name: 'n' });
+  });
+
+  it('warns with the nested path and records only that member as the previous value (go-to-k/cdkd#7504)', async () => {
+    schema();
+    serve({ RuleARN: 'arn', SamplingRule: { RuleName: 'r', ReservoirSize: 1, Priority: 1 } });
+    const result = await new CloudControlProvider().update(
+      'Rule',
+      'arn',
+      'AWS::Demo::Rule',
+      { SamplingRule: { RuleName: 'r4', ReservoirSize: 1, Priority: 1 } },
+      { SamplingRule: { RuleName: 'r', ReservoirSize: 2, Priority: 1 } }
+    );
+    expect(warned()).toContain(
+      `${CC_SILENT_NOOP_TAG} Rule (AWS::Demo::Rule): Cloud Control reported success but SamplingRule.RuleName still holds its previous value`
+    );
+    expect(result.effectiveProperties).toEqual({
+      SamplingRule: { RuleName: 'r', ReservoirSize: 1, Priority: 1 },
+    });
+  });
+
+  // A warning here would record the drifted member as the baseline and
+  // report it reverted (go-to-k/cdkd#7504).
+  it('fails a drift --revert whose nested member did not apply (go-to-k/cdkd#7504)', async () => {
+    schema();
+    serve({ RuleARN: 'arn', SamplingRule: { RuleName: 'r', ReservoirSize: 1 } });
+    const err = await new CloudControlProvider()
+      .update(
+        'Rule',
+        'arn',
+        'AWS::Demo::Rule',
+        { SamplingRule: { RuleName: 'r4', ReservoirSize: 1 } },
+        { SamplingRule: { RuleName: 'r', ReservoirSize: 2 } },
+        { desiredFromAwsReadback: true }
+      )
+      .then(
+        () => null,
+        (e: unknown) => e
+      );
+    expect(String((err as Error | null)?.message)).toContain(
+      `${CC_SILENT_NOOP_TAG} Cloud Control reported success but SamplingRule.RuleName still holds its previous value`
+    );
+  });
+
+  it('warns, without failing, a nested member under an allow-listed key (go-to-k/cdkd#7504)', async () => {
+    schema();
+    // The three Auto Mode settings move together (the pre-flight refuses a
+    // lone toggle); the load-balancing one is left behind, a sibling applied.
+    const on = { ComputeConfig: { Enabled: true }, StorageConfig: { BlockStorage: { Enabled: true } } };
+    const off = { ComputeConfig: { Enabled: false }, StorageConfig: { BlockStorage: { Enabled: false } } };
+    serve({ Name: 'c', ...on, KubernetesNetworkConfig: { ElasticLoadBalancing: { Enabled: false }, X: 'x4' } });
+    const result = await new CloudControlProvider().update(
+      'Cluster',
+      'c',
+      'AWS::EKS::Cluster',
+      { Name: 'c', ...on, KubernetesNetworkConfig: { ElasticLoadBalancing: { Enabled: true }, X: 'x4' } },
+      { Name: 'c', ...off, KubernetesNetworkConfig: { ElasticLoadBalancing: { Enabled: false }, X: 'x' } }
+    );
+    expect(warned()).toContain(
+      'Cloud Control reported success but KubernetesNetworkConfig.ElasticLoadBalancing still holds its previous value'
+    );
+    expect(result.effectiveProperties).toEqual({
+      Name: 'c',
+      ...on,
+      KubernetesNetworkConfig: { ElasticLoadBalancing: { Enabled: false }, X: 'x4' },
+    });
   });
 
   // An explicit secondary list is applied through EC2 instead
@@ -286,8 +356,91 @@ describe('a Cloud Control update that reports success but did not apply (go-to-k
   });
 });
 
-describe('unappliedUpdateKeys (go-to-k/cdkd#7099)', () => {
+describe('unappliedUpdatePaths (go-to-k/cdkd#7099)', () => {
   const none = new Set<string>();
+  // go-to-k/cdkd#7504: an applied sibling makes the whole object match
+  // neither side, so only a member-level judgement sees the one left behind.
+  it('names a nested member left at its previous value while a sibling member applied', () => {
+    expect(
+      unappliedUpdatePaths({
+        previous: { SamplingRule: { RuleName: 'r', ReservoirSize: 2, Priority: 1 } },
+        desired: { SamplingRule: { RuleName: 'r4', ReservoirSize: 1, Priority: 1 } },
+        live: { SamplingRule: { RuleName: 'r', ReservoirSize: 1, Priority: 1, RuleARN: 'arn' } },
+        writeOnly: none,
+      })
+    ).toEqual([['SamplingRule', 'RuleName']]);
+  });
+
+  it('names no nested member when every changed member applied', () => {
+    expect(
+      unappliedUpdatePaths({
+        previous: { S: { A: 'a', B: 2 } },
+        desired: { S: { A: 'a4', B: 1 } },
+        live: { S: { A: 'a4', B: 1 } },
+        writeOnly: none,
+      })
+    ).toEqual([]);
+  });
+
+  it('names a deeper member, and never one the live model differs on from both sides', () => {
+    expect(
+      unappliedUpdateKeys({
+        previous: { S: { A: 'a', In: { X: 1, Y: 'y' } } },
+        desired: { S: { A: 'a4', In: { X: 2, Y: 'y4' } } },
+        live: { S: { A: 'a4', In: { X: 1, Y: 'other' } } },
+        writeOnly: none,
+      })
+    ).toEqual(['S.In.X']);
+  });
+
+  it('does not descend into a list', () => {
+    expect(
+      unappliedUpdatePaths({
+        previous: { L: [{ A: 'a', B: 1 }] },
+        desired: { L: [{ A: 'a4', B: 2 }] },
+        live: { L: [{ A: 'a', B: 2 }] },
+        writeOnly: none,
+      })
+    ).toEqual([]);
+  });
+
+  // The stand-in check reads the whole top-level value, so an unapplied
+  // sibling of a secret member is not named either: a conservative miss.
+  it('does not descend into a top-level value holding a secret reference', () => {
+    const ref = '{{resolve:secretsmanager:s:SecretString:::}}';
+    expect(
+      unappliedUpdatePaths({
+        previous: { S: { A: 'a', B: 'b', P: ref } },
+        desired: { S: { A: 'a4', B: 'b4', P: `${ref}x` } },
+        live: { S: { A: 'a4', B: 'b', P: ref } },
+        writeOnly: none,
+      })
+    ).toEqual([]);
+  });
+
+  it('skips a member the read model does not return (a nested write-only one)', () => {
+    expect(
+      unappliedUpdatePaths({
+        previous: { S: { A: 'a', B: 'b' } },
+        desired: { S: { A: 'a4', B: 'b4' } },
+        live: { S: { A: 'a4' } },
+        writeOnly: none,
+      })
+    ).toEqual([]);
+  });
+
+  it('puts back only the named member, leaving its applied siblings and the inputs untouched', () => {
+    const desired = { S: { A: 'a4', B: 1, In: { X: 2 } }, T: 't' };
+    const previous = { S: { A: 'a', B: 2, In: { X: 1 } }, T: 't0' };
+    expect(
+      withPreviousAtPaths(desired, previous, [
+        ['S', 'A'],
+        ['S', 'In', 'X'],
+      ])
+    ).toEqual({ S: { A: 'a', B: 1, In: { X: 1 } }, T: 't' });
+    expect(desired).toEqual({ S: { A: 'a4', B: 1, In: { X: 2 } }, T: 't' });
+  });
+
   it('names only a changed key whose live value is still the previous one', () => {
     expect(
       unappliedUpdateKeys({

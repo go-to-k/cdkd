@@ -633,7 +633,8 @@
         "wait-condition-ec2-signal",
         "wait-condition-handle",
         "wide-independent",
-        "wide-web-functions"
+        "wide-web-functions",
+        "xray-unapplied-nested"
       ]
     },
     {
@@ -1365,7 +1366,8 @@
         "wait-condition-ec2-signal",
         "wait-condition-handle",
         "wide-independent",
-        "wide-web-functions"
+        "wide-web-functions",
+        "xray-unapplied-nested"
       ]
     },
     {
@@ -2019,7 +2021,8 @@
         "wait-condition-ec2-signal",
         "wait-condition-handle",
         "wide-independent",
-        "wide-web-functions"
+        "wide-web-functions",
+        "xray-unapplied-nested"
       ]
     },
     {
@@ -2757,7 +2760,8 @@
         "wait-condition-ec2-signal",
         "wait-condition-handle",
         "wide-independent",
-        "wide-web-functions"
+        "wide-web-functions",
+        "xray-unapplied-nested"
       ]
     },
     {
@@ -3438,7 +3442,8 @@
         "wait-condition-ec2-signal",
         "wait-condition-handle",
         "wide-independent",
-        "wide-web-functions"
+        "wide-web-functions",
+        "xray-unapplied-nested"
       ]
     }
   ],

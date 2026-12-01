@@ -3806,6 +3806,11 @@
       "name": "wide-web-functions",
       "annotated": false,
       "scenarios": []
+    },
+    {
+      "name": "xray-unapplied-nested",
+      "annotated": false,
+      "scenarios": []
     }
   ],
   "perScenarioCoverage": [
@@ -4980,6 +4985,7 @@
     "wafv2-sets-update",
     "wait-condition-ec2-signal",
     "wide-independent",
-    "wide-web-functions"
+    "wide-web-functions",
+    "xray-unapplied-nested"
   ]
 }

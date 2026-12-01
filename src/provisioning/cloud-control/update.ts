@@ -8,7 +8,9 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import {
   CC_SILENT_NOOP_TAG,
   failsOnUnappliedUpdate,
-  unappliedUpdateKeys,
+  formatUnappliedPath,
+  unappliedUpdatePaths,
+  withPreviousAtPaths,
 } from './unapplied-update.js';
 import {
   NETWORK_INTERFACE_TYPE,
@@ -600,7 +602,7 @@ export async function updateInIdLogScope(
     // sparse read-back's GetResource), so this costs no call. Skipped when
     // nothing was sent to Cloud Control (a reimport-only update).
     if (progressEvent !== undefined) {
-      let unapplied = unappliedUpdateKeys({
+      let unapplied = unappliedUpdatePaths({
         previous: cleanPreviousProperties,
         desired: cleanProperties,
         live: result.attributes,
@@ -614,7 +616,7 @@ export async function updateInIdLogScope(
       // previous one, so only this comparison sees the gap.
       if (
         resourceType === NETWORK_INTERFACE_TYPE &&
-        (unapplied.includes(SECONDARY_ADDRESS_KEY) ||
+        (unapplied.some((path) => path[0] === SECONDARY_ADDRESS_KEY) ||
           secondaryAddressesNeedApplying(
             cleanPreviousProperties,
             cleanProperties,
@@ -632,31 +634,37 @@ export async function updateInIdLogScope(
         });
         if (fresh !== undefined) {
           result.attributes = { ...result.attributes, ...fresh };
-          unapplied = unapplied.filter((key) => key !== SECONDARY_ADDRESS_KEY);
+          unapplied = unapplied.filter((path) => path[0] !== SECONDARY_ADDRESS_KEY);
         }
       }
       if (unapplied.length > 0) {
         // A `drift --revert` that did not apply fails, so it is never counted
         // reverted nor records the drifted value as the template's.
+        // A member named on its own (go-to-k/cdkd#7504) fails a revert too: a
+        // warning there would record the drifted member as the baseline and
+        // report it reverted. The allow-list was measured on whole keys, so
+        // on a deploy only a whole key fails. Residual: a revert of a record
+        // with no observed baseline sends the template's spelling, so a
+        // member AWS re-spells beside a drifted sibling fails loudly.
         const escalated =
           context?.desiredFromAwsReadback === true
             ? unapplied
-            : unapplied.filter((key) => failsOnUnappliedUpdate(resourceType, key));
+            : unapplied.filter(
+                (path) => path.length === 1 && failsOnUnappliedUpdate(resourceType, path[0]!)
+              );
         if (escalated.length > 0) {
           throw new ProvisioningError(
-            `Failed to update resource ${logicalId}: ${CC_SILENT_NOOP_TAG} Cloud Control reported success but ${escalated.join(', ')} still holds its previous value on AWS (go-to-k/cdkd#7099). Other changes in this update may have applied; the record keeps the previous values.`,
+            `Failed to update resource ${logicalId}: ${CC_SILENT_NOOP_TAG} Cloud Control reported success but ${escalated.map(formatUnappliedPath).join(', ')} still holds its previous value on AWS (go-to-k/cdkd#7099). Other changes in this update may have applied; the record keeps the previous values.`,
             resourceType,
             logicalId,
             physicalId
           );
         }
         idLog.warn(
-          `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.join(', ')} still holds its previous value; the record keeps the previous value, so the next deploy sends the change again (AWS may have applied it after this read; the re-send is then a no-op). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
+          `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value, so the next deploy sends the change again (AWS may have applied it after this read; the re-send is then a no-op). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
         // Record what AWS holds, so the next diff re-plans the change.
-        const kept: Record<string, unknown> = { ...properties };
-        for (const key of unapplied) kept[key] = previousProperties[key];
-        result.effectiveProperties = kept;
+        result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied);
       }
     }
 
