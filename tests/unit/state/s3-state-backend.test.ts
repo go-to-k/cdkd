@@ -1379,6 +1379,30 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
       expect((listCall![0] as ListObjectsV2Command).input.Prefix).toBe('cdkd/Parent~');
     });
 
+    // go-to-k/cdkd#7481: the event history outlives a destroy, so a bucket's
+    // keys are mostly `deployments/` runs; each stack/region's rolls up into
+    // ONE common prefix instead of paging through every run.
+    it('rolls each deployments/ event history up into one common prefix', async () => {
+      s3Client.send.mockResolvedValueOnce({
+        Contents: [{ Key: 'cdkd/Live/us-east-1/state.json' }],
+        CommonPrefixes: [
+          { Prefix: 'cdkd/Gone/us-east-1/deployments/' },
+          { Prefix: 'cdkd/Live/us-east-1/deployments/' },
+        ],
+        IsTruncated: false,
+      });
+
+      const refs = await backend.listStacks();
+
+      expect(refs).toEqual([{ stackName: 'Live', region: 'us-east-1' }]);
+      const listCall = s3Client.send.mock.calls.find(
+        (call: unknown[]) => call[0] instanceof ListObjectsV2Command
+      );
+      const input = (listCall![0] as ListObjectsV2Command).input;
+      expect(input.Delimiter).toBe('/deployments/');
+      expect(input.Prefix).toBe('cdkd/');
+    });
+
     it('parses both new and legacy keys as {stackName, region} refs', async () => {
       s3Client.send.mockResolvedValueOnce({
         Contents: [

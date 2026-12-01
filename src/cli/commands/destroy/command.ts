@@ -765,6 +765,9 @@ export async function destroyCommand(
                   divergentBodyRegion: stateResult.divergentBodyRegion,
                 }),
                 ...(options.profile && { profile: options.profile }),
+                // go-to-k/cdkd#7481: the selection's listing, for the pre-flight
+                // consumer scan; the lock-protected one lists afresh.
+                preflightStateRefs: allStateRefs,
                 stateBucket,
                 statePrefix: options.statePrefix,
                 skipConfirmation: options.yes || options.force,

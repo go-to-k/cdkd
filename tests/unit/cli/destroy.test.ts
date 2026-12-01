@@ -301,6 +301,24 @@ describe('cdkd destroy: terminationProtection guard', () => {
     });
   });
 
+  // go-to-k/cdkd#7481: the runner's pre-flight consumer scan reuses the
+  // selection's whole-bucket listing instead of listing again.
+  it('hands the runner the listing its target selection took', async () => {
+    mockSynthesize.mockResolvedValue({
+      manifest: {},
+      assemblyDir: '/tmp/cdk.out',
+      stacks: [makeStackInfo('Protected', 'us-east-1', false)],
+    });
+    const listed = [{ stackName: 'Protected', region: 'us-east-1' }];
+    mockListStacks.mockResolvedValue(listed);
+    mockGetState.mockResolvedValue({ state: makeStackState('Protected'), etag: '"x"' });
+
+    await runDestroy(['Protected', '--yes']).catch(() => undefined);
+
+    expect(mockListStacks).toHaveBeenCalledOnce();
+    expect(mockRunDestroyForStack.mock.calls[0]?.[2].preflightStateRefs).toEqual(listed);
+  });
+
   it('the protected-stack retry carries --profile, the bucket and the prefix (go-to-k/cdkd#4648 review)', async () => {
     mockSynthesize.mockResolvedValue({
       manifest: {},

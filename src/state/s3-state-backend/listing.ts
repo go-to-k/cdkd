@@ -44,6 +44,12 @@ import {
 } from './shared.js';
 
 /**
+ * The `deployments/` segment every stack/region's event history sits under
+ * (`src/state/deployment-events-store.ts`), as a `ListObjectsV2` delimiter.
+ */
+export const EVENT_HISTORY_DELIMITER = '/deployments/';
+
+/**
  * List all stacks with state in the bucket.
  *
  * Returns one `{stackName, region}` pair per state file. Both layouts
@@ -61,6 +67,12 @@ import {
  * prefix-scoped `ListObjectsV2` rather than the whole bucket: a destroy
  * looking for `<Parent>~*` child records (go-to-k/cdkd#6396) must not scale
  * with every stack in the bucket.
+ *
+ * Each `{stackName}/{region}/deployments/` event history rolls up into ONE
+ * common prefix ({@link EVENT_HISTORY_DELIMITER}), so the pages scale with the
+ * stack/region pairs, not with every run ever recorded: the history outlives a
+ * destroy by design, and a bucket holding 6 records over 14,733 keys took 15
+ * pages here (go-to-k/cdkd#7481).
  */
 export async function listStacks(this: S3StateBackend, namePrefix = ''): Promise<StackStateRef[]> {
   await this.ensureClientForBucket();
@@ -78,6 +90,9 @@ export async function listStacks(this: S3StateBackend, namePrefix = ''): Promise
           Bucket: this.config.bucket,
           ...(await this.ownerParam()),
           Prefix: `${prefix}${namePrefix}`,
+          // S3 matches a delimiter only AFTER `Prefix`, and a stack name holds
+          // no `/`, so only the history directory's segment can match it.
+          Delimiter: EVENT_HISTORY_DELIMITER,
           // go-to-k/cdkd#3313: a CR in a key becomes an LF without this.
           EncodingType: LISTING_ENCODING_TYPE,
           ...(continuationToken && { ContinuationToken: continuationToken }),
