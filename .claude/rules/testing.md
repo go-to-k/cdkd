@@ -224,9 +224,9 @@ Each is the shape a fixture must take; the named test blocks a wrong change.
   has plus `?*`, since a guard that never matches leaks silently. **The refusal
   warns on stderr with the words `teardown sweep refused`**
   ([#2690](https://github.com/go-to-k/cdkd/issues/2690) keys on that phrase).
-- **An assertion reads ONLY its subject**: a record by its SYNTHESIZED logical
-  id (`TableCD117FA1`, not `Table`), never `| first` over a type; cdkd's own
-  lines, never all of `cdkd diff` (it carries aws-cdk-lib `WARNING` lines); a
+- **An assertion reads ONLY its subject**: a state record by its SYNTHESIZED
+  logical id (`TableCD117FA1`), never `| first` over a type; cdkd's
+  own lines, never all of `cdkd diff` (it carries `WARNING <Prop>:` lines); a
   read's rc, not its bytes (`--output json` may print nothing, #5303).
 - **A fixture that greps cdkd's OWN output must fail loudly when the wording
   drifts** — a zero match is otherwise indistinguishable from "the condition did
