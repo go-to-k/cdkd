@@ -212,8 +212,19 @@ describe('the phase-1 template writes the recorded value for a reference to an o
         properties: { Environment: { Variables: { SUBVAR: 'x-d', ATTR: 'v' } } },
       },
     };
-    const out = filterTemplateForImport(t, [entry('Fn', 'AWS::Lambda::Function')], false, rec);
-    expect(fnProperties(out)).toEqual({ Environment: { Variables: { SUBVAR: 'x-d', ATTR: 'v' } } });
+    // SUBVAR takes the recorded value; ATTR reads an attribute named by an
+    // intrinsic, which no secrecy rule can judge, so it is refused.
+    expect(phase1ReferenceRefusals(t, ['Fn'], rec)).toMatchObject([
+      {
+        path: ['Environment', 'Variables', 'ATTR'],
+        references: [{ target: 'Deployment', attribute: 'Ref' }],
+        reason: 'the attribute name is not a literal',
+      },
+    ]);
+    const noAttr = structuredClone(t);
+    delete (noAttr.Resources.Fn.Properties.Environment.Variables as Record<string, unknown>)['ATTR'];
+    const out = filterTemplateForImport(noAttr, [entry('Fn', 'AWS::Lambda::Function')], false, rec);
+    expect(fnProperties(out)).toEqual({ Environment: { Variables: { SUBVAR: 'x-d' } } });
   });
 
   it('announces the substitutions once, on the pass that owns the message', () => {
@@ -444,6 +455,72 @@ describe('a position cdkd cannot write is refused before the lock', () => {
           physicalId: 'secret-policy',
           resourceType: 'AWS::IAM::Policy',
           properties: { PolicyName: '{{resolve:secretsmanager:name}}' },
+        },
+      }
+    );
+    expect(refuse(t, rec).reason).toBe("the referenced resource's name is derived from a secret");
+  });
+
+  it("when the replaced expression also reads an imported resource's credential attribute", () => {
+    const t = {
+      Resources: {
+        Site: { Type: 'AWS::S3::Bucket', Properties: {} },
+        Client: { Type: 'AWS::Cognito::UserPoolClient', Properties: {} },
+        Deployment: { Type: 'Custom::CDKBucketDeployment', Properties: {} },
+        Fn: {
+          Type: 'AWS::Lambda::Function',
+          Properties: {
+            Environment: {
+              Variables: {
+                X: {
+                  'Fn::Join': [
+                    '',
+                    [
+                      { 'Fn::GetAtt': ['Client', 'ClientSecret'] },
+                      { 'Fn::GetAtt': ['Deployment', 'DestinationBucketArn'] },
+                    ],
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const rec = records(
+      { X: 'plaintext-secretarn' },
+      {
+        Client: {
+          physicalId: 'c',
+          resourceType: 'AWS::Cognito::UserPoolClient',
+          properties: {},
+          attributes: { ClientSecret: 'plaintext-secret' },
+        },
+      }
+    );
+    const refusals = phase1ReferenceRefusals(t, ['Site', 'Client', 'Fn'], rec);
+    expect(refusals).toMatchObject([{ logicalId: 'Fn', reason: 'the attribute is credential-bearing' }]);
+  });
+
+  it('when an Fn::GetAtt reads a resource whose name is derived from a secret', () => {
+    const t = {
+      Resources: {
+        Site: { Type: 'AWS::S3::Bucket', Properties: {} },
+        Policy: { Type: 'AWS::IAM::Policy', Properties: {} },
+        Fn: {
+          Type: 'AWS::Lambda::Function',
+          Properties: { Environment: { Variables: { P: { 'Fn::GetAtt': ['Policy', 'Id'] } } } },
+        },
+      },
+    };
+    const rec = records(
+      { P: 'secret-policy' },
+      {
+        Policy: {
+          physicalId: 'secret-policy',
+          resourceType: 'AWS::IAM::Policy',
+          properties: { PolicyName: '{{resolve:secretsmanager:name}}' },
+          attributes: {},
         },
       }
     );

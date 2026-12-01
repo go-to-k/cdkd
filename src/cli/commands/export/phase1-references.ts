@@ -212,20 +212,19 @@ function secretReferenceReason(records: Records, ref: Phase1Reference): string |
     type !== undefined &&
     isCustomResourceType(type) &&
     !Object.hasOwn(KNOWN_HANDLER_ATTRIBUTES, type);
+  // A name minted from a secret (go-to-k/cdkd#3869): its record keeps it
+  // log-masked only, and a template is no log. Its ARN and other attributes
+  // spell it too.
+  const needles = secretNameNeedlesOf(ref.target, record, undefined);
+  if (needles !== undefined && needles.size > 0) {
+    return "the referenced resource's name is derived from a secret";
+  }
   if (ref.attribute === 'Ref') {
     // A custom resource's physical id is its handler's answer too
     // (`PhysicalResourceId.fromResponse(...)` on an `AwsCustomResource`).
-    if (customOutsideKnown) {
-      return (
-        "a custom resource's physical id is whatever its handler returned, and only those " +
-        'of handlers cdkd knows are written'
-      );
-    }
-    // A name minted from a secret (go-to-k/cdkd#3869): its record keeps it
-    // log-masked only, and a template is no log.
-    const needles = secretNameNeedlesOf(ref.target, record, undefined);
-    return needles !== undefined && needles.size > 0
-      ? "the referenced resource's name is derived from a secret"
+    return customOutsideKnown
+      ? "a custom resource's physical id is whatever its handler returned, and only those " +
+          'of handlers cdkd knows are written'
       : undefined;
   }
   if (ref.attribute === '') return 'the attribute name is not a literal';
@@ -327,7 +326,13 @@ export function substitutePhase1References(
       isPlainObject(properties) ? properties[path[0] as string] : undefined,
       noEchoParameters
     );
-    for (const ref of references) {
+    // Every resource the replaced expression reads is judged, the imported
+    // ones beside the omitted one included: the recorded value spells them all
+    // (a credential attribute of an imported resource is kept unmasked).
+    for (const ref of omittedReferences(
+      template,
+      (id) => isOmitted(id) || Object.hasOwn(records, id)
+    )) {
       if (reason !== undefined) break;
       reason = secretReferenceReason(records, ref);
     }
