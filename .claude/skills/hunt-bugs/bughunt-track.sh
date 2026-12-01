@@ -23,7 +23,10 @@
 #       (`.markgate-bughunt-sessions.d/<owner-key>`, written by the gate) and
 #       waits on this session's files, unattributed ones, and stale ones; a
 #       peer's fresh hunt only prints a notice. A missing record over-blocks
-#       (safe), never releases early.
+#       (safe), never releases early. An `add` whose owner the gate cannot
+#       read lists the SESSION in `+unreadable`, which holds that session's
+#       merges on every owner file; `clear` never drops it (it lapses with the
+#       session id).
 #   No file locking is needed: each owner writes only its own file, and append
 #   (`>>`) is atomic for the small writes involved. This also dodges the macOS
 #   lack of `flock` (see feedback_macos_bsd_grep_date_portability).

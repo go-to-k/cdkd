@@ -100,7 +100,8 @@ session_id=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || ech
 # to `.markgate-bughunt-sessions.d/<owner key>`, one session id per line, ONLY
 # when a `bughunt-track.sh add` sits in command position and its owner key is
 # readable. An unreadable one (a quoted owner or path) records the SESSION in
-# `.unreadable` instead: its armed key is unknown, so every other owner file
+# `+unreadable` instead (permanent for that session id; `clear` never drops
+# it, so the only cost is that session over-blocking): its armed key is unknown, so every other owner file
 # holds that session's merges (never released as a peer's). A resumed
 # session (`claude -r` / `-c`) gets a NEW id: re-running the idempotent `add`
 # of its stacks re-binds it (hunt-bugs SKILL.md).
@@ -120,8 +121,8 @@ if [ -n "$session_id" ] && [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ]; then
   if cmd_matches_verb "$cmd" "$_bh_ere"; then
     # Quoted spans and heredoc bodies are already neutralised here.
     _bh_plain="$(strip_noncommand_spans "$cmd")"
-    _bh_base="$(cmd_last_cd_target "$cmd" "$hook_cwd" "$_bh_ere")"
-    _bh_base="${_bh_base:-$hook_cwd}"
+    _bh_cd="$(cmd_last_cd_target "$cmd" "$hook_cwd" "$_bh_ere")"
+    _bh_base="${_bh_cd:-$hook_cwd}"
     # The `add` segment, and the owner the tracker will read: a leading
     # assignment on that segment, else an `export` earlier in the command,
     # else the exported environment, else the tree holding the script. Any
@@ -138,15 +139,24 @@ if [ -n "$session_id" ] && [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ]; then
     fi
     _bh_owner="${_bh_owner:-${CDKD_BUGHUNT_OWNER:-}}"
     _bh_script="$(printf '%s' "$_bh_seg" | grep -oE '[^[:space:]]*bughunt-track\.sh' | head -n 1)"
-    # A quoted span survives stripping as the matcher's placeholder byte.
-    case "$_bh_owner$_bh_script" in *"$CMD_MATCH_PLACEHOLDER"*) _bh_readable=0 ;; esac
+    # A quoted span survives stripping as the matcher's placeholder byte; an
+    # expansion (`$X`, a backtick) is not what the tracker will see; and a
+    # `cd` before the add that cmd_last_cd_target could not resolve moves the
+    # script's tree out of reach.
+    case "$_bh_owner$_bh_script" in *"$CMD_MATCH_PLACEHOLDER"* | *'$'* | *'`'*) _bh_readable=0 ;; esac
+    if [ -z "$_bh_cd" ] && printf '%s' "$_bh_plain" | grep -qE '(^|[;&|][[:space:]]*)cd[[:space:]]'; then
+      _bh_readable=0
+    fi
     case "$_bh_script" in
       /*) _bh_dir="$(dirname "$_bh_script")" ;;
       *) _bh_dir="$_bh_base/$(dirname "$_bh_script")" ;;
     esac
     if [ "$_bh_readable" -eq 0 ] || [ ! -d "$_bh_dir" ]; then
       _bh_r="$(_bh_root "$_bh_base")"
-      [ -n "$_bh_r" ] && _bh_append "$_bh_r/.markgate-bughunt-sessions.d/.unreadable" "$session_id"
+      [ -n "$_bh_r" ] || { [ -d "$_bh_dir" ] && _bh_r="$(_bh_root "$_bh_dir")"; }
+      [ -n "$_bh_r" ] || _bh_r="$(_bh_root "$hook_cwd")"
+      # `+` is outside the owner-key charset, so no owner can collide with it.
+      [ -n "$_bh_r" ] && _bh_append "$_bh_r/.markgate-bughunt-sessions.d/+unreadable" "$session_id"
     else
       _bh_r="$(_bh_root "$_bh_dir")"
       [ -n "$_bh_owner" ] || _bh_owner="$(git -C "$_bh_dir" rev-parse --show-toplevel 2>/dev/null || true)"
@@ -268,7 +278,7 @@ held_sources=()
 live_sources=()
 # A session that armed a hunt it could not attribute holds on every file.
 unreadable=0
-[ -n "$session_id" ] && grep -qxF -- "$session_id" "${sessions_dir}/.unreadable" 2>/dev/null && unreadable=1
+[ -n "$session_id" ] && grep -qxF -- "$session_id" "${sessions_dir}/+unreadable" 2>/dev/null && unreadable=1
 for f in ${other_sources[@]+"${other_sources[@]}"}; do
   sidecar="${sessions_dir}/$(basename "$f")"
   if [ -z "$session_id" ] || [ ! -s "$sidecar" ] || [ "$unreadable" -eq 1 ]; then
@@ -356,6 +366,21 @@ if [ "$own_pending" -eq 0 ] && [ "${#session_sources[@]}" -gt 0 ]; then
         grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
       done
     fi
+  } >&2
+  exit 2
+fi
+if [ "$own_pending" -eq 0 ] && [ "$unreadable" -eq 1 ]; then
+  {
+    echo "Blocked by bughunt-clean-gate: this session ran a bughunt-track.sh add"
+    echo "whose owner this gate could not read, so every other owner's stacks hold"
+    echo "its merges (${pending} stack(s)):"
+    for f in "${held_sources[@]}"; do
+      ob="$(basename "$f")"
+      grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
+    done
+    echo
+    echo "Check each stack's run id: destroy, verify and clear YOUR run's stacks;"
+    echo "leave the rest to their owners and wait for them."
   } >&2
   exit 2
 fi

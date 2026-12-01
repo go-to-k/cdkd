@@ -377,8 +377,8 @@ session_test() {
   # is marked unreadable instead.
   gate_s "$r" "CDKD_BUGHUNT_OWNER=\"q x\" .claude/skills/hunt-bugs/bughunt-track.sh add CdkdQ" "sess-q" || true
   rm -f "$GATE_ERR"
-  if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = ".unreadable" ] \
-    && grep -qxF sess-q "$r/.markgate-bughunt-sessions.d/.unreadable"; then
+  if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = "+unreadable" ] \
+    && grep -qxF sess-q "$r/.markgate-bughunt-sessions.d/+unreadable"; then
     ok "a quoted owner records only the session as unreadable"
   else
     bad "a quoted owner records only the session as unreadable"
@@ -389,7 +389,7 @@ session_test() {
   printf 'sess-peer\n' >"$r/.markgate-bughunt-sessions.d/shared"
   rm -f "$r/.markgate-bughunt-pending.d/peer"
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-q" || rc=$?
-  expect_s "an unreadable-add session's merge holds on a peer-recorded file" 2 "$rc"
+  expect_s "an unreadable-add session's merge holds on a peer-recorded file" 2 "$rc" "could not read"
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-other" || rc=$?
   expect_s "...while another session's merge passes it as a peer's live hunt" 0 "$rc"
   rm -f "$r/.markgate-bughunt-pending.d/shared"
@@ -398,8 +398,24 @@ session_test() {
   # The owner is read from the add segment's own assignment, not an echo.
   gate_s "$r" "echo CDKD_BUGHUNT_OWNER=zz && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdE" "sess-echo" || true
   rm -f "$GATE_ERR"
-  if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = ".unreadable" ]; then ok "an echoed owner makes the add unreadable"; else bad "an echoed owner makes the add unreadable"; fi
+  if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = "+unreadable" ]; then ok "an echoed owner makes the add unreadable"; else bad "an echoed owner makes the add unreadable"; fi
   rm -rf "$r/.markgate-bughunt-sessions.d"
+  # Other shapes the gate cannot resolve to the tracker's key: an unexpanded
+  # owner, an unresolvable `cd` before a relative script, and a script path
+  # whose directory does not exist. Each marks the session unreadable.
+  local shape
+  for shape in "CDKD_BUGHUNT_OWNER=\$X .claude/skills/hunt-bugs/bughunt-track.sh add CdkdV" \
+    "cd \$WT && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdW" \
+    "/nonexistent-dir-7473/bughunt-track.sh add CdkdN"; do
+    gate_s "$r" "$shape" "sess-shape" || true
+    rm -f "$GATE_ERR"
+    if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = "+unreadable" ]; then
+      ok "unresolvable add marks the session unreadable: ${shape%% *}"
+    else
+      bad "unresolvable add marks the session unreadable: ${shape%% *} (got: $(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null | tr '\n' ' '))"
+    fi
+    rm -rf "$r/.markgate-bughunt-sessions.d"
+  done
   # ...while an `export` earlier in the command is what the tracker reads.
   gate_s "$r" "export CDKD_BUGHUNT_OWNER=ex1 && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdX1" "sess-export" || true
   rm -f "$GATE_ERR"
