@@ -26,7 +26,16 @@
 #   6. Remove BOTH properties (and set containerInsights disabled). Assert
 #      cdkd sent the Put and both lists are empty, as CloudFormation leaves
 #      them (measured: a raw CFn stack read back [] and []).
-#   7. Destroy. Assert the cluster is INACTIVE and the state file is gone.
+#   6b. (issue #7505, CDKD_TEST_KEEP=true) containerInsights enabled, an
+#      in-stack HTTP namespace as the Service Connect default, exec logging
+#      NONE. Assert all three reached AWS.
+#   6c. ... plus CDKD_TEST_REMOVAL=true: ClusterSettings and
+#      ServiceConnectDefaults removed, exec logging DEFAULT in the same deploy.
+#      Assert logging reads DEFAULT (UpdateCluster was sent) while
+#      containerInsights stays enabled and the namespace stays the default, as
+#      CloudFormation keeps them (measured), and `cdkd diff` is clean.
+#   7. Destroy. Assert the cluster is INACTIVE, the namespace and the state
+#      file are gone.
 #
 # Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
@@ -71,6 +80,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 CLUSTER_LOGICAL="Cluster"
+# The keep phases' HTTP namespace (lib: `${stackName.toLowerCase()}-ns`).
+NAMESPACE_NAME="cdkdecsclustercapacitysettings-ns"
 DEPLOY_LOG="${TMPDIR:-/tmp}/cdkd-6562-deploy.$$.log"
 # cdkd's own debug line after a PutClusterCapacityProviders
 # (`updateCluster` in src/provisioning/providers/ecs/cluster-task-definition.ts).
@@ -146,6 +157,21 @@ cleanup() {
       echo "WARN: teardown sweep refused: STACK='${STACK}' does not match CdkdEcsCluster?*" >&2
       ;;
   esac
+  # The keep phases' namespace, by its fixed name (#7505).
+  if NS_IDS="$(aws servicediscovery list-namespaces --region "${REGION}" \
+    --query "Namespaces[?Name=='${NAMESPACE_NAME}'].Id" --output text 2>&1)"; then
+    for ns in ${NS_IDS}; do
+      [ "${ns}" = "None" ] && continue
+      if [ "${PRE_RUN}" = "1" ]; then
+        LEFT_BY_PREFIX="${LEFT_BY_PREFIX} namespace:${ns}"
+      else
+        aws servicediscovery delete-namespace --id "${ns}" --region "${REGION}" >/dev/null 2>&1 ||
+          echo "WARN: could not delete namespace ${ns}" >&2
+      fi
+    done
+  else
+    echo "WARN: could not list namespaces named ${NAMESPACE_NAME}: ${NS_IDS}" >&2
+  fi
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and the cluster of ${STACK} may remain" >&2
   fi
@@ -290,17 +316,63 @@ deploy_logged env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_NO_PR
 assert_put_sent "removing both properties" yes
 assert_cluster "after removing both properties" "" "" "disabled"
 
+# --- Phase 6b/6c: a removed ClusterSettings / ServiceConnectDefaults is kept (#7505)
+keep_cluster() { # the cluster with settings and configuration, as JSON
+  aws ecs describe-clusters --clusters "${CLUSTER_NAME}" --include SETTINGS CONFIGURATIONS \
+    --region "${REGION}" --query 'clusters[0]' --output json
+}
+# $1 = phase label, $2 = containerInsights, $3 = default namespace ARN, $4 = exec logging
+assert_keep_cluster() {
+  local json insights ns logging arn
+  json="$(keep_cluster)"
+  insights="$(jq -r '[(.settings // [])[] | select(.name == "containerInsights") | .value] | join(" ")' <<<"${json}")"
+  ns="$(jq -r '.serviceConnectDefaults.namespace // ""' <<<"${json}")"
+  logging="$(jq -r '.configuration.executeCommandConfiguration.logging // ""' <<<"${json}")"
+  arn="$(jq -r '.clusterArn' <<<"${json}")"
+  [ "${insights}" = "$2" ] ||
+    { echo "FAIL: $1: containerInsights '${insights}', expected '$2'" >&2; exit 1; }
+  [ "${ns}" = "$3" ] ||
+    { echo "FAIL: $1: serviceConnectDefaults.namespace '${ns}', expected '$3'" >&2; exit 1; }
+  [ "${logging}" = "$4" ] ||
+    { echo "FAIL: $1: executeCommandConfiguration.logging '${logging}', expected '$4'" >&2; exit 1; }
+  [ "${arn}" = "${CLUSTER_ARN}" ] ||
+    { echo "FAIL: $1: the cluster was replaced ('${CLUSTER_ARN}' -> '${arn}')" >&2; exit 1; }
+  echo "    $1: containerInsights ${insights}, namespace ${ns##*/}, exec logging ${logging}, same ARN"
+}
+
+echo "==> Phase 6b: containerInsights enabled + a Service Connect default namespace + exec logging NONE"
+deploy_logged env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY -u CDKD_TEST_REMOVAL CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true
+NAMESPACE_ARN="$(aws servicediscovery list-namespaces --region "${REGION}" \
+  --query "Namespaces[?Name=='${NAMESPACE_NAME}'].Arn" --output text)"
+case "${NAMESPACE_ARN}" in
+  arn:aws:servicediscovery:*:namespace/ns-?*) ;;
+  *) echo "FAIL: expected one namespace named ${NAMESPACE_NAME}, got '${NAMESPACE_ARN}'" >&2; exit 1 ;;
+esac
+assert_keep_cluster "before the removal" "enabled" "${NAMESPACE_ARN}" "NONE"
+
+echo "==> Phase 6c: remove ClusterSettings + ServiceConnectDefaults, exec logging DEFAULT"
+deploy_logged env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true
+assert_keep_cluster "after the removal" "enabled" "${NAMESPACE_ARN}" "DEFAULT"
+DIFF_OUT="$(env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true \
+  node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || true
+grep -qF "No changes detected for stack ${STACK}" <<<"${DIFF_OUT}" ||
+  { echo "FAIL: diff after the removal is not clean: ${DIFF_OUT}" >&2; exit 1; }
+echo "    diff after the removal reports no changes"
+
 # --- Phase 7: destroy -------------------------------------------------------
 echo "==> Phase 7: destroy"
-CDKD_TEST_NO_PROVIDERS=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true \
+  node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 if ! ecs_cluster_gone_probe "${CLUSTER_NAME}"; then
   echo "FAIL: cluster ${CLUSTER_NAME} still exists after destroy" >&2
   exit 1
 fi
+assert_gone "namespace ${NAMESPACE_ARN} still exists after destroy" \
+  aws servicediscovery get-namespace --id "${NAMESPACE_ARN##*/}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — capacity providers and settings changed together three times, a settings-only update sent no Put, removing both cleared them, destroy left nothing"
+echo "[verify] PASS — capacity providers and settings changed together three times, a settings-only update sent no Put, removing both cleared them, a removed ClusterSettings / ServiceConnectDefaults was kept as CloudFormation keeps it, destroy left nothing"

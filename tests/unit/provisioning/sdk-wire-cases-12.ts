@@ -638,6 +638,12 @@ const CLUSTER_CASE: TypeCase = {
         },
         Tags: fresh(ECS_TAG_LIST),
       },
+      expectedSilent: {
+        'update-remove:ClusterSettings':
+          'kept on removal, as CloudFormation keeps it (ecs/cluster-task-definition.ts, #7505)',
+        'update-remove:ServiceConnectDefaults':
+          'kept on removal, as CloudFormation keeps it (ecs/cluster-task-definition.ts, #7505)',
+      },
       expectedRemovalThrows: TAG_THROWS(ECS_ALL_DIRECTIONS, 2),
     },
   ],

@@ -160,7 +160,9 @@ export async function updateCluster(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  log: MaskedLogSinks
+  log: MaskedLogSinks,
+  /** `UpdateContext.replayingState`: a rollback revert arm. */
+  replayingState = false
 ): Promise<ResourceUpdateResult> {
   // The physical id is the cluster NAME, a template value: masked RAW.
   const shownCluster = log.value(physicalId);
@@ -209,15 +211,24 @@ export async function updateCluster(
     // evaluates the new shape atomically (avoids partial-apply on a
     // per-field call). Skipped entirely when nothing differs so a
     // no-drift round-trip stays mutation-free against AWS.
+    //
+    // go-to-k/cdkd#7505: a template that REMOVES ClusterSettings or
+    // ServiceConnectDefaults sends nothing for it — CloudFormation keeps the
+    // live value (measured: containerInsights stays enabled, the default
+    // namespace stays set). The rollback revert arms (`replayingState`) still
+    // reset it, so a failed deploy that added one does not leave it on.
+    const keptOnRemoval = (key: string): boolean => !replayingState && properties[key] == null;
     const settingsChanged =
+      !keptOnRemoval('ClusterSettings') &&
       JSON.stringify(previousProperties['ClusterSettings'] ?? null) !==
-      JSON.stringify(properties['ClusterSettings'] ?? null);
+        JSON.stringify(properties['ClusterSettings'] ?? null);
     const configChanged =
       JSON.stringify(previousProperties['Configuration'] ?? null) !==
       JSON.stringify(properties['Configuration'] ?? null);
     const svcConnectChanged =
+      !keptOnRemoval('ServiceConnectDefaults') &&
       JSON.stringify(previousProperties['ServiceConnectDefaults'] ?? null) !==
-      JSON.stringify(properties['ServiceConnectDefaults'] ?? null);
+        JSON.stringify(properties['ServiceConnectDefaults'] ?? null);
 
     if (settingsChanged || configChanged || svcConnectChanged) {
       const settingsInput = settingsChanged
@@ -231,9 +242,9 @@ export async function updateCluster(
 
       // AWS UpdateCluster accepts `serviceConnectDefaults: { namespace: '' }`
       // as the "clear the cluster's default namespace" sentinel (per
-      // ClusterServiceConnectDefaultsRequest docs). When the user removes
-      // the property from their template, pass that sentinel so AWS
-      // actually clears the value instead of treating "absent" as no-op.
+      // ClusterServiceConnectDefaultsRequest docs). Only a rollback revert
+      // reaches it with the property absent (#7505): it clears the value a
+      // failed deploy added, where an omitted member would keep it.
       const svcConnectInput = svcConnectChanged
         ? properties['ServiceConnectDefaults']
           ? {

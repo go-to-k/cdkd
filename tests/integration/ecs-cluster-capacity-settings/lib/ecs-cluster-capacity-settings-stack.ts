@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
+import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import type { Construct } from 'constructs';
 
 /**
@@ -17,14 +18,44 @@ import type { Construct } from 'constructs';
  *   - ... plus CDKD_TEST_SETTINGS_ONLY=true: the same providers, enhanced
  *   - CDKD_TEST_NO_PROVIDERS=true:    neither property declared, disabled;
  *     CloudFormation clears both lists then, and so must cdkd
+ *   - CDKD_TEST_KEEP=true (issue #7505): no providers, containerInsights
+ *     enabled, an HTTP namespace as the Service Connect default, exec
+ *     logging NONE
+ *   - ... plus CDKD_TEST_REMOVAL=true: ClusterSettings and
+ *     ServiceConnectDefaults removed, exec logging DEFAULT. CloudFormation
+ *     keeps both removed values, and so must cdkd; the logging change proves
+ *     UpdateCluster was sent
  *
- * covers: AWS::ECS::Cluster
+ * covers: AWS::ECS::Cluster, AWS::ServiceDiscovery::HttpNamespace
  */
 export class EcsClusterCapacitySettingsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const updating = process.env.CDKD_TEST_UPDATE === 'true';
     const settingsOnly = updating && process.env.CDKD_TEST_SETTINGS_ONLY === 'true';
+
+    const keep = process.env.CDKD_TEST_KEEP === 'true';
+    if (keep) {
+      const removed = process.env.CDKD_TEST_REMOVAL === 'true';
+      const namespace = new servicediscovery.CfnHttpNamespace(this, 'Namespace', {
+        name: `${this.stackName.toLowerCase()}-ns`,
+      });
+      const cluster = new ecs.CfnCluster(this, 'Cluster', {
+        configuration: {
+          executeCommandConfiguration: { logging: removed ? 'DEFAULT' : 'NONE' },
+        },
+        ...(!removed && {
+          clusterSettings: [{ name: 'containerInsights', value: 'enabled' }],
+          serviceConnectDefaults: { namespace: namespace.attrArn },
+        }),
+      });
+      // Destroy deletes the cluster before the namespace it may still name.
+      cluster.addDependency(namespace);
+      cluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      new cdk.CfnOutput(this, 'ClusterName', { value: cluster.ref });
+      new cdk.CfnOutput(this, 'NamespaceArn', { value: namespace.attrArn });
+      return;
+    }
 
     const noProviders = process.env.CDKD_TEST_NO_PROVIDERS === 'true';
     const insights = noProviders
