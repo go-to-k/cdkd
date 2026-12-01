@@ -200,9 +200,11 @@ describe('reversing a delete-first replacement (go-to-k/cdkd#4690)', () => {
     const m = portModel();
     const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
     await replayRollback([op(true)], state, 'S', m.ctx);
-    const outer = vi
-      .mocked(withRetry)
-      .mock.calls.filter((c) => (c[2] as { isRetryable?: unknown } | undefined)?.isRetryable !== undefined);
+    // go-to-k/cdkd#7532: not the new resource's delete loop (the 5 s schedule).
+    const outer = vi.mocked(withRetry).mock.calls.filter((c) => {
+      const o = c[2] as { isRetryable?: unknown; initialDelayMs?: number } | undefined;
+      return o?.isRetryable !== undefined && o.initialDelayMs !== 5_000;
+    });
     // One outer loop: the delete-first route makes no create-first attempt.
     expect(outer).toHaveLength(1);
     const isRetryable = (outer[0]![2] as { isRetryable: (m: string) => boolean }).isRetryable;

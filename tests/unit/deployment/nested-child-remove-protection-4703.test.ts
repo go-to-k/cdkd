@@ -44,7 +44,10 @@ import {
   replayRollback,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation.js';
+import {
+  isTerminalDeleteFailure,
+  runDeleteAttempt,
+} from '../../../src/provisioning/providers/deletion-protection-compensation.js';
 
 const REGION = 'us-east-1';
 const PARENT = 'Parent';
@@ -98,7 +101,7 @@ const del = vi.fn(async (...args: unknown[]) => {
     logicalId: String(args[0]),
     context: args[4] as Record<string, unknown>,
     // Whether a retryable refusal here would be the last attempt: true only
-    // inside the single protection-removing attempt.
+    // inside a final attempt scope.
     final: isTerminalDeleteFailure(
       Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
     ),
@@ -166,13 +169,16 @@ beforeEach(() => {
 });
 
 describe("a nested child's revert under cdkd rollback --remove-protection (go-to-k/cdkd#4703)", () => {
-  it("deletes the child's protected completed CREATE with the flag, as its final attempt", async () => {
+  it("deletes the child's protected completed CREATE with the flag, in its own attempt scope", async () => {
     const h = harness(ROLLBACK_FLAGGED);
-    await expect(h.revert()).resolves.toEqual({ warnings: 0 });
+    // Inside a parent's FINAL attempt: the child's delete must not inherit it.
+    await expect(runDeleteAttempt(true, () => h.revert())).resolves.toEqual({ warnings: 0 });
     expect(seen.map((s) => s.logicalId)).toEqual(['NestedLb']);
     expect(del.mock.calls[0]![1]).toBe(LB_ARN);
     expect(seen[0]!.context['removeProtection']).toBe(true);
-    expect(seen[0]!.final).toBe(true);
+    // go-to-k/cdkd#7532: scoped per attempt (never the parent's), and the first
+    // of the retried attempts is not the final one.
+    expect(seen[0]!.final).toBe(false);
     // The child's saved record no longer holds it.
     const saved = h.stateBackend.saveState.mock.calls.at(-1)!;
     expect(saved[0]).toBe(CHILD);

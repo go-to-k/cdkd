@@ -35,8 +35,10 @@ function isInUse(error: unknown): boolean {
  * (go-to-k/cdkd#7011). A mapping a create left settling (one whose settle wait
  * was cut short, #7132, or made by an older cdkd) refuses a rollback reversing a
  * replacement seconds later with
- * `ResourceInUseException`, and the rollback's readopt arm calls `delete()`
- * with no retry around it. The wait runs only after that refusal and only
+ * `ResourceInUseException`. Every caller's retry around `delete()` (the
+ * rollback's since go-to-k/cdkd#7532) waits under a minute, and a mapping can stay
+ * transitional for minutes, so this wait is not redundant with it. The wait
+ * runs only after that refusal and only
  * while AWS reports the mapping in a transitional state, so an ordinary delete
  * makes the same single call as before, and a refusal for another reason (its
  * function being torn down) reaches the caller's own retry unchanged.

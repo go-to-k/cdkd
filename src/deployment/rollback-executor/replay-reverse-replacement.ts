@@ -647,6 +647,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     region: ctx.region,
     logger,
     mask,
+    isInterrupted: s.isInterrupted,
     ctx,
     secrets,
   };
