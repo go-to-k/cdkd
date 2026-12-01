@@ -136,7 +136,7 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     path: 'PendingWindowInDays',
     verdict: {
       kind: 'sdk-provider',
-      note: 'KMSKeyProvider sends it to ScheduleKeyDeletion (kms/delete.ts); the type has no SDK-unwired property and is STICKY_CC_MIGRATION_EXEMPT',
+      note: 'KMSProvider sends it to ScheduleKeyDeletion (kms/delete.ts); the type has no SDK-unwired property and is STICKY_CC_MIGRATION_EXEMPT',
     },
   },
   notForwarded('AWS::RDS::DBCluster', 'DeleteAutomatedBackups', RDS_NOTE),
