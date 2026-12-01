@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
@@ -23,6 +24,14 @@ import type { Construct } from 'constructs';
  *   BucketEncryption               -> CFn RESETS to the SSE-S3 (AES256) default
  *   PublicAccessBlockConfiguration -> CFn KEEPS it (cdkd was already at parity)
  *
+ *   AccelerateConfiguration        -> CFn KEEPS it (go-to-k/cdkd#7506)
+ *
+ * Under CDKD_TEST_ACCEL_ROLLBACK=true (with CDKD_TEST_UPDATE=true) the removed
+ * AccelerateConfiguration comes back as Suspended beside a queue SQS refuses,
+ * created after the bucket, so the rollback must put back the Enabled status
+ * the restored record no longer names (from its observed snapshot). CloudFormation's
+ * own rollback of this shape is unmeasured; the restore follows #7513.
+ *
  * The PublicAccessBlock row is deliberately part of the fixture: it looks
  * identical to the other three in the provider source, so this is the
  * real-AWS guard against "fixing" a behavior that is already correct.
@@ -36,6 +45,7 @@ export class S3SubconfigRemovalStack extends cdk.Stack {
 
     // Removal phase: drop every sub-config from the template.
     const removed = process.env['CDKD_TEST_UPDATE'] === 'true';
+    const accelRollback = removed && process.env['CDKD_TEST_ACCEL_ROLLBACK'] === 'true';
     const account = cdk.Stack.of(this).account;
 
     const bucket = new s3.CfnBucket(this, 'SubconfigBucket', {
@@ -64,6 +74,13 @@ export class S3SubconfigRemovalStack extends cdk.Stack {
             ],
           },
 
+      // -> expect UNCHANGED after removal (CloudFormation parity, #7506)
+      accelerateConfiguration: accelRollback
+        ? { accelerationStatus: 'Suspended' }
+        : removed
+          ? undefined
+          : { accelerationStatus: 'Enabled' },
+
       // -> expect UNCHANGED after removal (CloudFormation parity)
       publicAccessBlockConfiguration: removed
         ? undefined
@@ -84,6 +101,13 @@ export class S3SubconfigRemovalStack extends cdk.Stack {
     // Before the provider wired it, declaring it routed this bucket through
     // Cloud Control, which verify.sh's SDK-route assertion catches.
     if (!removed) bucket.addPropertyOverride('DefaultStorageClass', 'INTELLIGENT_TIERING');
+
+    if (accelRollback) {
+      // Created after the bucket's update and refused by SQS (the minimum
+      // retention is 60 s), so the deploy rolls the bucket back (#7506).
+      const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+      doomed.addDependency(bucket);
+    }
 
     new cdk.CfnOutput(this, 'BucketName', { value: bucket.ref });
 

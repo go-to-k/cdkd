@@ -1073,6 +1073,8 @@ const S3_OBJECT_LOCK_TOP = `the top-level ObjectLockEnabled reaches S3 only thro
 
 const S3_NESTED_LOCK_CONSTANT = `the provider always sends ObjectLockConfiguration.ObjectLockEnabled: 'Enabled', the only value the member takes, whether or not it is declared (${S3_SRC}); CloudFormation is unmeasured for an omitted member`;
 
+const S3_ACCELERATE_KEPT = `kept on removal: CloudFormation keeps the live transfer acceleration status when AccelerateConfiguration is removed (real CloudFormation A/B, go-to-k/cdkd#7506), so update() sends nothing; only a rollback revert puts back the observed status (s3-bucket/apply-diffs.ts, s3-bucket/accelerate-restore.ts)`;
+
 const S3_VERSIONING_LOCKED = `suspending versioning is refused on an Object Lock bucket (this bag declares ObjectLockEnabled and the live bucket reads locked): the provider warns and leaves versioning enabled, since S3 does not allow suspending it there (${S3_SRC}); the 'versioning without object lock' bag observes the suspend`;
 
 const S3_REPLICATION_DESTINATION: Throw = {
@@ -1538,6 +1540,7 @@ const BUCKET_CASE: TypeCase = {
         'update-remove:ObjectLockEnabled': S3_OBJECT_LOCK_TOP,
         'update-vary:ObjectLockEnabled': S3_OBJECT_LOCK_TOP,
         ...S3_NESTED_LOCK_SILENT,
+        'update-remove:AccelerateConfiguration': S3_ACCELERATE_KEPT,
         'update-remove:VersioningConfiguration': S3_VERSIONING_LOCKED,
         'update-remove:VersioningConfiguration.Status': S3_VERSIONING_LOCKED,
         'update-remove:BucketEncryption.ServerSideEncryptionConfiguration.0': s3EmptyCollection(

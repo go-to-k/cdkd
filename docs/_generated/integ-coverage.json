@@ -11721,6 +11721,7 @@
         "s3-analytics-inventory",
         "s3-event-notification",
         "s3-lifecycle",
+        "s3-subconfig-removal",
         "schedule-group-rename-rollback",
         "scheduler-custom-group",
         "schema-v11-to-v12-migration",
@@ -12099,6 +12100,9 @@
           "l2"
         ],
         "s3-lifecycle": [
+          "l1"
+        ],
+        "s3-subconfig-removal": [
           "l1"
         ],
         "schedule-group-rename-rollback": [
