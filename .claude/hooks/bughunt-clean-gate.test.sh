@@ -335,7 +335,7 @@ session_test() {
   r=$(session_repo); mkdir -p "$r/.markgate-bughunt-sessions.d"
   printf 'sess-other\nsess-me\n' >"$r/.markgate-bughunt-sessions.d/peer"
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" || rc=$?
-  expect_s "own session's hunt in another tree -> merge blocks" 2 "$rc" "this session's /hunt-bugs run"
+  expect_s "own session's hunt in another tree -> merge blocks" 2 "$rc" "a /hunt-bugs run this session armed"
   # ...while gh pr create / git commit stay owner-scoped (the tree's own key).
   rc=0; gate_s "$r" "gh pr create --fill" "sess-me" || rc=$?
   expect_s "own session's hunt elsewhere -> pr create passes" 0 "$rc"
@@ -360,14 +360,15 @@ session_test() {
   rm -f "$GATE_ERR"
   if grep -qxF sess-add2 "$r/.markgate-bughunt-sessions.d/${key}" 2>/dev/null; then ok "add without owner records the script tree's key"; else bad "add without owner records the script tree's key"; fi
 
-  # Recording (2): a resumed session's first call in the hunt tree re-binds it.
+  # No other call binds: an unrelated session working in the hunt's tree must
+  # not attribute (and so release) an owner file it did not arm.
+  rm -rf "$r/.markgate-bughunt-sessions.d"
   printf 'CdkdBughuntTree\n' >"$r/.markgate-bughunt-pending.d/${key}"
-  gate_s "$r" "ls" "sess-resumed" || true
+  gate_s "$r" "ls" "sess-bystander" || true
   rm -f "$GATE_ERR"
-  if grep -qxF sess-resumed "$r/.markgate-bughunt-sessions.d/${key}" 2>/dev/null; then ok "any call in the hunt tree re-binds a resumed session"; else bad "any call in the hunt tree re-binds a resumed session"; fi
+  if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "a plain call in the hunt tree records nothing"; else ok "a plain call in the hunt tree records nothing"; fi
 
-  # A mention outside command position records nothing (no owner file of this
-  # tree is armed now, so (2) cannot write either).
+  # A mention outside command position records nothing.
   rm -rf "$r/.markgate-bughunt-sessions.d" "$r/.markgate-bughunt-pending.d/${key}"
   gate_s "$r" "echo 'later: bughunt-track.sh add CdkdZ'" "sess-text" || true
   rm -f "$GATE_ERR"
@@ -376,6 +377,15 @@ session_test() {
   gate_s "$r" "CDKD_BUGHUNT_OWNER=\"q x\" .claude/skills/hunt-bugs/bughunt-track.sh add CdkdQ" "sess-q" || true
   rm -f "$GATE_ERR"
   if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "a quoted owner value records nothing"; else ok "a quoted owner value records nothing"; fi
+  # The owner is read from the add segment's own assignment, not an echo.
+  gate_s "$r" "echo CDKD_BUGHUNT_OWNER=zz && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdE" "sess-echo" || true
+  rm -f "$GATE_ERR"
+  if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "an echoed owner makes the add unreadable"; else ok "an echoed owner makes the add unreadable"; fi
+  # ...while an `export` earlier in the command is what the tracker reads.
+  gate_s "$r" "export CDKD_BUGHUNT_OWNER=ex1 && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdX1" "sess-export" || true
+  rm -f "$GATE_ERR"
+  if grep -qxF sess-export "$r/.markgate-bughunt-sessions.d/ex1" 2>/dev/null; then ok "an exported owner is recorded"; else bad "an exported owner is recorded"; fi
+  rm -rf "$r/.markgate-bughunt-sessions.d"
 
   # A second worktree of the same repo: scripts called across trees.
   local w wkey
@@ -388,18 +398,20 @@ session_test() {
   rm -f "$GATE_ERR"
   if grep -qxF sess-cd "$r/.markgate-bughunt-sessions.d/${wkey}" 2>/dev/null; then ok "cd <tree> && add records that tree's key"; else bad "cd <tree> && add records that tree's key"; fi
 
-  # An inline owner armed from tree r, then a RESUMED session (new id) runs a
-  # command in r: the alias re-binds the inline owner, so a merge from the
-  # other tree w is held as this session's.
+  # An inline owner armed from tree r; a RESUMED session (new id) re-runs the
+  # idempotent add, which re-binds it, so a merge from the other tree w is
+  # held as this session's.
   rm -rf "$r/.markgate-bughunt-sessions.d"
+  rm -f "$r/.markgate-bughunt-pending.d/peer"   # an unattributed file would hold the merge
   printf 'CdkdBughuntInline\n' >"$r/.markgate-bughunt-pending.d/hunt-x"
   gate_s "$r" "CDKD_BUGHUNT_OWNER=hunt-x .claude/skills/hunt-bugs/bughunt-track.sh add CdkdI" "sess-before" || true
   rm -f "$GATE_ERR"
-  gate_s "$r" "ls" "sess-after" || true
-  rm -f "$GATE_ERR"
-  if grep -qxF sess-after "$r/.markgate-bughunt-sessions.d/hunt-x" 2>/dev/null; then ok "resume re-binds an inline owner via its arming tree"; else bad "resume re-binds an inline owner via its arming tree"; fi
   rc=0; gate_s "$w" "gh pr merge 5 --squash" "sess-after" || rc=$?
-  expect_s "resumed session's inline-owner hunt holds a merge from another tree" 2 "$rc" "this session's /hunt-bugs run"
+  expect_s "before the re-add, the resumed session sees a peer's hunt (notice)" 0 "$rc" "Re-run bughunt-track.sh add"
+  gate_s "$r" "CDKD_BUGHUNT_OWNER=hunt-x .claude/skills/hunt-bugs/bughunt-track.sh add CdkdI" "sess-after" || true
+  rm -f "$GATE_ERR"
+  rc=0; gate_s "$w" "gh pr merge 5 --squash" "sess-after" || rc=$?
+  expect_s "after the re-add, the resumed session's hunt holds a merge from another tree" 2 "$rc" "a /hunt-bugs run this session armed"
   git -C "$r" worktree remove --force "$w" 2>/dev/null || true
 
   # The tracker's clear drops the owner's session record with its file.

@@ -94,16 +94,15 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null || ec
 hook_cwd=$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null || echo "")
 session_id=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
 
-# go-to-k/cdkd#7473: record which SESSION owns each bug-hunt owner file, so the
-# merge decision below can tell this session's own hunt in ANOTHER tree (a
+# go-to-k/cdkd#7473: record which SESSION armed each bug-hunt owner file, so
+# the merge decision below can tell this session's own hunt in ANOTHER tree (a
 # lane worktree landing the hunt's fix) from an unrelated peer's hunt. Written
-# to `.markgate-bughunt-sessions.d/<owner key>`, one session id per line, at
-# two points: (1) a `bughunt-track.sh add` (the arming call itself), and
-# (2) ANY Bash call made in a tree whose owner file exists -- a worktree has
-# one owning session (worktree-owner-gate.sh), and a resumed session
-# (`claude -r` / `-c`) gets a NEW id, which this re-binds on its first call in
-# the hunt's tree. Best-effort and silent: a missed record leaves the owner
-# file unattributed, which the merge decision treats as blocking.
+# to `.markgate-bughunt-sessions.d/<owner key>`, one session id per line, ONLY
+# when a `bughunt-track.sh add` sits in command position and its owner key is
+# readable. Anything unreadable records nothing, leaving the owner file
+# unattributed, which the merge decision treats as blocking. A resumed
+# session (`claude -r` / `-c`) gets a NEW id: re-running the idempotent `add`
+# of its stacks re-binds it (hunt-bugs SKILL.md).
 _bh_key() { printf '%s' "$1" | sed 's#[^A-Za-z0-9._-]#_#g'; }
 _bh_append() { # _bh_append <file> <line>: add the line once
   grep -qxF -- "$2" "$1" 2>/dev/null && return 0
@@ -116,24 +115,28 @@ _bh_root() { # _bh_root <dir> -> the shared main-tree root, or nothing
   [ -n "$common" ] && dirname "$common"
 }
 if [ -n "$session_id" ] && [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ]; then
-  # (1) An `add` in COMMAND position (the shared matcher: quoted text, heredoc
-  # bodies and echoed mentions never count). The tracker keys on
-  # CDKD_BUGHUNT_OWNER (inline assignment, else exported), else on the tree
-  # holding the SCRIPT; a quoted path or owner value is unreadable here, so
-  # nothing is recorded and that owner file stays unattributed (blocking).
   _bh_ere='(bash[[:space:]]+)?([^[:space:]]*/)?bughunt-track\.sh[[:space:]]+add([[:space:]]|$)'
   if cmd_matches_verb "$cmd" "$_bh_ere"; then
+    # Quoted spans and heredoc bodies are already neutralised here.
     _bh_plain="$(strip_noncommand_spans "$cmd")"
     _bh_base="$(cmd_last_cd_target "$cmd" "$hook_cwd" "$_bh_ere")"
     _bh_base="${_bh_base:-$hook_cwd}"
-    _bh_owner=""
+    # The `add` segment, and the owner the tracker will read: a leading
+    # assignment on that segment, else an `export` earlier in the command,
+    # else the exported environment, else the tree holding the script. Any
+    # other mention of the variable makes the owner unreadable.
+    _bh_seg="$(printf '%s\n' "$_bh_plain" | sed -E 's/(&&|\|\||;|\|)/\
+/g' | grep -E "$_bh_ere" | head -n 1)"
+    _bh_owner="$(printf '%s' "$_bh_seg" | sed -nE 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*CDKD_BUGHUNT_OWNER=([^[:space:]]+)[[:space:]].*/\2/p')"
+    if [ -z "$_bh_owner" ]; then
+      _bh_owner="$(printf '%s' "$_bh_plain" | sed -nE 's/(^|.*[[:space:];&|])export[[:space:]]+CDKD_BUGHUNT_OWNER=([^[:space:];&|]+).*/\2/p' | tail -n 1)"
+    fi
     _bh_readable=1
-    if printf '%s' "$_bh_plain" | grep -qE '(^|[[:space:];&|])CDKD_BUGHUNT_OWNER='; then
-      _bh_owner="$(printf '%s' "$_bh_plain" | sed -nE 's/.*CDKD_BUGHUNT_OWNER=([^[:space:];&|]+).*/\1/p' | head -n 1)"
-      [ -n "$_bh_owner" ] || _bh_readable=0
+    if [ -z "$_bh_owner" ] && printf '%s' "$_bh_plain" | grep -q 'CDKD_BUGHUNT_OWNER='; then
+      _bh_readable=0
     fi
     _bh_owner="${_bh_owner:-${CDKD_BUGHUNT_OWNER:-}}"
-    _bh_script="$(printf '%s' "$_bh_plain" | grep -oE '[^[:space:];&|]*bughunt-track\.sh' | head -n 1)"
+    _bh_script="$(printf '%s' "$_bh_seg" | grep -oE '[^[:space:]]*bughunt-track\.sh' | head -n 1)"
     # A quoted span survives stripping as the matcher's placeholder byte.
     case "$_bh_owner$_bh_script" in *"$CMD_MATCH_PLACEHOLDER"*) _bh_readable=0 ;; esac
     case "$_bh_script" in
@@ -144,29 +147,8 @@ if [ -n "$session_id" ] && [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ]; then
       _bh_r="$(_bh_root "$_bh_dir")"
       [ -n "$_bh_owner" ] || _bh_owner="$(git -C "$_bh_dir" rev-parse --show-toplevel 2>/dev/null || true)"
       if [ -n "$_bh_r" ] && [ -n "$_bh_owner" ]; then
-        _bh_k="$(_bh_key "$_bh_owner")"
-        _bh_append "$_bh_r/.markgate-bughunt-sessions.d/$_bh_k" "$session_id"
-        # Remember which tree armed that owner, so (2) re-binds it there even
-        # when its key is not that tree's own (an inline owner, a script
-        # called from another tree).
-        _bh_top="$(git -C "$_bh_base" rev-parse --show-toplevel 2>/dev/null || true)"
-        [ -n "$_bh_top" ] && _bh_append "$_bh_r/.markgate-bughunt-sessions.d/.trees/$(_bh_key "$_bh_top")" "$_bh_k"
+        _bh_append "$_bh_r/.markgate-bughunt-sessions.d/$(_bh_key "$_bh_owner")" "$session_id"
       fi
-    fi
-  fi
-  # (2) A call in a tree that armed an owner re-binds it (a resumed session's
-  # new id). Every Bash call reaches here, so it costs ONE git call unless a
-  # hunt is armed.
-  _bh_r="$(_bh_root "$hook_cwd")"
-  if [ -n "$_bh_r" ] && [ -d "$_bh_r/.markgate-bughunt-pending.d" ]; then
-    _bh_top="$(git -C "$hook_cwd" rev-parse --show-toplevel 2>/dev/null || true)"
-    if [ -n "$_bh_top" ]; then
-      _bh_t="$(_bh_key "$_bh_top")"
-      for _bh_k in "$(_bh_key "${CDKD_BUGHUNT_OWNER:-$_bh_top}")" \
-        $(cat "$_bh_r/.markgate-bughunt-sessions.d/.trees/$_bh_t" 2>/dev/null); do
-        [ -s "$_bh_r/.markgate-bughunt-pending.d/$_bh_k" ] &&
-          _bh_append "$_bh_r/.markgate-bughunt-sessions.d/$_bh_k" "$session_id"
-      done
     fi
   fi
 fi
@@ -328,10 +310,10 @@ if [ "$pending" -eq 0 ]; then
           ob="$(basename "$f")"
           grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
         done
-        echo "These are NOT yours to act on: only the owning session (or a human) may"
-        echo "destroy those stacks and run bughunt-track.sh clear. gh pr merge waits"
-        echo "on another owner's stacks only once they are this session's, carry no"
-        echo "session record, or have not changed for ${stale_min} minutes."
+        echo "Unless one is your OWN hunt from before a session resume, these are NOT"
+        echo "yours to act on: only the owning session (or a human) may destroy them."
+        echo "Resumed your own hunt? Re-run bughunt-track.sh add <its stacks> from the"
+        echo "tree that armed it, so the merge gate knows this session again."
       } >&2
     fi
   fi
@@ -347,15 +329,16 @@ if [ "$own_pending" -eq 0 ] && [ "${#session_sources[@]}" -gt 0 ]; then
   # This session's own hunt, armed from another tree: its stacks ARE the
   # caller's to destroy, from the owner that armed them.
   {
-    echo "Blocked by bughunt-clean-gate: this session's /hunt-bugs run still has"
-    echo "un-destroyed stack(s), armed from another tree:"
+    echo "Blocked by bughunt-clean-gate: a /hunt-bugs run this session armed"
+    echo "(bughunt-track.sh add) still has un-destroyed stack(s), from another tree:"
     for f in "${session_sources[@]}"; do
       ob="$(basename "$f")"
       grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
     done
     echo
-    echo "Destroy them, verify zero orphans, then run bughunt-track.sh clear from"
-    echo "the tree that armed them (or with CDKD_BUGHUNT_OWNER set to that owner)."
+    echo "Confirm they are yours (bughunt-track.sh list --all), then destroy them,"
+    echo "verify zero orphans, and run bughunt-track.sh clear from the tree that"
+    echo "armed them (or with CDKD_BUGHUNT_OWNER set to that owner)."
     if [ "${#held_sources[@]}" -gt 0 ]; then
       echo
       echo "The merge also waits on other owners' stacks with no session record or"
