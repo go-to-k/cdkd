@@ -84,7 +84,10 @@ in CI pass `--yes` or `--force`.
 
 - **`Nothing to roll back`.** There is no journal. Either a later deploy
   succeeded, or the process was killed before it wrote one. Run `cdkd deploy`
-  to resume, or `cdkd destroy` to clean up.
+  to resume, or `cdkd destroy` to clean up. The same message ends with
+  `(cleared)` when the journal held only what a later successful deploy
+  superseded (that deploy was killed before it deleted the journal, or the
+  delete failed): cdkd does not replay it under that deploy, and removes it.
 - **Exit `2`, and the journal is kept.** One or more operations failed. Re-run
   `cdkd rollback`. Resources that were already reverted are skipped.
 - **Exit `2`, and an operation was skipped with a warning.** That operation
