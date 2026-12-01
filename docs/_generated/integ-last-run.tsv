@@ -223,7 +223,7 @@ elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph cl
 elbv2-same-name-replacement	2026-11-29T12:48:08Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 emr-cluster	2026-11-29T08:28:12Z	PASS	1947	verify.sh	rc ok, orph clean; #7208 full sweep
 emr-instance-configs	2026-11-29T08:35:31Z	PASS	1967	verify.sh	rc ok, orph clean; #7208 full sweep
-emr-instance-fleets	2026-11-29T09:15:36Z	PASS	1470	verify.sh	rc ok, orph clean; #7208 full sweep
+emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-11-29T12:41:52Z	PASS	128	verify.sh	rc ok, orph clean; #7208 full sweep
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 eventbridge	2026-11-29T11:42:25Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
