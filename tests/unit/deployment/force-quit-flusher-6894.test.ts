@@ -38,6 +38,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
     newResources: {},
     completedOperations: [{ logicalId: 'A', changeType: 'CREATE', resourceType: 'T' }],
     failedOperations: [],
+    reportedCreatesToSettle: [],
     inFlightCreatedSinks: new Map(),
     template: { Resources: {} },
   } as unknown as DeployRun;

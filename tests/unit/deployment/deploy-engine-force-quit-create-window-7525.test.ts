@@ -337,6 +337,7 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         : { [SLOW]: { ...previous, physicalId: 'phys-new' } }) as Record<string, ResourceState>,
       completedOperations: [],
       failedOperations: [],
+      reportedCreatesToSettle: [],
       inFlightCreatedSinks: new Map(),
       template: { Resources: {} },
     };

@@ -82,16 +82,25 @@ export async function appendRollbackJournalSegment(
  * longer present, which can fail on patch-based providers). Per-op — a
  * partially-successful replay strips only the handled ops. No-op when the
  * journal / segment / field is absent.
+ *
+ * go-to-k/cdkd#7528: with `segmentMatch`, the newest segment's list is
+ * replaced, field absent or not, only when it answers `true` for it (the
+ * segment a force-quit's flush just wrote); otherwise this throws, writing
+ * nothing.
  */
 export async function setRollbackJournalFailedOperations(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  remaining: FailedOperation[]
+  remaining: FailedOperation[],
+  segmentMatch?: (segment: RollbackJournalSegment) => boolean
 ): Promise<void> {
   const journal = await this.loadRollbackJournal(stackName, region);
   const newest = journal?.segments[journal.segments.length - 1];
-  if (!journal || !newest || !newest.failedOperations) return;
+  if (segmentMatch !== undefined && (!newest || !segmentMatch(newest))) {
+    throw new Error('the rollback journal no longer ends with the expected segment');
+  }
+  if (!journal || !newest || (segmentMatch === undefined && !newest.failedOperations)) return;
   if (remaining.length === 0) delete newest.failedOperations;
   else newest.failedOperations = remaining;
   await this.putRawObject(

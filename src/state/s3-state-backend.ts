@@ -802,9 +802,16 @@ export class S3StateBackend {
   setRollbackJournalFailedOperations(
     stackName: string,
     region: string,
-    remaining: FailedOperation[]
+    remaining: FailedOperation[],
+    segmentMatch?: (segment: RollbackJournalSegment) => boolean
   ): Promise<void> {
-    return setRollbackJournalFailedOperations.call(this, stackName, region, remaining);
+    return setRollbackJournalFailedOperations.call(
+      this,
+      stackName,
+      region,
+      remaining,
+      segmentMatch
+    );
   }
 
   dropRollbackJournalFailedOperations(
