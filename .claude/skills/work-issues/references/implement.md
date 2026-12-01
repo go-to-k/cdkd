@@ -207,15 +207,16 @@ A subagent's Bash bypasses the PreToolUse hooks.
   named files go `rx -- vp test run <files>` (#6928). **ONE rx per lane at a
   time**: stop the previous sha's run before starting the next. rx FALLS BACK
   to this Mac when a VM sends no report, so grep its log for `running this
-  shard locally`; on a hit, stop it, because it is the forbidden local suite.
-  The #7006 lane's 3-4 overlapping runs fell back and ran 32 min locally.
-  **Stop a hung test by its process GROUP**, then check
+  shard locally`; on a hit, stop it, because it is the forbidden local suite
+  (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
-  tree. #7006's hung `sdk-wire-coverage-19` left an orphan worker spinning
-  at 75% CPU.
+  tree.
   Each runs `vp test run <its own suite>`, its files spelled out or inside
   `bash -c`: zsh passes an unquoted `$files` as ONE argument. In any shell an
   EMPTY list (a `$(ls <glob>)` matching nothing) runs the FULL suite: guard it.
+- **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**
+  (a PR of THIS run, cdk-local work, an AWS probe still to run, ...): none of
+  them is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
   via `run_in_background` with a log redirect and wake on ITS exit — never a
   per-line watcher (`tail -F`, a line-emitting `Monitor`).
