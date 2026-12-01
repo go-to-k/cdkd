@@ -30,7 +30,8 @@ import { opReach } from './op-reach.js';
  * depends on a moved one, nor past a standalone inline policy (#4821's
  * writer-before-policy order). Processed latest-first and repeated until
  * nothing moves, so a chain settles dependencies-first; a cycle stops at the
- * bound.
+ * bound. A move a wall refuses goes the other way: the dependency's revert
+ * moves ahead of the op (`moveDependencyAhead`, #7535).
  */
 export function orderInPlaceRevertsAfterDependencies(
   ops: readonly CompletedOperation[],
@@ -112,6 +113,14 @@ export function orderInPlaceRevertsAfterDependencies(
             )
         )
       ) {
+        // go-to-k/cdkd#7535: walled off from its dependencies, the op cannot
+        // go after them, so each dependency that can goes ahead of it instead.
+        for (let at = last; at > from; at--) {
+          if (deps.has(out[at]!.logicalId) && moveDependencyAhead(out, from, at, inPlace, reach)) {
+            moved = true;
+            break;
+          }
+        }
         continue;
       }
       const movedOps = [op, ...between.filter((other) => carried.has(other))];
@@ -121,4 +130,45 @@ export function orderInPlaceRevertsAfterDependencies(
     if (!moved) break;
   }
   return out;
+}
+
+/**
+ * go-to-k/cdkd#7535: moves the in-place revert at `last` to just before the op
+ * at `from` that depends on it, when a wall keeps that op from going after its
+ * dependencies
+ * (a replacement's reversal the op names: the function must leave the new
+ * layer before the reversal deletes it, while the role policy it depends on
+ * reverts after the reversal). CloudFormation's `UPDATE_ROLLBACK` reverts the
+ * policy first; reverse completion order left it last, and the function's
+ * event invoke config was restored against the NEW policy and refused.
+ *
+ * The dependency passes only ops it does not reach, and of the ops that reach
+ * it only in-place reverts, which want it first: every other pair keeps its
+ * order, as the forward move's walls do. Neither it nor a passed op may be a
+ * standalone inline policy (#4821).
+ */
+function moveDependencyAhead(
+  out: CompletedOperation[],
+  from: number,
+  last: number,
+  inPlace: ReadonlySet<string>,
+  reach: (logicalId: string) => ReadonlySet<string>
+): boolean {
+  const dependency = out[last]!;
+  if (isStandaloneInlinePolicyType(dependency.resourceType)) return false;
+  const passed = out.slice(from, last);
+  const dependencyReaches = reach(dependency.logicalId);
+  if (
+    passed.some(
+      (other) =>
+        isStandaloneInlinePolicyType(other.resourceType) ||
+        dependencyReaches.has(other.logicalId) ||
+        (!inPlace.has(other.logicalId) && reach(other.logicalId).has(dependency.logicalId))
+    )
+  ) {
+    return false;
+  }
+  out.splice(last, 1);
+  out.splice(from, 0, dependency);
+  return true;
 }

@@ -2,7 +2,10 @@ import * as cdk from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as destinations from 'aws-cdk-lib/aws-lambda-destinations';
+import * as path from 'node:path';
 import type { Construct } from 'constructs';
 
 /**
@@ -20,6 +23,12 @@ import type { Construct } from 'constructs';
  * [60, 1209600]) that depends on everything else and fails last. The rollback
  * must restore the policy before the mapping: restored first, the mapping's
  * destination is refused while the role cannot send to it.
+ *
+ * go-to-k/cdkd#7535: a second function names a layer whose content v2 changes
+ * (a replacement) and sends failed async invocations to an SQS queue (v1) or an
+ * SNS topic (v2). Its revert must leave the new layer before the layer's
+ * reversal deletes it, which kept #7377's move from running: its role policy
+ * reverted last, and the event invoke config's SQS destination was refused.
  */
 export class RollbackInPlaceRevertOrderStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -57,7 +66,28 @@ export class RollbackInPlaceRevertOrderStack extends cdk.Stack {
       )
     );
 
+    const layer = new lambda.LayerVersion(this, 'Layer', {
+      code: lambda.Code.fromAsset(
+        path.join(import.meta.dirname, '..', fail ? 'layer-v2' : 'layer-v1')
+      ),
+      compatibleRuntimes: [lambda.Runtime.NODEJS_22_X],
+    });
+    const asyncQueue = new sqs.Queue(this, 'AsyncFailureQueue');
+    const asyncTopic = new sns.Topic(this, 'AsyncFailureTopic');
+    const asyncFn = new lambda.Function(this, 'AsyncFn', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => ({});'),
+      layers: [layer],
+      retryAttempts: fail ? 0 : 2,
+      onFailure: fail
+        ? new destinations.SnsDestination(asyncTopic)
+        : new destinations.SqsDestination(asyncQueue),
+    });
+
     new cdk.CfnOutput(this, 'FunctionName', { value: fn.functionName });
+    new cdk.CfnOutput(this, 'AsyncFunctionName', { value: asyncFn.functionName });
+    new cdk.CfnOutput(this, 'AsyncQueueArn', { value: asyncQueue.queueArn });
     new cdk.CfnOutput(this, 'DlqArn', { value: dlq.queueArn });
 
     if (fail) {
