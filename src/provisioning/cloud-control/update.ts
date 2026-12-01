@@ -640,10 +640,17 @@ export async function updateInIdLogScope(
       if (unapplied.length > 0) {
         // A `drift --revert` that did not apply fails, so it is never counted
         // reverted nor records the drifted value as the template's.
-        const escalated =
-          context?.desiredFromAwsReadback === true
-            ? unapplied
-            : unapplied.filter((path) => failsOnUnappliedUpdate(resourceType, path[0]!));
+        // Only a whole top-level key fails: a member named on its own is a
+        // warning in both cases (go-to-k/cdkd#7504). The allow-list was
+        // measured on whole keys, and a revert's desired side is the
+        // template's spelling, so a sibling member AWS re-spells would
+        // otherwise fail every revert of a drifted neighbour.
+        const escalated = unapplied.filter(
+          (path) =>
+            path.length === 1 &&
+            (context?.desiredFromAwsReadback === true ||
+              failsOnUnappliedUpdate(resourceType, path[0]!))
+        );
         if (escalated.length > 0) {
           throw new ProvisioningError(
             `Failed to update resource ${logicalId}: ${CC_SILENT_NOOP_TAG} Cloud Control reported success but ${escalated.map(formatUnappliedPath).join(', ')} still holds its previous value on AWS (go-to-k/cdkd#7099). Other changes in this update may have applied; the record keeps the previous values.`,

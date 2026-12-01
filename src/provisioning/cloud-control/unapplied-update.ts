@@ -14,7 +14,7 @@ import { accountKey } from '../policy-document-content.js';
  * never changed.
  *
  * Each named path is a warning that keeps the previous value in the record, or,
- * for a pair in {@link FAILS_ON_UNAPPLIED}, a failed update. This names the
+ * for a whole top-level key in {@link FAILS_ON_UNAPPLIED}, a failed update. This names the
  * top-level keys whose update did not apply, or, when only some members of an
  * object applied, the members that did not (go-to-k/cdkd#7504), judged
  * conservatively so an update that did apply can never be named:
@@ -131,7 +131,10 @@ function collectUnapplied(
 /**
  * `properties` with the PREVIOUS value put back at each named path, copying
  * only the objects on the way, so the record holds what AWS holds and the
- * next diff plans the change again.
+ * next diff plans the change again. The paths come from the cleaned bags the
+ * detector compared; the cleaning (null stripping, JSON stringifying, the
+ * secret-name substitution) never changes an object the detector descended
+ * into, so each path addresses the same member here.
  */
 export function withPreviousAtPaths(
   properties: Readonly<Record<string, unknown>>,

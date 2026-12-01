@@ -199,7 +199,9 @@ if ! grep -qF "\"RuleName\": \"${RULE_B}\"" <<<"$(cat "${DIFF_LOG}")" \
   echo "FAIL: Phase 3 diff does not plan the RuleName change to ${RULE_B} as the stack's only update (issue #7504)" >&2
   exit 1
 fi
-if grep -qF 'ReservoirSize' <<<"$(cat "${DIFF_LOG}")"; then
+# Only the SamplingRule row's own lines: the diff's other output (synth
+# warnings) is not cdkd's verdict.
+if grep -qF 'ReservoirSize' <<<"$(sed -n '/Rule (AWS::XRay::SamplingRule)/,/to create,/p' "${DIFF_LOG}")"; then
   cat "${DIFF_LOG}" >&2
   echo "FAIL: Phase 3 diff re-plans ReservoirSize, which applied (issue #7504)" >&2
   exit 1
@@ -214,6 +216,8 @@ if ! node "${LOCAL_DIST}" destroy "${STACK}" \
   echo "FAIL: destroy failed" >&2
   exit 1
 fi
+# X-Ray has no read-one-rule-by-name call; a delete answers
+# "Sampling rule does not exist" for an absent rule, and removes a leak.
 assert_gone "sampling rule ${RULE_A} still exists after destroy" \
   aws xray delete-sampling-rule --region "${REGION}" --rule-name "${RULE_A}"
 assert_gone "sampling rule ${RULE_B} exists after destroy" \
