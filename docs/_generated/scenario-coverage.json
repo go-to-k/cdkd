@@ -1357,6 +1357,11 @@
       "scenarios": []
     },
     {
+      "name": "dynamodb-globaltable-unsettled-index-insights",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "dynamodb-gsi-update",
       "annotated": false,
       "scenarios": []
@@ -4660,6 +4665,7 @@
     "dynamodb-fix-forward-orphan",
     "dynamodb-globaltable-implied-stream",
     "dynamodb-globaltable-replica-settings",
+    "dynamodb-globaltable-unsettled-index-insights",
     "dynamodb-gsi-update",
     "dynamodb-ondemand",
     "dynamodb-sse",

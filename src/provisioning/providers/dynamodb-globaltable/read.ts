@@ -34,7 +34,7 @@ import {
   TABLE_READ_PROVISIONED_KEY,
 } from './replica-shape.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
-import { writtenReplicaTags } from './read-support.js';
+import { readDeclaredReplicaIndexInsights, writtenReplicaTags } from './read-support.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
@@ -214,6 +214,15 @@ export async function readUnsettled(
   if (typeof live !== 'object' || live === null) return live;
   const out: Record<string, unknown> = { ...live };
   if (out['BillingMode'] === 'PAY_PER_REQUEST') delete out['WriteProvisionedThroughputSettings'];
+  // go-to-k/cdkd#7453: the replica index insights `readCurrentState` never reads.
+  if (names.has('Replicas') && Array.isArray(out['Replicas'])) {
+    out['Replicas'] = await readDeclaredReplicaIndexInsights.call(
+      this,
+      physicalId,
+      out['Replicas'],
+      [desiredProperties?.['Replicas'], recordedProperties?.['Replicas']]
+    );
+  }
   // Every unsettled value goes through the one projection (`projectNamed`):
   // a collection keyed by an identity (replicas, indexes, each replica's
   // indexes, attribute definitions) and every object member below it.

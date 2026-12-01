@@ -37,7 +37,7 @@ import {
   streamPolicyMatchesDeclared as policyMatchesDeclared,
 } from '../../dynamodb-stream-members.js';
 import { strictFor } from './projection.js';
-import { autoScalingResourceId, type DynamoDBScalableDimension } from './capacity.js';
+import { asRecord, autoScalingResourceId, type DynamoDBScalableDimension } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import {
   type ReadTag,
@@ -52,9 +52,10 @@ import { warnUnsettledMember } from '../../settle-after-own-write.js';
  * (which may be the local client or a per-region client returned by
  * `getRegionalClient`):
  *  - `ContributorInsightsSpecification` via `DescribeContributorInsights`
- *    (table-level; GSI overrides are NOT surfaced in v1 — they would
- *    require one call per GSI and a different CFn nesting under the
- *    `Replicas[].GlobalSecondaryIndexes[]` shape).
+ *    (table-level; the per-index overrides under
+ *    `Replicas[].GlobalSecondaryIndexes[]` cost one call per index and are
+ *    read only by `readUnsettled`, through
+ *    {@link readDeclaredReplicaIndexInsights}, go-to-k/cdkd#7453).
  *  - `PointInTimeRecoverySpecification` via `DescribeContinuousBackups`.
  *  - `KinesisStreamSpecification` via
  *    `DescribeKinesisStreamingDestination` (filtered to the local
@@ -478,6 +479,90 @@ export function writtenReplicaTags(
   if (!afterOwnWrite) return undefined;
   const written = takeTagWrite('AWS::DynamoDB::GlobalTable', replicaArn);
   return declaredReplica === undefined ? undefined : written;
+}
+
+/**
+ * go-to-k/cdkd#7453: each replica index's `ContributorInsightsSpecification`
+ * (`Replicas[].GlobalSecondaryIndexes[]`) read into a copy of `replicas`, for
+ * the indexes a `declaredSides` entry (the desired, then the recorded
+ * `Replicas`) declares it on. {@link readReplicaSubSpecs} reads the
+ * table-level block only, so without this the proof after a failed update
+ * compared a declared member `update()` writes against a read that never
+ * reports it, and `Replicas` never settled. Only `readUnsettled` calls it:
+ * one `DescribeContributorInsights` per declared index per replica, never on
+ * an ordinary deploy's capture. A not-found omits the member (the index or
+ * replica is being created or removed, which `unsettledInTransition`
+ * reports); any other failure throws, which keeps every unsettled name.
+ */
+export async function readDeclaredReplicaIndexInsights(
+  this: DynamoDBGlobalTableProvider,
+  tableName: string,
+  replicas: unknown[],
+  declaredSides: readonly unknown[]
+): Promise<unknown[]> {
+  const declared = new Map<string, Map<string, unknown>>();
+  for (const side of declaredSides) {
+    if (!Array.isArray(side)) continue;
+    for (const replica of side) {
+      const region = asRecord(replica)?.['Region'];
+      const indexes = asRecord(replica)?.['GlobalSecondaryIndexes'];
+      if (typeof region !== 'string' || !Array.isArray(indexes)) continue;
+      const byIndex = declared.get(region) ?? new Map<string, unknown>();
+      for (const index of indexes) {
+        const name = asRecord(index)?.['IndexName'];
+        const spec = asRecord(index)?.['ContributorInsightsSpecification'];
+        if (typeof name === 'string' && spec !== undefined && !byIndex.has(name)) {
+          byIndex.set(name, spec);
+        }
+      }
+      if (byIndex.size > 0) declared.set(region, byIndex);
+    }
+  }
+  if (declared.size === 0) return replicas;
+  const currentRegion = (await this.dynamoDBClient.config.region()) ?? '';
+  return Promise.all(
+    replicas.map(async (replica) => {
+      const entry = asRecord(replica);
+      const region = entry?.['Region'];
+      const byIndex = typeof region === 'string' ? declared.get(region) : undefined;
+      if (entry === undefined || typeof region !== 'string' || byIndex === undefined) {
+        return replica;
+      }
+      const client =
+        region === currentRegion ? this.dynamoDBClient : this.getRegionalClient(region);
+      const read = new Map<string, Record<string, unknown>>();
+      for (const [indexName, spec] of byIndex) {
+        try {
+          const ci = await client.send(
+            new DescribeContributorInsightsCommand({ TableName: tableName, IndexName: indexName })
+          );
+          const block = reverseMapReplicaContributorInsights(
+            ci.ContributorInsightsStatus,
+            ci.ContributorInsightsMode,
+            spec
+          );
+          if (block !== undefined) read.set(indexName, block);
+        } catch (err) {
+          if (!(err instanceof ResourceNotFoundException)) throw err;
+        }
+      }
+      if (read.size === 0) return replica;
+      const listed = Array.isArray(entry['GlobalSecondaryIndexes'])
+        ? (entry['GlobalSecondaryIndexes'] as unknown[])
+        : [];
+      const indexes = listed.map((index) => {
+        const name = asRecord(index)?.['IndexName'];
+        const block = typeof name === 'string' ? read.get(name) : undefined;
+        if (block === undefined) return index;
+        read.delete(name as string);
+        return { ...asRecord(index), ContributorInsightsSpecification: block };
+      });
+      for (const [indexName, block] of read) {
+        indexes.push({ IndexName: indexName, ContributorInsightsSpecification: block });
+      }
+      return { ...entry, GlobalSecondaryIndexes: indexes };
+    })
+  );
 }
 
 /**
