@@ -116,7 +116,12 @@ function priorState(): StackState {
 
 describe('DeployEngine - a rolled-back job definition update moves its readers (#7292)', () => {
   let provider: Record<string, ReturnType<typeof vi.fn>>;
-  let stateBackend: { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
+  let stateBackend: {
+    getState: ReturnType<typeof vi.fn>;
+    saveState: ReturnType<typeof vi.fn>;
+    readOwnStateWrite: ReturnType<typeof vi.fn>;
+    stackRef: ReturnType<typeof vi.fn>;
+  };
   let revision: number;
 
   beforeEach(() => {
@@ -139,6 +144,9 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
     stateBackend = {
       getState: vi.fn(() => Promise.resolve({ state: priorState(), etag: 'etag-old' })),
       saveState: vi.fn(() => Promise.resolve('etag-new')),
+      // go-to-k/cdkd#7523: a retried save finds this process's own write.
+      readOwnStateWrite: vi.fn(() => Promise.resolve({ kind: 'own', etag: 'etag-own' })),
+      stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     };
   });
 
@@ -206,6 +214,8 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
     });
     await expect(makeEngine().deploy(STACK, template(true))).rejects.toThrow();
     expect(failed).toBe(true);
+    // The retry ran (the rejected attempt is in the calls too).
+    expect(stateBackend.readOwnStateWrite).toHaveBeenCalledTimes(1);
     const saved = stateBackend.saveState.mock.calls.at(-1)![2] as StackState;
     expect(saved.resources['Jd']!.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
     expect(saved.outputs).toEqual({ JobDefinitionArn: `${BASE}:5`, JdArn: `${BASE}:5` });
