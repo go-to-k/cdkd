@@ -82,6 +82,20 @@ cleanup() {
     --region "${REGION}" --query 'DBClusterSnapshots[].DBClusterSnapshotIdentifier' --output text 2>/dev/null); do
     aws rds delete-db-cluster-snapshot --db-cluster-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1
   done
+  # A failed destroy can leave the member: delete it (no snapshot) and wait,
+  # or the global cluster cannot go.
+  for inst in $(aws rds describe-db-instances --filters "Name=db-cluster-id,Values=${CLUSTER}" --region "${REGION}" \
+    --query 'DBInstances[].DBInstanceIdentifier' --output text 2>/dev/null); do
+    aws rds delete-db-instance --db-instance-identifier "${inst}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
+  done
+  if aws rds describe-db-clusters --db-cluster-identifier "${CLUSTER}" --region "${REGION}" >/dev/null 2>&1; then
+    aws rds remove-from-global-cluster --global-cluster-identifier "${GLOBAL}" \
+      --db-cluster-identifier "$(aws rds describe-db-clusters --db-cluster-identifier "${CLUSTER}" --region "${REGION}" --query 'DBClusters[0].DBClusterArn' --output text 2>/dev/null)" \
+      --region "${REGION}" >/dev/null 2>&1
+    sleep 60
+    aws rds delete-db-cluster --db-cluster-identifier "${CLUSTER}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
+    aws rds wait db-cluster-deleted --db-cluster-identifier "${CLUSTER}" --region "${REGION}" >/dev/null 2>&1
+  fi
   aws rds delete-global-cluster --global-cluster-identifier "${GLOBAL}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -126,6 +140,7 @@ aws bedrock create-guardrail --name "${GUARDRAIL}" --blocked-input-messaging no 
   --automated-reasoning-policy-config "policies=${VERSION}" \
   --cross-region-config guardrailProfileIdentifier=us.guardrail.v1:0 --region "${REGION}" >/dev/null
 echo "    OK: policy version ${VERSION} published and referenced by a guardrail"
+VOLUME=$(record_field Volume '.physicalId')
 RESOURCE_ID=$(aws rds describe-db-clusters --db-cluster-identifier "${CLUSTER}" --region "${REGION}" \
   --query 'DBClusters[0].DbClusterResourceId' --output text)
 ACTIVE=$(aws rds describe-db-cluster-automated-backups --db-cluster-resource-id "${RESOURCE_ID}" --region "${REGION}" \
@@ -160,7 +175,8 @@ MODE=""
 for _ in $(seq 1 40); do
   MODE=$(aws cloudtrail lookup-events --region "${REGION}" --start-time "${START}" \
     --lookup-attributes AttributeKey=EventName,AttributeValue=DisassociateVolume \
-    --query 'Events[].CloudTrailEvent' --output text | jq -r '.requestParameters.disassociateMode // "none"' 2>/dev/null | head -1 || true)
+    --query 'Events[].CloudTrailEvent' --output text |
+    jq -r --arg v "${VOLUME}" 'select(.requestParameters.volumeId == $v) | .requestParameters.disassociateMode // "none"' 2>/dev/null | head -1 || true)
   [ -n "${MODE}" ] && break
   sleep 30
 done

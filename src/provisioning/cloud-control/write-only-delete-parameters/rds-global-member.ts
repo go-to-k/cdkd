@@ -1,6 +1,9 @@
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { isThrottlingError, isTransientServerError } from '../../../deployment/retryable-errors.js';
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * go-to-k/cdkd#7547: the global cluster an `AWS::RDS::DBCluster` belongs to,
@@ -28,19 +31,27 @@ export async function liveGlobalClusterOf(input: {
   const { region, physicalId, logicalId, logger } = input;
   const { RDSClient, DescribeGlobalClustersCommand } = await import('@aws-sdk/client-rds');
   const client = new RDSClient({ ...ambientClientDefaults(), region });
-  const suffix = `:cluster:${physicalId}`;
+  // This region's cluster of that name only: a member list holds every
+  // region's ARN, and RDS cluster ids are case-insensitive.
+  const ownArn = new RegExp(
+    `^arn:[^:]+:rds:${region}:[^:]*:cluster:${escapeRegExp(physicalId)}$`,
+    'i'
+  );
   try {
     let marker: string | undefined;
     do {
       const page = await client.send(new DescribeGlobalClustersCommand({ Marker: marker }));
       for (const global of page.GlobalClusters ?? []) {
-        const member = global.GlobalClusterMembers?.some((m) => m.DBClusterArn?.endsWith(suffix));
+        const member = global.GlobalClusterMembers?.some((m) => ownArn.test(m.DBClusterArn ?? ''));
         if (member && global.GlobalClusterIdentifier) return global.GlobalClusterIdentifier;
       }
       marker = page.Marker;
     } while (marker);
     return null;
   } catch (error) {
+    // A throttle or a 5xx is retried, never read as "unreadable": falling
+    // back to Cloud Control removes the backups the template keeps.
+    if (isThrottlingError(error) || isTransientServerError(error)) throw error;
     logger.warn(
       safeMsg`Could not read which global cluster ${logicalId} belongs to ` +
         safeMsg`(${describeAwsFailure(error).summary}), so its declared DeleteAutomatedBackups ` +

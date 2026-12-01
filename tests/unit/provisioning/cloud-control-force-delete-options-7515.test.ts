@@ -83,6 +83,7 @@ vi.mock('@aws-sdk/client-imagebuilder', () => ({
   ImagebuilderClient: fakeClient('imagebuilder'),
   StartResourceStateUpdateCommand: fakeCommand('StartResourceStateUpdateCommand'),
   GetImageCommand: fakeCommand('GetImageCommand'),
+  GetLifecycleExecutionCommand: fakeCommand('GetLifecycleExecutionCommand'),
 }));
 vi.mock('@aws-sdk/client-ec2', () => ({
   EC2Client: fakeClient('ec2'),
@@ -480,6 +481,42 @@ describe('CloudControlProvider.delete: force / skip-in-use delete options (#7515
       await vi.advanceTimersByTimeAsync(120_000);
       expect(await pending).toBe('resolved');
       expect(reads).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an Image Builder lifecycle execution that FAILED fails the delete (record kept)', async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        const name = cmd.constructor.name;
+        if (name === 'StartResourceStateUpdateCommand') {
+          return Promise.resolve({ lifecycleExecutionId: 'lce-1' });
+        }
+        if (name === 'GetLifecycleExecutionCommand') {
+          reads++;
+          return Promise.resolve({
+            lifecycleExecution: { state: { status: reads === 1 ? 'IN_PROGRESS' : 'FAILED' } },
+          });
+        }
+        return Promise.resolve({ image: { state: { status: 'AVAILABLE' } } });
+      });
+      const pending = provider
+        .delete(
+          'Res',
+          'arn:aws:imagebuilder:us-east-1:123456789012:image/r/1.0.0/1',
+          'AWS::ImageBuilder::Image',
+          { DeletionSettings: { ExecutionRole: 'arn:aws:iam::123456789012:role/r' } },
+          { expectedRegion: 'us-east-1' }
+        )
+        .then(
+          () => 'resolved',
+          (error: unknown) => error
+        );
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await pending).toBeInstanceOf(ProvisioningError);
     } finally {
       vi.useRealTimers();
     }

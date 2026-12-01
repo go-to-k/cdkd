@@ -115,6 +115,28 @@ describe('CloudControlProvider.delete: RDS global member with DeleteAutomatedBac
     expect(delegateDelete.mock.calls[0]![3]).toEqual({ DeleteAutomatedBackups: 'false' });
   });
 
+  it('a same-named member in another region is not this cluster', async () => {
+    mockRdsSend.mockResolvedValue({
+      GlobalClusters: [
+        {
+          GlobalClusterIdentifier: 'gc-west',
+          GlobalClusterMembers: [{ DBClusterArn: `arn:aws:rds:us-west-2:123456789012:cluster:${ID}` }],
+        },
+      ],
+    });
+    await provider.delete('Cluster', ID, TYPE, { GlobalClusterIdentifier: UNRESOLVED, DeleteAutomatedBackups: false }, deletePolicy);
+    expect(delegateDelete.mock.calls[0]![3]).toEqual({ DeleteAutomatedBackups: false });
+  });
+
+  it('a throttled read fails the delete instead of falling back to Cloud Control', async () => {
+    mockRdsSend.mockRejectedValue(Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }));
+    await expect(
+      provider.delete('Cluster', ID, TYPE, { GlobalClusterIdentifier: UNRESOLVED, DeleteAutomatedBackups: false }, deletePolicy)
+    ).rejects.toThrow();
+    expect(delegateDelete).not.toHaveBeenCalled();
+    expect(mockCloudControlSend.mock.calls.filter((c) => c[0]?.constructor?.name === 'DeleteResourceCommand')).toHaveLength(0);
+  });
+
   it('an unreadable membership keeps the Cloud Control delete (as before)', async () => {
     mockRdsSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
     await provider.delete(

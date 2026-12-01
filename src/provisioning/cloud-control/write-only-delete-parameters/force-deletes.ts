@@ -1,7 +1,7 @@
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
-import { deleteThenWaitGone, statusOrGone } from './direct-delete-wait.js';
+import { deleteThenWaitGone, isNamed, statusOrGone } from './direct-delete-wait.js';
 
 /**
  * go-to-k/cdkd#7515: the force / skip-in-use delete options Cloud Control
@@ -369,8 +369,17 @@ export const workspacesVolumeAssociationForceDisassociate: DirectDelete = {
     const client = new WorkspacesInstancesClient({ ...ambientClientDefaults(), region });
     const ec2 = new EC2Client({ ...ambientClientDefaults(), region });
     try {
-      const instance = await client.send(new GetWorkspaceInstanceCommand({ WorkspaceInstanceId }));
-      const ec2InstanceId = instance.EC2ManagedInstance?.InstanceId;
+      // An instance already gone holds no attachment: the volume read below
+      // then decides, matching any instance.
+      let ec2InstanceId: string | undefined;
+      try {
+        const instance = await client.send(
+          new GetWorkspaceInstanceCommand({ WorkspaceInstanceId })
+        );
+        ec2InstanceId = instance.EC2ManagedInstance?.InstanceId;
+      } catch (error) {
+        if (!isNamed(error, 'ResourceNotFoundException')) throw error;
+      }
       await deleteThenWaitGone({
         what: `WorkSpaces volume association ${physicalId}`,
         resourceType: 'AWS::WorkspacesInstances::VolumeAssociation',
@@ -429,32 +438,50 @@ export const imageBuilderImageDeletionSettings: DirectDelete = {
   applies: (properties) => deletionExecutionRole(properties) !== undefined,
   run: async ({ region, physicalId, properties, logger }) => {
     const executionRole = deletionExecutionRole(properties)!;
-    const { ImagebuilderClient, StartResourceStateUpdateCommand, GetImageCommand } =
-      await import('@aws-sdk/client-imagebuilder');
+    const {
+      ImagebuilderClient,
+      StartResourceStateUpdateCommand,
+      GetImageCommand,
+      GetLifecycleExecutionCommand,
+    } = await import('@aws-sdk/client-imagebuilder');
     const client = new ImagebuilderClient({ ...ambientClientDefaults(), region });
+    let executionId: string | undefined;
     try {
       await deleteThenWaitGone({
         what: `Image Builder image ${physicalId}`,
         resourceType: 'AWS::ImageBuilder::Image',
         logger,
-        remove: () =>
-          client.send(
+        remove: async () => {
+          const response = await client.send(
             new StartResourceStateUpdateCommand({
               resourceArn: physicalId,
               state: { status: 'DELETED' },
               executionRole,
               includeResources: { amis: true, snapshots: true, containers: true },
             })
-          ),
-        status: () =>
-          statusOrGone(async () => {
+          );
+          executionId = response.lifecycleExecutionId;
+        },
+        status: async () => {
+          // The lifecycle execution is what says the delete failed: a failed
+          // or cancelled one leaves the image AVAILABLE for good, which must
+          // fail the delete and keep the record, never time out as success.
+          if (executionId !== undefined) {
+            const execution = await client.send(
+              new GetLifecycleExecutionCommand({ lifecycleExecutionId: executionId })
+            );
+            const state = execution.lifecycleExecution?.state?.status;
+            if (state === 'FAILED' || state === 'CANCELLED') return 'DELETE_FAILED';
+          }
+          return statusOrGone(async () => {
             const response = await client.send(
               new GetImageCommand({ imageBuildVersionArn: physicalId })
             );
             const status = response.image?.state?.status;
             if (status === 'DELETED') return undefined;
             return { status: status === 'AVAILABLE' ? 'AVAILABLE_PENDING_DELETE' : status };
-          }, ['ResourceNotFoundException']),
+          }, ['ResourceNotFoundException']);
+        },
       });
     } finally {
       client.destroy();
