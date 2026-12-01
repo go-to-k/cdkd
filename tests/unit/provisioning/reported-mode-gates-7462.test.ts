@@ -231,17 +231,28 @@ function readPathDiscriminators(): { found: Discriminator[]; gates: string[]; he
     const accesses = [...text.matchAll(/[\w.\]\[']+\?\.\s*([A-Za-z]*Mode)\b(?!\s*\()/g)].map((m) =>
       m[0].replace(/\s+/g, '')
     );
-    if (accesses.length === 0) continue;
-    const variables = [...text.matchAll(/const\s+(\w+)\s*=\s*[\w.\]\[']+\?\.\s*[A-Za-z]*Mode\b\s*;/g)].map(
-      (m) => m[1]!
-    );
+    // A variable bound to one: `const|let|var v = ...?.XMode` (a `?? fallback`
+    // allowed), or destructured from a response block, `{ XMode: v } = ...`.
+    const variables = [
+      ...text.matchAll(
+        /(?:const|let|var)\s+(\w+)\s*=\s*[\w.\]\[']+\?\.\s*[A-Za-z]*Mode\b\s*(?:\?\?[^;\n]*)?;/g
+      ),
+    ].map((m) => m[1]!);
+    for (const m of text.matchAll(/(?:const|let|var)\s*\{([^}]*)\}\s*=\s*[^;\n]*/g)) {
+      for (const entry of m[1]!.matchAll(/\b([A-Za-z]*Mode)\b\s*(?::\s*(\w+))?/g)) {
+        variables.push(entry[2] ?? entry[1]!);
+      }
+    }
+    if (accesses.length === 0 && variables.length === 0) continue;
     const spellings = [...new Set([...accesses, ...variables])];
     found.push({ file, spellings });
     const escaped = spellings.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     const subject = `(?:${escaped.join('|')})`;
     const literal = `'[^']*'`;
+    // A comparison either way round, or a `switch` on one (its `case` literals).
     const comparison = new RegExp(
-      `(?:${subject}\\s*[!=]==?\\s*${literal})|(?:${literal}\\s*[!=]==?\\s*${subject})`,
+      `(?:${subject}\\s*[!=]==?\\s*${literal})|(?:${literal}\\s*[!=]==?\\s*${subject})` +
+        `|(?:switch\\s*\\(\\s*${subject}\\s*\\))`,
       'g'
     );
     text.split('\n').forEach((line, i) => {

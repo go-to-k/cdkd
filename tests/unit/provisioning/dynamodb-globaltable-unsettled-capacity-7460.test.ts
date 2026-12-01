@@ -679,6 +679,27 @@ describe('GlobalTable provisioned capacity drift (go-to-k/cdkd#7462)', () => {
       expect(drifts.map((d) => d.path)).toContain('BillingMode');
     });
 
+    // S2: a record without `observedProperties` compares against its
+    // template. One declaring write capacity but no mode is created on
+    // demand, and its populated write block is no pre-fix readback.
+    it('keeps a template baseline with a write block and no mode on demand: no mode drift, no flip on revert', async () => {
+      const template = structuredClone(RECORD);
+      delete template['BillingMode'];
+      const onDemand = await read({ onDemand: true });
+      const pair = await provider.canonicalizeDriftPair(TYPE, template, onDemand, template);
+      expect(pair.baseline['BillingMode']).toBe('PAY_PER_REQUEST');
+      const drifts = calculateResourceDrift(pair.baseline, pair.aws, {
+        ignorePaths: provider.getDriftUnknownPaths(TYPE, template),
+        unorderedPaths: provider.getDriftUnorderedPaths(TYPE),
+        resourceType: TYPE,
+      });
+      expect(drifts.map((d) => d.path)).not.toContain('BillingMode');
+      serve({ onDemand: true });
+      mockSend.mockClear();
+      await provider.update('T', TABLE, TYPE, pair.baseline, onDemand);
+      expect(updates().filter((u) => u['BillingMode'] !== undefined)).toEqual([]);
+    });
+
     // M1: `SeedCapacity` is write-only; no read returns it.
     it('reports no drift for an untouched table declaring SeedCapacity, against a pre-fix baseline', async () => {
       const seeded = structuredClone(RECORD);

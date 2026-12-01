@@ -157,12 +157,15 @@ function completeIndexList(
  * index or replica index capacity. Compared as is against the read-back that
  * now holds them, every untouched provisioned table would drift.
  *
- * The mode: that read-back always wrote `WriteProvisionedThroughputSettings`
- * and wrote `BillingMode` whenever AWS reported one, so a baseline holding
- * the first without the second recorded a table AWS reported no mode for: a
- * PROVISIONED one, whatever the template or the live table now say. It takes
- * `PROVISIONED`. Any other baseline without a mode (a template bag, which
- * declares none) takes the declared mode, else the read-back's. `drift
+ * The mode: that read-back always wrote `WriteProvisionedThroughputSettings`,
+ * as `{}` for a table AWS reported no mode for, and wrote `BillingMode`
+ * whenever AWS reported one, so a baseline holding an EMPTY write block
+ * without a mode recorded a PROVISIONED table, whatever the template or the
+ * live table now say. It takes `PROVISIONED`. Any other baseline without a
+ * mode takes the declared mode, else the read-back's: a template bag (the
+ * baseline of a record without `observedProperties`) may declare a populated
+ * write block and no mode, which cdkd creates on demand (go-to-k/cdkd#7471
+ * review). `drift
  * --revert` sends this baseline, and `update()` reads a bag without a mode as
  * on-demand and drops its capacity.
  *
@@ -209,7 +212,7 @@ export function completeCapacityBaseline(
     out[key] = value;
   };
   if (baseline['BillingMode'] === undefined) {
-    if (Object.hasOwn(baseline, WRITE_SETTINGS)) {
+    if (Object.hasOwn(baseline, WRITE_SETTINGS) && lacks(baseline[WRITE_SETTINGS])) {
       set('BillingMode', 'PROVISIONED');
     } else if (typeof aws['BillingMode'] === 'string') {
       set(
