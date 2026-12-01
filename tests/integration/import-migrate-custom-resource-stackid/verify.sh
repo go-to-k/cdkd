@@ -318,7 +318,7 @@ echo "[verify] step 7: cdkd destroy --force"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/state-before-destroy.json" --region "${REGION}" >/dev/null
 (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
 for bucket in "${BUCKET_U}" "${BUCKET_D}"; do
-  LEFT="$(queue_configs "${bucket}")"
+  LEFT="$(queue_configs "${bucket}")" || { FAILS+=("step 7: could not read ${bucket}'s notification configuration"); continue; }
   if [ "${LEFT}" != "0" ]; then
     FAILS+=("step 7: #7411: ${bucket} still holds queue configuration(s) after cdkd destroy: ${LEFT}")
   else

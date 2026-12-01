@@ -321,6 +321,87 @@ describe('cdkd import records customResourceStackId (go-to-k/cdkd#7411)', () => 
     }
   });
 
+  it("a grandchild's custom resource records the GRANDCHILD stack's ARN, under P~Child~Grand", async () => {
+    const GRAND_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:stack/Src-Child-Grand-Y/33333333-cccc';
+    const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7411-grand-'));
+    try {
+      const childPath = join(dir, 'Child.nested.template.json');
+      const grandPath = join(dir, 'Grand.nested.template.json');
+      writeFileSync(
+        childPath,
+        JSON.stringify({
+          Resources: {
+            Grand: {
+              Type: 'AWS::CloudFormation::Stack',
+              Properties: { TemplateURL: 'g' },
+              // How a grandchild's template is found: relative to the child's.
+              Metadata: { 'aws:asset:path': 'Grand.nested.template.json' },
+            },
+          },
+        })
+      );
+      writeFileSync(
+        grandPath,
+        JSON.stringify({
+          Resources: {
+            GrandNotifications: {
+              Type: 'Custom::S3BucketNotifications',
+              Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h' },
+            },
+          },
+        })
+      );
+      const tmpl = template({
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'u' } },
+      });
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo('P', tmpl),
+            nestedTemplates: { Child: childPath },
+          },
+        ],
+      });
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'Src',
+        physicalId: 'Src',
+        stackId: ROOT_ARN,
+        resources: new Map([['Child', CHILD_ARN]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: CHILD_ARN,
+              physicalId: CHILD_ARN,
+              stackId: CHILD_ARN,
+              resources: new Map([['Grand', GRAND_ARN]]),
+              nested: new Map([
+                [
+                  'Grand',
+                  {
+                    stackName: GRAND_ARN,
+                    physicalId: GRAND_ARN,
+                    stackId: GRAND_ARN,
+                    resources: new Map([['GrandNotifications', 'cfn-grand-notifications']]),
+                    nested: new Map(),
+                  },
+                ],
+              ]),
+            },
+          ],
+        ]),
+      });
+
+      await runImport(['P', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+      const grand = savedResources('P~Child~Grand');
+      expect(grand['GrandNotifications']!.physicalId).toBe('cfn-grand-notifications');
+      expect(grand['GrandNotifications']!.customResourceStackId).toBe(GRAND_ARN);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('a plain import records none, even right after a migration in the same process', async () => {
     mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', template(rootResources()))] });
     mockGetCfnResourceTree.mockResolvedValue({
