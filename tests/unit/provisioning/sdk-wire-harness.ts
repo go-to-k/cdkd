@@ -5,6 +5,11 @@ import { MEMBER_RENAMES, type TypeRenames } from './sdk-wire-member-renames.js';
 import { CALL_ROOTS, type CommandRoot } from './sdk-wire-call-roots.js';
 import { SDK_UNMODELLED_NESTED_PATHS } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
 import { describeRevertReadback } from './sdk-wire-revert-readback.js';
+import {
+  REMOVAL_LEDGER_FILE,
+  REMOVAL_RESETS,
+  unrecordedRemovalMessage,
+} from './sdk-wire-removal-resets.js';
 
 /**
  * The differential wire harness behind `sdk-wire-coverage.test.ts` (#3723).
@@ -824,6 +829,13 @@ export interface ProbeResult {
   usedRenames: Set<string>;
   /** Commands a traced probe saw sent more than once with no root. */
   repeated: Set<string>;
+  /**
+   * Top-level properties whose `update-remove` probe is NOT silent: removing
+   * one from the template makes `update()` send something it would not send
+   * had the previous bag lacked it (a reset). Each needs a measurement
+   * (`sdk-wire-removal-resets.ts`).
+   */
+  removalResets: string[];
 }
 
 /**
@@ -922,6 +934,7 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   const wrongMembers: Record<string, string> = {};
   const usedRenames = new Set<string>();
   const repeated = new Set<string>();
+  const removalResets: string[] = [];
   // Through `traceLanding`, the seam sdk-wire-tracer.test.ts pins.
   const trace = (label: string, path: Path, alt: Bag, from: Outcome, to: Outcome): void => {
     const { wrong, used } = traceLanding(
@@ -961,13 +974,16 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
           await record(update(c.bag, reduced)),
           await record(update(reduced, reduced))
         ) || updateThrew;
-      updateThrew =
-        compare(
-          'update-remove',
-          label,
-          await record(update(reduced, c.bag)),
-          await record(update(reduced, reduced))
-        ) || updateThrew;
+      const removed = await record(update(reduced, c.bag));
+      const kept = await record(update(reduced, reduced));
+      const removeThrew = compare('update-remove', label, removed, kept);
+      updateThrew = removeThrew || updateThrew;
+      // A top-level removal the wire SEES: update() sends something (a reset
+      // value, a Delete* / Disable* call, a full-replace call without the
+      // property) only because the previous bag carried it.
+      if (!removed.threw && !kept.threw && path.length === 1 && removed.wire !== kept.wire) {
+        removalResets.push(label);
+      }
     }
     const isLeaf = paths(parentOf(c.bag, [...path, ''])).length === 0;
     const leaf = parentOf(c.bag, path)[path[path.length - 1]!];
@@ -1011,7 +1027,7 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
       }
     }
   }
-  return { silent, removalThrows, messages, wrongMembers, usedRenames, repeated };
+  return { silent, removalThrows, messages, wrongMembers, usedRenames, repeated, removalResets };
 }
 
 // --- Cases and the suite that runs them ---------------------------------------
@@ -1214,6 +1230,7 @@ export function describeWireCases(cases: TypeCase[]): void {
     const callRoots = CALL_ROOTS[t.resourceType] ?? {};
     const usedRenames = new Set<string>();
     const repeatedSeen = new Set<string>();
+    const resetsSeen = new Set<string>();
     let bagsProbed = 0;
     it('its bags carry every handledProperties entry not exempted', () => {
       const handled = [...(t.provider().handledProperties?.get(t.resourceType) ?? [])].sort();
@@ -1333,6 +1350,12 @@ export function describeWireCases(cases: TypeCase[]): void {
       for (const r of rest.usedRenames) usedRenames.add(r);
       for (const r of rest.repeated) repeatedSeen.add(r);
       bagsProbed++;
+      // A removal update() answers by SENDING something must cite what
+      // CloudFormation does on the same removal (#7506).
+      const ledger = REMOVAL_RESETS[t.resourceType] ?? {};
+      for (const key of rest.removalResets) resetsSeen.add(key);
+      const unrecorded = rest.removalResets.filter((key) => !Object.hasOwn(ledger, key));
+      expect(unrecorded, unrecordedRemovalMessage(t.resourceType, unrecorded)).toEqual([]);
       // A varied value must land in its own member (or an accepted rename):
       // probe label -> the members it landed in instead.
       expect(wrongMembers, 'landed in another member; see sdk-wire-member-renames.ts').toEqual({});
@@ -1402,6 +1425,20 @@ export function describeWireCases(cases: TypeCase[]): void {
     it('declares roots or a reason for every repeated command', (ctx) => {
       if (bagsProbed < t.bags.length) ctx.skip();
       expect([...repeatedSeen].sort()).toEqual(Object.keys(callRoots.repeated ?? {}).sort());
+    });
+
+    // After the bag probes: a row whose removal no bag sees reset any more
+    // (a KEEP fix, or the property left the bags) is stale, and staying
+    // listed it would excuse a later reset of that property unmeasured.
+    it('lists in the removal-reset ledger only removals that still send something', (ctx) => {
+      if (bagsProbed < t.bags.length) ctx.skip();
+      const rows = Object.keys(REMOVAL_RESETS[t.resourceType] ?? {});
+      const stale = rows.filter((key) => !resetsSeen.has(key));
+      expect(
+        stale,
+        `${t.resourceType}: removing these no longer makes update() send anything; ` +
+          `delete their rows from ${REMOVAL_LEDGER_FILE} and lower MAX_UNMEASURED for each UNMEASURED one`
+      ).toEqual([]);
     });
 
     describeRevertReadback(t);
