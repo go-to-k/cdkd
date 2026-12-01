@@ -11691,6 +11691,7 @@
         "drift-verbatim-readback",
         "dynamodb-globaltable",
         "dynamodb-stream-filter",
+        "ecr-scanning",
         "ecs-cluster-capacity-settings",
         "ecs-service-circuit-breaker-rollback",
         "emr-instance-fleets",
@@ -11906,6 +11907,9 @@
         ],
         "dynamodb-stream-filter": [
           "l2"
+        ],
+        "ecr-scanning": [
+          "l1"
         ],
         "ecs-cluster-capacity-settings": [
           "l1"

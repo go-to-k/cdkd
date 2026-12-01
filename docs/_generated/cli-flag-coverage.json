@@ -2902,6 +2902,7 @@
         "dynamodb-gsi-update",
         "ec2-eip-instance-association",
         "ec2-instance-fanout",
+        "ecr-scanning",
         "ecs-cluster-capacity-settings",
         "ecs-gateway-role-propagation",
         "elasticache-replicationgroup-getatt",
