@@ -9699,7 +9699,8 @@
         "custom-resource-noecho-nested",
         "lambda",
         "lambda-layer-version-update",
-        "local-invoke-layers"
+        "local-invoke-layers",
+        "rollback-inplace-revert-order"
       ],
       "signals": {
         "custom-resource-noecho-nested": [
@@ -9713,6 +9714,9 @@
           "l2"
         ],
         "local-invoke-layers": [
+          "l2"
+        ],
+        "rollback-inplace-revert-order": [
           "l2"
         ]
       }
@@ -10370,6 +10374,7 @@
     {
       "resourceType": "AWS::RDS::DBInstance",
       "integs": [
+        "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "no-wait-getatt-rds-endpoint",
         "rds-aurora",
@@ -10386,6 +10391,10 @@
         "replace-snapshot-failed-rollback"
       ],
       "signals": {
+        "final-snapshot-delete-parameters": [
+          "l1",
+          "literal"
+        ],
         "getatt-rds-docdb-attributes": [
           "l1",
           "literal"
@@ -11275,6 +11284,7 @@
         "replacement-rename-onto-holder",
         "retain-orphan-redeploy",
         "role-arn-default-region",
+        "rollback-inplace-revert-order",
         "s3-lifecycle",
         "scheduled-task",
         "schema-v10-to-v11-migration",
@@ -11463,6 +11473,9 @@
           "literal"
         ],
         "role-arn-default-region": [
+          "l2"
+        ],
+        "rollback-inplace-revert-order": [
           "l2"
         ],
         "s3-lifecycle": [
@@ -12984,6 +12997,7 @@
         "drift-rotation-schedule-revert",
         "drift-verbatim-readback",
         "event-driven",
+        "final-snapshot-delete-parameters",
         "full-stack-demo",
         "iam-access-key",
         "import-secret-observed",
@@ -13042,6 +13056,10 @@
         ],
         "event-driven": [
           "l2"
+        ],
+        "final-snapshot-delete-parameters": [
+          "l1",
+          "literal"
         ],
         "full-stack-demo": [
           "l2"
@@ -13383,6 +13401,7 @@
     "AWS::ELBv2::LoadBalancer",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
+    "AWS::ElastiCache::ServerlessCache",
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::EventSchemas::Discoverer",
     "AWS::Events::ApiDestination",
@@ -13412,6 +13431,8 @@
     "AWS::Logs::SubscriptionFilter",
     "AWS::MSK::ClusterPolicy",
     "AWS::MSK::ServerlessCluster",
+    "AWS::MemoryDB::Cluster",
+    "AWS::MemoryDB::SubnetGroup",
     "AWS::Neptune::DBClusterParameterGroup",
     "AWS::Neptune::DBParameterGroup",
     "AWS::NeptuneGraph::Graph",

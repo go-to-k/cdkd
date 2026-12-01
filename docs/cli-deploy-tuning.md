@@ -121,7 +121,7 @@ the two.
 | `AWS::CloudFormation::CustomResource` | 1 hour |
 | `AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable` | 30 minutes; 75 minutes for an update |
 | `AWS::RDS::DBCluster` | 60 minutes; 90 minutes for an update |
-| Slow types such as `AWS::OpenSearchService::Domain`, and Redshift and ElastiCache clusters | 60 minutes |
+| Slow types such as `AWS::OpenSearchService::Domain`, and Redshift, ElastiCache and MemoryDB clusters | 60 minutes |
 
 The minimums exist for these reasons:
 

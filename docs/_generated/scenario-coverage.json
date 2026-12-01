@@ -1674,6 +1674,11 @@
       "scenarios": []
     },
     {
+      "name": "final-snapshot-delete-parameters",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "firehose-iceberg-destination",
       "annotated": false,
       "scenarios": []
@@ -4773,6 +4778,7 @@
     "export-nested-stack",
     "fallback-recreate-children",
     "fifo-sqs-event-source",
+    "final-snapshot-delete-parameters",
     "firehose-iceberg-destination",
     "firehose-msk-source",
     "foreign-holder-creates",

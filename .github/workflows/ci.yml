@@ -572,6 +572,52 @@ jobs:
           done
           [ "${stale}" -eq 0 ]
 
+  # The TLA+ models in specs/tla/ (README there). Three steps: TLC over every
+  # config whose invariants hold on main; the lock trace harness, which runs
+  # the REAL LockManager / state-save code against an in-memory conditional S3
+  # and records each interleaving; and TLC again, checking every recorded trace
+  # is a behavior of CdkdLock -- so code that drifts from the model reds here.
+  #
+  # Unfiltered on purpose: the traces exercise everything the lock and state
+  # paths import (state backend, error classifiers, logger plumbing), so a
+  # path filter on the modelled files would miss drift arriving through a
+  # dependency. A few minutes, in parallel with check-build-test.
+  #
+  # The bug-reproducing configs (`run.sh bugs`) are NOT run: each reports a
+  # violation until its fix merges.
+  tla-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1
+        with:
+          node-version: "24"
+          cache: true
+          run-install: false
+
+      - run: vp install --frozen-lockfile
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # tla2tools.jar is pinned by version AND sha256 in run.sh.
+      - name: model-check the configs whose invariants hold on main
+        run: specs/tla/run.sh ci
+
+      - name: record lock traces from the real code
+        env:
+          CDKD_TLA_TRACE_DIR: ${{ runner.temp }}/tla-traces
+        run: vp test run tests/unit/state/lock-trace.test.ts
+
+      - name: every recorded trace is a behavior of CdkdLock
+        run: specs/tla/run.sh trace "${RUNNER_TEMP}/tla-traces"
+
   # The only name THIS workflow contributes to the `main` branch ruleset's
   # required checks — the ruleset also names `pr-content`, `check`,
   # `prefix-scope`, `English-only (pull request)` and docs-deploy's `build`,
@@ -619,9 +665,16 @@ jobs:
   ci-ok:
     if: always()
     needs:
-      [check-build-test, unit-tests, runtime-compat, windows-env-precedence, release-pr-not-stale]
+      [
+        check-build-test,
+        unit-tests,
+        runtime-compat,
+        windows-env-precedence,
+        release-pr-not-stale,
+        tla-models,
+      ]
     runs-on: ubuntu-latest
-    # observed at least 5 s -- a shell loop over five strings.
+    # observed at least 5 s -- a shell loop over six strings.
     timeout-minutes: 10
     permissions: {}
     env:
@@ -632,7 +685,7 @@ jobs:
       # Must equal the length of `needs:` above. Both halves are read out of
       # this file by tests/unit/scripts/ci-ok-gate.test.ts, which also asserts
       # `needs:` covers every other job — so this cannot drift silently.
-      EXPECTED_UPSTREAM: '5'
+      EXPECTED_UPSTREAM: '6'
     steps:
       - name: every upstream job succeeded or was skipped
         run: |

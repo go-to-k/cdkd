@@ -58,6 +58,7 @@ import {
   REVERT_READBACK_EXEMPT,
 } from './sdk-wire-revert-readback-allowed.js';
 import { READBACK_ARMS } from './sdk-wire-revert-readback-arms.js';
+import { MAX_UNMEASURED, REMOVAL_RESETS, UNMEASURED } from './sdk-wire-removal-resets.js';
 
 // Every client class a covered provider reaches, wrapped so each instance
 // (shared or provider-built) is captured. A `vi.mock` factory is hoisted, so
@@ -1008,6 +1009,34 @@ describe('the read-back revert check ledger (#7025)', () => {
       expect(cased.has(type) && !(type in REVERT_READBACK_EXEMPT), key).toBe(true);
       expect(why.trim(), key).not.toBe('');
     }
+  });
+});
+
+describe('the removal-reset ledger (#7506)', () => {
+  // `describeWireCases` checks each type's rows against its probes; a row of
+  // a type no suite probes would never be checked.
+  const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
+
+  it('lists only probed types, each row citing an issue or the legacy marker', () => {
+    for (const [type, rows] of Object.entries(REMOVAL_RESETS)) {
+      expect(cased.has(type), type).toBe(true);
+      expect(Object.keys(rows).length, type).toBeGreaterThan(0);
+      for (const [key, evidence] of Object.entries(rows)) {
+        expect(evidence, `${type}.${key}`).toMatch(new RegExp(`^(#[1-9]\\d*|${UNMEASURED})$`));
+      }
+    }
+  });
+
+  it('holds exactly MAX_UNMEASURED legacy rows: a new removal reset cites its measurement', () => {
+    const unmeasured = Object.values(REMOVAL_RESETS)
+      .flatMap((rows) => Object.values(rows))
+      .filter((evidence) => evidence === UNMEASURED).length;
+    expect(
+      unmeasured,
+      `${unmeasured} rows of sdk-wire-removal-resets.ts are UNMEASURED where MAX_UNMEASURED is ${MAX_UNMEASURED}. ` +
+        "A new row cites the issue carrying its CloudFormation A/B ('#<n>', the method of go-to-k/cdkd#5004), " +
+        'never UNMEASURED; after measuring or deleting a legacy row, lower MAX_UNMEASURED to match.'
+    ).toBe(MAX_UNMEASURED);
   });
 });
 

@@ -27,6 +27,12 @@
           },
           {
             "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/tla-sync-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking tla-sync marker..."
+          },
+          {
+            "type": "command",
             "command": "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/bughunt-clean-gate.sh",
             "timeout": 10,
             "statusMessage": "Checking for un-destroyed bug-hunt resources..."
