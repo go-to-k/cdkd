@@ -68,24 +68,79 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
     }
   });
 
+  /**
+   * Per forwarded row: records that declare the parameter (the direct delete
+   * runs) and records that do not, or declare the service default (the Cloud
+   * Control delete, no extra call). A new forwarded row must add its entry.
+   */
+  const FORWARDED_CASES: Record<
+    string,
+    { declared: Record<string, unknown>[]; undeclared: Record<string, unknown>[] }
+  > = {
+    'AWS::Athena::WorkGroup RecursiveDeleteOption': {
+      declared: [{ RecursiveDeleteOption: true }, { RecursiveDeleteOption: 'true' }],
+      undeclared: [
+        { RecursiveDeleteOption: false },
+        { RecursiveDeleteOption: 'false' },
+        { RecursiveDeleteOption: '{{resolve:ssm:/p}}' },
+      ],
+    },
+    // #7515: only `false` departs from AWS's default (delete them).
+    'AWS::RDS::DBInstance DeleteAutomatedBackups': {
+      declared: [{ DeleteAutomatedBackups: false }, { DeleteAutomatedBackups: 'false' }],
+      undeclared: [{ DeleteAutomatedBackups: true }, { DeleteAutomatedBackups: 'true' }],
+    },
+    ...Object.fromEntries(
+      [
+        'AWS::ElastiCache::ServerlessCache',
+        'AWS::MemoryDB::Cluster',
+        'AWS::RedshiftServerless::Namespace',
+      ].map((type) => [
+        `${type} FinalSnapshotName`,
+        {
+          declared: [{ FinalSnapshotName: 'final-1' }],
+          undeclared: [
+            { FinalSnapshotName: '' },
+            { FinalSnapshotName: '***' },
+            { FinalSnapshotName: '{{resolve:secretsmanager:s}}' },
+            { FinalSnapshotName: { Ref: 'P' } },
+          ],
+        },
+      ])
+    ),
+    // The period rides the name's delete and means nothing without it.
+    'AWS::RedshiftServerless::Namespace FinalSnapshotRetentionPeriod': {
+      declared: [{ FinalSnapshotName: 'final-1', FinalSnapshotRetentionPeriod: 7 }],
+      undeclared: [{ FinalSnapshotRetentionPeriod: 7 }],
+    },
+  };
+
   it('only a forwarded row changes the delete, and only when the record declares it', () => {
     for (const row of WRITE_ONLY_DELETE_PARAMETERS) {
+      const key = `${row.type} ${row.path}`;
       // Nothing declared: the ordinary Cloud Control delete, no extra call.
-      expect(directDeleteForWriteOnlyParameter(row.type, undefined), row.type).toBeUndefined();
-      expect(directDeleteForWriteOnlyParameter(row.type, {}), row.type).toBeUndefined();
-      if (row.path.includes('/')) continue;
-      for (const value of [true, 'true']) {
-        const direct = directDeleteForWriteOnlyParameter(row.type, { [row.path]: value });
-        if (row.verdict.kind === 'forwarded') {
-          expect(direct, `${row.type} ${row.path}`).toBe(row.verdict.forward);
-        } else {
-          expect(direct, `${row.type} ${row.path}`).toBeUndefined();
-        }
-      }
+      expect(directDeleteForWriteOnlyParameter(row.type, undefined), key).toBeUndefined();
+      expect(directDeleteForWriteOnlyParameter(row.type, {}), key).toBeUndefined();
       if (row.verdict.kind === 'forwarded') {
-        for (const value of [false, 'false', '{{resolve:ssm:/p}}']) {
-          expect(directDeleteForWriteOnlyParameter(row.type, { [row.path]: value })).toBeUndefined();
+        const cases = FORWARDED_CASES[key];
+        expect(cases, `${key}: add its FORWARDED_CASES entry`).toBeDefined();
+        for (const record of cases!.declared) {
+          expect(directDeleteForWriteOnlyParameter(row.type, record), key).toBe(
+            row.verdict.forward
+          );
         }
+        for (const record of cases!.undeclared) {
+          expect(directDeleteForWriteOnlyParameter(row.type, record), key).toBeUndefined();
+        }
+        continue;
+      }
+      if (row.path.includes('/')) continue;
+      // A type with no forwarded row never leaves Cloud Control's delete.
+      if (WRITE_ONLY_DELETE_PARAMETERS.some((r) => r.type === row.type && r.verdict.kind === 'forwarded')) {
+        continue;
+      }
+      for (const value of [true, 'true', 'name']) {
+        expect(directDeleteForWriteOnlyParameter(row.type, { [row.path]: value }), key).toBeUndefined();
       }
     }
   });

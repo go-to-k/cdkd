@@ -2,6 +2,12 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
+import {
+  elastiCacheServerlessCacheFinalSnapshot,
+  memoryDbClusterFinalSnapshot,
+  redshiftServerlessNamespaceFinalSnapshot,
+} from './write-only-delete-parameters/final-snapshot-deletes.js';
+import { rdsDbInstanceKeepAutomatedBackups } from './write-only-delete-parameters/rds-automated-backups.js';
 
 /**
  * go-to-k/cdkd#7514 (recurrence of #5875): a WRITE-ONLY property that is a
@@ -37,14 +43,26 @@ export type WriteOnlyDeleteParameterVerdict =
  * `applies` is pure (no I/O) and decides from the RECORDED properties alone,
  * so a record that does not declare the parameter costs nothing and keeps the
  * Cloud Control delete exactly as before. `run` must resolve only once the
- * resource is gone, answer an already-gone resource as success (the caller
- * pins its client to the region the recorded-region pre-flight vetted), and
- * let every other service error propagate unchanged to the caller's wrap.
+ * resource is gone (an asynchronous delete waits, and a wait that stops early
+ * warns, as `waitForGoneAfterDelete` does), answer an already-gone resource
+ * as success (the caller pins its client to the region the recorded-region
+ * pre-flight vetted), and let every other service error propagate unchanged
+ * to the caller's wrap. It answers `use-cloud-control` instead, having
+ * deleted nothing, when a live read shows the parameter does not apply to
+ * this resource after all (go-to-k/cdkd#7515's RDS replica row).
  */
 export interface DirectDelete {
   readonly applies: (properties: Record<string, unknown> | undefined) => boolean;
-  readonly run: (args: { region: string; physicalId: string }) => Promise<void>;
+  readonly run: (args: {
+    region: string;
+    physicalId: string;
+    properties: Record<string, unknown> | undefined;
+    logger: DirectDeleteLogger;
+  }) => Promise<void | 'use-cloud-control'>;
 }
+
+/** The logger surface a {@link DirectDelete} writes its wait lines to. */
+export type DirectDeleteLogger = { debug(message: string): void; warn(message: string): void };
 
 /** A CloudFormation boolean the template declared `true` (`"true"` from a parameter). */
 function declaredTrue(value: unknown): boolean {
@@ -96,11 +114,11 @@ const notOnDelete = (type: string, path: string, note?: string): WriteOnlyDelete
   },
 });
 
-const RDS_NOTE =
+const RDS_CLUSTER_NOTE =
   'RDSProvider sends it (rds/shared.ts), and a Cloud Control record under a Delete policy is ' +
-  'deleted by that provider (#3993); two Cloud Control records still reach DeleteResource and ' +
-  'drop it: a cluster recording a non-string GlobalClusterIdentifier (deletesThroughSdkProvider), ' +
-  'and a live read replica or cluster member under a Snapshot policy (#6047)';
+  'deleted by that provider (#3993); one Cloud Control record still reaches DeleteResource and ' +
+  'drops it: a cluster recording a non-string GlobalClusterIdentifier (deletesThroughSdkProvider), ' +
+  'whose handler takes a final cluster snapshot on that route';
 
 /** One row per (type, write-only path joined with `/`). */
 export interface WriteOnlyDeleteParameterRow {
@@ -139,8 +157,35 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
       note: 'KMSProvider sends it to ScheduleKeyDeletion (kms/delete.ts); the type has no SDK-unwired property and is STICKY_CC_MIGRATION_EXEMPT',
     },
   },
-  notForwarded('AWS::RDS::DBCluster', 'DeleteAutomatedBackups', RDS_NOTE),
-  notForwarded('AWS::RDS::DBInstance', 'DeleteAutomatedBackups', RDS_NOTE),
+  notForwarded('AWS::RDS::DBCluster', 'DeleteAutomatedBackups', RDS_CLUSTER_NOTE),
+  {
+    // Every other DBInstance record reaching Cloud Control's delete is a
+    // Delete-policy one RDSProvider takes (#3993), which sends the value.
+    type: 'AWS::RDS::DBInstance',
+    path: 'DeleteAutomatedBackups',
+    verdict: { kind: 'forwarded', forward: rdsDbInstanceKeepAutomatedBackups },
+  },
+  {
+    type: 'AWS::ElastiCache::ServerlessCache',
+    path: 'FinalSnapshotName',
+    verdict: { kind: 'forwarded', forward: elastiCacheServerlessCacheFinalSnapshot },
+  },
+  {
+    type: 'AWS::MemoryDB::Cluster',
+    path: 'FinalSnapshotName',
+    verdict: { kind: 'forwarded', forward: memoryDbClusterFinalSnapshot },
+  },
+  {
+    type: 'AWS::RedshiftServerless::Namespace',
+    path: 'FinalSnapshotName',
+    verdict: { kind: 'forwarded', forward: redshiftServerlessNamespaceFinalSnapshot },
+  },
+  {
+    // Sent by the same delete as the name, which it needs.
+    type: 'AWS::RedshiftServerless::Namespace',
+    path: 'FinalSnapshotRetentionPeriod',
+    verdict: { kind: 'forwarded', forward: redshiftServerlessNamespaceFinalSnapshot },
+  },
   notForwarded('AWS::KMS::ReplicaKey', 'PendingWindowInDays'),
   notForwarded('AWS::WorkspacesInstances::VolumeAssociation', 'DisassociateMode'),
   notForwarded('AWS::AppConfig::ConfigurationProfile', 'DeletionProtectionCheck'),
@@ -148,7 +193,6 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
   notForwarded('AWS::Bedrock::AutomatedReasoningPolicy', 'ForceDelete'),
   notForwarded('AWS::CodeBuild::ReportGroup', 'DeleteReports'),
   notForwarded('AWS::EKS::Addon', 'PreserveOnDelete'),
-  notForwarded('AWS::ElastiCache::ServerlessCache', 'FinalSnapshotName'),
   notForwarded('AWS::FMS::Policy', 'DeleteAllPolicyResources'),
   notForwarded('AWS::GameLift::GameServerGroup', 'DeleteOption'),
   notForwarded(
@@ -157,11 +201,8 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     'not an argument of DeleteImage: the handler reads it (an execution role) to delete the image resources, which Cloud Control DeleteResource never hands it'
   ),
   notForwarded('AWS::Location::APIKey', 'ForceDelete'),
-  notForwarded('AWS::MemoryDB::Cluster', 'FinalSnapshotName'),
   notForwarded('AWS::ODB::OdbNetwork', 'DeleteAssociatedResources'),
   notForwarded('AWS::Redshift::EndpointAuthorization', 'Force'),
-  notForwarded('AWS::RedshiftServerless::Namespace', 'FinalSnapshotName'),
-  notForwarded('AWS::RedshiftServerless::Namespace', 'FinalSnapshotRetentionPeriod'),
   notForwarded('AWS::Synthetics::Canary', 'DeleteLambdaResourcesOnCanaryDeletion'),
   notOnDelete('AWS::AppStream::Application', 'AttributesToDelete'),
   notOnDelete('AWS::AppStream::Fleet', 'AttributesToDelete'),
