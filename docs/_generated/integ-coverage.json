@@ -13051,6 +13051,7 @@
         "access-key-cloudmap-fix-forward-orphan",
         "cc-to-sdk-reroute-common-types-3",
         "cc-to-sdk-reroute-common-types-5",
+        "ecs-cluster-capacity-settings",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces"
       ],
@@ -13064,6 +13065,10 @@
         ],
         "cc-to-sdk-reroute-common-types-5": [
           "l1"
+        ],
+        "ecs-cluster-capacity-settings": [
+          "l1",
+          "literal"
         ],
         "servicediscovery-http-namespace-update": [
           "l1",

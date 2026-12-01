@@ -318,7 +318,8 @@ export async function update(
         this.operationSinks(context, [
           [properties['ClusterName'], physicalId],
           [previousProperties['ClusterName'], physicalId],
-        ])
+        ]),
+        context?.replayingState === true
       );
     case 'AWS::ECS::TaskDefinition':
       // A change outside `Tags` refuses before any AWS call or log line,
