@@ -163,6 +163,13 @@ that never had a workgroup cannot be snapshotted: AWS refuses the delete, and
 cdkd fails it with AWS's reason and keeps the record, where CloudFormation
 reports the stack deleted and leaves the namespace in place.
 
+Two more cases fail the delete and keep the resource and its record:
+
+- A `FinalSnapshotName` recorded redacted (a `NoEcho` mask or a secret
+  reference): cdkd cannot name the snapshot, so it sends no delete.
+- A resource that returns to `available` after AWS accepted its delete: AWS
+  gave the delete up, for example because the final snapshot failed.
+
 ## `--remove-protection`
 
 ### The exact call per type

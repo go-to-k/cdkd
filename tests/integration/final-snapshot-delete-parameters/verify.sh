@@ -73,6 +73,16 @@ NAMESPACE_SNAP="${P}-namespace-final"
 # reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
+# Poll (bounded) until a deleted snapshot's read answers not-found, so the
+# stale-snapshot premises below do not see one still deleting. Best effort.
+wait_snapshot_gone() { (
+  set +eu
+  for _ in $(seq 1 40); do
+    out=$("$@" 2>&1) || { grep -qiE 'not ?found' <<<"${out}" && return 0; }
+    sleep 15
+  done
+) }
+
 # A snapshot can only be deleted once it finished creating: wait for it to
 # leave 'creating' (bounded), then delete it. Best effort (cleanup only).
 delete_cache_snapshot() { (
@@ -84,6 +94,7 @@ delete_cache_snapshot() { (
   done
   aws elasticache delete-serverless-cache-snapshot --serverless-cache-snapshot-name "$1" \
     --region "${REGION}" >/dev/null 2>&1
+  wait_snapshot_gone aws elasticache describe-serverless-cache-snapshots --serverless-cache-snapshot-name "$1" --region "${REGION}"
 ) }
 delete_cluster_snapshot() { (
   set +eu
@@ -93,6 +104,7 @@ delete_cluster_snapshot() { (
     case "${s}" in *NotFound* | *"not found"* | None) return 0 ;; creating) sleep 15 ;; *) break ;; esac
   done
   aws memorydb delete-snapshot --snapshot-name "$1" --region "${REGION}" >/dev/null 2>&1
+  wait_snapshot_gone aws memorydb describe-snapshots --snapshot-name "$1" --region "${REGION}"
 ) }
 delete_namespace_snapshot() { (
   set +eu
@@ -102,6 +114,7 @@ delete_namespace_snapshot() { (
     case "${s}" in *NotFound* | *"not found"*) return 0 ;; CREATING) sleep 15 ;; *) break ;; esac
   done
   aws redshift-serverless delete-snapshot --snapshot-name "$1" --region "${REGION}" >/dev/null 2>&1
+  wait_snapshot_gone aws redshift-serverless get-snapshot --snapshot-name "$1" --region "${REGION}"
 ) }
 delete_retained_backups() { (
   set +eu
