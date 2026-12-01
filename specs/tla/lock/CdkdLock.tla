@@ -54,8 +54,7 @@
         still land: `releaseLock` awaits it (lock-manager/release.ts:36) before
         it reads the ETag.  Renew is therefore enabled in "releasing" too.
         The code lands at most ONE such renewal (`releaseLock` stops the
-        timer first); the model allows more, an over-approximation the trace
-        check still tightens (a second renewal while releasing is no trace).
+        timer first); the model allows more, a deliberate over-approximation.
      L5 Acquisition retries are bounded by MaxAttempts; the free re-attempts
         after an empty read (acquire.ts:299) and the reads behind them change
         no S3 object, so they are not separate steps.
