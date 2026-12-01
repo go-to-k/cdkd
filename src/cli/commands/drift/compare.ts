@@ -64,9 +64,13 @@ import {
 } from './baseline-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import {
+  formatOwnedPath,
+  scalingOwnedDifferences,
+  scalingOwnedPaths,
   undeclaredGrantSiblingMembers,
   stripSiblingOwnedParentMembers,
 } from '../../../provisioning/sibling-owned-members.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 
 /** What {@link compareDriftReadback} reads from `runDriftForStack`'s scope. */
 interface CompareDriftReadbackArgs {
@@ -425,6 +429,23 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     resource.properties,
     readContext
   );
+  // go-to-k/cdkd#7510: the strip above also gave the baseline the LIVE value
+  // of each property a scaler record of the stack (an Application Auto
+  // Scaling target, an EC2 Auto Scaling policy) owns at runtime, so it is not
+  // drift and `--revert` keeps it. Each one whose value moved is named here.
+  const scaledAway = scalingOwnedDifferences(
+    protocolNormalized.baseline,
+    protocolNormalized.aws,
+    scalingOwnedPaths(resource.resourceType, resource.physicalId, resource.properties, readContext)
+  );
+  if (scaledAway.length > 0) {
+    const owners = scaledAway
+      .map((o) => safeMsg`${formatOwnedPath(o.path)} (set by ${o.owner}, ${o.ownerType})`)
+      .join('; ');
+    logger.info(
+      safeMsg`${logicalId} (${resource.resourceType}): ${owners} — changed at runtime by its scaler, so not reported as drift; --revert keeps the live value.`
+    );
+  }
   // Issue #1784: the provider's own BOTH-SIDES canonicalizer, for a
   // difference no ignore-path can express — a member of an ARRAY ELEMENT.
   // `calculateResourceDrift` compares arrays wholesale, so the only

@@ -3,13 +3,14 @@
  * pair, the documentation half of `../sibling-owned-members.ts`.
  */
 import { SIBLING_OWNED_ROWS } from './rows.js';
+import { EC2_AUTO_SCALING_WRITERS, SCALABLE_DIMENSION_VERDICTS } from './scaling-owned.js';
 
 /** A recorded verdict for one (child, parent, key) pair; see the module comment. */
 export interface SiblingWritePair {
   child: string;
   parent: string;
   key: string;
-  verdict: 'table' | 'helper' | 'none';
+  verdict: 'table' | 'helper' | 'none' | 'live-owned';
   /** Where it is handled, or which read shows it does not collide. */
   evidence: string;
 }
@@ -30,6 +31,29 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
     key: row.key,
     verdict: 'table',
     evidence: 'SIBLING_OWNED_ROWS',
+  })),
+  // go-to-k/cdkd#7510: every Application Auto Scaling dimension, and the EC2
+  // Auto Scaling writers of a group's sizes (`scaling-owned.ts`).
+  ...SCALABLE_DIMENSION_VERDICTS.flatMap((v): SiblingWritePair[] => {
+    const child = `AWS::ApplicationAutoScaling::ScalableTarget (${v.dimension})`;
+    if (v.targets.length === 0) {
+      return [{ child, parent: '-', key: '-', verdict: 'none', evidence: v.evidence ?? '' }];
+    }
+    return v.targets.map((t) => ({
+      child,
+      parent: t.parent,
+      key: t.key,
+      verdict: 'live-owned',
+      evidence: t.evidence,
+    }));
+  }),
+  ...EC2_AUTO_SCALING_WRITERS.map((w): SiblingWritePair => ({
+    child: w.child,
+    parent: 'AWS::AutoScaling::AutoScalingGroup',
+    key: w.key,
+    verdict: 'live-owned',
+    evidence:
+      'asg read-state emits MinSize, MaxSize and DesiredCapacity; a capacity provider by its ManagedScaling',
   })),
   ...(['AWS::IAM::Role', 'AWS::IAM::User', 'AWS::IAM::Group'] as const).map(
     (parent): SiblingWritePair => ({

@@ -34,6 +34,15 @@
 #      Assert logging reads DEFAULT (UpdateCluster was sent) while
 #      containerInsights stays enabled and the namespace stays the default, as
 #      CloudFormation keeps them (measured), and `cdkd diff` is clean.
+#   6d. (issue #7507, + CDKD_TEST_EXEC_NONE=true) exec logging NONE again,
+#      then (+ CDKD_TEST_NO_CONFIG=true) Configuration removed. Assert exec
+#      logging stays NONE (kept, as CloudFormation keeps it; a reset would
+#      read DEFAULT).
+#   6e. ... plus CDKD_TEST_ROLLBACK=true: Configuration (exec logging
+#      DEFAULT) added back beside a queue SQS refuses, created after the
+#      cluster. Assert the deploy sent the cluster update, failed on that
+#      queue and rolled back, and the rollback put back the pre-deploy NONE
+#      the restored record no longer names (from its observed snapshot).
 #   7. Destroy. Assert the cluster is INACTIVE, the namespace and the state
 #      file are gone.
 #
@@ -359,9 +368,36 @@ grep -qF "No changes detected for stack ${STACK}" <<<"${DIFF_OUT}" ||
   { echo "FAIL: diff after the removal is not clean: ${DIFF_OUT}" >&2; exit 1; }
 echo "    diff after the removal reports no changes"
 
+# --- Phase 6d/6e: a rollback resets a Configuration the failed deploy added (#7507)
+echo "==> Phase 6d: exec logging NONE again, then remove Configuration"
+deploy_logged env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY -u CDKD_TEST_ROLLBACK -u CDKD_TEST_NO_CONFIG CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_EXEC_NONE=true
+assert_keep_cluster "after exec logging NONE" "enabled" "${NAMESPACE_ARN}" "NONE"
+deploy_logged env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY -u CDKD_TEST_ROLLBACK CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_EXEC_NONE=true CDKD_TEST_NO_CONFIG=true
+assert_keep_cluster "after removing Configuration" "enabled" "${NAMESPACE_ARN}" "NONE"
+
+echo "==> Phase 6e: add Configuration back beside a queue SQS refuses (expect a rollback)"
+if env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true \
+  CDKD_TEST_EXEC_NONE=true CDKD_TEST_NO_CONFIG=true CDKD_TEST_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_LOG}" 2>&1; then
+  echo "FAIL: the deploy with the refused queue succeeded. Tail:" >&2
+  tail -30 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+# The forward update reached the cluster (cdkd's debug line in `updateCluster`,
+# once forward and once for the rollback), the deploy failed on the queue, and
+# it rolled back.
+CONFIG_UPDATES="$(grep -cF "config=true" "${DEPLOY_LOG}" || true)"
+[ "${CONFIG_UPDATES}" -ge 2 ] ||
+  { echo "FAIL: expected the forward and the rollback cluster update (config=true), saw ${CONFIG_UPDATES}. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
+grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${DEPLOY_LOG}" >/dev/null ||
+  { echo "FAIL: no failure line names DoomedQueue. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
+grep -qiF "rollback completed" "${DEPLOY_LOG}" ||
+  { echo "FAIL: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
+assert_keep_cluster "after the rollback" "enabled" "${NAMESPACE_ARN}" "NONE"
+
 # --- Phase 7: destroy -------------------------------------------------------
 echo "==> Phase 7: destroy"
-CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true \
+CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_EXEC_NONE=true CDKD_TEST_NO_CONFIG=true \
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 if ! ecs_cluster_gone_probe "${CLUSTER_NAME}"; then
@@ -375,4 +411,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — capacity providers and settings changed together three times, a settings-only update sent no Put, removing both cleared them, a removed ClusterSettings / ServiceConnectDefaults was kept as CloudFormation keeps it, destroy left nothing"
+echo "[verify] PASS — capacity providers and settings changed together three times, a settings-only update sent no Put, removing both cleared them, a removed ClusterSettings / ServiceConnectDefaults / Configuration was kept as CloudFormation keeps it, a rollback put back the pre-deploy Configuration its record no longer names, destroy left nothing"

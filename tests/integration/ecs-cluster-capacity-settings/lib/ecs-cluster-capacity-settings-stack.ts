@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
@@ -25,6 +26,12 @@ import type { Construct } from 'constructs';
  *     ServiceConnectDefaults removed, exec logging DEFAULT. CloudFormation
  *     keeps both removed values, and so must cdkd; the logging change proves
  *     UpdateCluster was sent
+ *   - ... plus CDKD_TEST_EXEC_NONE=true (issue #7507): exec logging NONE again
+ *   - ... plus CDKD_TEST_NO_CONFIG=true: Configuration removed too (kept live,
+ *     NONE, so the record no longer names it)
+ *   - ... plus CDKD_TEST_ROLLBACK=true: Configuration (exec logging DEFAULT)
+ *     added back beside a queue SQS refuses, created after the cluster, so
+ *     the rollback must put back the pre-deploy NONE the record omits
  *
  * covers: AWS::ECS::Cluster, AWS::ServiceDiscovery::HttpNamespace
  */
@@ -37,13 +44,20 @@ export class EcsClusterCapacitySettingsStack extends cdk.Stack {
     const keep = process.env.CDKD_TEST_KEEP === 'true';
     if (keep) {
       const removed = process.env.CDKD_TEST_REMOVAL === 'true';
+      const noConfig = removed && process.env.CDKD_TEST_NO_CONFIG === 'true';
+      const failing = noConfig && process.env.CDKD_TEST_ROLLBACK === 'true';
+      const execNone = removed && process.env.CDKD_TEST_EXEC_NONE === 'true';
       const namespace = new servicediscovery.CfnHttpNamespace(this, 'Namespace', {
         name: `${this.stackName.toLowerCase()}-ns`,
       });
       const cluster = new ecs.CfnCluster(this, 'Cluster', {
-        configuration: {
-          executeCommandConfiguration: { logging: removed ? 'DEFAULT' : 'NONE' },
-        },
+        ...((!noConfig || failing) && {
+          configuration: {
+            executeCommandConfiguration: {
+              logging: failing ? 'DEFAULT' : removed && !execNone ? 'DEFAULT' : 'NONE',
+            },
+          },
+        }),
         ...(!removed && {
           clusterSettings: [{ name: 'containerInsights', value: 'enabled' }],
           serviceConnectDefaults: { namespace: namespace.attrArn },
@@ -52,6 +66,12 @@ export class EcsClusterCapacitySettingsStack extends cdk.Stack {
       // Destroy deletes the cluster before the namespace it may still name.
       cluster.addDependency(namespace);
       cluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      if (failing) {
+        // Created after the cluster's update and refused by SQS (the minimum
+        // retention is 60 s), so the deploy rolls the cluster back (#7507).
+        const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+        doomed.addDependency(cluster);
+      }
       new cdk.CfnOutput(this, 'ClusterName', { value: cluster.ref });
       new cdk.CfnOutput(this, 'NamespaceArn', { value: namespace.attrArn });
       return;
