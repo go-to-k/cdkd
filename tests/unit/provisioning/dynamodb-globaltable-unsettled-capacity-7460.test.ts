@@ -1,0 +1,385 @@
+/**
+ * go-to-k/cdkd#7460: a PROVISIONED `TableV2` with a GSI and a cross-region
+ * replica overriding read capacity never settled after a failed update.
+ *
+ * - `readUnsettled` read no capacity at all: DynamoDB reports no
+ *   `BillingModeSummary` for a table created PROVISIONED, and the read gated
+ *   every capacity member on a reported `PROVISIONED`. It also never read a
+ *   cross-region replica's per-index read override.
+ * - The previous side then differed from the template, so `update()` planned
+ *   the index capacity and sent an `Update` equal to what AWS holds, which
+ *   DynamoDB refuses ("The provisioned throughput for the index byG will not
+ *   change").
+ *
+ * The shapes below are the live repro's (`CdkdBughuntr01543068Gt4`).
+ */
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { UpdateTableCommand } from '@aws-sdk/client-dynamodb';
+
+const { mockSend, mockAutoScalingSend, warnSpy } = vi.hoisted(() => ({
+  mockSend: vi.fn(),
+  mockAutoScalingSend: vi.fn(),
+  warnSpy: vi.fn(),
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    dynamoDB: {
+      send: (command: unknown) => mockSend(command, 'us-east-1'),
+      config: { region: () => Promise.resolve('us-east-1') },
+    },
+  }),
+}));
+vi.mock('@aws-sdk/client-dynamodb', async () => {
+  const actual = await vi.importActual<typeof import('@aws-sdk/client-dynamodb')>(
+    '@aws-sdk/client-dynamodb'
+  );
+  return {
+    ...actual,
+    DynamoDBClient: vi.fn((cfg: { region?: string } | undefined) => ({
+      send: (command: unknown) => mockSend(command, cfg?.region ?? 'us-east-1'),
+      config: { region: () => Promise.resolve(cfg?.region ?? 'us-east-1') },
+    })),
+  };
+});
+vi.mock('@aws-sdk/client-application-auto-scaling', async () => {
+  const actual = await vi.importActual<
+    typeof import('@aws-sdk/client-application-auto-scaling')
+  >('@aws-sdk/client-application-auto-scaling');
+  return {
+    ...actual,
+    ApplicationAutoScalingClient: vi.fn((cfg: { region?: string } | undefined) => ({
+      send: (command: unknown) => mockAutoScalingSend(command, cfg?.region ?? 'us-east-1'),
+    })),
+  };
+});
+vi.mock('../../../src/utils/logger.js', () => {
+  const child = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: warnSpy,
+    error: vi.fn(),
+    child: vi.fn((): unknown => child),
+  };
+  return { getLogger: () => ({ ...child, child: () => child }) };
+});
+
+import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+
+const TYPE = 'AWS::DynamoDB::GlobalTable';
+const TABLE = 'gt4';
+const ARN = `arn:aws:dynamodb:us-east-1:123456789012:table/${TABLE}`;
+const WRITE_AUTOSCALING = {
+  MaxCapacity: 2,
+  MinCapacity: 1,
+  TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+};
+
+/** The record and template of the live repro (`cdk synth` of the issue's app). */
+const RECORD: Record<string, unknown> = {
+  TableName: TABLE,
+  BillingMode: 'PROVISIONED',
+  KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+  AttributeDefinitions: [
+    { AttributeName: 'pk', AttributeType: 'S' },
+    { AttributeName: 'g', AttributeType: 'S' },
+  ],
+  GlobalSecondaryIndexes: [
+    {
+      IndexName: 'byG',
+      KeySchema: [{ AttributeName: 'g', KeyType: 'HASH' }],
+      Projection: { ProjectionType: 'ALL' },
+      WriteProvisionedThroughputSettings: { WriteCapacityAutoScalingSettings: WRITE_AUTOSCALING },
+    },
+  ],
+  Replicas: [
+    {
+      Region: 'us-west-2',
+      GlobalSecondaryIndexes: [
+        { IndexName: 'byG', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 2 } },
+      ],
+      ReadProvisionedThroughputSettings: { ReadCapacityUnits: 2 },
+    },
+    {
+      Region: 'us-east-1',
+      GlobalSecondaryIndexes: [
+        { IndexName: 'byG', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 1 } },
+      ],
+      ReadProvisionedThroughputSettings: { ReadCapacityUnits: 1 },
+      Tags: [{ Key: 'fixture', Value: 'gt4' }],
+    },
+  ],
+  WriteProvisionedThroughputSettings: { WriteCapacityAutoScalingSettings: WRITE_AUTOSCALING },
+};
+
+interface Live {
+  /** The local index's live throughput (the repro: read 1, write 1). */
+  localIndex?: { read: number; write: number };
+  /** The us-west-2 index read is auto-scaled in its own region. */
+  remoteIndexReadAutoScaled?: boolean;
+  /** A second live index `byH` the template declares no replica override for. */
+  undeclaredIndex?: boolean;
+}
+
+function serve(live: Live = {}): void {
+  const localIndex = live.localIndex ?? { read: 1, write: 1 };
+  mockSend.mockImplementation(async (cmd: { constructor: { name: string } }, region: string) => {
+    switch (cmd.constructor.name) {
+      case 'DescribeTableCommand':
+        if (region === 'us-west-2') {
+          return {
+            Table: {
+              TableName: TABLE,
+              TableStatus: 'ACTIVE',
+              ProvisionedThroughput: { ReadCapacityUnits: 2, WriteCapacityUnits: 1 },
+              GlobalSecondaryIndexes: [
+                {
+                  IndexName: 'byG',
+                  IndexStatus: 'ACTIVE',
+                  ProvisionedThroughput: { ReadCapacityUnits: 2, WriteCapacityUnits: 1 },
+                },
+                ...(live.undeclaredIndex === true
+                  ? [
+                      {
+                        IndexName: 'byH',
+                        IndexStatus: 'ACTIVE',
+                        ProvisionedThroughput: { ReadCapacityUnits: 3, WriteCapacityUnits: 1 },
+                      },
+                    ]
+                  : []),
+              ],
+              DeletionProtectionEnabled: false,
+            },
+          };
+        }
+        // No `BillingModeSummary`: what DynamoDB reports for a table created
+        // PROVISIONED (measured on the repro table).
+        return {
+          Table: {
+            TableName: TABLE,
+            TableArn: ARN,
+            TableStatus: 'ACTIVE',
+            KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+            AttributeDefinitions: [
+              { AttributeName: 'pk', AttributeType: 'S' },
+              { AttributeName: 'g', AttributeType: 'S' },
+            ],
+            ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 },
+            DeletionProtectionEnabled: false,
+            GlobalSecondaryIndexes: [
+              {
+                IndexName: 'byG',
+                IndexStatus: 'ACTIVE',
+                KeySchema: [{ AttributeName: 'g', KeyType: 'HASH' }],
+                Projection: { ProjectionType: 'ALL' },
+                ProvisionedThroughput: {
+                  ReadCapacityUnits: localIndex.read,
+                  WriteCapacityUnits: localIndex.write,
+                },
+              },
+              ...(live.undeclaredIndex === true
+                ? [
+                    {
+                      IndexName: 'byH',
+                      IndexStatus: 'ACTIVE',
+                      KeySchema: [{ AttributeName: 'h', KeyType: 'HASH' }],
+                      Projection: { ProjectionType: 'ALL' },
+                      ProvisionedThroughput: { ReadCapacityUnits: 3, WriteCapacityUnits: 1 },
+                    },
+                  ]
+                : []),
+            ],
+            Replicas: [
+              {
+                RegionName: 'us-west-2',
+                ReplicaStatus: 'ACTIVE',
+                ProvisionedThroughputOverride: { ReadCapacityUnits: 2 },
+                GlobalSecondaryIndexes: [
+                  { IndexName: 'byG', ProvisionedThroughputOverride: { ReadCapacityUnits: 2 } },
+                ],
+              },
+            ],
+          },
+        };
+      case 'ListTagsOfResourceCommand':
+        return { Tags: region === 'us-east-1' ? [{ Key: 'fixture', Value: 'gt4' }] : [] };
+      case 'DescribeTimeToLiveCommand':
+        return { TimeToLiveDescription: { TimeToLiveStatus: 'DISABLED' } };
+      case 'DescribeContributorInsightsCommand':
+        return { ContributorInsightsStatus: 'DISABLED' };
+      case 'DescribeContinuousBackupsCommand':
+        return {
+          ContinuousBackupsDescription: {
+            PointInTimeRecoveryDescription: { PointInTimeRecoveryStatus: 'DISABLED' },
+          },
+        };
+      case 'DescribeKinesisStreamingDestinationCommand':
+        return { KinesisDataStreamDestinations: [] };
+      default:
+        return {};
+    }
+  });
+  mockAutoScalingSend.mockImplementation(
+    async (
+      cmd: { constructor: { name: string }; input: { ScalableDimension?: string } },
+      region: string
+    ) => {
+      const dimension = cmd.input.ScalableDimension ?? '';
+      const autoScaled =
+        (region === 'us-east-1' && dimension.endsWith('WriteCapacityUnits')) ||
+        (region === 'us-west-2' &&
+          live.remoteIndexReadAutoScaled === true &&
+          dimension === 'dynamodb:index:ReadCapacityUnits');
+      if (!autoScaled) return { ScalableTargets: [], ScalingPolicies: [] };
+      return cmd.constructor.name === 'DescribeScalableTargetsCommand'
+        ? { ScalableTargets: [{ MinCapacity: 1, MaxCapacity: 2 }] }
+        : {
+            ScalingPolicies: [
+              {
+                PolicyType: 'TargetTrackingScaling',
+                TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+              },
+            ],
+          };
+    }
+  );
+}
+
+const byRegion = (replicas: unknown): Record<string, Record<string, unknown>> =>
+  Object.fromEntries(
+    (replicas as Array<Record<string, unknown>>).map((r) => [r['Region'] as string, r])
+  );
+
+describe('GlobalTable unsettled capacity on a PROVISIONED table (go-to-k/cdkd#7460)', () => {
+  let provider: DynamoDBGlobalTableProvider;
+  beforeEach(() => {
+    mockSend.mockReset();
+    mockAutoScalingSend.mockReset();
+    warnSpy.mockReset();
+    provider = new DynamoDBGlobalTableProvider();
+  });
+
+  it('readUnsettled reads every replica and index capacity the template declares when AWS reports no BillingModeSummary', async () => {
+    serve();
+    const live = (await provider.readUnsettled(
+      TABLE,
+      'T',
+      TYPE,
+      new Set(['Replicas', 'GlobalSecondaryIndexes', 'WriteProvisionedThroughputSettings']),
+      RECORD,
+      RECORD
+    )) as Record<string, unknown>;
+
+    expect(byRegion(live['Replicas'])).toEqual(byRegion(RECORD['Replicas']));
+    expect(live['GlobalSecondaryIndexes']).toEqual(RECORD['GlobalSecondaryIndexes']);
+    expect(live['WriteProvisionedThroughputSettings']).toEqual(
+      RECORD['WriteProvisionedThroughputSettings']
+    );
+  });
+
+  it("readUnsettled reads a cross-region replica's auto-scaled index read in its own region", async () => {
+    serve({ remoteIndexReadAutoScaled: true });
+    const desired = structuredClone(RECORD);
+    const remote = (desired['Replicas'] as Array<Record<string, unknown>>)[0]!;
+    remote['GlobalSecondaryIndexes'] = [
+      {
+        IndexName: 'byG',
+        ReadProvisionedThroughputSettings: { ReadCapacityAutoScalingSettings: WRITE_AUTOSCALING },
+      },
+    ];
+    const live = (await provider.readUnsettled(
+      TABLE,
+      'T',
+      TYPE,
+      new Set(['Replicas']),
+      desired,
+      desired
+    )) as Record<string, unknown>;
+
+    expect(byRegion(live['Replicas'])['us-west-2']!['GlobalSecondaryIndexes']).toEqual(
+      remote['GlobalSecondaryIndexes']
+    );
+  });
+
+  it('readUnsettled reports only the replica indexes the record or template declares, and warns about none', async () => {
+    // A hand-written template declaring a replica override for byG only: byH
+    // is a real index, and the convergence must not tell the user to delete it.
+    serve({ undeclaredIndex: true });
+    const declared = structuredClone(RECORD);
+    (declared['GlobalSecondaryIndexes'] as unknown[]).push({
+      IndexName: 'byH',
+      KeySchema: [{ AttributeName: 'h', KeyType: 'HASH' }],
+      Projection: { ProjectionType: 'ALL' },
+      WriteProvisionedThroughputSettings: { WriteCapacityAutoScalingSettings: WRITE_AUTOSCALING },
+    });
+    const live = (await provider.readUnsettled(
+      TABLE,
+      'T',
+      TYPE,
+      new Set(['Replicas']),
+      declared,
+      declared
+    )) as Record<string, unknown>;
+
+    expect(byRegion(live['Replicas'])).toEqual(byRegion(RECORD['Replicas']));
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/byH|neither/);
+  });
+
+  it('the plain readCurrentState keeps the reported mode only: no capacity a written baseline lacks', async () => {
+    serve();
+    const live = (await provider.readCurrentState(TABLE, 'T', TYPE, RECORD)) as Record<
+      string,
+      unknown
+    >;
+    const replicas = byRegion(live['Replicas']);
+    for (const region of ['us-east-1', 'us-west-2']) {
+      expect(replicas[region]!['ReadProvisionedThroughputSettings']).toBeUndefined();
+      expect(replicas[region]!['GlobalSecondaryIndexes']).toBeUndefined();
+    }
+    expect(live['WriteProvisionedThroughputSettings']).toEqual({});
+  });
+
+  describe('update() sends no index throughput AWS already holds', () => {
+    // The previous side a capacity-blind read produced: the replicas carry no
+    // read capacity, so the index reads as modified.
+    const blindPrevious = (): Record<string, unknown> => {
+      const previous = structuredClone(RECORD);
+      previous['Replicas'] = [{ Region: 'us-west-2' }, { Region: 'us-east-1', Tags: [{ Key: 'fixture', Value: 'gt4' }] }];
+      return previous;
+    };
+    const indexUpdates = () =>
+      mockSend.mock.calls
+        .map((c) => c[0])
+        .filter(
+          (c): c is UpdateTableCommand =>
+            c instanceof UpdateTableCommand &&
+            (c.input.GlobalSecondaryIndexUpdates ?? []).some((u) => u.Update !== undefined)
+        );
+
+    it('skips the index Update whose throughput equals the live index, without the recreate warning', async () => {
+      serve();
+      await provider.update('T', TABLE, TYPE, RECORD, blindPrevious());
+
+      expect(indexUpdates()).toEqual([]);
+      expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(
+        /Recreate the index/
+      );
+    });
+
+    it('still sends it when the live index differs (negative control)', async () => {
+      serve({ localIndex: { read: 3, write: 1 } });
+      await provider.update('T', TABLE, TYPE, RECORD, blindPrevious());
+
+      expect(indexUpdates().map((c) => c.input.GlobalSecondaryIndexUpdates)).toEqual([
+        [
+          {
+            Update: {
+              IndexName: 'byG',
+              ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 },
+            },
+          },
+        ],
+      ]);
+    });
+  });
+});

@@ -1362,6 +1362,11 @@
       "scenarios": []
     },
     {
+      "name": "dynamodb-globaltable-unsettled-replica-capacity",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "dynamodb-gsi-update",
       "annotated": false,
       "scenarios": []
@@ -4666,6 +4671,7 @@
     "dynamodb-globaltable-implied-stream",
     "dynamodb-globaltable-replica-settings",
     "dynamodb-globaltable-unsettled-index-insights",
+    "dynamodb-globaltable-unsettled-replica-capacity",
     "dynamodb-gsi-update",
     "dynamodb-ondemand",
     "dynamodb-sse",

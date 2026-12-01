@@ -58,7 +58,7 @@ import { unsettledInTransition as docdbHook } from '../../../src/provisioning/pr
 import { unsettledInTransition as firehoseHook } from '../../../src/provisioning/providers/firehose/read-state.js';
 import { ENCRYPTION_KEY } from '../../../src/provisioning/providers/firehose/shared.js';
 import { unsettledInTransition as ec2Hook } from '../../../src/provisioning/providers/ec2/drift.js';
-import { unsettledInTransition as globalTableHook } from '../../../src/provisioning/providers/dynamodb-globaltable/read.js';
+import { unsettledInTransition as globalTableHook } from '../../../src/provisioning/providers/dynamodb-globaltable/unsettled-transition.js';
 import { unsettledInTransition as tableHook } from '../../../src/provisioning/providers/dynamodb-table/drift.js';
 import { triggerUnsettledInTransition as glueTriggerHook } from '../../../src/provisioning/providers/glue/trigger.js';
 import { EMRInstanceGroupConfigProvider } from '../../../src/provisioning/providers/emr-instance-group-config-provider.js';
