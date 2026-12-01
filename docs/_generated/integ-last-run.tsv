@@ -33,7 +33,8 @@ asg-update-policy	2026-11-29T09:56:49Z	PASS	876	verify.sh	rc ok, orph clean; #72
 asset-auto-create	2026-11-29T13:06:38Z	PASS	192	verify.sh	rc ok, orph clean; #7208 full sweep
 asset-bootstrap	2026-11-29T13:50:51Z	PASS	180	verify.sh	rc ok, orph clean; #7208 full sweep
 asset-migration	2026-11-29T14:02:00Z	PASS	647	verify.sh	rc ok, orph clean; #7208 full sweep
-athena-workgroup-update	2026-11-29T11:41:03Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
+athena-workgroup-recursive-delete	2026-12-01T13:07:09Z	PASS	111	verify.sh	rc ok, orph clean
+athena-workgroup-update	2026-12-01T13:09:19Z	PASS	136	verify.sh	rc ok, orph clean
 aws-custom-resource	2026-11-28T19:08:05Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 backup	2026-11-28T19:52:02Z	PASS	90	verify.sh	lane B #7208 destroy-dag sha 015a927c1; 1st run deploy IAM-propagation flake (tag:GetResources not authorized), re-run PASS rc ok
 basic	2026-11-29T10:51:22Z	PASS	114	standard	rc ok, orph clean; at 0956d543a (#7275)
@@ -49,7 +50,7 @@ budgets	2026-11-29T12:32:03Z	PASS	97	verify.sh	rc ok, orph clean; #7208 full swe
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-11-29T12:36:16Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-api-fallback	2026-11-29T11:17:01Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-api-fallback	2026-12-01T13:09:19Z	PASS	216	verify.sh	rc ok, orph clean
 cc-api-fallback-transitions	2026-11-29T12:38:42Z	PASS	85	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
