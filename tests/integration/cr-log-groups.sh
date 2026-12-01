@@ -25,7 +25,8 @@
 # group starts with `/aws/lambda/<stack>-` as long as the stack name is at most
 # 55 characters. A function CloudFormation named is NOT under it: CloudFormation
 # cuts the stack name to 25 chars (`<stack:0:25>-<logicalId>-<hash>`), so a
-# fixture whose stack CloudFormation deploys sweeps `${STACK:0:25}` too (#7476).
+# fixture whose stack CloudFormation deploys sweeps `${STACK:0:25}` too (#7476),
+# after checking that no other fixture's stack name shares those 25 chars.
 # The whole prefix is swept, not just the auto-delete handler's
 # groups: the fixture owns every function under its stack name, and a filter on
 # `CustomS3AutoDeleteObjects` would miss the handler itself once truncation

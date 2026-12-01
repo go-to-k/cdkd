@@ -28,7 +28,9 @@
 - **An EMPTY test-file list runs the FULL suite** — a lane's run and the
   parent's own ad hoc one alike: `vp test run $(grep -rl ...)` matching nothing,
   or a zsh substitution aborted by an unquoted glob (`--include=*.test.ts`: "no
-  matches found"), leaves a bare `vp test run`. Quote globs and guard the list:
+  matches found"), leaves a bare `vp test run`. Quote globs, join the list onto
+  ONE line (a newline inside `bash -c` starts a new command), and guard it:
+  `FILES=$(grep -rl ... | tr '\n' ' ')`, then
   `[ -n "$FILES" ] && bash -c "vp test run --maxWorkers=2 $FILES"`.
 - **An IN-PLACE run ends with its lane branch still reading as unmerged**, since a
   squash-merged branch stays ahead of `origin/main`. Removing that worktree is
