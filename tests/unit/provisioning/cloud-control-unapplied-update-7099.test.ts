@@ -124,24 +124,27 @@ describe('a Cloud Control update that reports success but did not apply (go-to-k
     });
   });
 
-  // Only a whole top-level key fails: a revert's desired side is the
-  // template's spelling, so a member AWS re-spells beside a drifted sibling
-  // would otherwise fail every revert (go-to-k/cdkd#7504).
-  it('warns, without failing, a drift --revert whose nested member did not apply (go-to-k/cdkd#7504)', async () => {
+  // A warning here would record the drifted member as the baseline and
+  // report it reverted (go-to-k/cdkd#7504).
+  it('fails a drift --revert whose nested member did not apply (go-to-k/cdkd#7504)', async () => {
     schema();
     serve({ RuleARN: 'arn', SamplingRule: { RuleName: 'r', ReservoirSize: 1 } });
-    const result = await new CloudControlProvider().update(
-      'Rule',
-      'arn',
-      'AWS::Demo::Rule',
-      { SamplingRule: { RuleName: 'r4', ReservoirSize: 1 } },
-      { SamplingRule: { RuleName: 'r', ReservoirSize: 2 } },
-      { desiredFromAwsReadback: true }
+    const err = await new CloudControlProvider()
+      .update(
+        'Rule',
+        'arn',
+        'AWS::Demo::Rule',
+        { SamplingRule: { RuleName: 'r4', ReservoirSize: 1 } },
+        { SamplingRule: { RuleName: 'r', ReservoirSize: 2 } },
+        { desiredFromAwsReadback: true }
+      )
+      .then(
+        () => null,
+        (e: unknown) => e
+      );
+    expect(String((err as Error | null)?.message)).toContain(
+      `${CC_SILENT_NOOP_TAG} Cloud Control reported success but SamplingRule.RuleName still holds its previous value`
     );
-    expect(warned()).toContain(
-      `${CC_SILENT_NOOP_TAG} Rule (AWS::Demo::Rule): Cloud Control reported success but SamplingRule.RuleName still holds its previous value`
-    );
-    expect(result.effectiveProperties).toEqual({ SamplingRule: { RuleName: 'r', ReservoirSize: 1 } });
   });
 
   it('warns, without failing, a nested member under an allow-listed key (go-to-k/cdkd#7504)', async () => {
