@@ -103,18 +103,18 @@ use_workgroup() { # usage: use_workgroup <workgroup> -- a named query plus one f
   aws athena create-named-query --work-group "${wg}" --database default --name "cdkd-7514" \
     --query-string 'SELECT 1' --region "${REGION}" >/dev/null
   qid=$(aws athena start-query-execution --work-group "${wg}" --query-string 'SELECT 1' \
-    --region "${REGION}" --query QueryExecutionId --output text)
+    --region "${REGION}" --query QueryExecutionId --output text) || return 1
   state=""
   for i in $(seq 1 30); do
     state=$(aws athena get-query-execution --query-execution-id "${qid}" --region "${REGION}" \
-      --query QueryExecution.Status.State --output text)
+      --query QueryExecution.Status.State --output text) || return 1
     case "${state}" in SUCCEEDED | FAILED | CANCELLED) break ;; esac
     sleep 2
   done
   [ "${state}" = "SUCCEEDED" ] || { echo "FAIL: query ${qid} in ${wg} ended '${state}'" >&2; exit 1; }
   local named
   named=$(aws athena list-named-queries --work-group "${wg}" --region "${REGION}" \
-    --query 'length(NamedQueryIds)' --output text)
+    --query 'length(NamedQueryIds)' --output text) || return 1
   [ "${named}" = "1" ] || { echo "FAIL: ${wg} holds ${named} named queries, expected 1" >&2; exit 1; }
 }
 

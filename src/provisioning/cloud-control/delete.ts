@@ -598,7 +598,9 @@ export async function deleteThroughCloudControl(
       // the region pin above makes safe (`DirectDelete`).
       if (directDelete !== undefined && directRegion !== undefined) {
         await directDelete.run({ region: directRegion, physicalId });
-        this.logger.debug(`Deleted resource ${logicalId} with its recorded delete parameter`);
+        this.logger.debug(
+          safeMsg`Deleted resource ${logicalId} with its recorded delete parameter`
+        );
         return withIndeterminateGuard(undefined, indeterminateGuard);
       }
 
