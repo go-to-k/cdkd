@@ -317,7 +317,19 @@ async function executeDeploymentBody(
   const forceQuit = registerForceQuitFlush(
     forceQuitFlusher(
       run,
-      { executors: () => [createUpdateExecutor], saveChain: () => saveChain },
+      {
+        executors: () => [createUpdateExecutor],
+        saveChain: () => saveChain,
+        // go-to-k/cdkd#7525: a record an in-flight create already built.
+        saveRecords: () => {
+          const save = saveChain.then(() => savePartialState('in-flight records (force-quit)'));
+          saveChain = save.catch(() => undefined);
+          return save.then(
+            () => true,
+            () => false
+          );
+        },
+      },
       initialDeploy
     )
   );
