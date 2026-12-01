@@ -1025,12 +1025,22 @@ for lid in sorted(deleted):
       echo "[verify] FAIL: could not read ${NOPHASE2_STACK}'s queue URL (got '${NOPHASE2_QUEUE:-}')"
       exit 1
     fi
+    rm -f "${NOPHASE2_LOG}"
     echo "[verify] step 7 ok: outputs and export restored without phase-2 resources"
     echo "[verify] step 8: delete-stack ${NOPHASE2_STACK}"
     aws cloudformation delete-stack --stack-name "${NOPHASE2_STACK}" --region "${REGION}"
     aws cloudformation wait stack-delete-complete --stack-name "${NOPHASE2_STACK}" --region "${REGION}"
-    assert_gone "queue ${NOPHASE2_QUEUE} still exists after the delete-stack" \
-      aws sqs get-queue-attributes --queue-url "${NOPHASE2_QUEUE}" --attribute-names QueueArn --region "${REGION}"
+    # SQS can take up to 60 s to drop a deleted queue: poll before failing.
+    for attempt in $(seq 1 18); do
+      if gone_probe aws sqs get-queue-attributes --queue-url "${NOPHASE2_QUEUE}" --attribute-names QueueArn --region "${REGION}"; then
+        break
+      fi
+      if [ "${attempt}" -eq 18 ]; then
+        echo "[verify] FAIL: queue ${NOPHASE2_QUEUE} still exists 90 s after the delete-stack"
+        exit 1
+      fi
+      sleep 5
+    done
     echo "[verify] step 8 ok"
     ;;
 
