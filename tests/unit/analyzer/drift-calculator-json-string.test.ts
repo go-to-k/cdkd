@@ -73,6 +73,9 @@ describe('calculateResourceDrift — JSON-string content (issue #7496)', () => {
     expect(
       calculateResourceDrift({ V: '{"n":12345678901234567890}' }, { V: '{"n":12345678901234567891}' })
     ).toHaveLength(1);
+    // Both overflow to Infinity, and both underflow to 0.
+    expect(calculateResourceDrift({ V: '{"n":1e400}' }, { V: '{"n":2e400}' })).toHaveLength(1);
+    expect(calculateResourceDrift({ V: '{"n":1e-400}' }, { V: '{"n":2e-400}' })).toHaveLength(1);
   });
 
   it('does not equate a JSON document with the same content in a different type', () => {
