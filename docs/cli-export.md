@@ -261,9 +261,9 @@ lock it holds and prints what is left to do:
 
 | When the signal lands | What cdkd does |
 | --- | --- |
-| Before the IMPORT changeset is created | Stops. CloudFormation and cdkd state are unchanged; run the same `cdkd export` again. |
-| While CloudFormation creates the IMPORT changeset | Never executes it. Deletes it, and the empty `REVIEW_IN_PROGRESS` stack it made; run `cdkd export` again. |
-| While CloudFormation runs the IMPORT | Waits for it. Stops before phase 2 and prints the steps to finish by hand; with no phase 2, finishes the export. |
+| Before the IMPORT changeset is created, the confirmation prompt included | Stops. CloudFormation and cdkd state are unchanged; run the same `cdkd export` again. |
+| While CloudFormation creates an IMPORT changeset | Never executes it. Deletes it, and the empty `REVIEW_IN_PROGRESS` stack it made. Past a tree's first stack, follow the printed resume steps; otherwise run `cdkd export` again. |
+| While CloudFormation runs an IMPORT | Waits for it. Stops before that stack's phase 2 and prints the steps to finish by hand. A stack with no phase 2 is complete: the last one finishes the export. |
 | Between the stacks of a nested-stack tree | Stops before the next step and prints the same recovery as [a failure at that point](cli-export-nested-stacks.md#when-one-stack-of-the-tree-fails). |
 | During phase 2 | As [an interrupt during phase 2](cli-export-two-phase.md#if-the-export-is-interrupted). With no policy to put back, cdkd waits for an executed update. |
 | Once only cdkd's own state clean-up is left | Finishes the export. |

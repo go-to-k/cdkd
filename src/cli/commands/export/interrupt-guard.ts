@@ -223,21 +223,42 @@ export function importChangeSetInterrupt(
   };
 }
 
-/** The export's error once an interrupt retired an unexecuted IMPORT change set. */
+/**
+ * The export's error once an interrupt stopped an IMPORT change set before its
+ * execution. `newStack`: it creates its stack, which a failed clean-up leaves
+ * in REVIEW_IN_PROGRESS.
+ */
 export function importInterruptedError(
   err: ImportChangeSetInterruptedError,
-  head: string,
-  tail: string
+  args: { head: string; cfnStackName: string; newStack: boolean; tail: string }
 ): ExportInterruptedError {
-  return new ExportInterruptedError(
-    `${head}\n` +
-      (err.retire.cleaned
-        ? `cdkd deleted the unexecuted change set (and the empty stack it created, if any).\n`
-        : `cdkd could not delete the unexecuted change set: ${err.retire.detail ?? 'unknown'}. ` +
-          `An unexecuted change set changes nothing, but one creating a stack leaves it in ` +
-          `REVIEW_IN_PROGRESS: delete that empty stack before a re-run.\n`) +
-      tail
-  );
+  const { retire } = err;
+  const deleteStack = (): string =>
+    `Delete it before a re-run:\n  ${
+      pasteableCommand(withPasteableAwsProfile('aws cloudformation delete-stack'), [
+        awsStackNameArg(args.cfnStackName),
+      ]).command
+    }\n`;
+  const text =
+    retire.outcome === 'not-created'
+      ? `No change set was created.\n`
+      : retire.outcome === 'deleted'
+        ? `cdkd deleted the unexecuted change set` +
+          (args.newStack ? `, and the empty stack it created` : '') +
+          `.\n`
+        : retire.outcome === 'stack-left'
+          ? `cdkd deleted the unexecuted change set, but not the empty REVIEW_IN_PROGRESS ` +
+            `stack ${quotedOrNotShown(args.cfnStackName)} it created: ${retire.detail}. It holds ` +
+            `no resources. ` +
+            deleteStack()
+          : `cdkd could not delete the unexecuted change set: ${retire.detail}. An unexecuted ` +
+            `change set changes nothing` +
+            (args.newStack
+              ? `, but its stack ${quotedOrNotShown(args.cfnStackName)} stays in ` +
+                `REVIEW_IN_PROGRESS, holding no resources. ` +
+                deleteStack()
+              : `.\n`);
+  return new ExportInterruptedError(`${args.head}\n${text}${args.tail}`);
 }
 
 /**
@@ -271,15 +292,17 @@ export function failedImportLines(cfnStackName: string, cdkdStackName: string): 
 
 /** The notice once only the export's own bookkeeping is left. */
 export const FINISHING_NOTICE =
-  "\nInterrupted — the export's CloudFormation work is complete; cdkd finishes removing its " +
-  'state record(s) and releases its lock(s) (press Ctrl-C again to quit at once)...\n';
+  "\nInterrupted — the export's last change set is complete; cdkd finishes the stack tags and " +
+  'the removal of its state record(s), and releases its lock(s) (press Ctrl-C again to quit at ' +
+  'once)...\n';
 
 /** A force-quit once every stack is CloudFormation's: only the records are left. */
 export function finishingLines(
   records: ReadonlyArray<{ cfnStackName: string; orphan: { note: string; command: string } }>
 ): string {
   return (
-    `Every exported stack is CloudFormation-managed. Clean up each cdkd state record ` +
+    `Every exported stack is CloudFormation-managed (a stack tag cdkd did not set yet, the ` +
+    `next cdk deploy sets). Clean up each cdkd state record ` +
     `still listed by cdkd state list, so a later cdkd destroy does not delete ` +
     `CloudFormation-managed resources:\n` +
     records

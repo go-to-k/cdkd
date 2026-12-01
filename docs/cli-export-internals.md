@@ -219,9 +219,12 @@ Around that window a command-wide guard holds both signals from before the
 first `acquireLock` to after the last release, as `cdkd deploy` and `destroy`
 do. It tracks every lock the run holds (the root's, then each nested child's)
 and the current stage's recovery text. The first signal is acted on at the
-next step boundary: an IMPORT changeset still being created is deleted
-unexecuted, with the empty `REVIEW_IN_PROGRESS` stack it created; an executed
-IMPORT is waited for. The second signal prints the stage's text and a
+next step boundary: no IMPORT changeset is created after it; one still being
+created is deleted unexecuted, with the empty `REVIEW_IN_PROGRESS` stack it
+created; an executed IMPORT is waited for. A nested stack with no pre-delete
+and no phase 2 is complete once imported, so it does not stop there. A
+terminal confirmation prompt takes Ctrl-C itself; its abort exits 130 the
+same way. The second signal prints the stage's text and a
 `cdkd force-unlock` line per held lock, releases them best-effort and exits
 130. While the put-back listener is armed, the guard only records signals and
 leaves the output and the exit to it. With nothing to put back, the guard's

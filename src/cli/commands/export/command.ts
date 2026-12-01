@@ -835,11 +835,12 @@ export async function exportCommand(
         );
       } catch (err) {
         if (!(err instanceof ImportChangeSetInterruptedError)) throw err;
-        throw importInterruptedError(
-          err,
-          'Interrupted before the phase-1 IMPORT change set was executed; cdkd state is unchanged.',
-          rerunLine(resolvedStackName)
-        );
+        throw importInterruptedError(err, {
+          head: 'Interrupted before the phase-1 IMPORT change set was executed; cdkd state is unchanged.',
+          cfnStackName,
+          newStack: true,
+          tail: rerunLine(resolvedStackName),
+        });
       }
 
       logger.info(

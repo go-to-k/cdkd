@@ -13,6 +13,7 @@ import {
   waitUntilChangeSetCreateComplete,
   waitUntilStackImportComplete,
   waitUntilStackUpdateComplete,
+  waitUntilStackDeleteComplete,
   type ResourceToImport,
   type Parameter,
   type Tag,
@@ -217,11 +218,16 @@ export class ImportChangeSetInterruptedError extends Error {
   }
 }
 
-/** What {@link retireImportChangeSet} did; `detail` names a failure, already bounded. */
-export interface RetiredImportChangeSet {
-  cleaned: boolean;
-  detail?: string;
-}
+/**
+ * What became of an IMPORT change set an interrupt stopped: never created,
+ * deleted (with the empty stack it made, if any), or a delete that failed at
+ * the change set or at that stack. `detail` names the failure, already bounded.
+ */
+export type RetiredImportChangeSet =
+  | { outcome: 'not-created' }
+  | { outcome: 'deleted' }
+  | { outcome: 'change-set-left'; detail: string }
+  | { outcome: 'stack-left'; detail: string };
 
 /**
  * Delete an IMPORT change set that was never executed, and the empty
@@ -235,18 +241,28 @@ async function retireImportChangeSet(
   stackName: string,
   changeSetName: string
 ): Promise<RetiredImportChangeSet> {
+  const detail = (err: unknown): string => displayAwsMessage(describeAwsFailure(err).detail);
   try {
     await cfnClient.send(
       new DeleteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
     );
+  } catch (err) {
+    return { outcome: 'change-set-left', detail: detail(err) };
+  }
+  try {
     const desc = await cfnClient.send(new DescribeStacksCommand({ StackName: stackName }));
     if (desc?.Stacks?.[0]?.StackStatus === 'REVIEW_IN_PROGRESS') {
       await cfnClient.send(new DeleteStackCommand({ StackName: stackName }));
+      // Briefly, so a re-run right away does not meet it DELETE_IN_PROGRESS.
+      await waitUntilStackDeleteComplete(
+        { client: cfnClient, maxWaitTime: 60, minDelay: 2, maxDelay: 5 },
+        { StackName: stackName }
+      ).catch(() => undefined);
     }
-    return { cleaned: true };
   } catch (err) {
-    return { cleaned: false, detail: displayAwsMessage(describeAwsFailure(err).detail) };
+    return { outcome: 'stack-left', detail: detail(err) };
   }
+  return { outcome: 'deleted' };
 }
 
 /**
@@ -296,6 +312,10 @@ export async function submitImportChangeSet(
     templateFormat
   );
   try {
+    // go-to-k/cdkd#7486: interrupted before the change set exists, create none.
+    if (interrupt?.interrupted()) {
+      throw new ImportChangeSetInterruptedError({ outcome: 'not-created' });
+    }
     try {
       await cfnClient.send(
         new CreateChangeSetCommand({

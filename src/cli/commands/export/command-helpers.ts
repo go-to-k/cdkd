@@ -20,6 +20,7 @@ import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js
 import { quotedOrNotShown, quotedRegion, safeDetail } from './render.js';
 import { fsReadErrorCause } from './stack-tree.js';
 import { crossStackRefLine, scanCrossStackReferences } from './template-overlay.js';
+import { ExportInterruptedError } from './interrupt-put-back.js';
 
 /**
  * The `--stack-name` argument of an `aws cloudformation ...` command this file
@@ -292,12 +293,26 @@ export function printNextSteps(args: {
  * Exported for unit testing — internal to the export flow otherwise.
  */
 export async function confirmPrompt(prompt: string): Promise<boolean> {
-  return confirmOrRefuse(prompt, {
-    refusal:
-      'The cdkd export confirmation prompt cannot run in a non-interactive ' +
-      'environment. Pass -y / --yes to confirm, or run the command from a real ' +
-      'terminal.',
-  });
+  try {
+    return await confirmOrRefuse(prompt, {
+      refusal:
+        'The cdkd export confirmation prompt cannot run in a non-interactive ' +
+        'environment. Pass -y / --yes to confirm, or run the command from a real ' +
+        'terminal.',
+    });
+  } catch (err) {
+    // go-to-k/cdkd#7486: at a terminal prompt readline takes Ctrl-C itself (no
+    // SIGINT reaches the process) and rejects the question with an AbortError.
+    // Every prompt precedes the export's first change, so it is an interrupt
+    // with nothing to undo.
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ExportInterruptedError(
+        'Interrupted at the confirmation prompt: no IMPORT change set was created; ' +
+          'CloudFormation and cdkd state are unchanged.'
+      );
+    }
+    throw err;
+  }
 }
 
 /**

@@ -239,11 +239,12 @@ export async function runPerStackImportPhases(
       );
     } catch (err) {
       if (err instanceof ImportChangeSetInterruptedError) {
-        throw importInterruptedError(
-          err,
-          `Interrupted before the Phase 1A IMPORT change set of ${named} was executed.`,
-          unexecuted()
-        );
+        throw importInterruptedError(err, {
+          head: `Interrupted before the Phase 1A IMPORT change set of ${named} was executed.`,
+          cfnStackName: plan.cfnName,
+          newStack: true,
+          tail: unexecuted(),
+        });
       }
       throw new Error(
         `Phase 1A IMPORT changeset failed for cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
@@ -482,11 +483,12 @@ export async function runPerStackImportPhases(
         );
       } catch (err) {
         if (err instanceof ImportChangeSetInterruptedError) {
-          throw importInterruptedError(
-            err,
-            `Interrupted before the Phase 1B change set adopting the nested children of ${named} was executed.`,
-            `${nestedResumeTail(i, 'imported')}\n`
-          );
+          throw importInterruptedError(err, {
+            head: `Interrupted before the Phase 1B change set adopting the nested children of ${named} was executed.`,
+            cfnStackName: plan.cfnName,
+            newStack: false,
+            tail: `${nestedResumeTail(i, 'imported')}\n`,
+          });
         }
         // Phase 1A already succeeded — the parent CFn stack exists with
         // its leaf resources. Phase 1B (nested adoption) failed. The
@@ -553,11 +555,16 @@ export async function runPerStackImportPhases(
       }
     }
 
-    guard?.stopIfInterrupted(
-      () =>
-        `Interrupted after the ${plan.nestedStackRows.length > 0 ? 'nested-child adoption' : 'Phase 1A IMPORT'} ` +
-        `of ${named} completed.\n${nestedResumeTail(i, 'adopted')}\n`
-    );
+    // Only a stack with a pre-delete or phase 2 left stops here. Without one it
+    // is complete (its closing flip ran above): the next stack's first check
+    // stops the loop, and the last stack finishes the export.
+    if (plan.recreateBeforePhase2.length > 0 || stackNeedsPhase2(plan)) {
+      guard?.stopIfInterrupted(
+        () =>
+          `Interrupted after the ${plan.nestedStackRows.length > 0 ? 'nested-child adoption' : 'Phase 1A IMPORT'} ` +
+          `of ${named} completed.\n${nestedResumeTail(i, 'adopted')}\n`
+      );
+    }
 
     // ---- Per-stack pre-delete + phase 2 UPDATE ----
     // What this stack's pre-delete removed, put back on a later failure
@@ -784,7 +791,9 @@ export async function runPerStackImportPhases(
     // (the last stack is finished instead, as on the single-stack path).
     if (source?.interrupted() && i < perStackPlans.length - 1) {
       throw new ExportInterruptedError(
-        `Interrupted after phase 2 of cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
+        `Interrupted after ` +
+          (plan.recreateBeforePhase2.length > 0 || stackNeedsPhase2(plan) ? `phase 2 of ` : '') +
+          `cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
           `${quotedOrNotShown(plan.cfnName)}) completed; the export stopped before the next stack.\n` +
           nestedResumeTail(i + 1, 'not-started')
       );

@@ -24,6 +24,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 const waitChangeSetCreate = vi.hoisted(() => vi.fn());
 const waitStackImport = vi.hoisted(() => vi.fn());
 const waitStackUpdate = vi.hoisted(() => vi.fn());
+const waitStackDelete = vi.hoisted(() => vi.fn());
 
 const cfnCommands = vi.hoisted(() => {
   class FakeCommand {
@@ -60,6 +61,7 @@ vi.mock('@aws-sdk/client-cloudformation', async () => {
     waitUntilChangeSetCreateComplete: waitChangeSetCreate,
     waitUntilStackImportComplete: waitStackImport,
     waitUntilStackUpdateComplete: waitStackUpdate,
+    waitUntilStackDeleteComplete: waitStackDelete,
   };
 });
 
@@ -184,8 +186,13 @@ import { createExportCommand, runPerStackImportLoop } from '../../../src/cli/com
 import { runSingleStackPreDeleteAndPhase2 } from '../../../src/cli/commands/export/single-stack-phase2.js';
 import {
   armExportInterruptGuard,
+  untilPhase2Sent,
   type ExportInterruptGuard,
 } from '../../../src/cli/commands/export/interrupt-guard.js';
+import {
+  ImportChangeSetInterruptedError,
+  submitImportChangeSet,
+} from '../../../src/cli/commands/export/changeset.js';
 import { ExportInterruptedError } from '../../../src/cli/commands/export/interrupt-put-back.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
@@ -259,6 +266,8 @@ beforeEach(() => {
   waitStackImport.mockResolvedValue({ state: 'SUCCESS' });
   waitStackUpdate.mockReset();
   waitStackUpdate.mockResolvedValue({ state: 'SUCCESS' });
+  waitStackDelete.mockReset();
+  waitStackDelete.mockResolvedValue({ state: 'SUCCESS' });
   locks.acquireLock.mockResolvedValue(true);
   locks.acquireLockWithRetry.mockResolvedValue(undefined);
   locks.releaseLock.mockResolvedValue(undefined);
@@ -370,6 +379,37 @@ describe('armExportInterruptGuard (go-to-k/cdkd#7486)', () => {
     } finally {
       guard.dispose();
     }
+  });
+
+  it('untilPhase2Sent: aborts before the UPDATE is executed, never after', () => {
+    const before = new AbortController();
+    before.abort();
+    expect(untilPhase2Sent(before.signal, { phase2Sent: false }).aborted).toBe(true);
+    const progress = { phase2Sent: false };
+    const live = new AbortController();
+    const derived = untilPhase2Sent(live.signal, progress);
+    progress.phase2Sent = true;
+    live.abort();
+    expect(derived.aborted).toBe(false);
+  });
+
+  it('an interrupt before the IMPORT change set exists creates none', async () => {
+    const client = cfn();
+    const err = await rejection(
+      submitImportChangeSet(
+        client as unknown as AwsClients['cloudFormation'],
+        'S',
+        { Resources: {} },
+        [],
+        [],
+        'json',
+        undefined,
+        { interrupted: () => true }
+      )
+    );
+    expect(err).toBeInstanceOf(ImportChangeSetInterruptedError);
+    expect((err as ImportChangeSetInterruptedError).retire).toEqual({ outcome: 'not-created' });
+    expect(client.names()).toEqual([]);
   });
 
   it('standing aside, records the signals silently; afterwards the next one force-quits', () => {
@@ -532,9 +572,9 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
       expect(error()).toContain('Interrupted before phase 1 (IMPORT).');
     });
 
-    it('a signal while the prompt waits stops before any CloudFormation change', async () => {
+    it('a SIGTERM while the prompt waits stops before any CloudFormation change', async () => {
       readlineQuestion.mockImplementation(async () => {
-        sigint();
+        process.emit('SIGTERM', 'SIGTERM');
         return 'y';
       });
       await runExportPrompted();
@@ -542,6 +582,17 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
       expect(exitSpy).toHaveBeenCalledWith(130);
       expect(changeSets('IMPORT')).toBe(0);
       expect(error()).toContain('Interrupted before phase 1 (IMPORT).');
+    });
+
+    it('Ctrl-C at the prompt (readline takes it, no SIGINT) exits 130, nothing changed', async () => {
+      const aborted = new Error('Aborted with Ctrl+C');
+      aborted.name = 'AbortError';
+      readlineQuestion.mockRejectedValue(aborted);
+      await runExportPrompted();
+      expect(exitSpy).toHaveBeenCalledWith(130);
+      expect(changeSets('IMPORT')).toBe(0);
+      expect(locks.releaseLock).toHaveBeenCalledWith(STACK, REGION);
+      expect(error()).toContain('Interrupted at the confirmation prompt');
     });
   });
 
@@ -594,7 +645,7 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
     expect(backend.deleteState).not.toHaveBeenCalled();
   });
 
-  it('says how to delete the REVIEW_IN_PROGRESS stack when that clean-up fails', async () => {
+  it('says how to delete the REVIEW_IN_PROGRESS stack when its delete fails', async () => {
     onCommand(client, 'CreateChangeSet', sigint);
     const base = client.send.getMockImplementation()!;
     client.send.mockImplementation((async (cmd: Sent) => {
@@ -602,8 +653,42 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
       return base(cmd);
     }) as never);
     await runExport();
-    expect(error()).toContain('cdkd could not delete the unexecuted change set: AccessDenied');
-    expect(error()).toContain('REVIEW_IN_PROGRESS: delete that empty stack before a re-run');
+    expect(error()).toContain(
+      `cdkd deleted the unexecuted change set, but not the empty REVIEW_IN_PROGRESS stack '${STACK}' it created: AccessDenied`
+    );
+    expect(error()).toContain(`aws cloudformation delete-stack --stack-name ${STACK}`);
+  });
+
+  it('says the change set and its stack are left when the change set delete fails', async () => {
+    onCommand(client, 'CreateChangeSet', sigint);
+    const base = client.send.getMockImplementation()!;
+    client.send.mockImplementation((async (cmd: Sent) => {
+      if (cmd._name === 'DeleteChangeSet') throw new Error('Throttling');
+      return base(cmd);
+    }) as never);
+    await runExport();
+    expect(client.names()).not.toContain('DeleteStack');
+    expect(error()).toContain('cdkd could not delete the unexecuted change set: Throttling');
+    expect(error()).toContain(`its stack '${STACK}' stays in REVIEW_IN_PROGRESS`);
+    expect(error()).toContain(`aws cloudformation delete-stack --stack-name ${STACK}`);
+  });
+
+  it('waits briefly for the empty stack to go, so a re-run is not refused on it', async () => {
+    onCommand(client, 'CreateChangeSet', sigint);
+    await runExport();
+    expect(waitStackDelete).toHaveBeenCalledTimes(1);
+    expect(waitStackDelete.mock.calls[0]?.[1]).toEqual({ StackName: STACK });
+  });
+
+  it('a signal during the release is still answered with the lock line', async () => {
+    // Once: the force-quit's own release calls back in here.
+    locks.releaseLock.mockImplementationOnce(async () => {
+      sigint();
+      sigint();
+    });
+    await runExport();
+    expect(exitSpy).toHaveBeenCalledWith(130);
+    expect(stderr).toContain(`cdkd force-unlock ${STACK} --stack-region ${REGION}`);
   });
 
   it('a force-quit while the change set is created names the REVIEW_IN_PROGRESS stack and the lock', async () => {
@@ -709,7 +794,7 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
       sigint();
     });
     await runExport();
-    expect(stderr).toContain("the export's CloudFormation work is complete");
+    expect(stderr).toContain("the export's last change set is complete");
     expect(exitSpy).not.toHaveBeenCalled();
     expect(locks.releaseLock).toHaveBeenCalledWith(STACK, REGION);
   });
@@ -721,7 +806,7 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
     });
     await runExport();
     expect(exitSpy).toHaveBeenCalledWith(130);
-    expect(stderr).toContain('Every exported stack is CloudFormation-managed.');
+    expect(stderr).toContain('Every exported stack is CloudFormation-managed');
     expect(stderr).toContain(`cdkd state orphan ${STACK} --stack-region ${REGION}`);
   });
 
@@ -948,12 +1033,13 @@ const state = (stackName: string, resources: StackState['resources']): StackStat
   }) as unknown as StackState;
 
 /** Root adopting child `Root~Child`, both one bucket; `policy`: the root also holds an inline policy. */
-function childTree(dir: string, policy = false, outputs = false) {
+function childTree(dir: string, policy = false, outputs = false, childOutputs = false) {
   const childPath = join(dir, 'Child.template.json');
   writeFileSync(
     childPath,
     JSON.stringify({
       Resources: { ChildBucket: { Type: 'AWS::S3::Bucket', DeletionPolicy: 'Retain', Properties: {} } },
+      ...(childOutputs && { Outputs: { ChildOut: { Value: 'y' } } }),
     }),
     'utf-8'
   );
@@ -1029,8 +1115,13 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function loop(client: ReturnType<typeof cfn>, policy = false, outputs = false) {
-    const shape = childTree(dir, policy, outputs);
+  function loop(
+    client: ReturnType<typeof cfn>,
+    policy = false,
+    outputs = false,
+    childOutputs = false
+  ) {
+    const shape = childTree(dir, policy, outputs, childOutputs);
     return runPerStackImportLoop({
       lockRecovery: {},
       rootStackName: 'Root',
@@ -1086,7 +1177,7 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     expect(err.message).toContain('Re-run with: cdkd export Root');
   });
 
-  it("while the child's IMPORT runs: waits for it, then stops before the root", async () => {
+  it("while the child's IMPORT runs: the child, with nothing left, completes; stops before the root", async () => {
     waitStackImport.mockImplementationOnce(async () => {
       sigint();
       return { state: 'SUCCESS' };
@@ -1097,9 +1188,82 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     // The child's own IMPORT ran; the root's never started.
     expect(imports(client)).toEqual(['Root-Child']);
     expect(client.names()).toContain('ExecuteChangeSet');
-    expect(err.message).toContain("Interrupted after the Phase 1A IMPORT of cdkd stack 'Root~Child'");
-    expect(err.message).toContain('cdkd state orphan');
+    expect(err.message).toContain(
+      "Interrupted after cdkd stack 'Root~Child' (CFn name 'Root-Child') completed"
+    );
+    expect(err.message).toContain('These stacks finished phase 2 but still have cdkd state');
+    expect(err.message).toContain("cdkd state orphan 'Root~Child'");
     expect(locks.releaseLock).toHaveBeenCalledWith('Root~Child', 'us-east-1');
+  });
+
+  it("while the child's IMPORT runs, with a phase 2: stops before that phase 2", async () => {
+    waitStackImport.mockImplementationOnce(async () => {
+      sigint();
+      return { state: 'SUCCESS' };
+    });
+    const client = cfn(() => 'UPDATE_COMPLETE');
+    const err = await rejection(loop(client, false, false, true));
+    expect(err).toBeInstanceOf(ExportInterruptedError);
+    expect(imports(client)).toEqual(['Root-Child']);
+    expect(err.message).toContain("Interrupted after the Phase 1A IMPORT of cdkd stack 'Root~Child'");
+    expect(err.message).toContain("Once this stack's phase 2");
+  });
+
+  it("once the child's phase 2 was executed: waits for it, then stops before the root", async () => {
+    waitStackUpdate.mockImplementation(async (cfg: { abortSignal?: AbortSignal }) => {
+      if (cfg.abortSignal) sigint();
+      return { state: 'SUCCESS' };
+    });
+    const client = cfn(() => 'UPDATE_COMPLETE');
+    const err = await rejection(loop(client, false, false, true));
+    expect(err).toBeInstanceOf(ExportInterruptedError);
+    expect(imports(client)).toEqual(['Root-Child', 'Root-Child']);
+    expect(err.message).toContain("Interrupted after phase 2 of cdkd stack 'Root~Child'");
+  });
+
+  it('a force-quit during a phase 2 with nothing to put back prints the by-hand UPDATE', async () => {
+    waitStackUpdate.mockImplementation(async (cfg: { abortSignal?: AbortSignal }) => {
+      if (cfg.abortSignal) {
+        sigint();
+        sigint();
+      }
+      return { state: 'SUCCESS' };
+    });
+    await loop(cfn(() => 'UPDATE_COMPLETE'), false, true).catch(() => undefined);
+    expect(exitSpy).toHaveBeenCalledWith(130);
+    expect(stderr).toContain("Phase 2's UPDATE was submitted, and CloudFormation goes on with it.");
+    expect(stderr).toContain('cdkd state orphan Root --stack-region us-east-1');
+  });
+
+  it("a force-quit while the root's adoption change set is created says it changes nothing", async () => {
+    const client = cfn(() => 'UPDATE_COMPLETE');
+    let creates = 0;
+    const base = client.send.getMockImplementation()!;
+    client.send.mockImplementation((async (cmd: Sent) => {
+      if (cmd._name === 'CreateChangeSet' && ++creates === 3) {
+        sigint();
+        sigint();
+      }
+      return base(cmd);
+    }) as never);
+    await loop(client).catch(() => undefined);
+    expect(exitSpy).toHaveBeenCalledWith(130);
+    expect(stderr).toContain('was not executed; an unexecuted change set changes nothing.');
+    expect(stderr).not.toContain('REVIEW_IN_PROGRESS');
+  });
+
+  it("while the root's adoption runs, with nothing after it: finishes the export", async () => {
+    waitStackImport
+      .mockResolvedValueOnce({ state: 'SUCCESS' })
+      .mockResolvedValueOnce({ state: 'SUCCESS' })
+      .mockImplementationOnce(async () => {
+        sigint();
+        return { state: 'SUCCESS' };
+      });
+    const result = await loop(cfn(() => 'UPDATE_COMPLETE'));
+    expect(result.outcome).toBe('success');
+    expect(backend.deleteState).toHaveBeenCalledWith('Root', 'us-east-1');
+    expect(backend.deleteState).toHaveBeenCalledWith('Root~Child', 'us-east-1');
   });
 
   it("while the root's change set is created: deletes it, and names the child stack to clean up", async () => {
@@ -1215,7 +1379,7 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     expect(stderr).toContain('cdkd force-unlock Root --stack-region us-east-1');
     expect(stderr).not.toContain("cdkd force-unlock 'Root~Child'");
     // The last stage: only the records are left.
-    expect(stderr).toContain("the export's CloudFormation work is complete");
-    expect(stderr).toContain('Every exported stack is CloudFormation-managed.');
+    expect(stderr).toContain("the export's last change set is complete");
+    expect(stderr).toContain('Every exported stack is CloudFormation-managed');
   });
 });
