@@ -361,6 +361,7 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
     const err = await rejection(single(client));
     expect(err).toBeInstanceOf(ExportInterruptedError);
     expect(client.names()).toEqual(['CreateChangeSet', 'DeleteChangeSet']);
+    expect(err.message).not.toContain('also failed');
     expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([
       'PutRolePolicy:RoleA',
       'PutRolePolicy:RoleB',
@@ -399,6 +400,8 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
     ]);
     expect(err.message).toContain('interrupted during phase 2 (UPDATE)');
     expect(err.message).toContain('cdkd put back the 2 inline policy attachment(s)');
+    // The abort the interrupt itself caused is no failure of its own.
+    expect(err.message).not.toContain('also failed');
   });
 
   it('during the UPDATE that then completes: puts nothing back and asks only for the clean-up', async () => {
@@ -778,6 +781,7 @@ describe('nested export: an interrupt puts the pre-deleted policies back (go-to-
     expect(client.send.mock.calls.map((c) => c[0]._name)).not.toContain('CancelUpdateStack');
     expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual(['PutRolePolicy:RoleA']);
     expect(err.message).toContain("Interrupted during phase 2 (UPDATE) for cdkd stack 'Root'");
+    expect(err.message).not.toContain('also failed');
   });
 
   it('a phase 2 failing before its UPDATE was executed puts back, whatever the stack status reads', async () => {
