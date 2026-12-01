@@ -9,7 +9,9 @@
 # each return -> --pin-cc-api declines them -> redeploy with a real change:
 # each id unchanged, each record flipped to 'sdk', each update reached AWS on
 # the same resource and waited for it to be `available` -> drift clean, then
-# exactly the out-of-band changes -> destroy on the flipped records.
+# exactly the out-of-band changes -> drop the endpoint's VpcSecurityGroupIds
+# (kept, go-to-k/cdkd#7506) -> a failed deploy's rollback puts back the
+# observed groups -> destroy on the flipped records.
 
 set -euo pipefail
 
@@ -548,6 +550,101 @@ jq -e --argjson n "${#SUBJECTS[@]}" '[.[].drifted[]] | length == $n' <<<"${DRIFT
   drift_fail "6b: cdkd drift reports a drifted resource other than the ${#SUBJECTS[@]} subjects"
 [ "${DRIFT_RC}" -ne 0 ] || drift_fail "6b: cdkd drift exited 0 although it reports every subject drifted"
 echo "    OK (6b): each subject drifted by its out-of-band change alone (rc=${DRIFT_RC})"
+
+# --- Phase 6c: VpcSecurityGroupIds removal keeps the live groups (go-to-k/cdkd#7506)
+# CloudFormation keeps an endpoint's live security groups when the template
+# removes VpcSecurityGroupIds (real CloudFormation A/B on #7506); cdkd used to
+# send `[]`. 6b left the endpoint on group A out of band, so the kept list is
+# A. The tag the same deploy adds is the companion change: it proves update()
+# reached the endpoint.
+EP_ID=$(record RerouteDBProxyEndpoint '.physicalId')
+EP_IDX=1
+[ "${SUBJECTS[${EP_IDX}]}" = "RerouteDBProxyEndpoint" ] || { echo "FAIL: 6c: SUBJECTS[1] is not the endpoint" >&2; exit 1; }
+SG_A=$(output EndpointSgAId)
+SG_B=$(output EndpointSgBId)
+[ "$(live_value RerouteDBProxyEndpoint "${EP_ID}")" = "${SG_A}" ] ||
+  { echo "FAIL: 6c premise: ${EP_ID} is not on group A (${SG_A}) after 6b" >&2; exit 1; }
+removal_tag() { # usage: removal_tag <physicalId>
+  local arn
+  arn=$(describe_endpoint "$1" DBProxyEndpointArn) || return 1
+  aws rds list-tags-for-resource --resource-name "${arn}" --region "${REGION}" \
+    --query "TagList[?Key=='cdkd-7506'].Value | [0]" --output text
+}
+echo "==> Phase 6c: drop the endpoint's VpcSecurityGroupIds beside a new tag (#7506)"
+env CDKD_TEST_PHASE=removal \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+load_state
+[ "$(record RerouteDBProxyEndpoint '.physicalId')" = "${EP_ID}" ] || { echo "FAIL: 6c: the removal replaced the endpoint" >&2; exit 1; }
+[ "$(witness RerouteDBProxyEndpoint "${EP_ID}")" = "${W1[${EP_IDX}]}" ] || { echo "FAIL: 6c: the endpoint's witness changed across the removal" >&2; exit 1; }
+[ "$(describe_endpoint "${EP_ID}" Status)" = "available" ] || { echo "FAIL: 6c: ${EP_ID} is not available after the removal deploy" >&2; exit 1; }
+GOT_TAG=$(removal_tag "${EP_ID}") || { echo "FAIL: 6c: cannot read ${EP_ID}'s tags" >&2; exit 1; }
+[ "${GOT_TAG}" = "kept-sg" ] || { echo "FAIL: 6c: the companion tag cdkd-7506 reads '${GOT_TAG}', expected kept-sg (update() did not reach the endpoint)" >&2; exit 1; }
+GOT_SG=$(live_value RerouteDBProxyEndpoint "${EP_ID}") || { echo "FAIL: 6c: cannot read ${EP_ID}'s groups" >&2; exit 1; }
+[ "${GOT_SG}" = "${SG_A}" ] || {
+  echo "FAIL: 6c: removing VpcSecurityGroupIds changed ${EP_ID}'s groups to '${GOT_SG}', expected the kept ${SG_A} (go-to-k/cdkd#7506: cdkd sent a reset)" >&2
+  exit 1
+}
+# 6d's premise: the record no longer declares the list, and its snapshot holds A.
+EP_RECORD_6C=$(record RerouteDBProxyEndpoint '"\(.properties | has("VpcSecurityGroupIds")) \(.observedProperties.VpcSecurityGroupIds // [] | join(" "))"')
+[ "${EP_RECORD_6C}" = "false ${SG_A}" ] || {
+  echo "FAIL: 6c: the endpoint record [declares VpcSecurityGroupIds, observed list] is '${EP_RECORD_6C}', expected 'false ${SG_A}'" >&2
+  exit 1
+}
+echo "    OK (6c): the removal kept ${SG_A} and applied the companion tag"
+
+# --- Phase 6d: a rollback puts back the observed groups (go-to-k/cdkd#7506) ---
+# The list comes back as group B beside a queue SQS refuses, created after the
+# endpoint, so the deploy fails and rolls the endpoint back. The restored
+# record no longer declares the list, so only its observed snapshot says the
+# endpoint was on A: the rollback must put back A, where a blind reset sends
+# `[]` and a keep leaves B.
+echo "==> Phase 6d: VpcSecurityGroupIds back at group B beside a queue SQS refuses (expect a rollback)"
+PHASE6D_LOG="$(mktemp)"
+if env CDKD_TEST_PHASE=removal-rollback \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  >"${PHASE6D_LOG}" 2>&1; then
+  echo "FAIL: 6d: the deploy with the refused queue succeeded. Tail:" >&2
+  tail -30 "${PHASE6D_LOG}" >&2
+  rm -f "${PHASE6D_LOG}"
+  exit 1
+fi
+PHASE6D_PLAIN=$(sed $'s/\033\\[[0-9;]*m//g' "${PHASE6D_LOG}")
+rm -f "${PHASE6D_LOG}"
+grep -iqE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" <<<"${PHASE6D_PLAIN}" ||
+  { echo "FAIL: 6d: no failure line names DoomedQueue. Tail:" >&2; tail -30 <<<"${PHASE6D_PLAIN}" >&2; exit 1; }
+grep -qiF "rollback completed" <<<"${PHASE6D_PLAIN}" ||
+  { echo "FAIL: 6d: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 <<<"${PHASE6D_PLAIN}" >&2; exit 1; }
+# "Rollback completed." prints even when a rollback op failed; that case names
+# its failures, so refuse it here. The live read below is the proof.
+if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" <<<"${PHASE6D_PLAIN}"; then
+  echo "FAIL: 6d: the rollback reported failed operations. Tail:" >&2; tail -30 <<<"${PHASE6D_PLAIN}" >&2; exit 1
+fi
+# The forward update must have reached B and the rollback must have reverted
+# it, or putting back A proves nothing: read this run's event stream (the
+# newest deployments/*.jsonl; index.json is written after it, and a runId
+# starts with its timestamp, so the newest .jsonl sorts last by key) for both
+# of the endpoint's events.
+EVENTS_KEY=$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}/${REGION}/deployments/" \
+  --query "sort_by(Contents[?ends_with(Key, '.jsonl')], &Key)[-1].Key" --output text) ||
+  { echo "FAIL: 6d: cannot list the deployment event stream" >&2; exit 1; }
+EP_EVENTS=$(aws s3 cp "s3://${STATE_BUCKET}/${EVENTS_KEY}" - --quiet \
+  | jq -r 'select(.logicalId == "RerouteDBProxyEndpoint") | .eventType' | sort -u | tr '\n' ' ') ||
+  { echo "FAIL: 6d: cannot read the deployment event stream ${EVENTS_KEY}" >&2; exit 1; }
+for want in RESOURCE_SUCCEEDED ROLLBACK_RESOURCE_SUCCEEDED; do
+  grep -qw "${want}" <<<"${EP_EVENTS}" || {
+    echo "FAIL: 6d: ${EVENTS_KEY} holds no ${want} for RerouteDBProxyEndpoint (its events: ${EP_EVENTS:-none}); the update to ${SG_B} or its revert never ran" >&2
+    exit 1
+  }
+done
+[ "$(describe_endpoint "${EP_ID}" Status)" = "available" ] || { echo "FAIL: 6d: ${EP_ID} is not available after the rollback" >&2; exit 1; }
+GOT_SG=$(live_value RerouteDBProxyEndpoint "${EP_ID}") || { echo "FAIL: 6d: cannot read ${EP_ID}'s groups" >&2; exit 1; }
+[ "${GOT_SG}" = "${SG_A}" ] || {
+  echo "FAIL: 6d: the rollback left ${EP_ID} on '${GOT_SG}', expected the observed ${SG_A} (${SG_B} = kept the failed deploy's list, anything else = a reset; go-to-k/cdkd#7506)" >&2
+  exit 1
+}
+load_state
+[ "$(record RerouteDBProxyEndpoint '.physicalId')" = "${EP_ID}" ] || { echo "FAIL: 6d: the rollback changed the endpoint's id" >&2; exit 1; }
+echo "    OK (6d): the rollback put back the observed ${SG_A}"
 
 echo "==> Phase 7: Destroy on the flipped records + gone-probes"
 FLIPPED=()
