@@ -366,7 +366,44 @@ session_test() {
   rm -f "$GATE_ERR"
   if grep -qxF sess-resumed "$r/.markgate-bughunt-sessions.d/${key}" 2>/dev/null; then ok "any call in the hunt tree re-binds a resumed session"; else bad "any call in the hunt tree re-binds a resumed session"; fi
 
+  # A mention outside command position records nothing (no owner file of this
+  # tree is armed now, so (2) cannot write either).
+  rm -rf "$r/.markgate-bughunt-sessions.d" "$r/.markgate-bughunt-pending.d/${key}"
+  gate_s "$r" "echo 'later: bughunt-track.sh add CdkdZ'" "sess-text" || true
+  rm -f "$GATE_ERR"
+  if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "a quoted mention of add records nothing"; else ok "a quoted mention of add records nothing"; fi
+  # A quoted owner value is unreadable: nothing is recorded (stays unattributed).
+  gate_s "$r" "CDKD_BUGHUNT_OWNER=\"q x\" .claude/skills/hunt-bugs/bughunt-track.sh add CdkdQ" "sess-q" || true
+  rm -f "$GATE_ERR"
+  if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "a quoted owner value records nothing"; else ok "a quoted owner value records nothing"; fi
+
+  # A second worktree of the same repo: scripts called across trees.
+  local w wkey
+  w="$(mktemp -d)/w"
+  git -C "$r" worktree add -q "$w" 2>/dev/null
+  mkdir -p "$w/.claude/skills/hunt-bugs"; cp "$TRACK" "$w/.claude/skills/hunt-bugs/"
+  wkey="$(printf '%s' "$(git -C "$w" rev-parse --show-toplevel)" | sed 's#[^A-Za-z0-9._-]#_#g')"
+  # `cd <w> && <relative script>`: keyed on w's tree, not the payload cwd's.
+  gate_s "$r" "cd $w && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdC" "sess-cd" || true
+  rm -f "$GATE_ERR"
+  if grep -qxF sess-cd "$r/.markgate-bughunt-sessions.d/${wkey}" 2>/dev/null; then ok "cd <tree> && add records that tree's key"; else bad "cd <tree> && add records that tree's key"; fi
+
+  # An inline owner armed from tree r, then a RESUMED session (new id) runs a
+  # command in r: the alias re-binds the inline owner, so a merge from the
+  # other tree w is held as this session's.
+  rm -rf "$r/.markgate-bughunt-sessions.d"
+  printf 'CdkdBughuntInline\n' >"$r/.markgate-bughunt-pending.d/hunt-x"
+  gate_s "$r" "CDKD_BUGHUNT_OWNER=hunt-x .claude/skills/hunt-bugs/bughunt-track.sh add CdkdI" "sess-before" || true
+  rm -f "$GATE_ERR"
+  gate_s "$r" "ls" "sess-after" || true
+  rm -f "$GATE_ERR"
+  if grep -qxF sess-after "$r/.markgate-bughunt-sessions.d/hunt-x" 2>/dev/null; then ok "resume re-binds an inline owner via its arming tree"; else bad "resume re-binds an inline owner via its arming tree"; fi
+  rc=0; gate_s "$w" "gh pr merge 5 --squash" "sess-after" || rc=$?
+  expect_s "resumed session's inline-owner hunt holds a merge from another tree" 2 "$rc" "this session's /hunt-bugs run"
+  git -C "$r" worktree remove --force "$w" 2>/dev/null || true
+
   # The tracker's clear drops the owner's session record with its file.
+  mkdir -p "$r/.markgate-bughunt-sessions.d"; printf 'sess-add\n' >"$r/.markgate-bughunt-sessions.d/run-42"
   (cd "$r" && CDKD_BUGHUNT_OWNER=run-42 bash .claude/skills/hunt-bugs/bughunt-track.sh clear >/dev/null)
   if [ -e "$r/.markgate-bughunt-sessions.d/run-42" ]; then bad "clear drops the owner's session record"; else ok "clear drops the owner's session record"; fi
   rm -rf "$r"
