@@ -37,6 +37,13 @@
 # phase 2. CloudFormation resets it to `Terminate`, and so must cdkd, with no
 # "left in place" warning naming it.
 #
+# go-to-k/cdkd#7538 rider: phase 2 also removes `Handler`; CloudFormation keeps
+# the live handler (measured A/B), so it must stay `index.handler`. Phase 2d
+# declares `other.handler` beside a queue SQS refuses, so the deploy rolls back;
+# the rollback must put back `index.handler` from the restored record's
+# observed snapshot (the record no longer names a Handler). A pre-fix rollback
+# sends no Handler member and leaves `other.handler` live.
+#
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
 #   AWS_REGION   — defaults to us-east-1
@@ -313,6 +320,14 @@ if [ "${TR}" != "PassThrough" ]; then
 fi
 echo "    all six fields reset to CFn defaults"
 
+# go-to-k/cdkd#7538: CloudFormation keeps a removed Handler. The resets above
+# prove this same update ran.
+H="$(fncfg Handler)"
+if [ "${H}" != "index.handler" ]; then
+  echo "FAIL: Handler not kept after its removal (want index.handler, got '${H}')" >&2; exit 1
+fi
+echo "    Handler removed -> kept index.handler (CFn parity)"
+
 # --- Phase 2b: issue #609 removal spellings --------------------------------
 # Neither property is a member of UpdateFunctionConfiguration, so each needs
 # its own removal call. Before the backfill both were silent no-ops.
@@ -353,6 +368,33 @@ if [ "${DUR_TIMEOUT_AFTER}" != "3600" ] || [ "${TENANCY_AFTER}" != "PER_TENANT" 
   exit 1
 fi
 echo "    durable/tenancy function unchanged across the update"
+
+# --- Phase 2d: a rollback puts back the kept Handler (go-to-k/cdkd#7538) ------
+# The state record no longer names Handler, so only its observed snapshot says
+# the function ran index.handler before this failing deploy.
+echo "==> Phase 2d: declare Handler other.handler beside a queue SQS refuses (expect a rollback)"
+DEPLOY_2D_LOG="$(mktemp)"
+if CDKD_TEST_UPDATE=true CDKD_TEST_HANDLER_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_2D_LOG}" 2>&1; then
+  echo "FAIL: the deploy with the refused queue succeeded. Tail:" >&2
+  tail -30 "${DEPLOY_2D_LOG}" >&2
+  exit 1
+fi
+grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${DEPLOY_2D_LOG}" >/dev/null ||
+  { echo "FAIL: no failure line names DoomedQueue. Tail:" >&2; tail -30 "${DEPLOY_2D_LOG}" >&2; exit 1; }
+grep -qiF "rollback completed" "${DEPLOY_2D_LOG}" ||
+  { echo "FAIL: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${DEPLOY_2D_LOG}" >&2; exit 1; }
+# "Rollback completed." prints even when a rollback op failed; that case
+# names its failures, so refuse it here. The live read below is the proof.
+if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" "${DEPLOY_2D_LOG}"; then
+  echo "FAIL: the rollback reported failed operations. Tail:" >&2; tail -30 "${DEPLOY_2D_LOG}" >&2; exit 1
+fi
+rm -f "${DEPLOY_2D_LOG}"
+H_RB="$(fncfg Handler)"
+if [ "${H_RB}" != "index.handler" ]; then
+  echo "FAIL: the rollback did not put back the pre-deploy Handler (want index.handler, got '${H_RB}')" >&2; exit 1
+fi
+echo "    rolled back to Handler index.handler"
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"

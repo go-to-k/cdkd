@@ -162,12 +162,14 @@ describe('cdkd rollback --remove-protection (go-to-k/cdkd#4678)', () => {
     expect(opt!.defaultValue).toBe(false);
   });
 
-  it("hands it to a journaled orphan's delete, as its final attempt", async () => {
+  it("hands it to a journaled orphan's delete, its first attempt not final", async () => {
     install(structuredClone(orphanOp), { R: record('r-1', 'AWS::SSM::Parameter') });
     await rollbackCommand('S', { ...BASE, removeProtection: true });
     expect(seen.map((s) => s.logicalId)).toEqual(['OrphanLb']);
     expect(seen[0]!.context['removeProtection']).toBe(true);
-    expect(seen[0]!.final).toBe(true);
+    // go-to-k/cdkd#7532: the delete is retried, so only its last attempt is
+    // final (`rollback-delete-retry-7532.test.ts`); this one succeeded first.
+    expect(seen[0]!.final).toBe(false);
   });
 
   it('strips nothing without the flag, and still scans the other stacks', async () => {

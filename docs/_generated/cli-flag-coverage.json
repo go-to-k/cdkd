@@ -2923,6 +2923,7 @@
         "infra-security",
         "kinesis-stream-mode-switch",
         "lambda-capacity-provider-default-name",
+        "lambda-config-field-removal",
         "lambda-url-authtype-replay",
         "lambda-vpc-update-while-pending",
         "local-invoke",

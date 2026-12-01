@@ -42,6 +42,7 @@ import {
 } from '../../../deployment/resource-deadline.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { functionAttributes } from './attributes.js';
+import { handlerToSend } from './handler-restore.js';
 import { maskDeep, type MaskedLogSinks, type MaskerFn } from '../../masked-retry-logger.js';
 import { withRemovalDefaults } from '../../update-removal.js';
 import {
@@ -269,9 +270,24 @@ export async function update(
       'AcceleratorConfig',
     ];
 
-    const changedConfigFields: string[] = [];
+    // A removed Handler keeps the live one, as CloudFormation does; a
+    // rollback revert puts back the restored record's reading (#7538).
+    const handler = handlerToSend({
+      desired: properties['Handler'],
+      previous: previousProperties['Handler'],
+      replayingState: context?.replayingState === true,
+      restoredObservedProperties: context?.restoredObservedProperties,
+      logicalId,
+      warn: log.warn,
+    });
+    const changedConfigFields: string[] = handler === undefined ? [] : ['Handler'];
     for (const field of configFields) {
+      if (field === 'Handler') continue;
       if (field === 'CapacityProviderConfig' && capacityNeverApplied) continue;
+      // A removed DurableConfig never reaches here on a deploy: its presence
+      // toggle replaces the function (replacement-rules.ts), as on
+      // CloudFormation (#7038, #7538), and an absent member changes nothing.
+      if (field === 'DurableConfig' && properties[field] == null) continue;
       if (JSON.stringify(properties[field]) !== JSON.stringify(previousProperties[field])) {
         changedConfigFields.push(field);
       }
@@ -282,7 +298,7 @@ export async function update(
       const configParams: UpdateFunctionConfigurationCommandInput = {
         FunctionName: physicalId,
         Role: properties['Role'] as string | undefined,
-        Handler: properties['Handler'] as string | undefined,
+        Handler: handler ?? (properties['Handler'] as string | undefined),
         Runtime: properties['Runtime'] as Runtime | undefined,
         // Every optional field below is cleared-on-removal through
         // `removalDefaults` (issue #1160): UpdateFunctionConfiguration treats
@@ -291,9 +307,10 @@ export async function update(
         // silently keeps the old one — while CFn resets it to the
         // property's default. The caller (or `withRemovalDefaults` above,
         // on a direct call) has already put that value in `properties`.
-        // VpcConfig is the exception: buildVpcConfigForUpdate. (Role/Handler/
-        // Runtime are required by CFn for their package type, so removal is
-        // not a valid template transition and they pass through directly.)
+        // VpcConfig is the exception: buildVpcConfigForUpdate. (Role/Runtime
+        // are required by CFn for their package type, so removal is not a
+        // valid template transition and they pass through directly; a removed
+        // Handler is kept, handler-restore.ts.)
         Timeout: properties['Timeout'] as number | undefined,
         MemorySize: properties['MemorySize'] as number | undefined,
         Description: properties['Description'] as string | undefined,
