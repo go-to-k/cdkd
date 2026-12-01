@@ -482,8 +482,10 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   'AWS::CodeArtifact::Domain',
   'AWS::CodeArtifact::Repository',
   // Public ECR repositories hold images exactly as the already-guarded
-  // private `AWS::ECR::Repository` does.
+  // private `AWS::ECR::Repository` does; the premium variant is the same
+  // store with a different tier.
   'AWS::ECR::PublicRepository',
+  'AWS::ECR::PublicPremiumRepository',
 
   // Backup vaults hold the recovery points — the data whose whole purpose is
   // to survive the loss of the resource it was taken from. Note that NO
