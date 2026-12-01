@@ -62,6 +62,8 @@ import {
   preDeleteStepLine,
   recreateConfirmNote,
   recreateHow,
+  recreateSummary,
+  resumePreDeleteBlock,
   preDeleteListingLines,
   preDeleteManualCommands,
 } from '../../../src/cli/commands/export/pre-delete.js';
@@ -753,6 +755,20 @@ describe('the plan, prompt and progress lines say only an IAM policy is deleted 
     );
     expect(preDeleteStepLine(queue)).toMatch(/^Reading the policy of QPol \(AWS::SQS::QueuePolicy\)/);
     expect(preDeleteStepLine(queue)).not.toContain('Pre-deleting');
+  });
+
+  it('counts the nested plan rows by how they are re-created', () => {
+    expect(recreateSummary([iam])).toBe('1 pre-delete + re-CREATE');
+    expect(recreateSummary([queue, topic])).toBe('2 re-CREATE');
+    expect(recreateSummary([iam, queue])).toBe('2 re-CREATE (1 pre-deleted first)');
+  });
+
+  it('asks for no by-hand delete before a nested stack phase 2 that has only queue / topic policies', () => {
+    expect(resumePreDeleteBlock([queue, topic])).toBe('');
+    expect(resumePreDeleteBlock([])).toBe('');
+    expect(
+      resumePreDeleteBlock([{ ...iam, physicalId: 'p', properties: { Roles: ['R'] } }])
+    ).toContain("Before this stack's phase 2, delete its IMPORT-unsupported resources by hand");
   });
 
   it('reports a read, not a delete, for a queue / topic policy row', () => {

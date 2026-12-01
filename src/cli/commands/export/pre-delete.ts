@@ -149,6 +149,37 @@ export function recreateHow(recreate: readonly { resourceType: string }[]): stri
   return 'an IAM policy after cdkd deletes it, a queue or topic policy in place';
 }
 
+/** The nested plan's per-stack count of the rows (IAM-only keeps its wording). */
+export function recreateSummary(recreate: readonly { resourceType: string }[]): string {
+  const { deleted, inPlace } = recreateSplit(recreate);
+  if (inPlace === 0) return `${deleted} pre-delete + re-CREATE`;
+  return deleted === 0
+    ? `${inPlace} re-CREATE`
+    : `${recreate.length} re-CREATE (${deleted} pre-deleted first)`;
+}
+
+/**
+ * The nested resume text's by-hand deletes before a stack's phase 2: the IAM
+ * rows only, and nothing at all when the stack has none (a queue / topic
+ * policy needs no delete).
+ */
+export function resumePreDeleteBlock(
+  recreate: readonly {
+    resourceType: string;
+    physicalId?: string;
+    properties?: Record<string, unknown>;
+  }[]
+): string {
+  if (recreateSplit(recreate).deleted === 0) return '';
+  return (
+    `Before this stack's phase 2, delete its IMPORT-unsupported resources by hand, ` +
+    `which phase 2 re-CREATEs:\n` +
+    preDeleteManualCommands(recreate)
+      .map((line) => `  ${line}\n`)
+      .join('')
+  );
+}
+
 /** The progress line before one row's between-phase step (go-to-k/cdkd#7437). */
 export function preDeleteStepLine(entry: { logicalId: string; resourceType: string }): string {
   return deletesBeforePhase2(entry.resourceType)

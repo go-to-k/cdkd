@@ -42,9 +42,9 @@ import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './im
 import { phase1StackLabel, preflightPhase1References } from './phase1-references.js';
 import {
   preDeleteListingLines,
-  preDeleteManualCommands,
   recreateConfirmNote,
-  recreateSplit,
+  recreateSummary,
+  resumePreDeleteBlock,
 } from './pre-delete.js';
 import { assertCfnStackAbsent, awsStackNameArg, confirmPrompt } from './command-helpers.js';
 import { type PerStackPlan, runPerStackImportPhases } from './per-stack-phases.js';
@@ -445,11 +445,11 @@ export async function runPerStackImportLoop(args: {
           : '') +
         (plan.phase2Creates.length > 0 ? `, ${plan.phase2Creates.length} phase-2 CREATE(s)` : '') +
         (plan.recreateBeforePhase2.length > 0
-          ? `, ${plan.recreateBeforePhase2.length} ${recreateSplit(plan.recreateBeforePhase2).inPlace > 0 ? 're-CREATE' : 'pre-delete + re-CREATE'}`
+          ? `, ${recreateSummary(plan.recreateBeforePhase2)}`
           : '')
     );
-    // Each pre-delete named, as the single-stack plan does: the tree-wide
-    // confirmation below DELETES these between phases (go-to-k/cdkd#3857).
+    // Each row named, as the single-stack plan does: the tree-wide
+    // confirmation below DELETES the IAM ones between phases (go-to-k/cdkd#3857).
     for (const r of plan.recreateBeforePhase2) {
       for (const line of preDeleteListingLines(r)) logger.info(`    ${line}`);
     }
@@ -657,14 +657,7 @@ export async function runPerStackImportLoop(args: {
       // delete makes room for: the pre-delete failure prints these deletes in
       // its head, and every earlier failure must print them here, before the
       // step that needs them (go-to-k/cdkd#3988).
-      const preDeletes =
-        failed !== 'phase2' && plan.recreateBeforePhase2.length > 0
-          ? `Before this stack's phase 2, delete its IMPORT-unsupported resources by hand, ` +
-            `which phase 2 re-CREATEs:\n` +
-            preDeleteManualCommands(plan.recreateBeforePhase2)
-              .map((line) => `  ${line}\n`)
-              .join('')
-          : '';
+      const preDeletes = failed !== 'phase2' ? resumePreDeleteBlock(plan.recreateBeforePhase2) : '';
       return (
         refusal +
         // Stacks that finished phase 2 keep their cdkd state until the loop's
