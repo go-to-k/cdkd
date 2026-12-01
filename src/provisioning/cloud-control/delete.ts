@@ -16,6 +16,10 @@ import {
   type ProtectionFlipRecord,
 } from '../providers/deletion-protection-compensation.js';
 import { deleteEc2VolumeDirect } from '../ec2-volume-delete.js';
+import {
+  directDeleteForWriteOnlyParameter,
+  directDeleteRegion,
+} from './write-only-delete-parameters.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
@@ -415,7 +419,8 @@ export async function deleteInIdLogScope(
       context,
       indeterminateGuard,
       undefined,
-      undefined
+      undefined,
+      properties
     );
   }
 
@@ -476,7 +481,8 @@ export async function deleteInIdLogScope(
           context,
           indeterminateGuard,
           flip,
-          protectedEc2
+          protectedEc2,
+          properties
         );
       } catch (error) {
         this.warnGuardLeftOff(flip, error, site, logicalId, physicalId);
@@ -498,8 +504,9 @@ export async function deleteInIdLogScope(
 }
 
 /**
- * The Cloud Control (or, for a volume, EC2) delete and its wait, after any
- * `--remove-protection` flip has run.
+ * The Cloud Control (or, for a volume, EC2; for a record declaring a
+ * forwarded write-only delete parameter, the service's own delete, #7514)
+ * delete and its wait, after any `--remove-protection` flip has run.
  *
  * `flip` is the compensation record when a flip ran (issue #2204), else
  * `undefined`. Its `deleteAccepted` is decided PER ATTEMPT, unlike the SDK
@@ -531,7 +538,8 @@ export async function deleteThroughCloudControl(
   context: DeleteContext | undefined,
   indeterminateGuard: IndeterminateGuard | undefined,
   flip: ProtectionFlipRecord | undefined,
-  protectedEc2: ProtectedEc2Instance | undefined
+  protectedEc2: ProtectedEc2Instance | undefined,
+  properties: Record<string, unknown> | undefined
 ): Promise<void | ResourceDeleteResult> {
   // Issue #3455: resolved OUTSIDE the `try` below, so a region refusal can
   // never reach its already-deleted arm, which matches message substrings
@@ -539,6 +547,16 @@ export async function deleteThroughCloudControl(
   const volumeEc2Client =
     resourceType === 'AWS::EC2::Volume'
       ? await this.ec2ClientInCcRegion(resourceType, logicalId, physicalId)
+      : undefined;
+  // go-to-k/cdkd#7514: a recorded write-only delete parameter (Athena
+  // `RecursiveDeleteOption`) that `DeleteResource` cannot carry is sent with
+  // the service's own delete call instead. Decided from the record alone, so
+  // a record without one makes no extra call; its region, like the volume
+  // client's, is resolved outside the `try`.
+  const directDelete = directDeleteForWriteOnlyParameter(resourceType, properties);
+  const directRegion =
+    directDelete !== undefined
+      ? await directDeleteRegion(this.cloudControlClient, resourceType, logicalId, physicalId)
       : undefined;
 
   const maxAttempts = protectedEc2 !== undefined ? TERMINATION_PROTECTION_MAX_ATTEMPTS : 1;
@@ -573,6 +591,14 @@ export async function deleteThroughCloudControl(
           isTransientFailure: isTransientPollFailure,
         });
         this.logger.debug(`Deleted resource ${logicalId}`);
+        return withIndeterminateGuard(undefined, indeterminateGuard);
+      }
+      // go-to-k/cdkd#7514: inside the `try`, so a service error takes the
+      // ordinary wrap below. An already-gone resource answers success, which
+      // the region pin above makes safe (`DirectDelete`).
+      if (directDelete !== undefined && directRegion !== undefined) {
+        await directDelete.run({ region: directRegion, physicalId });
+        this.logger.debug(`Deleted resource ${logicalId} with its recorded delete parameter`);
         return withIndeterminateGuard(undefined, indeterminateGuard);
       }
 

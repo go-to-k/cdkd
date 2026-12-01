@@ -49,6 +49,7 @@
     "@aws-sdk/client-appconfig": "^3.1178.0",
     "@aws-sdk/client-application-auto-scaling": "^3.1178.0",
     "@aws-sdk/client-appsync": "^3.1178.0",
+    "@aws-sdk/client-athena": "^3.1181.0",
     "@aws-sdk/client-auto-scaling": "^3.1178.0",
     "@aws-sdk/client-bedrock-agentcore": "^3.1178.0",
     "@aws-sdk/client-bedrock-agentcore-control": "^3.1178.0",

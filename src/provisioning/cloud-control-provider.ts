@@ -349,7 +349,8 @@ export class CloudControlProvider implements ResourceProvider {
     context: DeleteContext | undefined,
     indeterminateGuard: IndeterminateGuard | undefined,
     flip: ProtectionFlipRecord | undefined,
-    protectedEc2: ProtectedEc2Instance | undefined
+    protectedEc2: ProtectedEc2Instance | undefined,
+    properties: Record<string, unknown> | undefined
   ): Promise<void | ResourceDeleteResult> {
     return deleteThroughCloudControl.call(
       this,
@@ -359,7 +360,8 @@ export class CloudControlProvider implements ResourceProvider {
       context,
       indeterminateGuard,
       flip,
-      protectedEc2
+      protectedEc2,
+      properties
     );
   }
 

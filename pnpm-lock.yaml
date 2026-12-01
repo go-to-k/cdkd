@@ -187,6 +187,9 @@ importers:
       '@aws-sdk/client-appsync':
         specifier: ^3.1178.0
         version: 3.1178.0
+      '@aws-sdk/client-athena':
+        specifier: ^3.1181.0
+        version: 3.1181.0
       '@aws-sdk/client-auto-scaling':
         specifier: ^3.1178.0
         version: 3.1178.0
@@ -593,6 +596,10 @@ packages:
 
   '@aws-sdk/client-appsync@3.1178.0':
     resolution: {integrity: sha512-uNMZqqPpwn8LdvjkZhHq3TfWhKxL+3zyZFWiwAjkEZM0EeXGvVf5DFE2l0j8RmPGiW4FmmxNw/NB2DKzKsudwg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-athena@3.1181.0':
+    resolution: {integrity: sha512-HN/s/W1aJJIe5QH9H1f0Wip8O741uF563Y7gpz2EkMx/dNjRtFeutwsob1AQfu6ebtNAMy7kmxAUwj3Jb3y7fw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-auto-scaling@3.1178.0':
@@ -5276,6 +5283,17 @@ snapshots:
       tslib: 2.8.1
 
   '@aws-sdk/client-appsync@3.1178.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.2
+      '@aws-sdk/credential-provider-node': 3.972.99
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.1
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-athena@3.1181.0':
     dependencies:
       '@aws-sdk/core': 3.981.2
       '@aws-sdk/credential-provider-node': 3.972.99

@@ -96,6 +96,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 - **ec2-termination-protection.ts** - Shared `--remove-protection` helper for `AWS::EC2::Instance`: the modify WRITE lags the delete READ, so both routes flip protection off AND retry the delete. The FIRST flip goes through `observeThenDisableInstanceApiTermination`, or the compensation (#2204) records nothing. A CC-routed protected ASG is delegated to `ASGProvider.delete`.
 
 - **ec2-volume-delete.ts** - CC deletes `AWS::EC2::Volume` via `DeleteVolume`: the handler can snapshot, then hang (#3455). Region check outside the `try`; timeout: a marked abandoned wait (already-deleted needles hit logical ids).
+- **cloud-control/write-only-delete-parameters.ts** - A write-only property that is a parameter of the service's DELETE never reaches the Cloud Control handler (#7514, #5875): one verdict per snapshot candidate (a derived test fails on a missing one); a `forwarded` row's direct delete runs only when the record declares it.
 - **ipam-pool-cidr-release.ts** - CC `IPAMPoolCidr` delete refused (allocations): waits out own-account same-region DELETED VPCs/subnets, re-sends (#5975).
 
 - **guardduty-detector-patch.ts** (#4910), **apigwv2-body-import-patch.ts** (#5260), **elbv2-listener-rule-patch.ts** (#6663), **rds-option-group-patch.ts** (#7238), **cc-read-back-{empty-keys,default-paths,exclusive-keys}.ts** (#6569, #6676, #6818) - CC patch fixes; the last three read only a listed type live.
