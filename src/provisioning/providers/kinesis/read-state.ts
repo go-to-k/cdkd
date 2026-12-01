@@ -82,8 +82,9 @@ export async function readUnsettled(
       })
     );
     // go-to-k/cdkd#5498: a metric an earlier failed update's accepted call
-    // enabled (exact name) is on the previous side too, so the template's
-    // omission disables it; one enabled out of band still is not. The
+    // enabled (exact name) is on the previous side too, so a declared list
+    // that omits it disables it (a REMOVED property sends nothing, #7506);
+    // one enabled out of band still is not. The
     // writer records expanded names only, so an attempted `ALL` is not one
     // cdkd wrote and names nothing.
     for (const metric of attemptedItems?.get('DesiredShardLevelMetrics') ?? []) {

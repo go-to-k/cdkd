@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as kinesis from 'aws-cdk-lib/aws-kinesis';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 // cdkd Kinesis StreamMode-switch integ probe.
 //
@@ -11,7 +12,13 @@ import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 //                 AUTO.
 // Phase 2c (+ CDKD_TEST_REMOVAL=true): the second, always-ON_DEMAND stream
 //                 drops its RecordDistributionStrategy (created as AUTO), and
-//                 the first stream drops its MaxRecordSizeInKiB (4096).
+//                 the first stream drops its MaxRecordSizeInKiB (4096) and its
+//                 DesiredShardLevelMetrics (ALL), which CloudFormation keeps
+//                 enabled (go-to-k/cdkd#7506).
+// Phase 2r (+ CDKD_TEST_METRICS_ROLLBACK=true): the first stream declares
+//                 [IncomingBytes] again beside a queue SQS refuses (created
+//                 after the stream), so the deploy rolls the stream back to a
+//                 record that declares no metrics (go-to-k/cdkd#7506).
 //
 // The Phase 2 property changes are the issue #609 backfill of
 // `DesiredShardLevelMetrics` + `MaxRecordSizeInKiB`. Both are asserted against
@@ -54,9 +61,17 @@ export class KinesisStreamModeSwitchStack extends cdk.Stack {
     const cfnStream = stream.node.defaultChild as kinesis.CfnStream;
     // Phase 1 lists two metrics explicitly; Phase 2 switches to the `ALL`
     // shorthand, which AWS expands to seven names server-side.
-    cfnStream.desiredShardLevelMetrics = toOnDemand
-      ? ['ALL']
-      : ['IncomingBytes', 'OutgoingBytes'];
+    // go-to-k/cdkd#7506: CDKD_TEST_REMOVAL drops the property, and
+    // CloudFormation keeps the live metrics enabled (CFn A/B), so cdkd must
+    // send nothing.
+    const metricsRollback = process.env.CDKD_TEST_METRICS_ROLLBACK === 'true';
+    if (metricsRollback) {
+      cfnStream.desiredShardLevelMetrics = ['IncomingBytes'];
+    } else if (process.env.CDKD_TEST_REMOVAL !== 'true') {
+      cfnStream.desiredShardLevelMetrics = toOnDemand
+        ? ['ALL']
+        : ['IncomingBytes', 'OutgoingBytes'];
+    }
     // go-to-k/cdkd#1160 REMOVAL path: CDKD_TEST_REMOVAL drops the Phase 2 size,
     // and CloudFormation resets a removed MaxRecordSizeInKiB to 1024 (CFn A/B),
     // so cdkd must send that reset.
@@ -80,6 +95,12 @@ export class KinesisStreamModeSwitchStack extends cdk.Stack {
     });
     if (process.env.CDKD_TEST_REMOVAL !== 'true') {
       (strategyStream.node.defaultChild as kinesis.CfnStream).recordDistributionStrategy = 'AUTO';
+    }
+    if (metricsRollback) {
+      // Created after the stream's update and refused by SQS (the minimum
+      // retention is 60 s), so the deploy rolls the stream back (#7506).
+      const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+      doomed.addDependency(cfnStream);
     }
     // go-to-k/cdkd#5487: CDKD_TEST_RETENTION=48 raises the retention period,
     // which verify.sh's Phase 2d cuts short with a per-type deadline.

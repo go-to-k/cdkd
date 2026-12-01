@@ -14,8 +14,10 @@ import {
   StartStreamEncryptionCommand,
   StopStreamEncryptionCommand,
   type EncryptionType,
+  type MetricsName,
   type RecordDistributionStrategy,
 } from '@aws-sdk/client-kinesis';
+import { restoredShardLevelMetrics } from './metrics-restore.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { readConfigString } from '../../config-shape.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -233,7 +235,9 @@ export async function update(
     const newKeyId = newIsKms ? (newEncryption!['KeyId'] as string | undefined) : undefined;
     if (oldIsKms !== newIsKms || (oldIsKms && newIsKms && oldKeyId !== newKeyId)) {
       markUnsettled('StreamEncryption');
-      // Remove old encryption only when it WAS KMS-encrypted.
+      // Remove old encryption only when it WAS KMS-encrypted. A removed
+      // StreamEncryption takes this arm: CloudFormation resets it too, to
+      // NONE (measured, #7506).
       if (oldIsKms) {
         await this.getClient().send(
           new StopStreamEncryptionCommand({
@@ -323,23 +327,40 @@ export async function update(
     // expanded first so a template switching between `ALL` and the seven
     // explicit names is correctly a no-op rather than a full churn.
     //
-    // ABSENT and UNUSABLE must not collapse to the same empty list. Absent is
-    // a template REMOVAL and correctly disables every live metric; unusable
-    // would disable them on the strength of a value cdkd could not read, so
-    // it WARNS and skips the whole reconcile (the update path cannot refuse —
-    // `rollback-executor` and `drift --revert` replay state records through
-    // `update()`, where a throw has no template-side remedy).
+    // ABSENT, UNUSABLE and a declared `[]` must not collapse to the same
+    // empty list. Absent is a template REMOVAL, which sends nothing:
+    // CloudFormation keeps the live metrics enabled (go-to-k/cdkd#7506,
+    // measured: IncomingBytes and OutgoingBytes stayed enabled). A
+    // `cdkd drift --revert` takes that arm too: its desired bag overlays the
+    // baseline onto the live readback, which always emits the list, so an
+    // absent key there only means no baseline ever held it. Only a rollback
+    // revert (`replayingState`) converges an absent side, to the list AWS
+    // reported after the restored record's deploy (`metrics-restore.ts`).
+    // Unusable would disable metrics on the strength of a value cdkd could
+    // not read, so it WARNS and skips the whole reconcile (the update path
+    // cannot refuse — `rollback-executor` and `drift --revert` replay state
+    // records through `update()`, where a throw has no template-side remedy).
+    // A declared `[]` still disables every recorded metric; CloudFormation's
+    // handling of it is unmeasured.
     const desiredRead = readShardLevelMetrics(properties['DesiredShardLevelMetrics'], mask);
-    let desiredMetrics: unknown;
     if (desiredRead.kind === 'unusable') {
       warn(
         `${desiredRead.reason}. Leaving the shard-level metrics on ${physicalId} unchanged ` +
           `rather than disabling the live ones; the same value is REFUSED on a ` +
           `template-path create`
       );
-    } else {
-      desiredMetrics = desiredRead.kind === 'usable' ? desiredRead.expanded : undefined;
-      const desiredSet = desiredRead.kind === 'usable' ? desiredRead.metrics : [];
+    }
+    const desiredMetrics = desiredRead.kind === 'usable' ? desiredRead.expanded : undefined;
+    const desiredSet: MetricsName[] | undefined =
+      desiredRead.kind === 'usable'
+        ? desiredRead.metrics
+        : desiredRead.kind === 'absent' &&
+            context?.replayingState === true &&
+            // A failed record holding no metrics enabled none to put back.
+            previousMetricNames(previousProperties['DesiredShardLevelMetrics']).length > 0
+          ? restoredShardLevelMetrics(context.restoredObservedProperties, warn, physicalId)
+          : undefined;
+    if (desiredSet !== undefined) {
       // The previous side comes from cdkd state, not the template, so it is
       // read leniently and never refused (the #1471 desired-side-only rule).
       const previousSet = previousMetricNames(previousProperties['DesiredShardLevelMetrics']);

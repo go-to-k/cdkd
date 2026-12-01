@@ -348,6 +348,7 @@ export async function update(
     const putAggregation = async (): Promise<void> => {
       // AWS's own unset shape is the empty list (`GetEventConfiguration` on
       // a trail with no aggregation answers `AggregationConfigurations: []`).
+      // On a removal CloudFormation resets it too, to [] (measured, #7506).
       this.logger.debug(
         safeMsg`Updating aggregation configurations for CloudTrail Trail ${logicalId}`
       );

@@ -244,6 +244,7 @@ export async function applyStreamSpecificationUpdate(
       this.logger.debug(`Enabled DynamoDB Stream on table ${physicalId} (${newViewType})`);
     } else {
       // Removal (new absent, previous present): disable the stream.
+      // CloudFormation resets it too (measured, #7506).
       await this.dynamoDBClient.send(
         new UpdateTableCommand({
           TableName: physicalId,
