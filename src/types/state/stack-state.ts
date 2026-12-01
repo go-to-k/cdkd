@@ -515,6 +515,24 @@ export interface StackState {
    */
   signalReceiverStackId?: string;
 
+  /**
+   * go-to-k/cdkd#7524: the rollback-journal segments a SUCCESSFUL deploy
+   * superseded — every segment (not `nested-pending-parent`) of the journal it
+   * read at its start, by `timestamp` and `runId`. Written by the save that
+   * ends a successful deploy (the change path's final save, the no-change
+   * path's refresh save), in the same write as the new baseline, so it holds
+   * even when the journal delete after it never runs (a kill) or fails.
+   * `cdkd rollback` replays none of a stamped segment's completed ops or
+   * reverted failed ops (`src/types/state/superseded-journal-segments.ts`).
+   *
+   * Additive, NO schema bump (the `signalReceiverStackId` precedent): an older
+   * binary ignores it and drops it on its next save, which only restores the
+   * pre-#7524 behaviour for a journal that outlived a success. Carried by every
+   * non-success writer through `stackInstanceIdCarriedFrom`; a failed deploy
+   * must never stamp (its older segments stay replayable).
+   */
+  supersededJournalSegments?: SupersededJournalSegment[];
+
   /** Last modification timestamp (Unix milliseconds) */
   lastModified: number;
 }
@@ -654,4 +672,15 @@ export interface SupersededResourceRecord {
    * counts: a later run's flag never skips a snapshot this one promised.
    */
   skipFinalSnapshot?: true;
+}
+
+/**
+ * A rollback-journal segment a successful deploy superseded
+ * (go-to-k/cdkd#7524), by the two fields a segment keeps from its write on:
+ * `timestamp` (always present) and `runId` (absent when no recorder ran). See
+ * {@link StackState.supersededJournalSegments}.
+ */
+export interface SupersededJournalSegment {
+  timestamp: number;
+  runId?: string;
 }

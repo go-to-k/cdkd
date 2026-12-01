@@ -455,6 +455,7 @@ export type {
   RecordedConditionVerdict,
   StackOrphanRecord,
   SupersededResourceRecord,
+  SupersededJournalSegment,
 } from './state/stack-state.js';
 export type { ResourceState } from './state/resource-state.js';
 export {

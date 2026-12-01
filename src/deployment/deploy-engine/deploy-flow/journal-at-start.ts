@@ -9,6 +9,10 @@ import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackScope } from '../../../provisioning/resource-name.js';
 import { revertFailedHasNothingToDo } from '../rollback/applied-nothing.js';
+import {
+  isSegmentSupersededBySuccess,
+  supersededJournalSegmentsOf,
+} from '../../../types/state/superseded-journal-segments.js';
 
 /**
  * Steps 1b-pre and 1b of a deploy: the pending Cloud Control requests an
@@ -115,6 +119,18 @@ export async function settleJournalAtStart(
   try {
     if (journalReadError !== undefined) throw journalReadError;
     const loaded = journalAtStart;
+    // go-to-k/cdkd#7524: what this deploy's success save names as superseded.
+    // A body without a segment list is not known: the success keeps its stamp.
+    // A nested child never stamps: a parent's older segment may still replay
+    // the child's by run id (go-to-k/cdkd#3754); the ROOT's success clears them.
+    engine.journalSegmentsAtStart =
+      engine.options.parentStackInfo !== undefined
+        ? undefined
+        : loaded === null
+          ? []
+          : Array.isArray(loaded.segments)
+            ? loaded.segments
+            : undefined;
     // No journal: purge what an earlier delete's unfinished purge left, now,
     // beside the deploy, so the success settle need not touch the key.
     if (loaded === null && !engine.options.parentStackInfo && !engine.options.dryRun) {
@@ -134,7 +150,25 @@ export async function settleJournalAtStart(
     // nested child's pending-parent segment, which a killed parent rollback
     // leaves behind) re-sends every write-only secret until a deploy succeeds.
     engine.writeOnlySecretSkipAllowed = loaded === null || loaded.segments.length === 0;
-    if (journal && journal.segments.length > 0) {
+    // go-to-k/cdkd#7524: a journal a later successful deploy superseded (its
+    // delete after that success never ran, or failed) holds nothing
+    // `cdkd rollback` replays, so it gets no "revert it" advice. Not when a
+    // proven orphan is kept: the rollback still deletes that.
+    const stamp = supersededJournalSegmentsOf(currentState);
+    if (
+      journal &&
+      journal.segments.length > 0 &&
+      journal.segments.every(
+        (s) =>
+          isSegmentSupersededBySuccess(stamp, s) &&
+          !(s.failedOperations ?? []).some((op) => op.physicalIdRecoveredFromError === true)
+      )
+    ) {
+      engine.logger.info(
+        safeMsg`A rollback journal of ${displayStackName(stackName)} outlived a later successful deploy; ` +
+          `cdkd rollback reverts nothing in it, and a successful deploy clears it.`
+      );
+    } else if (journal && journal.segments.length > 0) {
       // A journal whose every segment carries no completed ops is the
       // failed-only shape kept after a CLEAN automatic rollback (issue
       // #1208) — the stack is already back at its pre-deploy baseline,

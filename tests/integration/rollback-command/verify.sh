@@ -15,6 +15,17 @@
 #     3. `cdkd rollback --force`: exit 0. Marker is back to v1, Extra is GONE,
 #        the journal is GONE, and state.json records exactly the v1 resource set
 #        (1 resource: Marker). `cdkd events` shows a rollback run = SUCCEEDED.
+#   PHASE J (a journal that outlived a later successful deploy, go-to-k/cdkd#7524):
+#     J1. --no-rollback deploy creating Extra (Marker=vJ1) fails on
+#         FailingQueue: its segment holds the completed CREATE of Extra; a copy
+#         of the journal is kept.
+#     J2. Fix forward (Marker=vJ2, Extra kept): succeeds, deletes the journal,
+#         and its state save names the J1 segment (`supersededJournalSegments`).
+#     J3. Put the J1 journal back, which is what a kill after J2's save (or a
+#         failed journal delete) leaves, and run `cdkd rollback --force`: it
+#         replays nothing (Extra still exists and stays in state, Marker stays
+#         vJ2), says the journal was superseded, and clears it.
+#     J4. Deploy back to v1 for the phases below.
 #   PHASE R (reverse-replacement, issue #1199):
 #     R1. Deploy with REPLACE_SUFFIX=b + INJECT_FAIL under --no-rollback:
 #         ReplaceParam is REPLACED (new `-replace-b` created — Name is
@@ -662,6 +673,86 @@ if [ "${RB_CMD}" != "rollback" ] || [ "${RB_RESULT}" != "SUCCEEDED" ]; then
   exit 1
 fi
 echo "[verify] step 4c ok: newest run = rollback / SUCCEEDED"
+
+# ---------------------------------------------------------------------------
+# PHASE J: a journal that outlived a later successful deploy (go-to-k/cdkd#7524)
+# ---------------------------------------------------------------------------
+echo "[verify] step J1: deploy ${STACK} (Marker=vJ1 + Extra + INJECT_FAIL) --no-rollback (expect FAILURE)"
+set +e
+MARKER_VALUE=vJ1 WITH_EXTRA=true INJECT_FAIL=true \
+  ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback > "${LOG_DIR}/rollback-cmd-j1.log" 2>&1
+J1_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/rollback-cmd-j1.log" || true
+if [ "${J1_RC}" -eq 0 ]; then
+  echo "[verify] FAIL: J1 --no-rollback deploy unexpectedly SUCCEEDED"
+  exit 1
+fi
+# The journal a kill after the next deploy's save (or its failed delete) leaves.
+aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" "${LOG_DIR}/stale-journal.json" >/dev/null
+J1_SEGMENT_TS="$(jq -r '.segments[-1].timestamp' "${LOG_DIR}/stale-journal.json")"
+# The synthesized logical id of the `Extra` construct (path-derived, stable).
+EXTRA_LOGICAL_ID="Extra6C4EAC05"
+J1_CREATES="$(jq -r --arg id "${EXTRA_LOGICAL_ID}" '[.segments[-1].operations[]? | select(.changeType == "CREATE" and .logicalId == $id)] | length' "${LOG_DIR}/stale-journal.json")"
+if [ "${J1_CREATES}" != "1" ]; then
+  echo "[verify] FAIL: J1's journal segment holds ${J1_CREATES} completed CREATE(s) of Extra (expected 1: the op a stale replay would delete)"
+  exit 1
+fi
+echo "[verify] step J1 ok: journal segment ${J1_SEGMENT_TS} holds the completed CREATE of Extra"
+
+echo "[verify] step J2: fix forward (Marker=vJ2, Extra kept) — expect SUCCESS, journal deleted"
+MARKER_VALUE=vJ2 WITH_EXTRA=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"; then
+  echo "[verify] FAIL: the successful J2 deploy left the rollback journal"
+  exit 1
+fi
+J2_STAMP="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --argjson ts "${J1_SEGMENT_TS}" \
+  '[.supersededJournalSegments[]? | select(.timestamp == $ts)] | length')"
+if [ "${J2_STAMP}" != "1" ]; then
+  echo "[verify] FAIL: the J2 success save does not name journal segment ${J1_SEGMENT_TS} in supersededJournalSegments"
+  exit 1
+fi
+echo "[verify] step J2 ok: journal deleted, the success save names segment ${J1_SEGMENT_TS}"
+
+echo "[verify] step J3: put the J1 journal back (what a kill after J2's save leaves) and run cdkd rollback"
+aws s3 cp "${LOG_DIR}/stale-journal.json" "s3://${STATE_BUCKET}/${JOURNAL_KEY}" >/dev/null
+${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/rollback-cmd-j3.log" 2>&1
+sed 's/^/  /' "${LOG_DIR}/rollback-cmd-j3.log" || true
+if ! grep -q 'a later successful deploy superseded' "${LOG_DIR}/rollback-cmd-j3.log"; then
+  echo "[verify] FAIL: cdkd rollback did not report the journal as superseded by the J2 success"
+  exit 1
+fi
+if ! aws ssm get-parameter --name "${EXTRA_NAME}" --region "${REGION}" >/dev/null 2>&1; then
+  echo "[verify] FAIL: cdkd rollback deleted ${EXTRA_NAME}, which the successful J2 deploy kept (go-to-k/cdkd#7524)"
+  exit 1
+fi
+J3_MARKER="$(ssm_value "${MARKER_NAME}")"
+if [ "${J3_MARKER}" != "vJ2" ]; then
+  echo "[verify] FAIL: after cdkd rollback, Marker is '${J3_MARKER}' (expected 'vJ2': the success's value, not reset under it)"
+  exit 1
+fi
+if [ "$(state_has_resource "${STATE_KEY}" "${EXTRA_LOGICAL_ID}")" != "true" ]; then
+  echo "[verify] FAIL: cdkd rollback dropped Extra from state"
+  exit 1
+fi
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"; then
+  echo "[verify] FAIL: cdkd rollback left the superseded journal in place"
+  exit 1
+fi
+echo "[verify] step J3 ok: Extra kept, Marker=vJ2, journal cleared"
+
+echo "[verify] step J4: deploy back to v1 (Extra removed) for the phases below"
+MARKER_VALUE=v1 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
+J4_COUNT="$(state_resource_count "${STATE_KEY}")"
+if [ "${J4_COUNT}" != "3" ]; then
+  echo "[verify] FAIL: after J4 state records ${J4_COUNT} resource(s) (expected 3)"
+  exit 1
+fi
+if [ "$(ssm_value "${MARKER_NAME}")" != "v1" ]; then
+  echo "[verify] FAIL: after J4 Marker is not v1"
+  exit 1
+fi
+echo "[verify] step J4 ok: back to the v1 resource set, Marker=v1"
 
 # ---------------------------------------------------------------------------
 # PHASE R: reverse-replacement rollback (issue #1199)

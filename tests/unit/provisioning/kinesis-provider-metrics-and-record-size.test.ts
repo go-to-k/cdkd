@@ -350,7 +350,7 @@ describe('KinesisStreamProvider DesiredShardLevelMetrics (issue #609)', () => {
     expect(commandsOfType(EnableEnhancedMonitoringCommand)).toHaveLength(0);
   });
 
-  it('disables every metric when the template drops the property', async () => {
+  it('keeps every live metric when the template drops the property, as CloudFormation does (#7506)', async () => {
     mockSend.mockResolvedValue({ ...ACTIVE, ...SUMMARY });
 
     await provider.update(
@@ -358,6 +358,21 @@ describe('KinesisStreamProvider DesiredShardLevelMetrics (issue #609)', () => {
       'mystream',
       'AWS::Kinesis::Stream',
       { Name: 'mystream' },
+      { Name: 'mystream', DesiredShardLevelMetrics: ['IncomingBytes'] }
+    );
+
+    expect(commandsOfType(DisableEnhancedMonitoringCommand)).toHaveLength(0);
+    expect(commandsOfType(EnableEnhancedMonitoringCommand)).toHaveLength(0);
+  });
+
+  it('still disables every recorded metric when the template DECLARES an empty list', async () => {
+    mockSend.mockResolvedValue({ ...ACTIVE, ...SUMMARY });
+
+    await provider.update(
+      'L',
+      'mystream',
+      'AWS::Kinesis::Stream',
+      { Name: 'mystream', DesiredShardLevelMetrics: [] },
       { Name: 'mystream', DesiredShardLevelMetrics: ['IncomingBytes'] }
     );
 
@@ -442,10 +457,9 @@ describe('KinesisStreamProvider DesiredShardLevelMetrics (issue #609)', () => {
       { Name: 'mystream', DesiredShardLevelMetrics: ['IncomingBytes', 'OutgoingBytes'] }
     );
 
-    // An UNUSABLE desired side must not collapse to the same empty list an
-    // ABSENT one does: absent is a removal, unusable is unreadable, and
-    // treating them alike destroys live monitoring on a value cdkd could not
-    // parse. The update path warns and skips rather than refusing, because
+    // An UNUSABLE desired side must not collapse to an empty list: unusable
+    // is unreadable, and treating it as `[]` destroys live monitoring on a
+    // value cdkd could not parse. The update path warns and skips rather than refusing, because
     // rollback / drift --revert replay state records through update().
     expect(commandsOfType(DisableEnhancedMonitoringCommand)).toHaveLength(0);
     expect(commandsOfType(EnableEnhancedMonitoringCommand)).toHaveLength(0);

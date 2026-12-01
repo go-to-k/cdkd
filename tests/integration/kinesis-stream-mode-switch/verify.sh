@@ -21,7 +21,13 @@
 #      RecordDistributionStrategy (created AUTO) is removed and must reset to
 #      USER_PARTITION_KEY; the first stream keeps AUTO (go-to-k/cdkd#2762).
 #      The first stream also drops MaxRecordSizeInKiB (4096) and must reset
-#      to 1024 (go-to-k/cdkd#1160).
+#      to 1024 (go-to-k/cdkd#1160), and drops DesiredShardLevelMetrics (ALL),
+#      whose seven metrics must stay enabled, as CloudFormation keeps them
+#      (go-to-k/cdkd#7506).
+#   2r. The first stream declares [IncomingBytes] again beside a queue SQS
+#      refuses, so the deploy rolls back to a record declaring no metrics; the
+#      rollback must converge to the seven its observed snapshot holds, where
+#      a blind removal disables IncomingBytes (go-to-k/cdkd#7506).
 #   2d. Raise the second stream's retention to 48h under a 2s per-type
 #      deadline, with --no-rollback: the deploy fails mid-update and the record must name
 #      RetentionPeriodHours unsettled; once ACTIVE at 48h, a redeploy of the
@@ -371,6 +377,53 @@ echo "    AWS MaxRecordSizeInKiB on ${STREAM_NAME} (Phase 2c): ${SIZE_REMOVED}"
 assert_eq "MaxRecordSizeInKiB after its removal (reset to the default, go-to-k/cdkd#1160)" \
   "1024" "${SIZE_REMOVED}"
 echo "    removal reset MaxRecordSizeInKiB to 1024"
+
+# go-to-k/cdkd#7506: the first stream dropped DesiredShardLevelMetrics (ALL in
+# Phase 2, asserted above) in this same update, whose MaxRecordSizeInKiB reset
+# above proves it ran. CloudFormation keeps the live metrics (CFn A/B); pre-fix
+# cdkd disabled all seven.
+METRICS_REMOVED="$(shard_level_metrics)"
+echo "    AWS shard-level metrics on ${STREAM_NAME} (Phase 2c): ${METRICS_REMOVED}"
+assert_eq "DesiredShardLevelMetrics after its removal (kept enabled, CFn parity, go-to-k/cdkd#7506)" \
+  "${ALL_METRICS_SORTED}" "${METRICS_REMOVED}"
+echo "    removal kept the seven shard-level metrics enabled"
+
+# --- Phase 2r: a rollback keeps the observed metrics (go-to-k/cdkd#7506) ----
+# The restored record no longer names DesiredShardLevelMetrics, so only its
+# observed snapshot (the seven, read after Phase 2c) says what was on before
+# this failing deploy. Pre-fix, the rollback disabled IncomingBytes.
+echo "==> Phase 2r: declare [IncomingBytes] beside a queue SQS refuses (expect a rollback)"
+DEPLOY_2R_LOG="$(mktemp)"
+if env -u CDKD_NO_WAIT -u CDKD_FULL_WAIT \
+  CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_METRICS_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_2R_LOG}" 2>&1; then
+  echo "FAIL: the deploy with the refused queue succeeded. Tail:" >&2
+  tail -30 "${DEPLOY_2R_LOG}" >&2
+  exit 1
+fi
+# The forward update enabled IncomingBytes (cdkd's debug line in update()),
+# the deploy failed on the queue, and it rolled back.
+grep -qE "Enabling 1 shard-level metric\(s\) on ${STREAM_NAME}" "${DEPLOY_2R_LOG}" ||
+  { echo "FAIL: the forward update did not enable IncomingBytes. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
+grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${DEPLOY_2R_LOG}" >/dev/null ||
+  { echo "FAIL: no failure line names DoomedQueue. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
+grep -qiF "rollback completed" "${DEPLOY_2R_LOG}" ||
+  { echo "FAIL: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
+# "Rollback completed." prints even when a rollback op failed; that case
+# names its failures, so refuse it here. The live read below is the proof.
+if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" "${DEPLOY_2R_LOG}"; then
+  echo "FAIL: the rollback reported failed operations. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1
+fi
+if grep -qE "Disabling [0-9]+ shard-level metric\(s\) on ${STREAM_NAME}" "${DEPLOY_2R_LOG}"; then
+  echo "FAIL: the rollback disabled a shard-level metric the observed snapshot holds (go-to-k/cdkd#7506)" >&2
+  exit 1
+fi
+rm -f "${DEPLOY_2R_LOG}"
+METRICS_2R="$(shard_level_metrics)"
+echo "    AWS shard-level metrics on ${STREAM_NAME} (Phase 2r): ${METRICS_2R}"
+assert_eq "DesiredShardLevelMetrics after the rollback (the observed seven, go-to-k/cdkd#7506)" \
+  "${ALL_METRICS_SORTED}" "${METRICS_2R}"
+echo "    the rollback kept the seven observed shard-level metrics"
 
 # --- Phase 2d: a retention change the deadline cut short (go-to-k/cdkd#5487)
 # IncreaseStreamRetentionPeriod puts the stream in UPDATING; a 2s per-type
