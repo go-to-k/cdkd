@@ -691,7 +691,9 @@ fi
 # The journal a kill after the next deploy's save (or its failed delete) leaves.
 aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" "${LOG_DIR}/stale-journal.json" >/dev/null
 J1_SEGMENT_TS="$(jq -r '.segments[-1].timestamp' "${LOG_DIR}/stale-journal.json")"
-J1_CREATES="$(jq -r '[.segments[-1].operations[]? | select(.changeType == "CREATE" and .logicalId == "Extra")] | length' "${LOG_DIR}/stale-journal.json")"
+# The synthesized logical id of the `Extra` construct (path-derived, stable).
+EXTRA_LOGICAL_ID="Extra6C4EAC05"
+J1_CREATES="$(jq -r --arg id "${EXTRA_LOGICAL_ID}" '[.segments[-1].operations[]? | select(.changeType == "CREATE" and .logicalId == $id)] | length' "${LOG_DIR}/stale-journal.json")"
 if [ "${J1_CREATES}" != "1" ]; then
   echo "[verify] FAIL: J1's journal segment holds ${J1_CREATES} completed CREATE(s) of Extra (expected 1: the op a stale replay would delete)"
   exit 1
@@ -729,7 +731,7 @@ if [ "${J3_MARKER}" != "vJ2" ]; then
   echo "[verify] FAIL: after cdkd rollback, Marker is '${J3_MARKER}' (expected 'vJ2': the success's value, not reset under it)"
   exit 1
 fi
-if [ "$(state_has_resource "${STATE_KEY}" Extra)" != "true" ]; then
+if [ "$(state_has_resource "${STATE_KEY}" "${EXTRA_LOGICAL_ID}")" != "true" ]; then
   echo "[verify] FAIL: cdkd rollback dropped Extra from state"
   exit 1
 fi
