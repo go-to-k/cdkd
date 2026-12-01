@@ -72,7 +72,7 @@ These cases still go through Cloud Control:
 | An RDS cluster or standalone RDS instance with no `DeletionPolicy` | CloudFormation's default, `Snapshot`, applies: refused on the Cloud Control route unless `--skip-final-snapshot` (see [Which policy cdkd reads](cli-destroy-guards.md#which-policy-cdkd-reads)). A Neptune cluster's absent default is `Delete`, so it goes through Neptune. |
 | A Neptune cluster that sets `GlobalClusterIdentifier`, or an RDS cluster whose recorded `GlobalClusterIdentifier` is not a plain name | Through Cloud Control, whose handler removes it from the global cluster first; cdkd warns that a snapshot can be left behind. |
 | A rollback's delete of a replacement's new copy under `UpdateReplacePolicy: Snapshot` | Through Cloud Control, whose handler takes the snapshot, with or without `--skip-final-snapshot`. |
-| An RDS instance on the Cloud Control route under a `Snapshot` policy that AWS reports as a read replica or a cluster member | Through Cloud Control, whose handler takes no snapshot of either, as in CloudFormation. cdkd reads the instance first (`DescribeDBInstances`); one it cannot read is refused. |
+| An RDS instance on the Cloud Control route under a `Snapshot` policy that AWS reports as a read replica or a cluster member | Through Cloud Control, whose handler takes no snapshot of either, as in CloudFormation. cdkd reads the instance first (`DescribeDBInstances`); one it cannot read is refused. A read replica outside a cluster declaring `DeleteAutomatedBackups: false` is deleted with RDS `DeleteDBInstance` instead, keeping its automated backups. |
 
 ### Which deletes the policy covers
 
@@ -143,6 +143,32 @@ The delete of a replaced resource's old copy, after an
 `UpdateReplacePolicy: Snapshot` replacement, is bounded instead by when the
 copy was replaced: it resumes or reuses only a snapshot started since then,
 including a completed one from an earlier attempt of that delete.
+
+### A final snapshot named in the template
+
+Some types take the final snapshot's name as a property rather than through
+`DeletionPolicy`. cdkd sends it with the service's own delete call and waits
+until the resource is gone, as CloudFormation does:
+
+| Type | Properties sent | Delete call |
+| --- | --- | --- |
+| `AWS::ElastiCache::ServerlessCache` | `FinalSnapshotName` | `DeleteServerlessCache` |
+| `AWS::MemoryDB::Cluster` | `FinalSnapshotName` (with `MultiRegionClusterName` when set) | `DeleteCluster` |
+| `AWS::RedshiftServerless::Namespace` | `FinalSnapshotName`, `FinalSnapshotRetentionPeriod` | `DeleteNamespace` |
+
+A resource that does not set the name is deleted through Cloud Control with no
+snapshot. A Redshift Serverless namespace is deleted after its workgroup (the
+workgroup depends on it), which AWS allows with a final snapshot. A namespace
+that never had a workgroup cannot be snapshotted: AWS refuses the delete, and
+cdkd fails it with AWS's reason and keeps the record, where CloudFormation
+reports the stack deleted and leaves the namespace in place.
+
+Two more cases fail the delete and keep the resource and its record:
+
+- A `FinalSnapshotName` recorded redacted (a `NoEcho` mask or a secret
+  reference): cdkd cannot name the snapshot, so it sends no delete.
+- A resource that returns to `available` after AWS accepted its delete: AWS
+  gave the delete up, for example because the final snapshot failed.
 
 ## `--remove-protection`
 

@@ -301,6 +301,9 @@ importers:
       '@aws-sdk/client-lightsail':
         specifier: ^3.1178.0
         version: 3.1178.0
+      '@aws-sdk/client-memorydb':
+        specifier: ^3.1181.0
+        version: 3.1181.0
       '@aws-sdk/client-neptune':
         specifier: ^3.1178.0
         version: 3.1178.0
@@ -316,6 +319,9 @@ importers:
       '@aws-sdk/client-redshift':
         specifier: ^3.1178.0
         version: 3.1178.0
+      '@aws-sdk/client-redshift-serverless':
+        specifier: ^3.1181.0
+        version: 3.1181.0
       '@aws-sdk/client-route-53':
         specifier: ^3.1178.0
         version: 3.1178.0
@@ -754,6 +760,10 @@ packages:
     resolution: {integrity: sha512-xl2s/ra0fKTKoFs0RL/c6/vmspjg8XH42IAyjZFKMIcrxckKSVtRTgrw6aLW8LdS6JiBn/DOfnSEiaw65APnQQ==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/client-memorydb@3.1181.0':
+    resolution: {integrity: sha512-PU6VNGyB4e9YSh/rj7Tg76qFEXffXTMu62hA5I3WjRwrbHTY6Ry5acDzJCMJx3wWsYZ3Iu7FCMKxfntJNT4EzQ==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/client-neptune@3.1178.0':
     resolution: {integrity: sha512-OnX7Qtvu9rDzFHt4zt5RXQ+DkjcDZ2ms6dpeYjNz/beUfllOZR7/8yOtd3JuqcO6c2UkGzs7Ymy+0Qv1FT5buA==}
     engines: {node: '>=20.0.0'}
@@ -768,6 +778,10 @@ packages:
 
   '@aws-sdk/client-rds@3.1178.0':
     resolution: {integrity: sha512-kag/DV387E5qAlzYlQ92S+M9NYOwwIRGDGE2f83XiyZ/PfqBqpY0jZ+PFR9BMk6fcqRBb4IjVNMQl4X4tVc+UA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-redshift-serverless@3.1181.0':
+    resolution: {integrity: sha512-7HxNaNuLguDVS/ppsIQrd1hvUza9WRFaDx5UZeMxF+q26M2s02N79jgUxcSRtVfw6exyYLp9cpuceNWYPimmMQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-redshift@3.1178.0':
@@ -5729,6 +5743,17 @@ snapshots:
       '@smithy/types': 4.20.0
       tslib: 2.8.1
 
+  '@aws-sdk/client-memorydb@3.1181.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.2
+      '@aws-sdk/credential-provider-node': 3.972.99
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.1
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.8.1
+
   '@aws-sdk/client-neptune@3.1178.0':
     dependencies:
       '@aws-sdk/core': 3.981.2
@@ -5768,6 +5793,17 @@ snapshots:
       '@aws-sdk/core': 3.981.2
       '@aws-sdk/credential-provider-node': 3.972.99
       '@aws-sdk/middleware-sdk-rds': 3.972.74
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.41.1
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-redshift-serverless@3.1181.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.2
+      '@aws-sdk/credential-provider-node': 3.972.99
       '@aws-sdk/types': 3.975.1
       '@smithy/core': 3.41.1
       '@smithy/fetch-http-handler': 5.8.1

@@ -22,6 +22,7 @@ import {
 } from './write-only-delete-parameters.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { ProvisioningError } from '../../utils/error-handler.js';
+import { isMarkedNotGone, markNotGone } from '../not-gone.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
@@ -558,6 +559,7 @@ export async function deleteThroughCloudControl(
     directDelete !== undefined
       ? await directDeleteRegion(this.cloudControlClient, resourceType, logicalId, physicalId)
       : undefined;
+  let directDeclined = false;
 
   const maxAttempts = protectedEc2 !== undefined ? TERMINATION_PROTECTION_MAX_ATTEMPTS : 1;
   // Whether an earlier attempt of this record may already be deleting (see
@@ -596,12 +598,34 @@ export async function deleteThroughCloudControl(
       // go-to-k/cdkd#7514: inside the `try`, so a service error takes the
       // ordinary wrap below. An already-gone resource answers success, which
       // the region pin above makes safe (`DirectDelete`).
-      if (directDelete !== undefined && directRegion !== undefined) {
-        await directDelete.run({ region: directRegion, physicalId });
-        this.logger.debug(
-          safeMsg`Deleted resource ${logicalId} with its recorded delete parameter`
-        );
-        return withIndeterminateGuard(undefined, indeterminateGuard);
+      // go-to-k/cdkd#7515: `use-cloud-control` means a live read showed the
+      // parameter does not apply (nothing was deleted), so the ordinary
+      // delete below runs, and on a later attempt too.
+      if (directDelete !== undefined && directRegion !== undefined && !directDeclined) {
+        let outcome: void | 'use-cloud-control';
+        try {
+          outcome = await directDelete.run({
+            region: directRegion,
+            physicalId,
+            properties,
+            logger: this.logger,
+          });
+        } catch (error) {
+          // go-to-k/cdkd#7515: a direct delete answers its resource's own
+          // already-gone itself, so nothing it throws shows the resource
+          // gone. A service's typed not-found can name something else:
+          // Redshift Serverless refuses a final snapshot of a namespace with
+          // no workgroup as `ResourceNotFoundException` (measured).
+          throw markNotGone(error);
+        }
+        if (outcome === 'use-cloud-control') {
+          directDeclined = true;
+        } else {
+          this.logger.debug(
+            safeMsg`Deleted resource ${logicalId} with its recorded delete parameter`
+          );
+          return withIndeterminateGuard(undefined, indeterminateGuard);
+        }
       }
 
       // Issue #2204: see this method's JSDoc.
@@ -667,7 +691,7 @@ export async function deleteThroughCloudControl(
       // gone. An ABANDONED wait (issue #3236) is refused through the SHARED
       // predicate, one of FOUR classifiers that must refuse it.
       const err = error as { name?: string; message?: string };
-      if (isCcDeleteGoneError(error, volumeEc2Client !== undefined)) {
+      if (!isMarkedNotGone(error) && isCcDeleteGoneError(error, volumeEc2Client !== undefined)) {
         // Through the SAME helper as the pre-flight above (issue #2301
         // review), not a second hand-rolled comparison. Two comparisons of
         // the same two values in one method, normalised differently, is a

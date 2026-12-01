@@ -20,9 +20,11 @@ describe('slowCcOperationTimeoutMs', () => {
     expect(slowCcOperationTimeoutMs('AWS::Elasticsearch::Domain', 'DELETE')).toBe(HOUR_MS);
   });
 
-  it('lifts Redshift / ElastiCache / RDS CREATE + DELETE', () => {
+  it('lifts Redshift / ElastiCache / MemoryDB / RDS CREATE + DELETE', () => {
     for (const type of [
       'AWS::Redshift::Cluster',
+      // go-to-k/cdkd#7515: a single-shard cluster's create outlived 15 min.
+      'AWS::MemoryDB::Cluster',
       'AWS::ElastiCache::ReplicationGroup',
       'AWS::ElastiCache::CacheCluster',
       'AWS::RDS::DBInstance',

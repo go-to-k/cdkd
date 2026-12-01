@@ -10374,6 +10374,7 @@
     {
       "resourceType": "AWS::RDS::DBInstance",
       "integs": [
+        "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "no-wait-getatt-rds-endpoint",
         "rds-aurora",
@@ -10390,6 +10391,10 @@
         "replace-snapshot-failed-rollback"
       ],
       "signals": {
+        "final-snapshot-delete-parameters": [
+          "l1",
+          "literal"
+        ],
         "getatt-rds-docdb-attributes": [
           "l1",
           "literal"
@@ -12992,6 +12997,7 @@
         "drift-rotation-schedule-revert",
         "drift-verbatim-readback",
         "event-driven",
+        "final-snapshot-delete-parameters",
         "full-stack-demo",
         "iam-access-key",
         "import-secret-observed",
@@ -13050,6 +13056,10 @@
         ],
         "event-driven": [
           "l2"
+        ],
+        "final-snapshot-delete-parameters": [
+          "l1",
+          "literal"
         ],
         "full-stack-demo": [
           "l2"
@@ -13391,6 +13401,7 @@
     "AWS::ELBv2::LoadBalancer",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
+    "AWS::ElastiCache::ServerlessCache",
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::EventSchemas::Discoverer",
     "AWS::Events::ApiDestination",
@@ -13420,6 +13431,8 @@
     "AWS::Logs::SubscriptionFilter",
     "AWS::MSK::ClusterPolicy",
     "AWS::MSK::ServerlessCluster",
+    "AWS::MemoryDB::Cluster",
+    "AWS::MemoryDB::SubnetGroup",
     "AWS::Neptune::DBClusterParameterGroup",
     "AWS::Neptune::DBParameterGroup",
     "AWS::NeptuneGraph::Graph",
