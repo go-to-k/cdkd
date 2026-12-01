@@ -78,7 +78,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 wait_snapshot_gone() { (
   set +eu
   for _ in $(seq 1 40); do
-    out=$("$@" 2>&1) || { grep -qiE 'not ?found' <<<"${out}" && return 0; }
+    out=$("$@" 2>&1) || { grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && return 0; }
     sleep 15
   done
 ) }
