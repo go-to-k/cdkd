@@ -6,6 +6,8 @@ import {
   DescribeStackEventsCommand,
   ExecuteChangeSetCommand,
   DeleteChangeSetCommand,
+  DeleteStackCommand,
+  DescribeStacksCommand,
   GetTemplateCommand,
   UpdateStackCommand,
   waitUntilChangeSetCreateComplete,
@@ -176,7 +178,8 @@ export async function executeImportChangeSet(
   plan: ImportPlanEntry[],
   parameters: Parameter[],
   templateFormat: TemplateFormat = 'json',
-  uploadOpts?: ChangeSetUploadOpts
+  uploadOpts?: ChangeSetUploadOpts,
+  interrupt?: ImportChangeSetInterrupt
 ): Promise<void> {
   const resourcesToImport: ResourceToImport[] = plan.map((entry) => ({
     ResourceType: entry.resourceType,
@@ -190,8 +193,60 @@ export async function executeImportChangeSet(
     resourcesToImport,
     parameters,
     templateFormat,
-    uploadOpts
+    uploadOpts,
+    interrupt
   );
+}
+
+/** go-to-k/cdkd#7486: how an interrupt reaches an IMPORT change set. */
+export interface ImportChangeSetInterrupt {
+  /** True once the export was interrupted: the change set is then not executed. */
+  interrupted: () => boolean;
+  /** Called right before the ExecuteChangeSet, from which CloudFormation goes on alone. */
+  executing?: () => void;
+}
+
+/** An interrupt stopped an IMPORT change set before its ExecuteChangeSet (go-to-k/cdkd#7486). */
+export class ImportChangeSetInterruptedError extends Error {
+  readonly retire: RetiredImportChangeSet;
+  constructor(retire: RetiredImportChangeSet) {
+    super('Interrupted before the IMPORT change set was executed');
+    this.retire = retire;
+    this.name = 'ImportChangeSetInterruptedError';
+    Object.setPrototypeOf(this, ImportChangeSetInterruptedError.prototype);
+  }
+}
+
+/** What {@link retireImportChangeSet} did; `detail` names a failure, already bounded. */
+export interface RetiredImportChangeSet {
+  cleaned: boolean;
+  detail?: string;
+}
+
+/**
+ * Delete an IMPORT change set that was never executed, and the empty
+ * REVIEW_IN_PROGRESS stack a change set creating a NEW stack leaves: deleting
+ * the change set alone keeps that stack (measured), and a re-run's
+ * existing-stack check refuses it. A REVIEW_IN_PROGRESS stack holds no
+ * resources. Never throws.
+ */
+async function retireImportChangeSet(
+  cfnClient: AwsClients['cloudFormation'],
+  stackName: string,
+  changeSetName: string
+): Promise<RetiredImportChangeSet> {
+  try {
+    await cfnClient.send(
+      new DeleteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
+    );
+    const desc = await cfnClient.send(new DescribeStacksCommand({ StackName: stackName }));
+    if (desc?.Stacks?.[0]?.StackStatus === 'REVIEW_IN_PROGRESS') {
+      await cfnClient.send(new DeleteStackCommand({ StackName: stackName }));
+    }
+    return { cleaned: true };
+  } catch (err) {
+    return { cleaned: false, detail: displayAwsMessage(describeAwsFailure(err).detail) };
+  }
 }
 
 /**
@@ -217,7 +272,8 @@ export async function submitImportChangeSet(
   resourcesToImport: ResourceToImport[],
   parameters: Parameter[],
   templateFormat: TemplateFormat = 'json',
-  uploadOpts?: ChangeSetUploadOpts
+  uploadOpts?: ChangeSetUploadOpts,
+  interrupt?: ImportChangeSetInterrupt
 ): Promise<void> {
   const logger = getLogger();
   const changeSetName = `cdkd-migrate-${Date.now()}`;
@@ -278,11 +334,9 @@ export async function submitImportChangeSet(
           new DescribeChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
         );
         const reason = desc.StatusReason ?? 'unknown';
-        // Clean up the failed changeset so the next attempt is not blocked
-        // by a REVIEW_IN_PROGRESS phantom stack.
-        await cfnClient
-          .send(new DeleteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName }))
-          .catch(() => {});
+        // Clean up the failed changeset, and the REVIEW_IN_PROGRESS stack it
+        // created, so the next attempt is not refused on that stack.
+        await retireImportChangeSet(cfnClient, stackName, changeSetName);
         // CloudFormation's reason can QUOTE the submitted ResourceIdentifier,
         // i.e. a state record's physical id, back verbatim.
         throw new Error(`IMPORT changeset FAILED: ${displayAwsMessage(reason)}`);
@@ -294,6 +348,14 @@ export async function submitImportChangeSet(
       }
     }
 
+    // go-to-k/cdkd#7486: interrupted while the change set was being created,
+    // it is never executed: delete it, so CloudFormation is as it was.
+    if (interrupt?.interrupted()) {
+      throw new ImportChangeSetInterruptedError(
+        await retireImportChangeSet(cfnClient, stackName, changeSetName)
+      );
+    }
+
     // Execute + wait must clean up the changeset on failure too: if the
     // import errors after CreateChangeSet succeeded, the changeset sticks
     // around and a subsequent run hits `assertCfnStackAbsent`'s "stack
@@ -301,6 +363,7 @@ export async function submitImportChangeSet(
     // We delete the changeset best-effort and let the original error
     // propagate.
     logger.info(`Executing IMPORT changeset...`);
+    interrupt?.executing?.();
     try {
       await cfnClient.send(
         new ExecuteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })

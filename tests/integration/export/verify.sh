@@ -28,6 +28,9 @@
 #      phase-2 UPDATE is executed (9b): it exits 130 with the role holding the
 #      policy again (go-to-k/cdkd#7451); then orphan its record, delete the
 #      policy and delete-stack
+#      Then (9c) SIGINT while its phase-1 IMPORT change set is created: it
+#      exits 130 with no CloudFormation stack, no lock and the record kept
+#      (go-to-k/cdkd#7486); then cdkd destroy
 #
 # Auto-resolves AWS account ID + state bucket. Run from anywhere.
 set -euo pipefail
@@ -1164,6 +1167,68 @@ for lid in sorted(deleted):
     }
     interrupted_export_arm 9a "✓ deleted ${INTERRUPT_POLICY}" ""
     interrupted_export_arm 9b "Executing UPDATE changeset..." "Waiting for CloudFormation to finish with '${INTERRUPT_STACK}'"
+
+    # go-to-k/cdkd#7486: an interrupt during phase 1. SIGINT once the export
+    # logs its IMPORT change set's creation: the change set's create-wait polls
+    # for 2 s at least, so the signal lands before cdkd decides to execute it.
+    # cdkd deletes it unexecuted with the REVIEW_IN_PROGRESS stack it made,
+    # releases the lock and keeps the record (before the fix Node died there:
+    # the lock held for 30 minutes, the empty stack refusing a re-run).
+    echo "[verify] step 9c: cdkd deploy + export of ${INTERRUPT_STACK}, SIGINT during phase 1"
+    ${CLI} deploy "${INTERRUPT_STACK}" --state-bucket "${STATE_BUCKET}" --verbose
+    log9c="$(mktemp)"
+    ${CLI} export "${INTERRUPT_STACK}" --state-bucket "${STATE_BUCKET}" -y --verbose \
+      >"${log9c}" 2>&1 </dev/null &
+    INTERRUPT_PID=$!
+    sent9c=""
+    for _ in $(seq 1 1500); do
+      if grep -qF "Creating IMPORT changeset" "${log9c}"; then
+        kill -INT "${INTERRUPT_PID}"
+        sent9c=1
+        break
+      fi
+      kill -0 "${INTERRUPT_PID}" 2>/dev/null || break
+      sleep 0.2
+    done
+    set +e
+    wait "${INTERRUPT_PID}"
+    rc9c=$?
+    set -e
+    INTERRUPT_PID=""
+    sed 's/^/  | /' "${log9c}"
+    if [ -z "${sent9c}" ]; then
+      echo "[verify] FAIL: the export never logged 'Creating IMPORT changeset'"
+      exit 1
+    fi
+    if [ "${rc9c}" -ne 130 ]; then
+      echo "[verify] FAIL: the export interrupted in phase 1 exited ${rc9c}, expected 130"
+      exit 1
+    fi
+    # Sentinel and verdict: the interrupt message, and that the change set went.
+    if ! grep -qF "Interrupted before the phase-1 IMPORT change set was executed" "${log9c}"; then
+      echo "[verify] FAIL: the export printed no phase-1 interrupt message"
+      exit 1
+    fi
+    if ! grep -qF "cdkd deleted the unexecuted change set" "${log9c}"; then
+      echo "[verify] FAIL: the export did not delete its unexecuted IMPORT change set"
+      exit 1
+    fi
+    rm -f "${log9c}"
+    aws cloudformation wait stack-delete-complete --stack-name "${INTERRUPT_STACK}" --region "${REGION}"
+    assert_gone "CloudFormation stack ${INTERRUPT_STACK} left by the interrupted phase 1" \
+      aws cloudformation describe-stacks --stack-name "${INTERRUPT_STACK}" --region "${REGION}"
+    assert_gone "stack lock of ${INTERRUPT_STACK} left by the interrupted export" \
+      aws s3api head-object --bucket "${STATE_BUCKET}" \
+      --key "cdkd/${INTERRUPT_STACK}/${REGION}/lock.json" --region "${REGION}"
+    # The record is kept: nothing reached CloudFormation.
+    aws s3api head-object --bucket "${STATE_BUCKET}" \
+      --key "cdkd/${INTERRUPT_STACK}/${REGION}/state.json" --region "${REGION}" >/dev/null
+    echo "[verify] step 9c ok: the export stopped in phase 1 with CloudFormation and the lock clean"
+    echo "[verify] step 9c teardown: cdkd destroy ${INTERRUPT_STACK}"
+    ${CLI} destroy "${INTERRUPT_STACK}" --state-bucket "${STATE_BUCKET}" --force
+    assert_gone "role ${INTERRUPT_ROLE} still present" aws iam get-role --role-name "${INTERRUPT_ROLE}"
+    assert_gone "cdkd state for ${INTERRUPT_STACK} still present" aws s3api head-object --bucket "${STATE_BUCKET}" \
+      --key "cdkd/${INTERRUPT_STACK}/${REGION}/state.json" --region "${REGION}"
     ;;
 
   *)

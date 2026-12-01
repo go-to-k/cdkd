@@ -47,11 +47,9 @@ import {
   resumePreDeleteBlock,
 } from './pre-delete.js';
 import { assertCfnStackAbsent, awsStackNameArg, confirmPrompt } from './command-helpers.js';
-import {
-  type PerStackPlan,
-  runPerStackImportPhases,
-  stackNeedsPhase2,
-} from './per-stack-phases.js';
+import { type ExportInterruptGuard } from './interrupt-guard.js';
+import { runPerStackImportPhases } from './per-stack-phases.js';
+import { type PerStackPlan, stackNeedsPhase2 } from './per-stack-plan.js';
 import { exportedStackTagsByStack, refuseFlipTagBudget } from './exported-stack-tags.js';
 
 /**
@@ -217,6 +215,11 @@ export async function runPerStackImportLoop(args: {
    * state record to infer its region from (issue #2170).
    */
   lockRecovery: LockRecoveryContext;
+  /**
+   * go-to-k/cdkd#7486: the command's interrupt guard, holding the root's lock;
+   * each child lock is added to it while held, and each stack's steps check it.
+   */
+  interruptGuard?: ExportInterruptGuard | undefined;
 }): Promise<PerStackImportLoopResult> {
   const logger = getLogger();
   const {
@@ -566,6 +569,7 @@ export async function runPerStackImportLoop(args: {
         );
       }
       acquiredChildLocks.push({ stackName: node.stackName, region: node.region });
+      args.interruptGuard?.lockHeld(node.stackName, node.region);
     }
 
     // ---- Main per-stack IMPORT loop ----
@@ -751,12 +755,15 @@ export async function runPerStackImportLoop(args: {
     // outer `exportCommand` releases the root's lock in its own finally.
     for (let i = acquiredChildLocks.length - 1; i >= 0; i--) {
       const lock = acquiredChildLocks[i]!;
-      await deps.lockManager.releaseLock(lock.stackName, lock.region).catch((err) => {
-        logger.warn(
-          `Failed to release lock for ${quotedOrNotShown(lock.stackName)} ` +
-            `(${quotedRegion(lock.region)}): ${safeDetail(err)}`
-        );
-      });
+      await deps.lockManager.releaseLock(lock.stackName, lock.region).then(
+        () => args.interruptGuard?.lockReleased(lock.stackName, lock.region),
+        (err) => {
+          logger.warn(
+            `Failed to release lock for ${quotedOrNotShown(lock.stackName)} ` +
+              `(${quotedRegion(lock.region)}): ${safeDetail(err)}`
+          );
+        }
+      );
     }
   }
 }

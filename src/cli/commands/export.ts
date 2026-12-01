@@ -102,7 +102,7 @@ export {
 } from './export/changeset.js';
 export type { ChangeSetUploadOpts } from './export/changeset.js';
 export { runPerStackImportLoop } from './export/per-stack-loop.js';
-export { removeExportedStackRecord } from './export/per-stack-phases.js';
+export { removeExportedStackRecord } from './export/per-stack-plan.js';
 export type {
   ImportedStackRecord,
   PerStackImportLoopResult,

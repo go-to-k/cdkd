@@ -215,6 +215,19 @@ tree's last stack finish the export, any other nested stack stops the loop. The 
 signal prints the by-hand recovery and the lock lines, releases the locks
 best-effort and exits 130.
 
+Around that window a command-wide guard holds both signals from before the
+first `acquireLock` to after the last release, as `cdkd deploy` and `destroy`
+do. It tracks every lock the run holds (the root's, then each nested child's)
+and the current stage's recovery text. The first signal is acted on at the
+next step boundary: an IMPORT changeset still being created is deleted
+unexecuted, with the empty `REVIEW_IN_PROGRESS` stack it created; an executed
+IMPORT is waited for. The second signal prints the stage's text and a
+`cdkd force-unlock` line per held lock, releases them best-effort and exits
+130. While the put-back listener is armed, the guard only records signals and
+leaves the output and the exit to it. With nothing to put back, the guard's
+signal stops phase 2 only before its `ExecuteChangeSet`; an executed update is
+waited for, so its outcome is known.
+
 Phase 1B re-adds each nested-stack row after filtering, and filters the row's
 `DependsOn` the same way: CDK lifts a child's dependency on a parent resource
 (a parent role's `DefaultPolicy`) onto the row.

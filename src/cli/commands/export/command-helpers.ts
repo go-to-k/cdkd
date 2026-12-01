@@ -9,6 +9,7 @@ import {
 } from '../../../utils/pasteable-command.js';
 import { DescribeStacksCommand } from '@aws-sdk/client-cloudformation';
 import { getLogger } from '../../../utils/logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
 import { isAwsCliLiteral } from '../../../provisioning/replacement-protection-advice.js';
@@ -18,6 +19,7 @@ import { parseCfnTemplateWithFormat, type TemplateFormat } from '../../yaml-cfn.
 import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js';
 import { quotedOrNotShown, quotedRegion, safeDetail } from './render.js';
 import { fsReadErrorCause } from './stack-tree.js';
+import { crossStackRefLine, scanCrossStackReferences } from './template-overlay.js';
 
 /**
  * The `--stack-name` argument of an `aws cloudformation ...` command this file
@@ -296,4 +298,38 @@ export async function confirmPrompt(prompt: string): Promise<boolean> {
       'environment. Pass -y / --yes to confirm, or run the command from a real ' +
       'terminal.',
   });
+}
+
+/**
+ * Sibling stacks referencing the exported one's outputs: after the migration
+ * they resolve them through the CloudFormation fallback (weak reference).
+ * Warned, or refused under `--strict-cross-stack`. Shared by the single-stack
+ * and the nested-tree paths.
+ */
+export function reportCrossStackReferences(
+  allSynthStacks: Array<{ stackName: string; template: unknown }>,
+  exportingStackName: string,
+  strictCrossStack: boolean
+): void {
+  if (allSynthStacks.length === 0) return;
+  const crossRefs = scanCrossStackReferences(allSynthStacks, exportingStackName);
+  if (crossRefs.length === 0) return;
+  const lines = crossRefs.map((r) => crossStackRefLine(r, exportingStackName));
+  if (strictCrossStack) {
+    throw new Error(
+      `Refusing to export: ${crossRefs.length} cross-stack reference(s) to ` +
+        `${quotedOrNotShown(exportingStackName)} found in sibling stacks. After migration, those ` +
+        `references depend on the CloudFormation fallback (the migrated stack's ` +
+        `outputs live in CFn; cdkd resolves them via DescribeStacks after the ` +
+        `cdkd-state miss), and consumers deployed with --no-cfn-fallback break. ` +
+        `Migrate consumers first, or remove the references, or drop ` +
+        `--strict-cross-stack to proceed with a warning:\n` +
+        lines.join('\n')
+    );
+  }
+  const logger = getLogger();
+  logger.warn(
+    safeMsg`${crossRefs.length} cross-stack reference(s) to ${quotedOrNotShown(exportingStackName)} from sibling stacks. After the migration those consumers resolve this stack's outputs via the CloudFormation fallback (weak reference; the outputs now live in CFn) — they break only when deployed with --no-cfn-fallback. Migrate consumers from the leaves up if you rely on cdkd-state-only resolution.`
+  );
+  for (const line of lines) logger.warn(line);
 }

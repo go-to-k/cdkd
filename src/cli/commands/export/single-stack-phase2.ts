@@ -13,6 +13,7 @@ import {
   isPhase2InterruptError,
   type ChangeSetUploadOpts,
 } from './changeset.js';
+import { type ExportInterruptGuard, untilPhase2Sent } from './interrupt-guard.js';
 import { watchPutBackInterrupt, type PutBackInterruptWatch } from './interrupt-put-back.js';
 import {
   phase2DoneLine,
@@ -42,6 +43,11 @@ import { plainOrNotShown, preDeletedLine } from './render.js';
  * failure. An UPDATE that completes before the interrupt takes effect leaves
  * nothing to put back, and the export is finished. A second signal exits at
  * once.
+ *
+ * go-to-k/cdkd#7486: `interruptGuard`, the command's, stands aside while the
+ * put-back watch is armed; with nothing to put back it is the one an interrupt
+ * reaches: the UPDATE is not executed, or, once executed, waited for (an
+ * interrupt before this point stops the export here).
  */
 export async function runSingleStackPreDeleteAndPhase2(args: {
   cfnClient: AwsClients['cloudFormation'];
@@ -54,6 +60,7 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
   templateFormat: TemplateFormat;
   uploadOpts: ChangeSetUploadOpts;
   orphan: { note: string; command: string };
+  interruptGuard?: ExportInterruptGuard | undefined;
   lock: {
     manager: Pick<LockManager, 'releaseLock'>;
     stackName: string;
@@ -66,20 +73,23 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
   const preDeleted: PreDeleteJournal = [];
   // `executeUpdateChangeSet` sets it once its ExecuteChangeSet may have run.
   const progress = { phase2Sent: false };
-  // Armed only when something is removed or replaced: with nothing to put
-  // back an interrupt keeps Node's default exit.
+  const forceQuit = (): string =>
+    singleStackForceQuitRecovery({
+      cfnStackName,
+      phase2Sent: progress.phase2Sent,
+      recreate,
+      journal: preDeleted,
+      orphan,
+    });
+  const guard = args.interruptGuard;
+  // Armed only when something is removed or replaced; otherwise the command's
+  // guard answers an interrupt.
   const watch: PutBackInterruptWatch | undefined =
     recreate.length > 0
       ? watchPutBackInterrupt({
           journal: preDeleted,
           forceQuit: () =>
-            singleStackForceQuitRecovery({
-              cfnStackName,
-              phase2Sent: progress.phase2Sent,
-              recreate,
-              journal: preDeleted,
-              orphan,
-            }) +
+            forceQuit() +
             `${forceQuitRecoveryClause(args.lock.stackName, args.lock.region, args.lock.recovery).trimStart()}\n`,
           releaseLocks: () => {
             void args.lock.manager
@@ -88,6 +98,10 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
           },
         })
       : undefined;
+  const endAside = watch ? guard?.standAside() : undefined;
+  guard?.stage({ forceQuit });
+  const source = watch ?? guard;
+  const phase2Signal = watch ? watch.signal : guard && untilPhase2Sent(guard.signal, progress);
   // `err`: what the step in flight threw, kept when it is a failure of its own.
   const interruptedError = async (err?: unknown): Promise<Error> => {
     const putBack = await putBackPreDeleted({
@@ -109,12 +123,17 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
     });
   };
   try {
+    // go-to-k/cdkd#7486: interrupted during phase 1, stop before the pre-delete.
+    if (guard?.interrupted()) {
+      if (recreate.length > 0 || args.runsPhase2) throw await interruptedError();
+      logger.info('Interrupted after phase 1 completed, with no phase 2: finishing the export.');
+    }
     // Pre-delete IMPORT-unsupported resources: phase 1 left them out because
     // AWS rejects them in IMPORT changesets, and phase 2's CREATE of each
     // would collide with the still-existing AWS-side one. A failure here is
     // fatal; cdkd state is intact (the lock is released in the caller).
     for (const entry of recreate) {
-      if (watch?.interrupted()) throw await interruptedError();
+      if (source?.interrupted()) throw await interruptedError();
       const handler = PRE_DELETE_HANDLERS[entry.resourceType];
       if (!handler) {
         throw new Error(
@@ -151,17 +170,17 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
         args.cfnParameters,
         args.templateFormat,
         args.uploadOpts,
-        { ...(watch && { abortSignal: watch.signal }), progress }
+        { ...(phase2Signal && { abortSignal: phase2Signal }), progress }
       );
       logger.info(phase2DoneLine(args.phase2Creates, recreate.length));
       // Phase 2 completed before the interrupt took effect: the policies are
       // CloudFormation's now, and what is left (stack tags, the record's
       // removal) finishes the export rather than leaving it half done.
-      if (watch?.interrupted()) {
+      if (source?.interrupted()) {
         logger.info('Interrupted after phase 2 completed: finishing the export.');
       }
     } catch (err) {
-      if (watch?.interrupted()) throw await interruptedError(err);
+      if (source?.interrupted()) throw await interruptedError(err);
       // go-to-k/cdkd#7435: the inline policies removed above go back once
       // CloudFormation's rollback of the UPDATE has ended. A failure before the
       // UPDATE was executed changed nothing on the stack, so nothing to wait for.
@@ -181,5 +200,6 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
     }
   } finally {
     watch?.dispose();
+    endAside?.();
   }
 }
