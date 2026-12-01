@@ -99,8 +99,9 @@ session_id=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || ech
 # lane worktree landing the hunt's fix) from an unrelated peer's hunt. Written
 # to `.markgate-bughunt-sessions.d/<owner key>`, one session id per line, ONLY
 # when a `bughunt-track.sh add` sits in command position and its owner key is
-# readable. Anything unreadable records nothing, leaving the owner file
-# unattributed, which the merge decision treats as blocking. A resumed
+# readable. An unreadable one (a quoted owner or path) records the SESSION in
+# `.unreadable` instead: its armed key is unknown, so every other owner file
+# holds that session's merges (never released as a peer's). A resumed
 # session (`claude -r` / `-c`) gets a NEW id: re-running the idempotent `add`
 # of its stacks re-binds it (hunt-bugs SKILL.md).
 _bh_key() { printf '%s' "$1" | sed 's#[^A-Za-z0-9._-]#_#g'; }
@@ -143,7 +144,10 @@ if [ -n "$session_id" ] && [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ]; then
       /*) _bh_dir="$(dirname "$_bh_script")" ;;
       *) _bh_dir="$_bh_base/$(dirname "$_bh_script")" ;;
     esac
-    if [ "$_bh_readable" -eq 1 ] && [ -d "$_bh_dir" ]; then
+    if [ "$_bh_readable" -eq 0 ] || [ ! -d "$_bh_dir" ]; then
+      _bh_r="$(_bh_root "$_bh_base")"
+      [ -n "$_bh_r" ] && _bh_append "$_bh_r/.markgate-bughunt-sessions.d/.unreadable" "$session_id"
+    else
       _bh_r="$(_bh_root "$_bh_dir")"
       [ -n "$_bh_owner" ] || _bh_owner="$(git -C "$_bh_dir" rev-parse --show-toplevel 2>/dev/null || true)"
       if [ -n "$_bh_r" ] && [ -n "$_bh_owner" ]; then
@@ -164,7 +168,7 @@ gh_pr_re="$GATE_RE_GH_PR_CREATE_OR_MERGE"
 
 # Record WHICH guarded verb matched — the block decision is verb-scoped (see
 # the header). A command containing `gh pr merge` anywhere takes the merge
-# path, i.e. the stricter repo-wide aggregation.
+# path, i.e. the session- and staleness-aware decision.
 is_commit=0
 is_pr=0
 is_merge=0
@@ -199,9 +203,9 @@ fi
 # Per-owner sentinel files live under this directory (one file per concurrent
 # bug-hunt owner — see bughunt-track.sh's PARALLEL-SAFE DESIGN). Only the
 # destructive `clear` side is per-owner everywhere (so one agent can never
-# release another's gate); the read-only block decision here is repo-wide for
-# `gh pr merge` and owner-scoped for `gh pr create` / `git commit` — see the
-# header comment.
+# release another's gate); the read-only block decision here is session-aware
+# for `gh pr merge` and owner-scoped for `gh pr create` / `git commit` — see
+# the header comment.
 pending_dir="${main_root}/.markgate-bughunt-pending.d"
 # Legacy single-file sentinel (pre per-owner) is still honored so an in-flight
 # upgrade or an older bughunt-track.sh writer is not silently un-gated.
@@ -262,11 +266,14 @@ sessions_dir="${main_root}/.markgate-bughunt-sessions.d"
 session_sources=()
 held_sources=()
 live_sources=()
+# A session that armed a hunt it could not attribute holds on every file.
+unreadable=0
+[ -n "$session_id" ] && grep -qxF -- "$session_id" "${sessions_dir}/.unreadable" 2>/dev/null && unreadable=1
 for f in ${other_sources[@]+"${other_sources[@]}"}; do
   sidecar="${sessions_dir}/$(basename "$f")"
-  if [ -z "$session_id" ] || [ ! -s "$sidecar" ]; then
+  if [ -z "$session_id" ] || [ ! -s "$sidecar" ] || [ "$unreadable" -eq 1 ]; then
     held_sources+=("$f")
-  elif grep -qxF "$session_id" "$sidecar" 2>/dev/null; then
+  elif grep -qxF -- "$session_id" "$sidecar" 2>/dev/null; then
     session_sources+=("$f")
   elif [ -n "$(find "$f" -mmin +"$stale_min" 2>/dev/null)" ]; then
     held_sources+=("$f")
@@ -336,9 +343,10 @@ if [ "$own_pending" -eq 0 ] && [ "${#session_sources[@]}" -gt 0 ]; then
       grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
     done
     echo
-    echo "Confirm they are yours (bughunt-track.sh list --all), then destroy them,"
-    echo "verify zero orphans, and run bughunt-track.sh clear from the tree that"
-    echo "armed them (or with CDKD_BUGHUNT_OWNER set to that owner)."
+    echo "Confirm each is yours by the run id in its stack name (a shared owner key"
+    echo "can hold a peer's too), then destroy yours, verify zero orphans, and run"
+    echo "bughunt-track.sh clear from the tree that armed them (or with"
+    echo "CDKD_BUGHUNT_OWNER set to that owner)."
     if [ "${#held_sources[@]}" -gt 0 ]; then
       echo
       echo "The merge also waits on other owners' stacks with no session record or"

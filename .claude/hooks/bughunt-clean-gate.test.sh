@@ -373,14 +373,33 @@ session_test() {
   gate_s "$r" "echo 'later: bughunt-track.sh add CdkdZ'" "sess-text" || true
   rm -f "$GATE_ERR"
   if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "a quoted mention of add records nothing"; else ok "a quoted mention of add records nothing"; fi
-  # A quoted owner value is unreadable: nothing is recorded (stays unattributed).
+  # A quoted owner value is unreadable: no owner key is recorded, the SESSION
+  # is marked unreadable instead.
   gate_s "$r" "CDKD_BUGHUNT_OWNER=\"q x\" .claude/skills/hunt-bugs/bughunt-track.sh add CdkdQ" "sess-q" || true
   rm -f "$GATE_ERR"
-  if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "a quoted owner value records nothing"; else ok "a quoted owner value records nothing"; fi
+  if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = ".unreadable" ] \
+    && grep -qxF sess-q "$r/.markgate-bughunt-sessions.d/.unreadable"; then
+    ok "a quoted owner records only the session as unreadable"
+  else
+    bad "a quoted owner records only the session as unreadable"
+  fi
+  # ...and that session's merge holds even on a file a PEER is recorded for
+  # (a shared key), which would otherwise read as the peer's live hunt.
+  printf 'CdkdBughuntShared\n' >"$r/.markgate-bughunt-pending.d/shared"
+  printf 'sess-peer\n' >"$r/.markgate-bughunt-sessions.d/shared"
+  rm -f "$r/.markgate-bughunt-pending.d/peer"
+  rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-q" || rc=$?
+  expect_s "an unreadable-add session's merge holds on a peer-recorded file" 2 "$rc"
+  rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-other" || rc=$?
+  expect_s "...while another session's merge passes it as a peer's live hunt" 0 "$rc"
+  rm -f "$r/.markgate-bughunt-pending.d/shared"
+  printf 'CdkdBughuntPeer\n' >"$r/.markgate-bughunt-pending.d/peer"
+  rm -rf "$r/.markgate-bughunt-sessions.d"
   # The owner is read from the add segment's own assignment, not an echo.
   gate_s "$r" "echo CDKD_BUGHUNT_OWNER=zz && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdE" "sess-echo" || true
   rm -f "$GATE_ERR"
-  if [ -e "$r/.markgate-bughunt-sessions.d" ]; then bad "an echoed owner makes the add unreadable"; else ok "an echoed owner makes the add unreadable"; fi
+  if [ "$(ls -A "$r/.markgate-bughunt-sessions.d" 2>/dev/null)" = ".unreadable" ]; then ok "an echoed owner makes the add unreadable"; else bad "an echoed owner makes the add unreadable"; fi
+  rm -rf "$r/.markgate-bughunt-sessions.d"
   # ...while an `export` earlier in the command is what the tracker reads.
   gate_s "$r" "export CDKD_BUGHUNT_OWNER=ex1 && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdX1" "sess-export" || true
   rm -f "$GATE_ERR"
