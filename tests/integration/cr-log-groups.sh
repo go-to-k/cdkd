@@ -23,7 +23,10 @@
 # cdkd names an auto-named Lambda `<stack>-<logicalId>` truncated to 64 chars
 # with an 8-hex hash suffix (src/provisioning/resource-name.ts), so every such
 # group starts with `/aws/lambda/<stack>-` as long as the stack name is at most
-# 55 characters. The whole prefix is swept, not just the auto-delete handler's
+# 55 characters. A function CloudFormation named is NOT under it: CloudFormation
+# cuts the stack name to 25 chars (`<stack:0:25>-<logicalId>-<hash>`), so a
+# fixture whose stack CloudFormation deploys sweeps `${STACK:0:25}` too (#7476).
+# The whole prefix is swept, not just the auto-delete handler's
 # groups: the fixture owns every function under its stack name, and a filter on
 # `CustomS3AutoDeleteObjects` would miss the handler itself once truncation
 # cuts its logical id (`CdkdLocalInvokeAgentcoreFromStateFixture-CustomS3AutoDe-<hash>`).

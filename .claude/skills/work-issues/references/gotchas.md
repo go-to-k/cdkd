@@ -25,6 +25,11 @@
     worktree by ABSOLUTE path, then
     `git -C <main> stash push -m <label> -- <path>`, dropping that stash only
     once `stash@{0}` is yours.
+- **An EMPTY test-file list runs the FULL suite** — a lane's run and the
+  parent's own ad hoc one alike: `vp test run $(grep -rl ...)` matching nothing,
+  or a zsh substitution aborted by an unquoted glob (`--include=*.test.ts`: "no
+  matches found"), leaves a bare `vp test run`. Quote globs and guard the list:
+  `[ -n "$FILES" ] && bash -c "vp test run --maxWorkers=2 $FILES"`.
 - **An IN-PLACE run ends with its lane branch still reading as unmerged**, since a
   squash-merged branch stays ahead of `origin/main`. Removing that worktree is
   forbidden (SKILL.md "Launch mode"): confirm the PR is MERGED and clear the tree

@@ -212,8 +212,8 @@ A subagent's Bash bypasses the PreToolUse hooks.
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
   tree.
   Each runs `vp test run <its own suite>`, its files spelled out or inside
-  `bash -c`: zsh passes an unquoted `$files` as ONE argument. In any shell an
-  EMPTY list (a `$(ls <glob>)` matching nothing) runs the FULL suite: guard it.
+  `bash -c`: zsh passes an unquoted `$files` as ONE argument. Quote gotchas.md's
+  EMPTY-list bullet into the prompt.
 - **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**
   (a PR of THIS run, cdk-local work, an AWS probe still to run, ...): none of
   them is reason (a) (#7462).
