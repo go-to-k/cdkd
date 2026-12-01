@@ -41,6 +41,9 @@
 
    Modelling assumptions:
      L1 One S3 call = one atomic step; S3 is strongly consistent per key.
+        No response is lost, so under RetryMode "own" the retry always
+        refuses: the lost-response case it exists for (a PUT that landed
+        but whose answer did not arrive) is not modelled.
      L2 A deadline is the clock reading the code took plus TTL.  A renewal
         reads the clock just before its PUT; the trace harness never advances
         the clock while a lock PUT is in flight, so that is the PUT's step.
