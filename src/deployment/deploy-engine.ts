@@ -44,6 +44,7 @@ import {
 } from './deploy-engine/options.js';
 import { OutputsRunState, type OutputsDeps } from './deploy-engine/outputs.js';
 import type { RollbackDeps } from './deploy-engine/rollback.js';
+import type { RollbackJournalSegment } from '../types/rollback-journal.js';
 import { ObservedCapture } from './deploy-engine/observed-capture.js';
 import {
   SecretsRunState,
@@ -532,6 +533,14 @@ export class DeployEngine {
    */
   /** @internal */
   writeOnlySecretSkipAllowed = false;
+  /**
+   * go-to-k/cdkd#7524: the segments of the rollback journal this deploy read
+   * at its start (`[]` = no journal), which its success save names as
+   * superseded. `undefined` until `settleJournalAtStart` read it, and on a
+   * read failure: the success save then keeps the record's stamp as it was.
+   */
+  /** @internal */
+  journalSegmentsAtStart: readonly RollbackJournalSegment[] | undefined = undefined;
   /**
    * go-to-k/cdkd#6824: persist `record` as `logicalId`'s live record through
    * the per-resource save chain, AWAITED, rejecting when the save fails: the

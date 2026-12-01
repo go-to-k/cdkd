@@ -113,6 +113,17 @@ AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
 `run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
 lines gets a sibling module BEFORE you grow it (#6108, #6255).
 
+**Classify the bug before closing the design.** A value or shape mismatch
+gets the unit test alone. A BEHAVIORAL one — ordering, timing, a crash or
+interrupt window, concurrency, an AWS async trait (async delete, name hold,
+pending-after-create, in-use, principal propagation) — also lands its
+counterexample in the relevant `specs/tla/` model in the SAME PR (a new action,
+trait flag or invariant): show the pre-fix config violates, the fixed config
+holds, and add the fixed config to `run.sh`'s `CI_CONFIGS` (MOVE it there
+when its issue already has a bug config in `BUG_CONFIGS`, leaving a `-prefix`
+copy with the fix off as the witness)
+([specs/tla/README.md](../../../../specs/tla/README.md)).
+
 **A fix to a value cdkd CAPTURES into state** (a drift baseline, a recorded
 attribute) also heals, or compares around, the records written before it, in
 the SAME issue: old state keeps the bad value, and a no-change deploy re-reads

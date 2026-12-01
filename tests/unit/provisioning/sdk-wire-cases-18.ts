@@ -107,12 +107,16 @@ const STREAM_CASE: TypeCase = {
       // An absent StreamModeDetails (or StreamMode) reads as PROVISIONED on
       // create and on update (readConfigString's default), which is what
       // CloudFormation's schema documents for an unset mode.
-      expectedSilent: Object.fromEntries(
-        ALL.flatMap((d) => [
-          [`${d}:StreamModeDetails`, DECLARED_DEFAULT],
-          [`${d}:StreamModeDetails.StreamMode`, DECLARED_DEFAULT],
-        ])
-      ),
+      expectedSilent: {
+        ...Object.fromEntries(
+          ALL.flatMap((d) => [
+            [`${d}:StreamModeDetails`, DECLARED_DEFAULT],
+            [`${d}:StreamModeDetails.StreamMode`, DECLARED_DEFAULT],
+          ])
+        ),
+        'update-remove:DesiredShardLevelMetrics':
+          'kept on removal: CloudFormation keeps the live metrics enabled when DesiredShardLevelMetrics is removed (real CloudFormation A/B, go-to-k/cdkd#7506), so update() sends nothing; only a rollback revert converges to the observed list (kinesis/update.ts, kinesis/metrics-restore.ts)',
+      },
       expectedRemovalThrows: {
         ...TAG_THROWS(ALL, 2),
         'create:StreamEncryption.KeyId': {

@@ -216,6 +216,15 @@ describe('every cross-stack-read writer in the engine is accounted for (#2057)',
           const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
           calls.push({ where: `${rel}:${line}`, stateArg: node.arguments[2]?.getText(sf) });
         }
+        // go-to-k/cdkd#7523: the failure paths' own-write retry saves its 4th argument.
+        if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === 'retryStateSaveOverOwnWrite'
+        ) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          calls.push({ where: `${rel}:${line}`, stateArg: node.arguments[3]?.getText(sf) });
+        }
         ts.forEachChild(node, walk);
       };
       walk(sf);

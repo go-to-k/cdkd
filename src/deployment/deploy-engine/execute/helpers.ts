@@ -101,14 +101,30 @@ export function deadlineFiredFor(error: unknown, logicalId: string): boolean {
   return false;
 }
 
+/**
+ * go-to-k/cdkd#4604: types whose replacement's new resource is never journaled
+ * as an orphan (see `provisionCreateUpdateNode`'s failure path).
+ */
+export const NO_REPLACEMENT_ORPHAN_TYPES: ReadonlySet<string> = new Set([
+  'AWS::CloudFormation::Stack',
+  'AWS::SQS::QueuePolicy',
+  'AWS::SNS::TopicPolicy',
+]);
+
 /** go-to-k/cdkd#5511: a failed operation whose sink is read at the save. */
 export interface ReportedCreateToSettle {
-  readonly sink: CreatedResourceSink;
+  readonly sink: Pick<CreatedResourceSink, 'report'>;
   /** The op already journaled for the failure (the CREATE, or the UPDATE). */
   readonly failedOp: FailedOperation;
   /** On a replacement, the record being replaced. */
   readonly replaced?: ResourceState;
   readonly refused: boolean;
+  /**
+   * go-to-k/cdkd#7525: the layer that made the resource, when the engine's own
+   * record (not a provider report, which only SDK providers make) names it.
+   * Absent: `'sdk'`.
+   */
+  readonly provisionedBy?: 'sdk' | 'cc-api' | undefined;
 }
 
 /**
@@ -130,7 +146,7 @@ export async function settleReportedCreates(
    */
   readIdentity = true
 ): Promise<void> {
-  for (const { sink, failedOp, replaced, refused } of pending) {
+  for (const { sink, failedOp, replaced, refused, provisionedBy = 'sdk' } of pending) {
     const report = sink.report;
     if (report === undefined) continue;
     let orphanOp: FailedOperation;
@@ -140,7 +156,7 @@ export async function settleReportedCreates(
       // refuses the pair).
       delete failedOp.nameTakenAtCreate;
       delete failedOp.nameHeldBy;
-      failedOp.provisionedBy = 'sdk';
+      failedOp.provisionedBy = provisionedBy;
       failedOp.physicalId = report.physicalId;
       failedOp.physicalIdRecoveredFromError = true;
       failedOp.deletionPolicy = journaledOrphanPolicy(
@@ -161,7 +177,8 @@ export async function settleReportedCreates(
         failedOp.resourceType,
         replaced,
         report.physicalId,
-        refused
+        refused,
+        provisionedBy
       );
       failedOperations.push(orphanOp);
     }
@@ -180,13 +197,15 @@ export function replacementOrphanOpFor(
   resourceType: string,
   record: ResourceState,
   createdId: string,
-  refused: boolean
+  refused: boolean,
+  /** go-to-k/cdkd#7525: the layer that made it; a provider's mark or report is always `'sdk'`. */
+  provisionedBy: 'sdk' | 'cc-api' = 'sdk'
 ): FailedOperation {
   return {
     logicalId,
     changeType: 'CREATE',
     resourceType,
-    provisionedBy: 'sdk',
+    provisionedBy,
     physicalId: createdId,
     physicalIdRecoveredFromError: true,
     deletionPolicy: journaledOrphanPolicy(

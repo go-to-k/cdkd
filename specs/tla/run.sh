@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Run cdkd's TLA+ models with TLC. See specs/tla/README.md.
+#
+#   specs/tla/run.sh fetch          download the pinned tla2tools.jar (checksum-verified)
+#   specs/tla/run.sh ci             every config whose invariants must hold on main
+#   specs/tla/run.sh bugs           every bug-reproducing / assumption config (must still FAIL)
+#   specs/tla/run.sh one lock/A     one config, output as-is
+#   specs/tla/run.sh trace <dir>    check the lock traces in <dir>/TraceData.tla
+#
+# Java: $TLA_JAVA, else a working `java` on PATH, else Docker (eclipse-temurin:21-jre).
+set -euo pipefail
+
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
+
+# Configs whose invariants hold on main. CI runs these.
+CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
+journal/P2 journal/P2d journal/P4 journal/P24x
+dag/S1 dag/S2 dag/S3 dag/S4 dag/S6 dag/S8 dag/D1 dag/D2 dag/L1 dag/L2"
+
+# Configs that MUST report a violation of the NAMED invariant: a bug that is
+# open on main (issue number in README.md) or an assumption switched off on
+# purpose, or a `-prefix` witness that keeps a merged fix's counterexample
+# reproducing with the fix switched off. Not in CI. When the fix for an issue
+# merges, move its configs to CI_CONFIGS and keep a `-prefix` copy here.
+BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
+journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal
+dag/S3-prefix:NoLostResource dag/S9:NoLostLearnedResource
+journal/P1:NoUntrackedOrphan dag/S5:NoDispatchAfterFailure dag/S7:NoLostResource"
+
+module_for() {
+  case "$1" in
+    lock) echo CdkdLock.tla ;;
+    journal) echo CdkdJournal.tla ;;
+    dag) echo MC.tla ;;
+    *) echo "unknown model directory: $1" >&2; return 1 ;;
+  esac
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+fetch() {
+  if [ -f "$JAR" ] && [ "$(sha256 "$JAR")" = "$TLA_SHA256" ]; then return 0; fi
+  mkdir -p "$(dirname "$JAR")"
+  curl -fsSL -o "$JAR.part" \
+    "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
+  got="$(sha256 "$JAR.part")"
+  if [ "$got" != "$TLA_SHA256" ]; then
+    rm -f "$JAR.part"
+    echo "tla2tools.jar v${TLA_VERSION}: sha256 $got, expected $TLA_SHA256" >&2
+    return 1
+  fi
+  mv "$JAR.part" "$JAR"
+}
+
+# tlc <dir> <config file> <module file> [extra TLC args]
+tlc() {
+  local dir=$1 cfg=$2 mod=$3; shift 3
+  fetch
+  local java=${TLA_JAVA:-}
+  if [ -z "$java" ] && command -v java >/dev/null 2>&1 && java -version >/dev/null 2>&1; then
+    java=java
+  fi
+  local meta
+  meta="$(mktemp -d "${TMPDIR:-/tmp}/tlc-meta.XXXXXX")"
+  local rc=0
+  if [ -n "$java" ]; then
+    (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers 2 \
+      -metadir "$meta" "$@" -config "$cfg" "$mod") || rc=$?
+  else
+    docker run --rm -v "$dir":/w -v "$JAR":/tools/tla2tools.jar:ro -w /w \
+      eclipse-temurin:21-jre java -XX:+UseParallelGC -cp /tools/tla2tools.jar \
+      tlc2.TLC -workers 2 -metadir /tmp/tlc-meta "$@" -config "$cfg" "$mod" || rc=$?
+  fi
+  rm -rf "$meta"
+  return "$rc"
+}
+
+# run_cfg lock/A -> TLC output on stdout, TLC's exit code
+run_cfg() {
+  local model=${1%%/*} name=${1#*/}
+  local mod
+  mod="$(module_for "$model")"
+  # The lock and journal models end in terminal states by design; only the
+  # DAG model (with fairness and a Done self-loop) checks for deadlock.
+  local extra=()
+  [ "$model" = dag ] || extra=(-deadlock)
+  # `${a[@]+...}`: bash 3.2 under `set -u` calls an empty array unbound.
+  tlc "$HERE/$model" "$name.cfg" "$mod" ${extra[@]+"${extra[@]}"}
+}
+
+expect_all() {
+  local want=$1; shift
+  local failed=0 entry cfg inv out start secs
+  for entry in "$@"; do
+    cfg=${entry%%:*} inv=${entry#*:}
+    start=$(date +%s)
+    out="$(run_cfg "$cfg" 2>&1)" || true
+    secs=$(( $(date +%s) - start ))
+    if [ "$want" = hold ] && printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
+      printf 'ok    %-12s %3ss  %s\n' "$cfg" "$secs" "$(printf '%s\n' "$out" | grep 'distinct states found' | tail -1)"
+    elif [ "$want" = violate ] && printf '%s\n' "$out" | grep -qx "Error: Invariant $inv is violated."; then
+      printf 'ok    %-12s %3ss  %s\n' "$cfg" "$secs" "$(printf '%s\n' "$out" | grep -m1 -E '^Error: ')"
+    else
+      printf 'FAIL  %-12s %3ss  expected: %s\n' "$cfg" "$secs" "$want"
+      printf '%s\n' "$out" | sed 's/^/    | /'
+      failed=1
+    fi
+  done
+  return "$failed"
+}
+
+trace() {
+  local dir=${1:?usage: run.sh trace <dir holding TraceData.tla>}
+  dir="$(cd "$dir" && pwd)"
+  cp "$HERE/lock/CdkdLock.tla" "$HERE/lock/CdkdLockTrace.tla" "$HERE/lock/CdkdLockTrace.cfg" "$dir/"
+  local out rc=0
+  # Deadlock checking stays ON: a trace event no CdkdLock action explains
+  # leaves the trace spec with no successor, which TLC reports as a deadlock.
+  out="$(tlc "$dir" CdkdLockTrace.cfg CdkdLockTrace.tla 2>&1)" || rc=$?
+  printf '%s\n' "$out"
+  if [ "$rc" -ne 0 ] || ! printf '%s\n' "$out" | grep -q '^Model checking completed. No error has been found.'; then
+    echo "trace validation FAILED: a recorded trace is not a behavior of CdkdLock" >&2
+    return 1
+  fi
+}
+
+case "${1:-}" in
+  fetch) fetch ;;
+  ci) expect_all hold $CI_CONFIGS ;;
+  bugs) expect_all violate $BUG_CONFIGS ;;
+  one) run_cfg "${2:?usage: run.sh one <model>/<config>}" ;;
+  trace) trace "${2:-}" ;;
+  *) sed -n '2,9p' "$0" >&2; exit 64 ;;
+esac

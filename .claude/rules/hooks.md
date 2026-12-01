@@ -79,6 +79,14 @@ refused for any commit**, and a merge waits on the six contexts.
   on THIS session's in any tree (lane trees have no owner key), unattributed or
   12h-stale ones; a peer's live hunt only notes (#7473).
 
+## Maintainer-approved exception (meets neither clause)
+
+- **`tla-sync-gate.sh`** — blocks `gh pr merge` while this branch changes a
+  file the TLA+ models in `specs/tla/` cite and the `tla-sync` marker is stale.
+  Only the `tla-sync` skill sets it, on a PASS sync review. Markgate-backed,
+  `hash: diff`, no TTL; scope = the `--explain` file list, so an empty one
+  passes; a foreign target without the gate passes.
+
 ## Another session's work
 
 - **`worktree-owner-gate.sh`** — PreToolUse (`Edit|Write|NotebookEdit`). Each

@@ -102,10 +102,15 @@ import {
 import type { RollbackOptions } from './options.js';
 import {
   refuseDivergentRecordRegionForRollback,
-  divergedDuringRollbackMessage,
+  declineRefusedRewrite,
   judgeNestedPendingRecords,
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
+import { setAsideSuperseded } from './superseded-segments.js';
+import {
+  retryStateSaveOverOwnWrite,
+  StateOverwriteRefusedError,
+} from '../../../state/state-save-conflict.js';
 import {
   remainingAfterFailedReplay,
   replayDeferredReaders,
@@ -160,9 +165,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
   // first operation and the `finally` releases the lock — instead of
   // killing the process with the just-written lock stranded.
   let interrupted = false;
-  // Set when the retry save declined to write over a record rewritten mid-run
-  // with a divergent body region (go-to-k/cdkd#3370). The segment in flight
-  // FINISHES — deliberately NOT routed through `isInterrupted`, which the
+  // Set when the retry save declined to write over a record another process
+  // rewrote mid-run (go-to-k/cdkd#7523, #3370). The segment in flight FINISHES — deliberately NOT routed through `isInterrupted`, which the
   // executor also hands to in-arm retries, so a stop there can abort a
   // delete-new-first reverse-replacement between its delete and its re-create
   // and leave neither resource. Those ops act in the region the START-of-run
@@ -170,8 +174,9 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
   // pop — which also keeps the initial-deploy `deleteState` from removing
   // the very record this declined to overwrite, since that needs an empty
   // journal — and every older segment; the run then exits partial.
-  let declinedDivergentRewrite = false;
-  let declinedDivergentReason = '';
+  let declinedRewrite = false;
+  let declinedRewriteReason = '';
+  let declinedRewriteRemedy = ''; // what the exit names as the re-run's condition
   const sigintHandler = () => {
     process.stderr.write('\nInterrupted — stopping rollback after the current operation...\n');
     interrupted = true;
@@ -360,6 +365,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         .flatMap((seg) => seg.failedOperations ?? [])
         .filter((op) => op.physicalIdRecoveredFromError === true).length
     );
+    journal = await setAsideSuperseded(setup, stackName, region, journal, record.state);
+    if (journal.segments.length === 0 && orphanedPending === 0) return;
     const stateResources: Record<string, ResourceState> = { ...baseState.resources };
     // Resources THIS command's replays leave in AWS under `DeletionPolicy:
     // Retain` (issue #2934). Read inside the state literal, not captured, so
@@ -544,15 +551,15 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     // this runs, so a state-save failure must NOT be counted as a rollback
     // failure (which would block the segment pop and mislabel a clean revert
     // as a per-op failure). It also must not desync `currentEtag`: on a
-    // conflict we re-read the fresh ETag and retry once (mirrors the deploy
-    // engine's post-rollback save) so a single transient blip cannot cascade
-    // every remaining op into a 412. `afterOp` therefore never throws.
+    // conflict we retry once over this run's OWN landed write (mirrors the
+    // deploy engine's post-rollback save, go-to-k/cdkd#7523) so a lost answer
+    // cannot cascade every remaining op into a 412; a record another process
+    // wrote is declined instead. `afterOp` therefore never throws.
     let currentEtag = record.etag;
     const saveState = async (): Promise<void> => {
-      // Once a save declined a divergent rewrite, no later op's save may land
-      // on that record either. Not left to the stale ETag alone: an explicit
-      // skip does not depend on the backend refusing the conditional write.
-      if (declinedDivergentRewrite) return;
+      // Once a save declined a rewrite, no later op's save may land on that record
+      // either: an explicit skip, not left to the backend refusing a stale ETag.
+      if (declinedRewrite) return;
       // `skippedOutputs` (issue #2740) is dropped rather than spread through, as `cdkd import`,
       // `cdkd drift --accept` and the orphan rewrite drop it. Like `import`, this writer can ADD an
       // attribute key: the replacement / re-adopt arm rebuilds a record with `attributes:
@@ -584,32 +591,27 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         });
       } catch {
         try {
-          const fresh = await setup.stateBackend.getState(stackName, region);
-          // The record was rewritten under this run (the first save's
-          // conditional write lost), and the rewrite carries a body region
-          // that is not the key's (go-to-k/cdkd#3370). Saving `next()` over
-          // it would stamp the KEY's region in — deciding the very question
-          // the start-of-run refusal declines to decide. Leave it: the flag
-          // keeps the journal segment and the record and exits partial once
-          // this segment's replay returns; the throw lands in the warn below.
-          if (fresh?.divergentBodyRegion !== undefined) {
-            declinedDivergentRewrite = true;
-            declinedDivergentReason = divergedDuringRollbackMessage(fresh.divergentBodyRegion);
-            throw new Error(declinedDivergentReason);
-          }
-          currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
-            ...(fresh?.etag !== undefined && { expectedEtag: fresh.etag }),
-          });
+          currentEtag = await retryStateSaveOverOwnWrite(
+            setup.stateBackend,
+            stackName,
+            region,
+            next()
+          );
         } catch (retryError) {
-          // The decline gets its own text: the generic "re-run to reconcile"
-          // below would send the operator straight into the start-of-run
-          // refusal, which holds until the record's region field is repaired.
-          if (declinedDivergentRewrite) {
-            logger.warn(
-              `Did not persist state after a rollback operation: ${declinedDivergentReason}. ` +
-                `The resource was reverted in AWS. Repair the record's region field to match ` +
-                `the key it is stored under, then run the rollback again to reconcile state.`
-            );
+          // The record was rewritten under this run (the first save's
+          // conditional write lost) and it is not this run's body. Leave it:
+          // the flag keeps the journal segment and the record and exits
+          // partial once this segment's replay returns.
+          if (retryError instanceof StateOverwriteRefusedError) {
+            declinedRewrite = true;
+            ({ reason: declinedRewriteReason, remedy: declinedRewriteRemedy } =
+              await declineRefusedRewrite(
+                setup.stateBackend,
+                stackName,
+                region,
+                retryError,
+                logger
+              ));
             return;
           }
           logger.warn(
@@ -728,7 +730,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 );
                 const journal: FailedOpsJournal = {
                   segment,
-                  writable: () => !declinedDivergentRewrite,
+                  writable: () => !declinedRewrite,
                   set: (ops) =>
                     setup.stateBackend.setRollbackJournalFailedOperations(stackName, region, ops),
                   logger,
@@ -863,7 +865,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         totalWarnings += result.warnings + (nestedRun?.warnings ?? 0) + displaced.length;
         // Before the pop, and before the interrupt check so a Ctrl-C landing
         // in the same segment does not relabel this stop.
-        if (declinedDivergentRewrite) break;
+        if (declinedRewrite) break;
         if (result.interrupted) {
           interrupted = true;
           break;
@@ -891,7 +893,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       }
     } finally {
       await eventRecorder.finalize(
-        totalFailures > 0 || interrupted || declinedDivergentRewrite ? 'FAILED' : 'SUCCEEDED'
+        totalFailures > 0 || interrupted || declinedRewrite ? 'FAILED' : 'SUCCEEDED'
       );
     }
 
@@ -933,12 +935,12 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     }
 
     // 10. Exit codes.
-    if (declinedDivergentRewrite) {
+    if (declinedRewrite) {
       throw new PartialFailureError(
-        `Rollback stopped: ${declinedDivergentReason}.` +
+        `Rollback stopped: ${declinedRewriteReason}.` +
           (totalFailures > 0 ? ` ${totalFailures} operation(s) also failed.` : '') +
           ` Journal preserved (this segment, any older ones, and their failed operations) — ` +
-          `re-run the rollback once the record's region field matches its key.`
+          `${declinedRewriteRemedy}.`
       );
     }
     if (interrupted) {

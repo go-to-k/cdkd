@@ -9,6 +9,12 @@
 # mapping updates), plus a queue that fails last. The rollback must restore the
 # policy before the mapping. Before the fix the mapping was restored first, AWS
 # refused its destination, and it was left on v2's settings.
+#
+# go-to-k/cdkd#7535: a second function names a layer v2 replaces and sends
+# failed async invocations to SQS (v1) or SNS (v2). The layer's reversal walls
+# the function's revert off from its policy's, so the policy reverted last and
+# the event invoke config's SQS destination was refused. Phase 3 repeats the
+# failure with --no-rollback and reverts it with `cdkd rollback`.
 
 set -euo pipefail
 
@@ -55,6 +61,9 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
 FN_NAME=""
 DLQ_ARN=""
+ASYNC_FN=""
+ASYNC_QUEUE_ARN=""
+LAYER_V1=""
 
 expect_eq() { # expect_eq <description> <actual> <expected>
   if [ "$2" != "$3" ]; then echo "FAIL: $1: expected '$3', got '$2'" >&2; exit 1; fi
@@ -75,6 +84,58 @@ assert_v1_mapping() { # assert_v1_mapping <phase label>
   expect_eq "$1 filter" "$(mapping 'FilterCriteria.Filters[0].Pattern')" '{"eventName":["INSERT"]}'
   expect_eq "$1 bisect" "$(mapping 'BisectBatchOnFunctionError')" "True"
   expect_eq "$1 retries" "$(mapping 'MaximumRetryAttempts')" "2"
+}
+async_config() { # async_config <JMESPath under the async function's event invoke config>
+  aws lambda get-function-event-invoke-config --function-name "${ASYNC_FN}" --region "${REGION}" \
+    --query "$1" --output text
+}
+assert_v1_async() { # assert_v1_async <phase label>
+  expect_eq "$1 async OnFailure destination" "$(async_config 'DestinationConfig.OnFailure.Destination')" "${ASYNC_QUEUE_ARN}"
+  expect_eq "$1 async retries" "$(async_config 'MaximumRetryAttempts')" "2"
+  expect_eq "$1 async function layer" "$(aws lambda get-function-configuration --function-name "${ASYNC_FN}" \
+    --region "${REGION}" --query 'Layers[0].Arn' --output text)" "${LAYER_V1}"
+}
+assert_v2_rolled_back() { # assert_v2_rolled_back <log file> <phase label>
+  if grep -qF "Rollback failed for" "$1"; then
+    echo "FAIL: $2: a rollback op failed (go-to-k/cdkd#7377 / #7535)" >&2
+    exit 1
+  fi
+  # The premise: v2 updated the policies, the mapping and the event invoke
+  # config and replaced the layer before the queue failed. A reworded line
+  # fails here instead of passing on any binary.
+  for id in FnServiceRoleDefaultPolicy FnDynamoDBEventSource AsyncFnServiceRoleDefaultPolicy AsyncFnEventInvokeConfig; do
+    if ! grep -qE "Rollback: ${id}[A-Za-z0-9]* restored successfully" "$1"; then
+      echo "FAIL: $2: no 'Rollback: ${id}... restored successfully' line (premise not reproduced, or the wording drifted)" >&2
+      exit 1
+    fi
+  done
+  for id in Layer SharedRoleFn; do
+    if ! grep -qE "Reversing replacement of ${id}[A-Za-z0-9]* " "$1"; then
+      echo "FAIL: $2: no 'Reversing replacement of ${id}...' line (not replaced, so nothing walled the policy in)" >&2
+      exit 1
+    fi
+  done
+  echo "    OK: $2: the rollback restored the policies, the mapping and the event invoke config, and reversed the layer and the shared-role function"
+  assert_v1_mapping "$2"
+  assert_v1_async "$2"
+  if ! gone_probe aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"; then
+    echo "FAIL: $2: failing queue ${QUEUE_NAME} exists -- the invalid CreateQueue should have been rejected" >&2
+    exit 1
+  fi
+  echo "    OK: $2: no failing queue left behind"
+}
+assert_no_drift() { # assert_no_drift <phase label>
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    >"${LOG_DIR}/drift.log" 2>&1
+  local rc=$?
+  set -e
+  sed 's/^/  /' "${LOG_DIR}/drift.log" || true
+  if [ "${rc}" -ne 0 ]; then
+    echo "FAIL: $1: cdkd drift exited ${rc}" >&2
+    exit 1
+  fi
+  echo "    OK: $1: no drift"
 }
 
 cleanup() {
@@ -110,10 +171,17 @@ env -u ROLLBACK_ORDER_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
 
 FN_NAME="$(state_output FunctionName)"
 DLQ_ARN="$(state_output DlqArn)"
-[ -n "${FN_NAME}" ] && [ -n "${DLQ_ARN}" ] || { echo "FAIL: stack outputs missing" >&2; exit 1; }
+ASYNC_FN="$(state_output AsyncFunctionName)"
+ASYNC_QUEUE_ARN="$(state_output AsyncQueueArn)"
+[ -n "${FN_NAME}" ] && [ -n "${DLQ_ARN}" ] && [ -n "${ASYNC_FN}" ] && [ -n "${ASYNC_QUEUE_ARN}" ] \
+  || { echo "FAIL: stack outputs missing" >&2; exit 1; }
+LAYER_V1="$(aws lambda get-function-configuration --function-name "${ASYNC_FN}" --region "${REGION}" \
+  --query 'Layers[0].Arn' --output text)"
+case "${LAYER_V1}" in arn:aws*:lambda:*:layer:*) ;; *) echo "FAIL: v1 layer ARN unreadable: '${LAYER_V1}'" >&2; exit 1 ;; esac
 assert_v1_mapping "v1"
+assert_v1_async "v1"
 
-echo "==> Phase 2: deploy v2 (settings dropped, failing queue last) -- expect FAILURE"
+echo "==> Phase 2: deploy v2 (settings dropped, layer replaced, failing queue last) -- expect FAILURE"
 set +e
 ROLLBACK_ORDER_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v2.log" 2>&1
@@ -125,39 +193,31 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 echo "    OK: v2 deploy failed (rc=${DEPLOY_RC})"
-# The premise: v2 updated both the policy and the mapping before the queue
-# failed, so the rollback had both to restore. A reworded line fails here
-# instead of passing on any binary.
-for id in FnServiceRoleDefaultPolicy FnDynamoDBEventSource; do
-  if ! grep -qE "Rollback: ${id}[A-Za-z0-9]* restored successfully" "${LOG_DIR}/deploy-v2.log"; then
-    echo "FAIL: no 'Rollback: ${id}... restored successfully' line (premise not reproduced, or the wording drifted)" >&2
-    exit 1
-  fi
-done
-echo "    OK: the rollback restored the policy and the mapping"
-if grep -qF "Rollback failed for" "${LOG_DIR}/deploy-v2.log"; then
-  echo "FAIL: a rollback op failed (go-to-k/cdkd#7377)" >&2
-  exit 1
-fi
-assert_v1_mapping "rolled-back"
-if ! gone_probe aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"; then
-  echo "FAIL: failing queue ${QUEUE_NAME} exists -- the invalid CreateQueue should have been rejected" >&2
-  exit 1
-fi
-echo "    OK: no failing queue left behind"
+assert_v2_rolled_back "${LOG_DIR}/deploy-v2.log" "rolled-back"
+assert_no_drift "after the automatic rollback"
 
-echo "==> Phase 2: drift after the rollback (expect none)"
+echo "==> Phase 3: deploy v2 with --no-rollback -- expect FAILURE, then cdkd rollback"
 set +e
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-  >"${LOG_DIR}/drift.log" 2>&1
-DRIFT_RC=$?
+ROLLBACK_ORDER_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" --no-rollback \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy-v2-norollback.log" 2>&1
+DEPLOY_RC=$?
 set -e
-sed 's/^/  /' "${LOG_DIR}/drift.log" || true
-if [ "${DRIFT_RC}" -ne 0 ]; then
-  echo "FAIL: cdkd drift after the rollback exited ${DRIFT_RC}" >&2
+sed 's/^/  /' "${LOG_DIR}/deploy-v2-norollback.log" || true
+if [ "${DEPLOY_RC}" -eq 0 ]; then
+  echo "FAIL: the --no-rollback v2 deploy unexpectedly SUCCEEDED" >&2
   exit 1
 fi
-echo "    OK: no drift after the rollback"
+expect_eq "--no-rollback left v2's async destination" \
+  "$(async_config 'DestinationConfig.OnFailure.Destination' | grep -c ':sns:' || true)" "1"
+set +e
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
+  >"${LOG_DIR}/rollback.log" 2>&1
+ROLLBACK_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/rollback.log" || true
+expect_eq "cdkd rollback exit code" "${ROLLBACK_RC}" "0"
+assert_v2_rolled_back "${LOG_DIR}/rollback.log" "cdkd-rollback"
+assert_no_drift "after cdkd rollback"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

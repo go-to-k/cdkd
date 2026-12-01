@@ -9699,7 +9699,8 @@
         "custom-resource-noecho-nested",
         "lambda",
         "lambda-layer-version-update",
-        "local-invoke-layers"
+        "local-invoke-layers",
+        "rollback-inplace-revert-order"
       ],
       "signals": {
         "custom-resource-noecho-nested": [
@@ -9713,6 +9714,9 @@
           "l2"
         ],
         "local-invoke-layers": [
+          "l2"
+        ],
+        "rollback-inplace-revert-order": [
           "l2"
         ]
       }
@@ -11280,6 +11284,7 @@
         "replacement-rename-onto-holder",
         "retain-orphan-redeploy",
         "role-arn-default-region",
+        "rollback-inplace-revert-order",
         "s3-lifecycle",
         "scheduled-task",
         "schema-v10-to-v11-migration",
@@ -11470,6 +11475,9 @@
         "role-arn-default-region": [
           "l2"
         ],
+        "rollback-inplace-revert-order": [
+          "l2"
+        ],
         "s3-lifecycle": [
           "l2"
         ],
@@ -11629,6 +11637,7 @@
         "cc-getatt-readback",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
+        "cc-to-sdk-reroute-common-types-11",
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
         "cloudwatch-anomaly-detector",
@@ -11678,6 +11687,7 @@
         "import-retain-destroy",
         "intrinsics-torture",
         "iot-topic-rule-role",
+        "kinesis-stream-mode-switch",
         "lambda-destinations",
         "lambda-event-invoke-config-update",
         "lambda-url-authtype-replay",
@@ -11778,6 +11788,9 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "cc-to-sdk-reroute-common-types-11": [
+          "l1"
         ],
         "cc-write-only-create-only": [
           "l2"
@@ -11944,6 +11957,9 @@
         ],
         "iot-topic-rule-role": [
           "l2"
+        ],
+        "kinesis-stream-mode-switch": [
+          "l1"
         ],
         "lambda-destinations": [
           "l2",

@@ -20,6 +20,9 @@ paths:
   [state-malformed-containers.md](state-malformed-containers.md).
 - **state-bucket-lifecycle.ts** — merges the response expiry rule (#2353),
   never PUTting an unread config. **token-free-state.ts**: [state-schema.md](state-schema.md).
+- **state-save-conflict.ts** — the only retry a failed conditional `state.json`
+  save may make: it writes only over a body this process sent
+  (`readOwnStateWrite`), never re-PUTs under a freshly read ETag (#7523).
 - **earlier-state-versions.ts** — READ-only noncurrent `state.json` versions,
   out of `s3-state-backend.ts`, whose version listings use the shared
   purge.

@@ -311,6 +311,8 @@ const ROLLBACK_ORDER = [
   'command.ts',
   // go-to-k/cdkd#7421: the record `replay.ts` replays over, split out ahead of its first read.
   'first-deploy-record.ts',
+  // go-to-k/cdkd#7524: the superseded segments `replay.ts` sets aside before its plan.
+  'superseded-segments.ts',
   'replay.ts',
   'deferred-readers.ts',
   'preview.ts',

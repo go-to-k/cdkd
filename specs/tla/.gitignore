@@ -1,0 +1,4 @@
+# TLC download and scratch output (specs/tla/run.sh)
+.tools/
+states/
+*.out

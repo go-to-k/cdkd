@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
  * The value each routing phase declares on every resource under test.
@@ -16,7 +17,17 @@ const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   seed: 'b',
   pinned: 'a',
   flip: 'b',
+  // go-to-k/cdkd#7506 phases, after the flip: the proxy keeps flip's value.
+  removal: 'b',
+  'removal-rollback': 'b',
 };
+
+/**
+ * go-to-k/cdkd#7506: the endpoint tag both removal phases declare. Its
+ * AddTagsToResource is the companion change proving update() reached the
+ * endpoint in the deploy that drops VpcSecurityGroupIds.
+ */
+const REMOVAL_TAG = { key: 'cdkd-7506', value: 'kept-sg' };
 
 /** The proxy's IdleClientTimeout (seconds) for each value. */
 const IDLE_TIMEOUT: Record<'a' | 'b', number> = { a: 1800, b: 1700 };
@@ -40,6 +51,13 @@ const IDLE_TIMEOUT: Record<'a' | 'b', number> = { a: 1800, b: 1700 };
  * the old endpoint is never left on a proxy being deleted. The endpoint is the
  * proxy's only dependent; nothing else references a resource under test, and
  * each logical id is fixed.
+ *
+ * go-to-k/cdkd#7506, after the drift phase: `removal` DROPS the endpoint's
+ * VpcSecurityGroupIds (CloudFormation keeps the live groups; cdkd used to send
+ * `[]`) and adds a tag, the companion change. `removal-rollback` declares the
+ * list again beside a queue SQS refuses (created after the endpoint), so the
+ * deploy fails and rolls the endpoint back to the groups its observed snapshot
+ * recorded.
  */
 export class CcToSdkRerouteCommonTypes11Stack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -90,13 +108,25 @@ export class CcToSdkRerouteCommonTypes11Stack extends cdk.Stack {
     // The proxy reads the secret through the role, so the grant must land first.
     proxy.node.addDependency(role);
 
+    const isRemoval = phaseName === 'removal' || phaseName === 'removal-rollback';
     const endpoint = new rds.CfnDBProxyEndpoint(this, 'RerouteDBProxyEndpoint', {
       dbProxyEndpointName: `cdkd-reroute-ct11-ep-${generation}`,
       dbProxyName: proxy.ref,
       vpcSubnetIds: subnetIds,
-      vpcSecurityGroupIds: [(value === 'a' ? groupA : groupB).securityGroupId],
+      // Absent from the `removal` phase's template (#7506).
+      ...(phaseName === 'removal'
+        ? {}
+        : { vpcSecurityGroupIds: [(value === 'a' ? groupA : groupB).securityGroupId] }),
+      ...(isRemoval ? { tags: [REMOVAL_TAG] } : {}),
     });
     endpoint.overrideLogicalId('RerouteDBProxyEndpoint');
+
+    if (phaseName === 'removal-rollback') {
+      // Created after the endpoint's update and refused by SQS (the minimum
+      // retention is 60 s), so the deploy rolls the endpoint back (#7506).
+      const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+      doomed.node.addDependency(endpoint);
+    }
 
     // Ref of a proxy is its name and of an endpoint its name, on both layers;
     // the GetAtts are read beside them.
