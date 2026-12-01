@@ -1669,6 +1669,7 @@
         "dynamodb-globaltable-implied-stream",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-globaltable-unsettled-index-insights",
+        "dynamodb-globaltable-unsettled-replica-capacity",
         "globaltable-delete-protection-preflight",
         "globaltable-fix-forward-orphan",
         "globaltable-keyschema-replace",
@@ -1693,6 +1694,10 @@
           "literal"
         ],
         "dynamodb-globaltable-unsettled-index-insights": [
+          "l2",
+          "literal"
+        ],
+        "dynamodb-globaltable-unsettled-replica-capacity": [
           "l2",
           "literal"
         ],

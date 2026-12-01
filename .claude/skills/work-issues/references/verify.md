@@ -223,7 +223,8 @@ verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
 - **Fix what a reviewer DEMONSTRATES, nits included** — "pre-existing" or "not
   a regression" is no decline in a file the PR holds (#3640;
   `filing.md`'s scope tripwire still applies); WITHDRAW an addition whose part
-  keeps producing blockers. A right finding can carry a wrong FIX: check the
+  draws new findings, of any severity, three rounds running (#7392's prose
+  parser). A right finding can carry a wrong FIX: check the
   PREMISE (PR text: the live `gh pr view --json body`, #6198), and record a
   decline in the PR body.
 
