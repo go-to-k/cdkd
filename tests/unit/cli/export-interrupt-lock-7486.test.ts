@@ -432,11 +432,8 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
   });
   afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
-  /**
-   * Run the command; `outputs`: give the template an Output, so phase 2 runs;
-   * `yes: false`: ask the confirm prompt.
-   */
-  async function runExport(outputs = false, yes = true): Promise<void> {
+  /** Write the template; `outputs`: give it an Output, so phase 2 runs. */
+  function writeTemplate(outputs: boolean): string {
     const templatePath = join(tmp, 'template.json');
     writeFileSync(
       templatePath,
@@ -449,6 +446,11 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
       }),
       'utf-8'
     );
+    return templatePath;
+  }
+  /** Run the command with `--yes`. */
+  async function runExport(outputs = false): Promise<void> {
+    const templatePath = writeTemplate(outputs);
     const cmd = createExportCommand();
     cmd.exitOverride();
     await cmd.parseAsync(
@@ -461,7 +463,26 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
         '--stack-region',
         REGION,
         '--skip-import-support-preflight',
-        ...(yes ? ['--yes'] : []),
+        '--yes',
+      ],
+      { from: 'user' }
+    );
+  }
+  /** As {@link runExport} without `--yes`: the confirm prompt is asked. */
+  async function runExportPrompted(): Promise<void> {
+    const templatePath = writeTemplate(false);
+    const cmd = createExportCommand();
+    cmd.exitOverride();
+    await cmd.parseAsync(
+      [
+        STACK,
+        '--template',
+        templatePath,
+        '--state-bucket',
+        'test-bucket',
+        '--stack-region',
+        REGION,
+        '--skip-import-support-preflight',
       ],
       { from: 'user' }
     );
@@ -505,7 +526,7 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
         return true;
       });
       readlineQuestion.mockResolvedValue('y');
-      await runExport(false, false);
+      await runExportPrompted();
       expect(readlineQuestion).not.toHaveBeenCalled();
       expect(exitSpy).toHaveBeenCalledWith(130);
       expect(error()).toContain('Interrupted before phase 1 (IMPORT).');
@@ -516,7 +537,7 @@ describe('single-stack cdkd export: an interrupt releases the lock and says what
         sigint();
         return 'y';
       });
-      await runExport(false, false);
+      await runExportPrompted();
       expect(readlineQuestion).toHaveBeenCalledTimes(1);
       expect(exitSpy).toHaveBeenCalledWith(130);
       expect(changeSets('IMPORT')).toBe(0);
