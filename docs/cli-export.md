@@ -249,6 +249,32 @@ Two failures print recovery steps of their own:
 [a failed phase 2](cli-export-two-phase.md#if-phase-2-fails), and
 [a failure inside a nested-stack tree](cli-export-nested-stacks.md#when-one-stack-of-the-tree-fails).
 
+A changeset that fails while CloudFormation creates it leaves its new stack in
+`REVIEW_IN_PROGRESS`. cdkd deletes that empty stack too, so a re-run is not
+refused on it.
+
+### If the export is interrupted
+
+Ctrl-C (or SIGTERM) at any point after cdkd takes the lock does not strand it.
+cdkd says it is stopping, finishes the step in progress, releases every stack
+lock it holds and prints what is left to do:
+
+| When the signal lands | What cdkd does |
+| --- | --- |
+| Before the IMPORT changeset is created, the confirmation prompt included | Stops. CloudFormation and cdkd state are unchanged; run the same `cdkd export` again. |
+| While CloudFormation creates an IMPORT changeset | Never executes it. Deletes it, and the empty `REVIEW_IN_PROGRESS` stack it made. Past a tree's first stack, follow the printed resume steps; otherwise run `cdkd export` again. |
+| While CloudFormation runs an IMPORT | Waits for it. Stops before that stack's phase 2 and prints the steps to finish by hand. A stack with no phase 2 is complete: the last one finishes the export. |
+| Between the stacks of a nested-stack tree | Stops before the next step and prints the same recovery as [a failure at that point](cli-export-nested-stacks.md#when-one-stack-of-the-tree-fails). |
+| During phase 2 | As [an interrupt during phase 2](cli-export-two-phase.md#if-the-export-is-interrupted). With no policy to put back, cdkd waits for an executed update. |
+| Once only cdkd's own state clean-up is left | Finishes the export. |
+
+An export that stops exits with code 130.
+
+Press Ctrl-C a second time to quit at once. cdkd prints what CloudFormation
+may still be doing and the steps for each outcome, releases its locks
+best-effort and prints a `cdkd force-unlock` command for each, in case one is
+left behind.
+
 ### Values printed as `(not shown: it is not a plain identifier)`
 
 Plans and error messages contain commands for you to paste. A stack name,

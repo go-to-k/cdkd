@@ -3,8 +3,6 @@ import {
   deleteSignalReceiver,
   removeSignalReceiverNamed,
 } from '../../../deployment/deploy-engine/signal-receiver.js';
-import { releaseRegistryMarkerQuietly } from '../registry-release.js';
-import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { displayAwsMessage } from '../../../utils/display-safe.js';
 import { accountArgs } from '../../../state/malformed-resources-bag.js';
@@ -15,19 +13,26 @@ import {
 } from '@aws-sdk/client-cloudformation';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { uploadCfnTemplate } from '../../upload-cfn-template.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
-import { type StackState } from '../../../types/state.js';
-import { type TemplateFormat } from '../../yaml-cfn.js';
 import {
   executeUpdateChangeSet,
   fetchCfnStackTemplate,
   applyExportedStackTags,
   flipStackToUpdateComplete,
+  ImportChangeSetInterruptedError,
   isPhase2InterruptError,
   submitImportChangeSet,
 } from './changeset.js';
+import {
+  FINISHING_NOTICE,
+  finishingLines,
+  importChangeSetInterrupt,
+  importInterruptedError,
+  nothingSubmittedText,
+  rerunLine,
+  untilPhase2Sent,
+} from './interrupt-guard.js';
 import {
   adoptionPreparingLabel,
   orphanCommandFor,
@@ -39,12 +44,12 @@ import {
   safeDetail,
   spacedAccountClause,
 } from './render.js';
-import { type NestedStackRow, flattenCdkdStateTreeLeafFirst } from './stack-tree.js';
+import { type flattenCdkdStateTreeLeafFirst } from './stack-tree.js';
 import {
-  type ImportPlanEntry,
-  type Phase2CreateEntry,
-  type RecreateBeforePhase2Entry,
-} from './plan-types.js';
+  type PerStackPlan,
+  removeExportedStackRecord,
+  stackNeedsPhase2,
+} from './per-stack-plan.js';
 import {
   PRE_DELETE_HANDLERS,
   deletesBeforePhase2,
@@ -63,7 +68,6 @@ import {
   injectDeletionPolicyForImport,
   injectRetainAndRewriteTemplateUrl,
   nestedRowWithPhase1References,
-  phase2UpdateNeeded,
   withoutDependsOnOutside,
 } from './template-overlay.js';
 import type {
@@ -72,65 +76,6 @@ import type {
   RunPerStackImportLoopDeps,
   runPerStackImportLoop,
 } from './per-stack-loop.js';
-
-/**
- * Remove an exported stack's cdkd record, then (go-to-k/cdkd#4705) write its
- * empty `retained.json` -- the tombstone that ends an older cdkd's history
- * license, so a later `cdkd deploy` under this prefix never takes back a
- * resource CloudFormation now owns (review m1) -- then release its registry
- * marker when it is a top-level stack, so "a marker exists" keeps meaning "a
- * record exists under its prefix". The tombstone and the release are
- * non-fatal (warnings); the record's delete throws as before.
- */
-export async function removeExportedStackRecord(
-  stateBackend: Pick<
-    S3StateBackend,
-    | 'deleteState'
-    | 'releaseRegistryMarker'
-    | 'loadRetainedRecord'
-    | 'saveRetainedResources'
-    | 'ensureRetainedTombstone'
-  >,
-  stackName: string,
-  region: string,
-  logger: { warn(message: string): void; debug(message: string): void }
-): Promise<void> {
-  await stateBackend.deleteState(stackName, region);
-  await recordRetainedForReadoption(stateBackend, stackName, region, [], logger);
-  await releaseRegistryMarkerQuietly(stateBackend, stackName, region, logger);
-}
-
-/**
- * One cdkd stack's plan within a {@link runPerStackImportLoop} run, built in
- * its pre-flight and consumed by {@link runPerStackImportPhases}.
- */
-export interface PerStackPlan {
-  cdkdName: string;
-  cfnName: string;
-  region: string;
-  template: Record<string, unknown>;
-  templateFormat: TemplateFormat;
-  state: StackState;
-  phase1Imports: ImportPlanEntry[];
-  phase2Creates: Phase2CreateEntry[];
-  recreateBeforePhase2: RecreateBeforePhase2Entry[];
-  nestedStackRows: NestedStackRow[];
-}
-
-/**
- * Whether a stack of the tree runs phase 2 (go-to-k/cdkd#7436): resources to
- * create, or anything its Phase 1A / 1B templates leave out. Shared with the
- * failure messages, so a stack is told to run phase 2 exactly when it would.
- */
-export function stackNeedsPhase2(plan: PerStackPlan): boolean {
-  return phase2UpdateNeeded({
-    template: plan.template,
-    phase1Imports: plan.phase1Imports,
-    records: plan.state.resources,
-    phase2Count: plan.phase2Creates.length + plan.recreateBeforePhase2.length,
-    adoptedRows: plan.nestedStackRows.map((r) => r.logicalId),
-  });
-}
 
 /**
  * What {@link runPerStackImportPhases} reads from the enclosing
@@ -199,6 +144,16 @@ export async function runPerStackImportPhases(
     const stackParameters = paramsByCdkdName.get(plan.cdkdName) ?? [];
     const stackTags = stackTagsByCdkdName.get(plan.cdkdName) ?? {};
 
+    // go-to-k/cdkd#7486: the command's interrupt guard. Each stack stops
+    // between its steps, saying what is left (`nestedResumeTail`).
+    const guard = args.interruptGuard;
+    const named = `cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ${quotedOrNotShown(plan.cfnName)})`;
+    const unexecuted = (): string =>
+      i === 0 ? rerunLine(rootStackName) : `${nestedResumeTail(i, 'not-started')}\n`;
+    const notStarted = (): string => (i === 0 ? nothingSubmittedText(rootStackName) : unexecuted());
+    guard?.stopIfInterrupted(() => `Interrupted before the IMPORT of ${named}.\n${notStarted()}`);
+    guard?.stage({ forceQuit: notStarted });
+
     // A step between this stack's Phase 1A and its phase 2 that has no
     // failure message of its own: its CloudFormation stack exists by then,
     // so a bare SDK error would leave a refused re-run with no recovery
@@ -261,6 +216,8 @@ export async function runPerStackImportPhases(
     if (typeof plan.state.signalReceiverStackId === 'string' && plan.cfnName === plan.cdkdName) {
       await removeSignalReceiverNamed(deps.cfnClient, plan.cfnName, logger);
     }
+    // After Phase 1A: `adopted` for a stack with no children to adopt.
+    const imported = plan.nestedStackRows.length > 0 ? 'imported' : 'adopted';
     try {
       await submitImportChangeSet(
         deps.cfnClient,
@@ -269,9 +226,26 @@ export async function runPerStackImportPhases(
         phase1AResources,
         stackParameters,
         plan.templateFormat,
-        deps.uploadOpts
+        deps.uploadOpts,
+        guard &&
+          importChangeSetInterrupt(guard, {
+            what: `The Phase 1A IMPORT change set of ${named}`,
+            cfnStackName: plan.cfnName,
+            newStack: true,
+            unexecuted,
+            done: () => nestedResumeTail(i, imported),
+            failed: () => nestedResumeTail(i, 'phase1'),
+          })
       );
     } catch (err) {
+      if (err instanceof ImportChangeSetInterruptedError) {
+        throw importInterruptedError(err, {
+          head: `Interrupted before the Phase 1A IMPORT change set of ${named} was executed.`,
+          cfnStackName: plan.cfnName,
+          newStack: true,
+          tail: unexecuted(),
+        });
+      }
       throw new Error(
         `Phase 1A IMPORT changeset failed for cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
           `${quotedOrNotShown(plan.cfnName)}). ` +
@@ -310,6 +284,7 @@ export async function runPerStackImportPhases(
       `  ✓ Phase 1A: CFn stack ${quotedOrNotShown(plan.cfnName)} created via IMPORT ` +
         `(${plan.phase1Imports.length} leaf resource(s)).`
     );
+    guard?.stage({ forceQuit: () => `${nestedResumeTail(i, imported)}\n` });
 
     // Flip the stack's status from IMPORT_COMPLETE to UPDATE_COMPLETE
     // via a no-op tag-only UpdateStack — unless this stack is the
@@ -345,6 +320,11 @@ export async function runPerStackImportPhases(
     // for leaf stacks.
     const rewrittenNestedRows = new Map<string, Record<string, unknown>>();
     if (plan.nestedStackRows.length > 0) {
+      guard?.stopIfInterrupted(
+        () =>
+          `Interrupted after the Phase 1A IMPORT of ${named} completed.\n` +
+          `${nestedResumeTail(i, 'imported')}\n`
+      );
       // Start from the filtered template (leaves only) and add the
       // nested-stack rows back with DeletionPolicy: Retain + rewritten
       // TemplateURL pointing at the child's AWS-side template (fetched
@@ -490,9 +470,26 @@ export async function runPerStackImportPhases(
           phase1BResources,
           stackParameters,
           plan.templateFormat,
-          deps.uploadOpts
+          deps.uploadOpts,
+          guard &&
+            importChangeSetInterrupt(guard, {
+              what: `The Phase 1B change set adopting the nested children of ${named}`,
+              cfnStackName: plan.cfnName,
+              newStack: false,
+              unexecuted: () => `${nestedResumeTail(i, 'imported')}\n`,
+              done: () => nestedResumeTail(i, 'adopted'),
+              failed: () => nestedResumeTail(i, 'imported'),
+            })
         );
       } catch (err) {
+        if (err instanceof ImportChangeSetInterruptedError) {
+          throw importInterruptedError(err, {
+            head: `Interrupted before the Phase 1B change set adopting the nested children of ${named} was executed.`,
+            cfnStackName: plan.cfnName,
+            newStack: false,
+            tail: `${nestedResumeTail(i, 'imported')}\n`,
+          });
+        }
         // Phase 1A already succeeded — the parent CFn stack exists with
         // its leaf resources. Phase 1B (nested adoption) failed. The
         // stacks before it are CFn stacks too, standalone or already
@@ -537,6 +534,7 @@ export async function runPerStackImportPhases(
         `  ✓ Phase 1B: parent ${quotedOrNotShown(plan.cfnName)} adopted ${plan.nestedStackRows.length} ` +
           `nested child(ren) via UPDATE-IMPORT.`
       );
+      guard?.stage({ forceQuit: () => `${nestedResumeTail(i, 'adopted')}\n` });
 
       // Phase 1B's UPDATE-IMPORT leaves the parent in IMPORT_COMPLETE
       // again. Flip back to UPDATE_COMPLETE if this parent will itself
@@ -557,6 +555,17 @@ export async function runPerStackImportPhases(
       }
     }
 
+    // Only a stack with a pre-delete or phase 2 left stops here. Without one it
+    // is complete (its closing flip ran above): the next stack's first check
+    // stops the loop, and the last stack finishes the export.
+    if (plan.recreateBeforePhase2.length > 0 || stackNeedsPhase2(plan)) {
+      guard?.stopIfInterrupted(
+        () =>
+          `Interrupted after the ${plan.nestedStackRows.length > 0 ? 'nested-child adoption' : 'Phase 1A IMPORT'} ` +
+          `of ${named} completed.\n${nestedResumeTail(i, 'adopted')}\n`
+      );
+    }
+
     // ---- Per-stack pre-delete + phase 2 UPDATE ----
     // What this stack's pre-delete removed, put back on a later failure
     // (go-to-k/cdkd#7435).
@@ -566,18 +575,19 @@ export async function runPerStackImportPhases(
     // (`single-stack-phase2.ts` explains when it acts and why phase 2 is
     // waited for, not cancelled).
     const progress = { phase2Sent: false };
+    const phase2ForceQuit = (): string =>
+      forceQuitPhase2Lines({
+        cfnStackName: plan.cfnName,
+        phase2Sent: progress.phase2Sent,
+        recreate: plan.recreateBeforePhase2,
+        journal: preDeleted,
+      }) + `${nestedResumeTail(i, 'phase2')}\n`;
     const watch =
       plan.recreateBeforePhase2.length > 0
         ? watchPutBackInterrupt({
             journal: preDeleted,
             forceQuit: () => {
-              let text =
-                forceQuitPhase2Lines({
-                  cfnStackName: plan.cfnName,
-                  phase2Sent: progress.phase2Sent,
-                  recreate: plan.recreateBeforePhase2,
-                  journal: preDeleted,
-                }) + `${nestedResumeTail(i, 'phase2')}\n`;
+              let text = phase2ForceQuit();
               // Each through the lock-recovery builder, which gates the name.
               for (const n of leafFirst) {
                 text += `${forceQuitRecoveryClause(n.stackName, n.region, args.lockRecovery).trimStart()}\n`;
@@ -593,6 +603,12 @@ export async function runPerStackImportPhases(
             },
           })
         : undefined;
+    // go-to-k/cdkd#7486: the guard stands aside while the put-back watch is
+    // armed; with nothing to put back, it is the one an interrupt reaches.
+    const endAside = watch ? guard?.standAside() : undefined;
+    guard?.stage({ forceQuit: phase2ForceQuit });
+    const source = watch ?? guard;
+    const phase2Signal = watch ? watch.signal : guard && untilPhase2Sent(guard.signal, progress);
     // `err`: what the step in flight threw, kept when it is a failure of its own.
     const interruptedError = async (err?: unknown): Promise<Error> => {
       const putBack = await putBackPreDeleted({
@@ -634,7 +650,7 @@ export async function runPerStackImportPhases(
     };
     try {
       for (const entry of plan.recreateBeforePhase2) {
-        if (watch?.interrupted()) throw await interruptedError();
+        if (source?.interrupted()) throw await interruptedError();
         const handler = PRE_DELETE_HANDLERS[entry.resourceType];
         if (!handler) {
           throw new Error(
@@ -721,10 +737,10 @@ export async function runPerStackImportPhases(
             stackParameters,
             plan.templateFormat,
             deps.uploadOpts,
-            { ...(watch && { abortSignal: watch.signal }), progress }
+            { ...(phase2Signal && { abortSignal: phase2Signal }), progress }
           );
         } catch (err) {
-          if (watch?.interrupted()) throw await interruptedError(err);
+          if (source?.interrupted()) throw await interruptedError(err);
           // A failure before the UPDATE was executed changed nothing on the
           // stack: no wait, and no false "completed" over a non-root stack its
           // closing flip already left UPDATE_COMPLETE.
@@ -768,19 +784,38 @@ export async function runPerStackImportPhases(
       }
     } finally {
       watch?.dispose();
+      endAside?.();
     }
     // An interrupt that landed once this stack's phase 2 had completed: its
     // policies are CloudFormation's, so stop before the next stack's pre-delete
     // (the last stack is finished instead, as on the single-stack path).
-    if (watch?.interrupted() && i < perStackPlans.length - 1) {
+    if (source?.interrupted() && i < perStackPlans.length - 1) {
       throw new ExportInterruptedError(
-        `Interrupted after phase 2 of cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
+        `Interrupted after ` +
+          (plan.recreateBeforePhase2.length > 0 || stackNeedsPhase2(plan) ? `phase 2 of ` : '') +
+          `cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
           `${quotedOrNotShown(plan.cfnName)}) completed; the export stopped before the next stack.\n` +
           nestedResumeTail(i + 1, 'not-started')
       );
     }
-    if (watch?.interrupted()) {
-      logger.info('Interrupted after the last phase 2 completed: finishing the export.');
+    if (source?.interrupted()) {
+      logger.info(
+        plan.recreateBeforePhase2.length > 0 || stackNeedsPhase2(plan)
+          ? 'Interrupted after the last phase 2 completed: finishing the export.'
+          : 'Interrupted after the last stack was imported: finishing the export.'
+      );
+    }
+    if (i === perStackPlans.length - 1) {
+      guard?.stage({
+        notice: FINISHING_NOTICE,
+        forceQuit: () =>
+          finishingLines(
+            perStackPlans.map((p) => ({
+              cfnStackName: p.cfnName,
+              orphan: orphanCommandFor(p.cdkdName, p.region, args.lockRecovery),
+            }))
+          ),
+      });
     }
 
     // go-to-k/cdkd#6887: the root's stack tags, after its last change set (a

@@ -43,6 +43,7 @@ import {
   pickStackRegion,
   printNextSteps,
   refuseTransientContextIfUnsafe,
+  reportCrossStackReferences,
 } from './command-helpers.js';
 import { orphanCommandFor, quotedOrNotShown, quotedRegion, rowIdent } from './render.js';
 import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './import-plan.js';
@@ -65,27 +66,39 @@ import {
 import { reportDriftBaselineGaps } from './drift-baseline.js';
 import {
   applyImportOverlayForPhase2,
-  crossStackRefLine,
   filterTemplateForImport,
   injectDeletionPolicyForImport,
   phase2UpdateNeeded,
   printPlan,
-  scanCrossStackReferences,
 } from './template-overlay.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import { bindLegacyStackAssetParameters } from '../../../assets/legacy-synthesizer-assets.js';
 import { runPerStackImportLoop } from './per-stack-loop.js';
-import { removeExportedStackRecord } from './per-stack-phases.js';
+import { removeExportedStackRecord } from './per-stack-plan.js';
 import {
   preDeleteListingLines,
   recreateConfirmNote,
   recreateHow,
   recreateSplit,
 } from './pre-delete.js';
-import { PHASE2_UPDATE_ONLY_PLAN_LINE } from './phase2-recovery.js';
+import { PHASE2_UPDATE_ONLY_PLAN_LINE, singleStackForceQuitRecovery } from './phase2-recovery.js';
 import { runSingleStackPreDeleteAndPhase2 } from './single-stack-phase2.js';
 import { publishAssetsForExport } from './phase2-assets.js';
-import { applyExportedStackTags, executeImportChangeSet } from './changeset.js';
+import {
+  applyExportedStackTags,
+  executeImportChangeSet,
+  ImportChangeSetInterruptedError,
+} from './changeset.js';
+import {
+  armExportInterruptGuard,
+  failedImportLines,
+  FINISHING_NOTICE,
+  finishingLines,
+  importChangeSetInterrupt,
+  importInterruptedError,
+  nothingSubmittedText,
+  rerunLine,
+} from './interrupt-guard.js';
 
 export async function exportCommand(
   stackArg: string | undefined,
@@ -427,13 +440,23 @@ export async function exportCommand(
     // executes and cdkd state is deleted, there is no backing out. Do not
     // read this comment as licence to discard the boolean elsewhere.
     const owner = `${process.env['USER'] || 'unknown'}@${process.env['HOSTNAME'] || 'host'}:${process.pid}`;
+    // go-to-k/cdkd#7486: an interrupt from here to the release stops the export
+    // between steps, releases the lock and says what is left to do. Armed
+    // BEFORE the acquire (#1348), disposed AFTER the release.
+    const guard = options.dryRun
+      ? undefined
+      : armExportInterruptGuard({
+          lockManager,
+          recovery: lockRecovery,
+          stage: { forceQuit: () => nothingSubmittedText(resolvedStackName) },
+        });
     if (!options.dryRun) {
-      const acquired = await lockManager.acquireLock(
-        resolvedStackName,
-        targetRegion,
-        owner,
-        'export'
-      );
+      let acquired = false;
+      try {
+        acquired = await lockManager.acquireLock(resolvedStackName, targetRegion, owner, 'export');
+      } finally {
+        if (!acquired) guard?.dispose();
+      }
       if (!acquired) {
         throw new Error(
           await buildLockContentionMessage({
@@ -444,9 +467,16 @@ export async function exportCommand(
           })
         );
       }
+      guard?.lockHeld(resolvedStackName, targetRegion);
     }
+    // go-to-k/cdkd#7486: nothing has reached CloudFormation yet.
+    const stopBeforeImport = (): void =>
+      guard?.stopIfInterrupted(
+        () => `Interrupted before phase 1 (IMPORT).\n${nothingSubmittedText(resolvedStackName)}`
+      );
 
     try {
+      stopBeforeImport();
       // Nested-stack rows (issue #464 PR B2): full per-stack IMPORT loop.
       // The orchestrator handles the entire cdkd → CFn migration for the
       // whole tree: leaf-first IMPORT changesets, child-ARN adoption via
@@ -484,32 +514,7 @@ export async function exportCommand(
           options.template ? undefined : template,
           lockRecovery
         );
-        if (allSynthStacks.length > 0) {
-          const crossRefs = scanCrossStackReferences(allSynthStacks, resolvedStackName);
-          if (crossRefs.length > 0) {
-            const lines = crossRefs.map((r) => crossStackRefLine(r, resolvedStackName));
-            if (options.strictCrossStack) {
-              throw new Error(
-                `Refusing to export: ${crossRefs.length} cross-stack reference(s) to ` +
-                  `${quotedOrNotShown(resolvedStackName)} found in sibling stacks. After migration, those ` +
-                  `references depend on the CloudFormation fallback (the migrated stack's ` +
-                  `outputs live in CFn; cdkd resolves them via DescribeStacks after the ` +
-                  `cdkd-state miss), and consumers deployed with --no-cfn-fallback break. ` +
-                  `Migrate consumers first, or remove the references, or drop ` +
-                  `--strict-cross-stack to proceed with a warning:\n` +
-                  lines.join('\n')
-              );
-            }
-            logger.warn(
-              `${crossRefs.length} cross-stack reference(s) to ${quotedOrNotShown(resolvedStackName)} from ` +
-                `sibling stacks. After the migration those consumers resolve this stack's ` +
-                `outputs via the CloudFormation fallback (weak reference; the outputs now ` +
-                `live in CFn) — they break only when deployed with --no-cfn-fallback. ` +
-                `Migrate consumers from the leaves up if you rely on cdkd-state-only resolution.`
-            );
-            for (const line of lines) logger.warn(line);
-          }
-        }
+        reportCrossStackReferences(allSynthStacks, resolvedStackName, options.strictCrossStack);
 
         // Resolve root template Parameters once (forwarded to the root's
         // IMPORT changeset; children's Parameters are extracted per-stack
@@ -540,6 +545,7 @@ export async function exportCommand(
           },
           rootParameters: rootParametersForNested,
           rootStackTags: stackTags,
+          interruptGuard: guard,
           deps: {
             cfnClient: awsClients.cloudFormation,
             ec2Client: awsClients.ec2,
@@ -742,32 +748,7 @@ export async function exportCommand(
       // references this one. The scan only sees stacks in
       // `allSynthStacks` — when the user passes --template, we skip the
       // scan because we have no sibling templates.
-      if (allSynthStacks.length > 0) {
-        const crossRefs = scanCrossStackReferences(allSynthStacks, resolvedStackName);
-        if (crossRefs.length > 0) {
-          const lines = crossRefs.map((r) => crossStackRefLine(r, resolvedStackName));
-          if (options.strictCrossStack) {
-            throw new Error(
-              `Refusing to export: ${crossRefs.length} cross-stack reference(s) to ` +
-                `${quotedOrNotShown(resolvedStackName)} found in sibling stacks. After migration, those ` +
-                `references depend on the CloudFormation fallback (the migrated stack's ` +
-                `outputs live in CFn; cdkd resolves them via DescribeStacks after the ` +
-                `cdkd-state miss), and consumers deployed with --no-cfn-fallback break. ` +
-                `Migrate consumers first, or remove the references, or drop ` +
-                `--strict-cross-stack to proceed with a warning:\n` +
-                lines.join('\n')
-            );
-          }
-          logger.warn(
-            `${crossRefs.length} cross-stack reference(s) to ${quotedOrNotShown(resolvedStackName)} from ` +
-              `sibling stacks. After the migration those consumers resolve this stack's ` +
-              `outputs via the CloudFormation fallback (weak reference; the outputs now ` +
-              `live in CFn) — they break only when deployed with --no-cfn-fallback. ` +
-              `Migrate consumers from the leaves up if you rely on cdkd-state-only resolution.`
-          );
-          for (const line of lines) logger.warn(line);
-        }
-      }
+      reportCrossStackReferences(allSynthStacks, resolvedStackName, options.strictCrossStack);
 
       // Resolve template Parameters once (used by both phase 1 and phase 2).
       // Aborts here if the template has required parameters without
@@ -814,22 +795,53 @@ export async function exportCommand(
             `default for resources without RemovalPolicy).`
         );
       }
+      // After the prompt and the asset publish, before the first CloudFormation change.
+      stopBeforeImport();
       // go-to-k/cdkd#6705: the stack's own signal receiver holds the name until now.
       if (typeof state.signalReceiverStackId === 'string' && cfnStackName === resolvedStackName) {
         await removeSignalReceiverNamed(awsClients.cloudFormation, cfnStackName, logger);
       }
-      await executeImportChangeSet(
-        awsClients.cloudFormation,
-        cfnStackName,
-        phase1Template,
-        phase1Imports,
-        cfnParameters,
-        templateFormat,
-        {
-          stateBucket,
-          ...(options.profile && { s3ClientOpts: { profile: options.profile } }),
-        }
-      );
+      const orphan = orphanCommandFor(resolvedStackName, targetRegion, lockRecovery);
+      try {
+        await executeImportChangeSet(
+          awsClients.cloudFormation,
+          cfnStackName,
+          phase1Template,
+          phase1Imports,
+          cfnParameters,
+          templateFormat,
+          {
+            stateBucket,
+            ...(options.profile && { s3ClientOpts: { profile: options.profile } }),
+          },
+          guard &&
+            importChangeSetInterrupt(guard, {
+              what: `The phase-1 IMPORT change set of ${quotedOrNotShown(cfnStackName)}`,
+              cfnStackName,
+              newStack: true,
+              unexecuted: () => rerunLine(resolvedStackName),
+              done: () =>
+                runsPhase2 || recreateBeforePhase2.length > 0
+                  ? singleStackForceQuitRecovery({
+                      cfnStackName,
+                      phase2Sent: false,
+                      recreate: recreateBeforePhase2,
+                      journal: [],
+                      orphan,
+                    })
+                  : `Clean up cdkd's stale state record.${orphan.note}\nRun: ${orphan.command}\n`,
+              failed: () => failedImportLines(cfnStackName, resolvedStackName),
+            })
+        );
+      } catch (err) {
+        if (!(err instanceof ImportChangeSetInterruptedError)) throw err;
+        throw importInterruptedError(err, {
+          head: 'Interrupted before the phase-1 IMPORT change set was executed; cdkd state is unchanged.',
+          cfnStackName,
+          newStack: true,
+          tail: rerunLine(resolvedStackName),
+        });
+      }
 
       logger.info(
         `✓ Phase 1: CloudFormation stack ${quotedOrNotShown(cfnStackName)} created via IMPORT. ` +
@@ -853,7 +865,8 @@ export async function exportCommand(
           stateBucket,
           ...(options.profile && { s3ClientOpts: { profile: options.profile } }),
         },
-        orphan: orphanCommandFor(resolvedStackName, targetRegion, lockRecovery),
+        orphan,
+        interruptGuard: guard,
         lock: {
           manager: lockManager,
           stackName: resolvedStackName,
@@ -862,6 +875,10 @@ export async function exportCommand(
         },
       });
 
+      guard?.stage({
+        notice: FINISHING_NOTICE,
+        forceQuit: () => finishingLines([{ cfnStackName, orphan }]),
+      });
       // go-to-k/cdkd#6887: the stack tags, after the last change set.
       await applyExportedStackTags(
         awsClients.cloudFormation,
@@ -901,9 +918,14 @@ export async function exportCommand(
       void migrationPending;
     } finally {
       if (!options.dryRun) {
-        await lockManager.releaseLock(resolvedStackName, targetRegion).catch((err) => {
-          logger.warn(`Failed to release lock: ${describeAwsFailure(err).detail}`);
-        });
+        try {
+          await lockManager.releaseLock(resolvedStackName, targetRegion).catch((err) => {
+            logger.warn(`Failed to release lock: ${describeAwsFailure(err).detail}`);
+          });
+        } finally {
+          // After the release, so a signal landing in it still prints the lock line.
+          guard?.dispose();
+        }
       }
     }
   } finally {
