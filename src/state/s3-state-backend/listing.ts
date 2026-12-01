@@ -91,7 +91,8 @@ export async function listStacks(this: S3StateBackend, namePrefix = ''): Promise
           ...(await this.ownerParam()),
           Prefix: `${prefix}${namePrefix}`,
           // S3 matches a delimiter only AFTER `Prefix`, and a stack name holds
-          // no `/`, so only the history directory's segment can match it.
+          // no `/`, so it can match only a third segment spelled `deployments`:
+          // the history directory, never a real region.
           Delimiter: EVENT_HISTORY_DELIMITER,
           // go-to-k/cdkd#3313: a CR in a key becomes an LF without this.
           EncodingType: LISTING_ENCODING_TYPE,
