@@ -30,7 +30,7 @@ function twoPartId(physicalId: string, what: string): [string, string] {
     new Error(
       `${what}: its recorded identifier is not the two-part '<a>|<b>' Cloud Control id, so ` +
         `cdkd cannot send its declared delete option. Repair the record, or remove the ` +
-        `resource by hand and drop the record with 'cdkd state orphan'.`
+        `resource by hand and drop its state record.`
     )
   );
 }
