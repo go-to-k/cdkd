@@ -443,9 +443,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       .map((o) => safeMsg`${formatOwnedPath(o.path)} (set by ${o.owner}, ${o.ownerType})`)
       .join('; ');
     logger.info(
-      safeMsg`${logicalId} (${resource.resourceType}): ` +
-        `${owners} — changed at runtime by its scaler, so not reported as drift; ` +
-        `--revert keeps the live value.`
+      safeMsg`${logicalId} (${resource.resourceType}): ${owners} — changed at runtime by its scaler, so not reported as drift; --revert keeps the live value.`
     );
   }
   // Issue #1784: the provider's own BOTH-SIDES canonicalizer, for a

@@ -52,7 +52,8 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
     parent: 'AWS::AutoScaling::AutoScalingGroup',
     key: w.key,
     verdict: 'live-owned',
-    evidence: 'asg read-state emits MinSize, MaxSize and DesiredCapacity',
+    evidence:
+      'asg read-state emits MinSize, MaxSize and DesiredCapacity; a capacity provider by its ManagedScaling',
   })),
   ...(['AWS::IAM::Role', 'AWS::IAM::User', 'AWS::IAM::Group'] as const).map(
     (parent): SiblingWritePair => ({

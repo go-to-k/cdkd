@@ -182,7 +182,8 @@ function cassandraTable(unit: string): ScalableDimensionTarget {
   };
 }
 
-const CC_SCHEMA = (key: string): string => `Cloud Control: the schema holds ${key}`;
+const CC_SCHEMA = (key: string): string =>
+  `Cloud Control: the registry schema holds ${key} (from the schema, not measured)`;
 
 /**
  * Every `ScalableDimension` of `@aws-sdk/client-application-auto-scaling`,
@@ -381,15 +382,46 @@ export const SCALABLE_DIMENSION_VERDICTS: readonly ScalableDimensionVerdict[] = 
 
 const ASG = 'AWS::AutoScaling::AutoScalingGroup';
 
-/** EC2 Auto Scaling writers of an Auto Scaling group's sizes, matched by `AutoScalingGroupName`. */
+/** The group name `AutoScalingGroupName` names. */
+const groupNamed = (properties: Record<string, unknown>): string | undefined =>
+  plainString(properties['AutoScalingGroupName']);
+
+/**
+ * An ECS capacity provider's group, while ECS manages its scaling: ECS then
+ * creates a target-tracking policy OUTSIDE the stack that moves the group's
+ * `DesiredCapacity`. `AutoScalingGroupArn` takes the group's name (what CDK
+ * passes) or its ARN. A provider whose `ManagedScaling.Status` is not
+ * `DISABLED` counts as managing it: an absent block is left to the safe side,
+ * since a revert lowering a managed group strands tasks.
+ */
+function capacityProviderGroup(properties: Record<string, unknown>): string | undefined {
+  const provider = properties['AutoScalingGroupProvider'];
+  if (!isPlainRecord(provider)) return undefined;
+  const scaling = provider['ManagedScaling'];
+  if (isPlainRecord(scaling) && scaling['Status'] === 'DISABLED') return undefined;
+  const group = plainString(provider['AutoScalingGroupArn']);
+  if (group === undefined) return undefined;
+  return after(group, ':autoScalingGroupName/') ?? group;
+}
+
+/** Writers of an Auto Scaling group's sizes, matched by the group name `group` reads. */
 export const EC2_AUTO_SCALING_WRITERS: ReadonlyArray<{
   child: string;
+  /** The group the writer's recorded properties name. */
+  group: (properties: Record<string, unknown>) => string | undefined;
   /** The ASG keys this writer's recorded properties make it write. */
   keys: (properties: Record<string, unknown>) => string[];
   key: string;
 }> = [
   {
     child: 'AWS::AutoScaling::ScalingPolicy',
+    group: groupNamed,
+    keys: () => ['DesiredCapacity'],
+    key: 'DesiredCapacity',
+  },
+  {
+    child: 'AWS::ECS::CapacityProvider',
+    group: capacityProviderGroup,
     keys: () => ['DesiredCapacity'],
     key: 'DesiredCapacity',
   },
@@ -397,6 +429,7 @@ export const EC2_AUTO_SCALING_WRITERS: ReadonlyArray<{
     // A scheduled action sets the sizes it declares; a new MinSize / MaxSize
     // moves DesiredCapacity too, so that is always the action's.
     child: 'AWS::AutoScaling::ScheduledAction',
+    group: groupNamed,
     keys: (properties) => [
       'DesiredCapacity',
       ...['MinSize', 'MaxSize'].filter(
@@ -456,7 +489,7 @@ export function scalingOwnedPaths(
     }
     if (resourceType !== ASG) continue;
     const writer = EC2_AUTO_SCALING_WRITERS.find((w) => w.child === sibling.resourceType);
-    if (writer === undefined || plainString(props['AutoScalingGroupName']) !== physicalId) continue;
+    if (writer === undefined || writer.group(props) !== physicalId) continue;
     for (const key of writer.keys(props)) add([key], logicalId, sibling.resourceType);
   }
   return out;
@@ -483,10 +516,29 @@ function soleMatch(list: readonly unknown[], key: string, equals: string): numbe
 }
 
 /**
+ * `live`'s value at `path` (property keys only) wrapped in just that path's
+ * containers, `undefined` when live lacks it or the path selects a list element.
+ */
+function onlyPath(
+  live: unknown,
+  path: readonly OwnedPathSegment[]
+): { value: unknown } | undefined {
+  const [head, ...rest] = path;
+  if (head === undefined) return { value: live };
+  if (typeof head !== 'string' || !isPlainRecord(live) || !hasOwnKey(live, head)) return undefined;
+  const inner = onlyPath(live[head], rest);
+  return inner === undefined ? undefined : { value: { [head]: inner.value } };
+}
+
+/**
  * `bag` with `live`'s value at `path`, copy-on-write; `bag` by identity when
- * nothing changes, or when either side lacks the path's container (a missing
- * live value, or an element `equals` matches not exactly once on each side,
- * leaves the property compared). `loose` treats `"2"` and `2` as unchanged.
+ * nothing changes, or when live lacks the value (a missing live value, or an
+ * element `equals` matches not exactly once on each side, leaves the property
+ * compared). A container the bag lacks (a Lambda alias whose template sets no
+ * `ProvisionedConcurrencyConfig`) is added holding the owned leaf alone.
+ *
+ * `loose` asks only whether a value the bag HOLDS differs (`"2"` and `2` are
+ * one size): a bag without the path has nothing the scaler moved.
  */
 function withLiveAt(
   bag: unknown,
@@ -499,10 +551,16 @@ function withLiveAt(
   if (typeof head === 'string') {
     if (!isPlainRecord(bag) || !isPlainRecord(live) || !hasOwnKey(live, head)) return bag;
     if (rest.length === 0) {
-      const same = hasOwnKey(bag, head) && (loose ? sameValue : Object.is)(bag[head], live[head]);
-      return same ? bag : { ...bag, [head]: live[head] };
+      if (!hasOwnKey(bag, head)) return loose ? bag : { ...bag, [head]: live[head] };
+      return (loose ? sameValue : Object.is)(bag[head], live[head])
+        ? bag
+        : { ...bag, [head]: live[head] };
     }
-    if (!hasOwnKey(bag, head)) return bag;
+    if (!hasOwnKey(bag, head)) {
+      if (loose) return bag;
+      const built = onlyPath(live[head], rest);
+      return built === undefined ? bag : { ...bag, [head]: built.value };
+    }
     const next = withLiveAt(bag[head], live[head], rest, loose);
     return next === bag[head] ? bag : { ...bag, [head]: next };
   }

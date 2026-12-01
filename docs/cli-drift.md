@@ -323,6 +323,7 @@ drift` prints one line naming it and the scaler that owns it.
 | `AWS::ApplicationAutoScaling::ScalableTarget` | the dimension it registers: a DynamoDB table's or index's `ProvisionedThroughput` capacity, an ECS service's `DesiredCount`, a Lambda alias's or version's provisioned concurrency, and the matching property for every other service it scales |
 | `AWS::AutoScaling::ScalingPolicy` | its Auto Scaling group's `DesiredCapacity` |
 | `AWS::AutoScaling::ScheduledAction` | its Auto Scaling group's `DesiredCapacity`, and the `MinSize` / `MaxSize` it sets |
+| `AWS::ECS::CapacityProvider` with managed scaling | its Auto Scaling group's `DesiredCapacity` |
 
 The scaler's own settings (`MinCapacity`, `MaxCapacity`, ...) are compared and
 reverted as usual. A capacity change on a resource no scaler in the stack

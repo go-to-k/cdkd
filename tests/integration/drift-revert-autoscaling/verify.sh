@@ -218,7 +218,17 @@ if [ -z "${TABLE}" ] || [ -z "${CLUSTER}" ] || [ -z "${SERVICE}" ]; then
   exit 1
 fi
 wait_table_active
-# Premise: the write target's registration raised the table to its minimum.
+# Premise: the write target's registration raises the table to its minimum,
+# asynchronously; wait (up to 3 min) for it before asserting.
+for _ in $(seq 1 36); do
+  if ! P1_SHAPE="$(table_shape)"; then
+    echo "FAIL: Phase 1: describe-table ${TABLE} failed" >&2
+    exit 1
+  fi
+  [ "${P1_SHAPE}" = "2 1 False" ] && break
+  sleep 5
+done
+wait_table_active
 expect_table "Phase 1" "2 1 False"
 expect_desired_count "Phase 1" "1"
 run_drift
