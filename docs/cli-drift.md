@@ -310,6 +310,24 @@ so they are neither removed nor added again. When a deploy removes such a
 resource, or changes what it writes, the same deploy removes what it stopped
 writing from the other resource's recorded snapshot.
 
+### Values an auto scaler sets
+
+An auto scaler in the same stack changes a property your template also sets:
+the template value is only the starting point. Drift compares such a property
+at its live value, and `--revert` leaves it as it is, so a revert never lowers
+capacity the scaler raised. For each such property whose value moved, `cdkd
+drift` prints one line naming it and the scaler that owns it.
+
+| Resource in the stack | Owns |
+| --- | --- |
+| `AWS::ApplicationAutoScaling::ScalableTarget` | the dimension it registers: a DynamoDB table's or index's `ProvisionedThroughput` capacity, an ECS service's `DesiredCount`, a Lambda alias's or version's provisioned concurrency, and the matching property for every other service it scales |
+| `AWS::AutoScaling::ScalingPolicy` | its Auto Scaling group's `DesiredCapacity` |
+| `AWS::AutoScaling::ScheduledAction` | its Auto Scaling group's `DesiredCapacity`, and the `MinSize` / `MaxSize` it sets |
+
+The scaler's own settings (`MinCapacity`, `MaxCapacity`, ...) are compared and
+reverted as usual. A capacity change on a resource no scaler in the stack
+targets is reported, as in CloudFormation.
+
 An `AWS::Lambda::EventSourceMapping` deployed by an older cdkd can hold
 `Enabled: false` in its recorded snapshot even though the mapping is enabled.
 Drift does not report that difference while your template leaves `Enabled`
