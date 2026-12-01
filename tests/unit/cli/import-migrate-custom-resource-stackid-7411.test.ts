@@ -94,6 +94,10 @@ vi.mock('../../../src/provisioning/stack-tag-targets.js', async (importOriginal)
 const mockGetCfnResourceTree = vi.hoisted(() =>
   vi.fn<(...args: unknown[]) => Promise<CfnStackResourceTree>>()
 );
+// The Retain update; `templateUpdated: true` makes the import re-read the tree.
+const mockPrepareRetirement = vi.hoisted(() =>
+  vi.fn<(...args: unknown[]) => Promise<{ outcome: string; templateUpdated: boolean }>>()
+);
 // go-to-k/cdkd#7478: the auto-mode lookup of a same-named LIVE stack.
 const mockTryGetCfnResourceMap = vi.hoisted(() =>
   vi.fn<(...args: unknown[]) => Promise<{ resources: Map<string, string>; stackId?: string } | null>>()
@@ -103,10 +107,7 @@ vi.mock('../../../src/cli/commands/retire-cfn-stack.js', async () => {
     '../../../src/cli/commands/retire-cfn-stack.js'
   );
   return {
-    prepareCloudFormationStackRetirement: vi.fn(async () => ({
-      outcome: 'ready',
-      templateUpdated: false,
-    })),
+    prepareCloudFormationStackRetirement: mockPrepareRetirement,
     deleteRetiredCloudFormationStack: vi.fn(async () => undefined),
     findReplacedCfnResources: actual.findReplacedCfnResources,
     SUPERSEDED_COPY_HINT: actual.SUPERSEDED_COPY_HINT,
@@ -231,6 +232,7 @@ describe('cdkd import records customResourceStackId (go-to-k/cdkd#7411)', () => 
     mockSaveState.mockResolvedValue('"etag"');
     mockReadDeployedTemplate.mockResolvedValue({ Resources: {} });
     mockTryGetCfnResourceMap.mockResolvedValue(null);
+    mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: false });
     cfnSend.mockImplementation(async () => {
       const err = new Error('Stack with id Src does not exist');
       err.name = 'ValidationError';
@@ -435,6 +437,30 @@ describe('cdkd import records customResourceStackId (go-to-k/cdkd#7411)', () => 
     expect(saved['Notifications']!.physicalId).toBe('user-picked');
     expect('customResourceStackId' in saved['Notifications']!).toBe(false);
     expect(saved['Generic']!.customResourceStackId).toBe(ROOT_ARN);
+  });
+
+  it('a custom resource the Retain update REPLACED records the StackId under its new id (#4873, go-to-k/cdkd#7478)', async () => {
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', template(rootResources()))] });
+    mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: true });
+    const tree = (notificationsId: string): CfnStackResourceTree => ({
+      stackName: 'Src',
+      physicalId: 'Src',
+      stackId: ROOT_ARN,
+      resources: new Map([
+        ['Notifications', notificationsId],
+        ['Generic', 'cfn-generic'],
+      ]),
+      nested: new Map(),
+    });
+    mockGetCfnResourceTree
+      .mockResolvedValueOnce(tree('cfn-notifications-before'))
+      .mockResolvedValueOnce(tree('cfn-notifications-after'));
+
+    await runImport(['S', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+    const saved = savedResources('S');
+    expect(saved['Notifications']!.physicalId).toBe('cfn-notifications-after');
+    expect(saved['Notifications']!.customResourceStackId).toBe(ROOT_ARN);
   });
 
   it('a plain import records none, even right after a migration in the same process', async () => {

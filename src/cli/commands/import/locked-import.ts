@@ -81,6 +81,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { TemplateParser } from '../../../analyzer/template-parser.js';
 import type { collectImportableResources } from './overrides.js';
 import type { ImportOptions } from './types.js';
+import { registerMigratedStackIds } from './migrated-stack-ids.js';
 
 /**
  * The locals `importCommand` computed before it took the stack lock, handed
@@ -569,6 +570,9 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       // The nested-child state writes below read this tree, so they pick
       // up a child's replaced ids with no step of their own.
       migrationTree = updatedTree;
+      // go-to-k/cdkd#7478: a replaced custom resource was created by this
+      // stack too, so its NEW id must match the registered StackId's map.
+      registerMigratedStackIds(stackInfo.stackName, targetRegion, updatedTree);
       nestedReplaced = replaced.filter((r) => r.nestedPath.length > 0);
       for (const r of replaced) {
         const where =

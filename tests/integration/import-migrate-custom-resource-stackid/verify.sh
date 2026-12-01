@@ -124,7 +124,9 @@ cleanup() {
     echo "[verify] cleanup: cdkd state orphan ${STACK} (CloudFormation still owns its resources)"
     ${CLI} state orphan "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --force 2>&1 || true
   fi
-  if [ -f "${REPO_ROOT}/dist/cli.js" ] && aws s3api head-object \
+  # Never cdkd destroy while CloudFormation still owns the resources too: it
+  # would delete the handler CloudFormation's own custom-resource Delete needs.
+  if [ "${PLAIN_IMPORT_LIVE}" != "1" ] && [ -f "${REPO_ROOT}/dist/cli.js" ] && aws s3api head-object \
       --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
     echo "[verify] cleanup: cdkd destroy ${STACK}"
     (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force 2>&1) || true
@@ -133,6 +135,11 @@ cleanup() {
     echo "[verify] cleanup: aws cloudformation delete-stack ${STACK}"
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}" || true
+  fi
+  if [ "${PLAIN_IMPORT_LIVE}" = "1" ] && aws s3api head-object \
+      --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
+    echo "[verify] cleanup: removing the plain-import record state orphan left (its resources went with the CloudFormation stack)"
+    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
   if [ -f "${WORK}/handler-names" ]; then
     while read -r kind name; do
