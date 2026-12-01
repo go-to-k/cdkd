@@ -1782,6 +1782,8 @@ describe('cdkd import', () => {
       synthDropsFed?: boolean;
       /** The child passes `Fed` on to Grand only on an `Fn::If` branch its condition drops. */
       childRowOff?: boolean;
+      /** ...and that condition reads a child parameter the parent passes (bound to its `Default` here). */
+      childOffReadsParameter?: boolean;
     }
     function setup(dir: string, rowValue: unknown, options: SetupOptions = {}): void {
       const { grandchild = false, goneFails = false, deployedPlain = false } = options;
@@ -1811,8 +1813,15 @@ describe('cdkd import', () => {
       });
       const grandTemplatePath = join(dir, 'Grand.nested.template.json');
       const childWith = (fed: unknown) => ({
-        Parameters: { Fed: { Type: 'String' } },
-        Conditions: { Off: { 'Fn::Equals': ['a', 'b'] } },
+        Parameters: {
+          Fed: { Type: 'String' },
+          ...(options.childOffReadsParameter && { Stage: { Type: 'String', Default: 'prod' } }),
+        },
+        Conditions: {
+          Off: options.childOffReadsParameter
+            ? { 'Fn::Equals': [{ Ref: 'Stage' }, 'dev'] }
+            : { 'Fn::Equals': ['a', 'b'] },
+        },
         Resources: {
           Grand: {
             ...nestedRow({ Fed: fed }),
@@ -2014,6 +2023,18 @@ describe('cdkd import', () => {
         expect(JSON.stringify(grand)).not.toContain(SECRET);
         expect(printed()).not.toContain(SECRET);
         expect(grand['Both']!['noEchoLeaves']).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("positions a grandchild's parameter on both branches when the child's condition reads a parameter the parent passes", async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7449-grand-param-'));
+      try {
+        setup(dir, { Ref: 'Pw' }, { grandchild: true, childRowOff: true, childOffReadsParameter: true });
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        // The import binds Stage to its Default; the deploy, to what P passes.
+        expect(lastSaved('P~Child~Grand')['Both']!['noEchoLeaves']).toEqual([['Value']]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

@@ -72,6 +72,7 @@ import { registerStackRecords, type MigrationRecordIndex } from './deployed-only
 import {
   importConditionVerdictsOf,
   migrationNoEchoFedChildParameters,
+  verdictsIndependentOfParameters,
   type ParentFedParameters,
 } from './nested-noecho.js';
 
@@ -699,7 +700,11 @@ export async function importNestedStackChildrenRecursive(args: {
           parentDeployedTemplate: childDeployedTemplate,
           parentSynthTemplate: childStateTemplate,
           parentInheritedNoEchoParameters: childParentFed,
-          parentConditions: importConditionVerdictsOf(childStackState),
+          // Only the verdicts that do not depend on what the parent passes.
+          parentConditions: verdictsIndependentOfParameters(
+            childStateTemplate,
+            importConditionVerdictsOf(childStackState)
+          ),
           nestedPath: [...args.nestedPath, childLogicalId],
           replaced: args.replaced,
           stateBackend,

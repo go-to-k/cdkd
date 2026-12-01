@@ -8,7 +8,10 @@
  * out of the import's positional arm.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { migrationNoEchoFedChildParameters } from '../../../src/cli/commands/import/nested-noecho.js';
+import {
+  migrationNoEchoFedChildParameters,
+  verdictsIndependentOfParameters,
+} from '../../../src/cli/commands/import/nested-noecho.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
@@ -279,5 +282,31 @@ describe('a parent-fed secret parameter in the deployed-parameter comparison (#7
   it('refuses the baseline of a reader of one, and proves a plain one equal as before', async () => {
     expect(await refused(new Set(['Fed']))).toBe(true);
     expect(await refused(new Set())).toBe(false);
+  });
+});
+
+describe("a nested child's condition verdicts handed to its own children (#7449)", () => {
+  it('drops a verdict that reads a declared parameter, directly or through another condition', () => {
+    const template = tpl(
+      {},
+      {
+        Parameters: { Stage: { Type: 'String', Default: 'prod' } },
+        Conditions: {
+          Direct: { 'Fn::Equals': [{ Ref: 'Stage' }, 'dev'] },
+          Through: { 'Fn::Not': [{ Condition: 'Direct' }] },
+          Pseudo: { 'Fn::Equals': [{ Ref: 'AWS::Region' }, 'us-east-1'] },
+          Literal: { 'Fn::Equals': ['a', 'b'] },
+        },
+      }
+    );
+    expect(
+      verdictsIndependentOfParameters(template, {
+        Direct: false,
+        Through: true,
+        Pseudo: true,
+        Literal: false,
+      })
+    ).toEqual({ Pseudo: true, Literal: false });
+    expect(verdictsIndependentOfParameters(template, undefined)).toBeUndefined();
   });
 });
