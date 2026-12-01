@@ -294,14 +294,20 @@ describe('force-quit after a create returned, before it is recorded (go-to-k/cdk
 describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () => {
   async function flushWith(opts: {
     changeType: 'CREATE' | 'UPDATE';
-    saveRecords: () => Promise<boolean>;
+    saveRecords: (newResources: Record<string, ResourceState>) => Promise<boolean>;
     wasReplaced?: boolean;
+    resourceType?: string;
+    /** The old resource is still live (a deferred delete); else it was deleted inline. */
+    oldSurvives?: boolean;
+    /** SLOW's record is built only during the flush's wait. */
+    builtDuringWait?: boolean;
   }): Promise<{ failed: Array<Record<string, unknown>>; saveRecords: ReturnType<typeof vi.fn> }> {
     const { forceQuitFlusher } = await import(
       '../../../src/deployment/deploy-engine/execute/force-quit-flush.js'
     );
     const { DagExecutor } = await import('../../../src/deployment/dag-executor.js');
-    const previous = record(SLOW, 'phys-old');
+    const type = opts.resourceType ?? TYPE;
+    const previous = { ...record(SLOW, 'phys-old'), resourceType: type };
     const write = vi.fn().mockResolvedValue(true);
     const run = {
       engine: {
@@ -312,6 +318,9 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         attemptedResolvedProps: new Map(),
         replacementRun: {
           oldDeletedBeforeCreate: new Set(),
+          replacedOldMaySurvive: new Map(opts.oldSurvives === false ? [] : [[SLOW, 'deferred']]),
+          retainedOldOnReplacement: new Set(),
+          oldIdLeftForCleanup: new Set(),
           updateWasReplaced: new Map(
             opts.wasReplaced === undefined ? [] : [[SLOW, opts.wasReplaced]]
           ),
@@ -319,7 +328,9 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
       },
       stackName: STACK,
       currentState: { resources: opts.changeType === 'UPDATE' ? { [SLOW]: previous } : {} },
-      newResources: { [SLOW]: { ...previous, physicalId: 'phys-new' } },
+      newResources: (opts.builtDuringWait
+        ? {}
+        : { [SLOW]: { ...previous, physicalId: 'phys-new' } }) as Record<string, ResourceState>,
       completedOperations: [],
       failedOperations: [],
       inFlightCreatedSinks: new Map(),
@@ -330,15 +341,24 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
       id: SLOW,
       dependencies: new Set(),
       state: 'running',
-      data: { logicalId: SLOW, changeType: opts.changeType, resourceType: TYPE } as never,
+      data: { logicalId: SLOW, changeType: opts.changeType, resourceType: type } as never,
     });
-    const saveRecords = vi.fn(opts.saveRecords);
+    const saveRecords = vi.fn(() => opts.saveRecords(run.newResources));
     const journal = await import('../../../src/deployment/deploy-engine/rollback/journal-write.js');
     const spy = vi.spyOn(journal, 'writeRollbackJournalSegment').mockImplementation(write);
     try {
       await forceQuitFlusher(
         run as never,
-        { executors: () => [executor], saveChain: () => Promise.resolve(), saveRecords },
+        {
+          executors: () => [executor],
+          saveChain: () =>
+            Promise.resolve().then(() => {
+              if (opts.builtDuringWait) {
+                run.newResources[SLOW] = { ...previous, physicalId: 'phys-new' };
+              }
+            }),
+          saveRecords,
+        },
         false
       )();
     } finally {
@@ -372,6 +392,76 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
       wasReplaced: false,
     });
     expect(failed).toEqual([expect.objectContaining({ changeType: 'UPDATE', physicalId: 'phys-old' })]);
+  });
+
+  it('a record built during the wait is not counted as saved: the CREATE is journaled as its orphan', async () => {
+    const { failed, saveRecords } = await flushWith({
+      changeType: 'CREATE',
+      builtDuringWait: true,
+      saveRecords: () => Promise.resolve(true),
+    });
+    // Nothing was built when the flush looked, so it made no extra save ...
+    expect(saveRecords).not.toHaveBeenCalled();
+    // ... and the record that appeared meanwhile is journaled as the orphan.
+    expect(failed).toEqual([
+      expect.objectContaining({ physicalId: 'phys-new', physicalIdRecoveredFromError: true }),
+    ]);
+  });
+
+  it('a record the save started without is not counted as saved', async () => {
+    const { failed } = await flushWith({
+      changeType: 'CREATE',
+      // The save lands, but SLOW's record moved to another id meanwhile.
+      saveRecords: (resources) => {
+        resources[SLOW] = { ...resources[SLOW]!, physicalId: 'phys-newer' };
+        return Promise.resolve(true);
+      },
+    });
+    expect(failed).toEqual([
+      expect.objectContaining({ physicalId: 'phys-newer', physicalIdRecoveredFromError: true }),
+    ]);
+  });
+
+  it('a type whose replacement is never journaled as an orphan journals none here either', async () => {
+    const { failed } = await flushWith({
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SQS::QueuePolicy',
+      saveRecords: () => Promise.resolve(false),
+    });
+    expect(failed).toEqual([expect.objectContaining({ changeType: 'UPDATE', physicalId: 'phys-old' })]);
+  });
+
+  it('a replacement whose old resource survives journals a create-first orphan', async () => {
+    const { failed } = await flushWith({
+      changeType: 'UPDATE',
+      saveRecords: () => Promise.resolve(false),
+    });
+    expect(failed[0]).toMatchObject({ replacementOrphaned: 'create-first' });
+    expect(failed[0]!['oldDeletedBeforeCreate']).toBeUndefined();
+    expect(failed[1]).toMatchObject({ physicalId: 'phys-new', replacedPhysicalId: 'phys-old' });
+    expect(failed[1]!['replacedResourceDeleted']).toBeUndefined();
+  });
+
+  it('a replacement that already deleted its old resource inline is journaled as delete-first, so the rollback re-creates it', async () => {
+    const { failed } = await flushWith({
+      changeType: 'UPDATE',
+      oldSurvives: false,
+      saveRecords: () => Promise.resolve(false),
+    });
+    expect(failed).toEqual([
+      expect.objectContaining({
+        changeType: 'UPDATE',
+        physicalId: 'phys-old',
+        oldDeletedBeforeCreate: true,
+        replacementOrphaned: 'delete-first',
+      }),
+      expect.objectContaining({
+        changeType: 'CREATE',
+        physicalId: 'phys-new',
+        replacedPhysicalId: 'phys-old',
+        replacedResourceDeleted: true,
+      }),
+    ]);
   });
 
   it('nothing built in flight: no extra save', async () => {

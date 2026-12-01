@@ -193,6 +193,7 @@ export async function settleInFlightCreates(
   persisted: ReadonlySet<string> = new Set()
 ): Promise<void> {
   const pending: ReportedCreateToSettle[] = [];
+  const oldGone: Array<{ op: FailedOperation; replacedPhysicalId: string }> = [];
   for (const op of inFlight) {
     if (op.changeType === 'DELETE') continue;
     const unrecorded = unrecordedPhysicalId(run, op);
@@ -226,6 +227,9 @@ export async function settleInFlightCreates(
           refused: false,
           provisionedBy: record.provisionedBy,
         });
+        if (replacedResourceGone(run.engine.replacementRun, op.logicalId)) {
+          oldGone.push({ op, replacedPhysicalId: op.previousState.physicalId });
+        }
       }
       continue;
     }
@@ -242,4 +246,40 @@ export async function settleInFlightCreates(
   if (pending.length === 0) return;
   // No identity read: it can outlast the force-quit's exit budget.
   await settleReportedCreates(run.engine, run.template, inFlight, pending, false);
+  // The replacement already deleted the old resource (inline, after its
+  // create): journaled as a delete-first one is, so the rollback re-creates
+  // the old resource before deleting the new one, rather than deleting the
+  // only one left.
+  for (const { op, replacedPhysicalId } of oldGone) {
+    op.oldDeletedBeforeCreate = true;
+    op.replacementOrphaned = 'delete-first';
+    for (const orphan of inFlight) {
+      if (
+        orphan.changeType === 'CREATE' &&
+        orphan.logicalId === op.logicalId &&
+        orphan.replacedPhysicalId === replacedPhysicalId
+      ) {
+        orphan.replacedResourceDeleted = true;
+      }
+    }
+  }
+}
+
+/**
+ * go-to-k/cdkd#7525: whether a replacement whose record already moved to the
+ * new resource deleted the old one. Before the record moves, the old resource
+ * is deleted first (delete-first), deferred to the cleanup phase, kept
+ * (`UpdateReplacePolicy: Retain`), left live for the cleanup, or deleted
+ * inline; every other route is in one of these sets.
+ */
+function replacedResourceGone(
+  replacementRun: DeployRun['engine']['replacementRun'],
+  logicalId: string
+): boolean {
+  return (
+    !replacementRun.oldDeletedBeforeCreate.has(logicalId) &&
+    !replacementRun.replacedOldMaySurvive.has(logicalId) &&
+    !replacementRun.retainedOldOnReplacement.has(logicalId) &&
+    !replacementRun.oldIdLeftForCleanup.has(logicalId)
+  );
 }
