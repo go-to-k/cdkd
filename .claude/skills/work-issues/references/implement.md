@@ -211,11 +211,12 @@ A subagent's Bash bypasses the PreToolUse hooks.
   (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
   tree.
-- **Quote `filing.md` §5-f's NOT-external list into the prompt**: any PR of THIS
-  run and cdk-local work are never reason (a) (#7462).
   Each runs `vp test run <its own suite>`, its files spelled out or inside
   `bash -c`: zsh passes an unquoted `$files` as ONE argument. In any shell an
   EMPTY list (a `$(ls <glob>)` matching nothing) runs the FULL suite: guard it.
+- **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**
+  (a PR of THIS run, cdk-local work, an AWS probe still to run, ...): none of
+  them is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
   via `run_in_background` with a log redirect and wake on ITS exit — never a
   per-line watcher (`tail -F`, a line-emitting `Monitor`).
