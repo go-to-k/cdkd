@@ -53,7 +53,7 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
 }
 
 /** A non-empty plain string that is not a redaction mask or a `{{resolve:...}}` reference. */
-function plainString(value: unknown): string | undefined {
+export function plainString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' && !isRedactedRecordedValue(value)
     ? value
     : undefined;
