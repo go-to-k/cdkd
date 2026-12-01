@@ -242,7 +242,10 @@ export function importInterruptedError(
   const text =
     retire.outcome === 'not-created'
       ? `No change set was created.\n`
-      : retire.outcome === 'deleted'
+      : // An adoption into an existing stack (Phase 1B) makes no stack: a
+        // failed read of that stack after the delete leaves nothing behind,
+        // and its stack holds imported resources, never to be deleted.
+        retire.outcome === 'deleted' || (retire.outcome === 'stack-left' && !args.newStack)
         ? `cdkd deleted the unexecuted change set` +
           (args.newStack ? `, and the empty stack it created` : '') +
           `.\n`
@@ -301,8 +304,8 @@ export function finishingLines(
   records: ReadonlyArray<{ cfnStackName: string; orphan: { note: string; command: string } }>
 ): string {
   return (
-    `Every exported stack is CloudFormation-managed (a stack tag cdkd did not set yet, the ` +
-    `next cdk deploy sets). Clean up each cdkd state record ` +
+    `Every exported stack is CloudFormation-managed (any stack tag cdkd has not set yet is ` +
+    `set by the next cdk deploy). Clean up each cdkd state record ` +
     `still listed by cdkd state list, so a later cdkd destroy does not delete ` +
     `CloudFormation-managed resources:\n` +
     records

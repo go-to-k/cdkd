@@ -799,7 +799,11 @@ export async function runPerStackImportPhases(
       );
     }
     if (source?.interrupted()) {
-      logger.info('Interrupted after the last phase 2 completed: finishing the export.');
+      logger.info(
+        plan.recreateBeforePhase2.length > 0 || stackNeedsPhase2(plan)
+          ? 'Interrupted after the last phase 2 completed: finishing the export.'
+          : 'Interrupted after the last stack was imported: finishing the export.'
+      );
     }
     if (i === perStackPlans.length - 1) {
       guard?.stage({

@@ -1264,6 +1264,25 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     expect(stderr).not.toContain('REVIEW_IN_PROGRESS');
   });
 
+  it("a failed stack read after deleting the root's adoption change set never offers its delete", async () => {
+    const client = cfn(() => 'UPDATE_COMPLETE');
+    let creates = 0;
+    let deleted = false;
+    const base = client.send.getMockImplementation()!;
+    client.send.mockImplementation((async (cmd: Sent) => {
+      if (cmd._name === 'CreateChangeSet' && ++creates === 3) sigint();
+      if (cmd._name === 'DeleteChangeSet') deleted = true;
+      if (cmd._name === 'DescribeStacks' && deleted) throw new Error('Throttling');
+      return base(cmd);
+    }) as never);
+    const err = await rejection(loop(client));
+    expect(err).toBeInstanceOf(ExportInterruptedError);
+    expect(client.names()).not.toContain('DeleteStack');
+    expect(err.message).toContain('cdkd deleted the unexecuted change set.');
+    expect(err.message).not.toContain('delete-stack');
+    expect(err.message).not.toContain('REVIEW_IN_PROGRESS');
+  });
+
   it("while the root's adoption runs, with nothing after it: finishes the export", async () => {
     waitStackImport
       .mockResolvedValueOnce({ state: 'SUCCESS' })
@@ -1274,6 +1293,9 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
       });
     const result = await loop(cfn(() => 'UPDATE_COMPLETE'));
     expect(result.outcome).toBe('success');
+    expect(logged('info')).toContain(
+      'Interrupted after the last stack was imported: finishing the export.'
+    );
     expect(backend.deleteState).toHaveBeenCalledWith('Root', 'us-east-1');
     expect(backend.deleteState).toHaveBeenCalledWith('Root~Child', 'us-east-1');
   });
