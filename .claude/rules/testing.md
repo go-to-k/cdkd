@@ -19,6 +19,9 @@ paths:
   full-suite run, not a few files. It follows imports only — a test that reads
   a file (a workflow, a doc) or imports it through a computed path is not
   listed — so it never replaces the full suite before merge.
+- **Do not use `--sinceLastRun` (`--since-last-run`)**: a test file without a
+  recorded run always runs, so in a fresh worktree it is a local full-suite run
+  (~3,080 files), and rx ships no record to its VM. Measured in #7494.
 - **`os.tmpdir()` is a per-run directory**: `tests/run-tmpdir-setup.ts` points
   `TMPDIR` at `cdkd-vitest-*` and removes it when the run ends normally, so a
   forgotten `mkdtempSync` cleanup does not pile up in the user's temp directory.
