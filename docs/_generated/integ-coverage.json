@@ -10344,6 +10344,7 @@
       "integs": [
         "cc-final-snapshot-handlers",
         "getatt-rds-docdb-attributes",
+        "global-cluster-and-force-options",
         "import-attribute-readback-final",
         "rds-aurora",
         "rds-dbcluster-pitr-restore",
@@ -10358,6 +10359,10 @@
           "literal"
         ],
         "getatt-rds-docdb-attributes": [
+          "l1",
+          "literal"
+        ],
+        "global-cluster-and-force-options": [
           "l1",
           "literal"
         ],
@@ -10393,6 +10398,7 @@
       "integs": [
         "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
+        "global-cluster-and-force-options",
         "no-wait-getatt-rds-endpoint",
         "rds-aurora",
         "rds-dbinstance-additional-storage-volumes",
@@ -10413,6 +10419,10 @@
           "literal"
         ],
         "getatt-rds-docdb-attributes": [
+          "l1",
+          "literal"
+        ],
+        "global-cluster-and-force-options": [
           "l1",
           "literal"
         ],
@@ -13020,6 +13030,7 @@
         "event-driven",
         "final-snapshot-delete-parameters",
         "full-stack-demo",
+        "global-cluster-and-force-options",
         "iam-access-key",
         "import-secret-observed",
         "lambda-esm-documentdb",
@@ -13084,6 +13095,10 @@
         ],
         "full-stack-demo": [
           "l2"
+        ],
+        "global-cluster-and-force-options": [
+          "l1",
+          "literal"
         ],
         "iam-access-key": [
           "l2"
@@ -13370,6 +13385,7 @@
     "AWS::Backup::BackupVault",
     "AWS::Batch::ComputeEnvironment",
     "AWS::Batch::JobDefinition",
+    "AWS::Bedrock::AutomatedReasoningPolicy",
     "AWS::BedrockAgentCore::RuntimeEndpoint",
     "AWS::Budgets::BudgetsAction",
     "AWS::CloudFormation::CustomResource",
@@ -13493,6 +13509,9 @@
     "AWS::WAFv2::RegexPatternSet",
     "AWS::WAFv2::RuleGroup",
     "AWS::WAFv2::WebACLAssociation",
+    "AWS::WorkspacesInstances::Volume",
+    "AWS::WorkspacesInstances::VolumeAssociation",
+    "AWS::WorkspacesInstances::WorkspaceInstance",
     "AWS::XRay::SamplingRule"
   ]
 }

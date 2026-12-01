@@ -1798,6 +1798,11 @@
       ]
     },
     {
+      "name": "global-cluster-and-force-options",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "globaltable-delete-protection-preflight",
       "annotated": false,
       "scenarios": []
@@ -4797,6 +4802,7 @@
     "getatt-iam-waf-s3vectors-evaluator",
     "getatt-rds-docdb-attributes",
     "getatt-vpc-managed-policy",
+    "global-cluster-and-force-options",
     "globaltable-delete-protection-preflight",
     "globaltable-fix-forward-orphan",
     "globaltable-keyschema-replace",

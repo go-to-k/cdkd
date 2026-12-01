@@ -134,6 +134,23 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
       declared: [{ SkipResourceInUseCheckOnDelete: true }],
       undeclared: [{ SkipResourceInUseCheckOnDelete: false }],
     },
+    // #7547's rows.
+    'AWS::Bedrock::AutomatedReasoningPolicy ForceDelete': {
+      declared: [{ ForceDelete: true }, { ForceDelete: 'true' }],
+      undeclared: [{ ForceDelete: false }],
+    },
+    'AWS::GameLift::GameServerGroup DeleteOption': {
+      declared: [{ DeleteOption: 'RETAIN' }, { DeleteOption: 'FORCE_DELETE' }],
+      undeclared: [{ DeleteOption: 'SAFE_DELETE' }],
+    },
+    'AWS::WorkspacesInstances::VolumeAssociation DisassociateMode': {
+      declared: [{ DisassociateMode: 'FORCE' }],
+      undeclared: [{ DisassociateMode: 'NO_FORCE' }],
+    },
+    'AWS::ImageBuilder::Image DeletionSettings': {
+      declared: [{ DeletionSettings: { ExecutionRole: 'arn:aws:iam::1:role/r' } }],
+      undeclared: [{ DeletionSettings: {} }],
+    },
     // The period rides the name's delete and means nothing without it.
     'AWS::RedshiftServerless::Namespace FinalSnapshotRetentionPeriod': {
       declared: [{ FinalSnapshotName: 'final-1', FinalSnapshotRetentionPeriod: 7 }],

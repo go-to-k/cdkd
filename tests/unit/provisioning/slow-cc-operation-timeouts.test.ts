@@ -25,6 +25,8 @@ describe('slowCcOperationTimeoutMs', () => {
       'AWS::Redshift::Cluster',
       // go-to-k/cdkd#7515: a single-shard cluster's create outlived 15 min.
       'AWS::MemoryDB::Cluster',
+      // go-to-k/cdkd#7547: an image build outlived 15 min.
+      'AWS::ImageBuilder::Image',
       'AWS::ElastiCache::ReplicationGroup',
       'AWS::ElastiCache::CacheCluster',
       'AWS::RDS::DBInstance',

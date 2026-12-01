@@ -64,6 +64,30 @@ vi.mock('@aws-sdk/client-eks', () => ({
   DeleteAddonCommand: fakeCommand('DeleteAddonCommand'),
   DescribeAddonCommand: fakeCommand('DescribeAddonCommand'),
 }));
+vi.mock('@aws-sdk/client-bedrock', () => ({
+  BedrockClient: fakeClient('bedrock'),
+  DeleteAutomatedReasoningPolicyCommand: fakeCommand('DeleteAutomatedReasoningPolicyCommand'),
+  GetAutomatedReasoningPolicyCommand: fakeCommand('GetAutomatedReasoningPolicyCommand'),
+}));
+vi.mock('@aws-sdk/client-gamelift', () => ({
+  GameLiftClient: fakeClient('gamelift'),
+  DeleteGameServerGroupCommand: fakeCommand('DeleteGameServerGroupCommand'),
+  DescribeGameServerGroupCommand: fakeCommand('DescribeGameServerGroupCommand'),
+}));
+vi.mock('@aws-sdk/client-workspaces-instances', () => ({
+  WorkspacesInstancesClient: fakeClient('workspaces-instances'),
+  DisassociateVolumeCommand: fakeCommand('DisassociateVolumeCommand'),
+  GetWorkspaceInstanceCommand: fakeCommand('GetWorkspaceInstanceCommand'),
+}));
+vi.mock('@aws-sdk/client-imagebuilder', () => ({
+  ImagebuilderClient: fakeClient('imagebuilder'),
+  StartResourceStateUpdateCommand: fakeCommand('StartResourceStateUpdateCommand'),
+  GetImageCommand: fakeCommand('GetImageCommand'),
+}));
+vi.mock('@aws-sdk/client-ec2', () => ({
+  EC2Client: fakeClient('ec2'),
+  DescribeVolumesCommand: fakeCommand('DescribeVolumesCommand'),
+}));
 vi.mock('@aws-sdk/client-bedrock-agent', () => ({
   BedrockAgentClient: fakeClient('bedrock-agent'),
   DeleteAgentCommand: fakeCommand('DeleteAgentCommand'),
@@ -187,6 +211,51 @@ const CASES: Case[] = [
     declared: [{ SkipResourceInUseCheckOnDelete: true }],
     undeclared: [{}, { SkipResourceInUseCheckOnDelete: false }],
     expectedInput: { agentId: 'AGENT1', skipResourceInUseCheck: true },
+  },
+  // go-to-k/cdkd#7547's rows.
+  {
+    type: 'AWS::Bedrock::AutomatedReasoningPolicy',
+    service: 'bedrock',
+    physicalId: 'arn:aws:bedrock:us-east-1:123456789012:automated-reasoning-policy/p1',
+    deleteCmd: 'DeleteAutomatedReasoningPolicyCommand',
+    readCmd: 'GetAutomatedReasoningPolicyCommand',
+    gone: notFound('ResourceNotFoundException'),
+    declared: [{ ForceDelete: true }, { ForceDelete: 'true' }],
+    undeclared: [{}, { ForceDelete: false }],
+    expectedInput: {
+      policyArn: 'arn:aws:bedrock:us-east-1:123456789012:automated-reasoning-policy/p1',
+      force: true,
+    },
+  },
+  {
+    type: 'AWS::GameLift::GameServerGroup',
+    service: 'gamelift',
+    physicalId: 'arn:aws:gamelift:us-east-1:123456789012:gameservergroup/g1',
+    deleteCmd: 'DeleteGameServerGroupCommand',
+    readCmd: 'DescribeGameServerGroupCommand',
+    gone: () => Promise.resolve({ GameServerGroup: { Status: 'DELETED' } }),
+    declared: [{ DeleteOption: 'RETAIN' }, { DeleteOption: 'FORCE_DELETE' }],
+    undeclared: [{}, { DeleteOption: 'SAFE_DELETE' }, { DeleteOption: 'retain' }],
+    expectedInput: {
+      GameServerGroupName: 'arn:aws:gamelift:us-east-1:123456789012:gameservergroup/g1',
+      DeleteOption: 'RETAIN',
+    },
+  },
+  {
+    type: 'AWS::ImageBuilder::Image',
+    service: 'imagebuilder',
+    physicalId: 'arn:aws:imagebuilder:us-east-1:123456789012:image/r/1.0.0/1',
+    deleteCmd: 'StartResourceStateUpdateCommand',
+    readCmd: 'GetImageCommand',
+    gone: () => Promise.resolve({ image: { state: { status: 'DELETED' } } }),
+    declared: [{ DeletionSettings: { ExecutionRole: 'arn:aws:iam::123456789012:role/r' } }],
+    undeclared: [{}, { DeletionSettings: {} }, { DeletionSettings: 'x' }, { DeletionSettings: { ExecutionRole: '' } }],
+    expectedInput: {
+      resourceArn: 'arn:aws:imagebuilder:us-east-1:123456789012:image/r/1.0.0/1',
+      state: { status: 'DELETED' },
+      executionRole: 'arn:aws:iam::123456789012:role/r',
+      includeResources: { amis: true, snapshots: true, containers: true },
+    },
   },
 ];
 
@@ -312,6 +381,105 @@ describe('CloudControlProvider.delete: force / skip-in-use delete options (#7515
         );
       await vi.advanceTimersByTimeAsync(60_000);
       expect(await pending).toBeInstanceOf(ProvisioningError);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a GameLift group reading ERROR after the accepted delete fails (record kept)', async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name !== 'DescribeGameServerGroupCommand') return Promise.resolve({});
+        reads++;
+        return Promise.resolve({ GameServerGroup: { Status: reads === 1 ? 'DELETING' : 'ERROR' } });
+      });
+      const pending = provider
+        .delete('Res', 'g1', 'AWS::GameLift::GameServerGroup', { DeleteOption: 'RETAIN' }, {
+          expectedRegion: 'us-east-1',
+        })
+        .then(
+          () => 'resolved',
+          (error: unknown) => error
+        );
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await pending).toBeInstanceOf(ProvisioningError);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('AWS::WorkspacesInstances::VolumeAssociation DisassociateMode FORCE (#7547)', () => {
+    const TYPE = 'AWS::WorkspacesInstances::VolumeAssociation';
+    const ID = 'wsinst-1|vol-1|/dev/sdf';
+
+    it('sends DisassociateVolume with FORCE and waits until the volume reads detached', async () => {
+      let reads = 0;
+      mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        const name = cmd.constructor.name;
+        if (name === 'GetWorkspaceInstanceCommand') {
+          return Promise.resolve({ EC2ManagedInstance: { InstanceId: 'i-1' } });
+        }
+        if (name === 'DescribeVolumesCommand') {
+          reads++;
+          return Promise.resolve({
+            Volumes: [{ Attachments: reads === 1 ? [] : [{ InstanceId: 'i-1', State: 'attached' }] }],
+          });
+        }
+        return Promise.resolve({});
+      });
+      await provider.delete('Res', ID, TYPE, { DisassociateMode: 'FORCE' }, { expectedRegion: 'us-east-1' });
+      expect(callsOf(mockServiceSend, 'DisassociateVolumeCommand')[0]![0].input).toEqual({
+        WorkspaceInstanceId: 'wsinst-1',
+        VolumeId: 'vol-1',
+        Device: '/dev/sdf',
+        DisassociateMode: 'FORCE',
+      });
+      expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(0);
+    });
+
+    it.each([[{}], [{ DisassociateMode: 'NO_FORCE' }]])(
+      'a record with %j keeps the Cloud Control delete',
+      async (props) => {
+        await provider.delete('Res', ID, TYPE, props, { expectedRegion: 'us-east-1' });
+        expect(mockServiceSend).not.toHaveBeenCalled();
+        expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(1);
+      }
+    );
+
+    it('an id without its three parts is refused before any call', async () => {
+      await expect(
+        provider.delete('Res', 'wsinst-1|vol-1', TYPE, { DisassociateMode: 'FORCE' })
+      ).rejects.toThrow(/three-part/);
+      expect(mockServiceSend).not.toHaveBeenCalled();
+    });
+  });
+
+  it('an Image Builder image still reading AVAILABLE is waited out, not failed', async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name !== 'GetImageCommand') return Promise.resolve({});
+        reads++;
+        return Promise.resolve({ image: { state: { status: reads < 4 ? 'AVAILABLE' : 'DELETED' } } });
+      });
+      const pending = provider
+        .delete(
+          'Res',
+          'arn:aws:imagebuilder:us-east-1:123456789012:image/r/1.0.0/1',
+          'AWS::ImageBuilder::Image',
+          { DeletionSettings: { ExecutionRole: 'arn:aws:iam::123456789012:role/r' } },
+          { expectedRegion: 'us-east-1' }
+        )
+        .then(
+          () => 'resolved',
+          (error: unknown) => error
+        );
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await pending).toBe('resolved');
+      expect(reads).toBe(4);
     } finally {
       vi.useRealTimers();
     }
