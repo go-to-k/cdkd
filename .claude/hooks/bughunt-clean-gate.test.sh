@@ -341,6 +341,10 @@ session_test() {
   printf 'CdkdBughuntNobody\n' >>"$r/.markgate-bughunt-pending.d/peer"
   rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" || rc=$?
   expect_s "a file with an unrecorded stack -> merge blocks" 2 "$rc" "carry no session record"
+  # A line no list can match exactly (it holds whitespace) is unrecorded too.
+  printf 'CdkdBughuntPeer\nCdkd Spaced\n' >"$r/.markgate-bughunt-pending.d/peer"
+  rc=0; gate_s "$r" "gh pr merge 5 --squash" "sess-me" || rc=$?
+  expect_s "a whitespace stack line -> merge blocks" 2 "$rc"
   rm -rf "$r"
 
   # This session armed a stack in ANOTHER owner's file (its hunt's tree is not

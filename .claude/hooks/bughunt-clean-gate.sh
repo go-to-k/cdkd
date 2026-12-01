@@ -278,7 +278,10 @@ for f in ${other_sources[@]+"${other_sources[@]}"}; do
   mine=0
   unrecorded=0
   while IFS= read -r stack; do
-    case "$stack" in '' | *[[:space:]]*) continue ;; esac
+    # A blank line is no stack; any other line no list can match exactly
+    # (whitespace included) counts as unrecorded below.
+    case "$stack" in '' | *[![:space:]]*) ;; *) continue ;; esac
+    [ -n "$stack" ] || continue
     if [ -n "$session_id" ] && grep -qxF -- "$stack" "$my_list" 2>/dev/null; then
       mine=1
     elif [ "${#peer_lists[@]}" -eq 0 ] || ! grep -qxF -- "$stack" "${peer_lists[@]}" 2>/dev/null; then
