@@ -10628,6 +10628,7 @@
       "resourceType": "AWS::S3::Bucket",
       "integs": [
         "asset-migration",
+        "athena-workgroup-recursive-delete",
         "athena-workgroup-update",
         "basic",
         "bench-sdk",
@@ -10716,6 +10717,10 @@
       "signals": {
         "asset-migration": [
           "l2"
+        ],
+        "athena-workgroup-recursive-delete": [
+          "l2",
+          "literal"
         ],
         "athena-workgroup-update": [
           "l2",

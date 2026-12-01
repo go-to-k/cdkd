@@ -554,6 +554,11 @@
       ]
     },
     {
+      "name": "athena-workgroup-recursive-delete",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "athena-workgroup-update",
       "annotated": false,
       "scenarios": []
@@ -4635,6 +4640,7 @@
     "asg-destroy-running-instances",
     "asg-rolling-signals",
     "asg-update-policy",
+    "athena-workgroup-recursive-delete",
     "athena-workgroup-update",
     "aws-custom-resource",
     "backup",
