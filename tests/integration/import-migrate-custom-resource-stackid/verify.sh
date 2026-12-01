@@ -76,6 +76,11 @@ CLI="node ${REPO_ROOT}/dist/cli.js"
 . "${REPO_ROOT}/tests/integration/cr-log-groups.sh"
 
 STACK="CdkdImportMigrateCrStackIdExample"
+# CloudFormation cuts the stack name to 25 characters in the physical names it
+# generates, so the CFn-era handler's log group is
+# `/aws/lambda/CdkdImportMigrateCrStackI-<logicalId>-<hash>`, outside the
+# `${STACK}-` sweep.
+CFN_NAME_PREFIX="${STACK:0:25}"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
@@ -133,6 +138,7 @@ cleanup() {
     done < "${WORK}/handler-names"
   fi
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
+  sweep_stack_lambda_log_groups "${CFN_NAME_PREFIX}" "${REGION}"
   QUEUE_URL_LEFT="$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"
   if [ -n "${QUEUE_URL_LEFT}" ]; then
     echo "[verify] cleanup: deleting leftover queue ${QUEUE_NAME}"
@@ -346,6 +352,14 @@ fi
 
 echo "[verify] step 8: delete the external buckets and the handler's log group"
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
+sweep_stack_lambda_log_groups "${CFN_NAME_PREFIX}" "${REGION}"
+LOG_GROUPS_LEFT="$(aws logs describe-log-groups --region "${REGION}" \
+  --log-group-name-prefix "/aws/lambda/${CFN_NAME_PREFIX}-" \
+  --query 'logGroups[].logGroupName' --output text)"
+if [ -n "${LOG_GROUPS_LEFT}" ] && [ "${LOG_GROUPS_LEFT}" != "None" ]; then
+  echo "[verify] FAIL: handler log group(s) left behind: ${LOG_GROUPS_LEFT}" >&2
+  exit 1
+fi
 for bucket in "${BUCKET_U}" "${BUCKET_D}"; do
   aws s3 rb "s3://${bucket}" --force --region "${REGION}" >/dev/null
   assert_gone "external bucket ${bucket} still exists" aws s3api head-bucket --bucket "${bucket}" --region "${REGION}"
