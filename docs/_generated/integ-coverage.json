@@ -12092,6 +12092,7 @@
         "fallback-recreate-children",
         "getatt-fallback-guard",
         "getstackoutput-crossregion",
+        "iam-access-key",
         "import-attribute-readback",
         "import-attribute-readback-final",
         "import-attribute-readback-misc",
@@ -12364,6 +12365,9 @@
         ],
         "getstackoutput-crossregion": [
           "l1",
+          "l2"
+        ],
+        "iam-access-key": [
           "l2"
         ],
         "import-attribute-readback": [

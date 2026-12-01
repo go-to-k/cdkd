@@ -16,7 +16,10 @@ state (#6796).
 parameter / condition, orphan-splice and failed-outputs steps beside it,
 `buildDiffTree` in `build-tree.ts`, `loadStateOrEmpty` in `load-state.ts`); a
 name below without a path is in one of them. `diff.ts` is glue (synth,
-`buildDiffTree` per stack, render / JSON / `--fail-on`). `destructive` reads
+`buildDiffTree` per stack, render / JSON / `--fail-on`); its walk reads
+through `withReadOnceStateReads` (`read-once-backend.ts`, #7409): one GET per
+read-only record per run, a COPY per caller, since `loadStateOrEmpty` repairs
+in place. `destructive` reads
 each node's `destructiveChanges`, `broadening` runs
 `src/analyzer/security-diff.ts` per node; both force the nested walk. Plain
 `cdkd diff` exits 0, **or 3** when the preview finds a condition

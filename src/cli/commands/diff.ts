@@ -63,6 +63,7 @@ import {
 } from '../stack-matcher.js';
 import { CrossStackPreview, orderProducersFirst } from '../../analyzer/cross-stack-preview.js';
 import { markAppProducerTaint } from './diff-recursive/cross-stack-taint.js';
+import { withReadOnceStateReads } from './diff-recursive/read-once-backend.js';
 import { inferCrossStackDepsByStack } from '../../analyzer/cross-stack-deps.js';
 import {
   loadProviderClasses,
@@ -461,6 +462,8 @@ async function runDiff(
       siblings: allStacks.filter((s) => !s.region).map((s) => s.stackName),
     });
     const diffCalculator = new DiffCalculator();
+    // go-to-k/cdkd#7409: one GET per record for the whole run's diff walk.
+    const diffTreeBackend = withReadOnceStateReads(stateBackend);
     // The account flags each malformed-record warning prints on its
     // `cdkd state show` pointer, so a pasted command reads the bucket this
     // preview read (go-to-k/cdkd#4159).
@@ -687,7 +690,7 @@ async function runDiff(
           // inherited member for a row named `toString` / `valueOf`.
           nestedTemplates: stackInfo.nestedTemplates ?? nullPrototypeRecord<string>(),
           recursive,
-          stateBackend,
+          stateBackend: diffTreeBackend,
           diffCalculator,
           // Issue #1591: the preview must narrow exactly like the apply, or
           // `cdkd diff` forecasts a change `cdkd deploy` will never make.

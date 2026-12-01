@@ -53,6 +53,9 @@ import {
   refuseUnexposedRecordedIdentity,
 } from './getatt-refusals.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
+import { recordProducerCredentialNeedles } from './cross-stack/producer-credentials.js';
+import { mayCarryUnjudgedCredential } from '../../provisioning/nested-output-credentials.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { lookupResourceRecord } from './refs.js';
 import { noteAttributeSecrecy, recordSecretNamedRead } from './getatt/secrecy.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
@@ -342,6 +345,33 @@ export async function resolveGetAtt(
         resource.resourceType === NESTED_STACK_RESOURCE_TYPE &&
         attributeName.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX) &&
         carriesDynamicReference(flatValue);
+      // go-to-k/cdkd#7409: a child output holding one of the child's
+      // credentials, on a row with no `secretNamedAttributes` list or a
+      // non-empty one not naming this attribute: a diff opts in with the
+      // sink; one memoized read of the child, a failed one warned once.
+      if (
+        context.producerCredentialSink !== undefined &&
+        mayCarryUnjudgedCredential(resource, attributeName) &&
+        typeof context.stackName === 'string' &&
+        context.stackName !== ''
+      ) {
+        const childStackName = `${context.stackName}~${logicalId}`;
+        await recordProducerCredentialNeedles(
+          context,
+          flatValue,
+          {
+            stackName: childStackName,
+            region:
+              nestedStackChildRegionFromLocalArn(resource.physicalId) ??
+              resolver.resolverRegion ??
+              '',
+          },
+          () =>
+            resolver.logger.warn(
+              safeMsg`Could not read the state of the nested child of ${displayMasked(resolver, logicalId, context)} for its credentials; a credential its output carries is not masked in this diff (go-to-k/cdkd#7409)`
+            )
+        );
+      }
       // Noted BEFORE the log line (go-to-k/cdkd#3659): the note is what puts
       // a `NoEcho` value into the CONSUMER's bag, and the line masks against
       // that bag, so logging first printed the plaintext at `--verbose`.

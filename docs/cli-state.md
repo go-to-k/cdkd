@@ -590,6 +590,21 @@ secret's `SecretString`). An attribute counts as a credential as
 [`cdkd diff` decides](cli-diff-secrets.md#an-attribute-that-is-a-credential).
 The record keeps the full value.
 
+A nested child's Output that holds one of the child's credentials is masked
+on the parent's nested-stack row too, and wherever the parent copied it. The
+parent's deploy records which outputs hold one when it creates or updates
+that row, and records an empty list when none does. For a row with no such
+list (an older cdkd deployed it), or one that names other outputs,
+`state show` and `state resources` read the child's state once to find out.
+`state show --show-nested` prints the child itself, which masks it too.
+
+A credential that a stack read from another stack through `Fn::ImportValue`
+or `Fn::GetStackOutput` is masked in that stack's record too. `state show`
+and `state resources` read each producer the record names once. A producer
+that no longer has a state record is skipped. If a producer's state cannot be
+read, they print a warning naming that producer and show the value as
+recorded.
+
 ## `cdkd state browse`
 
 Pick a stack from the state bucket with the keyboard, then view it, without

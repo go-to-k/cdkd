@@ -364,6 +364,17 @@ export interface ResolverContext {
    */
   secretNameSink?: RecordedSecretValues;
   /**
+   * Where a value read out of ANOTHER stack's state (a producer's export, a
+   * nested child's output) is recorded as a LOG-ONLY needle when it holds one
+   * of that stack's credentials (go-to-k/cdkd#7409,
+   * `cross-stack/producer-credentials.ts`). Setting it opts the pass into one
+   * read of each producer's (or unjudged nested child's) state, memoized per
+   * pass bag, so only the diff pass sets it (`computeStackDiff`: `cdkd diff`,
+   * `cdkd refactor`); no deploy path does. PRINT-ONLY, like
+   * {@link secretNameSink}, and part of the render mask.
+   */
+  producerCredentialSink?: RecordedSecretValues;
+  /**
    * The secrets bag a resource's resolution recorded in THIS run, by logical
    * id (go-to-k/cdkd#4802): `undefined` for one not resolved this run. A
    * reader served an attribute of a producer updated this run gets the

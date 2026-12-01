@@ -21,6 +21,7 @@ import type { CrossStackResolver } from '../../../src/local/state-resolver.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 import type { TemplateResource } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { markUnjudgedNestedCredentialOutputs } from '../../../src/provisioning/nested-output-credentials.js';
 
 function buildStack(container: Record<string, unknown>): StackInfo {
   const resources: Record<string, TemplateResource> = {
@@ -260,6 +261,52 @@ describe('container argv intrinsics (go-to-k/cdkd#6271)', () => {
       const task = resolve(['echo', { 'Fn::Sub': 'literal ${!Key.SecretAccessKey}' }]);
       const [u] = task.containers[0]!.unresolvedCommandElements!;
       expect(u!.reason).not.toMatch(/reads the secret attribute/);
+    });
+
+    // go-to-k/cdkd#7409: a row an older cdkd wrote names no output; the
+    // state load judges it from the child, and the guard then refuses it.
+    it('refuses a credential output of a row an older cdkd wrote, once the load judged it', async () => {
+      const CHILD_KEY = 'plaintext-nested-child-secret-key-7409';
+      const legacy = (): Record<string, ResourceState> => ({
+        Child: {
+          physicalId: 'arn:cdkd-local:us-east-1:123456789012:nested-stack/S/Child',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: {},
+          attributes: { 'Outputs.Key': CHILD_KEY },
+          dependencies: [],
+        },
+      });
+      const run = (stateResources: Record<string, ResourceState>) =>
+        resolveEcsTaskTarget(
+          'TD',
+          [buildStack({ Command: ['run', { 'Fn::GetAtt': ['Child', 'Outputs.Key'] }] })],
+          { stateResources }
+        );
+      // Premise: unjudged, the output is served.
+      expect(run(legacy()).containers[0]!.command).toEqual(['run', CHILD_KEY]);
+      const state = { resources: legacy() };
+      await markUnjudgedNestedCredentialOutputs(
+        state,
+        'S',
+        'us-east-1',
+        async () => ({
+          state: {
+            resources: {
+              K: {
+                resourceType: 'AWS::IAM::AccessKey',
+                physicalId: 'kid',
+                attributes: { SecretAccessKey: CHILD_KEY },
+              },
+            },
+          },
+        }),
+        () => undefined
+      );
+      const task = run(state.resources);
+      expect(task.containers[0]!.command).toEqual(['run', '']);
+      expect(() => assertEcsTaskCommandsResolved(task)).toThrow(
+        /Command\[1\]: reads the secret attribute Child\.Outputs\.Key/
+      );
     });
 
     it('still resolves a nested stack output the row does not name as a secret', () => {

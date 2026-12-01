@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 /**
  * Fixture for issue #1323: the AWS::IAM::AccessKey SDK provider.
@@ -27,7 +28,45 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  * the key's Serial (a rotation, the old secret on the diff's old side), and
  * CDKD_TEST_SECRET_SUFFIX=true appends `-x` to the secret's value (the new
  * side resolved from the recorded attribute). Neither may print the key.
+ *
+ * go-to-k/cdkd#7409: a credential leaving its stack through an Output stays
+ * masked. A nested child holds a second key on the same user; the parent reads
+ * its SecretAccessKey through the child's Output into an SSM parameter. The
+ * first key's SecretAccessKey is exported, and `CdkdIamAccessKeyConsumer`
+ * imports it into another SSM parameter. CDKD_TEST_CONSUMER_SUFFIX=true (diff
+ * only, never deployed) appends `-x` to both parameters' values.
  */
+export const KEY_SECRET_EXPORT = 'CdkdIamAccessKeySecretExport-7409';
+const consumerSuffix = (value: string): string =>
+  process.env.CDKD_TEST_CONSUMER_SUFFIX === 'true' ? cdk.Fn.join('', [value, '-x']) : value;
+
+/** go-to-k/cdkd#7409: the nested child holding the second key. */
+class NestedKeyChild extends cdk.NestedStack {
+  public readonly secretAccessKey: string;
+
+  constructor(scope: Construct, id: string, props: cdk.NestedStackProps & { userName: string }) {
+    super(scope, id, props);
+    // A fixed child state key: `cdkd/<parent>~NestedKeyChild/<region>/`.
+    (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('NestedKeyChild');
+    const key = new iam.AccessKey(this, 'NestedKey', {
+      user: iam.User.fromUserName(this, 'KeyUser', props.userName),
+    });
+    this.secretAccessKey = key.secretAccessKey.unsafeUnwrap();
+  }
+}
+
+/** go-to-k/cdkd#7409: reads the exported SecretAccessKey through Fn::ImportValue. */
+export class IamAccessKeyConsumerStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const param = new ssm.StringParameter(this, 'ImportedKeyParam', {
+      parameterName: '/cdkd-iam-access-key/imported-key-7409',
+      stringValue: consumerSuffix(cdk.Fn.importValue(KEY_SECRET_EXPORT)),
+    });
+    (param.node.defaultChild as cdk.CfnResource).overrideLogicalId('ImportedKeyParam');
+  }
+}
+
 export class IamAccessKeyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -72,6 +111,19 @@ export class IamAccessKeyStack extends cdk.Stack {
           ? cdk.SecretValue.unsafePlainText(cdk.Fn.join('', [key.secretAccessKey.unsafeUnwrap(), '-x']))
           : key.secretAccessKey,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
+    // go-to-k/cdkd#7409: the second key, in a nested child, read up through
+    // the child's Output; and the first key exported for the consumer stack.
+    const child = new NestedKeyChild(this, 'NestedKeyChild', { userName: user.userName });
+    const nestedParam = new ssm.StringParameter(this, 'NestedKeyParam', {
+      parameterName: '/cdkd-iam-access-key/nested-key-7409',
+      stringValue: consumerSuffix(child.secretAccessKey),
+    });
+    (nestedParam.node.defaultChild as cdk.CfnResource).overrideLogicalId('NestedKeyParam');
+    new cdk.CfnOutput(this, 'KeySecretExport', {
+      value: key.secretAccessKey.unsafeUnwrap(),
+      exportName: KEY_SECRET_EXPORT,
     });
 
     new cdk.CfnOutput(this, 'AccessKeyId', { value: key.accessKeyId });
