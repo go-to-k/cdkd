@@ -238,12 +238,38 @@ describe('ECSProvider read-update round-trip', () => {
     expect(input.configuration).toBeUndefined();
   });
 
-  it('Cluster: ServiceConnectDefaults removal sends namespace="" sentinel to clear', async () => {
-    // AWS UpdateCluster docs: passing `serviceConnectDefaults: { namespace: '' }`
-    // is the sentinel that clears the cluster's default Service Connect
-    // namespace. When the user removes the property from their template,
-    // the diff must trigger that clear (otherwise "absent" is silently
-    // treated as no-op and the cluster keeps the old default).
+  it('Cluster: ServiceConnectDefaults removed by the template is kept, as CloudFormation does (#7505)', async () => {
+    const prev = {
+      ClusterName: CLUSTER_NAME,
+      CapacityProviders: [],
+      DefaultCapacityProviderStrategy: [],
+      ClusterSettings: [],
+      ServiceConnectDefaults: {
+        Namespace: 'arn:aws:servicediscovery:us-east-1:0:namespace/ns-foo',
+      },
+      Tags: [],
+    };
+    const next = {
+      ClusterName: CLUSTER_NAME,
+      CapacityProviders: [],
+      DefaultCapacityProviderStrategy: [],
+      ClusterSettings: [],
+      Tags: [],
+    };
+
+    mockSend.mockResolvedValueOnce({
+      clusters: [{ clusterArn: CLUSTER_ARN, clusterName: CLUSTER_NAME }],
+    });
+
+    await provider.update('L', CLUSTER_NAME, 'AWS::ECS::Cluster', next, prev);
+
+    const updates = mockSend.mock.calls.filter((c) => c[0] instanceof UpdateClusterCommand);
+    expect(updates).toHaveLength(0);
+  });
+
+  it('Cluster: a rollback revert sends the namespace="" sentinel to clear a ServiceConnectDefaults the failed deploy added', async () => {
+    // AWS UpdateCluster docs: `serviceConnectDefaults: { namespace: '' }` is
+    // the sentinel that clears the cluster's default Service Connect namespace.
     const prev = {
       ClusterName: CLUSTER_NAME,
       CapacityProviders: [],
@@ -267,7 +293,9 @@ describe('ECSProvider read-update round-trip', () => {
       clusters: [{ clusterArn: CLUSTER_ARN, clusterName: CLUSTER_NAME }],
     });
 
-    await provider.update('L', CLUSTER_NAME, 'AWS::ECS::Cluster', next, prev);
+    await provider.update('L', CLUSTER_NAME, 'AWS::ECS::Cluster', next, prev, {
+      replayingState: true,
+    });
 
     const updates = mockSend.mock.calls.filter((c) => c[0] instanceof UpdateClusterCommand);
     expect(updates).toHaveLength(1);
