@@ -20,12 +20,13 @@ const mockCloudControlSend = vi.fn();
 const mockServiceSend = vi.fn();
 const clientConfigs: Array<{ service: string; config: Record<string, unknown> }> = [];
 const clientDestroys: Array<ReturnType<typeof vi.fn>> = [];
+let ccRegion = 'us-east-1';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     cloudControl: {
       send: mockCloudControlSend,
-      config: { region: () => Promise.resolve('us-east-1') },
+      config: { region: () => Promise.resolve(ccRegion) },
     },
   }),
 }));
@@ -168,6 +169,7 @@ describe('CloudControlProvider.delete: final-snapshot delete parameters (#7515)'
     vi.clearAllMocks();
     clientConfigs.length = 0;
     clientDestroys.length = 0;
+    ccRegion = 'us-east-1';
     mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
       const name = cmd.constructor.name;
       if (name === 'DeleteResourceCommand') {
@@ -275,10 +277,50 @@ describe('CloudControlProvider.delete: final-snapshot delete parameters (#7515)'
       expect(clientDestroys[0]).toHaveBeenCalledTimes(1);
     });
 
+    it('a resource back in available after its delete was accepted fails the delete (record kept)', async () => {
+      vi.useFakeTimers();
+      const available =
+        c.service === 'redshift-serverless'
+          ? { namespace: { status: 'AVAILABLE' } }
+          : c.service === 'memorydb'
+            ? { Clusters: [{ Status: 'available' }] }
+            : { ServerlessCaches: [{ Status: 'available' }] };
+      let describes = 0;
+      mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name !== c.describeCmd) return Promise.resolve({});
+        describes++;
+        return Promise.resolve(describes === 1 ? c.deleting : available);
+      });
+      const pending = provider
+        .delete('Res', ID, c.type, c.declared, { expectedRegion: 'us-east-1' })
+        .then(
+          () => 'resolved',
+          (error: unknown) => error
+        );
+      await vi.advanceTimersByTimeAsync(60_000);
+      const outcome = await pending;
+      expect(outcome).toBeInstanceOf(ProvisioningError);
+      expect(String((outcome as Error).message)).toMatch(/AWS did not delete it/);
+      expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(0);
+    });
+
+    it.each([
+      ['masked', '***'],
+      ['a secret reference', '{{resolve:secretsmanager:s}}'],
+    ])('a %s FinalSnapshotName is refused before any call, never deleted without the snapshot', async (_l, name) => {
+      await expect(
+        provider.delete('Res', ID, c.type, { ...c.declared, FinalSnapshotName: name }, {
+          expectedRegion: 'us-east-1',
+        })
+      ).rejects.toThrow(/cannot name the final snapshot/);
+      expect(mockServiceSend).not.toHaveBeenCalled();
+      expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(0);
+    });
+
     it.each([
       ['absent', {}],
       ['blank', { FinalSnapshotName: ' ' }],
-      ['masked', { FinalSnapshotName: '***' }],
+      ['an unresolved intrinsic', { FinalSnapshotName: { Ref: 'P' } }],
     ])('a record with FinalSnapshotName %s keeps the Cloud Control delete and makes no service call', async (_l, extra) => {
       const { FinalSnapshotName: _drop, ...rest } = c.declared;
       await provider.delete('Res', ID, c.type, { ...rest, ...extra }, {
@@ -308,6 +350,28 @@ describe('CloudControlProvider.delete: final-snapshot delete parameters (#7515)'
       finalSnapshotName: 'final-1',
     });
   });
+
+  it.each([['abc'], [7.5], [true]])(
+    'a Redshift Serverless retention period AWS cannot take (%s) is not sent',
+    async (retention) => {
+      mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+        cmd.constructor.name === 'GetNamespaceCommand'
+          ? Promise.reject(awsError('ResourceNotFoundException'))
+          : Promise.resolve({})
+      );
+      await provider.delete(
+        'Res',
+        ID,
+        'AWS::RedshiftServerless::Namespace',
+        { NamespaceName: ID, FinalSnapshotName: 'final-1', FinalSnapshotRetentionPeriod: retention },
+        { expectedRegion: 'us-east-1' }
+      );
+      expect(callsOf(mockServiceSend, 'DeleteNamespaceCommand')[0]![0].input).toEqual({
+        namespaceName: ID,
+        finalSnapshotName: 'final-1',
+      });
+    }
+  );
 
   it('a MemoryDB cluster outside a multi-Region cluster sends no MultiRegionClusterName', async () => {
     mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) =>
@@ -342,6 +406,7 @@ describe('CloudControlProvider.delete: RDS DB instance DeleteAutomatedBackups fa
     clientConfigs.length = 0;
     clientDestroys.length = 0;
     deleted = false;
+    ccRegion = 'us-east-1';
     live = { DBInstanceIdentifier: DB, ReadReplicaSourceDBInstanceIdentifier: 'src' };
     mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) => {
       const name = cmd.constructor.name;
@@ -422,6 +487,16 @@ describe('CloudControlProvider.delete: RDS DB instance DeleteAutomatedBackups fa
     await provider.delete('Replica', DB, TYPE, { DeleteAutomatedBackups: false }, snapshotPolicy);
     expect(callsOf(mockServiceSend, 'DeleteDBInstanceCommand')).toHaveLength(0);
     expect(callsOf(mockCloudControlSend, 'DeleteResourceCommand')).toHaveLength(1);
+  });
+
+  it('pins the RDS client to the Cloud Control client region and releases it', async () => {
+    ccRegion = 'eu-west-1';
+    await provider.delete('Replica', DB, TYPE, { DeleteAutomatedBackups: false }, {
+      expectedRegion: 'eu-west-1',
+      deletionPolicy: 'Snapshot',
+    });
+    expect(clientConfigs.map((x) => x.config['region'])).toEqual(['eu-west-1']);
+    expect(clientDestroys[0]).toHaveBeenCalledTimes(1);
   });
 
   it('a DeleteDBInstance not-found while the replica still reads live fails, never read as gone', async () => {

@@ -98,13 +98,14 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
       ].map((type) => [
         `${type} FinalSnapshotName`,
         {
-          declared: [{ FinalSnapshotName: 'final-1' }],
-          undeclared: [
-            { FinalSnapshotName: '' },
+          // A redacted name is declared: its direct delete refuses rather
+          // than delete without the snapshot (#7515).
+          declared: [
+            { FinalSnapshotName: 'final-1' },
             { FinalSnapshotName: '***' },
             { FinalSnapshotName: '{{resolve:secretsmanager:s}}' },
-            { FinalSnapshotName: { Ref: 'P' } },
           ],
+          undeclared: [{ FinalSnapshotName: '' }, { FinalSnapshotName: ' ' }, { FinalSnapshotName: { Ref: 'P' } }],
         },
       ])
     ),

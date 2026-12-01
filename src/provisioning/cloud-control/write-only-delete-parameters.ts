@@ -117,8 +117,10 @@ const notOnDelete = (type: string, path: string, note?: string): WriteOnlyDelete
 const RDS_CLUSTER_NOTE =
   'RDSProvider sends it (rds/shared.ts), and a Cloud Control record under a Delete policy is ' +
   'deleted by that provider (#3993); one Cloud Control record still reaches DeleteResource and ' +
-  'drops it: a cluster recording a non-string GlobalClusterIdentifier (deletesThroughSdkProvider), ' +
-  'whose handler takes a final cluster snapshot on that route';
+  'drops it: a cluster recording a non-string GlobalClusterIdentifier (deletesThroughSdkProvider); ' +
+  'its handler takes a final cluster snapshot on that route, but a declared false is dropped, so ' +
+  "the automated backups (point-in-time history) are removed. Forwarding needs the handler's " +
+  'global-cluster detach, which cdkd cannot address for that record';
 
 /** One row per (type, write-only path joined with `/`). */
 export interface WriteOnlyDeleteParameterRow {

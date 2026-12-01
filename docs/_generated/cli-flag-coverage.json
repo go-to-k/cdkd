@@ -2179,6 +2179,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "lambda-esm-documentdb",
         "neptune-cluster-port",

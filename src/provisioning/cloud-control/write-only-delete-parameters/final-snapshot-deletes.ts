@@ -1,5 +1,6 @@
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
 import { deleteThenWaitGone, statusOrGone } from './direct-delete-wait.js';
 
@@ -23,14 +24,29 @@ const CONSEQUENCE =
   'AWS finishes the delete, and the final snapshot it takes, on its side; until it does, ' +
   'a create of the same name is refused.';
 
+/** Whether the record declares a `FinalSnapshotName`: any non-blank string. */
+function declaresSnapshotName(properties: Record<string, unknown> | undefined): boolean {
+  const value = properties?.['FinalSnapshotName'];
+  return typeof value === 'string' && value.trim() !== '';
+}
+
 /**
- * The recorded `FinalSnapshotName`, when it names a snapshot: a non-blank
- * string that is not cdkd's own redaction (`***` or a `{{resolve:` reference
- * names nothing AWS could create).
+ * The recorded `FinalSnapshotName` to send. cdkd's own redaction (`***`, or a
+ * `{{resolve:` reference) names nothing AWS could create, and deleting
+ * without the snapshot would lose the data the template asked to keep, so it
+ * is refused before any call: the resource and its record stay.
  */
-export function declaredSnapshotName(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.trim() === '') return undefined;
-  if (isRedactedRecordedValue(value)) return undefined;
+function snapshotNameToSend(properties: Record<string, unknown> | undefined, what: string): string {
+  const value = properties?.['FinalSnapshotName'] as string;
+  if (isRedactedRecordedValue(value)) {
+    throw markNonRetryable(
+      new Error(
+        `${what} records its FinalSnapshotName redacted (a NoEcho mask or a secret ` +
+          `reference), so cdkd cannot name the final snapshot, and it does not delete the ` +
+          `resource without it. Declare a plain FinalSnapshotName and deploy, then re-run.`
+      )
+    );
+  }
   return value;
 }
 
@@ -40,9 +56,12 @@ export function declaredSnapshotName(value: unknown): string | undefined {
  * cache sits in `deleting` while the snapshot is taken.
  */
 export const elastiCacheServerlessCacheFinalSnapshot: DirectDelete = {
-  applies: (properties) => declaredSnapshotName(properties?.['FinalSnapshotName']) !== undefined,
+  applies: declaresSnapshotName,
   run: async ({ region, physicalId, properties, logger }) => {
-    const snapshotName = declaredSnapshotName(properties?.['FinalSnapshotName'])!;
+    const snapshotName = snapshotNameToSend(
+      properties,
+      `ElastiCache serverless cache ${physicalId}`
+    );
     const { ElastiCacheClient, DeleteServerlessCacheCommand, DescribeServerlessCachesCommand } =
       await import('@aws-sdk/client-elasticache');
     const client = new ElastiCacheClient({ ...ambientClientDefaults(), region });
@@ -80,9 +99,9 @@ export const elastiCacheServerlessCacheFinalSnapshot: DirectDelete = {
  * recorded `MultiRegionClusterName`, as the handler reads it from the model.
  */
 export const memoryDbClusterFinalSnapshot: DirectDelete = {
-  applies: (properties) => declaredSnapshotName(properties?.['FinalSnapshotName']) !== undefined,
+  applies: declaresSnapshotName,
   run: async ({ region, physicalId, properties, logger }) => {
-    const snapshotName = declaredSnapshotName(properties?.['FinalSnapshotName'])!;
+    const snapshotName = snapshotNameToSend(properties, `MemoryDB cluster ${physicalId}`);
     const multiRegion = properties?.['MultiRegionClusterName'];
     const { MemoryDBClient, DeleteClusterCommand, DescribeClustersCommand } =
       await import('@aws-sdk/client-memorydb');
@@ -130,9 +149,12 @@ function declaredRetentionPeriod(value: unknown): number | undefined {
  * is the namespace name.
  */
 export const redshiftServerlessNamespaceFinalSnapshot: DirectDelete = {
-  applies: (properties) => declaredSnapshotName(properties?.['FinalSnapshotName']) !== undefined,
+  applies: declaresSnapshotName,
   run: async ({ region, physicalId, properties, logger }) => {
-    const snapshotName = declaredSnapshotName(properties?.['FinalSnapshotName'])!;
+    const snapshotName = snapshotNameToSend(
+      properties,
+      `Redshift Serverless namespace ${physicalId}`
+    );
     const retention = declaredRetentionPeriod(properties?.['FinalSnapshotRetentionPeriod']);
     const { RedshiftServerlessClient, DeleteNamespaceCommand, GetNamespaceCommand } =
       await import('@aws-sdk/client-redshift-serverless');

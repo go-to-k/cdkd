@@ -112,6 +112,26 @@ delete_retained_backups() { (
   done
 ) }
 
+# Best effort: the named resources a failed destroy can leave, deleted
+# directly (no final snapshots), so a failed run stops billing.
+delete_leftovers() { (
+  set +eu
+  for c in "${REMOVED_CACHE}" "${CACHE}"; do
+    aws elasticache delete-serverless-cache --serverless-cache-name "${c}" --region "${REGION}" >/dev/null 2>&1
+  done
+  aws memorydb delete-cluster --cluster-name "${CLUSTER}" --region "${REGION}" >/dev/null 2>&1
+  aws redshift-serverless delete-workgroup --workgroup-name "${P}-workgroup" --region "${REGION}" >/dev/null 2>&1
+  for db in "${REPLICA_DB}" "${SOURCE_DB}"; do
+    aws rds delete-db-instance --db-instance-identifier "${db}" --skip-final-snapshot \
+      --delete-automated-backups --region "${REGION}" >/dev/null 2>&1
+  done
+  for _ in $(seq 1 40); do
+    aws redshift-serverless get-workgroup --workgroup-name "${P}-workgroup" --region "${REGION}" >/dev/null 2>&1 || break
+    sleep 15
+  done
+  aws redshift-serverless delete-namespace --namespace-name "${NAMESPACE}" --region "${REGION}" >/dev/null 2>&1
+) }
+
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
@@ -119,6 +139,7 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
+  delete_leftovers
   delete_cache_snapshot "${REMOVED_SNAP}"
   delete_cache_snapshot "${CACHE_SNAP}"
   delete_cluster_snapshot "${CLUSTER_SNAP}"
@@ -141,6 +162,13 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first (vp run build)" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
+
+# Fixed snapshot names: a leftover from an earlier run would satisfy the
+# existence checks below on a build that takes no snapshot, so none may exist.
+assert_gone "stale snapshot ${REMOVED_SNAP}" aws elasticache describe-serverless-cache-snapshots --serverless-cache-snapshot-name "${REMOVED_SNAP}" --region "${REGION}"
+assert_gone "stale snapshot ${CACHE_SNAP}" aws elasticache describe-serverless-cache-snapshots --serverless-cache-snapshot-name "${CACHE_SNAP}" --region "${REGION}"
+assert_gone "stale snapshot ${CLUSTER_SNAP}" aws memorydb describe-snapshots --snapshot-name "${CLUSTER_SNAP}" --region "${REGION}"
+assert_gone "stale snapshot ${NAMESPACE_SNAP}" aws redshift-serverless get-snapshot --snapshot-name "${NAMESPACE_SNAP}" --region "${REGION}"
 
 record_field() { # usage: record_field <logicalId> <jq path under the record>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "$1" ".resources[\$id]$2 // \"<absent>\""
@@ -175,6 +203,11 @@ done
 SRC=$(aws rds describe-db-instances --db-instance-identifier "${REPLICA_DB}" --region "${REGION}" \
   --query 'DBInstances[0].ReadReplicaSourceDBInstanceIdentifier' --output text)
 [ "${SRC}" = "${SOURCE_DB}" ] || { echo "FAIL: premise: ${REPLICA_DB} replicates '${SRC}'" >&2; exit 1; }
+# This run's replica, by its never-reused resource id: retained backups of an
+# earlier run's replica of the same name must not count.
+DBI=$(aws rds describe-db-instances --db-instance-identifier "${REPLICA_DB}" --region "${REGION}" \
+  --query 'DBInstances[0].DbiResourceId' --output text)
+[ -n "${DBI}" ] && [ "${DBI}" != "None" ] || { echo "FAIL: premise: no DbiResourceId for ${REPLICA_DB}" >&2; exit 1; }
 echo "    OK: five Cloud Control records carry their delete parameters; the replica replicates ${SOURCE_DB}"
 
 echo "==> Phase 2: Remove 'RemovedCache' from the template"
@@ -184,6 +217,12 @@ CDKD_TEST_REMOVAL=true \
 assert_gone "serverless cache ${REMOVED_CACHE} still exists after its removal" aws elasticache describe-serverless-caches --serverless-cache-name "${REMOVED_CACHE}" --region "${REGION}"
 [ "$(record_field RemovedCache '.physicalId')" = "<absent>" ] || { echo "FAIL: the RemovedCache record survived its delete" >&2; exit 1; }
 assert_cache_snapshot "${REMOVED_SNAP}" "the removal delete dropped FinalSnapshotName"
+
+# The premise the replica assertion needs: it HAS automated backups to keep.
+ACTIVE=$(aws rds describe-db-instance-automated-backups --dbi-resource-id "${DBI}" --region "${REGION}" \
+  --query "DBInstanceAutomatedBackups[?Status=='active'].DbiResourceId" --output text)
+[ "${ACTIVE}" = "${DBI}" ] || { echo "FAIL: premise: replica ${DBI} has no active automated backups ('${ACTIVE}')" >&2; exit 1; }
+echo "    OK: the replica has active automated backups"
 
 echo "==> Phase 3: Destroy"
 CDKD_TEST_REMOVAL=true \
@@ -209,13 +248,13 @@ S=$(aws redshift-serverless get-snapshot --snapshot-name "${NAMESPACE_SNAP}" --r
 }
 [ "$(awk '{print $2}' <<<"${S}")" = "1" ] || { echo "FAIL: ${NAMESPACE_SNAP} retention is not the declared 1 day: ${S}" >&2; exit 1; }
 echo "    OK: final snapshot ${NAMESPACE_SNAP} exists with the declared retention (${S})"
-R=$(aws rds describe-db-instance-automated-backups --db-instance-identifier "${REPLICA_DB}" --region "${REGION}" \
-  --query "DBInstanceAutomatedBackups[?Status=='retained'] | length(@)" --output text)
-[ "${R}" = "1" ] || { echo "FAIL: the replica's automated backups were not retained (DeleteAutomatedBackups false dropped): ${R}" >&2; exit 1; }
+R=$(aws rds describe-db-instance-automated-backups --dbi-resource-id "${DBI}" --region "${REGION}" \
+  --query "DBInstanceAutomatedBackups[?Status=='retained'].DbiResourceId" --output text)
+[ "${R}" = "${DBI}" ] || { echo "FAIL: the replica's automated backups were not retained (DeleteAutomatedBackups false dropped): '${R}'" >&2; exit 1; }
 echo "    OK: the replica's automated backups are retained"
-N=$(aws rds describe-db-snapshots --db-instance-identifier "${REPLICA_DB}" --region "${REGION}" \
-  --query 'length(DBSnapshots)' --output text)
-[ "${N}" = "0" ] || { echo "FAIL: a snapshot of the replica was taken (${N}); CloudFormation deletes a replica without one" >&2; exit 1; }
+N=$(aws rds describe-db-snapshots --db-instance-identifier "${REPLICA_DB}" --snapshot-type manual \
+  --region "${REGION}" --query 'DBSnapshots[].DBSnapshotIdentifier' --output text)
+[ -z "${N}" ] || { echo "FAIL: a final snapshot of the replica was taken (${N}); CloudFormation deletes a replica without one" >&2; exit 1; }
 echo "    OK: no snapshot of the replica"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
