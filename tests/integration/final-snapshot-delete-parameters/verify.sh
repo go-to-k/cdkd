@@ -211,7 +211,9 @@ for id in RemovedCache Cache Cluster Namespace; do
   NAME=$(record_field "${id}" '.properties.FinalSnapshotName')
   [ "${NAME}" != "<absent>" ] || { echo "FAIL: premise: ${id}'s record holds no FinalSnapshotName" >&2; exit 1; }
 done
-[ "$(record_field Replica '.properties.DeleteAutomatedBackups')" = "false" ] || {
+# Not record_field: its `// "<absent>"` reads a recorded false as absent.
+DAB=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.Replica.properties.DeleteAutomatedBackups | tostring')
+[ "${DAB}" = "false" ] || {
   echo "FAIL: premise: the replica's record does not hold DeleteAutomatedBackups false" >&2
   exit 1
 }
