@@ -57,6 +57,8 @@ export function deploy(
   this.resumedCreates = new Map();
   // go-to-k/cdkd#6824: earned again from this deploy's journal read.
   this.writeOnlySecretSkipAllowed = false;
+  // go-to-k/cdkd#7524: likewise read again by this deploy.
+  this.journalSegmentsAtStart = undefined;
   this.writeAheadRecord = undefined;
   this.generatedNameGuard = undefined;
   this.signalReceiver = undefined;

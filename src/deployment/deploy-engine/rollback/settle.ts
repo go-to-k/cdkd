@@ -264,8 +264,11 @@ export async function settleJournalAfterSuccess(
 /**
  * Best-effort rollback-journal deletion (issue #1183) used on the deploy
  * success path and after a clean automatic rollback. Never throws — a
- * failed delete only warns (the journal is advisory; the worst case is a
- * spurious "previous deploy failed" note on the next deploy).
+ * failed delete is only logged. After a SUCCESS the surviving journal holds
+ * segments underneath the new baseline, whose replay would delete what the
+ * success kept and reset its updates; the success save named them in the
+ * record (`supersededJournalSegments`, go-to-k/cdkd#7524), so `cdkd rollback`
+ * replays none of them and the next deploy's note says so.
  *
  * `supersededLogicalIds` (go-to-k/cdkd#4402): the ids this run's completed
  * ops recorded. The delete is a segment removal like any other, so when it

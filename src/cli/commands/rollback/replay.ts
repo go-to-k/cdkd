@@ -106,6 +106,7 @@ import {
   judgeNestedPendingRecords,
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
+import { setAsideSuperseded } from './superseded-segments.js';
 import {
   remainingAfterFailedReplay,
   replayDeferredReaders,
@@ -360,6 +361,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         .flatMap((seg) => seg.failedOperations ?? [])
         .filter((op) => op.physicalIdRecoveredFromError === true).length
     );
+    journal = await setAsideSuperseded(setup, stackName, region, journal, record.state);
+    if (journal.segments.length === 0 && orphanedPending === 0) return;
     const stateResources: Record<string, ResourceState> = { ...baseState.resources };
     // Resources THIS command's replays leave in AWS under `DeletionPolicy:
     // Retain` (issue #2934). Read inside the state literal, not captured, so
