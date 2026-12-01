@@ -587,11 +587,17 @@ export function isPhase2InterruptError(err: unknown): boolean {
   );
 }
 
-/** An AWS answer refusing the request (HTTP 4xx), as opposed to a failure that may have applied it. */
+/**
+ * An AWS answer refusing the request (HTTP 4xx) on its FIRST attempt, as
+ * opposed to a failure that may have applied it. A 4xx after an SDK retry does
+ * not qualify: an earlier attempt may have executed the change set and lost its
+ * answer, the retry then being refused because it is already executing.
+ */
 function isRefusedRequest(err: unknown): boolean {
-  const status = (err as { $metadata?: { httpStatusCode?: unknown } } | null)?.$metadata
-    ?.httpStatusCode;
-  return typeof status === 'number' && status >= 400 && status < 500;
+  const meta = (err as { $metadata?: { httpStatusCode?: unknown; attempts?: unknown } } | null)
+    ?.$metadata;
+  const status = meta?.httpStatusCode;
+  return typeof status === 'number' && status >= 400 && status < 500 && meta?.attempts === 1;
 }
 
 export async function executeUpdateChangeSet(
@@ -698,8 +704,8 @@ export async function executeUpdateChangeSet(
           new ExecuteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
         );
       } catch (err) {
-        // A 4xx answer is a refusal: the stack was not touched. Anything else
-        // (a 5xx, a timeout, no answer) may have started the UPDATE.
+        // A first-attempt 4xx is a refusal: the stack was not touched. Anything
+        // else (a retried 4xx, a 5xx, a timeout, no answer) may have started it.
         if (isRefusedRequest(err) && phase2Opts.progress) phase2Opts.progress.phase2Sent = false;
         throw err;
       }

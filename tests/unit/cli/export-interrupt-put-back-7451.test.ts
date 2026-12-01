@@ -463,7 +463,7 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
     const client = cfn(() => 'UPDATE_COMPLETE');
     executeThrows(
       client,
-      Object.assign(new Error('Throttling'), { $metadata: { httpStatusCode: 400 } })
+      Object.assign(new Error('Throttling'), { $metadata: { httpStatusCode: 400, attempts: 1 } })
     );
     const err = await rejection(single(client));
     expect(client.names()).not.toContain('DescribeStacks');
@@ -472,6 +472,22 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
       'PutRolePolicy:RoleB',
     ]);
     expect(err.message).toContain('phase 2 (UPDATE) failed');
+  });
+
+  it('a 4xx after an SDK retry may follow an attempt that ran: waits for the stack first', async () => {
+    iam();
+    const client = cfn(() => 'UPDATE_ROLLBACK_COMPLETE');
+    // The first attempt executed the change set and lost its answer; the retry
+    // is refused because it is already executing.
+    executeThrows(
+      client,
+      Object.assign(new Error('InvalidChangeSetStatus'), {
+        $metadata: { httpStatusCode: 400, attempts: 2 },
+      })
+    );
+    await rejection(single(client));
+    const names = client.names();
+    expect(names[names.length - 1]).toBe('DescribeStacks');
   });
 
   it('an ExecuteChangeSet failing without an answer may have run: waits for the stack first', async () => {
@@ -860,6 +876,17 @@ describe('nested export: an interrupt puts the pre-deleted policies back (go-to-
     expect(err.message).toContain('The step in progress also failed: UPDATE changeset FAILED');
   });
 
+  it('an UPDATE of the last stack completing before the interrupt takes effect finishes the export', async () => {
+    iam();
+    waitStackUpdate.mockImplementation(async () => {
+      process.emit('SIGINT', 'SIGINT');
+      return { state: 'SUCCESS' };
+    });
+    await nested(cfn(() => 'UPDATE_COMPLETE', true));
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([]);
+    expect(infoLines()).toContain('Interrupted after the last phase 2 completed: finishing the export.');
+  });
+
   describe('in a tree with a child', () => {
     let dir: string;
     beforeEach(() => {
@@ -869,16 +896,24 @@ describe('nested export: an interrupt puts the pre-deleted policies back (go-to-
 
     it("a child's force-quit releases every lock of the tree", async () => {
       const releaseLock = vi.fn(async () => undefined);
+      // What the force-quit itself released: a real exit runs no `finally`
+      // after it, so the loop's own release of the child lock must not count.
+      let atExit: unknown[][] = [];
       iam((role) => {
         if (role === 'RoleC') {
           process.emit('SIGINT', 'SIGINT');
           process.emit('SIGINT', 'SIGINT');
+          atExit = releaseLock.mock.calls.map((c) => [...c]);
         }
       });
       await rejection(nested(cfn(() => 'IMPORT_COMPLETE', true), releaseLock, childTree(dir)));
       expect(exitSpy).toHaveBeenCalledWith(130);
-      expect(releaseLock).toHaveBeenCalledWith('Root~Child', 'us-east-1');
-      expect(releaseLock).toHaveBeenCalledWith('Root', 'us-east-1');
+      expect(atExit).toEqual(
+        expect.arrayContaining([
+          ['Root~Child', 'us-east-1'],
+          ['Root', 'us-east-1'],
+        ])
+      );
       expect(stderr).toContain('Removed or replaced so far: ChildPolicyName on role RoleC.');
     });
 
@@ -895,6 +930,9 @@ describe('nested export: an interrupt puts the pre-deleted policies back (go-to-
       );
       // The root's pre-delete never ran.
       expect(iamCalls().some((c) => c.endsWith(':RoleR'))).toBe(false);
+      // The root was never started, so no failed IMPORT is in question.
+      expect(err.message).toContain('exist for every stack IMPORTed before this one. ');
+      expect(err.message).not.toContain('a failed IMPORT can leave it behind');
     });
   });
 

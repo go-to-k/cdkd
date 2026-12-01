@@ -241,8 +241,10 @@ does not leave the policies deleted. cdkd says it is stopping, then:
 | While CloudFormation runs the phase-2 update | Stops watching it, but does not cancel it. Waits until the stack settles, then puts the policies back unless the update completed. |
 | After the phase-2 update completed | Puts nothing back: the policies are CloudFormation's. Finishes the export; in a nested-stack tree it stops before the next stack. |
 
-The message then says which policies it put back and prints the same
-recovery as a failed phase 2. cdkd exits with code 130.
+In the first two cases the message then says which policies it put back and
+prints the same recovery as a failed phase 2, and cdkd exits with code 130. A
+nested stack that stops before the next stack exits 130 too; an export that
+finishes exits 0.
 
 Press Ctrl-C a second time to quit at once. cdkd then puts nothing back. It
 prints the policies it had removed or replaced so far, how to check the stack's status,

@@ -152,7 +152,10 @@ export interface PerStackImportPhasesContext {
   cfnArnByCdkdName: Map<string, string>;
   uploadCleanups: Array<() => Promise<void>>;
   importedStacks: ImportedStackRecord[];
-  nestedResumeTail: (i: number, failed: 'phase1' | 'imported' | 'adopted' | 'phase2') => string;
+  nestedResumeTail: (
+    i: number,
+    failed: 'phase1' | 'not-started' | 'imported' | 'adopted' | 'phase2'
+  ) => string;
 }
 
 /**
@@ -773,7 +776,7 @@ export async function runPerStackImportPhases(
       throw new ExportInterruptedError(
         `Interrupted after phase 2 of cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
           `${quotedOrNotShown(plan.cfnName)}) completed; the export stopped before the next stack.\n` +
-          nestedResumeTail(i + 1, 'phase1')
+          nestedResumeTail(i + 1, 'not-started')
       );
     }
     if (watch?.interrupted()) {
