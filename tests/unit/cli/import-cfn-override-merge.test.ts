@@ -51,6 +51,7 @@ describe('mergeCfnDerivedOverrides', () => {
     expect(stats).toEqual({
       derived: 2,
       skippedNonImportable: 0,
+      skippedNotInTemplate: 0,
       skippedNestedStackRow: 0,
       overriddenByUser: 0,
     });
@@ -75,6 +76,28 @@ describe('mergeCfnDerivedOverrides', () => {
     expect(overrides.has('CDKMetadata')).toBe(false);
     expect(stats.derived).toBe(1);
     expect(stats.skippedNonImportable).toBe(1);
+  });
+
+  it('counts a row the template no longer declares apart from a non-importable one (go-to-k/cdkd#7402)', () => {
+    const overrides = new Map<string, string>();
+    const stats = mergeCfnDerivedOverrides({
+      cfnMapping: new Map([
+        ['Bucket', 'my-bucket'],
+        ['CDKMetadata', 'AWS::CDK::Metadata'],
+        ['RemovedTopic', 'arn:aws:sns:us-east-1:111122223333:t'],
+      ]),
+      template: template({
+        Bucket: { Type: 'AWS::S3::Bucket' },
+        CDKMetadata: { Type: 'AWS::CDK::Metadata' },
+      }),
+      templateLogicalIds: new Set(['Bucket']),
+      overrides,
+    });
+
+    // Never seeded here: the typo check would refuse it; a migration adopts it apart.
+    expect(overrides.has('RemovedTopic')).toBe(false);
+    expect(stats.skippedNonImportable).toBe(1);
+    expect(stats.skippedNotInTemplate).toBe(1);
   });
 
   it('drops nested-stack rows so the AWS child ARN never overwrites the synth ARN', () => {
@@ -110,6 +133,7 @@ describe('mergeCfnDerivedOverrides', () => {
     expect(stats).toEqual({
       derived: 0,
       skippedNonImportable: 0,
+      skippedNotInTemplate: 0,
       skippedNestedStackRow: 0,
       overriddenByUser: 1,
     });
@@ -133,6 +157,7 @@ describe('formatCfnOverrideMergeDetail', () => {
       formatCfnOverrideMergeDetail({
         derived: 3,
         skippedNonImportable: 0,
+        skippedNotInTemplate: 0,
         skippedNestedStackRow: 0,
         overriddenByUser: 0,
       })
@@ -144,12 +169,13 @@ describe('formatCfnOverrideMergeDetail', () => {
       formatCfnOverrideMergeDetail({
         derived: 1,
         skippedNonImportable: 2,
+        skippedNotInTemplate: 5,
         skippedNestedStackRow: 3,
         overriddenByUser: 4,
       })
     ).toBe(
       ' (4 already overridden by --resource, 2 non-importable (e.g. CDKMetadata), ' +
-        '3 nested-stack row(s) handled separately)'
+        '5 not in the synthesized template, 3 nested-stack row(s) handled separately)'
     );
   });
 });

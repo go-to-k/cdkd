@@ -1085,6 +1085,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'asks whether a mask sits OUTSIDE the noEchoLeaves coordinates, which no provenance field answers',
   },
+  'src/cli/commands/import/deployed-only.ts#idReadsSecret#valueMentionsDynamicReference(properties)': {
+    count: 1,
+    why: 'a CloudFormation deployed template row, not a record: no provenance field is in hand (go-to-k/cdkd#7402)',
+  },
   "src/cli/commands/export/phase1-references.ts#ownPositionRefusal#mentionsDynamicReference(JSON.stringify(templateProperty) ?? '')": {
     count: 1,
     why: 'go-to-k/cdkd#7445: the TEMPLATE property, not a record; a hit REFUSES writing the recorded value into the phase-1 template, after the provenance answer (recordedSecrecyOf) already ran',

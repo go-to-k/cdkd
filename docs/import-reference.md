@@ -115,6 +115,11 @@ Summary: 1 imported, 0 not found, 0 unsupported, 1 out of scope, 0 failed
 | `-` | out of scope | You listed other resources and not this one. Add it, or pass `--auto`. |
 | `✗` | failed | Looking the resource up or verifying it raised an error. The row gives the reason. |
 
+A `--migrate-from-cloudformation` run also lists each resource your code
+removed after the last `cdk deploy`, with a note saying what the next deploy
+does with it; see
+[A resource your code removed after the last `cdk deploy`](import.md#a-resource-your-code-removed-after-the-last-cdk-deploy).
+
 A physical id whose name the template takes from a secret, such as a
 `RoleName` that is a `{{resolve:secretsmanager:...}}` reference, prints as
 `***` in the plan, inside an ARN or URL too. The state record keeps the real

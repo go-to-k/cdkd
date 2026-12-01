@@ -141,7 +141,8 @@ cdkd import MyStack --migrate-from-cloudformation LegacyCfnStackName --yes
 2. cdkd reads the template CloudFormation last deployed with `GetTemplate`,
    and takes each resource's properties from it (see
    [Code you changed after the last `cdk deploy`](#code-you-changed-after-the-last-cdk-deploy)).
-   It adopts each resource by its physical id.
+   It adopts each resource by its physical id, including one your code
+   removed after that deploy.
 3. cdkd updates the CloudFormation stack so that every resource has
    `DeletionPolicy: Retain` and `UpdateReplacePolicy: Retain`.
 4. When that update completed, cdkd reads the ids again. If a root resource's
@@ -192,6 +193,58 @@ resource in AWS with your template before you rely on the record.
 
 A resource your code added after the last deploy has nothing in the deployed
 template, so it records your current properties, as before.
+
+A nested stack row records its deployed `TemplateURL` too. When your code
+changed the nested stack after the last deploy, the row shows as an update in
+the next `cdkd diff`, and `cdkd deploy` runs the nested stack, as the next
+`cdk deploy` would have. Pass `--recursive` to `cdkd diff` to see the nested
+stack's own changes.
+
+#### A resource your code removed after the last `cdk deploy`
+
+The CloudFormation stack still holds such a resource, and the next `cdk deploy`
+would have deleted it. The migration adopts it too, from the deployed
+template: its properties, `DependsOn`, `DeletionPolicy` and
+`UpdateReplacePolicy` as last deployed, read before cdkd adds its Retain
+policies (a nested stack's too). The import plan marks it:
+
+```text
+  ✓ OldTopic (AWS::SNS::Topic) (arn:aws:sns:...:old) — removed from the code after the last 'cdk deploy': the next 'cdkd deploy' deletes it
+```
+
+| Its deployed `DeletionPolicy` | Next `cdkd diff` | Next `cdkd deploy` |
+| --- | --- | --- |
+| None, `Delete` or `Snapshot` | `[-]` | Deletes it from AWS |
+| `Retain` or `RetainExceptOnCreate` | `[-] ... [orphan: its DeletionPolicy keeps it in AWS]` | Removes it from state and keeps it in AWS |
+
+A resource whose deployed properties referenced it records those properties
+too, so the deploy updates that resource before it deletes the removed one.
+
+cdkd cannot adopt such a resource when its deployed properties cannot be
+resolved against your current template (the cases in the table above), when
+its type cannot be imported, or when its import fails. The same applies to one
+whose deployed properties reference such a resource. cdkd then warns before
+the confirmation, naming the resource, its type and its physical id (`***` when
+its name is read from a dynamic reference or a `NoEcho` parameter); a nested
+stack's are warned when that nested stack is written, after the confirmation.
+If you continue, it stays in AWS and neither tool manages it. The last line of
+the run then says how many resources were left that way instead of claiming
+that cdkd manages every resource.
+
+When your code renamed a resource, or moved it between the stack and a nested
+stack, and the import finds the same AWS resource under the new logical ID
+(with `--resource`, or by its name), cdkd records it once, under the new ID,
+and the next deploy does not delete it. If the record written first cannot be
+corrected, the run fails before it deletes the CloudFormation stack and names
+the record to remove with `cdkd state orphan`.
+
+A re-run (`--force`) over a stack an earlier run already gave the Retain
+policies cannot tell those from yours. Such a resource records `Retain`, so the
+next deploy keeps it in AWS and drops it from state, and cdkd warns, naming it:
+delete it yourself if its own `DeletionPolicy` would have deleted it.
+
+The plain `cdkd import --dry-run` preview does not list such a resource: only
+the migration adopts it.
 
 The deployed template holds only each resource's own tags; CloudFormation added
 the stack's tags to the resources. State records each taggable resource with

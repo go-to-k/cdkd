@@ -1115,6 +1115,7 @@
         "destroy-nested-cross-region",
         "export-nested-stack",
         "generated-name-lifecycle",
+        "import-migrate-removed-resource",
         "import-nested-stack",
         "list-parameters",
         "local-aws-emulator",
@@ -1154,6 +1155,9 @@
           "literal"
         ],
         "generated-name-lifecycle": [
+          "literal"
+        ],
+        "import-migrate-removed-resource": [
           "literal"
         ],
         "import-nested-stack": [
@@ -11044,6 +11048,7 @@
       "integs": [
         "composite-stack",
         "drift-sns-sibling-subscription",
+        "import-migrate-removed-resource",
         "noecho-named-producer",
         "replace-resource-flag",
         "replaced-queue-topic-failed-rollback",
@@ -11061,6 +11066,9 @@
         ],
         "drift-sns-sibling-subscription": [
           "l1",
+          "literal"
+        ],
+        "import-migrate-removed-resource": [
           "literal"
         ],
         "noecho-named-producer": [
@@ -11126,6 +11134,7 @@
         "getatt-cloudtrail-appsync",
         "iam-propagation-stress",
         "import-attribute-readback",
+        "import-migrate-removed-resource",
         "importvalue-chain",
         "intrinsics-torture",
         "intrinsics-torture-2",
@@ -11251,6 +11260,10 @@
           "l2"
         ],
         "import-attribute-readback": [
+          "l2",
+          "literal"
+        ],
+        "import-migrate-removed-resource": [
           "l2",
           "literal"
         ],
@@ -11525,6 +11538,7 @@
         "held-key-rename",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
+        "import-migrate-removed-resource",
         "import-retain-destroy",
         "intrinsics-torture",
         "iot-topic-rule-role",
@@ -11763,6 +11777,10 @@
         "iam-role-policies-drift-clean": [
           "l1",
           "l2"
+        ],
+        "import-migrate-removed-resource": [
+          "l2",
+          "literal"
         ],
         "import-retain-destroy": [
           "l1"
@@ -12008,6 +12026,7 @@
         "cross-stack-secret-import",
         "drift-verbatim-readback",
         "iam-propagation-stress",
+        "import-migrate-removed-resource",
         "local-aws-emulator",
         "migrate-from-cfn",
         "replaced-queue-topic-failed-rollback",
@@ -12024,6 +12043,9 @@
           "literal"
         ],
         "iam-propagation-stress": [
+          "literal"
+        ],
+        "import-migrate-removed-resource": [
           "literal"
         ],
         "local-aws-emulator": [

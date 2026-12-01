@@ -1063,7 +1063,7 @@ describe('cdkd import', () => {
     }
   });
 
-  it("records a nested child's properties from the CHILD's deployed template, and the parent's nested row from the synthesized one (#6840)", async () => {
+  it("records a nested child's properties from the CHILD's deployed template, and the parent's nested row from the parent's (#6840, #7402)", async () => {
     const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-'));
     try {
       const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
@@ -1143,7 +1143,9 @@ describe('cdkd import', () => {
       ][];
       const parent = saves.find((c) => c[0] === 'P')!;
       const child = saves.find((c) => c[0] === 'P~Child')!;
-      expect(parent[2].resources['Child']!.properties['TemplateURL']).toBe('synth-url');
+      // go-to-k/cdkd#7402: the deployed location, so a child the code changed
+      // since is an UPDATE the next deploy runs (as the next cdk deploy would).
+      expect(parent[2].resources['Child']!.properties['TemplateURL']).toBe('deployed-url');
       expect(child[2].resources['ChildPolicy']!.properties['Description']).toBe('deployed');
       // The child's dispatch reads the deployed definition too.
       const childCall = childImport.mock.calls.find((c) => c[0].logicalId === 'ChildPolicy');
@@ -1156,6 +1158,511 @@ describe('cdkd import', () => {
     } finally {
       rmSync(tmpdirPath, { recursive: true, force: true });
     }
+  });
+
+  it("adopts a nested child's resource only the CHILD's deployed template declares, and counts one it cannot (#7402)", async () => {
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-deployed-only-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({ Resources: { ChildQueue: { Type: 'AWS::SQS::Queue' } } })
+      );
+      const tmpl = template({
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'u' } },
+      });
+      mockSynthesize.mockResolvedValue({
+        stacks: [{ ...stackInfo('P', tmpl), nestedTemplates: { Child: childTemplatePath } }],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      const childImport = vi.fn(async (input: { logicalId: string; knownPhysicalId?: string }) => ({
+        physicalId: input.knownPhysicalId ?? input.logicalId,
+        attributes: {},
+      }));
+      mockGetProvider.mockReturnValue({ import: childImport });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([
+                ['ChildQueue', 'https://sqs/q'],
+                ['RemovedTopic', 'arn:aws:sns:us-east-1:123:removed'],
+                ['RemovedImports', 'arn:aws:sns:us-east-1:123:imports'],
+              ]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? {
+              Resources: {
+                ChildQueue: { Type: 'AWS::SQS::Queue' },
+                RemovedTopic: {
+                  Type: 'AWS::SNS::Topic',
+                  Properties: { DisplayName: 'd' },
+                  DeletionPolicy: 'Retain',
+                },
+                RemovedImports: {
+                  Type: 'AWS::SNS::Topic',
+                  Properties: { DisplayName: { 'Fn::ImportValue': 'x' } },
+                },
+              },
+            }
+          : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+      );
+
+      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      const saves = mockSaveState.mock.calls as unknown as [
+        string,
+        string,
+        { resources: Record<string, Record<string, unknown>> },
+      ][];
+      const child = saves.find((c) => c[0] === 'P~Child')!;
+      expect(Object.keys(child[2].resources).sort()).toEqual(['ChildQueue', 'RemovedTopic']);
+      expect(child[2].resources['RemovedTopic']).toMatchObject({
+        physicalId: 'arn:aws:sns:us-east-1:123:removed',
+        properties: { DisplayName: 'd' },
+        deletionPolicy: 'Retain',
+      });
+      const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(warned).toContain(
+        'RemovedImports (AWS::SNS::Topic, arn:aws:sns:us-east-1:123:imports) in P~Child was removed from the code'
+      );
+      expect(mockDeleteRetiredStack).toHaveBeenCalledWith('P', expect.anything(), 1);
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
+  it("records a nested child's removed resource with the policy it had BEFORE cdkd's Retain update (#7402)", async () => {
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-pre-retain-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(childTemplatePath, JSON.stringify({ Resources: { Q: { Type: 'AWS::SQS::Queue' } } }));
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo('P', template({ Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} } })),
+            nestedTemplates: { Child: childTemplatePath },
+          },
+        ],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+          physicalId: input.knownPhysicalId ?? 'none',
+          attributes: {},
+        })),
+      });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([
+                ['Q', 'q'],
+                ['Gone', 'arn:gone'],
+              ]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      // A read after the Retain update sees cdkd's injected policies.
+      let injected = false;
+      mockPrepareRetirement.mockImplementation(async () => {
+        injected = true;
+        return { outcome: 'ready', templateUpdated: false };
+      });
+      const policies = (): Record<string, string> =>
+        injected ? { DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' } : {};
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? {
+              Resources: {
+                Q: { Type: 'AWS::SQS::Queue', ...policies() },
+                Gone: { Type: 'AWS::SNS::Topic', ...policies() },
+              },
+            }
+          : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+      );
+
+      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      const child = (
+        mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, Record<string, unknown>> }][]
+      ).find((c) => c[0] === 'P~Child')!;
+      expect(child[2].resources['Gone']).toMatchObject({ physicalId: 'arn:gone' });
+      expect(child[2].resources['Gone']!['deletionPolicy']).toBeUndefined();
+      const childRead = mockReadDeployedTemplate.mock.calls.findIndex((c) => c[1] === childArn);
+      expect(mockReadDeployedTemplate.mock.invocationCallOrder[childRead]!).toBeLessThan(
+        mockPrepareRetirement.mock.invocationCallOrder[0]!
+      );
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
+  it("records no dependency of a nested child's removed resource on a template row that failed (#7402)", async () => {
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-failed-dep-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(childTemplatePath, JSON.stringify({ Resources: { Q: { Type: 'AWS::SQS::Queue' } } }));
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo('P', template({ Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} } })),
+            nestedTemplates: { Child: childTemplatePath },
+          },
+        ],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { logicalId: string; knownPhysicalId?: string }) => {
+          if (input.logicalId === 'Q') throw new Error('AccessDenied');
+          return { physicalId: input.knownPhysicalId ?? 'none', attributes: {} };
+        }),
+      });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([
+                ['Q', 'q'],
+                ['Gone', 'arn:gone'],
+              ]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? {
+              Resources: {
+                Q: { Type: 'AWS::SQS::Queue' },
+                Gone: { Type: 'AWS::SNS::Topic', DependsOn: ['Q'] },
+              },
+            }
+          : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+      );
+
+      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      const child = (
+        mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, Record<string, unknown>> }][]
+      ).find((c) => c[0] === 'P~Child')!;
+      expect(child[2].resources['Gone']).toMatchObject({ dependencies: [] });
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
+  it("records a nested child's RENAMED resource once, under the new id (#7402)", async () => {
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-renamed-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({ Resources: { NewQ: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q' } } } })
+      );
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo('P', template({ Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} } })),
+            nestedTemplates: { Child: childTemplatePath },
+          },
+        ],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      // NewQ has no CloudFormation id: the provider finds it by its name.
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+          physicalId: input.knownPhysicalId ?? 'https://sqs/q',
+          attributes: {},
+        })),
+      });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            { stackName: childArn, physicalId: childArn, resources: new Map([['OldQ', 'https://sqs/q']]), nested: new Map() },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? { Resources: { OldQ: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q' } } } }
+          : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+      );
+
+      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      const child = (mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, unknown> }][]).find(
+        (c) => c[0] === 'P~Child'
+      )!;
+      expect(Object.keys(child[2].resources)).toEqual(['NewQ']);
+      expect(mockDeleteRetiredStack).toHaveBeenCalledWith('P', expect.anything(), 0);
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a nested child's kept resource on its SYNTHESIZED properties when the removed one it referenced failed to import (#7402)", async () => {
+    const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-nested-failed-ref-'));
+    try {
+      const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({ Resources: { Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: 'arn:new' } } } })
+      );
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo('P', template({ Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} } })),
+            nestedTemplates: { Child: childTemplatePath },
+          },
+        ],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { logicalId: string; knownPhysicalId?: string }) => {
+          if (input.logicalId === 'OldTopic') throw new Error('AccessDenied');
+          return { physicalId: input.knownPhysicalId ?? 'none', attributes: {} };
+        }),
+      });
+      const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([
+                ['Sub', 'sub-phys'],
+                ['OldTopic', 'arn:old'],
+              ]),
+              nested: new Map(),
+            },
+          ],
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? {
+              Resources: {
+                Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: { Ref: 'OldTopic' } } },
+                OldTopic: { Type: 'AWS::SNS::Topic' },
+              },
+            }
+          : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+      );
+
+      await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+      const child = (
+        mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, Record<string, unknown>> }][]
+      ).find((c) => c[0] === 'P~Child')!;
+      expect(Object.keys(child[2].resources)).toEqual(['Sub']);
+      expect(child[2].resources['Sub']).toMatchObject({ properties: { TopicArn: 'arn:new' }, dependencies: [] });
+      expect(mockDeleteRetiredStack).toHaveBeenCalledWith('P', expect.anything(), 1);
+    } finally {
+      rmSync(tmpdirPath, { recursive: true, force: true });
+    }
+  });
+
+  describe('a resource the code MOVED between the root and a nested stack (#7402)', () => {
+    const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+    const brokenArn = 'arn:aws:cloudformation:us-east-1:123:stack/Broken/uuid';
+    function setupMove(dir: string, from: 'root' | 'child', brokenSecondChild = false): void {
+      const childTemplatePath = join(dir, 'Child.nested.template.json');
+      // Never written: the walk stops reading it, after Child was saved.
+      const brokenTemplatePath = join(dir, 'Broken.nested.template.json');
+      const bucket = { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'data' } };
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({ Resources: from === 'root' ? { NewBucket: bucket } : {} })
+      );
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo(
+              'P',
+              template({
+                Child: { Type: 'AWS::CloudFormation::Stack', Properties: {} },
+                ...(brokenSecondChild ? { Broken: { Type: 'AWS::CloudFormation::Stack', Properties: {} } } : {}),
+                ...(from === 'child' ? { NewBucket: bucket } : {}),
+              })
+            ),
+            nestedTemplates: { Child: childTemplatePath, Broken: brokenTemplatePath },
+          },
+        ],
+      });
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      // The new row has no CloudFormation id: the provider finds it by its name.
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+          physicalId: input.knownPhysicalId ?? 'data',
+          attributes: {},
+        })),
+      });
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([
+          ['Child', childArn],
+          ...(brokenSecondChild ? ([['Broken', brokenArn]] as [string, string][]) : []),
+          ...(from === 'root' ? ([['OldBucket', 'data']] as [string, string][]) : []),
+        ]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map(from === 'child' ? [['OldBucket', 'data']] : []),
+              nested: new Map(),
+            },
+          ],
+          ...(brokenSecondChild
+            ? ([
+                [
+                  'Broken',
+                  { stackName: brokenArn, physicalId: brokenArn, resources: new Map(), nested: new Map() },
+                ],
+              ] as [string, CfnStackResourceTree][])
+            : []),
+        ]),
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) => {
+        if (args[1] === brokenArn) return { Resources: {} };
+        return args[1] === childArn
+          ? { Resources: from === 'child' ? { OldBucket: bucket } : {} }
+          : {
+              Resources: {
+                Child: { Type: 'AWS::CloudFormation::Stack' },
+                ...(brokenSecondChild ? { Broken: { Type: 'AWS::CloudFormation::Stack' } } : {}),
+                ...(from === 'root' ? { OldBucket: bucket } : {}),
+              },
+            };
+      });
+      // A re-read of a record returns what was last saved for it.
+      mockGetState.mockImplementation(async (stack: string) => {
+        const last = [...mockSaveState.mock.calls].reverse().find((c) => (c as unknown[])[0] === stack);
+        return last ? { state: (last as unknown[])[2], etag: '"e1"' } : null;
+      });
+    }
+    const lastSaved = (stack: string): Record<string, unknown> =>
+      (
+        [...mockSaveState.mock.calls].reverse().find((c) => (c as unknown[])[0] === stack) as unknown as [
+          string,
+          string,
+          { resources: Record<string, unknown> },
+        ]
+      )[2].resources;
+
+    it('drops the root\'s removal record once the nested stack records the same resource', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-move-root-'));
+      try {
+        setupMove(dir, 'root');
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        expect(Object.keys(lastSaved('P~Child'))).toEqual(['NewBucket']);
+        // Written first with it, then re-saved without it, under the run's lock.
+        expect(Object.keys(lastSaved('P'))).toEqual(['Child']);
+        const rootSaves = mockSaveState.mock.calls.filter((c) => (c as unknown[])[0] === 'P');
+        expect(rootSaves).toHaveLength(2);
+        expect((rootSaves[1] as unknown[])[3]).toEqual({ expectedEtag: '"e1"' });
+        expect(infoSpy.mock.calls.flat().join('\n')).toContain(
+          'OldBucket (AWS::S3::Bucket) in P, which the code removed, is the same AWS resource as NewBucket in P~Child'
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('fails the run, and never deletes the CloudFormation stack, when the duplicate record cannot be dropped', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-move-fail-'));
+      try {
+        setupMove(dir, 'root');
+        let rootSaves = 0;
+        mockSaveState.mockImplementation(async (...args: unknown[]) => {
+          if (args[0] === 'P' && ++rootSaves === 2) throw new Error('PreconditionFailed');
+          return '"new-etag"';
+        });
+        await expect(
+          runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
+        ).rejects.toThrow();
+        const printed = errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
+        expect(printed).toContain('could not be dropped although another stack records the same AWS resource (P OldBucket');
+        expect(printed).toContain('CloudFormation stack was NOT deleted');
+        expect(mockDeleteRetiredStack).not.toHaveBeenCalled();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('still drops it when a LATER nested stack stops the walk', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-move-broken-'));
+      try {
+        setupMove(dir, 'root', true);
+        await expect(
+          runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
+        ).rejects.toThrow();
+        expect(Object.keys(lastSaved('P~Child'))).toEqual(['NewBucket']);
+        expect(Object.keys(lastSaved('P')).sort()).toEqual(['Broken', 'Child']);
+        expect(mockDeleteRetiredStack).not.toHaveBeenCalled();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('never records the nested stack\'s removed row when the root records the same resource', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-move-child-'));
+      try {
+        setupMove(dir, 'child');
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        expect(Object.keys(lastSaved('P')).sort()).toEqual(['Child', 'NewBucket']);
+        expect(Object.keys(lastSaved('P~Child'))).toEqual([]);
+        // Never written with it: no rewrite after the walk is needed.
+        expect(mockSaveState.mock.calls.filter((c) => (c as unknown[])[0] === 'P~Child')).toHaveLength(1);
+        expect(infoSpy.mock.calls.flat().join('\n')).toContain(
+          'OldBucket (AWS::S3::Bucket) in P~Child, which the code removed, is the same AWS resource as NewBucket in P'
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   it("refuses a nested child whose deployed template cannot be read, before its save and the DeleteStack (#6840)", async () => {
@@ -1210,10 +1717,13 @@ describe('cdkd import', () => {
         runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
       ).rejects.toThrow();
 
+      // go-to-k/cdkd#7402: read before the Retain update, so nothing is written.
       const printed = errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
-      expect(printed).toContain('child read failed. cdkd state for nested stack P~Child was not written');
-      const saved = mockSaveState.mock.calls.map((c) => (c as unknown[])[0]);
-      expect(saved).toEqual(['P']);
+      expect(printed).toContain(
+        'child read failed. cdkd state was not written and the CloudFormation stack was not changed.'
+      );
+      expect(mockSaveState).not.toHaveBeenCalled();
+      expect(mockPrepareRetirement).not.toHaveBeenCalled();
       expect(mockDeleteRetiredStack).not.toHaveBeenCalled();
     } finally {
       rmSync(tmpdirPath, { recursive: true, force: true });
@@ -5928,7 +6438,390 @@ describe('cdkd import', () => {
       expect(importOrder).toBeLessThan(prepareOrder);
       expect(prepareOrder).toBeLessThan(saveOrder);
       expect(saveOrder).toBeLessThan(deleteOrder);
-      expect(mockDeleteRetiredStack).toHaveBeenCalledWith('S', expect.anything());
+      // Nothing was left unmanaged, so the closing line claims every resource.
+      expect(mockDeleteRetiredStack).toHaveBeenCalledWith('S', expect.anything(), 0);
+    });
+
+    // go-to-k/cdkd#7402: a resource the code removed after the last
+    // `cdk deploy` is adopted with its DEPLOYED definition, so the next
+    // `cdkd deploy` deletes it, as the next `cdk deploy` would have.
+    describe('adopts a resource only the deployed template declares (#7402)', () => {
+      const synthTemplate = template({
+        MyBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'b-new' } },
+        CDKMetadata: { Type: 'AWS::CDK::Metadata' },
+      });
+      const deployedTemplate = (extra: CloudFormationTemplate['Resources']): CloudFormationTemplate =>
+        template({
+          MyBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'b-new' } },
+          CDKMetadata: { Type: 'AWS::CDK::Metadata' },
+          ...extra,
+        });
+      const removedTopic = {
+        Type: 'AWS::SNS::Topic',
+        Properties: { DisplayName: { 'Fn::Join': ['-', [{ Ref: 'MyBucket' }, 'topic']] } },
+        DependsOn: ['MyBucket'],
+        Metadata: { 'aws:cdk:path': 'S/RemovedTopic/Resource' },
+      };
+      const keptQueue = {
+        Type: 'AWS::SQS::Queue',
+        Properties: { DelaySeconds: 5 },
+        DeletionPolicy: 'Retain',
+        UpdateReplacePolicy: 'Retain',
+      };
+      let importSpy: ReturnType<typeof vi.fn>;
+      function setup(
+        extraIds: [string, string][],
+        importResult: (logicalId: string) => unknown = (logicalId) => ({
+          physicalId: logicalId === 'MyBucket' ? 'b-new' : `phys-${logicalId}`,
+          attributes: {},
+        })
+      ): void {
+        mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', synthTemplate)] });
+        mockHasProvider.mockImplementation((t: string) => t !== 'AWS::Some::Thing');
+        importSpy = vi.fn(async (input: { logicalId: string }) => importResult(input.logicalId));
+        mockGetProvider.mockReturnValue({ import: importSpy });
+        mockGetCfnResourceTree.mockResolvedValue({
+          stackName: 'S',
+          physicalId: 'S',
+          resources: new Map([['MyBucket', 'b-new'], ['CDKMetadata', 'meta'], ...extraIds]),
+          nested: new Map(),
+        });
+      }
+      function saved(): Record<string, Record<string, unknown>> {
+        const [, , state] = mockSaveState.mock.calls[0] as unknown as [
+          string,
+          string,
+          { resources: Record<string, Record<string, unknown>> },
+        ];
+        return state.resources;
+      }
+
+      it('records it with its deployed properties, dependencies and policies, and names it in the plan', async () => {
+        setup([
+          ['RemovedTopic', 'arn:aws:sns:us-east-1:123456789012:removed'],
+          ['KeptQueue', 'https://sqs.us-east-1.amazonaws.com/123456789012/kept'],
+        ]);
+        mockReadDeployedTemplate.mockResolvedValue(
+          deployedTemplate({ RemovedTopic: removedTopic, KeptQueue: keptQueue } as never)
+        );
+
+        const mappingDir = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-mapping-'));
+        const mappingFile = join(mappingDir, 'mapping.json');
+        try {
+          await runImport([
+            'import',
+            '--app',
+            'x',
+            '--yes',
+            '--migrate-from-cloudformation',
+            '--record-resource-mapping',
+            mappingFile,
+          ]);
+          // Replayed through `--resource-mapping`, which refuses an id the
+          // synthesized template does not declare: the removed ones stay out.
+          expect(JSON.parse(readFileSync(mappingFile, 'utf-8'))).toEqual({ MyBucket: 'b-new' });
+        } finally {
+          rmSync(mappingDir, { recursive: true, force: true });
+        }
+
+        const resources = saved();
+        expect(Object.keys(resources).sort()).toEqual(['KeptQueue', 'MyBucket', 'RemovedTopic']);
+        expect(resources['RemovedTopic']).toMatchObject({
+          physicalId: 'phys-RemovedTopic',
+          resourceType: 'AWS::SNS::Topic',
+          // Resolved against state, as any other imported record's.
+          properties: { DisplayName: 'b-new-topic' },
+          dependencies: ['MyBucket'],
+          constructPath: 'S/RemovedTopic/Resource',
+        });
+        expect(resources['RemovedTopic']!['deletionPolicy']).toBeUndefined();
+        // The DEPLOYED policies, never the Retain the retirement injects.
+        expect(resources['KeptQueue']).toMatchObject({
+          properties: { DelaySeconds: 5 },
+          deletionPolicy: 'Retain',
+          updateReplacePolicy: 'Retain',
+        });
+        // Imported by CloudFormation's id, from its deployed definition.
+        const topicCall = importSpy.mock.calls.find(
+          (c) => (c[0] as { logicalId: string }).logicalId === 'RemovedTopic'
+        )![0] as { knownPhysicalId?: string; knownPhysicalIdFromCloudFormation?: boolean };
+        expect(topicCall.knownPhysicalId).toBe('arn:aws:sns:us-east-1:123456789012:removed');
+        expect(topicCall.knownPhysicalIdFromCloudFormation).toBe(true);
+
+        const info = infoSpy.mock.calls.map((c) => String(c[0]));
+        expect(info.find((l) => l.includes('RemovedTopic (AWS::SNS::Topic)'))).toContain(
+          "removed from the code after the last 'cdk deploy': the next 'cdkd deploy' deletes it"
+        );
+        expect(info.find((l) => l.includes('KeptQueue (AWS::SQS::Queue)'))).toContain(
+          'its DeletionPolicy keeps it in AWS'
+        );
+        expect(info.find((l) => l.startsWith('Summary:'))).toContain(
+          '3 imported (2 of them removed from the code'
+        );
+        expect(info.join('\n')).toContain('2 not in the synthesized template');
+        expect(warnSpy.mock.calls.flat().join(' ')).not.toContain('was removed from the code');
+        expect(mockDeleteRetiredStack).toHaveBeenCalledWith('S', expect.anything(), 0);
+        // The policies recorded are the ones read BEFORE cdkd's Retain update.
+        expect(mockReadDeployedTemplate.mock.invocationCallOrder[0]!).toBeLessThan(
+          mockPrepareRetirement.mock.invocationCallOrder[0]!
+        );
+      });
+
+      it('records no dependency on a template row that failed to import', async () => {
+        setup([['RemovedTopic', 'arn:aws:sns:us-east-1:123456789012:removed']], (logicalId) => {
+          if (logicalId === 'MyBucket') throw new Error('AccessDenied');
+          return { physicalId: `phys-${logicalId}`, attributes: {} };
+        });
+        mockReadDeployedTemplate.mockResolvedValue(
+          deployedTemplate({
+            RemovedTopic: { Type: 'AWS::SNS::Topic', Properties: {}, DependsOn: ['MyBucket'] },
+          } as never)
+        );
+
+        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+        expect(saved()['RemovedTopic']).toMatchObject({ dependencies: [] });
+      });
+
+      it('does not count a template row CloudFormation never held as left unmanaged', async () => {
+        setup([]);
+        mockSynthesize.mockResolvedValue({
+          stacks: [
+            stackInfo(
+              'S',
+              template({
+                MyBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'b-new' } },
+                // Added after the last cdk deploy: nothing in AWS is CloudFormation's for it.
+                AddedQueue: { Type: 'AWS::SQS::Queue' },
+              })
+            ),
+          ],
+        });
+        importSpy.mockImplementation(async (input: { logicalId: string }) =>
+          input.logicalId === 'MyBucket' ? { physicalId: 'b-new', attributes: {} } : null
+        );
+        mockReadDeployedTemplate.mockResolvedValue(deployedTemplate({}));
+
+        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+        expect(mockDeleteRetiredStack).toHaveBeenCalledWith('S', expect.anything(), 0);
+      });
+
+      it('names each one it cannot adopt BEFORE the confirmation, and the retire line counts them', async () => {
+        setup(
+          [
+            ['ImportsValue', 'arn:aws:sns:us-east-1:123456789012:imports'],
+            ['Unsupported', 'thing-1'],
+            ['FailsImport', 'arn:aws:sns:us-east-1:123456789012:fails'],
+          ],
+          (logicalId) => {
+            if (logicalId === 'FailsImport') throw new Error('AccessDenied');
+            return { physicalId: logicalId === 'MyBucket' ? 'b-new' : `phys-${logicalId}`, attributes: {} };
+          }
+        );
+        mockReadDeployedTemplate.mockResolvedValue(
+          deployedTemplate({
+            ImportsValue: {
+              Type: 'AWS::SNS::Topic',
+              Properties: { DisplayName: { 'Fn::ImportValue': 'Other:Name' } },
+            },
+            Unsupported: { Type: 'AWS::Some::Thing' },
+            FailsImport: { Type: 'AWS::SNS::Topic' },
+          } as never)
+        );
+        readlineQuestion.mockResolvedValue('y');
+
+        await runImport(['import', '--app', 'x', '--migrate-from-cloudformation']);
+
+        const warnLines = warnSpy.mock.calls.map((c) => String(c[0]));
+        const named = warnLines.filter((l) => l.includes('was removed from the code'));
+        expect(named).toHaveLength(3);
+        expect(named.find((l) => l.includes('ImportsValue'))).toContain(
+          'ImportsValue (AWS::SNS::Topic, arn:aws:sns:us-east-1:123456789012:imports)'
+        );
+        expect(named.find((l) => l.includes('Unsupported'))).toContain('thing-1');
+        expect(named.find((l) => l.includes('FailsImport'))).toContain('its import failed');
+        // Before the prompt, so the operator can still say no.
+        const lastNamedWarn = Math.max(
+          ...warnSpy.mock.calls
+            .map((c, i) => [String(c[0]), warnSpy.mock.invocationCallOrder[i]!] as const)
+            .filter(([l]) => l.includes('was removed from the code'))
+            .map(([, order]) => order)
+        );
+        expect(lastNamedWarn).toBeLessThan(readlineQuestion.mock.invocationCallOrder[0]!);
+        expect(Object.keys(saved())).toEqual(['MyBucket']);
+        // No template row was lost, so the template-row warning stays quiet.
+        expect(warnLines.join('\n')).not.toContain('template resource(s) were NOT imported');
+        expect(mockDeleteRetiredStack).toHaveBeenCalledWith('S', expect.anything(), 3);
+      });
+
+      it('records the DEPLOYED properties of a kept resource that referenced the removed one', async () => {
+        mockSynthesize.mockResolvedValue({
+          stacks: [
+            stackInfo(
+              'S',
+              template({
+                Sub: {
+                  Type: 'AWS::SNS::Subscription',
+                  Properties: { TopicArn: 'arn:new', Protocol: 'email', Endpoint: 'a@example.com' },
+                },
+              })
+            ),
+          ],
+        });
+        mockHasProvider.mockReturnValue(true);
+        mockGetProvider.mockReturnValue({
+          import: vi.fn(async (input: { logicalId: string }) => ({
+            physicalId: input.logicalId === 'OldTopic' ? 'arn:old' : 'sub-phys',
+            attributes: {},
+          })),
+        });
+        mockGetCfnResourceTree.mockResolvedValue({
+          stackName: 'S',
+          physicalId: 'S',
+          resources: new Map([
+            ['Sub', 'sub-phys'],
+            ['OldTopic', 'arn:old'],
+          ]),
+          nested: new Map(),
+        });
+        mockReadDeployedTemplate.mockResolvedValue(
+          template({
+            Sub: {
+              Type: 'AWS::SNS::Subscription',
+              Properties: { TopicArn: { Ref: 'OldTopic' }, Protocol: 'email', Endpoint: 'a@example.com' },
+            },
+            OldTopic: { Type: 'AWS::SNS::Topic' },
+          })
+        );
+
+        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+        const resources = saved();
+        // The next diff shows the subscription's change, and its record
+        // depends on the topic, so the deploy deletes the topic after it.
+        expect(resources['Sub']).toMatchObject({
+          properties: { TopicArn: 'arn:old' },
+          dependencies: ['OldTopic'],
+        });
+        expect(resources['OldTopic']).toMatchObject({ physicalId: 'arn:old' });
+        expect(warnSpy.mock.calls.flat().join(' ')).not.toContain('recorded with the synthesized');
+      });
+
+      it('records a RENAMED resource once, under the new id, so the next deploy does not delete it', async () => {
+        mockSynthesize.mockResolvedValue({
+          stacks: [
+            stackInfo(
+              'S',
+              template({ NewBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'data' } } })
+            ),
+          ],
+        });
+        mockHasProvider.mockReturnValue(true);
+        mockGetProvider.mockReturnValue({
+          import: vi.fn(async (input: { knownPhysicalId?: string }) => ({
+            physicalId: input.knownPhysicalId ?? 'none',
+            attributes: {},
+          })),
+        });
+        mockGetCfnResourceTree.mockResolvedValue({
+          stackName: 'S',
+          physicalId: 'S',
+          resources: new Map([['OldBucket', 'data']]),
+          nested: new Map(),
+        });
+        mockReadDeployedTemplate.mockResolvedValue(
+          template({ OldBucket: { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'data' } } })
+        );
+
+        await runImport([
+          'import',
+          '--app',
+          'x',
+          '--yes',
+          '--migrate-from-cloudformation',
+          '--resource',
+          'NewBucket=data',
+        ]);
+
+        expect(Object.keys(saved())).toEqual(['NewBucket']);
+        expect(infoSpy.mock.calls.flat().join('\n')).toContain(
+          'OldBucket (AWS::S3::Bucket) in S, which the code removed, is the same AWS resource as NewBucket'
+        );
+        expect(mockDeleteRetiredStack).toHaveBeenCalledWith('S', expect.anything(), 0);
+      });
+
+      it('keeps the SYNTHESIZED properties of a kept resource whose referenced removed one failed to import', async () => {
+        mockSynthesize.mockResolvedValue({
+          stacks: [
+            stackInfo(
+              'S',
+              template({
+                Sub: {
+                  Type: 'AWS::SNS::Subscription',
+                  Properties: { TopicArn: 'arn:new', Protocol: 'email', Endpoint: 'a@example.com' },
+                },
+              })
+            ),
+          ],
+        });
+        mockHasProvider.mockReturnValue(true);
+        mockGetProvider.mockReturnValue({
+          import: vi.fn(async (input: { logicalId: string }) => {
+            if (input.logicalId === 'OldTopic') throw new Error('AccessDenied');
+            return { physicalId: `${input.logicalId}-phys`, attributes: {} };
+          }),
+        });
+        mockGetCfnResourceTree.mockResolvedValue({
+          stackName: 'S',
+          physicalId: 'S',
+          resources: new Map([
+            ['Sub', 'sub-phys'],
+            ['OldTopic', 'arn:old'],
+            ['OldSub', 'old-sub'],
+          ]),
+          nested: new Map(),
+        });
+        mockReadDeployedTemplate.mockResolvedValue(
+          template({
+            Sub: {
+              Type: 'AWS::SNS::Subscription',
+              Properties: { TopicArn: { Ref: 'OldTopic' }, Protocol: 'email', Endpoint: 'a@example.com' },
+            },
+            OldTopic: { Type: 'AWS::SNS::Topic' },
+            OldSub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: { Ref: 'OldTopic' } } },
+          })
+        );
+
+        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+        const resources = saved();
+        // Never a record naming an id state does not hold.
+        expect(Object.keys(resources)).toEqual(['Sub']);
+        expect(resources['Sub']).toMatchObject({ properties: { TopicArn: 'arn:new' }, dependencies: [] });
+        const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+        expect(warned).toContain('Sub (AWS::SNS::Subscription) in S is recorded with the synthesized');
+        expect(warned).toContain('OldTopic (AWS::SNS::Topic, arn:old) in S was removed from the code');
+        expect(warned).toContain('OldSub (AWS::SNS::Subscription, old-sub) in S was removed from the code');
+        expect(mockDeleteRetiredStack).toHaveBeenCalledWith('S', expect.anything(), 2);
+      });
+
+      it('leaves a plain (non-migration) auto import unchanged: no deployed-only row is adopted', async () => {
+        setup([]);
+        mockTryGetCfnResourceMap.mockResolvedValue(
+          new Map([
+            ['MyBucket', 'b-new'],
+            ['RemovedTopic', 'arn:aws:sns:us-east-1:123456789012:removed'],
+          ])
+        );
+        mockReadDeployedTemplate.mockResolvedValue(
+          deployedTemplate({ RemovedTopic: removedTopic } as never)
+        );
+
+        await runImport(['import', '--app', 'x', '--yes']);
+
+        expect(Object.keys(saved())).toEqual(['MyBucket']);
+      });
     });
 
     // ---- Issue #4873: the Retain update can REPLACE a resource ----
@@ -5992,6 +6885,33 @@ describe('cdkd import', () => {
           .mockResolvedValueOnce(nestedTree('Child-Doc-NEW'));
         mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: true });
       };
+
+      it('adopts a REMOVED resource the update replaced by its new id (#7402)', async () => {
+        const importSpy = echoImport();
+        mockGetProvider.mockReturnValue({ import: importSpy });
+        const withRemoved = (docId: string): CfnStackResourceTree => ({
+          ...tree('bucket'),
+          resources: new Map([
+            ['MyBucket', 'bucket'],
+            ['OldDoc', docId],
+          ]),
+        });
+        mockGetCfnResourceTree
+          .mockResolvedValueOnce(withRemoved('S-OldDoc-OLD'))
+          .mockResolvedValueOnce(withRemoved('S-OldDoc-NEW'));
+        mockReadDeployedTemplate.mockResolvedValue({
+          Resources: {
+            MyBucket: { Type: 'AWS::S3::Bucket' },
+            OldDoc: { Type: 'AWS::SSM::Document', Properties: {} },
+          },
+        });
+        mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: true });
+
+        await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+        expect(savedRoot().resources['OldDoc']!.physicalId).toBe('S-OldDoc-NEW');
+        expect(warnSpy.mock.calls.flat().join('\n')).toContain('CloudFormation replaced OldDoc');
+      });
 
       it("re-imports a dependent with the replaced resource's NEW id in its Ref", async () => {
         const tmpl = template({
@@ -6683,6 +7603,101 @@ describe('cdkd import', () => {
           const saved = mockSaveState.mock.calls.map((c) => (c as unknown[])[0]);
           expect(saved).toContain('P');
           expect(saved).not.toContain('P~Child');
+          expect(mockDeleteRetiredStack).not.toHaveBeenCalled();
+        } finally {
+          rmSync(tmpdirPath, { recursive: true, force: true });
+        }
+      });
+
+      it('warns, never refuses, for a replaced removed row left because it references one that failed (#7402)', async () => {
+        const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-nested-settled-'));
+        try {
+          setupNestedReplacement(
+            tmpdirPath,
+            vi.fn(async (args: { logicalId: string; knownPhysicalId?: string }) => {
+              if (args.logicalId === 'Failer') throw new Error('AccessDenied');
+              return { physicalId: args.knownPhysicalId ?? 'none', attributes: {} };
+            })
+          );
+          writeFileSync(join(tmpdirPath, 'Child.nested.template.json'), JSON.stringify({ Resources: {} }));
+          // Doc (replaced, imports by its new id) names Failer, whose import fails.
+          mockGetCfnResourceTree.mockReset();
+          const tree = (docId: string): CfnStackResourceTree => ({
+            stackName: 'P',
+            physicalId: 'P',
+            resources: new Map([['Child', 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid']]),
+            nested: new Map([
+              [
+                'Child',
+                {
+                  stackName: 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid',
+                  physicalId: 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid',
+                  resources: new Map([
+                    ['Doc', docId],
+                    ['Failer', 'failer-id'],
+                  ]),
+                  nested: new Map(),
+                },
+              ],
+            ]),
+          });
+          mockGetCfnResourceTree
+            .mockResolvedValueOnce(tree('Child-Doc-OLD'))
+            .mockResolvedValueOnce(tree('Child-Doc-NEW'));
+          mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+            String(args[1]).includes(':stack/Child/')
+              ? {
+                  Resources: {
+                    Doc: { Type: 'AWS::SSM::Document', Properties: { Content: { Ref: 'Failer' } } },
+                    Failer: { Type: 'AWS::SNS::Topic' },
+                  },
+                }
+              : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+          );
+
+          await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+
+          const child = (
+            mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, unknown> }][]
+          ).find((c) => c[0] === 'P~Child')!;
+          expect(Object.keys(child[2].resources)).toEqual([]);
+          const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+          expect(warned).toContain('Doc (AWS::SSM::Document, Child-Doc-NEW) in P~Child was removed from the code');
+          expect(mockDeleteRetiredStack).toHaveBeenCalledWith('P', expect.anything(), 2);
+        } finally {
+          rmSync(tmpdirPath, { recursive: true, force: true });
+        }
+      });
+
+      it('refuses the same way for a nested child row the code REMOVED (#7402)', async () => {
+        const tmpdirPath = mkdtempSync(join(tmpdir(), 'cdkd-import-7402-nested-replaced-'));
+        try {
+          setupNestedReplacement(
+            tmpdirPath,
+            vi.fn(async (args: { knownPhysicalId?: string }) =>
+              args.knownPhysicalId === 'Child-Doc-NEW'
+                ? null
+                : { physicalId: args.knownPhysicalId ?? 'none', attributes: {} }
+            )
+          );
+          // The child's code no longer declares Doc; only its deployed template does.
+          writeFileSync(
+            join(tmpdirPath, 'Child.nested.template.json'),
+            JSON.stringify({ Resources: {} })
+          );
+          mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+            String(args[1]).includes(':stack/Child/')
+              ? { Resources: { Doc: { Type: 'AWS::SSM::Document', Properties: {} } } }
+              : { Resources: { Child: { Type: 'AWS::CloudFormation::Stack' } } }
+          );
+          await expect(
+            runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation'])
+          ).rejects.toThrow();
+
+          expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(
+            /Doc could no longer be imported/
+          );
+          expect(mockSaveState.mock.calls.map((c) => (c as unknown[])[0])).not.toContain('P~Child');
           expect(mockDeleteRetiredStack).not.toHaveBeenCalled();
         } finally {
           rmSync(tmpdirPath, { recursive: true, force: true });
