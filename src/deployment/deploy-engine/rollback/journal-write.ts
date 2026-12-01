@@ -111,3 +111,26 @@ export async function writeRollbackJournalSegment(
     return false;
   }
 }
+
+/**
+ * go-to-k/cdkd#7528: replace the failed operations of the segment a
+ * force-quit's flush wrote (the newest one, when `segmentMatch` answers
+ * `true` for it), redacted as {@link writeRollbackJournalSegment} redacts
+ * them. One more read and write of the journal object, whose `PUT` replaces
+ * it whole: cut short, the journal keeps the segment as first written.
+ * Throws when the newest segment is not the one matched; a failure is the
+ * caller's to report.
+ */
+export function replaceForceQuitSegmentFailedOperations(
+  deps: RollbackDeps,
+  stackName: string,
+  failedOperations: FailedOperation[],
+  segmentMatch: (segment: RollbackJournalSegment) => boolean
+): Promise<void> {
+  return deps.stateBackend.setRollbackJournalFailedOperations(
+    stackName,
+    deps.stackRegion,
+    redactOperationsForJournal(deps, failedOperations),
+    segmentMatch
+  );
+}

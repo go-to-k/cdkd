@@ -3187,6 +3187,46 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     expect(body.segments[0].failedOperations).toEqual([opB]);
   });
 
+  it('setRollbackJournalFailedOperations with a segmentMatch: sets a matched newest segment, field absent or not (#7528)', async () => {
+    const opA = { logicalId: 'A', changeType: 'CREATE', resourceType: 'T', physicalId: 'p' };
+    const one = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [segment('no-rollback-failure'), segment('interrupted')],
+    };
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(one) }); // load
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.setRollbackJournalFailedOperations(
+      'S',
+      'us-east-1',
+      [opA] as never,
+      (s) => s.reason === 'interrupted'
+    );
+    const put = s3Client.send.mock.calls
+      .map((c: unknown[]) => c[0])
+      .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+    const body = JSON.parse(put.input.Body as string);
+    expect(body.segments[1].failedOperations).toEqual([opA]);
+    expect(body.segments[0].failedOperations).toBeUndefined();
+  });
+
+  it('setRollbackJournalFailedOperations with a segmentMatch the newest segment fails: throws, writes nothing (#7528)', async () => {
+    const one = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [segment('interrupted'), segment('no-rollback-failure')],
+    };
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(one) }); // load
+    await expect(
+      backend.setRollbackJournalFailedOperations('S', 'us-east-1', [], (s) => s.reason === 'interrupted')
+    ).rejects.toThrow(/expected segment/);
+    expect(
+      s3Client.send.mock.calls.some((c: unknown[]) => c[0] instanceof PutObjectCommand)
+    ).toBe(false);
+  });
+
   it('setRollbackJournalFailedOperations is a no-op without a journal / field', async () => {
     s3Client.send.mockRejectedValueOnce(new NoSuchKey({ message: 'nope', $metadata: {} }));
     await expect(

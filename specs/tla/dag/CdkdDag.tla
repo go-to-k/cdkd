@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* Model of cdkd's CREATE/UPDATE DAG phase (executeDeployment), the        *)
 (* per-resource save chain, SIGINT and force-quit (second SIGINT).         *)
-(* Repo read at 2279dc62d. Paths relative to src/.                         *)
+(* Repo read at 847c5f607. Paths relative to src/.                         *)
 (*                                                                         *)
 (* Cited files (each short citation below resolves to one of these; the    *)
 (* tla-sync gate in .markgate.yml covers every one):                       *)
@@ -36,6 +36,14 @@
 (*  A6 The force-quit exit budget (5 s) firing before the journal write    *)
 (*     is a documented limitation (deploy/helpers.ts:145-150); gated by    *)
 (*     constant BudgetExit.                                                *)
+(*  A8 FlushRechecks: the flush's last re-check that finds nothing new and *)
+(*     the process exit are one step (A1): the flusher returns, and        *)
+(*     startForceQuitFlushes' `done` and exitAfterAbortingUploads' `finish`*)
+(*     chain on promises with no I/O between them. Exceptions: an upload   *)
+(*     abort still in flight (deploy/helpers.ts:155-162), and another      *)
+(*     stack's flush still writing (`done` waits for every flusher,        *)
+(*     force-quit-journal.ts:139-145). The re-check's 3-round cap and its  *)
+(*     stop on a failed write are not modelled (3 nodes: at most 3 adds).  *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
@@ -49,8 +57,10 @@ CONSTANTS
   PostFail,     \* a node can fail AFTER completedOperations.push without
                 \* setting engine.interrupted (provision-node.ts:525-541)
   BudgetExit,   \* A6
-  FlushReadsRecords \* TRUE on main (#7525's fix, #7530): the force-quit flush
-                    \* also records a running node's live newResources entry
+  FlushReadsRecords, \* TRUE on main (#7525's fix, #7530): the force-quit flush
+                     \* also records a running node's live newResources entry
+  FlushRechecks \* TRUE on main (#7528's fix): once its segment is written,
+                \* the flush checks again and adds what settled meanwhile
 
 VARIABLES
   st,        \* DagNode.state  (dag-executor.ts:6)
@@ -62,7 +72,7 @@ VARIABLES
   failedId,  \* in failedOperations WITH a physical id
   interrupted, \* engine.interrupted (DagExecutor cancelled())
   sigs,      \* SIGINTs received (bounded 0..2)
-  fq,        \* force-quit flusher: "none" | "wait" | "snap" | "done"
+  fq,        \* force-quit flusher: "none" | "wait" | "snap" | "written" | "done"
   reg,       \* flusher registered (force-quit-journal.ts:84)
   journal,   \* ids journaled WITH a physical id
   persisted, \* ids in state.json on S3
@@ -258,7 +268,7 @@ Sigint1 ==
 
 \* cli/commands/deploy/helpers.ts:254 forceQuit -> startForceQuitFlushes
 \* (force-quit-journal.ts:125-131); flusher sets interrupted
-\* (force-quit-flush.ts:123). With no flusher registered, only in-flight
+\* (force-quit-flush.ts:133). With no flusher registered, only in-flight
 \* journal writes are awaited, which EngineFinish made atomic -> exit.
 Sigint2 ==
   /\ Live /\ sigs = 1
@@ -269,7 +279,7 @@ Sigint2 ==
                  persisted, queued, saving, snap, regress, dispAfterFail, run, snapKnown>>
   /\ exitKind' = IF reg THEN exitKind ELSE "engine"
 
-\* force-quit-flush.ts:135-143: wait for the save chain OR 1 s.
+\* force-quit-flush.ts:140-153: wait for the save chain OR 1 s.
 FlushWaitDone ==
   /\ Live /\ fq = "wait"
   /\ \/ ~queued /\ ~saving
@@ -279,27 +289,49 @@ FlushWaitDone ==
                  journal, persisted, queued, saving, snap, regress, dispAfterFail,
                  run, exited, snapKnown, exitKind>>
 
-\* force-quit-flush.ts:146-166: inFlightOperationsAsFailed (running nodes, a
-\* CREATE with no physical id, :28-75) + settleInFlightCreates (:190-266: the
-\* sink, and -- FlushReadsRecords, #7525's fix -- a running node whose live
-\* record names the resource, unrecordedPhysicalId :86; the flush waits for one
-\* more save of the live records, :127-134, and journals the id or the orphan
-\* either way) + completed/failed ops -> one segment.
+\* What the flush journals with an id (journaledFailedOperations,
+\* force-quit-flush.ts:222-261): the engine's failed ops (a deadline-failed
+\* create's pending report settled on a copy), and the in-flight ops
+\* (inFlightOperationsAsFailed :35-82, a CREATE with no physical id)
+\* completed by settleInFlightCreates (:353-429: the sink, and --
+\* FlushReadsRecords, #7525's fix -- a node whose live record names the
+\* resource, unrecordedPhysicalId :86). A node that completes after the
+\* snapshot carries its id in compl (the re-check reads its record).
+FlushSet ==
+  {n \in Nodes : compl[n] \/ failedId[n]
+                \/ (st[n] = "running" /\ sink[n])
+                \/ (FlushReadsRecords /\ st[n] = "running" /\ mem[n])}
+
+\* force-quit-flush.ts:156-202: the flush waits for one more save of the
+\* live records (:141-152), then writes FlushSet + completed ops as one
+\* segment. A node can settle while that write is in flight.
 FlushWrite ==
   /\ Live /\ fq = "snap"
-  /\ journal' = journal \cup {n \in Nodes : compl[n] \/ failedId[n]
-                                          \/ (st[n] = "running" /\ sink[n])
-                                          \/ (FlushReadsRecords /\ st[n] = "running" /\ mem[n])}
-  /\ fq' = "done"
+  /\ journal' = journal \cup FlushSet
+  /\ fq' = IF FlushRechecks THEN "written" ELSE "done"
   /\ snapKnown' = {n \in Nodes : aws[n]}
   /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, exitKind>>
+
+\* #7528's fix, journalLateOutcomes (force-quit-flush.ts:283-317): build
+\* FlushSet again; with something new, replace the segment's failed ops in
+\* place (one more write, during which more can settle); with nothing new,
+\* the flush returns and the process exits in the same step (A8).
+FlushRecheck ==
+  /\ Live /\ fq = "written"
+  /\ IF FlushSet \subseteq journal
+       THEN /\ fq' = "done" /\ exited' = TRUE /\ exitKind' = "fq"
+            /\ UNCHANGED journal
+       ELSE /\ journal' = journal \cup FlushSet
+            /\ UNCHANGED <<fq, exited, exitKind>>
+  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
+                 persisted, queued, saving, snap, regress, dispAfterFail, run, snapKnown>>
 
 \* deploy/helpers.ts:155-162 exit after flush; :145-150 budget exit (A6).
 FQExit ==
   /\ Live
   /\ \/ fq = "done"
-     \/ BudgetExit /\ fq \in {"wait", "snap"}
+     \/ BudgetExit /\ fq \in {"wait", "snap", "written"}
   /\ exited' = TRUE
   /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
                  reg, journal, persisted, queued, saving, snap, regress,
@@ -312,7 +344,7 @@ Next ==
   \/ \E n \in Nodes : Dispatch(n) \/ Skip(n) \/ CallOK(n) \/ Fail(n)
                       \/ Record(n) \/ Complete(n) \/ PostRecordFail(n)
   \/ SaveStart \/ SaveEnd \/ Drain \/ EngineFinish
-  \/ Sigint1 \/ Sigint2 \/ FlushWaitDone \/ FlushWrite \/ FQExit
+  \/ Sigint1 \/ Sigint2 \/ FlushWaitDone \/ FlushWrite \/ FlushRecheck \/ FQExit
   \/ Done
 
 \* Fairness for the system (not the environment: no fairness on signals/Fail).
@@ -322,7 +354,7 @@ Fair ==
                       /\ WF_vars(CallOK(n) \/ Fail(n))
   /\ WF_vars(SaveStart) /\ WF_vars(SaveEnd) /\ WF_vars(Drain)
   /\ WF_vars(EngineFinish) /\ WF_vars(FlushWaitDone) /\ WF_vars(FlushWrite)
-  /\ WF_vars(FQExit)
+  /\ WF_vars(FlushRecheck) /\ WF_vars(FQExit)
 
 Spec == Init /\ [][Next]_vars /\ Fair
 
@@ -331,7 +363,7 @@ Spec == Init /\ [][Next]_vars /\ Fair
 
 TypeOK ==
   /\ st \in [Nodes -> {"pending", "running", "completed", "failed", "skipped"}]
-  /\ fq \in {"none", "wait", "snap", "done"}
+  /\ fq \in {"none", "wait", "snap", "written", "done"}
   /\ sigs \in 0..2
 
 \* P1 dag-executor.ts:18 "dispatches a node as soon as ALL of its

@@ -9,7 +9,7 @@ its modelling assumptions; this page is the index.
 | --- | --- | --- |
 | `lock/CdkdLock.tla` | The S3 lease lock (acquire, expired-lock takeover, renewal, release, `cdkd force-unlock`) and the deploy's conditional `state.json` saves | #7523 (fixed by #7526, modelled as `RetryMode = "own"`) |
 | `journal/CdkdJournal.tla` | `state.json`, the rollback journal and the create-token ledger against AWS, with `kill -9` between any two steps; `cdkd rollback`'s replay | #7524 (fixed by #7529, modelled as `StampSuperseded`) |
-| `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 (fixed by #7530, modelled as `FlushReadsRecords`); #7528 open |
+| `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 (fixed by #7530, modelled as `FlushReadsRecords`); #7528 (fixed by #7539, modelled as `FlushRechecks`) |
 | `traits/CdkdTraits.tla` | Create, automatic rollback, destroy and delete-first replacement of a producer / consumer pair under AWS timing traits (principal propagation, async delete, pending-after-create, in-use refusal), each path with its retry budget | #7532 (fixed by retrying every rollback replay delete, modelled as `RbDelBudget = 3`) |
 
 ## Running
@@ -45,7 +45,8 @@ the model changed so that an invariant that held on main no longer does.
 | `dag/S1`, `S2`, `S4`, `S6`, `S8`, `D1`, `D2`, `L1`, `L2` | chain and diamond graphs, concurrency 1-3, the force-quit budget exit | DepsBeforeStart, ConcurrencyBound, SaveMonotone, NoDispatchAfterFailure, NoLostResource, Termination | holds (CI) |
 | `dag/S3` | `Window = TRUE` (awaits between recording a create and `completedOperations.push`), `FlushReadsRecords = TRUE` (main) | NoLostResource | holds (CI) — #7525 fixed |
 | `dag/S3-prefix` | as S3 with `FlushReadsRecords = FALSE` (main before #7530) | NoLostResource | **violated: #7525**, pre-fix witness |
-| `dag/S9` | as S3 | NoLostLearnedResource | **violated: #7528** (the narrower failed-create case #7530 left open) |
+| `dag/S9` | `FlushRechecks = TRUE` (main: once its segment is written, the flush checks again and adds what settled meanwhile) | NoLostLearnedResource | holds (CI) — #7528 fixed |
+| `dag/S9-prefix` | as S9 with `FlushRechecks = FALSE` (main before #7539) | NoLostLearnedResource | **violated: #7528**, pre-fix witness |
 | `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
 | `traits/R` | every trait combination; `RbDelBudget = 3` (main: `deleteWithRollbackRetry`) | P1, P2, P3rb, P3destroy, P4 | holds (CI) — #7532 fixed |
 | `traits/R-prefix` | as R with `RbDelBudget = 0` (main before #7532: one call per rollback delete) | P2 | **violated: #7532**, pre-fix witness |

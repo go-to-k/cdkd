@@ -138,6 +138,12 @@ const SITES: Record<string, Site> = {
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
     count: 1,
   },
+  // go-to-k/cdkd#7528: a force-quit's flush replacing its own segment's failed ops.
+  [`${ENGINE}/rollback/journal-write.ts#replaceForceQuitSegmentFailedOperations#redactOperationsForJournal(deps, failedOperations)`]: {
+    kind: 'scrubbed',
+    via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
+    count: 1,
+  },
   [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:de85a816ee>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
   ['src/deployment/cc-pending-requests.ts#settlePending#<callback:b57dbcdd81>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
 
