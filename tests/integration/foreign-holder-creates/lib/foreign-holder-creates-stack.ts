@@ -10,12 +10,16 @@ import type { Construct } from 'constructs';
  * (CDKD_TEST_UPDATE, comma-separated):
  * - `listener`: an HTTP:80 listener on that ALB, identical to the one
  *   verify.sh puts there;
- * - `nacl`: an association of the subnet with this stack's network ACL.
+ * - `nacl`: an association of the subnet with this stack's network ACL;
+ * - `renamed`: both under other construct ids, so their new logical ids are
+ *   created while the old records still hold the listener and association
+ *   (the stack's own holders, which the creates may land on).
  */
 export class ForeignHolderCreatesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
+    const suffix = modes.includes('renamed') ? 'Moved' : '';
     const need = (name: string): string => {
       const value = process.env[name];
       if (!value) throw new Error(`${name} is required`);
@@ -28,7 +32,7 @@ export class ForeignHolderCreatesStack extends cdk.Stack {
     // allow-mode-gated-drop: phase 2's `nacl` step omits the listener, whose
     // `listener` step was refused and created nothing.
     if (modes.includes('listener')) {
-      new elbv2.CfnListener(this, 'Listener', {
+      new elbv2.CfnListener(this, `Listener${suffix}`, {
         loadBalancerArn: need('CDKD_INTEG_LB_ARN'),
         port: 80,
         protocol: 'HTTP',
@@ -41,7 +45,7 @@ export class ForeignHolderCreatesStack extends cdk.Stack {
       });
     }
     if (modes.includes('nacl')) {
-      new ec2.CfnSubnetNetworkAclAssociation(this, 'Assoc', {
+      new ec2.CfnSubnetNetworkAclAssociation(this, `Assoc${suffix}`, {
         subnetId: need('CDKD_INTEG_SUBNET'),
         networkAclId: acl.ref,
       });

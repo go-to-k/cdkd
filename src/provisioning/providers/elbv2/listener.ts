@@ -28,7 +28,11 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
+import {
+  getPriorAttempts,
+  markRefusedBeforeApplying,
+} from '../../../deployment/prior-attempt-scope.js';
+import { isAmbiguousOutcomeError } from '../../../deployment/retryable-errors.js';
 import { isAccessDeniedError } from '../../name-lookup.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
@@ -122,8 +126,13 @@ export async function refuseForeignListener(
       );
       return 'unknown';
     }
-    // A throttle or 5xx is left to the engine's retry; nothing was sent.
-    throw markRefusedBeforeApplying(error instanceof Error ? error : new Error(String(error)));
+    // A throttle or 5xx is left to the engine's retry; nothing was sent by
+    // this attempt, so its bag is no evidence, unless an earlier create of
+    // this dispatch may have landed.
+    const readFailure = error instanceof Error ? error : new Error(String(error));
+    throw getPriorAttempts(logicalId)?.possiblyLanded() === true
+      ? readFailure
+      : markRefusedBeforeApplying(readFailure);
   }
   if (holder === undefined) return 'free';
   const sibling = stackRecordHoldingKey(
@@ -166,6 +175,10 @@ export async function createListener(
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // delete the listener this call created.
   let leftBehindArn: string | undefined;
+  // go-to-k/cdkd#7433: set once CreateListener is sent, so a failure with no
+  // definite answer is recorded as a create that may have landed: an engine
+  // retry then meets this listener on the port and must take it back.
+  let createSent = false;
   try {
     const defaultActions = this.convertActions(
       properties['DefaultActions'] as Array<Record<string, unknown>> | undefined
@@ -193,6 +206,7 @@ export async function createListener(
       replayingState
     );
 
+    createSent = true;
     const response = await this.getClient().send(
       new CreateListenerCommand({
         LoadBalancerArn: properties['LoadBalancerArn'] as string,
@@ -339,6 +353,9 @@ export async function createListener(
       },
     };
   } catch (error) {
+    if (createSent && isAmbiguousOutcomeError(error)) {
+      getPriorAttempts(logicalId)?.notePossiblyLanded();
+    }
     // `cause` carries the ORIGINAL error untouched (issue #2050): the
     // classifier walks it for `$metadata`, so only the human-readable
     // message is masked.

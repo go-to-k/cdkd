@@ -16,6 +16,8 @@ import {
   ownAttemptLeft,
   stackRecordHoldingKey,
 } from '../../foreign-create-holder.js';
+import { getPriorAttempts } from '../../../deployment/prior-attempt-scope.js';
+import { isAmbiguousOutcomeError } from '../../../deployment/retryable-errors.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
@@ -437,6 +439,10 @@ export async function createSubnetNetworkAclAssociation(
     );
   }
 
+  // go-to-k/cdkd#7433: set once the replace is sent; a failure with no
+  // definite answer may have moved the subnet, so the engine retry takes the
+  // association back instead of refusing it as another owner's.
+  let replaceSent = false;
   try {
     // Find the current NACL association for the subnet
     const describeResponse = await this.ec2Client.send(
@@ -467,9 +473,9 @@ export async function createSubnetNetworkAclAssociation(
       const heldAssociation = currentAssociationId;
       const sibling = stackRecordHoldingKey(
         context?.replayingState === true,
-        (write) =>
-          write.resourceType === resourceType &&
-          (write.physicalId === heldAssociation || write.properties?.['SubnetId'] === subnetId)
+        // By the association id alone: a record naming the subnet whose
+        // association someone moved since is not this association's holder.
+        (write) => write.resourceType === resourceType && write.physicalId === heldAssociation
       );
       const own =
         sibling === undefined &&
@@ -500,6 +506,7 @@ export async function createSubnetNetworkAclAssociation(
     }
 
     // Replace the association
+    replaceSent = true;
     const response = await this.ec2Client.send(
       new ReplaceNetworkAclAssociationCommand({
         AssociationId: currentAssociationId,
@@ -519,6 +526,9 @@ export async function createSubnetNetworkAclAssociation(
       },
     };
   } catch (error) {
+    if (replaceSent && isAmbiguousOutcomeError(error)) {
+      getPriorAttempts(logicalId)?.notePossiblyLanded();
+    }
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(

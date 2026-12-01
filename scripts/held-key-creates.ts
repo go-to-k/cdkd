@@ -387,8 +387,9 @@ export const CLOUD_CONTROL_MEASURED: ReadonlyArray<readonly [string, HeldKeyVerd
  *   - `aws-refuses`       — the service's own create refuses it (measured).
  *   - `no-outside-holder` — nothing outside the stack can hold the key.
  *
- * Every verdict names its evidence: a live A/B on #7433 / #7432 ("measured"),
- * or why the key cannot be held outside.
+ * Every verdict names its evidence: a live A/B posted on #7433 or #7432
+ * ("measured"), or why the key cannot be held outside. A `guard` marker is a
+ * CALL in the guard's code, never a comment, so deleting the refusal fails.
  */
 export type ForeignHolderVerdict = 'cfn-adopts' | 'cfn-refuses' | 'aws-refuses' | 'no-outside-holder';
 
@@ -399,7 +400,7 @@ export interface ForeignHolderRow {
   readonly guard?: { readonly file: string; readonly marker: string };
 }
 
-const MEASURED_7433 = 'measured on #7433';
+const MEASURED_7433 = 'measured, A/B comments on #7433';
 const cfnAdopts = (evidence: string): ForeignHolderRow => ({ verdict: 'cfn-adopts', evidence });
 const nameRefused: ForeignHolderRow = {
   verdict: 'cfn-refuses',
@@ -427,12 +428,12 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
   'AWS::EC2::SecurityGroupIngress': refusedAt(
     'a duplicate rule is InvalidPermission.Duplicate; cdkd takes one back only on its own evidence (#4355, #4492)',
     'ec2/sg-ingress-create.ts',
-    'go-to-k/cdkd#4355'
+    'this.resolveDuplicateIngress('
   ),
   'AWS::EC2::SubnetNetworkAclAssociation': refusedAt(
     `a subnet on a non-default network ACL refuses with AlreadyExists (${MEASURED_7433})`,
     'ec2/network-acl.ts',
-    'go-to-k/cdkd#7433'
+    'throw foreignHolderRefusal('
   ),
   'AWS::EC2::VPCGatewayAttachment': {
     verdict: 'aws-refuses',
@@ -442,12 +443,12 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
   'AWS::ECS::Cluster': nameRefused,
   'AWS::ECS::Service': {
     verdict: 'aws-refuses',
-    evidence: 'CreateService refuses a service name the cluster holds, even with identical settings (measured, 2026-12-01 hunt)',
+    evidence: `CreateService refuses a service name the cluster holds, even with identical settings (${MEASURED_7433})`,
   },
   'AWS::ElasticLoadBalancingV2::Listener': refusedAt(
     `an identical listener on the port refuses with AlreadyExists (${MEASURED_7433})`,
     'elbv2/listener.ts',
-    'go-to-k/cdkd#7433'
+    'throw foreignHolderRefusal('
   ),
   'AWS::ElasticLoadBalancingV2::ListenerCertificate': cfnAdopts(`AddListenerCertificates succeeds on a certificate already added, and both deletes remove it (${MEASURED_7433})`),
   'AWS::ElasticLoadBalancingV2::LoadBalancer': nameRefused,
@@ -456,7 +457,7 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
   'AWS::IAM::Policy': refusedAt(
     'a principal holding the inline policy name refuses ("The policy X already exists on the role Y", measured on #7432)',
     'iam-policy/existing-holder.ts',
-    'go-to-k/cdkd#7432'
+    'new ForeignInlinePolicyError('
   ),
   'AWS::IAM::UserToGroupAddition': cfnAdopts(`AddUserToGroup succeeds on a member, and both deletes remove it (${MEASURED_7433})`),
   'AWS::Lambda::EventInvokeConfig': cfnAdopts('PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432)'),

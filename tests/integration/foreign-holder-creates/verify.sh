@@ -17,7 +17,9 @@
 #          its refusal, the other owner's object untouched.
 # Phase 3: remove the other owner's listener and association, then deploy
 #          both: each create now succeeds (the negative control).
-# Phase 4: destroy; the stack's listener is gone and the subnet is back on
+# Phase 4: move both to other construct ids: their creates land on the
+#          stack's own holders, and the old ids' deletes keep them.
+# Phase 5: destroy; the stack's listener is gone and the subnet is back on
 #          the VPC default network ACL.
 
 set -euo pipefail
@@ -189,8 +191,19 @@ STACK_ACL="$(subnet_acl)"
 [ "${STACK_ACL}" != "${DEFAULT_ACL}" ] && [ "${STACK_ACL}" != "${FOREIGN_ACL}" ] || { echo "FAIL: the subnet is not on the stack's network ACL after phase 3 (${STACK_ACL})" >&2; exit 1; }
 echo "    OK: both creates succeeded once nothing outside the stack held their keys"
 
-echo "==> Phase 4: destroy"
-CDKD_TEST_UPDATE=listener,nacl node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+echo "==> Phase 4: move the listener and the association to other construct ids"
+CDKD_TEST_UPDATE=listener,nacl,renamed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+[ "$(port80)" = "${OWN_LISTENER}" ] || { echo "FAIL: the moved listener is not the stack's own listener on port 80 (#7433 refused its own holder, or the old id's delete removed it)" >&2; exit 1; }
+[ "$(subnet_acl)" = "${STACK_ACL}" ] || { echo "FAIL: the subnet left the stack's network ACL after the move" >&2; exit 1; }
+LIDS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::ElasticLoadBalancingV2::Listener" or .value.resourceType == "AWS::EC2::SubnetNetworkAclAssociation") | .key] | sort | join(" ")')"
+case "${LIDS}" in
+  "AssocMoved ListenerMoved") ;;
+  *) echo "FAIL: state's listener / association records after the move are '${LIDS}', want 'AssocMoved ListenerMoved'" >&2; exit 1 ;;
+esac
+echo "    OK: both moved creates landed on the stack's own holders, which the old ids' deletes kept"
+
+echo "==> Phase 5: destroy"
+CDKD_TEST_UPDATE=listener,nacl,renamed node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 [ -z "$(port80)" ] || { echo "FAIL: the stack's listener is still on port 80 after destroy" >&2; exit 1; }
 [ "$(subnet_acl)" = "${DEFAULT_ACL}" ] || { echo "FAIL: the subnet is not back on the VPC default network ACL after destroy" >&2; exit 1; }
 echo "    OK: the stack's listener is gone and the subnet is back on the default network ACL"

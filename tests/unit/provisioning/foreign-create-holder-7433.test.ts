@@ -188,6 +188,35 @@ describe('ELBv2 Listener create on a port another listener holds (#7433)', () =>
     expect(creates()).toBe(2);
   });
 
+  it('records an ambiguous CreateListener failure, so the engine retry takes its listener back', async () => {
+    let calls = 0;
+    elbSend.mockImplementation((command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'DescribeListenersCommand') {
+        return Promise.resolve({ Listeners: calls > 0 ? [{ Port: 80, ListenerArn: HELD_ARN }] : [] });
+      }
+      if (command.constructor.name === 'CreateListenerCommand') {
+        calls++;
+        return calls === 1
+          ? Promise.reject(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }))
+          : Promise.resolve({ Listeners: [{ ListenerArn: HELD_ARN }] });
+      }
+      return Promise.resolve({});
+    });
+    const lookup = priorAttemptLookup('L', () => Promise.resolve([]));
+    await withPriorAttempts(lookup, () => rejected(provider.create('L', LISTENER, LISTENER_PROPS)));
+    expect(lookup.possiblyLanded()).toBe(true);
+    await withPriorAttempts(lookup, () => provider.create('L', LISTENER, LISTENER_PROPS));
+    expect(calls).toBe(2);
+  });
+
+  it('keeps the evidence of a possibly-landed create when the next read then fails', async () => {
+    answer(Object.assign(new Error('Rate exceeded'), { name: 'Throttling' }));
+    const lookup = priorAttemptLookup('L', () => Promise.resolve([]));
+    lookup.notePossiblyLanded();
+    const error = await withPriorAttempts(lookup, () => rejected(provider.create('L', LISTENER, LISTENER_PROPS)));
+    expect(isRefusedBeforeApplying(error, 'L')).toBe(false);
+  });
+
   it('warns and creates when the read is denied (403)', async () => {
     answer(Object.assign(new Error('not authorized'), { name: 'AccessDenied' }));
     await provider.create('L', LISTENER, LISTENER_PROPS);
@@ -264,7 +293,7 @@ describe('Subnet network ACL association on a subnet another owner associated (#
 
   it('replaces an association a record of this stack holds: another id, or its own (a replacement)', async () => {
     answer('acl-old', false);
-    await withStackRecords(view({ Moved: record(ASSOC, 'aclassoc-x', { SubnetId: 'subnet-1' }) }), () =>
+    await withStackRecords(view({ Moved: record(ASSOC, 'aclassoc-held', { SubnetId: 'subnet-1' }) }), () =>
       provider.create('A', ASSOC, ASSOC_PROPS)
     );
     await withStackRecords(view({ A: record(ASSOC, 'aclassoc-held') }), () =>
@@ -272,6 +301,11 @@ describe('Subnet network ACL association on a subnet another owner associated (#
     );
     expect(replaces()).toBe(2);
     await withStackRecords(view({ Other: record(ASSOC, 'aclassoc-y', { SubnetId: 'subnet-2' }) }), () =>
+      rejected(provider.create('A', ASSOC, ASSOC_PROPS))
+    );
+    // A record naming the subnet under an association someone moved since is
+    // not this association's holder.
+    await withStackRecords(view({ Stale: record(ASSOC, 'aclassoc-old', { SubnetId: 'subnet-1' }) }), () =>
       rejected(provider.create('A', ASSOC, ASSOC_PROPS))
     );
     expect(replaces()).toBe(2);
@@ -291,6 +325,35 @@ describe('Subnet network ACL association on a subnet another owner associated (#
     landedElsewhere.notePossiblyLanded();
     await withPriorAttempts(landedElsewhere, () => rejected(provider.create('A', ASSOC, ASSOC_PROPS)));
     expect(replaces()).toBe(1);
+  });
+
+  it('records an ambiguous replace, so the engine retry takes its association back', async () => {
+    let calls = 0;
+    ec2Send.mockImplementation((command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'DescribeNetworkAclsCommand') {
+        return Promise.resolve({
+          NetworkAcls: [
+            {
+              NetworkAclId: calls > 0 ? 'acl-mine' : 'acl-default',
+              IsDefault: calls === 0,
+              Associations: [{ SubnetId: 'subnet-1', NetworkAclAssociationId: 'aclassoc-held' }],
+            },
+          ],
+        });
+      }
+      if (command.constructor.name === 'ReplaceNetworkAclAssociationCommand') {
+        calls++;
+        return calls === 1
+          ? Promise.reject(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }))
+          : Promise.resolve({ NewAssociationId: 'aclassoc-new' });
+      }
+      return Promise.resolve({});
+    });
+    const lookup = priorAttemptLookup('A', () => Promise.resolve([]));
+    await withPriorAttempts(lookup, () => rejected(provider.create('A', ASSOC, ASSOC_PROPS)));
+    expect(lookup.possiblyLanded()).toBe(true);
+    await withPriorAttempts(lookup, () => provider.create('A', ASSOC, ASSOC_PROPS));
+    expect(calls).toBe(2);
   });
 
   it('replaces over a replayed journal write only on a rollback replay', async () => {

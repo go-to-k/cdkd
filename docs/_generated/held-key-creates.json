@@ -123,7 +123,7 @@
       "verdict": "adopts-same-id",
       "create": "StartSchemaCreation replaces the one schema of the API; the id is the API id",
       "guard": "schema deleted with its API: its delete sends nothing, so no record removes the shared object",
-      "outside": "cfn-adopts: StartSchemaCreation replaces the API's schema under both (measured on #7433)"
+      "outside": "cfn-adopts: StartSchemaCreation replaces the API's schema under both (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::AppSync::Resolver",
@@ -396,7 +396,7 @@
       "verdict": "upserts-other-id",
       "create": "ReplaceNetworkAclAssociation moves the subnet whatever association it is on, and mints a new association id",
       "guard": "delete asks the surviving records (src/provisioning/providers/ec2/network-acl.ts)",
-      "outside": "cfn-refuses: a subnet on a non-default network ACL refuses with AlreadyExists (measured on #7433)"
+      "outside": "cfn-refuses: a subnet on a non-default network ACL refuses with AlreadyExists (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::EC2::SubnetRouteTableAssociation",
@@ -424,14 +424,14 @@
       "verdict": "adopts-same-id",
       "create": "AttachVpnGateway succeeds on a gateway attached to the same VPC (measured); AttachInternetGateway answers Resource.AlreadyAssociated (measured)",
       "guard": "delete asks the surviving records (src/provisioning/providers/ec2/gateway-attachment.ts)",
-      "outside": "aws-refuses: AttachInternetGateway refuses a gateway already attached (measured on #7433)"
+      "outside": "aws-refuses: AttachInternetGateway refuses a gateway already attached (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::EC2::VPNGatewayRoutePropagation",
       "verdict": "upserts-other-id",
       "create": "EnableVgwRoutePropagation succeeds on a table already propagating the gateway (measured)",
       "guard": "delete asks the surviving records (src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts)",
-      "outside": "cfn-adopts: EnableVgwRoutePropagation succeeds on a propagation already enabled under both (measured on #7433)"
+      "outside": "cfn-adopts: EnableVgwRoutePropagation succeeds on a propagation already enabled under both (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::ECR::Repository",
@@ -452,7 +452,7 @@
       "verdict": "adopts-same-id",
       "create": "CreateService with identical parameters hands back the ACTIVE service of that name",
       "guard": "delete asks the surviving records (src/provisioning/providers/ecs/service-delete.ts)",
-      "outside": "aws-refuses: CreateService refuses a service name the cluster holds, even with identical settings (measured, 2026-12-01 hunt)"
+      "outside": "aws-refuses: CreateService refuses a service name the cluster holds, even with identical settings (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::ECS::TaskDefinition",
@@ -501,14 +501,14 @@
       "verdict": "adopts-same-id",
       "create": "CreateListener with identical settings hands back the listener on the port; other settings answer DuplicateListener",
       "guard": "delete asks the surviving records (src/provisioning/providers/elbv2/listener.ts)",
-      "outside": "cfn-refuses: an identical listener on the port refuses with AlreadyExists (measured on #7433)"
+      "outside": "cfn-refuses: an identical listener on the port refuses with AlreadyExists (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
       "verdict": "upserts-other-id",
       "create": "AddListenerCertificates succeeds on a certificate the listener holds",
       "guard": "delete asks the surviving records (src/provisioning/providers/elbv2-listener-certificate-provider.ts)",
-      "outside": "cfn-adopts: AddListenerCertificates succeeds on a certificate already added, and both deletes remove it (measured on #7433)"
+      "outside": "cfn-adopts: AddListenerCertificates succeeds on a certificate already added, and both deletes remove it (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
@@ -683,7 +683,7 @@
       "verdict": "upserts-other-id",
       "create": "AddUserToGroup succeeds for a member of the group (measured); the id is the logical id",
       "guard": "delete asks the surviving records (src/provisioning/providers/iam-user-group/user-to-group-addition.ts)",
-      "outside": "cfn-adopts: AddUserToGroup succeeds on a member, and both deletes remove it (measured on #7433)"
+      "outside": "cfn-adopts: AddUserToGroup succeeds on a member, and both deletes remove it (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::Kinesis::Stream",
@@ -1012,7 +1012,7 @@
       "verdict": "adopts-same-id",
       "create": "Subscribe hands back the subscription of a topic + endpoint (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sns-subscription-provider.ts)",
-      "outside": "cfn-adopts: Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (measured on #7433)"
+      "outside": "cfn-adopts: Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::SNS::Topic",
@@ -1026,7 +1026,7 @@
       "verdict": "upserts-other-id",
       "create": "SetTopicAttributes overwrites the one policy of each topic (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sns-topic-policy-provider.ts)",
-      "outside": "cfn-adopts: SetTopicAttributes overwrites the policy under both (measured on #7433)"
+      "outside": "cfn-adopts: SetTopicAttributes overwrites the policy under both (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::SQS::Queue",
@@ -1040,7 +1040,7 @@
       "verdict": "upserts-other-id",
       "create": "SetQueueAttributes overwrites the one policy of each queue (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sqs-queue-policy-provider.ts)",
-      "outside": "cfn-adopts: SetQueueAttributes overwrites the policy under both (measured on #7433)"
+      "outside": "cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433)"
     },
     {
       "type": "AWS::SSM::Parameter",
