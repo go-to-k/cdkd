@@ -57,7 +57,11 @@ vi.mock('@aws-sdk/client-sns', () => {
 import { buildImportPlan } from '../../../src/cli/commands/export/import-plan.js';
 import { splitCompositePhysicalId } from '../../../src/cli/commands/export/composite-id-splitters.js';
 import {
+  deletesBeforePhase2,
   invokePreDeleteHandler,
+  preDeleteStepLine,
+  recreateConfirmNote,
+  recreateHow,
   preDeleteListingLines,
   preDeleteManualCommands,
 } from '../../../src/cli/commands/export/pre-delete.js';
@@ -70,6 +74,7 @@ import {
   preDeleteFailureError,
   putBackPreDeleted,
 } from '../../../src/cli/commands/export/phase2-recovery.js';
+import { preDeletedLine } from '../../../src/cli/commands/export/render.js';
 import type { RecreateBeforePhase2Entry } from '../../../src/cli/commands/export/plan-types.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
@@ -706,5 +711,52 @@ describe('putting a queue / topic policy back (go-to-k/cdkd#7437)', () => {
     expect(out.text).toContain(`could NOT put back the policy of queue ${QUEUE} (AccessDenied)`);
     // Worded for the kinds the journal holds: a queue only.
     expect(out.text).toContain('Those queues are WITHOUT the policy');
+  });
+});
+
+describe('the plan, prompt and progress lines say only an IAM policy is deleted (go-to-k/cdkd#7437)', () => {
+  const iam = { logicalId: 'Pol', resourceType: 'AWS::IAM::Policy' };
+  const queue = { logicalId: 'QPol', resourceType: 'AWS::SQS::QueuePolicy' };
+  const topic = { logicalId: 'TPol', resourceType: 'AWS::SNS::TopicPolicy' };
+
+  it('deletes only an IAM policy before phase 2', () => {
+    expect(deletesBeforePhase2(iam.resourceType)).toBe(true);
+    expect(deletesBeforePhase2(queue.resourceType)).toBe(false);
+    expect(deletesBeforePhase2(topic.resourceType)).toBe(false);
+  });
+
+  it.each([
+    [[iam], 'after cdkd deletes the AWS-side resource'],
+    [[queue, topic], 'in place, with nothing deleted first'],
+    [[iam, queue], 'an IAM policy after cdkd deletes it, a queue or topic policy in place'],
+  ])('heads the plan for %j', (rows, text) => {
+    expect(recreateHow(rows)).toBe(text);
+  });
+
+  it('counts only the IAM rows in the DELETE sentence of the confirmation', () => {
+    expect(recreateConfirmNote([iam], 'T')).toBe(
+      ' cdkd will also DELETE 1 AWS resource(s) between phases so CFn can re-CREATE them in ' +
+        'phase 2 (brief unavailability window — T).'
+    );
+    const mixed = recreateConfirmNote([iam, queue, topic], 'T');
+    expect(mixed).toContain('cdkd will also DELETE 1 AWS resource(s)');
+    expect(mixed).toContain('Phase 2 will also re-CREATE 2 queue or topic policy(ies) in place');
+    const onlyQueue = recreateConfirmNote([queue], 'T');
+    expect(onlyQueue).not.toContain('DELETE');
+    expect(onlyQueue).not.toContain('unavailability');
+    expect(recreateConfirmNote([], 'T')).toBe('');
+  });
+
+  it('announces a read, not a pre-delete, for a queue / topic policy, and the IAM line unchanged', () => {
+    expect(preDeleteStepLine(iam)).toBe(
+      'Pre-deleting AWS resource for Pol (AWS::IAM::Policy) so CFn can re-CREATE in phase 2...'
+    );
+    expect(preDeleteStepLine(queue)).toMatch(/^Reading the policy of QPol \(AWS::SQS::QueuePolicy\)/);
+    expect(preDeleteStepLine(queue)).not.toContain('Pre-deleting');
+  });
+
+  it('reports a read, not a delete, for a queue / topic policy row', () => {
+    expect(preDeletedLine('abc')).toBe('✓ deleted abc');
+    expect(preDeletedLine('abc', true)).toBe('✓ read the policy of abc (phase 2 replaces it in place)');
   });
 });

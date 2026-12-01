@@ -83,7 +83,15 @@ import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import { bindLegacyStackAssetParameters } from '../../../assets/legacy-synthesizer-assets.js';
 import { runPerStackImportLoop } from './per-stack-loop.js';
 import { removeExportedStackRecord } from './per-stack-phases.js';
-import { PRE_DELETE_HANDLERS, preDeleteListingLines } from './pre-delete.js';
+import {
+  PRE_DELETE_HANDLERS,
+  deletesBeforePhase2,
+  preDeleteListingLines,
+  preDeleteStepLine,
+  recreateConfirmNote,
+  recreateHow,
+  recreateSplit,
+} from './pre-delete.js';
 import { type PreDeleteJournal } from './pre-delete-restore.js';
 import { phase2FailureError, preDeleteFailureError, putBackPreDeleted } from './phase2-recovery.js';
 import { publishAssetsForExport } from './phase2-assets.js';
@@ -624,19 +632,20 @@ export async function exportCommand(
       if (recreateBeforePhase2.length > 0) {
         logger.info(
           `Phase 2 will also re-CREATE ${recreateBeforePhase2.length} ` +
-            `IMPORT-unsupported resource(s) after cdkd deletes the AWS-side resource:`
+            `IMPORT-unsupported resource(s) ${recreateHow(recreateBeforePhase2)}:`
         );
         for (const r of recreateBeforePhase2) {
           for (const line of preDeleteListingLines(r)) logger.info(`  ${line}`);
         }
-        logger.info(
-          '  Brief unavailability window per type (IAM::Policy: the inline ' +
-            'policy is removed from each listed Role/User/Group between phases — any ' +
-            'in-flight AWS API call that depends on the granted permission will fail until ' +
-            'CFn re-CREATEs it in phase 2 from the template, whose principals cdkd has checked ' +
-            'against the listed ones; a principal it could not confirm is marked). Pass ' +
-            '--no-recreate-import-unsupported to block instead.'
-        );
+        if (recreateSplit(recreateBeforePhase2).deleted > 0)
+          logger.info(
+            '  Brief unavailability window per type (IAM::Policy: the inline ' +
+              'policy is removed from each listed Role/User/Group between phases — any ' +
+              'in-flight AWS API call that depends on the granted permission will fail until ' +
+              'CFn re-CREATEs it in phase 2 from the template, whose principals cdkd has checked ' +
+              'against the listed ones; a principal it could not confirm is marked). Pass ' +
+              '--no-recreate-import-unsupported to block instead.'
+          );
         logger.info('');
       }
 
@@ -688,17 +697,11 @@ export async function exportCommand(
             ? ` Phase 2 will then CREATE ${phase2Creates.length} non-importable resource(s) ` +
               `(invoking each Custom Resource's onCreate handler).`
             : '';
-        const recreateNote =
-          recreateBeforePhase2.length > 0
-            ? ` cdkd will also DELETE ${recreateBeforePhase2.length} AWS resource(s) ` +
-              `between phases so CFn can re-CREATE them in phase 2 (brief unavailability ` +
-              `window — see plan above for the affected resources).`
-            : '';
-        // "AWS resources are unchanged on import" is the simple case. When
-        // pre-delete is in play, that claim is false for the recreate-targets
-        // (they're deleted then re-CREATEd; AWS resource ids stay the same
-        // post-CREATE, but there's a brief window where they don't exist).
-        // Use the more specific wording in that case.
+        const recreateNote = recreateConfirmNote(
+          recreateBeforePhase2,
+          'see plan above for the affected resources'
+        );
+        // "Unchanged" is false for the recreate rows, which phase 2 re-CREATEs.
         const unchangedClaim =
           recreateBeforePhase2.length > 0
             ? ` All other AWS resources are unchanged on import.`
@@ -867,15 +870,11 @@ export async function exportCommand(
                 `delete the AWS resource manually and run the phase 2 UPDATE.`
             );
           }
-          logger.info(
-            `Pre-deleting AWS resource for ${rowIdent(entry.logicalId)} ` +
-              `(${rowIdent(entry.resourceType)}) ` +
-              `so CFn can re-CREATE in phase 2...`
-          );
+          logger.info(preDeleteStepLine(entry));
           try {
             await handler(entry, preDeleted);
             logger.info(
-              `  ${preDeletedLine(displayPhysicalId(entry.resourceType, entry.physicalId))}`
+              `  ${preDeletedLine(displayPhysicalId(entry.resourceType, entry.physicalId), !deletesBeforePhase2(entry.resourceType))}`
             );
           } catch (err) {
             // go-to-k/cdkd#7435: what an earlier entry removed goes back first.

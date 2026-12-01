@@ -40,7 +40,12 @@ import {
 } from './parameters.js';
 import { blockedMigrationTail, buildImportPlan, groupBlockedReasons } from './import-plan.js';
 import { phase1StackLabel, preflightPhase1References } from './phase1-references.js';
-import { preDeleteListingLines, preDeleteManualCommands } from './pre-delete.js';
+import {
+  preDeleteListingLines,
+  preDeleteManualCommands,
+  recreateConfirmNote,
+  recreateSplit,
+} from './pre-delete.js';
 import { assertCfnStackAbsent, awsStackNameArg, confirmPrompt } from './command-helpers.js';
 import { type PerStackPlan, runPerStackImportPhases } from './per-stack-phases.js';
 import { exportedStackTagsByStack, refuseFlipTagBudget } from './exported-stack-tags.js';
@@ -440,7 +445,7 @@ export async function runPerStackImportLoop(args: {
           : '') +
         (plan.phase2Creates.length > 0 ? `, ${plan.phase2Creates.length} phase-2 CREATE(s)` : '') +
         (plan.recreateBeforePhase2.length > 0
-          ? `, ${plan.recreateBeforePhase2.length} pre-delete + re-CREATE`
+          ? `, ${plan.recreateBeforePhase2.length} ${recreateSplit(plan.recreateBeforePhase2).inPlace > 0 ? 're-CREATE' : 'pre-delete + re-CREATE'}`
           : '')
     );
     // Each pre-delete named, as the single-stack plan does: the tree-wide
@@ -491,12 +496,10 @@ export async function runPerStackImportLoop(args: {
     // As the single-stack prompt says it (go-to-k/cdkd#3910): the pre-deletes
     // are named in the plan above, and "AWS resources are unchanged" is not
     // true of them.
-    const recreateNote =
-      totalRecreate > 0
-        ? ` cdkd will also DELETE ${totalRecreate} AWS resource(s) between phases so CFn can ` +
-          `re-CREATE them in phase 2 (brief unavailability window — see the plan above for the ` +
-          `affected resources, and for any marked as not confirmed to be re-created).`
-        : '';
+    const recreateNote = recreateConfirmNote(
+      perStackPlans.flatMap((p) => p.recreateBeforePhase2),
+      'see the plan above for the affected resources, and for any marked as not confirmed to be re-created'
+    );
     const ok = await confirmPrompt(
       `Create ${perStackPlans.length} CloudFormation stack(s) by importing the cdkd ` +
         `nested-stack tree rooted at ${quotedOrNotShown(rootStackName)} (${quotedRegion(rootRegion)}) — ` +

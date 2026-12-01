@@ -197,6 +197,15 @@ assert_plan_row 'AWS::SQS::QueuePolicy pre-delete' '\(AWS::SQS::QueuePolicy\) �
 assert_plan_row 'AWS::SQS::QueuePolicy in-place line' "nothing is deleted: phase 2's CREATE replaces the policy of queue"
 assert_plan_row 'AWS::SNS::TopicPolicy pre-delete' '\(AWS::SNS::TopicPolicy\) — physicalId:'
 assert_plan_row 'AWS::SNS::TopicPolicy in-place line' "nothing is deleted: phase 2's CREATE replaces the policy of topic"
+# The between-phase step reads the queue / topic policy and deletes nothing.
+# Sentinel: the read line must be present before its absence check can mean
+# anything.
+assert_plan_row 'AWS::SQS::QueuePolicy read step' 'Reading the policy of .*\(AWS::SQS::QueuePolicy\), which phase 2 replaces in place'
+assert_plan_row 'AWS::SQS::QueuePolicy read result' '✓ read the policy of .*\(phase 2 replaces it in place\)'
+if grep -qE 'Pre-deleting AWS resource for .*\(AWS::(SQS::QueuePolicy|SNS::TopicPolicy)\)' "${EXPORT_LOG}"; then
+  echo "[verify] FAIL: the export announced a pre-delete of a queue or topic policy"
+  exit 1
+fi
 # Checked AFTER the symptom and plan assertions, so a refusal is named by the
 # shape it refused rather than by a bare exit code.
 if [ "${EXPORT_RC}" -ne 0 ]; then
