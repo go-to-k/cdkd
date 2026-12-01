@@ -196,7 +196,7 @@ function buildEngine(
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     // go-to-k/cdkd#7523: a retried save finds this process's own write.
     readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
-    stackRef: (stack: string, region: string) => `${stack} (${region})`,
+    stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
   };
 
   const changes = new Map([

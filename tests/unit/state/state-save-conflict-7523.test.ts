@@ -54,7 +54,7 @@ function backendWith(read: unknown) {
     getState: vi.fn(),
     readOwnStateWrite:
       read instanceof Error ? vi.fn().mockRejectedValue(read) : vi.fn().mockResolvedValue(read),
-    stackRef: (stack: string, region: string) => `${stack} (${region})`,
+    stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
   };
 }
 

@@ -175,7 +175,7 @@ describe('persistStateAfterOutputFailure (#3361)', () => {
       getState: vi.fn().mockResolvedValue(null),
       // go-to-k/cdkd#7523: the retry is reached only over this process's own write.
       readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
-      stackRef: (stack: string, region: string) => `${stack} (${region})`,
+      stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     };
     const engine = makeEngine(backend);
     const current: StackState = {

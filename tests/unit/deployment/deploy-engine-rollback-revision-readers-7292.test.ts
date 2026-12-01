@@ -120,7 +120,7 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
     getState: ReturnType<typeof vi.fn>;
     saveState: ReturnType<typeof vi.fn>;
     readOwnStateWrite: ReturnType<typeof vi.fn>;
-    stackRef: (stack: string, region: string) => string;
+    stackRef: ReturnType<typeof vi.fn>;
   };
   let revision: number;
 
@@ -146,7 +146,7 @@ describe('DeployEngine - a rolled-back job definition update moves its readers (
       saveState: vi.fn(() => Promise.resolve('etag-new')),
       // go-to-k/cdkd#7523: a retried save finds this process's own write.
       readOwnStateWrite: vi.fn(() => Promise.resolve({ kind: 'own', etag: 'etag-own' })),
-      stackRef: (stack: string, region: string) => `${stack} (${region})`,
+      stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     };
   });
 

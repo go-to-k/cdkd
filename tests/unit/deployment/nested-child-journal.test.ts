@@ -194,7 +194,7 @@ function harness(opts: {
     // go-to-k/cdkd#7523: a retried save finds this process's own write unless
     // a case says otherwise.
     readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'e-own' }),
-    stackRef: (stack: string, region: string) => `${stack} (${region})`,
+    stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
   };

@@ -297,7 +297,7 @@ function install(opts: {
       }),
       saveState,
       readOwnStateWrite,
-      stackRef: (stack: string, region: string) => `${stack} (${region})`,
+      stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
       popRollbackJournalSegment,
       setRollbackJournalFailedOperations,
       deleteState,

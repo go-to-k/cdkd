@@ -164,7 +164,7 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
         getState: vi.fn(),
         // go-to-k/cdkd#7523: a retried save finds this process's own write.
         readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
-        stackRef: (stack: string, region: string) => `${stack} (${region})`,
+        stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
         saveState: vi.fn(async (_stack: string, _region: string, state: StackState) => {
           saved.push(structuredClone(state));
           order.push('save');

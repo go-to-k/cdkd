@@ -173,7 +173,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       saveState: vi.fn().mockResolvedValue('etag-1'),
       // go-to-k/cdkd#7523: a retried save finds this process's own write.
       readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
-      stackRef: (stack: string, region: string) => `${stack} (${region})`,
+      stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
       stackInstanceIdForFirstWrite: vi
         .fn()
         .mockResolvedValue('00000000-0000-4000-8000-000000000000'),
