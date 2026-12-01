@@ -57,7 +57,11 @@ import {
   keptForAnotherHolder,
 } from './messages.js';
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
-import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
+import {
+  deleteWithRollbackRetry,
+  updateWithRollbackRetry,
+  recordAfterRollbackUpdate,
+} from './replay-retry.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
@@ -73,7 +77,6 @@ import {
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { skippedAsDeletedOutsideCdkd } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 
@@ -495,9 +498,9 @@ export async function replayFailedOperationsUnbound(
           // under a deploy's automatic rollback never sets it; under `cdkd rollback
           // --remove-protection` the child replay does (go-to-k/cdkd#4703). Only on a
           // resource proven to be the one the failed CREATE made: AWS's refusal is the
-          // last guard on a name another resource reused. ONE attempt, no outer re-entry:
-          // the scope tells a protection flip's compensation that any failure is the
-          // last, so the guard is put back.
+          // last guard on a name another resource reused. Each attempt is scoped
+          // (`deleteWithRollbackRetry`), so a protection flip's compensation puts the
+          // guard back on the last one.
           const removeProtection =
             ctx.removeProtection === true &&
             protectionRemovalProven(
@@ -555,9 +558,14 @@ export async function replayFailedOperationsUnbound(
                 }
               )
             );
-          const failedCreateDelete = removeProtection
-            ? await runDeleteAttempt(true, deleteFailedCreate)
-            : await deleteFailedCreate();
+          // go-to-k/cdkd#7532: retried as the deploy's delete is.
+          const failedCreateDelete = await deleteWithRollbackRetry(
+            provider,
+            deleteFailedCreate,
+            op.logicalId,
+            { logger, isInterrupted: options.isInterrupted, mask },
+            { removeProtection }
+          );
           // Issue #1762: the partially-created resource is still there, so
           // the op did NOT happen — let the shared catch record the failure
           // and keep it in `remainingFailedOps` for a re-run.

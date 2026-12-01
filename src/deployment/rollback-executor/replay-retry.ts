@@ -21,6 +21,8 @@ import {
   markSameGenerationBag,
 } from '../secret-redaction.js';
 import { withRetry } from '../retry.js';
+import { isRetryableTransientError } from '../retryable-errors.js';
+import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
 import { replaysAmbiguousCreate } from '../idempotent-create.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../retryable-errors/marks.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -402,6 +404,84 @@ export async function createWithRollbackRetry(
       isRetryable: outer.isRetryable,
     }
   );
+}
+
+/**
+ * The deploy delete's retry budget (`deploy-engine/delete.ts`: 3 retries from
+ * 5 s, capped at `withRetry`'s default 8 s), for every replay delete
+ * (go-to-k/cdkd#7532).
+ */
+const ROLLBACK_DELETE_RETRY_SCHEDULE = { maxRetries: 3, initialDelayMs: 5_000 } as const;
+
+/**
+ * The classes `cdkd destroy`'s delete loop re-enters (`destroy-runner/delete-resource.ts`):
+ * the shared transient table (in-use / `DependencyViolation`, throttles,
+ * transient 5xx), plus the `Too Many Requests` text a wrap keeps when the 429
+ * status is lost. A cdkd refusal (`markNonRetryable`) never reaches this:
+ * `withRetry` reads the mark first. Destroy's set rather than the deploy's
+ * default classifier because a protection flip's compensation
+ * (`isTerminalDeleteFailure`) predicts re-entry with exactly this predicate,
+ * and the two must agree on which failures come back.
+ */
+function isRetryableRollbackDeleteError(classificationText: string, error: unknown): boolean {
+  return (
+    isRetryableTransientError(error, classificationText) ||
+    classificationText.includes('Too Many Requests')
+  );
+}
+
+/**
+ * Every rollback replay DELETE, retried as the deploy's delete and `cdkd
+ * destroy` retry theirs (go-to-k/cdkd#7532). A producer whose consumer the
+ * replay deleted just before refuses while that consumer is still DELETING
+ * (`ResourceInUse` / `DependencyViolation`), a refusal that clears on its own;
+ * single-shot, the rollback reported it failed and left the producer behind.
+ *
+ * `attempt` is the whole provider call, its printing scope included
+ * (`withReplayDeletePrinting`), so each attempt binds it afresh. Everything
+ * before the call — a final snapshot's preparation, the holder checks — stays
+ * outside, run once. A resolved outcome (a `skipped` one included) is
+ * returned as-is: only a thrown failure is retried.
+ *
+ * - `disableOuterRetry`: one call, as in `DeployEngine.withRetry`.
+ * - `removeProtection` (`cdkd rollback --remove-protection`): each attempt runs
+ *   in `runDeleteAttempt`, its last one marked final, so a protection flip's
+ *   compensation puts the guard back exactly when no re-entry follows — the
+ *   shape of destroy's loop. Its waits are not interruptible, as destroy's are
+ *   not: an interrupt between two attempts would end the delete after a
+ *   non-final failure, which the compensation read as "a re-entry is coming".
+ */
+export async function deleteWithRollbackRetry<T>(
+  provider: Pick<ResourceProvider, 'disableOuterRetry'>,
+  attempt: () => Promise<T>,
+  logicalId: string,
+  scope: {
+    logger: RollbackExecutorContext['logger'];
+    isInterrupted: (() => boolean) | undefined;
+    /** The op's masker (`createOpMasker`) for the retry lines. */
+    mask: MaskerFn;
+  },
+  options: { removeProtection?: boolean } = {}
+): Promise<T> {
+  const removeProtection = options.removeProtection === true;
+  if (provider.disableOuterRetry) {
+    return removeProtection ? await runDeleteAttempt(true, attempt) : await attempt();
+  }
+  let attempts = 0;
+  const run = removeProtection
+    ? () => runDeleteAttempt(attempts++ >= ROLLBACK_DELETE_RETRY_SCHEDULE.maxRetries, attempt)
+    : attempt;
+  const { isInterrupted } = scope;
+  return await withRetry(run, safe(logicalId), {
+    ...ROLLBACK_DELETE_RETRY_SCHEDULE,
+    logger: createMaskedRetryLogger(scope.logger, scope.mask),
+    isRetryable: isRetryableRollbackDeleteError,
+    ...(!removeProtection &&
+      isInterrupted && {
+        isInterrupted,
+        onInterrupted: () => new Error('Rollback interrupted while retrying a resource delete'),
+      }),
+  });
 }
 
 /**

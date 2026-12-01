@@ -12,7 +12,7 @@ import {
 } from './messages.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
+import { deleteWithRollbackRetry } from './replay-retry.js';
 
 /** `replaySingle`'s 'orphan-flag' arm (#4426). */
 export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
@@ -271,9 +271,8 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
   // which guard a journaled orphan no record holds). A deploy's automatic
   // rollback never sets the flag: a nested child's revert under it never sets
   // it; under `cdkd rollback --remove-protection` the child replay does
-  // (go-to-k/cdkd#4703). ONE
-  // attempt, no outer re-entry: the scope tells a protection flip's
-  // compensation that any failure is the last, so the guard is put back.
+  // (go-to-k/cdkd#4703). Each attempt is scoped (`deleteWithRollbackRetry`),
+  // so a protection flip's compensation puts the guard back on the last one.
   const removeProtection = ctx.removeProtection === true;
   const physicalId = op.physicalId;
   const deleteCreated = (): ReturnType<typeof provider.delete> =>
@@ -305,9 +304,14 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
         maskSecrets: mask,
       })
     );
-  const createRollbackDelete = removeProtection
-    ? await runDeleteAttempt(true, deleteCreated)
-    : await deleteCreated();
+  // go-to-k/cdkd#7532: retried as the deploy's delete is.
+  const createRollbackDelete = await deleteWithRollbackRetry(
+    provider,
+    deleteCreated,
+    op.logicalId,
+    s,
+    { removeProtection }
+  );
   throwIfDeleteSkipped(
     createRollbackDelete,
     op.logicalId,
