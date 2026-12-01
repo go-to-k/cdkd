@@ -11652,6 +11652,7 @@
         "dynamodb-stream-filter",
         "ecs-cluster-capacity-settings",
         "ecs-service-circuit-breaker-rollback",
+        "emr-instance-fleets",
         "esm-replacement-rollback",
         "event-driven",
         "eventbridge",
@@ -11864,6 +11865,9 @@
           "l1"
         ],
         "ecs-service-circuit-breaker-rollback": [
+          "l1"
+        ],
+        "emr-instance-fleets": [
           "l1"
         ],
         "esm-replacement-rollback": [

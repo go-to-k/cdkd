@@ -20,6 +20,7 @@ import {
   DEFAULT_MAX_WAIT_MS,
   DEFAULT_POLL_INTERVAL_MS,
   LEFT_IN_PLACE_ON_REMOVAL,
+  CAPACITIES,
   addInstanceFleetLatch,
   fleetsCreatedByThisProcess,
 } from './emr-instance-fleet-config/shared.js';
@@ -198,9 +199,9 @@ export class EMRInstanceFleetConfigProvider implements ResourceProvider {
         'InstanceFleetType',
         'LaunchSpecifications',
         'Name',
-        // Sent as 0: ModifyInstanceFleet needs both capacities.
-        'TargetOnDemandCapacity',
-        'TargetSpotCapacity',
+        // Kept at the live target, as CloudFormation keeps them (CAPACITIES,
+        // #7506), and named in update()'s own warning (no reset).
+        ...CAPACITIES,
         // Left in place, as CloudFormation leaves them (CFn A/B 2026-10-20),
         // and named in update()'s own warning (no reset).
         ...LEFT_IN_PLACE_ON_REMOVAL,

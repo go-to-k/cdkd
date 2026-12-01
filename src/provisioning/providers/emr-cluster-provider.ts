@@ -223,7 +223,8 @@ export class EMRClusterProvider implements ResourceProvider {
         ),
         // Diffed by AddTags / RemoveTags.
         'Tags',
-        // Sent as false, CloudFormation's documented default for this type.
+        // Kept, as CloudFormation keeps it (#7506), and named in update()'s
+        // own warning (no reset).
         'VisibleToAllUsers',
         // Removed through RemoveManagedScalingPolicy / RemoveAutoTerminationPolicy.
         'ManagedScalingPolicy',

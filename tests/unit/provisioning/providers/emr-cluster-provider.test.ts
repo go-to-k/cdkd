@@ -1352,6 +1352,9 @@ describe('EMRClusterProvider update', () => {
               Status: { State: 'RUNNING' },
               ProvisionedOnDemandCapacity: 2,
               ProvisionedSpotCapacity: 0,
+              // The undeclared Spot side is sent at its live target (#7506).
+              TargetOnDemandCapacity: 1,
+              TargetSpotCapacity: 0,
             },
           ],
         },

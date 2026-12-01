@@ -33,6 +33,7 @@ import {
   MUTABLE_TOP_LEVEL_PROPS,
   LEFT_IN_PLACE_ON_REMOVAL,
   leftInPlaceWarning,
+  keptVisibleToAllUsersWarning,
   toNumber,
   toBoolean,
   jsonEqual,
@@ -529,7 +530,30 @@ export async function update(
     );
   };
 
-  const visibleChanged = changed('VisibleToAllUsers');
+  // go-to-k/cdkd#7506: a VisibleToAllUsers the desired side lacks sends
+  // nothing (CloudFormation keeps the live value; `drift --revert` keeps it
+  // too). A rollback revert whose restored record lacks it while the failed
+  // deploy's record held it puts back the restored record's own reading
+  // (`restoredObservedProperties`, the #7507 pattern), and with none usable
+  // keeps the live value and says so: `replayingState` never licenses a reset.
+  let visibleToSend = toBoolean(properties['VisibleToAllUsers']);
+  let visibleKept: 'deploy' | 'rollback' | undefined;
+  if (visibleToSend === undefined && previousProperties['VisibleToAllUsers'] !== undefined) {
+    if (context?.replayingState) {
+      const observed = context.restoredObservedProperties?.['VisibleToAllUsers'];
+      if (typeof observed === 'boolean') visibleToSend = observed;
+      else visibleKept = 'rollback';
+    } else if (
+      !context?.desiredFromAwsReadback &&
+      (removed === undefined || removed.has('VisibleToAllUsers'))
+    ) {
+      visibleKept = 'deploy';
+    }
+  }
+  const warnVisibleKept = (): void => {
+    if (visibleKept) this.logger.warn(keptVisibleToAllUsersWarning(logicalId, visibleKept));
+  };
+  const visibleChanged = visibleToSend !== undefined && changed('VisibleToAllUsers');
   const stepConcurrencyChanged =
     changed('StepConcurrencyLevel') && properties['StepConcurrencyLevel'] !== undefined;
   const managedScalingChanged = changed('ManagedScalingPolicy');
@@ -549,6 +573,7 @@ export async function update(
   ) {
     this.logger.debug(`No mutable diff for EMR Cluster ${logicalId}, skipping update`);
     warnLeftInPlace();
+    warnVisibleKept();
     return { physicalId, wasReplaced: false };
   }
 
@@ -556,6 +581,8 @@ export async function update(
 
   try {
     if (terminationProtectedChanged) {
+      // A removed `TerminationProtected` sends false: CloudFormation resets
+      // it too (measured, #7506: true -> false, in place).
       await this.getClient().send(
         new SetTerminationProtectionCommand({
           JobFlowIds: [physicalId],
@@ -585,7 +612,7 @@ export async function update(
       await this.getClient().send(
         new SetVisibleToAllUsersCommand({
           JobFlowIds: [physicalId],
-          VisibleToAllUsers: toBoolean(properties['VisibleToAllUsers']) ?? false,
+          VisibleToAllUsers: visibleToSend,
         })
       );
     }
@@ -665,6 +692,7 @@ export async function update(
 
     this.logger.debug(`Successfully updated EMR Cluster ${logicalId}`);
     warnLeftInPlace();
+    warnVisibleKept();
 
     return {
       physicalId,

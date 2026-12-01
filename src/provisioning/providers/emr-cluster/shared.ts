@@ -83,6 +83,22 @@ export const leftInPlaceWarning = (
     : safeMsg`${logicalId} (AWS::EMR::Cluster): ${subject} ${names.join(', ')} ${one ? 'was' : 'were'} removed from the template and ${one ? 'keeps its' : 'keep their'} current AWS value, as CloudFormation leaves ${one ? 'it' : 'them'}; ModifyCluster keeps a setting it is not sent. Declare the intended value explicitly to change it.`;
 };
 
+/**
+ * go-to-k/cdkd#7506: the warning for a `VisibleToAllUsers` that `update()`
+ * keeps. A template removal sends nothing: CloudFormation keeps the live value
+ * (CFn A/B us-east-1 2026-12-01: removed, the cluster still read `true`), where
+ * cdkd used to send `false`. A rollback revert puts back the restored record's
+ * own reading (`restoredObservedProperties`) and, with none usable, keeps the
+ * live value and says so.
+ */
+export const keptVisibleToAllUsersWarning = (
+  logicalId: string,
+  caller: 'deploy' | 'rollback'
+): string =>
+  caller === 'rollback'
+    ? safeMsg`${logicalId} (AWS::EMR::Cluster): property VisibleToAllUsers is absent from the state being restored and cdkd recorded no usable pre-deploy reading of it, so the rollback keeps the value the failed deploy applied. Declare VisibleToAllUsers to set it.`
+    : safeMsg`${logicalId} (AWS::EMR::Cluster): property VisibleToAllUsers was removed from the template and keeps its current AWS value, as CloudFormation leaves it; cdkd sends no SetVisibleToAllUsers. Declare the intended value explicitly to change it.`;
+
 export const toNumber = (v: unknown): number | undefined => {
   if (v === undefined) return undefined;
   const n = Number(v);

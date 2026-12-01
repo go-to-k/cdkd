@@ -78,11 +78,18 @@ Every fleet carries a per-`InstanceTypeConfig` `Configurations` block with a
    CloudFormation keeps it too, the live timeout stays `25`, and the
    companion resize landed. Phase 2 is the negative control: it removes
    nothing and must not warn.
-2c. **Drift** (issue #5179): one `cdkd drift --json` over the deployed stack.
-   Cloud Control addresses the type by `ClusterId` + `InstanceFleetId` and
-   refuses the bare fleet id cdkd records, so the type is deny-listed off the
-   drift fallback. Asserts the fleet is in `notSupported` and in no
-   `notCompared` entry (before the fix: `readFailed`, exit 2).
+2c. **Drift** (issues #5179, #6769): the SDK provider reads the fleet back
+   through `ListInstanceFleets`, so the `TaskFleet` row is compared and clean as
+   deployed, an out-of-band `ResizeSpecifications` change is drift on that
+   property (exit 1), `cdkd drift --revert` restores it in place (same fleet
+   id), and the row is clean again.
+2d. **Capacity removal** (`CDKD_TEST_CAPACITY_REMOVAL=true`, go-to-k/cdkd#7506):
+   the `TASK` fleet's `TargetOnDemandCapacity` is dropped while
+   `TargetSpotCapacity` is declared `0` and `ResizeSpecifications` comes back at
+   `35` minutes. CloudFormation keeps a removed capacity at its live target, so
+   the phase asserts the live On-Demand target and provisioned capacity stay
+   `1` (cdkd used to send `0`), the deploy warns naming the kept capacity, and
+   the `35`-minute timeout landed (the `ModifyInstanceFleet` fired).
 3. **Destroy** and assert the cluster is `TERMINATED`, that no `ACTIVE` cluster
    carrying the fixture tag remains, and that the cdkd state file is gone. (The
    VPC is torn down by `cdkd destroy` and swept best-effort by the cleanup trap,
