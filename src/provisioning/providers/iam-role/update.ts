@@ -407,6 +407,7 @@ export async function update(
         );
         log.debug(`Set permissions boundary for ${v(physicalId)}: ${v(newBoundary)}`);
       } else if (oldBoundary) {
+        // Removed -> delete. CloudFormation resets it too (measured, #7506).
         await this.iamClient.send(
           new DeleteRolePermissionsBoundaryCommand({
             RoleName: physicalId,

@@ -32,6 +32,11 @@ import type { Construct } from 'constructs';
  *   - ... plus CDKD_TEST_ROLLBACK=true: Configuration (exec logging DEFAULT)
  *     added back beside a queue SQS refuses, created after the cluster, so
  *     the rollback must put back the pre-deploy NONE the record omits
+ *   - ... plus CDKD_TEST_EMPTY_SETTINGS=true (issue #7506, without
+ *     CDKD_TEST_ROLLBACK): ClusterSettings declared as an empty list and
+ *     exec logging DEFAULT. CloudFormation keeps the live settings for `[]`
+ *     too (measured), and so must cdkd; the logging change proves
+ *     UpdateCluster was sent
  *
  * covers: AWS::ECS::Cluster, AWS::ServiceDiscovery::HttpNamespace
  */
@@ -47,14 +52,16 @@ export class EcsClusterCapacitySettingsStack extends cdk.Stack {
       const noConfig = removed && process.env.CDKD_TEST_NO_CONFIG === 'true';
       const failing = noConfig && process.env.CDKD_TEST_ROLLBACK === 'true';
       const execNone = removed && process.env.CDKD_TEST_EXEC_NONE === 'true';
+      const emptySettings = removed && process.env.CDKD_TEST_EMPTY_SETTINGS === 'true';
       const namespace = new servicediscovery.CfnHttpNamespace(this, 'Namespace', {
         name: `${this.stackName.toLowerCase()}-ns`,
       });
       const cluster = new ecs.CfnCluster(this, 'Cluster', {
-        ...((!noConfig || failing) && {
+        ...((!noConfig || failing || emptySettings) && {
           configuration: {
             executeCommandConfiguration: {
-              logging: failing ? 'DEFAULT' : removed && !execNone ? 'DEFAULT' : 'NONE',
+              logging:
+                failing || emptySettings ? 'DEFAULT' : removed && !execNone ? 'DEFAULT' : 'NONE',
             },
           },
         }),
@@ -62,6 +69,7 @@ export class EcsClusterCapacitySettingsStack extends cdk.Stack {
           clusterSettings: [{ name: 'containerInsights', value: 'enabled' }],
           serviceConnectDefaults: { namespace: namespace.attrArn },
         }),
+        ...(emptySettings && { clusterSettings: [] }),
       });
       // Destroy deletes the cluster before the namespace it may still name.
       cluster.addDependency(namespace);

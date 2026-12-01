@@ -449,7 +449,8 @@ export async function applyUpdate(
       );
     } else {
       // Removed -> disassociate; newly-ingested data falls back to the
-      // CloudWatch Logs default encryption (matches CFn).
+      // CloudWatch Logs default encryption. CloudFormation resets it too
+      // (measured, #7506).
       await this.logsClient.send(
         new DisassociateKmsKeyCommand({
           logGroupName: physicalId,
@@ -507,7 +508,8 @@ export async function applyUpdate(
         })
       );
     } else {
-      // Remove retention policy (never expire)
+      // Remove retention policy (never expire). CloudFormation resets it too
+      // (measured, #7506).
       await this.logsClient.send(
         new DeleteRetentionPolicyCommand({
           logGroupName: physicalId,
@@ -533,6 +535,7 @@ export async function applyUpdate(
         })
       );
     } else {
+      // Removed -> delete. CloudFormation resets it too (measured, #7506).
       await this.logsClient.send(
         new DeleteDataProtectionPolicyCommand({
           logGroupIdentifier: physicalId,
@@ -614,7 +617,8 @@ export async function applyUpdate(
       );
     } else {
       // Removed -> delete the log-group-level policy. The account-level
-      // policy (if any) takes over.
+      // policy (if any) takes over. CloudFormation resets it too (measured,
+      // #7506).
       try {
         await this.logsClient.send(
           new DeleteIndexPolicyCommand({ logGroupIdentifier: physicalId })

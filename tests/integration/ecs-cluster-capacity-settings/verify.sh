@@ -43,6 +43,11 @@
 #      cluster. Assert the deploy sent the cluster update, failed on that
 #      queue and rolled back, and the rollback put back the pre-deploy NONE
 #      the restored record no longer names (from its observed snapshot).
+#   6f. (issue #7506, + CDKD_TEST_EMPTY_SETTINGS=true) ClusterSettings declared
+#      as an empty list, exec logging DEFAULT. Assert cdkd's cluster update
+#      sent the configuration and no settings, logging reads DEFAULT while
+#      containerInsights stays enabled (CloudFormation keeps it for [] too,
+#      measured), `cdkd diff` is clean and `cdkd drift` reads the cluster clean.
 #   7. Destroy. Assert the cluster is INACTIVE, the namespace and the state
 #      file are gone.
 #
@@ -395,10 +400,40 @@ grep -qiF "rollback completed" "${DEPLOY_LOG}" ||
   { echo "FAIL: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
 assert_keep_cluster "after the rollback" "enabled" "${NAMESPACE_ARN}" "NONE"
 
+# --- Phase 6f: a declared empty ClusterSettings is kept (#7506) --------------
+echo "==> Phase 6f: declare ClusterSettings: [] with exec logging DEFAULT"
+EMPTY_ENV=(env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY -u CDKD_TEST_ROLLBACK CDKD_TEST_NO_PROVIDERS=true
+  CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_EXEC_NONE=true CDKD_TEST_NO_CONFIG=true CDKD_TEST_EMPTY_SETTINGS=true)
+deploy_logged "${EMPTY_ENV[@]}"
+# cdkd's debug line in `updateCluster`: the update ran for the configuration
+# and sent no settings.
+grep -qF "(settings=false, config=true, svcConnect=false)" "${DEPLOY_LOG}" ||
+  { echo "FAIL: expected one cluster update sending the configuration and no settings. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
+# Logging DEFAULT proves UpdateCluster ran; containerInsights stays enabled as
+# CloudFormation keeps it for a declared [] (measured, #7506).
+assert_keep_cluster "after declaring ClusterSettings: []" "enabled" "${NAMESPACE_ARN}" "DEFAULT"
+DIFF_OUT="$("${EMPTY_ENV[@]}" node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || true
+grep -qF "No changes detected for stack ${STACK}" <<<"${DIFF_OUT}" ||
+  { echo "FAIL: diff after declaring ClusterSettings: [] is not clean: ${DIFF_OUT}" >&2; exit 1; }
+# Drift compares the captured readback (enabled), not the declared [], so the
+# kept setting is no drift.
+set +e
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)"
+DRIFT_RC=$?
+set -e
+if [ "${DRIFT_RC}" -gt 2 ] || ! jq -e --arg stack "${STACK}" --arg lid "${CLUSTER_LOGICAL}" '
+  [.[] | select(.stack == $stack)] as $r |
+  ($r | length) == 1 and ([$r[0].clean[] | select(.logicalId == $lid)] | length) == 1
+' <<<"${DRIFT_OUT}" >/dev/null; then
+  echo "FAIL: cdkd drift (exit ${DRIFT_RC}) does not report ${CLUSTER_LOGICAL} as compared and clean after declaring ClusterSettings: []: ${DRIFT_OUT}" >&2
+  exit 1
+fi
+echo "    diff is clean and drift reads ${CLUSTER_LOGICAL} as clean"
+
 # --- Phase 7: destroy -------------------------------------------------------
 echo "==> Phase 7: destroy"
 CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_EXEC_NONE=true CDKD_TEST_NO_CONFIG=true \
-  node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+  CDKD_TEST_EMPTY_SETTINGS=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 if ! ecs_cluster_gone_probe "${CLUSTER_NAME}"; then
   echo "FAIL: cluster ${CLUSTER_NAME} still exists after destroy" >&2

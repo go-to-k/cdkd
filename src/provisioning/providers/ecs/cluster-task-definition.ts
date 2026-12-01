@@ -169,7 +169,9 @@ export async function updateCluster(
   /** `UpdateContext.replayingState`: a rollback revert arm. */
   replayingState = false,
   /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
-  restoredObservedProperties?: Readonly<Record<string, unknown>>
+  restoredObservedProperties?: Readonly<Record<string, unknown>>,
+  /** `UpdateContext.desiredFromAwsReadback`: a `cdkd drift --revert` bag. */
+  desiredFromAwsReadback = false
 ): Promise<ResourceUpdateResult> {
   // The physical id is the cluster NAME, a template value: masked RAW.
   const shownCluster = log.value(physicalId);
@@ -225,14 +227,36 @@ export async function updateCluster(
     // namespace stays set). The rollback revert arms (`replayingState`) put
     // back what AWS held before the failed deploy instead
     // (`cluster-rollback-restore.ts`, #7507).
-    const keptOnRemoval = (key: string): boolean => !replayingState && properties[key] == null;
+    //
+    // go-to-k/cdkd#7506: a DECLARED empty `ClusterSettings: []` (an `Fn::If`
+    // list that empties) is no setting either — CloudFormation keeps the live
+    // settings (measured: containerInsights stays enabled), so it reads as
+    // absent on both bags a template wrote: a deploy's, and a rollback
+    // revert's record, which restores from the snapshot as for an absent one.
+    // A `cdkd drift --revert` bag is an AWS readback, where `[]` says the
+    // cluster held no settings, so it is still sent there.
+    const settingsOf = (bag: Record<string, unknown>): unknown => {
+      const value = bag['ClusterSettings'];
+      return !desiredFromAwsReadback && Array.isArray(value) && value.length === 0
+        ? undefined
+        : value;
+    };
+    const desired: Record<string, unknown> = {
+      ...properties,
+      ClusterSettings: settingsOf(properties),
+    };
+    const previous: Record<string, unknown> = {
+      ...previousProperties,
+      ClusterSettings: settingsOf(previousProperties),
+    };
+    const keptOnRemoval = (key: string): boolean => !replayingState && desired[key] == null;
     const replay = replayingState ? { restoredObservedProperties, log, logicalId } : undefined;
     const restoring = (key: string): boolean =>
-      replay !== undefined && properties[key] == null && previousProperties[key] != null;
+      replay !== undefined && desired[key] == null && previous[key] != null;
     const settingsChanged =
       !keptOnRemoval('ClusterSettings') &&
-      JSON.stringify(previousProperties['ClusterSettings'] ?? null) !==
-        JSON.stringify(properties['ClusterSettings'] ?? null);
+      JSON.stringify(previous['ClusterSettings'] ?? null) !==
+        JSON.stringify(desired['ClusterSettings'] ?? null);
     const configChanged =
       JSON.stringify(previousProperties['Configuration'] ?? null) !==
       JSON.stringify(properties['Configuration'] ?? null);
@@ -246,7 +270,7 @@ export async function updateCluster(
       ? undefined
       : restoring('ClusterSettings')
         ? restoredClusterSettings(replay!)
-        : ((properties['ClusterSettings'] as Array<Record<string, unknown>> | undefined) ?? []).map(
+        : ((desired['ClusterSettings'] as Array<Record<string, unknown>> | undefined) ?? []).map(
             (s) => ({
               name: (s['Name'] || s['name']) as 'containerInsights',
               value: ((s['Value'] || s['value']) as string) ?? undefined,
