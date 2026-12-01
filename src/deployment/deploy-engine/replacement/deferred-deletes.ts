@@ -244,7 +244,10 @@ async function runCleanupDag(
   await dag.execute(
     Math.max(1, deps.options.concurrency ?? 1),
     (node) => send(node.data),
-    () => deps.interrupted()
+    () => deps.interrupted(),
+    // go-to-k/cdkd#7540: best-effort, as CloudFormation's cleanup phase: a
+    // delete that throws (none is meant to) stops only what depends on it.
+    { continueAfterFailure: true }
   );
 }
 

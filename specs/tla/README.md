@@ -9,7 +9,7 @@ its modelling assumptions; this page is the index.
 | --- | --- | --- |
 | `lock/CdkdLock.tla` | The S3 lease lock (acquire, expired-lock takeover, renewal, release, `cdkd force-unlock`) and the deploy's conditional `state.json` saves | #7523 (fixed by #7526, modelled as `RetryMode = "own"`) |
 | `journal/CdkdJournal.tla` | `state.json`, the rollback journal and the create-token ledger against AWS, with `kill -9` between any two steps; `cdkd rollback`'s replay | #7524 (fixed by #7529, modelled as `StampSuperseded`) |
-| `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 (fixed by #7530, modelled as `FlushReadsRecords`); #7528 (fixed by #7539, modelled as `FlushRechecks`) |
+| `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 (fixed by #7530, modelled as `FlushReadsRecords`); #7528 (fixed by #7539, modelled as `FlushRechecks`); #7540 (fixed, modelled as `HaltOnFailure`) |
 | `traits/CdkdTraits.tla` | Create, automatic rollback, destroy and delete-first replacement of a producer / consumer pair under AWS timing traits (principal propagation, async delete, pending-after-create, in-use refusal), each path with its retry budget | #7532 (fixed by retrying every rollback replay delete, modelled as `RbDelBudget = 3`) |
 
 ## Running
@@ -50,7 +50,8 @@ the model changed so that an invariant that held on main no longer does.
 | `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
 | `traits/R` | every trait combination; `RbDelBudget = 3` (main: `deleteWithRollbackRetry`) | P1, P2, P3rb, P3destroy, P4 | holds (CI) — #7532 fixed |
 | `traits/R-prefix` | as R with `RbDelBudget = 0` (main before #7532: one call per rollback delete) | P2 | **violated: #7532**, pre-fix witness |
-| `dag/S5` | `PostFail = TRUE` (a node fails after `completedOperations.push`) | NoDispatchAfterFailure | violated: `dag-executor.ts`'s header says "no new dispatch after first failure", but dispatch is gated only on `cancelled()`, which this path does not set |
+| `dag/S5` | `PostFail = TRUE` (a node fails after `completedOperations.push` without setting `engine.interrupted`), `HaltOnFailure = TRUE` (main) | NoDispatchAfterFailure | holds (CI) — #7540 fixed: the executor stops dispatch at the first rejection it records |
+| `dag/S5-prefix` | as S5 with `HaltOnFailure = FALSE` (main before #7540: dispatch gated only on `cancelled()`) | NoDispatchAfterFailure | **violated: #7540**, pre-fix witness |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to
