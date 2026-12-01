@@ -6,6 +6,10 @@ import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
 import { redactOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
+import {
+  supersededJournalSegmentsField,
+  supersededJournalStampPending,
+} from '../../../types/state/superseded-journal-segments.js';
 import { crossStackReadsAdded, crossStackReadsForPartialSave } from '../../deploy-engine.js';
 import { skippedOutputsEqual } from '../../../analyzer/skipped-outputs.js';
 import {
@@ -446,7 +450,17 @@ export async function deployWithoutChanges(
       removalsOnly: engine.options.parentStackInfo !== undefined,
     });
 
+    // go-to-k/cdkd#7524: a no-change deploy is a success too, so it names the
+    // journal segments it read at its start as superseded, in a save before
+    // the journal delete below. Only a journal holding a segment the record
+    // does not name yet costs this write.
+    const journalStampPending = supersededJournalStampPending(
+      currentState,
+      engine.journalSegmentsAtStart
+    );
+
     if (
+      journalStampPending ||
       observedRefresh ||
       refreshedResources !== undefined ||
       outputProvenanceBackfill ||
@@ -476,6 +490,8 @@ export async function deployWithoutChanges(
           resources: refreshedResources ?? currentState.resources,
           ...orphansCarriedFrom(currentState),
           ...stackInstanceIdCarriedFrom(currentState),
+          // A success save: this run's stamp replaces the carried one.
+          ...supersededJournalSegmentsField(engine.journalSegmentsAtStart),
           outputs: (outputsChanged ? outputsToPersist : persistedOutputs) as Record<string, string>,
           // The set belongs to the bag written above: this pass's when
           // every output resolved (changed, or equal — either way the

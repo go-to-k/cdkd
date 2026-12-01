@@ -290,6 +290,7 @@ export function stackInstanceIdCarriedFrom(
         | 'nestedSsmNamesChecked'
         | 'nestedStackTags'
         | 'signalReceiverStackId'
+        | 'supersededJournalSegments'
       >
     | null
     | undefined
@@ -304,6 +305,7 @@ export function stackInstanceIdCarriedFrom(
   | 'nestedSsmNamesChecked'
   | 'nestedStackTags'
   | 'signalReceiverStackId'
+  | 'supersededJournalSegments'
 > {
   // go-to-k/cdkd#5064: the lifetime's retired name generations travel with
   // its id -- a writer that dropped them would hand a re-added resource a
@@ -348,6 +350,13 @@ export function stackInstanceIdCarriedFrom(
     // it would move `AWS::StackId` off the receiver, and its CDK grant with it.
     ...(typeof previous?.signalReceiverStackId === 'string' && {
       signalReceiverStackId: previous.signalReceiverStackId,
+    }),
+    // go-to-k/cdkd#7524: so does the stamp of the journal segments the last
+    // successful deploy superseded -- a writer that dropped it would let
+    // `cdkd rollback` replay them underneath that deploy. VERBATIM: it is read
+    // through `supersededJournalSegmentsOf`. Only the success saves replace it.
+    ...(previous?.supersededJournalSegments !== undefined && {
+      supersededJournalSegments: previous.supersededJournalSegments,
     }),
   };
 }

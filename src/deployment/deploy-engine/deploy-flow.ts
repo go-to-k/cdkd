@@ -1,4 +1,5 @@
 import { recordNestedStackTags } from '../nested-stack-tags.js';
+import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
 import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
 import { readRefactorMarker } from '../../state/refactor-marker.js';
@@ -843,6 +844,10 @@ export async function doDeployWithPrefetch(
     }
     // go-to-k/cdkd#6871: every nested row's child now holds these tags.
     recordNestedStackTags(newState, expectedChildTags);
+    // go-to-k/cdkd#7524: this success supersedes every journal segment it read
+    // at its start. In the save below, so `cdkd rollback` skips them even when
+    // the journal delete after it never runs (a kill) or fails.
+    stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
 
     // A part the drain cap stopped waiting for can record its secret after
     // the outputs pass redacted `newState.outputs`, and the drain above is
