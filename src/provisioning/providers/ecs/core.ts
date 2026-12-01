@@ -319,7 +319,8 @@ export async function update(
           [properties['ClusterName'], physicalId],
           [previousProperties['ClusterName'], physicalId],
         ]),
-        context?.replayingState === true
+        context?.replayingState === true,
+        context?.restoredObservedProperties
       );
     case 'AWS::ECS::TaskDefinition':
       // A change outside `Tags` refuses before any AWS call or log line,

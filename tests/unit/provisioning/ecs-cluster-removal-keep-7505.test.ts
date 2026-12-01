@@ -133,6 +133,57 @@ describe('ECS Cluster update: a removed member is kept as CloudFormation does (#
     });
   });
 
+  it('sends no Configuration when the template removes it, as CloudFormation keeps it', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME },
+      { ClusterName: NAME, Configuration: EXEC_LOGGING }
+    );
+    for (const call of updateCalls()) {
+      expect(call.input.configuration).toBeUndefined();
+    }
+  });
+
+  it('resets a Configuration a failed deploy added on a rollback revert (#7507)', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME },
+      {
+        ClusterName: NAME,
+        Configuration: {
+          ...EXEC_LOGGING,
+          ManagedStorageConfiguration: { KmsKeyId: 'arn:aws:kms:us-east-1:123456789012:key/k' },
+        },
+      },
+      { replayingState: true, restoredObservedProperties: { ClusterName: NAME, ClusterSettings: [] } }
+    );
+    const calls = updateCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toEqual({
+      cluster: NAME,
+      configuration: { executeCommandConfiguration: {}, managedStorageConfiguration: {} },
+    });
+  });
+
+  it('still sends a recorded Configuration on a rollback revert', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME, Configuration: EXEC_LOGGING },
+      { ClusterName: NAME, Configuration: { ExecuteCommandConfiguration: { Logging: 'DEFAULT' } } },
+      { replayingState: true }
+    );
+    expect(updateCalls()[0]!.input).toEqual({
+      cluster: NAME,
+      configuration: { executeCommandConfiguration: { logging: 'NONE' } },
+    });
+  });
+
   it('resets both on a rollback revert, so a failed deploy that added them does not leave them on', async () => {
     await provider.update(
       'C',
@@ -140,7 +191,8 @@ describe('ECS Cluster update: a removed member is kept as CloudFormation does (#
       TYPE,
       { ClusterName: NAME },
       { ClusterName: NAME, ClusterSettings: INSIGHTS, ServiceConnectDefaults: { Namespace: NS } },
-      { replayingState: true }
+      // The restored record's snapshot: no settings, no default namespace.
+      { replayingState: true, restoredObservedProperties: { ClusterName: NAME } }
     );
     const calls = updateCalls();
     expect(calls).toHaveLength(1);
@@ -149,5 +201,139 @@ describe('ECS Cluster update: a removed member is kept as CloudFormation does (#
       settings: [],
       serviceConnectDefaults: { namespace: '' },
     });
+  });
+
+  // go-to-k/cdkd#7507: a template removal leaves the value live, so a record
+  // without the member does not mean the cluster had none before the failed
+  // deploy. The rollback puts back what the restored record's snapshot read.
+  it('puts back the pre-deploy values the snapshot read when the restored record omits them', async () => {
+    const KEY = 'arn:aws:kms:us-east-1:123456789012:key/k1';
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME },
+      {
+        ClusterName: NAME,
+        ClusterSettings: [{ Name: 'containerInsights', Value: 'enhanced' }],
+        ServiceConnectDefaults: { Namespace: 'other' },
+        Configuration: { ExecuteCommandConfiguration: { Logging: 'DEFAULT' } },
+      },
+      {
+        replayingState: true,
+        restoredObservedProperties: {
+          ClusterName: NAME,
+          ClusterSettings: INSIGHTS,
+          ServiceConnectDefaults: { Namespace: NS },
+          Configuration: {
+            ExecuteCommandConfiguration: { Logging: 'NONE' },
+            ManagedStorageConfiguration: { KmsKeyId: KEY },
+          },
+        },
+      }
+    );
+    const calls = updateCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toEqual({
+      cluster: NAME,
+      settings: [{ name: 'containerInsights', value: 'enabled' }],
+      configuration: { executeCommandConfiguration: { logging: 'NONE' } },
+      serviceConnectDefaults: { namespace: NS },
+    });
+  });
+
+  it('resets a configuration member the failed deploy added beside a recorded one', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME, Configuration: EXEC_LOGGING },
+      {
+        ClusterName: NAME,
+        Configuration: {
+          ...EXEC_LOGGING,
+          ManagedStorageConfiguration: { KmsKeyId: 'arn:aws:kms:us-east-1:123456789012:key/k' },
+        },
+      },
+      {
+        replayingState: true,
+        restoredObservedProperties: { ClusterName: NAME, Configuration: EXEC_LOGGING },
+      }
+    );
+    expect(updateCalls()[0]!.input).toEqual({
+      cluster: NAME,
+      configuration: {
+        executeCommandConfiguration: { logging: 'NONE' },
+        managedStorageConfiguration: {},
+      },
+    });
+  });
+
+  it('keeps the live values when the restored record has no snapshot', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME },
+      {
+        ClusterName: NAME,
+        ClusterSettings: INSIGHTS,
+        ServiceConnectDefaults: { Namespace: NS },
+        Configuration: EXEC_LOGGING,
+      },
+      { replayingState: true }
+    );
+    expect(updateCalls()).toEqual([]);
+  });
+
+  // A snapshot leaf can hold cdkd's own redaction; sent, it would rewrite the
+  // live value to text that names nothing.
+  it.each([
+    ['ClusterSettings', { ClusterSettings: [{ Name: 'containerInsights', Value: '***' }] }],
+    ['ServiceConnectDefaults', { ServiceConnectDefaults: { Namespace: '{{resolve:ssm:/ns}}' } }],
+    [
+      'Configuration',
+      {
+        Configuration: {
+          ExecuteCommandConfiguration: {
+            Logging: 'OVERRIDE',
+            LogConfiguration: { S3KeyPrefix: '***' },
+          },
+        },
+      },
+    ],
+  ])('keeps the live %s when its snapshot reading holds a redaction', async (member, observed) => {
+    const previous: Record<string, unknown> = {
+      ClusterName: NAME,
+      ClusterSettings: INSIGHTS,
+      ServiceConnectDefaults: { Namespace: NS },
+      Configuration: EXEC_LOGGING,
+    };
+    const desired: Record<string, unknown> = { ...previous };
+    delete desired[member];
+    await provider.update('C', NAME, TYPE, desired, previous, {
+      replayingState: true,
+      restoredObservedProperties: { ClusterName: NAME, ClusterSettings: INSIGHTS, ...observed },
+    });
+    expect(updateCalls()).toEqual([]);
+  });
+
+  it('keeps a live value whose snapshot reading is unusable', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME },
+      { ClusterName: NAME, ClusterSettings: INSIGHTS, ServiceConnectDefaults: { Namespace: NS } },
+      {
+        replayingState: true,
+        restoredObservedProperties: {
+          ClusterName: NAME,
+          ClusterSettings: '***',
+          ServiceConnectDefaults: { Namespace: 7 },
+        },
+      }
+    );
+    expect(updateCalls()).toEqual([]);
   });
 });
