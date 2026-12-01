@@ -1354,7 +1354,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
         .map((c) => String(c[0]))
         .filter((l) => l.includes('writes the value cdkd state records'));
       expect(listed).toHaveLength(1);
-      expect(listed[0]).toContain("['Root'] Phase 1 writes the value cdkd state records in place of 3 reference(s)");
+      expect(listed[0]).toContain("Stack 'Root': Phase 1 writes the value cdkd state records in place of 3 reference(s)");
       expect(listed[0]).toContain('ParentBucket: Tags[0].Value (reads Seed.DestinationBucketArn)');
       expect(listed[0]).toContain('Child2: Parameters.P (reads Seed.DestinationBucketArn)');
       expect(listed[0]).not.toContain('seed-name');

@@ -138,12 +138,10 @@ takes the lock), naming the resource, the property and the reference, when:
 | State records no value at that position | Nothing true can be written |
 | The whole `Properties` block is an intrinsic | There is no position to write |
 | The property holds a masked or `NoEcho` value, or its template reads a `NoEcho` parameter or a dynamic reference | A template is readable by `cloudformation:GetTemplate` |
-| The reference reads a custom resource's attribute | Its handler may return a secret; a `BucketDeployment`'s `DestinationBucketArn` is the exception |
+| The reference reads a custom resource's attribute or physical id | Its handler may return a secret; a `BucketDeployment`'s are the exception |
 | The referenced resource marks the value secret | A `NoEcho` attribute, a credential, a name derived from a secret |
 | State holds no record of the referenced resource, or no attributes for it | The value cannot be shown to be safe |
 | The `Fn::GetAtt` attribute name is not a literal | The attribute cannot be judged |
-
-A `Ref` to a custom resource (its physical id) is written.
 
 To proceed, remove the reference or pass the value another way (a
 parameter, a dynamic reference), deploy with cdkd, and export again.

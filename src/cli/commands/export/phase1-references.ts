@@ -8,8 +8,8 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { secretPhysicalIdSegment } from '../../../provisioning/secret-physical-id.js';
 import { isSecretValuedAttribute, isSensitiveAttributeName } from '../../../utils/stringify.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
-import { displayIdent } from '../../../utils/display-safe.js';
-import { rowIdent } from './render.js';
+import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
+import { quotedOrNotShown, rowIdent } from './render.js';
 
 /**
  * go-to-k/cdkd#7445: the `Properties` side of go-to-k/cdkd#7434.
@@ -181,7 +181,7 @@ function omittedReferences(
 
 /**
  * The custom-resource attributes whose handler is CDK's own and whose value is
- * never a secret. A custom resource's `Data` certifies nothing: a handler not
+ * never a secret (a type listed here also has its physical id written). A custom resource's `Data` certifies nothing: a handler not
  * answering `NoEcho` leaves no mark in state, and `AwsCustomResource`'s
  * `getResponseField` returns whatever the SDK call answered (an
  * `SSM.getParameter` `WithDecryption` value, a `SecretsManager` secret). So
@@ -207,7 +207,20 @@ function secretReferenceReason(records: Records, ref: Phase1Reference): string |
   if (secretPhysicalIdSegment(record.resourceType, record.physicalId) !== undefined) {
     return "the referenced resource's identifier is a credential";
   }
+  const type = typeof record.resourceType === 'string' ? record.resourceType : undefined;
+  const customOutsideKnown =
+    type !== undefined &&
+    isCustomResourceType(type) &&
+    !Object.hasOwn(KNOWN_HANDLER_ATTRIBUTES, type);
   if (ref.attribute === 'Ref') {
+    // A custom resource's physical id is its handler's answer too
+    // (`PhysicalResourceId.fromResponse(...)` on an `AwsCustomResource`).
+    if (customOutsideKnown) {
+      return (
+        "a custom resource's physical id is whatever its handler returned, and only those " +
+        'of handlers cdkd knows are written'
+      );
+    }
     // A name minted from a secret (go-to-k/cdkd#3869): its record keeps it
     // log-masked only, and a template is no log.
     const needles = secretNameNeedlesOf(ref.target, record, undefined);
@@ -218,7 +231,6 @@ function secretReferenceReason(records: Records, ref: Phase1Reference): string |
   if (ref.attribute === '') return 'the attribute name is not a literal';
   const attribute = ref.attribute;
   const top = attribute.split('.')[0]!;
-  const type = typeof record.resourceType === 'string' ? record.resourceType : undefined;
   if (isSensitiveAttributeName(attribute) || isSecretValuedAttribute(type, attribute)) {
     return 'the attribute is credential-bearing';
   }
@@ -424,9 +436,9 @@ export function omittedFromPhase1(
 /**
  * The keys of a nested-stack row Phase 1B replaces before submitting it
  * (`injectRetainAndRewriteTemplateUrl`: the uploaded child template, and the
- * child's live tags whenever it has any), so the pre-flight does not judge
- * the synthesized values there. A row whose child has no tags keeps its
- * `Tags`, and a reference there is still refused, at Phase 1B.
+ * child's live tags, which always include the `cdkd:nested-export-flip` tag
+ * every child is given before its parent's Phase 1B), so the pre-flight does
+ * not judge the synthesized values there.
  */
 const ROW_KEYS_REWRITTEN_BY_PHASE_1B = ['TemplateURL', 'Tags'];
 
@@ -527,4 +539,40 @@ export function phase1ReferenceRefusalMessage(
     'resource (or pass the value another way, such as a parameter or a dynamic reference), ' +
     'deploy with cdkd, then export again.'
   );
+}
+
+/**
+ * The pre-flight both export paths run (go-to-k/cdkd#7445): throw the refusal
+ * block, else return what phase 1 will write, listing it when `listOnDryRun`
+ * (a real run lists it as it builds the template). `label` prefixes both, for
+ * a nested tree.
+ */
+export function preflightPhase1References(args: {
+  template: Record<string, unknown>;
+  importedLogicalIds: readonly string[];
+  records: Records;
+  nestedRowLogicalIds?: readonly string[];
+  listOnDryRun: boolean;
+  label?: string;
+  info: (line: string) => void;
+}): Phase1Substitution[] {
+  const plan = phase1ReferencePlan(
+    args.template,
+    args.importedLogicalIds,
+    args.records,
+    args.nestedRowLogicalIds
+  );
+  const prefix = args.label ?? '';
+  if (plan.refusals.length > 0) {
+    throw new Error(prefix + phase1ReferenceRefusalMessage(plan.refusals));
+  }
+  if (args.listOnDryRun && plan.substitutions.length > 0) {
+    args.info(prefix + phase1SubstitutionsMessage(plan.substitutions, 'Phase 1'));
+  }
+  return plan.substitutions;
+}
+
+/** The prefix naming a nested tree's stack in {@link preflightPhase1References}'s lines. */
+export function phase1StackLabel(cdkdStackName: string): string {
+  return safeMsg`Stack ${quotedOrNotShown(cdkdStackName)}: `;
 }

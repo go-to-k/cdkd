@@ -165,12 +165,12 @@ describe('the phase-1 template writes the recorded value for a reference to an o
   it('walks a list element by element only while the record lines up with it', () => {
     const tpl = (layers: unknown[]) => ({
       Resources: {
-        Deployment: { Type: 'Custom::X', Properties: {} },
+        Deployment: { Type: 'Custom::CDKBucketDeployment', Properties: {} },
         Fn: { Type: 'AWS::Lambda::Function', Properties: { Layers: layers } },
       },
     });
     const rec = (layers: unknown[]) => ({
-      Deployment: { physicalId: 'd', resourceType: 'Custom::X', properties: {} },
+      Deployment: { physicalId: 'd', resourceType: 'Custom::CDKBucketDeployment', properties: {} },
       Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function', properties: { Layers: layers } },
     });
     const run = (layers: unknown[], recorded: unknown[]) =>
@@ -190,7 +190,7 @@ describe('the phase-1 template writes the recorded value for a reference to an o
   it('follows references inside an Fn::Sub variable map and an Fn::GetAtt argument', () => {
     const t = {
       Resources: {
-        Deployment: { Type: 'Custom::X', Properties: {} },
+        Deployment: { Type: 'Custom::CDKBucketDeployment', Properties: {} },
         Fn: {
           Type: 'AWS::Lambda::Function',
           Properties: {
@@ -205,7 +205,7 @@ describe('the phase-1 template writes the recorded value for a reference to an o
       },
     };
     const rec = {
-      Deployment: { physicalId: 'd', resourceType: 'Custom::X', properties: {} },
+      Deployment: { physicalId: 'd', resourceType: 'Custom::CDKBucketDeployment', properties: {} },
       Fn: {
         physicalId: 'fn',
         resourceType: 'AWS::Lambda::Function',
@@ -233,7 +233,7 @@ describe('the phase-1 template writes the recorded value for a reference to an o
   it('replaces a list whole when the record does not line up with it', () => {
     const t = {
       Resources: {
-        Deployment: { Type: 'Custom::X', Properties: {} },
+        Deployment: { Type: 'Custom::CDKBucketDeployment', Properties: {} },
         Fn: {
           Type: 'AWS::Lambda::Function',
           Properties: {
@@ -243,7 +243,7 @@ describe('the phase-1 template writes the recorded value for a reference to an o
       },
     };
     const rec = {
-      Deployment: { physicalId: 'd', resourceType: 'Custom::X', properties: {} },
+      Deployment: { physicalId: 'd', resourceType: 'Custom::CDKBucketDeployment', properties: {} },
       Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function', properties: { Layers: ['d'] } },
     };
     const out = filterTemplateForImport(t, [entry('Fn', 'AWS::Lambda::Function')], false, rec);
@@ -501,8 +501,13 @@ describe('a position cdkd cannot write is refused before the lock', () => {
       }
     );
     expect(refuse(t, rec).reason).toMatch(/^a custom resource's attribute is whatever its handler returned/);
-    // A Ref to the same resource (its physical id) is written.
+    // So is a Ref to it: `PhysicalResourceId.fromResponse(...)` makes its
+    // physical id a response value too.
     const ref = template({ ID: { Ref: 'Deployment' } });
+    expect(refuse(ref, { ...rec, Fn: (records({ ID: 'dep' }) as Record<string, unknown>)['Fn'] }).reason).toMatch(
+      /^a custom resource's physical id is whatever its handler returned/
+    );
+    // A Ref to a known handler's resource is written.
     expect(phase1ReferenceRefusals(ref, ['Site', 'Fn'], records({ ID: 'dep' }))).toEqual([]);
   });
 
