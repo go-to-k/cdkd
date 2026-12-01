@@ -757,17 +757,14 @@ export async function destroyCommand(
                 providerRegistry,
                 baseAwsClients: awsClients,
                 baseRegion: region,
-                // `getState` adopted the KEY's region into the record above, so
-                // this is the only place the divergence is still visible; the
-                // runner refuses on it when the record still lists resources
-                // (issue #3328).
+                // `getState` adopted the KEY's region into the record above, so this
+                // is the only place the divergence is still visible; the runner
+                // refuses on it when the record still lists resources (issue #3328).
                 ...(stateResult.divergentBodyRegion !== undefined && {
                   divergentBodyRegion: stateResult.divergentBodyRegion,
                 }),
                 ...(options.profile && { profile: options.profile }),
-                // go-to-k/cdkd#7481: the selection's listing, for the pre-flight
-                // consumer scan; the lock-protected one lists afresh.
-                preflightStateRefs: allStateRefs,
+                preflightStateRefs: allStateRefs, // go-to-k/cdkd#7481
                 stateBucket,
                 statePrefix: options.statePrefix,
                 skipConfirmation: options.yes || options.force,
