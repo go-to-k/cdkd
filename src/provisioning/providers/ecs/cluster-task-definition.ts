@@ -266,9 +266,17 @@ export async function updateCluster(
               cluster: physicalId,
               ...(settingsChanged && { settings: settingsInput }),
               ...(configChanged && {
-                configuration: this.convertClusterConfiguration(
-                  properties['Configuration'] as Record<string, unknown> | undefined
-                ),
+                configuration:
+                  replayingState && properties['Configuration'] == null
+                    ? // go-to-k/cdkd#7507: a rollback revert of a Configuration
+                      // the failed deploy added. An omitted member keeps it, and
+                      // `configuration: {}` changes nothing; these empty members
+                      // read back as the unset cluster's behavior (measured:
+                      // exec logging DEFAULT, no managed-storage key).
+                      { executeCommandConfiguration: {}, managedStorageConfiguration: {} }
+                    : this.convertClusterConfiguration(
+                        properties['Configuration'] as Record<string, unknown> | undefined
+                      ),
               }),
               ...(svcConnectChanged && { serviceConnectDefaults: svcConnectInput }),
             })

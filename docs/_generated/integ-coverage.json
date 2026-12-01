@@ -11595,6 +11595,7 @@
         "drift-verbatim-readback",
         "dynamodb-globaltable",
         "dynamodb-stream-filter",
+        "ecs-cluster-capacity-settings",
         "ecs-service-circuit-breaker-rollback",
         "esm-replacement-rollback",
         "event-driven",
@@ -11802,6 +11803,9 @@
         ],
         "dynamodb-stream-filter": [
           "l2"
+        ],
+        "ecs-cluster-capacity-settings": [
+          "l1"
         ],
         "ecs-service-circuit-breaker-rollback": [
           "l1"

@@ -133,6 +133,57 @@ describe('ECS Cluster update: a removed member is kept as CloudFormation does (#
     });
   });
 
+  it('sends no Configuration when the template removes it, as CloudFormation keeps it', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME },
+      { ClusterName: NAME, Configuration: EXEC_LOGGING }
+    );
+    for (const call of updateCalls()) {
+      expect(call.input.configuration).toBeUndefined();
+    }
+  });
+
+  it('resets a Configuration a failed deploy added on a rollback revert (#7507)', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME },
+      {
+        ClusterName: NAME,
+        Configuration: {
+          ...EXEC_LOGGING,
+          ManagedStorageConfiguration: { KmsKeyId: 'arn:aws:kms:us-east-1:123456789012:key/k' },
+        },
+      },
+      { replayingState: true }
+    );
+    const calls = updateCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toEqual({
+      cluster: NAME,
+      configuration: { executeCommandConfiguration: {}, managedStorageConfiguration: {} },
+    });
+  });
+
+  it('still sends a recorded Configuration on a rollback revert', async () => {
+    await provider.update(
+      'C',
+      NAME,
+      TYPE,
+      { ClusterName: NAME, Configuration: EXEC_LOGGING },
+      { ClusterName: NAME, Configuration: { ExecuteCommandConfiguration: { Logging: 'DEFAULT' } } },
+      { replayingState: true }
+    );
+    expect(updateCalls()[0]!.input).toEqual({
+      cluster: NAME,
+      configuration: { executeCommandConfiguration: { logging: 'NONE' } },
+    });
+  });
+
   it('resets both on a rollback revert, so a failed deploy that added them does not leave them on', async () => {
     await provider.update(
       'C',

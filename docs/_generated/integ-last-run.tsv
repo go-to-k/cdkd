@@ -204,7 +204,7 @@ ec2-vpc-ipam	2026-11-29T07:19:10Z	PASS	2874	verify.sh	rc ok, orph clean; #7208 f
 ecr	2026-11-30T18:47:33Z	PASS	55	standard	rc ok, orph clean
 ecr-scanning	2026-11-29T12:33:46Z	PASS	123	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-bluegreen	2026-11-29T11:15:28Z	PASS	242	verify.sh	rc ok, orph clean; #7208 full sweep
-ecs-cluster-capacity-settings	2026-12-01T12:11:45Z	PASS	200	verify.sh	rc ok, orph clean (#7505 keep-on-removal phases 6b/6c)
+ecs-cluster-capacity-settings	2026-12-01T12:48:55Z	PASS	231	verify.sh	rc ok, orph clean (#7507 rollback phases 6d/6e; reverted binary FAILs 6e)
 ecs-fargate	2026-11-29T10:22:09Z	PASS	426	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-gateway-role-propagation	2026-11-29T12:52:37Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 ecs-schedule-targets	2026-11-29T12:59:18Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep

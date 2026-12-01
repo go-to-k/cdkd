@@ -34,6 +34,13 @@
 #      Assert logging reads DEFAULT (UpdateCluster was sent) while
 #      containerInsights stays enabled and the namespace stays the default, as
 #      CloudFormation keeps them (measured), and `cdkd diff` is clean.
+#   6d. (issue #7507, + CDKD_TEST_NO_CONFIG=true) Configuration removed too.
+#      Assert exec logging stays DEFAULT (kept, as CloudFormation keeps it).
+#   6e. ... plus CDKD_TEST_ROLLBACK=true: Configuration (exec logging NONE)
+#      added back beside a queue SQS refuses, created after the cluster.
+#      Assert the deploy failed on that queue and rolled back, and the
+#      rollback reset the Configuration it added: exec logging reads DEFAULT
+#      again, not NONE.
 #   7. Destroy. Assert the cluster is INACTIVE, the namespace and the state
 #      file are gone.
 #
@@ -359,9 +366,29 @@ grep -qF "No changes detected for stack ${STACK}" <<<"${DIFF_OUT}" ||
   { echo "FAIL: diff after the removal is not clean: ${DIFF_OUT}" >&2; exit 1; }
 echo "    diff after the removal reports no changes"
 
+# --- Phase 6d/6e: a rollback resets a Configuration the failed deploy added (#7507)
+echo "==> Phase 6d: remove Configuration too"
+deploy_logged env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY -u CDKD_TEST_ROLLBACK CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_NO_CONFIG=true
+assert_keep_cluster "after removing Configuration" "enabled" "${NAMESPACE_ARN}" "DEFAULT"
+
+echo "==> Phase 6e: add Configuration back beside a queue SQS refuses (expect a rollback)"
+if env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true \
+  CDKD_TEST_NO_CONFIG=true CDKD_TEST_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_LOG}" 2>&1; then
+  echo "FAIL: the deploy with the refused queue succeeded. Tail:" >&2
+  tail -30 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+# The deploy must have failed on the queue (not on the cluster), and rolled back.
+grep -qF "DoomedQueue" "${DEPLOY_LOG}" ||
+  { echo "FAIL: the deploy failed, but not on DoomedQueue. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
+grep -qiF "rollback completed" "${DEPLOY_LOG}" ||
+  { echo "FAIL: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
+assert_keep_cluster "after the rollback" "enabled" "${NAMESPACE_ARN}" "DEFAULT"
+
 # --- Phase 7: destroy -------------------------------------------------------
 echo "==> Phase 7: destroy"
-CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true \
+CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_NO_CONFIG=true \
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 if ! ecs_cluster_gone_probe "${CLUSTER_NAME}"; then
@@ -375,4 +402,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — capacity providers and settings changed together three times, a settings-only update sent no Put, removing both cleared them, a removed ClusterSettings / ServiceConnectDefaults was kept as CloudFormation keeps it, destroy left nothing"
+echo "[verify] PASS — capacity providers and settings changed together three times, a settings-only update sent no Put, removing both cleared them, a removed ClusterSettings / ServiceConnectDefaults / Configuration was kept as CloudFormation keeps it, a rollback reset the Configuration a failed deploy added, destroy left nothing"
