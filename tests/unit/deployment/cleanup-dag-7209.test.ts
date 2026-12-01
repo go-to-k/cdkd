@@ -242,6 +242,35 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
     expect(events).toEqual(['subnet', 'vpc', 'slow']);
   });
 
+  it('a delete that throws stops only what waits for it; the rest of the pass still runs (#7540)', async () => {
+    const engine = makeEngine(1);
+    const run = engine.replacementRun;
+    const events: string[] = [];
+    run.deferredReplacedDeletes = new Map([
+      ['Slow', deferred('slow-old', async () => void events.push('slow'))],
+    ]);
+    const failure = new Error('carried delete threw');
+    const carriedCopy = (logicalId: string, remove: () => Promise<void>) => ({
+      logicalId,
+      resourceType: TYPE,
+      dependencies: [],
+      physicalId: `${logicalId.toLowerCase()}-old`,
+      properties: {},
+      remove,
+    });
+    await expect(
+      retryDeferredReplacedDeletes(run, engine.replacementDeps(), 'S', counts(), [
+        carriedCopy('Throws', async () => {
+          events.push('throws');
+          throw failure;
+        }),
+        carriedCopy('Free', async () => void events.push('free')),
+      ])
+    ).rejects.toBe(failure);
+    // At --concurrency 1, Free becomes startable only after Throws failed.
+    expect(events).toEqual(['slow', 'throws', 'free']);
+  });
+
   it('never runs more than --concurrency deletes at once', async () => {
     const engine = makeEngine(2);
     const run = engine.replacementRun;

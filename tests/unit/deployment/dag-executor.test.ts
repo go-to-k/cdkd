@@ -250,6 +250,67 @@ describe('DagExecutor', () => {
     expect([...exec.values()].find((n) => n.id === 'B')?.state).toBe('failed');
   });
 
+  it('starts no new node after a rejection that never turned cancelled() true (#7540)', async () => {
+    // A rejects while cancelled() stays false (a throw that sets no
+    // engine.interrupted, e.g. one after completedOperations.push). Queued
+    // waits for a slot and AfterS for the slow S: both become startable only
+    // after A failed.
+    const exec = new DagExecutor<null>();
+    exec.add(node('S'));
+    exec.add(node('A'));
+    exec.add(node('AfterS', ['S']));
+    exec.add(node('Queued'));
+
+    const ran: string[] = [];
+    const failure = new Error('A boom after its record');
+    await expect(
+      exec.execute(
+        2,
+        async (n) => {
+          ran.push(n.id);
+          if (n.id === 'A') throw failure;
+          if (n.id === 'S') await new Promise((r) => setTimeout(r, 20));
+        },
+        () => false
+      )
+    ).rejects.toBe(failure);
+
+    // S and A took both slots; after A failed, neither the slot it freed
+    // (Queued) nor S's dependent (AfterS) may start.
+    expect(ran.sort()).toEqual(['A', 'S']);
+    const stateOf = (id: string) => [...exec.values()].find((n) => n.id === id)?.state;
+    expect(stateOf('S')).toBe('completed');
+    expect(stateOf('AfterS')).toBe('pending');
+    expect(stateOf('Queued')).toBe('pending');
+  });
+
+  it('continueAfterFailure keeps starting what the failure does not reach', async () => {
+    const exec = new DagExecutor<null>();
+    exec.add(node('S'));
+    exec.add(node('A'));
+    exec.add(node('AfterA', ['A']));
+    exec.add(node('AfterS', ['S']));
+    exec.add(node('Queued'));
+
+    const ran: string[] = [];
+    const failure = new Error('A boom');
+    await expect(
+      exec.execute(
+        2,
+        async (n) => {
+          ran.push(n.id);
+          if (n.id === 'A') throw failure;
+          if (n.id === 'S') await new Promise((r) => setTimeout(r, 20));
+        },
+        () => false,
+        { continueAfterFailure: true }
+      )
+    ).rejects.toBe(failure);
+
+    expect(ran.sort()).toEqual(['A', 'AfterS', 'Queued', 'S']);
+    expect([...exec.values()].find((n) => n.id === 'AfterA')?.state).toBe('skipped');
+  });
+
   it('treats deps outside the registered set as already-completed', async () => {
     // X depends on Y which is NOT in the executor (simulates NO_CHANGE resources
     // referenced via Ref/GetAtt but excluded from the provisioning DAG).
@@ -560,12 +621,19 @@ describe('DagExecutor hold (go-to-k/cdkd#7312)', () => {
     executor.add(node('Held'));
     executor.holdUntilReleased(isGate);
     const ran: string[] = [];
+    // go-to-k/cdkd#7540: Dep2 is ready only after Gate1 failed, so the run
+    // must continue past failures for the hold's verdict to be visible.
     await expect(
-      executor.execute(4, async (n) => {
-        ran.push(n.id);
-        if (n.id === 'Gate1') throw new Error('declined');
-        if (n.id === 'Slow') await new Promise((resolve) => setTimeout(resolve, 5));
-      })
+      executor.execute(
+        4,
+        async (n) => {
+          ran.push(n.id);
+          if (n.id === 'Gate1') throw new Error('declined');
+          if (n.id === 'Slow') await new Promise((resolve) => setTimeout(resolve, 5));
+        },
+        undefined,
+        { continueAfterFailure: true }
+      )
     ).rejects.toThrow('declined');
     expect(ran.sort()).toEqual(['Dep2', 'Gate1', 'Gate2', 'Slow']);
   });

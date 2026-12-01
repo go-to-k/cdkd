@@ -21,8 +21,13 @@ export interface DagNode<T = unknown> {
  *
  * Failure handling:
  * - A failed node marks its transitive downstream as 'skipped' (not started)
- * - In-flight nodes drain naturally; no new dispatch after first failure
- *   (cancelled() can be set to halt dispatch — used for SIGINT)
+ * - In-flight nodes drain naturally; no new dispatch after first failure.
+ *   The executor enforces this itself from the first rejection it records
+ *   (go-to-k/cdkd#7540), whether or not the caller's cancelled() turns true;
+ *   a node left undispatched this way stays 'pending'. A caller whose nodes
+ *   are independent best-effort work (`cdkd destroy`'s deletes, the deploy's
+ *   cleanup pass) opts out with `continueAfterFailure`: independent nodes
+ *   still run, and only the failed node's downstream is skipped.
  * - On drain, rejects with the FIRST failure (matches prior behavior)
  *
  * Cancellation:
@@ -34,6 +39,16 @@ export interface DagNode<T = unknown> {
  * Dependencies pointing to nodes outside the registered set are treated
  * as already-completed (e.g., NO_CHANGE resources excluded from the DAG).
  */
+export interface DagExecuteOptions {
+  /**
+   * go-to-k/cdkd#7540: keep dispatching nodes the failure does not reach
+   * after a node rejects (its downstream is still skipped, and `execute`
+   * still rejects with the first failure once everything settled). Off by
+   * default: the first rejection stops new dispatch.
+   */
+  continueAfterFailure?: boolean;
+}
+
 export class DagExecutor<T = unknown> {
   private nodes = new Map<string, DagNode<T>>();
   private logger = getLogger().child('DagExecutor');
@@ -220,10 +235,15 @@ export class DagExecutor<T = unknown> {
   async execute(
     concurrency: number,
     fn: (node: DagNode<T>) => Promise<void>,
-    cancelled: () => boolean = () => false
+    cancelled: () => boolean = () => false,
+    options: DagExecuteOptions = {}
   ): Promise<void> {
     let active = 0;
     const errors: Array<{ id: string; error: unknown }> = [];
+    // go-to-k/cdkd#7540: the first rejection halts new dispatch, as
+    // cancelled() does, unless the caller continues past failures.
+    const halted = (): boolean =>
+      cancelled() || (errors.length > 0 && options.continueAfterFailure !== true);
     const priority = this.computePriorities();
     const timingScope = phaseTimingsEnabled() ? this.timingScope : undefined;
     // When each pending node was first seen ready (timing only).
@@ -284,8 +304,9 @@ export class DagExecutor<T = unknown> {
           for (const node of ready) if (!readySince.has(node.id)) readySince.set(node.id, now);
         }
 
-        // Dispatch up to concurrency limit, unless cancellation requested.
-        if (!cancelled()) {
+        // Dispatch up to concurrency limit, unless cancellation was requested
+        // or a node already failed.
+        if (!halted()) {
           for (const node of ready) {
             if (active >= concurrency) break;
             node.state = 'running';

@@ -111,6 +111,8 @@ export async function runDeletesInDependencyOrder(args: {
       node.data.kind === 'resource'
         ? args.deleteResource(node.data.logicalId)
         : args.deleteSupersededRow(node.data.entry),
-    args.interrupted
+    args.interrupted,
+    // go-to-k/cdkd#7540: a throwing delete stops only what depends on it.
+    { continueAfterFailure: true }
   );
 }

@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* Model of cdkd's CREATE/UPDATE DAG phase (executeDeployment), the        *)
 (* per-resource save chain, SIGINT and force-quit (second SIGINT).         *)
-(* Repo read at 2279dc62d. Paths relative to src/.                         *)
+(* Repo read at 2279dc62d (dag-executor.ts at #7540). Paths rel. to src/. *)
 (*                                                                         *)
 (* Cited files (each short citation below resolves to one of these; the    *)
 (* tla-sync gate in .markgate.yml covers every one):                       *)
@@ -49,8 +49,11 @@ CONSTANTS
   PostFail,     \* a node can fail AFTER completedOperations.push without
                 \* setting engine.interrupted (provision-node.ts:525-541)
   BudgetExit,   \* A6
-  FlushReadsRecords \* TRUE on main (#7525's fix, #7530): the force-quit flush
-                    \* also records a running node's live newResources entry
+  FlushReadsRecords, \* TRUE on main (#7525's fix, #7530): the force-quit flush
+                     \* also records a running node's live newResources entry
+  HaltOnFailure      \* TRUE on main (#7540's fix): the executor stops new
+                     \* dispatch at the first rejection it records
+                     \* (dag-executor.ts:244-246, 309), not only on cancelled()
 
 VARIABLES
   st,        \* DagNode.state  (dag-executor.ts:6)
@@ -105,12 +108,17 @@ Init ==
 -----------------------------------------------------------------------------
 (* DAG executor *)
 
-\* dag-executor.ts:268-276 (deps completed), 288-292 (!cancelled, active<C)
+\* dag-executor.ts:289-296 (deps completed), 309-313 (!halted, active<C).
+\* halted() = cancelled() (interrupted) or, with HaltOnFailure, a recorded
+\* rejection (:244-246). A failed node never leaves "failed", so AnyFailed is
+\* "some rejection was recorded". The deploy phase modelled here passes no
+\* continueAfterFailure (destroy and the cleanup pass do; not modelled).
 CanDispatch(n) ==
   /\ st[n] = "pending"
   /\ \A d \in Deps[n] : st[d] = "completed"
   /\ Cardinality(Running) < C
   /\ ~interrupted
+  /\ ~(HaltOnFailure /\ AnyFailed)
 
 Dispatch(n) ==
   /\ Live /\ run = "exec" /\ CanDispatch(n)
@@ -120,7 +128,7 @@ Dispatch(n) ==
   /\ UNCHANGED <<aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
                  journal, persisted, queued, saving, snap, regress, run, exited, snapKnown, exitKind>>
 
-\* dag-executor.ts:243-264
+\* dag-executor.ts:262-284
 CanSkip(n) == st[n] = "pending" /\ \E d \in Deps[n] : st[d] \in {"failed", "skipped"}
 Skip(n) ==
   /\ Live /\ run = "exec" /\ CanSkip(n)
@@ -171,7 +179,7 @@ Record(n) ==
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* provision-node.ts:436 completedOperations.push, :525 saveStateAfterResource,
-\* dag-executor.ts:304 state = 'completed'. Without Window, fused with Record.
+\* dag-executor.ts:325 state = 'completed'. Without Window, fused with Record.
 Complete(n) ==
   /\ Live /\ st[n] = "running"
   /\ IF Window THEN ph[n] = "recorded" ELSE ph[n] = "called"
@@ -185,7 +193,7 @@ Complete(n) ==
 
 \* PostFail: the node already pushed completedOperations and queued its save,
 \* then a later await throws (provision-node.ts:530-541) -- DAG marks it
-\* failed (dag-executor.ts:306-308). Modelled as a completed node flipping.
+\* failed (dag-executor.ts:327-329). Modelled as a completed node flipping.
 PostRecordFail(n) ==
   /\ Live /\ PostFail /\ st[n] = "completed" /\ compl[n]
   /\ ~(\E m \in Nodes : n \in Deps[m] /\ st[m] # "pending")  \* before dependents could start
@@ -218,7 +226,7 @@ SaveEnd ==
 -----------------------------------------------------------------------------
 (* Drain and the engine's own exit path *)
 
-\* dag-executor.ts:317-346: active === 0 and nothing more to dispatch/skip.
+\* dag-executor.ts:338-367: active === 0 and nothing more to dispatch/skip.
 Drain ==
   /\ Live /\ run = "exec" /\ Running = {}
   /\ \A n \in Nodes : ~CanDispatch(n) /\ ~CanSkip(n)
@@ -340,10 +348,10 @@ DepsBeforeStart ==
   \A n \in Nodes : st[n] \in {"running", "completed"} =>
      \A d \in Deps[n] : st[d] = "completed"
 
-\* P2 dag-executor.ts:290 / architecture.md "Bounded by --concurrency".
+\* P2 dag-executor.ts:311 / architecture.md "Bounded by --concurrency".
 ConcurrencyBound == Cardinality(Running) <= C
 
-\* P3a dag-executor.ts:24 "no new dispatch after first failure".
+\* P3a dag-executor.ts:24-30 "no new dispatch after first failure".
 NoDispatchAfterFailure == ~dispAfterFail
 
 \* P3b force-quit-journal.ts:5-12 / execute.ts:483-486: at exit, every

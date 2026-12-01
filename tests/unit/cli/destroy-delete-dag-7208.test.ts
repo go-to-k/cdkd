@@ -207,6 +207,36 @@ describe('runDeletesInDependencyOrder (#7208)', () => {
     expect(r.started.has('C')).toBe(false);
   });
 
+  it('a delete that throws skips what it waited for, and every other delete still runs (#7540)', async () => {
+    // A goes before B, X before Y. A throws at once while X is still in
+    // flight: Y becomes ready only AFTER the failure and must still start.
+    const state = makeState({
+      B: { type: 'AWS::SQS::Queue' },
+      A: { type: 'AWS::SQS::Queue', deps: ['B'] },
+      Y: { type: 'AWS::SQS::Queue' },
+      X: { type: 'AWS::SQS::Queue', deps: ['Y'] },
+    });
+    const { dagBuilder, graph, executionLevels } = buildDeleteGraph(state, logger as never);
+    const started: string[] = [];
+    const failure = new Error('A delete failed');
+    await expect(
+      runDeletesInDependencyOrder({
+        dagBuilder,
+        graph,
+        executionLevels,
+        supersededSlots: [],
+        deleteResource: async (id) => {
+          started.push(id);
+          if (id === 'A') throw failure;
+          if (id === 'X') await new Promise((resolve) => setTimeout(resolve, 20));
+        },
+        deleteSupersededRow: async () => {},
+        interrupted: () => false,
+      })
+    ).rejects.toBe(failure);
+    expect(started.sort()).toEqual(['A', 'X', 'Y']);
+  });
+
   it('runs a superseded slot after every earlier step and before its own step', async () => {
     // Deletion steps (creation levels reversed): 0 {A, Lone}, 1 {B, M},
     // 2 {C, N}. Slot 1 holds two rows.
