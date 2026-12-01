@@ -270,7 +270,13 @@ export async function create(
     case 'AWS::ElasticLoadBalancingV2::TargetGroup':
       return this.createTargetGroup(logicalId, resourceType, properties, context?.maskSecrets);
     case 'AWS::ElasticLoadBalancingV2::Listener':
-      return this.createListener(logicalId, resourceType, properties, context?.maskSecrets);
+      return this.createListener(
+        logicalId,
+        resourceType,
+        properties,
+        context?.maskSecrets,
+        context?.replayingState === true
+      );
     default:
       throw new ProvisioningError(
         `Unsupported resource type: ${resourceType}`,

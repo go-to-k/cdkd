@@ -240,8 +240,8 @@ describe('AWS::IAM::Policy create on a held inline-policy name (go-to-k/cdkd#743
       A: record(TYPE, NAME, { PolicyName: NAME, Roles: ['other-role'] }),
       B: record(TYPE, 'Other', { PolicyName: 'Other', Roles: ['ext-role'] }),
       C: record('AWS::IAM::Role', 'other-role', { Policies: [{ PolicyName: NAME }] }),
-      // The create's own logical id is never its own evidence.
-      P: record(TYPE, NAME, { PolicyName: NAME, Roles: ['ext-role'] }),
+      // The create's own logical id naming ANOTHER principal is no holder either.
+      P: record(TYPE, NAME, { PolicyName: NAME, Roles: ['other-role'] }),
     });
     await withStackRecords(view, () => createError());
     expect(puts()).toEqual([]);
@@ -273,12 +273,20 @@ describe('AWS::IAM::Policy create on a held inline-policy name (go-to-k/cdkd#743
       new IAMPolicyProvider().create('P', TYPE, PROPS, { replayingState: true })
     );
     expect(puts()).toEqual(['PutRolePolicyCommand', 'PutRolePolicyCommand']);
-    // Outside a replay, neither is evidence.
+    // Outside a replay, a journaled write is no evidence.
     mockSend.mockReset();
     answer({ 'ext-role': OTHER_DOC });
-    await withStackRecords(own, () => createError());
     await withStackRecords(journaled, () => createError());
     expect(puts()).toEqual([]);
+  });
+
+  it("puts over its own logical id's record: the old policy of a create-first replacement (#7433)", async () => {
+    answer({ 'ext-role': OTHER_DOC });
+    const own = destroyStackRecordsView({
+      P: record(TYPE, NAME, { PolicyName: NAME, Roles: ['ext-role'] }),
+    });
+    await withStackRecords(own, () => new IAMPolicyProvider().create('P', TYPE, PROPS));
+    expect(puts()).toEqual(['PutRolePolicyCommand']);
   });
 
   it("re-sends its own leftover: an equal document after this dispatch's ambiguous put", async () => {

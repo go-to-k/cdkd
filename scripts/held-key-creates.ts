@@ -371,3 +371,103 @@ export const CLOUD_CONTROL_MEASURED: ReadonlyArray<readonly [string, HeldKeyVerd
   ['AWS::ECS::ClusterCapacityProviderAssociations', 'refuses', 'the create answers AlreadyExists for a cluster that has associations (measured)'],
   ['AWS::Logs::ResourcePolicy', 'refuses', 'the create answers AlreadyExists for a taken PolicyName (measured)'],
 ];
+
+/**
+ * go-to-k/cdkd#7433: what CloudFormation does when the key an `adopts-same-id`
+ * / `upserts-other-id` row's create writes is held by an object OUTSIDE the
+ * stack (another stack, another state backend, one made by hand). The guards
+ * above protect a holder that is another record of the stack; this decides
+ * whether cdkd must also refuse a holder outside it, before the create:
+ *
+ *   - `cfn-adopts`        — CloudFormation lands on it too, and its delete
+ *                           removes it: parity, no guard.
+ *   - `cfn-refuses`       — CloudFormation refuses ("... already exists"), so
+ *                           must cdkd: the row's `name-refusal` guard, or a
+ *                           create-side `guard` (`file` + `marker`).
+ *   - `aws-refuses`       — the service's own create refuses it (measured).
+ *   - `no-outside-holder` — nothing outside the stack can hold the key.
+ *
+ * Every verdict names its evidence: a live A/B posted on #7433 or #7432
+ * ("measured"), or why the key cannot be held outside. A `guard` marker is a
+ * CALL in the guard's code, never a comment, so deleting the refusal fails.
+ */
+export type ForeignHolderVerdict = 'cfn-adopts' | 'cfn-refuses' | 'aws-refuses' | 'no-outside-holder';
+
+export interface ForeignHolderRow {
+  readonly verdict: ForeignHolderVerdict;
+  readonly evidence: string;
+  /** The create-side refusal of a `cfn-refuses` row without a `name-refusal` guard. */
+  readonly guard?: { readonly file: string; readonly marker: string };
+}
+
+const MEASURED_7433 = 'measured, A/B comments on #7433';
+const cfnAdopts = (evidence: string): ForeignHolderRow => ({ verdict: 'cfn-adopts', evidence });
+const nameRefused: ForeignHolderRow = {
+  verdict: 'cfn-refuses',
+  evidence: 'an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)',
+};
+const refusedAt = (evidence: string, file: string, marker: string): ForeignHolderRow => ({
+  verdict: 'cfn-refuses',
+  evidence,
+  guard: { file: `${P}/${file}`, marker },
+});
+
+export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
+  'AWS::ApiGateway::Account': cfnAdopts('a region singleton every stack writes; CloudFormation updates it in place too (#7322)'),
+  'AWS::AppSync::GraphQLSchema': cfnAdopts(`StartSchemaCreation replaces the API's schema under both (${MEASURED_7433})`),
+  'AWS::BedrockAgentCore::Browser': {
+    verdict: 'no-outside-holder',
+    evidence: 'reads the AWS-managed default; nothing is created or deleted',
+  },
+  'AWS::BedrockAgentCore::CodeInterpreter': {
+    verdict: 'no-outside-holder',
+    evidence: 'reads the AWS-managed default; nothing is created or deleted',
+  },
+  'AWS::CloudWatch::Alarm': nameRefused,
+  'AWS::CloudWatch::AnomalyDetector': cfnAdopts('PutAnomalyDetector upserts under both, and both deletes remove it (measured on #7432)'),
+  'AWS::EC2::SecurityGroupIngress': refusedAt(
+    'a duplicate rule is InvalidPermission.Duplicate; cdkd takes one back only on its own evidence (#4355, #4492)',
+    'ec2/sg-ingress-create.ts',
+    'this.resolveDuplicateIngress('
+  ),
+  'AWS::EC2::SubnetNetworkAclAssociation': refusedAt(
+    `a subnet on a non-default network ACL refuses with AlreadyExists (${MEASURED_7433})`,
+    'ec2/network-acl.ts',
+    'throw foreignHolderRefusal('
+  ),
+  'AWS::EC2::VPCGatewayAttachment': {
+    verdict: 'aws-refuses',
+    evidence: `AttachInternetGateway refuses a gateway already attached (${MEASURED_7433})`,
+  },
+  'AWS::EC2::VPNGatewayRoutePropagation': cfnAdopts(`EnableVgwRoutePropagation succeeds on a propagation already enabled under both (${MEASURED_7433})`),
+  'AWS::ECS::Cluster': nameRefused,
+  'AWS::ECS::Service': {
+    verdict: 'aws-refuses',
+    evidence: 'CreateService refuses a service name the cluster holds, even with identical settings (AWS refusal measured live, comment on #7433)',
+  },
+  'AWS::ElasticLoadBalancingV2::Listener': refusedAt(
+    `an identical listener on the port refuses with AlreadyExists (${MEASURED_7433})`,
+    'elbv2/listener.ts',
+    'throw foreignHolderRefusal('
+  ),
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate': cfnAdopts(`AddListenerCertificates succeeds on a certificate already added, and both deletes remove it (${MEASURED_7433})`),
+  'AWS::ElasticLoadBalancingV2::LoadBalancer': nameRefused,
+  'AWS::ElasticLoadBalancingV2::TargetGroup': nameRefused,
+  'AWS::Events::Rule': nameRefused,
+  'AWS::IAM::Policy': refusedAt(
+    'a principal holding the inline policy name refuses ("The policy X already exists on the role Y", measured on #7432)',
+    'iam-policy/existing-holder.ts',
+    'new ForeignInlinePolicyError('
+  ),
+  'AWS::IAM::UserToGroupAddition': cfnAdopts(`AddUserToGroup succeeds on a member, and both deletes remove it (${MEASURED_7433})`),
+  'AWS::Lambda::EventInvokeConfig': cfnAdopts('PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432)'),
+  'AWS::Lightsail::Alarm': nameRefused,
+  'AWS::Logs::LogGroup': nameRefused,
+  'AWS::S3::Bucket': nameRefused,
+  'AWS::SNS::Subscription': cfnAdopts(`Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (${MEASURED_7433})`),
+  'AWS::SNS::Topic': nameRefused,
+  'AWS::SNS::TopicPolicy': cfnAdopts(`SetTopicAttributes overwrites the policy under both (${MEASURED_7433})`),
+  'AWS::SQS::Queue': nameRefused,
+  'AWS::SQS::QueuePolicy': cfnAdopts(`SetQueueAttributes overwrites the policy under both (${MEASURED_7433})`),
+  'AWS::StepFunctions::StateMachine': nameRefused,
+};

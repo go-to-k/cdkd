@@ -80,6 +80,11 @@ import { ECRProvider } from '../../../src/provisioning/providers/ecr-provider.js
 import { EFSProvider } from '../../../src/provisioning/providers/efs-provider.js';
 import { NeptuneProvider } from '../../../src/provisioning/providers/neptune-provider.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
+import {
+  destroyStackRecordsView,
+  withStackRecords,
+} from '../../../src/deployment/stack-records-scope.js';
+import type { ResourceState } from '../../../src/types/state.js';
 import { EventBridgeBusProvider } from '../../../src/provisioning/providers/eventbridge-bus-provider.js';
 import { EventBridgeRuleProvider } from '../../../src/provisioning/providers/eventbridge-rule-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
@@ -165,6 +170,8 @@ interface Case {
   responses?: Record<string, unknown>;
   /** Commands that answer a not-found error (`name`, `message`) instead of a response. */
   notFound?: Record<string, { name: string; message: string }>;
+  /** The stack's other records, bound around the create (`withStackRecords`). */
+  stackRecords?: Record<string, ResourceState>;
   /** The AWS error the AUXILIARY command raises, when a real spelling is known. */
   auxAwsError?: { name: string; message: string };
   /**
@@ -584,6 +591,8 @@ const CASES: Case[] = [
     main: 'CreateListenerCommand',
     aux: 'ModifyListenerAttributesCommand',
     responses: {
+      // go-to-k/cdkd#7433: the port is free before the create.
+      DescribeListenersCommand: { Listeners: [] },
       CreateListenerCommand: {
         Listeners: [{ ListenerArn: 'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/lb/1/2' }],
       },
@@ -592,7 +601,16 @@ const CASES: Case[] = [
   {
     // go-to-k/cdkd#4583: the port already had a listener before the create
     // (CreateListener is idempotent), so the wiring failure skips the cleanup
-    // and throws through its own mark site.
+    // and throws through its own mark site. It is another record of this
+    // stack's (a construct moved), which go-to-k/cdkd#7433 lets the create
+    // land on.
+    stackRecords: {
+      Moved: {
+        physicalId: 'arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/lb/1/2',
+        resourceType: 'AWS::ElasticLoadBalancingV2::Listener',
+        properties: {},
+      },
+    },
     name: 'elbv2 AWS::ElasticLoadBalancingV2::Listener (port held before the create)',
     provider: () => new ELBv2Provider(),
     resourceType: 'AWS::ElasticLoadBalancingV2::Listener',
@@ -1168,10 +1186,13 @@ function stubClients(
 async function createError(c: Case, patch?: Record<string, unknown>): Promise<unknown> {
   const properties = { ...c.properties, ...patch };
   for (const [k, v] of Object.entries(properties)) if (v === undefined) delete properties[k];
-  return c
-    .provider()
-    .create(LOGICAL_ID, c.resourceType, structuredClone(properties))
-    .then(
+  const create = (): Promise<unknown> =>
+    c.provider().create(LOGICAL_ID, c.resourceType, structuredClone(properties));
+  return (
+    c.stackRecords === undefined
+      ? create()
+      : withStackRecords(destroyStackRecordsView(c.stackRecords), create)
+  ).then(
       () => undefined,
       (e: unknown) => e
     );

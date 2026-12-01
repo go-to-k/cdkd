@@ -11,6 +11,13 @@ import {
   ProvisioningError,
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
+import {
+  foreignHolderRefusal,
+  ownAttemptLeft,
+  stackRecordHoldingKey,
+} from '../../foreign-create-holder.js';
+import { getPriorAttempts } from '../../../deployment/prior-attempt-scope.js';
+import { isAmbiguousOutcomeError } from '../../../deployment/retryable-errors.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
@@ -432,6 +439,10 @@ export async function createSubnetNetworkAclAssociation(
     );
   }
 
+  // go-to-k/cdkd#7433: set once the replace is sent; a failure with no
+  // definite answer may have moved the subnet, so the engine retry takes the
+  // association back instead of refusing it as another owner's.
+  let replaceSent = false;
   try {
     // Find the current NACL association for the subnet
     const describeResponse = await this.ec2Client.send(
@@ -441,14 +452,49 @@ export async function createSubnetNetworkAclAssociation(
     );
 
     let currentAssociationId: string | undefined;
+    let currentAcl: { id: string | undefined; isDefault: boolean } | undefined;
     for (const nacl of describeResponse.NetworkAcls ?? []) {
       for (const assoc of nacl.Associations ?? []) {
         if (assoc.SubnetId === subnetId) {
           currentAssociationId = assoc.NetworkAclAssociationId;
+          currentAcl = { id: nacl.NetworkAclId, isDefault: nacl.IsDefault === true };
           break;
         }
       }
       if (currentAssociationId) break;
+    }
+
+    // go-to-k/cdkd#7433: a subnet on a network ACL other than its VPC's
+    // default was associated by someone; replacing that association takes
+    // the subnet off their ACL, and this stack's destroy would then leave it
+    // on the default one. CloudFormation refuses ("... already exists"); so
+    // does this, unless the stack itself holds the association.
+    if (currentAssociationId && currentAcl && !currentAcl.isDefault) {
+      const heldAssociation = currentAssociationId;
+      const sibling = stackRecordHoldingKey(
+        context?.replayingState === true,
+        // By the association id alone: a record naming the subnet whose
+        // association someone moved since is not this association's holder.
+        (write) => write.resourceType === resourceType && write.physicalId === heldAssociation
+      );
+      const own =
+        sibling === undefined &&
+        currentAcl.id === networkAclId &&
+        (await ownAttemptLeft(logicalId, heldAssociation));
+      if (sibling === undefined && !own) {
+        throw foreignHolderRefusal(
+          maskerOrIdentity(context?.maskSecrets)(
+            `Failed to create SubnetNetworkAclAssociation ${logicalId}: Subnet ${subnetId} is ` +
+              `already associated with network ACL ${currentAcl.id ?? '(unknown)'} ` +
+              `(${heldAssociation}), not its VPC's default. Nothing was sent: this stack does not ` +
+              `own that association, and replacing it would move the subnet off that network ACL. ` +
+              `Associate the subnet back with its VPC's default network ACL first if that ` +
+              `association is no longer used.`
+          ),
+          resourceType,
+          logicalId
+        );
+      }
     }
 
     if (!currentAssociationId) {
@@ -460,6 +506,7 @@ export async function createSubnetNetworkAclAssociation(
     }
 
     // Replace the association
+    replaceSent = true;
     const response = await this.ec2Client.send(
       new ReplaceNetworkAclAssociationCommand({
         AssociationId: currentAssociationId,
@@ -479,6 +526,9 @@ export async function createSubnetNetworkAclAssociation(
       },
     };
   } catch (error) {
+    if (replaceSent && isAmbiguousOutcomeError(error)) {
+      getPriorAttempts(logicalId)?.notePossiblyLanded();
+    }
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(

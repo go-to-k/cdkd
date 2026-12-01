@@ -65,6 +65,12 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
+import {
+  destroyStackRecordsView,
+  withStackRecords,
+} from '../../../src/deployment/stack-records-scope.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
+import type { ResourceState } from '../../../src/types/state.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
@@ -145,6 +151,24 @@ const cases = [
     },
   },
 ] as const;
+
+/**
+ * go-to-k/cdkd#7433: a held port is refused unless the stack itself holds
+ * the listener, so a held-before case binds another record holding it (a
+ * construct moved), as the create then lands on it.
+ */
+function asStackHolder<T>(fn: () => Promise<T>): Promise<T> {
+  return withStackRecords(
+    destroyStackRecordsView({
+      Moved: {
+        physicalId: LISTENER_ARN,
+        resourceType: LISTENER_TYPE,
+        properties: {},
+      } as unknown as ResourceState,
+    }),
+    fn
+  );
+}
 
 /** The `Delete*Command` inputs `mockSend` received under `name`. */
 function sentDeletes(name: string): unknown[] {
@@ -319,7 +343,9 @@ describe('ELBv2Provider create marks a resource its cleanup left behind (go-to-k
         mockSend.mockResolvedValueOnce(c.created);
         mockSend.mockRejectedValueOnce(nonRetryable('wiring boom'));
 
-        const error = await failure(() => provider.create('Res', c.type, c.props));
+        const error = await failure(() =>
+          asStackHolder(() => provider.create('Res', c.type, c.props))
+        );
 
         expect(((error as Error).cause as Error).message).toContain('wiring boom');
         // The cleanup was skipped, so no delete was sent either.
@@ -336,7 +362,9 @@ describe('ELBv2Provider create marks a resource its cleanup left behind (go-to-k
         mockSend.mockRejectedValueOnce(nonRetryable('wiring boom'));
 
         await failure(() =>
-          collectCreatedResources(sink, () => provider.create('Res', c.type, c.props))
+          asStackHolder(() =>
+            collectCreatedResources(sink, () => provider.create('Res', c.type, c.props))
+          )
         );
 
         expect(sink.report).toBeUndefined();
@@ -394,8 +422,11 @@ describe('ELBv2Provider create marks a resource its cleanup left behind (go-to-k
     mockSend.mockResolvedValueOnce(listener.created);
     mockSend.mockRejectedValueOnce(nonRetryable('wiring boom'));
 
-    const error = await failure(() => provider.create('Res', LISTENER_TYPE, listener.props));
+    const error = await failure(() =>
+      asStackHolder(() => provider.create('Res', LISTENER_TYPE, listener.props))
+    );
 
+    expect(((error as Error).cause as Error).message).toContain('wiring boom');
     expect(
       ownershipSend.mock.calls.map(([command]) => (command as { input: unknown }).input)
     ).toEqual([{ LoadBalancerArn: LB_ARN }, { LoadBalancerArn: LB_ARN, Marker: 'm1' }]);
@@ -403,23 +434,24 @@ describe('ELBv2Provider create marks a resource its cleanup left behind (go-to-k
     expect(createdBeforeFailure(error, 'Res', LISTENER_TYPE)).toBeUndefined();
   });
 
-  it('reads a DescribeListeners page loop that never ends as unknown (no delete, no mark)', async () => {
+  it('refuses before the create when the DescribeListeners page loop never ends (#7433)', async () => {
     ownershipSend.mockReset();
     ownershipSend.mockResolvedValue({
       Listeners: [{ Port: 443, ListenerArn: 'arn:other' }],
       NextMarker: 'again',
     });
     const listener = cases[2];
-    mockSend.mockResolvedValueOnce(listener.created);
-    mockSend.mockRejectedValueOnce(nonRetryable('wiring boom'));
 
     const error = await failure(() => provider.create('Res', LISTENER_TYPE, listener.props));
 
-    expect(((error as Error).cause as Error).message).toContain('wiring boom');
-    // The lookup stopped at its 100-page cap and threw, not at a page answer.
+    // The lookup stopped at its 100-page cap and threw; the engine retries
+    // it, and nothing was sent, so the journal keeps no evidence of it.
     expect(ownershipSend).toHaveBeenCalledTimes(100);
-    expect(mockSend).toHaveBeenCalledTimes(2);
-    expect(sentDeletes('DeleteListenerCommand')).toEqual([]);
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(JSON.stringify((error as Error).message) + String((error as Error).cause)).toContain(
+      'DescribeListeners did not finish paging'
+    );
+    expect(isRefusedBeforeApplying(error, 'Res')).toBe(true);
     expect(createdBeforeFailure(error, 'Res', LISTENER_TYPE)).toBeUndefined();
   });
 
@@ -446,7 +478,9 @@ describe('ELBv2Provider create marks a resource its cleanup left behind (go-to-k
     mockSend.mockResolvedValueOnce(cases[2].created);
     mockSend.mockRejectedValueOnce(nonRetryable('wiring boom'));
 
-    const error = await failure(() => provider.create('Res', LISTENER_TYPE, props));
+    const error = await failure(() =>
+      asStackHolder(() => provider.create('Res', LISTENER_TYPE, props))
+    );
 
     expect(((error as Error).cause as Error).message).toContain('wiring boom');
     expect(sentDeletes('DeleteListenerCommand')).toEqual([]);

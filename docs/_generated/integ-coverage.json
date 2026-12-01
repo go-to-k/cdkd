@@ -2943,6 +2943,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
         "ec2-vpc",
+        "foreign-holder-creates",
         "held-key-rename",
         "import-migrate-vpc",
         "tags-propagation"
@@ -2954,6 +2955,9 @@
         ],
         "ec2-vpc": [
           "l2"
+        ],
+        "foreign-holder-creates": [
+          "l1"
         ],
         "held-key-rename": [
           "l1"
@@ -4774,11 +4778,15 @@
       "resourceType": "AWS::EC2::SubnetNetworkAclAssociation",
       "integs": [
         "ec2-vpc",
+        "foreign-holder-creates",
         "held-key-rename"
       ],
       "signals": {
         "ec2-vpc": [
           "literal"
+        ],
+        "foreign-holder-creates": [
+          "l1"
         ],
         "held-key-rename": [
           "l1",
@@ -6871,6 +6879,7 @@
       "integs": [
         "alb",
         "deletion-ordering-complex",
+        "foreign-holder-creates",
         "generated-name-lifecycle",
         "listener-cert-vgw-propagation",
         "local-engine-role-identity",
@@ -6885,6 +6894,9 @@
         ],
         "deletion-ordering-complex": [
           "literal"
+        ],
+        "foreign-holder-creates": [
+          "l1"
         ],
         "generated-name-lifecycle": [
           "literal"
