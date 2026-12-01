@@ -175,6 +175,39 @@ describe('rollback of a completed CREATE (replay-orphan-delete)', () => {
     expect(result.failures).toBe(1);
   });
 
+  it("a 'Too Many Requests' text (a lost 429 status) is retried, as destroy retries it", async () => {
+    let calls = 0;
+    const del = vi.fn(async () => {
+      if (calls++ === 0) throw new Error('Too Many Requests');
+      return undefined;
+    });
+    const { ctx } = ctxFor({ delete: del });
+    const state = { B: res('phys-B') };
+    const result = await replayRollback(ops, state, 'S', ctx);
+    expect(del).toHaveBeenCalledTimes(2);
+    expect(result.failures).toBe(0);
+    expect(state).not.toHaveProperty('B');
+  });
+
+  it('an interrupt during the wait ends the retry: one attempt, the op failed', async () => {
+    let interrupted = false;
+    const del = vi.fn(async () => {
+      interrupted = true;
+      throw awsSdkError(IN_USE, 'DependencyViolation');
+    });
+    const { ctx } = ctxFor({ delete: del });
+    const state = { B: res('phys-B') };
+    const result = await replayRollback(ops, state, 'S', ctx, {
+      isInterrupted: () => interrupted,
+    });
+    expect(del).toHaveBeenCalledOnce();
+    expect(state).toHaveProperty('B');
+    expect(result.failures).toBe(1);
+    expect(rollbackFailed()).toEqual([
+      '  Rollback failed for B (CREATE): Rollback interrupted while retrying a resource delete',
+    ]);
+  });
+
   it('a disableOuterRetry provider: one attempt', async () => {
     const del = deleteFor('always-transient', 'phys-B');
     const { ctx } = ctxFor({ delete: del, disableOuterRetry: true });
