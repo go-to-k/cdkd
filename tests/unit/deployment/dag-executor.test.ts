@@ -638,6 +638,33 @@ describe('DagExecutor hold (go-to-k/cdkd#7312)', () => {
     expect(ran.sort()).toEqual(['Dep2', 'Gate1', 'Gate2', 'Slow']);
   });
 
+  it('by default (as deploy runs it), a gate failure starts nothing more, and skips only the held nodes (#7540)', async () => {
+    const executor = new DagExecutor<null>();
+    executor.add(node('Gate1'));
+    executor.add(node('Slow'));
+    executor.add(node('Dep2', ['Slow']));
+    executor.add(node('Gate2', ['Dep2']));
+    executor.add(node('Held'));
+    executor.holdUntilReleased(isGate);
+    const ran: string[] = [];
+    await expect(
+      executor.execute(4, async (n) => {
+        ran.push(n.id);
+        if (n.id === 'Gate1') throw new Error('declined');
+        if (n.id === 'Slow') await new Promise((resolve) => setTimeout(resolve, 5));
+      })
+    ).rejects.toThrow('declined');
+    expect(ran.sort()).toEqual(['Gate1', 'Slow']);
+    const states = Object.fromEntries([...executor.values()].map((n) => [n.id, n.state]));
+    expect(states).toEqual({
+      Gate1: 'failed',
+      Slow: 'completed',
+      Dep2: 'pending',
+      Gate2: 'pending',
+      Held: 'skipped',
+    });
+  });
+
   it('a release of a non-gate node, or after the gate failed, changes nothing', async () => {
     const executor = new DagExecutor<null>();
     executor.add(node('Held'));
