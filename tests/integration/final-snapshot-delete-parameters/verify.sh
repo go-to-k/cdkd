@@ -125,8 +125,10 @@ delete_leftovers() { (
     aws rds delete-db-instance --db-instance-identifier "${db}" --skip-final-snapshot \
       --delete-automated-backups --region "${REGION}" >/dev/null 2>&1
   done
+  # The namespace delete is refused while its workgroup still exists: retry.
   for _ in $(seq 1 40); do
-    aws redshift-serverless get-workgroup --workgroup-name "${P}-workgroup" --region "${REGION}" >/dev/null 2>&1 || break
+    out=$(aws redshift-serverless delete-namespace --namespace-name "${NAMESPACE}" --region "${REGION}" 2>&1) && break
+    grep -q 'workgroup' <<<"${out}" || break
     sleep 15
   done
   aws redshift-serverless delete-namespace --namespace-name "${NAMESPACE}" --region "${REGION}" >/dev/null 2>&1
