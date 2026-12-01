@@ -528,6 +528,14 @@ export async function importCommand(
       );
       if (cfnResources) {
         autoModeCfnStackName = stackInfo.stackName;
+        // go-to-k/cdkd#7478: a custom resource adopted from this live stack
+        // records ITS StackId, as a migrated one does (cleared in the
+        // `finally` below).
+        registerMigratedStackIds(stackInfo.stackName, targetRegion, {
+          stackId: cfnResources.stackId,
+          resources: cfnResources.resources,
+          nested: new Map(),
+        });
         // Same three filters as the migration path — shared so a change to
         // any of them lands once (issue #1131). Note the second-order effect
         // documented on the helper: seeding `overrides` ALSO pre-resolves
@@ -538,7 +546,7 @@ export async function importCommand(
         // makes sub-resource providers (e.g. `SQSQueuePolicyProvider`)
         // importable — but it is broader than "resolve physical IDs" alone.
         const mergeStats = mergeCfnDerivedOverrides({
-          cfnMapping: cfnResources,
+          cfnMapping: cfnResources.resources,
           template,
           templateLogicalIds,
           overrides,

@@ -625,10 +625,11 @@ export function buildStackState(
 }
 
 /**
- * go-to-k/cdkd#7411: the `customResourceStackId` an imported custom resource
- * records. Under `--migrate-from-cloudformation` it is the `StackId` of the
- * CloudFormation stack that owns the resource (`migratedStackIdFor`): the
- * value its handler saw at `Create`. Otherwise a prior record of the SAME
+ * go-to-k/cdkd#7411 / #7478: the `customResourceStackId` an imported custom
+ * resource records. Adopted from a CloudFormation stack (a
+ * `--migrate-from-cloudformation` walk, or the auto-mode lookup of a live
+ * same-named stack) it is the `StackId` of the stack that owns the resource
+ * (`migratedStackIdFor`): the value its handler saw at `Create`. Otherwise a prior record of the SAME
  * physical id keeps its value (the field's carry rule: a re-import keeps the
  * resource), and anything else stays absent, the legacy value. Never set on a
  * non-custom type.
@@ -638,11 +639,11 @@ export function buildStackState(
 export function importedCustomResourceStackId(
   stackName: string,
   region: string,
-  row: { resourceType: string; physicalId?: string | undefined },
+  row: { logicalId: string; resourceType: string; physicalId?: string | undefined },
   prior: ResourceState | null | undefined
 ): string | undefined {
   if (!isCustomResourceType(row.resourceType)) return undefined;
-  const migrated = migratedStackIdFor(stackName, region);
+  const migrated = migratedStackIdFor(stackName, region, row.logicalId, row.physicalId);
   if (migrated !== undefined) return migrated;
   if (prior === null || typeof prior !== 'object' || prior.physicalId !== row.physicalId) {
     return undefined;

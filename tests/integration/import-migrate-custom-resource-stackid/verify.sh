@@ -2,7 +2,8 @@
 #
 # End-to-end real-AWS validation that a custom resource adopted by
 # `cdkd import --migrate-from-cloudformation` keeps the request StackId its
-# handler wrote under (issue #7411).
+# handler wrote under (issue #7411), and so does one adopted by a PLAIN
+# `cdkd import` from the same-named, still-live CloudFormation stack (#7478).
 #
 # CDK's `Custom::S3BucketNotifications` on an IMPORTED bucket tags each
 # configuration it writes `<StackId>-<hash>` and, on Delete, removes only the
@@ -18,6 +19,12 @@
 #   3. Create the two external buckets (U and D).
 #   4. `cdk deploy`: each bucket holds ONE queue configuration whose Id starts
 #      with the CloudFormation StackId (the premise).
+#   4b. Plain `cdkd import --yes` (no flags) while the CloudFormation stack is
+#      still live: both custom resources record `customResourceStackId` = the
+#      CloudFormation StackId (#7478). Then `cdkd state orphan` hands sole
+#      ownership back to CloudFormation (AWS untouched) for step 5. The
+#      update/destroy effect of the recorded value is steps 6-7's, which read
+#      the same field.
 #   5. `cdkd import --migrate-from-cloudformation --yes`: both custom resources
 #      record `customResourceStackId` = that StackId; the buckets are untouched.
 #   6. `cdkd deploy` with CDKD_TEST_UPDATE=true (bucket U's prefix v1/ -> v2/):
@@ -29,8 +36,8 @@
 #      own resources and the state file.
 #   8. Delete the external buckets.
 #
-# Steps 5-7 collect their #7411 assertions and fail after step 7, so a run on
-# pre-fix code still reaches (and reports) the destroy arm.
+# Steps 4b-7 collect their #7411 / #7478 assertions and fail after step 7, so a
+# run on pre-fix code still reaches (and reports) the destroy arm.
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -94,6 +101,11 @@ CR_D="DestroyedBucketNotifications740993BA"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-migrate-crsid.XXXXXX")"
 FAILS=()
+# 1 while step 4b's plain-import record and the live CloudFormation stack BOTH
+# own the stack's resources: cleanup must then drop the cdkd record WITHOUT
+# deleting anything, and let CloudFormation delete them (its custom-resource
+# Delete needs the handler cdkd destroy would remove first).
+PLAIN_IMPORT_LIVE=0
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
@@ -108,7 +120,13 @@ cleanup() {
   if [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) — attempting cleanup"
   fi
-  if [ -f "${REPO_ROOT}/dist/cli.js" ] && aws s3api head-object \
+  if [ "${PLAIN_IMPORT_LIVE}" = "1" ] && [ -f "${REPO_ROOT}/dist/cli.js" ]; then
+    echo "[verify] cleanup: cdkd state orphan ${STACK} (CloudFormation still owns its resources)"
+    ${CLI} state orphan "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --force 2>&1 || true
+  fi
+  # Never cdkd destroy while CloudFormation still owns the resources too: it
+  # would delete the handler CloudFormation's own custom-resource Delete needs.
+  if [ "${PLAIN_IMPORT_LIVE}" != "1" ] && [ -f "${REPO_ROOT}/dist/cli.js" ] && aws s3api head-object \
       --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
     echo "[verify] cleanup: cdkd destroy ${STACK}"
     (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force 2>&1) || true
@@ -117,6 +135,11 @@ cleanup() {
     echo "[verify] cleanup: aws cloudformation delete-stack ${STACK}"
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}" || true
+  fi
+  if [ "${PLAIN_IMPORT_LIVE}" = "1" ] && aws s3api head-object \
+      --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
+    echo "[verify] cleanup: removing the plain-import record state orphan left (its resources went with the CloudFormation stack)"
+    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
   if [ -f "${WORK}/handler-names" ]; then
     while read -r kind name; do
@@ -272,27 +295,12 @@ if [ "${#FAILS[@]}" -gt 0 ]; then
 fi
 echo "[verify] step 4 ok: StackId=${CFN_STACK_ID}"
 
-echo "[verify] step 5: cdkd import --migrate-from-cloudformation"
-(cd "${TEST_DIR}" && env -u CDKD_TEST_UPDATE ${CLI} import "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" \
-  --migrate-from-cloudformation \
-  --yes) 2>&1 | tee "${WORK}/import.log"
-PLAIN_IMPORT="$(sed 's/\x1b\[[0-9;]*m//g' "${WORK}/import.log")"
-SUMMARY="$(printf '%s\n' "${PLAIN_IMPORT}" | grep -E '^Summary: ' | tail -1 || true)"
-if [ -z "${SUMMARY}" ]; then
-  echo "[verify] FAIL: the import printed no 'Summary:' line (its wording changed?)"
-  exit 1
-fi
-echo "[verify] import ${SUMMARY}"
-if ! grep -q ' 0 not found' <<<"${SUMMARY}" || ! grep -q ' 0 failed' <<<"${SUMMARY}"; then
-  echo "[verify] FAIL: the import did not adopt every resource"
-  exit 1
-fi
-assert_gone "CloudFormation stack ${STACK} still exists after the migration" \
-  aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}"
-aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/state.json" --region "${REGION}" >/dev/null
-for cr in "${CR_U}" "${CR_D}"; do
-  RECORDED="$(python3 -c '
+# Appends a FAILS entry per custom resource whose record (read from the state
+# file $1) does not carry customResourceStackId = the CloudFormation StackId.
+expect_recorded_stack_id() { # usage: expect_recorded_stack_id <state-file> <label>
+  local file="$1" label="$2" cr recorded
+  for cr in "${CR_U}" "${CR_D}"; do
+    recorded="$(python3 -c '
 import json, sys
 row = json.load(open(sys.argv[1]))["resources"].get(sys.argv[2])
 if row is None:
@@ -301,13 +309,60 @@ elif row.get("resourceType") != "Custom::S3BucketNotifications":
     print("<type %s>" % row.get("resourceType"))
 else:
     print(row.get("customResourceStackId", "<absent>"))
-' "${WORK}/state.json" "${cr}")"
-  if [ "${RECORDED}" != "${CFN_STACK_ID}" ]; then
-    FAILS+=("step 5: #7411: ${cr} records customResourceStackId '${RECORDED}', expected the CloudFormation StackId '${CFN_STACK_ID}'")
-  else
-    echo "[verify] step 5: ${cr} records the CloudFormation StackId"
+' "${file}" "${cr}")" || recorded="<unreadable state>"
+    if [ "${recorded}" != "${CFN_STACK_ID}" ]; then
+      FAILS+=("${label}: ${cr} records customResourceStackId '${recorded}', expected the CloudFormation StackId '${CFN_STACK_ID}'")
+    else
+      echo "[verify] ${label}: ${cr} records the CloudFormation StackId"
+    fi
+  done
+}
+
+# Prints the import log's `Summary:` line, failing the run when it is missing
+# or the import did not adopt every resource.
+expect_full_import() { # usage: expect_full_import <log>
+  local plain summary
+  plain="$(sed 's/\x1b\[[0-9;]*m//g' "$1")"
+  summary="$(printf '%s\n' "${plain}" | grep -E '^Summary: ' | tail -1 || true)"
+  if [ -z "${summary}" ]; then
+    echo "[verify] FAIL: the import printed no 'Summary:' line (its wording changed?)"
+    exit 1
   fi
-done
+  echo "[verify] import ${summary}"
+  if ! grep -q ' 0 not found' <<<"${summary}" || ! grep -q ' 0 failed' <<<"${summary}"; then
+    echo "[verify] FAIL: the import did not adopt every resource"
+    exit 1
+  fi
+}
+
+echo "[verify] step 4b: plain cdkd import while the CloudFormation stack is live (#7478)"
+PLAIN_IMPORT_LIVE=1
+(cd "${TEST_DIR}" && env -u CDKD_TEST_UPDATE ${CLI} import "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --yes) 2>&1 | tee "${WORK}/plain-import.log"
+expect_full_import "${WORK}/plain-import.log"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/plain-state.json" --region "${REGION}" >/dev/null
+expect_recorded_stack_id "${WORK}/plain-state.json" "step 4b: #7478"
+# Hand the resources back to CloudFormation alone; AWS is not touched.
+(cd "${TEST_DIR}" && ${CLI} state orphan "${STACK}" --stack-region "${REGION}" \
+  --state-bucket "${STATE_BUCKET}" --force)
+assert_gone "cdkd state still present at s3://${STATE_BUCKET}/${STATE_KEY} after state orphan" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"
+PLAIN_IMPORT_LIVE=0
+# The plain import must not have touched the buckets.
+expect_one_config "step 4b untouched (U)" "${BUCKET_U}" "${CFN_STACK_ID}" "v1/"
+expect_one_config "step 4b untouched (D)" "${BUCKET_D}" "${CFN_STACK_ID}" ""
+
+echo "[verify] step 5: cdkd import --migrate-from-cloudformation"
+(cd "${TEST_DIR}" && env -u CDKD_TEST_UPDATE ${CLI} import "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --migrate-from-cloudformation \
+  --yes) 2>&1 | tee "${WORK}/import.log"
+expect_full_import "${WORK}/import.log"
+assert_gone "CloudFormation stack ${STACK} still exists after the migration" \
+  aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/state.json" --region "${REGION}" >/dev/null
+expect_recorded_stack_id "${WORK}/state.json" "step 5: #7411"
 # The migration must not touch the buckets (Retain, then DeleteStack).
 expect_one_config "step 5 untouched (U)" "${BUCKET_U}" "${CFN_STACK_ID}" "v1/"
 expect_one_config "step 5 untouched (D)" "${BUCKET_D}" "${CFN_STACK_ID}" ""
@@ -367,4 +422,4 @@ done
 
 trap - EXIT INT TERM
 rm -rf "${WORK}"
-echo "[verify] PASS — a migrated custom resource keeps its CloudFormation StackId through update and destroy"
+echo "[verify] PASS — a custom resource adopted from CloudFormation (plain import or migration) keeps its CloudFormation StackId through update and destroy"

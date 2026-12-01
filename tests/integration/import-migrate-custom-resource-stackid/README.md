@@ -1,8 +1,9 @@
 # import-migrate-custom-resource-stackid
 
-`cdkd import --migrate-from-cloudformation` over a stack whose custom resource
-keys what it writes on the request `StackId` (issue
-[#7411](https://github.com/go-to-k/cdkd/issues/7411)).
+`cdkd import` (plain, and `--migrate-from-cloudformation`) over a stack whose
+custom resource keys what it writes on the request `StackId` (issues
+[#7411](https://github.com/go-to-k/cdkd/issues/7411) and
+[#7478](https://github.com/go-to-k/cdkd/issues/7478)).
 
 CDK's `Custom::S3BucketNotifications` on an imported bucket tags each
 configuration `<StackId>-<hash>` and, on Delete, removes only the
@@ -10,7 +11,8 @@ configurations under its own `<StackId>-` prefix. A migrated record used to
 carry no `customResourceStackId`, so cdkd sent its legacy
 `stack/cdkd-<logicalId>/cdkd` value and `cdkd destroy` left the
 CloudFormation-era configuration on the bucket. The record now carries the
-CloudFormation stack's `StackId`.
+CloudFormation stack's `StackId`, whether the import migrates the stack or
+adopts its resources while it stays live.
 
 ## Configuration
 
@@ -26,14 +28,18 @@ CloudFormation stack's `StackId`.
 
 1. Create the buckets; `cdk deploy`. Each bucket holds one queue configuration
    under the CloudFormation StackId's prefix.
-2. `cdkd import --migrate-from-cloudformation --yes`: both custom resources
+2. Plain `cdkd import --yes` while the CloudFormation stack is live: both
+   custom resources record `customResourceStackId` = the CloudFormation
+   StackId. `cdkd state orphan` then drops that record (AWS untouched), so
+   CloudFormation alone owns the resources again.
+3. `cdkd import --migrate-from-cloudformation --yes`: both custom resources
    record `customResourceStackId` = the CloudFormation StackId; the buckets are
    untouched.
-3. `cdkd deploy` with `CDKD_TEST_UPDATE=true`: bucket U holds exactly one
+4. `cdkd deploy` with `CDKD_TEST_UPDATE=true`: bucket U holds exactly one
    configuration, the `v2/` one, under the CloudFormation StackId's prefix.
-4. `cdkd destroy --force`: neither bucket holds a queue configuration; the
+5. `cdkd destroy --force`: neither bucket holds a queue configuration; the
    queue, handler function and role, and the state file are gone.
-5. Delete the buckets.
+6. Delete the buckets.
 
 ## Run
 
