@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 const writes = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock('../../../src/deployment/deploy-engine/rollback/journal-write.js', () => ({
   writeRollbackJournalSegment: (...args: unknown[]) => writes.fn(...args),
+  replaceForceQuitSegmentFailedOperations: vi.fn(),
 }));
 
 const identity = vi.hoisted(() => ({ read: vi.fn() }));
@@ -29,7 +30,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
       interrupted: false,
       interruptCause: null,
       options: { ...(parentStackInfo !== undefined && { parentStackInfo }) },
-      rollbackDeps: () => ({}),
+      rollbackDeps: () => ({ options: {} }),
       attemptedResolvedProps: new Map(),
       replacementRun: { oldDeletedBeforeCreate: new Set() },
     },
@@ -38,6 +39,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
     newResources: {},
     completedOperations: [{ logicalId: 'A', changeType: 'CREATE', resourceType: 'T' }],
     failedOperations: [],
+    reportedCreatesToSettle: [],
     inFlightCreatedSinks: new Map(),
     template: { Resources: {} },
   } as unknown as DeployRun;

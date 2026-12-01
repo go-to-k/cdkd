@@ -8,7 +8,14 @@ import type { DagExecutor } from '../../dag-executor.js';
 import type { ResourceChange } from '../../../types/state.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { FORCE_QUIT_STATE_WAIT_MS, type ForceQuitFlush } from '../../force-quit-journal.js';
-import { writeRollbackJournalSegment } from '../rollback/journal-write.js';
+import {
+  replaceForceQuitSegmentFailedOperations,
+  writeRollbackJournalSegment,
+} from '../rollback/journal-write.js';
+import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DeployRun } from './run.js';
 import {
   NO_REPLACEMENT_ORPHAN_TYPES,
@@ -107,6 +114,9 @@ export function unrecordedPhysicalId(
  * save of the live records (`saveRecords`) instead, so state holds it as it
  * would after a failure at that point; whether that save landed in time picks
  * the journal shape ({@link settleInFlightCreates}).
+ *
+ * go-to-k/cdkd#7528: an in-flight op that settles while that segment is
+ * written is added to it ({@link journalLateOutcomes}).
  */
 export function forceQuitFlusher(
   run: DeployRun,
@@ -155,19 +165,172 @@ export function forceQuitFlusher(
         }
       }
     }
-    await settleInFlightCreates(run, inFlight, persisted);
+    const deps = engine.rollbackDeps();
+    const startedAt = Date.now();
+    const failed = await journaledFailedOperations(run, inFlight, persisted);
     const wrote = await writeRollbackJournalSegment(
-      engine.rollbackDeps(),
+      deps,
       stackName,
       [...run.completedOperations],
-      [...run.failedOperations, ...inFlight],
+      failed,
       'interrupted',
       initialDeploy
     );
+    if (wrote) {
+      // The segment is written: whatever the late pass meets, the flush still
+      // answers the stack name, so the `cdkd rollback` line is printed.
+      try {
+        const runId = deps.options.eventRecorder?.runId;
+        await journalLateOutcomes(
+          run,
+          inFlight,
+          persisted,
+          failed,
+          (segment) =>
+            segment.reason === 'interrupted' &&
+            segment.timestamp >= startedAt &&
+            segment.runId === runId
+        );
+      } catch (error) {
+        engine.logger.warn(
+          safeMsg`Force-quit: could not check the in-flight operations again after writing the rollback journal: ${asIsMessage(describeAwsFailure(error).detail)}`
+        );
+      }
+    }
     // A nested child is reverted through its top-level stack, whose own
     // flusher answers that stack's name.
     return wrote && engine.options.parentStackInfo === undefined ? stackName : undefined;
   };
+}
+
+/**
+ * The failed operations the flush journals, built from the run as it is now
+ * and never changing it (go-to-k/cdkd#7528: built again after the segment's
+ * write, by {@link journalLateOutcomes}):
+ *
+ * - the engine's failed ops, copied, with a deadline-failed create's provider
+ *   report (go-to-k/cdkd#5511) settled on the copy, as the engine's own catch
+ *   would settle it before its journal write;
+ * - each of `inFlight` (the ops the flush caught mid-call), copied and
+ *   completed by {@link settleInFlightCreates}, unless the engine has since
+ *   recorded a failed op for that logical id: the engine's op is then the
+ *   record, as it would be in the engine's own segment.
+ *
+ * Copies: the engine's own path still reads its ops (an identity token it
+ * adds later, a second settle that would push a replacement's orphan twice).
+ */
+export async function journaledFailedOperations(
+  run: Pick<
+    DeployRun,
+    | 'engine'
+    | 'template'
+    | 'newResources'
+    | 'inFlightCreatedSinks'
+    | 'failedOperations'
+    | 'reportedCreatesToSettle'
+  >,
+  inFlight: readonly FailedOperation[],
+  persisted: ReadonlySet<string>
+): Promise<FailedOperation[]> {
+  const copies = new Map<FailedOperation, FailedOperation>();
+  for (const op of run.failedOperations) copies.set(op, { ...op });
+  const engineFailed = [...copies.values()];
+  const pending: ReportedCreateToSettle[] = [];
+  for (const entry of run.reportedCreatesToSettle) {
+    const copy = copies.get(entry.failedOp);
+    // Already settled by the engine's catch: its op names the resource (a
+    // CREATE), or its orphan is already among the engine's ops (a replacement).
+    if (
+      copy === undefined ||
+      (entry.replaced === undefined
+        ? entry.failedOp.physicalIdRecoveredFromError === true
+        : entry.failedOp.replacementOrphaned !== undefined)
+    ) {
+      continue;
+    }
+    pending.push({ ...entry, failedOp: copy });
+  }
+  if (pending.length > 0) {
+    // No identity read: it can outlast the force-quit's exit budget.
+    await settleReportedCreates(run.engine, run.template, engineFailed, pending, false);
+  }
+  const engineIds = new Set([...copies.keys()].map((op) => op.logicalId));
+  const caught = inFlight.filter((op) => !engineIds.has(op.logicalId)).map((op) => ({ ...op }));
+  await settleInFlightCreates(run, caught, persisted);
+  return [...engineFailed, ...caught];
+}
+
+/** Bounds {@link journalLateOutcomes}: each round needs a resource id not yet journaled. */
+const MAX_LATE_OUTCOME_ROUNDS = 3;
+
+/**
+ * go-to-k/cdkd#7528: an operation the flush caught in flight can settle while
+ * the flush's journal write is in flight: a create failing with its provider's
+ * mark (`markCreatedBeforeFailure`), a create completing, a provider's report
+ * arriving. The engine writes no segment of its own once the flush started
+ * (`takeOver` answers `false`), so the segment just written is the run's only
+ * one, and the resource id learned meanwhile must reach it. Built again
+ * ({@link journaledFailedOperations}); when that names a resource id the
+ * segment lacks, the segment's failed operations are replaced (one segment
+ * per run, never a second one a rollback would replay twice), and checked
+ * again for an op that settled during that write.
+ *
+ * In the run's flush, so the force-quit's exit waits for it inside its
+ * budget; with nothing new, no call. Not covered: an op settling after the
+ * last check (the process exits), and an exit or a SIGKILL during the
+ * replacing write, which leaves the segment as first written.
+ */
+async function journalLateOutcomes(
+  run: DeployRun,
+  inFlight: readonly FailedOperation[],
+  persisted: ReadonlySet<string>,
+  written: readonly FailedOperation[],
+  segmentMatch: (segment: RollbackJournalSegment) => boolean
+): Promise<void> {
+  if (inFlight.length === 0) return;
+  const { engine, stackName } = run;
+  let journaled = written;
+  for (let round = 0; round < MAX_LATE_OUTCOME_ROUNDS; round++) {
+    const named = new Set(journaled.flatMap(resourceKeyOf));
+    const next = await journaledFailedOperations(run, inFlight, persisted);
+    const gained = next.filter((op) => resourceKeyOf(op).some((key) => !named.has(key)));
+    if (gained.length === 0) return;
+    const ids = [...new Set(gained.map((op) => op.logicalId))].join(', ');
+    try {
+      await replaceForceQuitSegmentFailedOperations(
+        engine.rollbackDeps(),
+        stackName,
+        next,
+        segmentMatch
+      );
+    } catch (error) {
+      const detail = describeAwsFailure(error).detail;
+      engine.logger.warn(
+        safeMsg`Force-quit: ${ids} settled while the rollback journal was being written, and recording its resource there failed: ${asIsMessage(detail)}. ` +
+          safeMsg`${proseQuoted(cdkdRemedy('cdkd rollback'))} may not know that resource; check AWS for it before the next deploy.`
+      );
+      return;
+    }
+    engine.logger.debug(safeMsg`Rollback journal segment amended for ${ids} (interrupted)`);
+    journaled = next;
+  }
+}
+
+/**
+ * What an op names of a resource its run may have made, for
+ * {@link journalLateOutcomes}: its physical id, and an abandoned Cloud Control
+ * create's request token (go-to-k/cdkd#3252), which a later run re-polls.
+ */
+function resourceKeyOf(op: FailedOperation): string[] {
+  const keys: string[] = [];
+  if (typeof op.physicalId === 'string' && op.physicalId !== '') {
+    keys.push(`${op.logicalId}\u0000id\u0000${op.physicalId}`);
+  }
+  const token = op.pendingCloudControlRequest?.requestToken;
+  if (typeof token === 'string' && token !== '') {
+    keys.push(`${op.logicalId}\u0000token\u0000${token}`);
+  }
+  return keys;
 }
 
 /**

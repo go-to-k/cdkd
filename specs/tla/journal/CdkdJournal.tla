@@ -40,7 +40,7 @@
      FinalSave     deploy-flow.ts:870  success save; deploy-flow.ts:848 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
      Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:192
-                   deleteRollbackJournalBestEffort -> rollback-journal.ts:406
+                   deleteRollbackJournalBestEffort -> rollback-journal.ts:415
                    + forgetRecordedCreateTokens (success-settle.ts:56)
      SettleDelFail rollback/settle.ts:282-302: DeleteObject failed -> markRollbackJournalSuperseded
                    (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:361,
@@ -50,7 +50,7 @@
      RbAct         rollback-executor/plan/classify.ts:330-352 (CREATE: delete iff state record
                    has the op's physical id), :354-437 (in-place UPDATE: revert iff same id)
      RbSave        replay.ts:589-613 per-op state save
-     RbPop         replay.ts:878 -> rollback-journal.ts:248 popRollbackJournalSegment
+     RbPop         replay.ts:878 -> rollback-journal.ts:257 popRollbackJournalSegment
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
 
    Abstractions: a resource's properties are one number (the deploy epoch that last
@@ -228,7 +228,7 @@ RbSave ==         \* replay.ts:589-613
   /\ UNCHANGED <<aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, Ghost, sup, atStart>>
 
-RbPop ==          \* replay.ts:878 -> rollback-journal.ts:248
+RbPop ==          \* replay.ts:878 -> rollback-journal.ts:257
   /\ pc = "rb" /\ rbPend = NoOp /\ rbOps = {}
   /\ LET seg == jr[Len(jr)] IN
      /\ dupPop' = (dupPop \/ seg.ep \in popped)
