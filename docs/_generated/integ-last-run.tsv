@@ -160,7 +160,7 @@ docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #72
 drift-cc-read-only-props	2026-11-29T10:57:23Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-ecs-capacity-association	2026-11-29T11:38:14Z	PASS	177	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
-drift-revert	2026-12-01T08:58:10Z	PASS	621	verify.sh	rc ok, orph clean (#7496 comparator change)
+drift-revert	2026-12-01T11:52:02Z	PASS	622	verify.sh	rc ok, orph clean (#7504 nested unapplied detector)
 drift-revert-arrays	2026-11-29T13:05:18Z	PASS	396	verify.sh	PR7282 561d0f53c us-east-1 rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -198,7 +198,7 @@ ec2-instance-volume-attachment-drift	2026-11-29T11:08:03Z	PASS	198	verify.sh	rc 
 ec2-route-targets	2026-11-30T06:42:37Z	PASS	942	verify.sh	rc ok, orph clean, Phase 1a #7356 drift --revert TGW route
 ec2-sg-source-group-name	2026-11-29T12:57:59Z	PASS	58	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-vpc	2026-11-29T15:59:51Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
+ec2-vpc	2026-12-01T11:52:02Z	PASS	196	verify.sh	rc ok, orph clean (#7504 nested unapplied detector)
 ec2-vpc-endpoint	2026-11-29T01:27:38Z	PASS	401	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 ec2-vpc-ipam	2026-11-29T07:19:10Z	PASS	2874	verify.sh	rc ok, orph clean; #7208 full sweep
 ecr	2026-11-30T18:47:33Z	PASS	55	standard	rc ok, orph clean
@@ -555,7 +555,7 @@ secretsmanager-replica-rekey	2026-11-29T12:42:04Z	PASS	102	verify.sh	rc ok, orph
 secretsmanager-update-value-source	2026-11-29T13:49:37Z	PASS	123	verify.sh	rc ok, orph clean; #7208 full sweep
 select-out-of-bounds	2026-11-29T13:02:20Z	PASS	43	verify.sh	rc ok, orph clean; #7208 full sweep
 serverless-api	2026-11-29T12:55:33Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
-servicediscovery	2026-11-28T19:28:43Z	PASS	232	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+servicediscovery	2026-12-01T11:52:02Z	PASS	201	verify.sh	rc ok, orph clean (#7504 nested unapplied detector)
 servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 servicediscovery-namespaces	2026-11-28T19:28:43Z	PASS	163	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
