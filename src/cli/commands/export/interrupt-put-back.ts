@@ -1,5 +1,5 @@
 import { CdkdError } from '../../../utils/error-handler.js';
-import { type PreDeleteJournal } from './pre-delete-restore.js';
+import { isReleasedBucketNotificationRules, type PreDeleteJournal } from './pre-delete-restore.js';
 
 /**
  * The export ended on an interrupt (Ctrl-C / SIGTERM) after putting back what
@@ -55,7 +55,7 @@ export function watchPutBackInterrupt(opts: {
       controller.abort();
       process.stderr.write(
         '\nInterrupted — cdkd stops after the step in progress and puts back the policies ' +
-          'the export removed or replaced before it exits; a stack whose phase 2 already ' +
+          '(and bucket notification rules) the export removed or replaced before it exits; a stack whose phase 2 already ' +
           'completed is finished first (press Ctrl-C again to quit at once, without putting ' +
           'them back)...\n'
       );
@@ -76,9 +76,17 @@ export function watchPutBackInterrupt(opts: {
     } catch {
       /* best-effort: the recovery line is the real guarantee */
     }
+    // go-to-k/cdkd#7491: a bucket's notification rules are counted apart.
+    const buckets = opts.journal.filter(isReleasedBucketNotificationRules).length;
     process.stderr.write(
-      `\nForce-quit: the ${opts.journal.length} policy(ies) the export removed or replaced so far ` +
-        'may NOT be put back.\n' +
+      `\nForce-quit: ` +
+        [
+          ...(buckets === 0 || opts.journal.length > buckets
+            ? [`the ${opts.journal.length - buckets} policy(ies)`]
+            : []),
+          ...(buckets > 0 ? [`the notification rules of ${buckets} bucket(s)`] : []),
+        ].join(' and ') +
+        ' the export removed or replaced so far may NOT be put back.\n' +
         text
     );
     process.exit(130);

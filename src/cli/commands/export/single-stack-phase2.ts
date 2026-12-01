@@ -13,6 +13,12 @@ import {
   isPhase2InterruptError,
   type ChangeSetUploadOpts,
 } from './changeset.js';
+import {
+  bucketReleaseFailureError,
+  releaseBucketNotificationRules,
+  type BucketNotificationRelease,
+} from './bucket-notification-release.js';
+import { phase2RetryCommand } from './command-helpers.js';
 import { type ExportInterruptGuard, untilPhase2Sent } from './interrupt-guard.js';
 import { watchPutBackInterrupt, type PutBackInterruptWatch } from './interrupt-put-back.js';
 import {
@@ -53,6 +59,8 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
   cfnClient: AwsClients['cloudFormation'];
   cfnStackName: string;
   recreate: readonly RecreateBeforePhase2Entry[];
+  /** go-to-k/cdkd#7491: the bucket rules taken off right before the UPDATE. */
+  releases?: readonly BucketNotificationRelease[];
   phase2Creates: number;
   runsPhase2: boolean;
   phase2Template: () => Record<string, unknown>;
@@ -70,6 +78,7 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
 }): Promise<void> {
   const logger = getLogger();
   const { recreate, cfnStackName, orphan } = args;
+  const releases = args.releases ?? [];
   const preDeleted: PreDeleteJournal = [];
   // `executeUpdateChangeSet` sets it once its ExecuteChangeSet may have run.
   const progress = { phase2Sent: false };
@@ -80,12 +89,13 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
       recreate,
       journal: preDeleted,
       orphan,
+      releases,
     });
   const guard = args.interruptGuard;
   // Armed only when something is removed or replaced; otherwise the command's
   // guard answers an interrupt.
   const watch: PutBackInterruptWatch | undefined =
-    recreate.length > 0
+    recreate.length > 0 || releases.length > 0
       ? watchPutBackInterrupt({
           journal: preDeleted,
           forceQuit: () =>
@@ -116,6 +126,7 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
       recreate,
       putBack,
       orphan,
+      releases,
       interrupted: {
         phase2Sent: progress.phase2Sent,
         ...(err !== undefined && !isPhase2InterruptError(err) && { failure: err }),
@@ -153,7 +164,15 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
       } catch (err) {
         // go-to-k/cdkd#7435: what an earlier entry removed goes back first.
         const putBack = await putBackPreDeleted({ journal: preDeleted, recreate });
-        throw preDeleteFailureError({ entry, err, cfnStackName, recreate, putBack, orphan });
+        throw preDeleteFailureError({
+          entry,
+          err,
+          cfnStackName,
+          recreate,
+          putBack,
+          orphan,
+          releases,
+        });
       }
     }
     // An interrupt during the last pre-delete is acted on by the UPDATE's
@@ -162,6 +181,38 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
     // Phase 2: UPDATE changeset with the full template: the non-importable
     // resources, and what phase 1 left out (`Outputs`, go-to-k/cdkd#7436).
     if (!args.runsPhase2) return;
+    // go-to-k/cdkd#7491: the rules an unmanaged bucket notification wrote come
+    // off last, so the window without them is as short as it can be.
+    if (releases.length > 0) {
+      // An interrupt before or between buckets stops it; the UPDATE's first
+      // check then acts on it.
+      const at = { release: releases[0]! };
+      try {
+        await releaseBucketNotificationRules({
+          releases,
+          journal: preDeleted,
+          stop: () => source?.interrupted() ?? false,
+          onBucket: (r) => (at.release = r),
+        });
+      } catch (err) {
+        const putBack = await putBackPreDeleted({ journal: preDeleted, recreate });
+        throw bucketReleaseFailureError({
+          release: at.release,
+          err,
+          stackLabel: '',
+          releases,
+          putBackText: putBack.text,
+          recreate,
+          policiesPutBack: putBack.restored,
+          phase2Step:
+            `Run the phase-2 UPDATE manually with the full synth template:\n` +
+            `       ${phase2RetryCommand(cfnStackName)}\n`,
+          finish:
+            `Once phase 2 succeeds, clean up cdkd's stale state record.${orphan.note}\n` +
+            `     Run: ${orphan.command}`,
+        });
+      }
+    }
     try {
       await executeUpdateChangeSet(
         args.cfnClient,
@@ -196,6 +247,7 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
         recreate,
         putBack,
         orphan,
+        releases,
       });
     }
   } finally {

@@ -49,6 +49,12 @@ import {
 import { assertCfnStackAbsent, awsStackNameArg, confirmPrompt } from './command-helpers.js';
 import { type ExportInterruptGuard } from './interrupt-guard.js';
 import { runPerStackImportPhases } from './per-stack-phases.js';
+import {
+  bucketNotificationConfirmNote,
+  bucketNotificationPlanLines,
+  bucketRulesBeforeRerunLines,
+  planBucketNotificationReleases,
+} from './bucket-notification-release.js';
 import { type PerStackPlan, stackNeedsPhase2 } from './per-stack-plan.js';
 import { exportedStackTagsByStack, refuseFlipTagBudget } from './exported-stack-tags.js';
 
@@ -419,6 +425,11 @@ export async function runPerStackImportLoop(args: {
       phase1Imports: plan.phase1Imports,
       phase2Creates: plan.phase2Creates,
       recreateBeforePhase2: plan.recreateBeforePhase2,
+      releases: await planBucketNotificationReleases(
+        plan.phase2Creates,
+        meta.state.resources,
+        meta.region
+      ),
       nestedStackRows: plan.nestedStackRows,
     });
   }
@@ -465,6 +476,8 @@ export async function runPerStackImportLoop(args: {
     for (const r of plan.recreateBeforePhase2) {
       for (const line of preDeleteListingLines(r)) logger.info(`    ${line}`);
     }
+    for (const line of bucketNotificationPlanLines(plan.releases))
+      logger.info(safeMsg`    ${line}`);
   }
   logger.info('');
 
@@ -517,6 +530,7 @@ export async function runPerStackImportLoop(args: {
         `nested-stack tree rooted at ${quotedOrNotShown(rootStackName)} (${quotedRegion(rootRegion)}) — ` +
         `leaf-first, per-stack IMPORT loop.` +
         phase2Note +
+        bucketNotificationConfirmNote(perStackPlans.reduce((n, p) => n + p.releases.length, 0)) +
         recreateNote +
         (totalRecreate > 0
           ? ` All other AWS resources are unchanged.`
@@ -688,7 +702,12 @@ export async function runPerStackImportLoop(args: {
       // delete makes room for: the pre-delete failure prints these deletes in
       // its head, and every earlier failure must print them here, before the
       // step that needs them (go-to-k/cdkd#3988).
-      const preDeletes = failed !== 'phase2' ? resumePreDeleteBlock(plan.recreateBeforePhase2) : '';
+      // go-to-k/cdkd#7491: so do the bucket rules phase 2 re-creates.
+      const preDeletes =
+        failed !== 'phase2'
+          ? resumePreDeleteBlock(plan.recreateBeforePhase2) +
+            bucketRulesBeforeRerunLines(plan.releases, '')
+          : '';
       return (
         refusal +
         // Stacks that finished phase 2 keep their cdkd state until the loop's

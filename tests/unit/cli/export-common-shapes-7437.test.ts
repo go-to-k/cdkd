@@ -507,7 +507,7 @@ describe('the queue / topic policy step between the phases (go-to-k/cdkd#7437)',
     });
     const journal: PreDeleteJournal = [];
     await invokePreDeleteHandler('AWS::SQS::QueuePolicy', queueEntry(), journal);
-    expect(journal.map((j) => j.document)).toEqual([LIVE, LIVE]);
+    expect(journal.map((j) => ('document' in j ? j.document : undefined))).toEqual([LIVE, LIVE]);
   });
 
   it('refuses before phase 2 on a read failure other than a denial', async () => {
@@ -552,7 +552,7 @@ describe('the queue / topic policy step between the phases (go-to-k/cdkd#7437)',
     });
     const journal: PreDeleteJournal = [];
     await invokePreDeleteHandler('AWS::SNS::TopicPolicy', topicEntry(), journal);
-    expect(journal.map((j) => j.document)).toEqual([LIVE]);
+    expect(journal.map((j) => ('document' in j ? j.document : undefined))).toEqual([LIVE]);
   });
 
   it.each([

@@ -7700,6 +7700,7 @@
         "custom-resource-provider",
         "drift-verbatim-readback",
         "export",
+        "export-imported-bucket-notification",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
         "iam-policy-foreign-holder",
@@ -7736,6 +7737,9 @@
         ],
         "export": [
           "l2",
+          "literal"
+        ],
+        "export-imported-bucket-notification": [
           "literal"
         ],
         "generated-name-lifecycle": [
@@ -7837,6 +7841,7 @@
         "eventbridge-pipes",
         "eventbridge-scheduler",
         "export",
+        "export-imported-bucket-notification",
         "firehose-iceberg-destination",
         "firehose-msk-source",
         "gc-custom-asset-names",
@@ -8116,6 +8121,9 @@
         ],
         "export": [
           "l2",
+          "literal"
+        ],
+        "export-imported-bucket-notification": [
           "literal"
         ],
         "firehose-iceberg-destination": [
@@ -8980,6 +8988,7 @@
         "eventbridge-scheduler",
         "eventsourcemapping-race",
         "export",
+        "export-imported-bucket-notification",
         "fifo-sqs-event-source",
         "full-stack-demo",
         "gc-custom-asset-names",
@@ -9258,6 +9267,10 @@
           "l2"
         ],
         "export": [
+          "l2",
+          "literal"
+        ],
+        "export-imported-bucket-notification": [
           "l2",
           "literal"
         ],
@@ -9689,6 +9702,7 @@
         "cloudfront-function-url",
         "cognito-lambda-triggers",
         "export",
+        "export-imported-bucket-notification",
         "local-start-alb-from-state",
         "migrate-from-cfn",
         "propagation-races-2",
@@ -9717,6 +9731,9 @@
           "literal"
         ],
         "export": [
+          "literal"
+        ],
+        "export-imported-bucket-notification": [
           "literal"
         ],
         "local-start-alb-from-state": [

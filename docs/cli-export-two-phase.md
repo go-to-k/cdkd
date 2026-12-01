@@ -17,6 +17,7 @@ They differ in what you have to do:
 | Resource | Needs a flag | What phase 2 costs |
 | --- | --- | --- |
 | Custom Resource | `--include-non-importable` | The backing Lambda is invoked with a `Create` event again. |
+| S3 notifications on a bucket the stack does not own | `--include-non-importable` | Events matching them are not delivered for a few seconds to about a minute. |
 | `AWS::IAM::Policy` | no | The permission is missing until phase 2 completes. |
 | `AWS::SQS::QueuePolicy`, `AWS::SNS::TopicPolicy` | no | Nothing: phase 2's CREATE replaces the policy in place. |
 
@@ -80,6 +81,45 @@ The handler has to cope with that second `Create` event:
 > CloudFormation does not. A Custom Resource backed by such a Lambda hangs
 > phase 2, and every later `cdk deploy`, until CloudFormation's one-hour
 > Custom Resource timeout.
+
+## Notifications on a bucket the stack does not own
+
+`addEventNotification` on a bucket the stack does not own, such as one from
+`s3.Bucket.fromBucketName(...)`, synthesizes a `Custom::S3BucketNotifications`
+resource that writes its rules next to whatever else the bucket holds. Each
+rule's Id starts with the StackId the resource was created with. The same
+happens on a bucket the stack owns when the
+`@aws-cdk/aws-s3:keepNotificationInImportedBucket` feature flag is on.
+
+Phase 2 creates that resource again under the CloudFormation stack's StackId.
+Its handler keeps every rule already on the bucket and adds its own, so the
+rules cdkd's deploy wrote would duplicate the new ones, and S3 refuses two
+overlapping rules. So, right before phase 2, cdkd takes off the bucket every
+rule whose Id starts with the StackId that cdkd sent. It keeps every other
+rule and any EventBridge setting. Phase 2 then writes the rules again. A
+resource an older cdkd created was sent a StackId that every stack with the
+same logical ID shares, so for it cdkd takes only the rules whose destination,
+events and filter match the ones its state records.
+
+> [!WARNING]
+> From the moment cdkd takes the rules off until phase 2 has written them
+> again, usually a few seconds and at most about a minute, S3 does not deliver
+> the events those rules match. An event in that window is not delivered later.
+> The plan and the confirmation prompt name each bucket and the rules taken off.
+
+| Case | What cdkd does |
+| --- | --- |
+| Phase 2 completes | Nothing more: the rules are back, under the CloudFormation stack's StackId. |
+| Phase 2 fails, or the export is interrupted | Puts back each rule it took off that the bucket no longer holds, as it does for the policies. |
+| Taking the rules off fails | Puts back what it took off so far and stops before phase 2. |
+| The bucket holds none of the stack's rules | Leaves the bucket alone. |
+
+Taking the rules off and putting them back need `s3:GetBucketNotification`
+and `s3:PutBucketNotification` on the bucket. A notification on a bucket the
+stack owns writes the whole configuration, so cdkd leaves it alone.
+
+To run phase 2 by hand after a failure, first take the rules off again: the
+error names the bucket and the Id prefix.
 
 ## `AWS::IAM::Policy` is deleted and re-created
 
@@ -212,7 +252,8 @@ such as `Fn::ImportValue`, is marked in the plan, and the export proceeds.
 
 cdkd keeps its state record, and the CloudFormation stack from phase 1 stays.
 Once CloudFormation has rolled the update back, cdkd puts back the inline
-policies it deleted and the queue and topic policies the rollback removed.
+policies it deleted, the queue and topic policies the rollback removed, and
+the bucket notification rules it took off.
 The error says which ones it put back, and names any it could not. The error
 prints the recovery:
 
@@ -220,7 +261,8 @@ prints the recovery:
    back. A queue or topic policy needs no delete: phase 2's create replaces
    it.
 2. An `aws cloudformation create-change-set --change-set-type UPDATE` command
-   that finishes phase 2, run right after them.
+   that finishes phase 2, run right after them. Before it, take the bucket notification
+   rules off again; the error names each bucket and Id prefix.
 3. `cdkd state orphan`, which removes the state record once the update has
    succeeded.
 
@@ -245,6 +287,8 @@ In the first two cases the message then says which policies it put back and
 prints the same recovery as a failed phase 2, and cdkd exits with code 130. A
 nested stack that stops before the next stack exits 130 too; an export that
 finishes exits 0.
+
+Bucket notification rules cdkd took off are put back the same way.
 
 Press Ctrl-C a second time to quit at once. cdkd then puts nothing back. It
 prints the policies it had removed or replaced so far, how to check the stack's status,
