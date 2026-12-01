@@ -856,6 +856,53 @@ describe("single-stack phase 2, given the command's guard (go-to-k/cdkd#7486)", 
       guard.dispose();
     }
   });
+
+  it('interrupted during phase 1, deletes no policy and executes no UPDATE', async () => {
+    const guard = armExportInterruptGuard({
+      lockManager: { releaseLock: locks.releaseLock },
+      recovery: {},
+      stage: { forceQuit: () => '' },
+    });
+    try {
+      sigint();
+      iamSend.mockResolvedValue({ PolicyDocument: encodeURIComponent('{}') });
+      const client = cfn();
+      const err = await rejection(
+        runSingleStackPreDeleteAndPhase2({
+          cfnClient: client as unknown as AwsClients['cloudFormation'],
+          cfnStackName: 'MyStack',
+          recreate: [
+            {
+              logicalId: 'PolA',
+              resourceType: 'AWS::IAM::Policy',
+              physicalId: 'PolicyA',
+              properties: { PolicyName: 'PolicyA', Roles: ['RoleA'] },
+            },
+          ] as never,
+          phase2Creates: 0,
+          runsPhase2: true,
+          phase2Template: () => ({ Resources: {} }),
+          cfnParameters: [],
+          templateFormat: 'json',
+          uploadOpts: { stateBucket: 'b' },
+          orphan: { note: '', command: 'cdkd state orphan MyStack --stack-region us-east-1' },
+          interruptGuard: guard,
+          lock: {
+            manager: { releaseLock: locks.releaseLock },
+            stackName: 'MyStack',
+            region: 'us-east-1',
+            recovery: {},
+          },
+        })
+      );
+      expect(err).toBeInstanceOf(ExportInterruptedError);
+      expect(err.message).toContain('interrupted before phase 2 (UPDATE) was executed');
+      expect(iamSend).not.toHaveBeenCalled();
+      expect(client.names()).toEqual([]);
+    } finally {
+      guard.dispose();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1147,6 +1194,7 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     expect(stderr).toContain('cdkd force-unlock Root --stack-region us-east-1');
     expect(stderr).not.toContain("cdkd force-unlock 'Root~Child'");
     // The last stage: only the records are left.
+    expect(stderr).toContain("the export's CloudFormation work is complete");
     expect(stderr).toContain('Every exported stack is CloudFormation-managed.');
   });
 });
