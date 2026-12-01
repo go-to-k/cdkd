@@ -22,7 +22,7 @@ specs/tla/run.sh trace <dir>   # TLC over recorded lock traces (see below)
 
 `run.sh` downloads `tla2tools.jar` v1.7.4 into `specs/tla/.tools/` and
 verifies its sha256. It uses `$TLA_JAVA`, else a working `java`, else Docker
-(`eclipse-temurin:21-jre`). `run.sh ci` takes under a minute.
+(`eclipse-temurin:21-jre`). `run.sh ci` takes about a minute and a half (most of it `lock/E`).
 
 ## Configs
 
