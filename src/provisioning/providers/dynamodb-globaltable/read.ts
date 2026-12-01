@@ -19,6 +19,7 @@ import {
   type ReadCurrentStateContext,
 } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { readUnlessReported } from '../../reported-mode.js';
 import { injectiveKey } from '../../../state/record-keys.js';
 import {
   declaredReplicaIndexNames,
@@ -341,18 +342,19 @@ export async function readCurrentState(
       result['AttributeDefinitions'] = table.AttributeDefinitions;
     }
     const billingMode = table.BillingModeSummary?.BillingMode;
-    if (billingMode) {
-      result['BillingMode'] = billingMode;
-    }
-    // go-to-k/cdkd#7460: DynamoDB reports no `BillingModeSummary` for a table
-    // created PROVISIONED (the reading `update()` takes, `update-plan.ts`), so
-    // the strict read of an unsettled name takes an absent summary as
-    // PROVISIONED. Without it that read never reported the capacity `update()`
-    // sent, the name never settled, and every deploy re-sent it. The plain
-    // read keeps the reported mode only: the baselines it has written carry
-    // no capacity for such a table, and reading it there would be drift.
-    const provisionedFor = (key: string): boolean =>
-      billingMode === 'PROVISIONED' || (billingMode === undefined && strictFor(key));
+    // go-to-k/cdkd#7462: DynamoDB reports no `BillingModeSummary` for a table
+    // created PROVISIONED (measured in both regions of a two-replica table,
+    // and after an out-of-band capacity change; an on-demand table reports
+    // one from CREATING on), the reading `update()` takes (`update-plan.ts`).
+    // So the mode reads back as PROVISIONED there, and the capacity members
+    // are skipped only where AWS REPORTS on-demand (`readUnlessReported`). An
+    // absent summary used to skip them and the mode, so `cdkd drift` never
+    // compared a capacity changed out of band, and `drift --revert` sent a
+    // bag without a mode, which `update()` read as on-demand and so dropped
+    // the capacity. A baseline written before this read has neither;
+    // `canonicalizeDriftPair` completes it (`completeCapacityBaseline`).
+    const provisioned = readUnlessReported(billingMode, 'PAY_PER_REQUEST');
+    result['BillingMode'] = billingMode || 'PROVISIONED';
 
     // Type-discriminator-gated: LSI placeholder. AWS omits it when there
     // are none; an empty-array placeholder would round-trip as "remove all
@@ -594,12 +596,11 @@ export async function readCurrentState(
           // only see the local replica's settings.
           //
           // When autoscaling owns the replica's read dimension the full
-          // settings shape is surfaced. Otherwise the plain read omits the key
-          // (drift will not fire on a missing key, matching the pre-#395
-          // behavior for non-autoscaled replicas), and only the strict read
-          // of an unsettled `Replicas` reports the flat read below, from the
-          // region's own `DescribeTable`.
-          if (provisionedFor('Replicas')) {
+          // settings shape is surfaced, else the flat read the region's own
+          // `DescribeTable` reports (go-to-k/cdkd#5604 read it for an
+          // unsettled `Replicas` only; go-to-k/cdkd#7462 reads it everywhere,
+          // so `cdkd drift` compares it).
+          if (provisioned) {
             const replicaAutoScalingClient = isLocal
               ? undefined
               : this.getRegionalAutoScalingClient(regionLabel);
@@ -614,16 +615,12 @@ export async function readCurrentState(
               entry['ReadProvisionedThroughputSettings'] = {
                 ReadCapacityAutoScalingSettings: readAutoScaling,
               };
-            } else if (strictFor('Replicas') && regionalRead !== undefined) {
-              // go-to-k/cdkd#5604: an unsettled `Replicas` has to read what was
-              // sent, or it never settles and every deploy sends it again. Only
-              // there: the plain read stays free of a value drift would compare.
+            } else if (regionalRead !== undefined) {
               entry['ReadProvisionedThroughputSettings'] = { ReadCapacityUnits: regionalRead };
             }
-            // go-to-k/cdkd#7460: and a cross-region replica's index read
-            // overrides, for the same reason (the local replica's come from
-            // the GSI read below).
-            if (!isLocal && strictFor('Replicas')) {
+            // go-to-k/cdkd#7460 / #7462: and a cross-region replica's index
+            // read overrides (the local replica's come from the GSI read below).
+            if (!isLocal) {
               const indexReads = await readReplicaIndexReadCapacity.call(
                 this,
                 tableNameForSubs,
@@ -705,7 +702,7 @@ export async function readCurrentState(
         }
 
         const replicaEntry: Record<string, unknown> = { IndexName: gsi.IndexName };
-        if (provisionedFor('GlobalSecondaryIndexes')) {
+        if (provisioned) {
           // Same two sub-shapes as the table-level write settings, and the
           // same reason they are mutually exclusive: when auto-scaling owns
           // the dimension the template carries the settings block, and
@@ -727,7 +724,7 @@ export async function readCurrentState(
             };
           }
         }
-        if (provisionedFor('Replicas')) {
+        if (provisioned) {
           // READ capacity lives on the local REPLICA's index entry, not on
           // the top-level GSI — the shape #1387 established. Reverse-mapping
           // it to the top level would fire drift against every CDK-authored
@@ -816,7 +813,7 @@ export async function readCurrentState(
     // PAY_PER_REQUEST tables emit `{}` so a template that adds the key
     // after a BillingMode flip registers as drift, without committing
     // to either sub-shape on an on-demand table.
-    if (provisionedFor('WriteProvisionedThroughputSettings')) {
+    if (provisioned) {
       const autoScaling = await this.readAutoScalingSettings(
         tableNameForSubs,
         'dynamodb:table:WriteCapacityUnits'

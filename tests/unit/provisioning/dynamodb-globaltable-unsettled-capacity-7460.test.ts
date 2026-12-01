@@ -65,6 +65,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 
 const TYPE = 'AWS::DynamoDB::GlobalTable';
 const TABLE = 'gt4';
@@ -119,6 +120,12 @@ interface Live {
   remoteIndexReadAutoScaled?: boolean;
   /** A second live index `byH` the template declares no replica override for. */
   undeclaredIndex?: boolean;
+  /** go-to-k/cdkd#7462: the local table's read capacity (the template: 1). */
+  tableRead?: number;
+  /** go-to-k/cdkd#7462: the us-west-2 index read override (the template: 2). */
+  remoteIndexRead?: number;
+  /** go-to-k/cdkd#7462: the auto-scaled write maximum (the template: 2). */
+  writeMax?: number;
 }
 
 function serve(live: Live = {}): void {
@@ -136,7 +143,10 @@ function serve(live: Live = {}): void {
                 {
                   IndexName: 'byG',
                   IndexStatus: 'ACTIVE',
-                  ProvisionedThroughput: { ReadCapacityUnits: 2, WriteCapacityUnits: 1 },
+                  ProvisionedThroughput: {
+                    ReadCapacityUnits: live.remoteIndexRead ?? 2,
+                    WriteCapacityUnits: 1,
+                  },
                 },
                 ...(live.undeclaredIndex === true
                   ? [
@@ -164,7 +174,7 @@ function serve(live: Live = {}): void {
               { AttributeName: 'pk', AttributeType: 'S' },
               { AttributeName: 'g', AttributeType: 'S' },
             ],
-            ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 },
+            ProvisionedThroughput: { ReadCapacityUnits: live.tableRead ?? 1, WriteCapacityUnits: 1 },
             DeletionProtectionEnabled: false,
             GlobalSecondaryIndexes: [
               {
@@ -232,7 +242,7 @@ function serve(live: Live = {}): void {
           dimension === 'dynamodb:index:ReadCapacityUnits');
       if (!autoScaled) return { ScalableTargets: [], ScalingPolicies: [] };
       return cmd.constructor.name === 'DescribeScalableTargetsCommand'
-        ? { ScalableTargets: [{ MinCapacity: 1, MaxCapacity: 2 }] }
+        ? { ScalableTargets: [{ MinCapacity: 1, MaxCapacity: live.writeMax ?? 2 }] }
         : {
             ScalingPolicies: [
               {
@@ -325,18 +335,26 @@ describe('GlobalTable unsettled capacity on a PROVISIONED table (go-to-k/cdkd#74
     expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/byH|neither/);
   });
 
-  it('the plain readCurrentState keeps the reported mode only: no capacity a written baseline lacks', async () => {
+  it('the plain readCurrentState reads the same capacity and the mode PROVISIONED (go-to-k/cdkd#7462)', async () => {
     serve();
     const live = (await provider.readCurrentState(TABLE, 'T', TYPE, RECORD)) as Record<
       string,
       unknown
     >;
+    expect(live['BillingMode']).toBe('PROVISIONED');
+    expect(live['WriteProvisionedThroughputSettings']).toEqual(
+      RECORD['WriteProvisionedThroughputSettings']
+    );
+    expect(live['GlobalSecondaryIndexes']).toEqual(RECORD['GlobalSecondaryIndexes']);
     const replicas = byRegion(live['Replicas']);
-    for (const region of ['us-east-1', 'us-west-2']) {
-      expect(replicas[region]!['ReadProvisionedThroughputSettings']).toBeUndefined();
-      expect(replicas[region]!['GlobalSecondaryIndexes']).toBeUndefined();
+    for (const [region, declared] of Object.entries(byRegion(RECORD['Replicas']))) {
+      expect(replicas[region]!['ReadProvisionedThroughputSettings']).toEqual(
+        declared['ReadProvisionedThroughputSettings']
+      );
+      expect(replicas[region]!['GlobalSecondaryIndexes']).toEqual(
+        declared['GlobalSecondaryIndexes']
+      );
     }
-    expect(live['WriteProvisionedThroughputSettings']).toEqual({});
   });
 
   describe('update() sends no index throughput AWS already holds', () => {
@@ -381,5 +399,130 @@ describe('GlobalTable unsettled capacity on a PROVISIONED table (go-to-k/cdkd#74
         ],
       ]);
     });
+  });
+});
+
+/**
+ * go-to-k/cdkd#7462: `cdkd drift` on the same table. The plain read now reads
+ * the capacity too, and a baseline the earlier read captured (measured on the
+ * live repro: no `BillingMode`, `WriteProvisionedThroughputSettings: {}`, no
+ * index or replica capacity) is completed from the template, so an untouched
+ * table reports nothing and an out-of-band capacity change is reported.
+ */
+describe('GlobalTable provisioned capacity drift (go-to-k/cdkd#7462)', () => {
+  let provider: DynamoDBGlobalTableProvider;
+  beforeEach(() => {
+    mockSend.mockReset();
+    mockAutoScalingSend.mockReset();
+    warnSpy.mockReset();
+    provider = new DynamoDBGlobalTableProvider();
+  });
+
+  /** The baseline the read before #7462 captured from `read`. */
+  const preFixBaseline = (read: Record<string, unknown>): Record<string, unknown> => {
+    const out = structuredClone(read);
+    delete out['BillingMode'];
+    out['WriteProvisionedThroughputSettings'] = {};
+    for (const gsi of out['GlobalSecondaryIndexes'] as Array<Record<string, unknown>>) {
+      delete gsi['WriteProvisionedThroughputSettings'];
+    }
+    for (const replica of out['Replicas'] as Array<Record<string, unknown>>) {
+      delete replica['ReadProvisionedThroughputSettings'];
+      delete replica['GlobalSecondaryIndexes'];
+    }
+    return out;
+  };
+
+  const read = async (live: Live = {}): Promise<Record<string, unknown>> => {
+    serve(live);
+    return (await provider.readCurrentState(TABLE, 'T', TYPE, RECORD)) as Record<string, unknown>;
+  };
+
+  const drift = async (baseline: Record<string, unknown>, aws: Record<string, unknown>) => {
+    const pair = await provider.canonicalizeDriftPair(TYPE, baseline, aws, RECORD);
+    return calculateResourceDrift(pair.baseline, pair.aws, {
+      ignorePaths: provider.getDriftUnknownPaths(TYPE, RECORD),
+      unorderedPaths: provider.getDriftUnorderedPaths(TYPE),
+      unionWalkObjects: true,
+      resourceType: TYPE,
+    });
+  };
+
+  it('reports no drift for an untouched table against a baseline captured before the fix', async () => {
+    const captured = preFixBaseline(await read());
+    expect(await drift(captured, await read())).toEqual([]);
+  });
+
+  it('reports no drift for an untouched table against a baseline the current read captured', async () => {
+    expect(await drift(await read(), await read())).toEqual([]);
+  });
+
+  for (const [name, change] of [
+    ['the table read capacity', { tableRead: 2 }],
+    ['a cross-region replica index read override', { remoteIndexRead: 3 }],
+    ['the auto-scaled write maximum', { writeMax: 4 }],
+  ] as const) {
+    it(`reports ${name} changed out of band, against either baseline`, async () => {
+      const current = await read();
+      const changed = await read(change);
+      for (const baseline of [preFixBaseline(current), current]) {
+        const drifts = await drift(baseline, changed);
+        expect(drifts.length).toBeGreaterThan(0);
+      }
+    });
+  }
+
+  it('compares a pre-fix baseline against the DECLARED capacity, not a live value', async () => {
+    const captured = preFixBaseline(await read());
+    const pair = await provider.canonicalizeDriftPair(
+      TYPE,
+      captured,
+      await read({ tableRead: 2, remoteIndexRead: 3, writeMax: 4 }),
+      RECORD
+    );
+    expect(pair.baseline['BillingMode']).toBe('PROVISIONED');
+    expect(pair.baseline['WriteProvisionedThroughputSettings']).toEqual(
+      RECORD['WriteProvisionedThroughputSettings']
+    );
+    expect(pair.baseline['GlobalSecondaryIndexes']).toEqual(RECORD['GlobalSecondaryIndexes']);
+    const replicas = byRegion(pair.baseline['Replicas']);
+    for (const [region, declared] of Object.entries(byRegion(RECORD['Replicas']))) {
+      expect(replicas[region]!['ReadProvisionedThroughputSettings']).toEqual(
+        declared['ReadProvisionedThroughputSettings']
+      );
+      expect(replicas[region]!['GlobalSecondaryIndexes']).toEqual(
+        declared['GlobalSecondaryIndexes']
+      );
+    }
+  });
+
+  it('drift --revert of a pre-fix baseline sends the declared table read capacity', async () => {
+    // What `runRevert` sends: the completed baseline as desired, the readback
+    // as previous. Without the completed `BillingMode`, `update()` read the
+    // bag as on-demand and sent no capacity (measured: "not applied by AWS").
+    const changed = await read({ tableRead: 2 });
+    const pair = await provider.canonicalizeDriftPair(
+      TYPE,
+      preFixBaseline(await read()),
+      changed,
+      RECORD
+    );
+    serve({ tableRead: 2 });
+    mockSend.mockClear();
+    await provider.update('T', TABLE, TYPE, pair.baseline, changed);
+    const sent = mockSend.mock.calls
+      .map((c) => c[0])
+      .filter((c): c is UpdateTableCommand => c instanceof UpdateTableCommand)
+      .map((c) => c.input);
+    expect(sent).toEqual([
+      {
+        TableName: TABLE,
+        ReplicaUpdates: [
+          {
+            Update: { RegionName: 'us-east-1', ProvisionedThroughputOverride: { ReadCapacityUnits: 1 } },
+          },
+        ],
+      },
+    ]);
   });
 });

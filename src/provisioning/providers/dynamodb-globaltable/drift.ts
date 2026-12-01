@@ -2,6 +2,7 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import { coerceWarmThroughput } from '../../dynamodb-warm-throughput.js';
 import { canonicalizePre5381ReplicaBaseline } from '../../dynamodb-replica-settings.js';
 import { DRIFT_STRIPPED_INDEX_MEMBERS } from './projection.js';
+import { completeCapacityBaseline } from './capacity-baseline.js';
 import { desiredIndexEntriesByName } from '../dynamodb-table/indexes.js';
 import { isPlainCapacityBlock } from '../dynamodb-table/table-helpers.js';
 import { sentWarmThroughputMembers } from '../dynamodb-table/warm-throughput.js';
@@ -310,7 +311,10 @@ export async function canonicalizeDriftPair(
   const keyed = await completeAwsManagedReplicaKeys(defaulted, aws, (arn) =>
     this.kmsKeyManager(arn)
   );
-  return keyed === baseline ? { baseline, aws } : { baseline: keyed, aws };
+  // go-to-k/cdkd#7462: a baseline captured before a provisioned table's
+  // capacity was read takes the declared capacity — see the helper.
+  const capacity = completeCapacityBaseline(keyed, aws, properties);
+  return capacity === baseline ? { baseline, aws } : { baseline: capacity, aws };
 }
 
 /**
