@@ -68,6 +68,13 @@ describe('calculateResourceDrift — JSON-string content (issue #7496)', () => {
     expect(calculateResourceDrift({ V: '{not json' }, { V: '{not  json' })).toHaveLength(1);
   });
 
+  it('keeps the exact comparison for a document holding an integer JSON.parse would round', () => {
+    // Both parse to 12345678901234567000; the texts differ in a real digit.
+    expect(
+      calculateResourceDrift({ V: '{"n":12345678901234567890}' }, { V: '{"n":12345678901234567891}' })
+    ).toHaveLength(1);
+  });
+
   it('does not equate a JSON document with the same content in a different type', () => {
     expect(calculateResourceDrift({ V: '{"a":1}' }, { V: '{"a":"1"}' })).toHaveLength(1);
     expect(calculateResourceDrift({ V: '{"a":1}' }, { V: { a: 1 } })).toHaveLength(1);
