@@ -16,12 +16,14 @@
 # it.
 #
 # SCOPE OF THE BLOCK DECISION (issue #1615 for `git commit`):
-#   * `gh pr merge` AGGREGATES across ALL owners (plus the legacy flat
-#     sentinel). A hunt lands its fix from a LANE worktree that is not its
-#     own tree — `work-issues` creates parallel lanes under the MAIN checkout's
-#     `.claude/worktrees/`, not under an IN-PLACE hunt's tree — so no owner key
-#     identifies the hunt's lanes, and only a repo-wide merge block keeps a
-#     hunt from landing work while its stacks are live.
+#   * `gh pr merge` blocks on the caller's own file, the legacy flat
+#     sentinel, and every OTHER owner's file that is this SESSION's, carries no
+#     session record, or is stale (go-to-k/cdkd#7473). A hunt lands its fix
+#     from a LANE worktree that is not its own tree — `work-issues` creates
+#     parallel lanes under the MAIN checkout's `.claude/worktrees/`, not under
+#     an IN-PLACE hunt's tree — so no owner key identifies the hunt's lanes;
+#     the session does. A peer's fresh, attributed hunt only prints a notice:
+#     waiting on it protects nothing, and a forgotten one goes stale.
 #   * `gh pr create` and `git commit` are scoped to the CALLER'S OWNER only:
 #     neither lands anything on the shared branch, so a lane's PR (and its CI
 #     and review) may proceed while a hunt runs; the merge above is where it
@@ -32,8 +34,8 @@
 #     it does not own is exactly the cross-session trespass the worktree-owner
 #     rules forbid). When a command is allowed while OTHER owners still have
 #     pending stacks, a NON-blocking notice is printed to stderr so the
-#     information is not lost; a merge held only by other owners' stacks is
-#     told to wait, never to destroy or clear.
+#     information is not lost; a merge held only by an unattributed or stale
+#     owner is told to wait or ask, never to destroy or clear.
 #   * The legacy flat sentinel `.markgate-bughunt-pending` carries no owner
 #     attribution, so it stays conservative and blocks every verb for every
 #     caller.
@@ -90,6 +92,60 @@ input=$(cat 2>/dev/null || true)
 
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null || echo "")
 hook_cwd=$(printf '%s' "$input" | jq -r '.cwd // ""' 2>/dev/null || echo "")
+session_id=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || echo "")
+
+# go-to-k/cdkd#7473: record which SESSION owns each bug-hunt owner file, so the
+# merge decision below can tell this session's own hunt in ANOTHER tree (a
+# lane worktree landing the hunt's fix) from an unrelated peer's hunt. Written
+# to `.markgate-bughunt-sessions.d/<owner key>`, one session id per line, at
+# two points: (1) a `bughunt-track.sh add` (the arming call itself), and
+# (2) ANY Bash call made in a tree whose owner file exists -- a worktree has
+# one owning session (worktree-owner-gate.sh), and a resumed session
+# (`claude -r` / `-c`) gets a NEW id, which this re-binds on its first call in
+# the hunt's tree. Best-effort and silent: a missed record leaves the owner
+# file unattributed, which the merge decision treats as blocking.
+_bh_key() { printf '%s' "$1" | sed 's#[^A-Za-z0-9._-]#_#g'; }
+_bh_record() { # _bh_record <main root> <owner key>
+  local dir="$1/.markgate-bughunt-sessions.d"
+  grep -qxF "$session_id" "$dir/$2" 2>/dev/null && return 0
+  mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$session_id" >>"$dir/$2" 2>/dev/null
+  return 0
+}
+_bh_root() { # _bh_root <dir> -> the shared main-tree root, or nothing
+  local common
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  [ -n "$common" ] && dirname "$common"
+}
+if [ -n "$session_id" ] && [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ]; then
+  # (1) The tracker derives its key from CDKD_BUGHUNT_OWNER (inline
+  # assignment or exported), else from the tree holding the SCRIPT.
+  if printf '%s' "$cmd" | grep -qE '(^|[^A-Za-z0-9_.-])bughunt-track\.sh[[:space:]]+add([[:space:]]|$)'; then
+    _bh_owner="$(printf '%s' "$cmd" | sed -nE "s/.*CDKD_BUGHUNT_OWNER=[\"']?([^\"'[:space:];&|]+).*/\1/p" | head -n 1)"
+    _bh_owner="${_bh_owner:-${CDKD_BUGHUNT_OWNER:-}}"
+    _bh_script="$(printf '%s' "$cmd" | grep -oE "[^[:space:]\"';&|]*bughunt-track\.sh" | head -n 1)"
+    case "$_bh_script" in
+      /*) _bh_dir="$(dirname "$_bh_script")" ;;
+      *) _bh_dir="$hook_cwd/$(dirname "$_bh_script")" ;;
+    esac
+    if [ -d "$_bh_dir" ]; then
+      _bh_r="$(_bh_root "$_bh_dir")"
+      if [ -z "$_bh_owner" ]; then
+        _bh_owner="$(git -C "$_bh_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+      fi
+      [ -n "$_bh_r" ] && [ -n "$_bh_owner" ] && _bh_record "$_bh_r" "$(_bh_key "$_bh_owner")"
+    fi
+  fi
+  # (2) A call in a tree whose owner file exists re-binds that owner. Every
+  # Bash call reaches here, so it costs ONE git call unless a hunt is armed.
+  _bh_r="$(_bh_root "$hook_cwd")"
+  if [ -n "$_bh_r" ] && [ -d "$_bh_r/.markgate-bughunt-pending.d" ]; then
+    _bh_top="$(git -C "$hook_cwd" rev-parse --show-toplevel 2>/dev/null || true)"
+    _bh_k="$(_bh_key "${CDKD_BUGHUNT_OWNER:-$_bh_top}")"
+    if [ -n "$_bh_top" ] && [ -s "$_bh_r/.markgate-bughunt-pending.d/$_bh_k" ]; then
+      _bh_record "$_bh_r" "$_bh_k"
+    fi
+  fi
+fi
 
 # Matching goes through the SHARED command-position matcher
 # (.claude/hooks/lib/command-match.sh, issue #1455): heredoc bodies and
@@ -181,11 +237,47 @@ for f in "${sources[@]}"; do
   fi
 done
 
-# pr merge blocks on every source (repo-wide); git commit / pr create on the
-# caller's own only, the rest being informational.
+# go-to-k/cdkd#7473: pr merge blocks on the caller's own sources and, among
+# OTHER owners' files, on the ones this merge must not land past:
+#   * this SESSION's own hunt in another tree (the sessions sidecar lists this
+#     session id) -- a hunt lands its fix from a lane worktree with no owner key
+#     of its own, so the session is what ties the lane to the hunt;
+#   * an UNATTRIBUTED file (no sidecar, or no session id in this payload):
+#     nothing says whose it is, so it may be this session's -- fail closed;
+#   * a STALE file (unchanged for CDKD_BUGHUNT_STALE_MINUTES, default 720 =
+#     12h; `bughunt-track.sh add` appends, so a live hunt keeps touching it):
+#     a forgotten hunt, which any session's merge keeps surfacing.
+# A FRESH file attributed to another session only is a peer's live hunt: the
+# merge proceeds with a notice, since waiting on it protects nothing.
+# git commit / pr create block on the caller's own sources only.
+stale_min="${CDKD_BUGHUNT_STALE_MINUTES:-720}"
+case "$stale_min" in '' | *[!0-9]*) stale_min=720 ;; esac
+sessions_dir="${main_root}/.markgate-bughunt-sessions.d"
+session_sources=()
+held_sources=()
+live_sources=()
+for f in ${other_sources[@]+"${other_sources[@]}"}; do
+  sidecar="${sessions_dir}/$(basename "$f")"
+  if [ -z "$session_id" ] || [ ! -s "$sidecar" ]; then
+    held_sources+=("$f")
+  elif grep -qxF "$session_id" "$sidecar" 2>/dev/null; then
+    session_sources+=("$f")
+  elif [ -n "$(find "$f" -mmin +"$stale_min" 2>/dev/null)" ]; then
+    held_sources+=("$f")
+  else
+    live_sources+=("$f")
+  fi
+done
+
 block_sources=()
 if [ "$is_merge" -eq 1 ]; then
-  block_sources=("${sources[@]}")
+  block_sources=(
+    ${own_sources[@]+"${own_sources[@]}"}
+    ${session_sources[@]+"${session_sources[@]}"}
+    ${held_sources[@]+"${held_sources[@]}"}
+  )
+  # What stays informational on this path is the peers' live hunts only.
+  other_sources=(${live_sources[@]+"${live_sources[@]}"})
 elif [ "${#own_sources[@]}" -gt 0 ]; then
   block_sources=("${own_sources[@]}")
 fi
@@ -213,33 +305,50 @@ if [ "$pending" -eq 0 ]; then
           grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
         done
         echo "These are NOT yours to act on: only the owning session (or a human) may"
-        echo "destroy those stacks and run bughunt-track.sh clear. gh pr merge"
-        echo "will remain blocked repo-wide until every owner is clean."
+        echo "destroy those stacks and run bughunt-track.sh clear. gh pr merge waits"
+        echo "on another owner's stacks only once they are this session's, carry no"
+        echo "session record, or have not changed for ${stale_min} minutes."
       } >&2
     fi
   fi
   exit 0
 fi
 
-# Held only by OTHER owners' stacks (the merge path): those are not the
-# caller's to destroy or clear, so the remediation below must not be handed
-# out. Wait for that hunt instead.
+# Held only by OTHER owners' files (the merge path).
 own_pending=0
 if [ "${#own_sources[@]}" -gt 0 ]; then
   own_pending=$(cat "${own_sources[@]}" 2>/dev/null | grep -cvE '^[[:space:]]*$' || true)
 fi
+if [ "$own_pending" -eq 0 ] && [ "${#session_sources[@]}" -gt 0 ]; then
+  # This session's own hunt, armed from another tree: its stacks ARE the
+  # caller's to destroy, from the owner that armed them.
+  {
+    echo "Blocked by bughunt-clean-gate: this session's /hunt-bugs run still has"
+    echo "un-destroyed stack(s), armed from another tree:"
+    for f in "${session_sources[@]}"; do
+      ob="$(basename "$f")"
+      grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
+    done
+    echo
+    echo "Destroy them, verify zero orphans, then run bughunt-track.sh clear from"
+    echo "the tree that armed them (or with CDKD_BUGHUNT_OWNER set to that owner)."
+  } >&2
+  exit 2
+fi
 if [ "$own_pending" -eq 0 ]; then
   {
-    echo "Blocked by bughunt-clean-gate: gh pr merge waits while ANY /hunt-bugs"
-    echo "owner has un-destroyed stacks, and other owner(s) still have ${pending}:"
-    for f in "${other_sources[@]}"; do
+    echo "Blocked by bughunt-clean-gate: gh pr merge waits on another owner's"
+    echo "bug-hunt stacks that carry no session record or have not changed for"
+    echo "${stale_min} minutes (${pending} stack(s)):"
+    for f in "${held_sources[@]}"; do
       ob="$(basename "$f")"
       grep -vE '^[[:space:]]*$' "$f" 2>/dev/null | sed "s|^|  - |;s|\$| (owner file: ${ob})|"
     done
     echo
     echo "These are NOT yours to act on: do not destroy them or run"
-    echo "bughunt-track.sh clear. Wait for the owning hunt to finish (poll"
-    echo "${pending_dir}/ until it is empty or missing), then retry the merge."
+    echo "bughunt-track.sh clear. A fresh one is a hunt still running: wait for"
+    echo "it (poll ${pending_dir}/). A stale one may be forgotten: ask the"
+    echo "maintainer before anyone destroys it."
   } >&2
   exit 2
 fi
