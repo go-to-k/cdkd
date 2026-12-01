@@ -226,16 +226,13 @@ describe('EMRClusterProvider update: StepConcurrencyLevel removal (#1160)', () =
     expect(warnings()[0]).not.toContain('CloudFormation');
   });
 
-  it('sends a removed VisibleToAllUsers as false, CloudFormation\'s documented default, without warning', async () => {
+  it('keeps a removed VisibleToAllUsers, as CloudFormation does, and leaves it out of the shared warning (#7506)', async () => {
     const prev = { ...BASE_PROPS, VisibleToAllUsers: true };
     await newProvider().update('MyCluster', CLUSTER_ID, RESOURCE_TYPE, { ...BASE_PROPS }, prev);
 
-    expect(callsOf(SetVisibleToAllUsersCommand)).toEqual([
-      expect.objectContaining({
-        input: { JobFlowIds: [CLUSTER_ID], VisibleToAllUsers: false },
-      }),
-    ]);
-    expect(warnings()).toHaveLength(0);
+    expect(callsOf(SetVisibleToAllUsersCommand)).toEqual([]);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain('property VisibleToAllUsers was removed from the template');
     const prepared = prepareRemovalForUpdate(newProvider(), RESOURCE_TYPE, { ...BASE_PROPS }, prev);
     expect(prepared.context.removedProperties).toEqual(new Set(['VisibleToAllUsers']));
     expect(prepared.unhandled).toEqual([]);

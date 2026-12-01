@@ -308,8 +308,10 @@ function sites(): Site[] {
           'Res',
           'if-ABC123',
           FLEET,
-          { ...FLEET_PROPS, TargetOnDemandCapacity: 2 },
-          FLEET_PROPS, ctx),
+          // Both capacities declared: an undeclared one is first read live
+          // (go-to-k/cdkd#7506), and this case is about the Modify failure.
+          { ...FLEET_PROPS, TargetOnDemandCapacity: 2, TargetSpotCapacity: 0 },
+          { ...FLEET_PROPS, TargetSpotCapacity: 0 }, ctx),
     },
     {
       site: 'FSx create FileSystem',

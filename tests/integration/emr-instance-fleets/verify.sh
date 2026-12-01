@@ -32,6 +32,19 @@
 #      naming the removed property and saying CloudFormation keeps it too, the
 #      live On-Demand resize timeout stays 25 (cdkd sends no reset), and the
 #      companion resize landed.
+#   2c. Drift compares the fleet, reports an out-of-band ResizeSpecifications
+#      change, and `drift --revert` restores it in place.
+#   2d. Re-deploy with CDKD_TEST_CAPACITY_REMOVAL=true (go-to-k/cdkd#7506): the
+#      TASK fleet's TargetOnDemandCapacity is DROPPED while TargetSpotCapacity
+#      is declared 0 and ResizeSpecifications comes back at 35 minutes. Assert
+#      the live On-Demand target and provisioned capacity stay 1 (CloudFormation
+#      keeps a removed capacity; cdkd used to send 0), the deploy warns naming
+#      the kept capacity, and the 35-minute timeout landed (Modify fired).
+#   2e. Re-deploy with CDKD_TEST_CAPACITY_ROLLBACK=true too: TargetOnDemandCapacity
+#      comes back at 2 beside a queue SQS refuses (created after the fleet), so
+#      the deploy fails and rolls back. The restored record no longer names the
+#      capacity, so the rollback must put back 1 from its observed snapshot (a
+#      blind reset sends 0, a keep leaves 2).
 #   3. Destroy + assert the cluster is TERMINATED (it bills per instance-hour,
 #      so a leftover is never acceptable) with no ACTIVE cluster carrying the
 #      fixture tag, and the cdkd state file is removed. The standalone fleet is
@@ -109,6 +122,12 @@ SHARED_REMOVAL_CLAIM="(CloudFormation would reset it to its default)"
 # cleanup on every exit path.
 PHASE2_LOG=""
 PHASE2B_LOG=""
+PHASE2D_LOG=""
+PHASE2E_LOG=""
+# Phase 2d (go-to-k/cdkd#7506): the kept-capacity warning, and the timeout the
+# companion change sends.
+CAPACITY_NEEDLE="(AWS::EMR::InstanceFleetConfig): property TargetOnDemandCapacity was removed from the template and keeps its current AWS value, as CloudFormation leaves it"
+CAPACITY_RESIZE_TIMEOUT="35"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -219,6 +238,8 @@ cleanup() {
   [ -n "${REVERT_WORK:-}" ] && rm -rf "${REVERT_WORK}"
   [ -n "${DRIFT_JSON:-}" ] && rm -f "${DRIFT_JSON}"
   [ -n "${PHASE2B_LOG:-}" ] && rm -f "${PHASE2B_LOG}"
+  [ -n "${PHASE2D_LOG:-}" ] && rm -f "${PHASE2D_LOG}"
+  [ -n "${PHASE2E_LOG:-}" ] && rm -f "${PHASE2E_LOG}"
   # Drop a stale lock BEFORE `state destroy`: an interrupted run leaves
   # lock.json behind, `state destroy` then refuses to acquire it and exits
   # without deleting anything. The tag sweep below still catches the cluster,
@@ -360,7 +381,7 @@ echo "==> Phase 1: deploy fleet-based cluster + standalone TASK fleet (this take
 # fallback and still equal the Ref. Safe for this stack: the only other
 # GetAtts are `IAM::Role.Arn` (cached) and `EC2::SecurityGroup.GroupId`
 # (explicit in the ec2 provider's getAttribute).
-env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_CAPACITY_REMOVAL -u CDKD_TEST_CAPACITY_ROLLBACK node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --strict-getatt --yes
 
 CID_P1="$(output_value ClusterId)"
@@ -442,7 +463,7 @@ echo "    all three InstanceTypeConfigs conversion sites verified against AWS (i
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (resize TASK fleet 1 -> 2)"
 PHASE2_LOG="$(mktemp)"
 set +e
-env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_CAPACITY_REMOVAL -u CDKD_TEST_CAPACITY_ROLLBACK CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${PHASE2_LOG}"
 PHASE2_RC=${PIPESTATUS[0]}
 set -e
@@ -487,7 +508,7 @@ echo "    resize reached AWS (ProvisionedOnDemandCapacity 2)"
 echo "==> Phase 2b: re-deploy with CDKD_TEST_REMOVAL=true (ResizeSpecifications dropped, TASK fleet 2 -> 1)"
 PHASE2B_LOG="$(mktemp)"
 set +e
-CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_CAPACITY_REMOVAL -u CDKD_TEST_CAPACITY_ROLLBACK CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${PHASE2B_LOG}"
 PHASE2B_RC=${PIPESTATUS[0]}
 set -e
@@ -638,6 +659,103 @@ if [ "${VERDICT}" != "OK:clean" ]; then
 fi
 echo "    instance fleet clean again after the revert"
 
+# --- Phase 2d: removal of TargetOnDemandCapacity (go-to-k/cdkd#7506) ---
+# CloudFormation keeps a removed capacity at its live target (CFn A/B on
+# #7506); cdkd used to send 0 for it, scaling the On-Demand side to zero.
+# TargetSpotCapacity is declared 0 (its live value), so the deploy sends a
+# ModifyInstanceFleet that needs the On-Demand side too: cdkd reads the live
+# target for it. The 35-minute resize timeout proves the Modify landed.
+echo "==> Phase 2d: re-deploy with CDKD_TEST_CAPACITY_REMOVAL=true (TargetOnDemandCapacity dropped, resize timeout ${CAPACITY_RESIZE_TIMEOUT})"
+PHASE2D_LOG="$(mktemp)"
+set +e
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_CAPACITY_ROLLBACK CDKD_TEST_CAPACITY_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${PHASE2D_LOG}"
+PHASE2D_RC=${PIPESTATUS[0]}
+set -e
+if [ "${PHASE2D_RC}" -ne 0 ]; then
+  echo "FAIL [phase 2d]: removing TargetOnDemandCapacity failed the deploy (exit ${PHASE2D_RC}); cdkd must keep the live target" >&2
+  exit 1
+fi
+PHASE2D_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${PHASE2D_LOG}")"
+if ! grep -qF "${CAPACITY_NEEDLE}" <<<"${PHASE2D_PLAIN}"; then
+  echo "FAIL [phase 2d]: the deploy did not warn '${CAPACITY_NEEDLE}' (go-to-k/cdkd#7506)" >&2
+  exit 1
+fi
+if awk -v a="(AWS::EMR::InstanceFleetConfig)" -v b="${SHARED_REMOVAL_CLAIM}" 'index($0, a) && index($0, b) { f = 1 } END { exit !f }' <<<"${PHASE2D_PLAIN}"; then
+  echo "FAIL [phase 2d]: the shared removal warning claimed a CloudFormation reset for the fleet's capacity" >&2
+  exit 1
+fi
+echo "    deploy warned that TargetOnDemandCapacity keeps its live target"
+FID_P2D="$(output_value TaskFleetId)"
+if [ "${FID_P2B}" != "${FID_P2D}" ]; then
+  echo "FAIL: TASK fleet was REPLACED in Phase 2d (${FID_P2B} -> ${FID_P2D})" >&2
+  exit 1
+fi
+# The timeout is the companion change: poll for it (EMR applies it async).
+GOT_P2D=""
+for _ in $(seq 1 40); do
+  FLEETS_P2D="$(list_instance_fleets_json "${CID_P1}")"
+  GOT_P2D="$(fleet_ondemand_resize_timeout "${FLEETS_P2D}" "${FID_P2D}")"
+  [ "${GOT_P2D}" = "${CAPACITY_RESIZE_TIMEOUT}" ] && break
+  sleep 15
+done
+if [ "${GOT_P2D}" != "${CAPACITY_RESIZE_TIMEOUT}" ]; then
+  echo "FAIL [phase 2d]: expected the companion resize timeout ${CAPACITY_RESIZE_TIMEOUT} (ModifyInstanceFleet did not apply), got '${GOT_P2D}'" >&2
+  echo "      raw fleets: ${FLEETS_P2D}" >&2
+  exit 1
+fi
+TARGET_P2D="$(printf '%s' "${FLEETS_P2D}" | jq -r --arg fid "${FID_P2D}" \
+  '[ .[] | select(.Id == $fid) | .TargetOnDemandCapacity ] | first // empty')"
+if [ "${TARGET_P2D}" != "1" ]; then
+  echo "FAIL [phase 2d]: the removed TargetOnDemandCapacity did not keep its live target 1, got '${TARGET_P2D}' (go-to-k/cdkd#7506: cdkd sent a reset)" >&2
+  echo "      raw fleets: ${FLEETS_P2D}" >&2
+  exit 1
+fi
+CAP_P2D="$(fleet_provisioned_ondemand "${FLEETS_P2D}" "${FID_P2D}")"
+if [ "${CAP_P2D}" != "1" ]; then
+  echo "FAIL [phase 2d]: expected ProvisionedOnDemandCapacity to stay 1, got '${CAP_P2D}' (go-to-k/cdkd#7506)" >&2
+  echo "      raw fleets: ${FLEETS_P2D}" >&2
+  exit 1
+fi
+echo "    TargetOnDemandCapacity kept at 1 beside an applied resize timeout (${GOT_P2D} min)"
+
+# --- Phase 2e: a rollback puts back the kept capacity (go-to-k/cdkd#7506) ---
+# The record Phase 2d wrote no longer names TargetOnDemandCapacity, so only its
+# observed snapshot says the target was 1 before this failing deploy. Premise
+# first: without that reading the rollback keeps the failed deploy's 2.
+OBS_P2D="$(state_json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const rs=JSON.parse(s).state.resources;const r=rs[Object.keys(rs).find(x=>rs[x].resourceType==="AWS::EMR::InstanceFleetConfig")]||{};process.stdout.write(String((r.observedProperties||{}).TargetOnDemandCapacity??"")+"|"+String((r.properties||{}).TargetOnDemandCapacity??""))})')"
+if [ "${OBS_P2D}" != "1|" ]; then
+  echo "FAIL [phase 2e premise]: expected the TaskFleet record to observe TargetOnDemandCapacity 1 and declare none (observed|declared), got '${OBS_P2D}'" >&2
+  exit 1
+fi
+echo "==> Phase 2e: TargetOnDemandCapacity back at 2 beside a queue SQS refuses (expect a rollback)"
+PHASE2E_LOG="$(mktemp)"
+if env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL CDKD_TEST_CAPACITY_REMOVAL=true CDKD_TEST_CAPACITY_ROLLBACK=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  >"${PHASE2E_LOG}" 2>&1; then
+  echo "FAIL [phase 2e]: the deploy with the refused queue succeeded. Tail:" >&2
+  tail -30 "${PHASE2E_LOG}" >&2
+  exit 1
+fi
+grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${PHASE2E_LOG}" >/dev/null ||
+  { echo "FAIL [phase 2e]: no failure line names DoomedQueue. Tail:" >&2; tail -30 "${PHASE2E_LOG}" >&2; exit 1; }
+grep -qiF "rollback completed" "${PHASE2E_LOG}" ||
+  { echo "FAIL [phase 2e]: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${PHASE2E_LOG}" >&2; exit 1; }
+# "Rollback completed." prints even when a rollback op failed; that case names
+# its failures, so refuse it here. The live read below is the proof.
+if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" "${PHASE2E_LOG}"; then
+  echo "FAIL [phase 2e]: the rollback reported failed operations. Tail:" >&2; tail -30 "${PHASE2E_LOG}" >&2; exit 1
+fi
+FLEETS_P2E="$(list_instance_fleets_json "${CID_P1}")"
+TARGET_P2E="$(printf '%s' "${FLEETS_P2E}" | jq -r --arg fid "${FID_P2D}" \
+  '[ .[] | select(.Id == $fid) | .TargetOnDemandCapacity ] | first // empty')"
+if [ "${TARGET_P2E}" != "1" ]; then
+  echo "FAIL [phase 2e]: the rollback must put back the pre-deploy On-Demand target 1 from the observed snapshot, got '${TARGET_P2E}' (0 = a blind reset, 2 = kept the failed deploy's value; go-to-k/cdkd#7506)" >&2
+  echo "      raw fleets: ${FLEETS_P2E}" >&2
+  exit 1
+fi
+echo "    rolled back to TargetOnDemandCapacity 1 from the observed snapshot"
+
 # --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy (EMR termination takes a few minutes)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -681,4 +799,4 @@ echo "    no active cluster with the fixture tag remains (verified, not inferred
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — AWS::EMR::InstanceFleetConfig SDK provider: deploy + in-place resize + ResizeSpecifications removal warning + destroy, with all three InstanceTypeConfigs conversion sites verified against AWS"
+echo "[verify] PASS — AWS::EMR::InstanceFleetConfig SDK provider: deploy + in-place resize + ResizeSpecifications removal warning + kept TargetOnDemandCapacity on removal + destroy, with all three InstanceTypeConfigs conversion sites verified against AWS"

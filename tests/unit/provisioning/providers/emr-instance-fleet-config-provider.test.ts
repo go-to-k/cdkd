@@ -303,7 +303,7 @@ describe('EMRInstanceFleetConfigProvider update', () => {
   it.each([
     ['On-Demand-only fleet', 'TargetOnDemandCapacity', 'TargetSpotCapacity'] as const,
     ['Spot-only fleet', 'TargetSpotCapacity', 'TargetOnDemandCapacity'] as const,
-  ])('sends both capacities on a %s, defaulting the undeclared side to 0', async (
+  ])('sends both capacities on a %s, the undeclared side at its live target (#7506)', async (
     _label,
     declared,
     omitted,
@@ -315,9 +315,16 @@ describe('EMRInstanceFleetConfigProvider update', () => {
       declared === 'TargetOnDemandCapacity'
         ? fleetOf('RUNNING', 5)
         : fleetOfSpot('RUNNING', 5);
+    // The undeclared side keeps its LIVE target (go-to-k/cdkd#7506): 3 here,
+    // so a constant default (the pre-#7506 `0`) cannot pass.
+    const liveReading = {
+      InstanceFleets: [
+        { ...settledFleet.InstanceFleets[0]!, [declared]: 1, [omitted]: 3 },
+      ],
+    };
     routeSend({
       ModifyInstanceFleetCommand: {},
-      ListInstanceFleetsCommand: [settledFleet],
+      ListInstanceFleetsCommand: [liveReading, settledFleet],
     });
 
     // The real CDK shape: ONLY the declared capacity is present.
@@ -334,15 +341,12 @@ describe('EMRInstanceFleetConfigProvider update', () => {
 
     const modify = callsOf(ModifyInstanceFleetCommand);
     expect(modify).toHaveLength(1);
-    // The undeclared side must carry a real 0, not `undefined`. An
-    // `Object.keys(...)` presence check would NOT pin this: the object literal
-    // always sets both keys, so pre-fix it holds `undefined` and the key is
-    // still "present" — the key only disappears later, in the SDK serializer.
-    // `toBe(0)` is the assertion that actually fails without the fix.
+    // The undeclared side must carry a real number, not `undefined`: the
+    // object literal always sets both keys, and an `undefined` one only
+    // disappears later, in the SDK serializer (#1400).
     const sent = modify[0]!.input.InstanceFleet as Record<string, unknown>;
     expect(sent[declared]).toBe(5);
-    expect(sent[omitted]).toBe(0);
-    expect(sent[omitted]).not.toBeUndefined();
+    expect(sent[omitted]).toBe(3);
   });
 
   // Regression: swapping capacity BETWEEN dimensions at a constant total.

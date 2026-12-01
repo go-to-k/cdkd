@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as emr from 'aws-cdk-lib/aws-emr';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
@@ -60,6 +61,24 @@ import type { Construct } from 'constructs';
  *   - TargetOnDemandCapacity goes 2 -> 1 in the same deploy, a companion
  *     change proving ModifyInstanceFleet fired with the removal beside it.
  *
+ * CAPACITY-REMOVAL phase (CDKD_TEST_CAPACITY_REMOVAL=true, go-to-k/cdkd#7506):
+ *   - TargetOnDemandCapacity is DROPPED from the TASK fleet. CloudFormation
+ *     keeps the live target (CFn A/B on #7506); cdkd used to send 0 and scale
+ *     the fleet's On-Demand side to zero. The live target must stay 1.
+ *   - TargetSpotCapacity is declared 0 (the live value) and
+ *     ResizeSpecifications comes back with a 35-minute timeout: the timeout
+ *     proves ModifyInstanceFleet fired, and the declared Spot side makes cdkd
+ *     read the live On-Demand target to send beside it (ModifyInstanceFleet
+ *     needs both capacities).
+ *
+ * CAPACITY-ROLLBACK phase (CDKD_TEST_CAPACITY_REMOVAL=true
+ * CDKD_TEST_CAPACITY_ROLLBACK=true, go-to-k/cdkd#7506): TargetOnDemandCapacity
+ * comes back at 2 beside a queue SQS refuses, created after the fleet, so the
+ * deploy fails and rolls the fleet back. The restored record no longer names
+ * the capacity (the kept removal above), so only its observed snapshot says the
+ * target was 1: the rollback must put back 1, where a blind reset sends 0 and
+ * a keep leaves 2.
+ *
  * DELETE: there is no standalone "delete instance fleet" API in EMR. The fleet
  * is released when the cluster terminates (`TerminateJobFlows`); the
  * InstanceFleetConfig provider's delete additionally best-effort scales a TASK
@@ -73,6 +92,9 @@ export class EmrInstanceFleetsStack extends cdk.Stack {
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
     const isRemoval = process.env.CDKD_TEST_REMOVAL === 'true';
+    const isCapacityRemoval = process.env.CDKD_TEST_CAPACITY_REMOVAL === 'true';
+    const isCapacityRollback =
+      isCapacityRemoval && process.env.CDKD_TEST_CAPACITY_ROLLBACK === 'true';
 
     // VPC with 1 AZ, public subnet only, no NAT (cheapest legal shape).
     const vpc = new ec2.Vpc(this, 'Vpc', {
@@ -186,11 +208,18 @@ export class EmrInstanceFleetsStack extends cdk.Stack {
       clusterId: cluster.ref,
       instanceFleetType: 'TASK',
       name: 'cdkd-integ-task-fleet',
-      targetOnDemandCapacity: isUpdate && !isRemoval ? 2 : 1,
-      // Absent from the REMOVAL phase's template (issue #1160).
-      ...(isRemoval
-        ? {}
-        : { resizeSpecifications: { onDemandResizeSpecification: { timeoutDurationMinutes: 25 } } }),
+      // Absent from the CAPACITY-REMOVAL phase's template (#7506), which
+      // declares the Spot side instead.
+      ...(isCapacityRemoval
+        ? { targetSpotCapacity: 0, ...(isCapacityRollback ? { targetOnDemandCapacity: 2 } : {}) }
+        : { targetOnDemandCapacity: isUpdate && !isRemoval ? 2 : 1 }),
+      // Absent from the REMOVAL phase's template (issue #1160); back, with a
+      // new timeout, in the CAPACITY-REMOVAL phase.
+      ...(isCapacityRemoval
+        ? { resizeSpecifications: { onDemandResizeSpecification: { timeoutDurationMinutes: 35 } } }
+        : isRemoval
+          ? {}
+          : { resizeSpecifications: { onDemandResizeSpecification: { timeoutDurationMinutes: 25 } } }),
       instanceTypeConfigs: [
         {
           instanceType: 'm5.xlarge',
@@ -202,6 +231,13 @@ export class EmrInstanceFleetsStack extends cdk.Stack {
     // AddInstanceFleet requires the cluster to be WAITING/RUNNING first; the
     // ClusterId Ref already induces this ordering, but make it explicit.
     taskFleet.node.addDependency(cluster);
+
+    if (isCapacityRollback) {
+      // Created after the fleet's update and refused by SQS (the minimum
+      // retention is 60 s), so the deploy rolls the fleet back (#7506).
+      const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+      doomed.addDependency(taskFleet);
+    }
 
     new cdk.CfnOutput(this, 'ClusterId', { value: cluster.ref });
     // Ref / Fn::GetAtt Id / Fn::GetAtt InstanceFleetId of the standalone instance fleet — proves the

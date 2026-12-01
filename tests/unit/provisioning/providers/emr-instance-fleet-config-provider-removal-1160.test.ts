@@ -44,7 +44,7 @@ import { ResourceUpdateNotSupportedError } from '../../../../src/utils/error-han
  * AWS treats as "no change", and say nothing. cdkd sends no reset, because
  * CloudFormation keeps both too (CFn A/B us-east-1 2026-10-20, recorded on the
  * issue), and warns once, saying CloudFormation leaves them. A removed
- * capacity is sent as 0.
+ * capacity keeps its live target: emr-instance-fleet-config-capacity-removal-7506.test.ts.
  */
 
 const RESOURCE_TYPE = 'AWS::EMR::InstanceFleetConfig';
@@ -82,7 +82,10 @@ function newProvider(): EMRInstanceFleetConfigProvider {
   return new EMRInstanceFleetConfigProvider({ pollIntervalMs: 0, maxWaitMs: 5000 });
 }
 
-/** A fleet settled at `onDemand` provisioned On-Demand units. */
+/**
+ * A fleet settled at `onDemand` provisioned On-Demand units. Its live targets
+ * are what `update()` reads for an undeclared capacity (go-to-k/cdkd#7506).
+ */
 function settleAt(onDemand: number): void {
   mockSend.mockImplementation((command: object) =>
     Promise.resolve(
@@ -94,6 +97,8 @@ function settleAt(onDemand: number): void {
                 InstanceFleetType: 'TASK',
                 ProvisionedOnDemandCapacity: onDemand,
                 ProvisionedSpotCapacity: 0,
+                TargetOnDemandCapacity: onDemand,
+                TargetSpotCapacity: 0,
                 Status: { State: 'RUNNING' },
               },
             ],
@@ -239,17 +244,6 @@ describe('EMRInstanceFleetConfigProvider update: removal (#1160)', () => {
         PREV
       )
     ).rejects.toThrow(/throttled/);
-    expect(warnings()).toHaveLength(0);
-  });
-
-  it('sends a removed capacity as 0 and does not warn about it', async () => {
-    const prev = { ...PREV, TargetSpotCapacity: 3 };
-    await newProvider().update('Fleet', FLEET_ID, RESOURCE_TYPE, { ...PREV }, prev);
-
-    expect(modifyCalls()[0]!.input.InstanceFleet).toMatchObject({
-      TargetOnDemandCapacity: 2,
-      TargetSpotCapacity: 0,
-    });
     expect(warnings()).toHaveLength(0);
   });
 

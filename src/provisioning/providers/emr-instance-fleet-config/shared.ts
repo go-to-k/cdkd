@@ -81,6 +81,40 @@ export const leftInPlaceWarning = (
 };
 
 /**
+ * go-to-k/cdkd#7506: the two target capacities. A template that REMOVES one
+ * keeps its live value, as CloudFormation does (CFn A/B us-east-1 2026-12-01
+ * on a running TASK fleet: `TargetSpotCapacity` removed alone, and
+ * `TargetOnDemandCapacity` removed beside a Spot change, each left the live
+ * target in place). `ModifyInstanceFleet` needs BOTH members (#1400), so
+ * `update()` sends the fleet's LIVE target for a capacity the desired side
+ * lacks, never a constant.
+ */
+export const CAPACITIES = ['TargetOnDemandCapacity', 'TargetSpotCapacity'] as const;
+export type CapacityKey = (typeof CAPACITIES)[number];
+
+/** A recorded capacity usable as a rollback target: a non-negative integer. */
+export const isCapacityValue = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
+/**
+ * The ONE warning line for a capacity {@link CAPACITIES} keeps. Names only,
+ * through `safeMsg`. The deploy line covers a template removal (CloudFormation
+ * keeps it too); the rollback line covers a revert whose restored record lacks
+ * the capacity and whose pre-deploy reading is missing or unusable.
+ */
+export const keptCapacityWarning = (
+  logicalId: string,
+  names: readonly string[],
+  caller: 'deploy' | 'rollback'
+): string => {
+  const one = names.length === 1;
+  const subject = one ? 'property' : 'properties';
+  return caller === 'rollback'
+    ? safeMsg`${logicalId} (AWS::EMR::InstanceFleetConfig): ${subject} ${names.join(', ')} ${one ? 'is' : 'are'} absent from the state being restored and cdkd recorded no usable pre-deploy reading of ${one ? 'it' : 'them'}, so the rollback keeps the capacity the failed deploy applied. Declare ${one ? 'it' : 'them'} to set the capacity.`
+    : safeMsg`${logicalId} (AWS::EMR::InstanceFleetConfig): ${subject} ${names.join(', ')} ${one ? 'was' : 'were'} removed from the template and ${one ? 'keeps its' : 'keep their'} current AWS value, as CloudFormation leaves ${one ? 'it' : 'them'}; cdkd sends the fleet's live target for ${one ? 'it' : 'them'}. Declare the intended capacity explicitly to change it.`;
+};
+
+/**
  * Retry-safety state for `AddInstanceFleet`, which mints the instance fleet id and
  * carries no idempotency token (issue
  * [#2080](https://github.com/go-to-k/cdkd/issues/2080)); see

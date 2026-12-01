@@ -324,6 +324,8 @@ const CLUSTER_CASE: TypeCase = {
           "the vary probe's base drops all of Instances, a replacing change refused before any call; the 'unhealthy node replacement' bag varies it alone",
         'update-remove:StepConcurrencyLevel':
           'left in place on removal: ModifyCluster keeps a setting it is not sent, and CloudFormation keeps it too (CFn A/B, LEFT_IN_PLACE_ON_REMOVAL in emr-cluster/shared.ts)',
+        'update-remove:VisibleToAllUsers':
+          'kept on removal: CloudFormation keeps the live value, so update() sends no SetVisibleToAllUsers (CFn A/B on go-to-k/cdkd#7506, keptVisibleToAllUsersWarning in emr-cluster/shared.ts)',
       },
       expectedRemovalThrows: {
         ...TAG_THROWS(ALL_DIRECTIONS, 2),
@@ -369,13 +371,18 @@ const FLEET_ID = 'if-1';
  * AddInstanceFleet answers the fleet id, and ListInstanceFleets answers that
  * fleet RUNNING with the capacities the last AddInstanceFleet /
  * ModifyInstanceFleet sent provisioned, so the capacity wait
- * (`waitForFleetReady`) settles on its first poll in either direction.
+ * (`waitForFleetReady`) settles on its first poll in either direction. Its
+ * live TARGETS start at the bag's (1 / 2) and follow what was sent: update()
+ * reads them for a capacity the desired side lacks (go-to-k/cdkd#7506), as
+ * AWS always reports both.
  */
 function armFleet(): void {
   let provisioned = { onDemand: 0, spot: 0 };
+  let targets = { onDemand: 1, spot: 2 };
   const sent = (fleet: unknown): Record<string, unknown> => {
     const f = (fleet ?? {}) as { TargetOnDemandCapacity?: number; TargetSpotCapacity?: number };
     provisioned = { onDemand: f.TargetOnDemandCapacity ?? 0, spot: f.TargetSpotCapacity ?? 0 };
+    targets = provisioned;
     return {};
   };
   setOutputOverrides({
@@ -388,6 +395,8 @@ function armFleet(): void {
           Status: { State: 'RUNNING' },
           ProvisionedOnDemandCapacity: provisioned.onDemand,
           ProvisionedSpotCapacity: provisioned.spot,
+          TargetOnDemandCapacity: targets.onDemand,
+          TargetSpotCapacity: targets.spot,
         },
       ],
     }),
@@ -418,7 +427,12 @@ const FLEET_CASE: TypeCase = {
         ['InstanceTypeConfigs', 'ResizeSpecifications'].map((key) => [
           `update-remove:${key}`,
           'left in place on removal: ModifyInstanceFleet keeps a field it is not sent, and CloudFormation keeps it too (CFn A/B, emr-instance-fleet-config/shared.ts:48-61)',
-        ])
+        ]).concat(
+          ['TargetOnDemandCapacity', 'TargetSpotCapacity'].map((key) => [
+            `update-remove:${key}`,
+            'kept on removal: CloudFormation keeps the live target, so a removal alone sends no ModifyInstanceFleet (CFn A/B on go-to-k/cdkd#7506, CAPACITIES in emr-instance-fleet-config/shared.ts)',
+          ])
+        )
       ),
       expectedRemovalThrows: {
         'create:ClusterId': REQUIRED(
