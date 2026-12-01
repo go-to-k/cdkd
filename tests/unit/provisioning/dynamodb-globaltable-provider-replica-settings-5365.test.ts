@@ -323,6 +323,8 @@ const regionDouble = (
             TableName: TABLE,
             TableArn: arn,
             TableStatus: 'ACTIVE',
+            // The on-demand table `base()` declares reports its mode.
+            BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
             LatestStreamArn: stream,
             StreamSpecification: { StreamEnabled: true, StreamViewType: 'NEW_AND_OLD_IMAGES' },
             ...(replicas !== undefined && {
@@ -1139,7 +1141,14 @@ describe('DynamoDB GlobalTable replica settings writes (go-to-k/cdkd#5365)', () 
     it('fails a stream policy put on a table with no stream', async () => {
       mockSend.mockImplementation(async (command: Sent) =>
         command.constructor.name === 'DescribeTableCommand'
-          ? { Table: { TableName: TABLE, TableArn: LOCAL_ARN, TableStatus: 'ACTIVE' } }
+          ? {
+              Table: {
+                TableName: TABLE,
+                TableArn: LOCAL_ARN,
+                TableStatus: 'ACTIVE',
+                BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+              },
+            }
           : {}
       );
       await expect(

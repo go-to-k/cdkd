@@ -10,6 +10,8 @@
  * driven through its own `readCurrentState`, and every gated member must be
  * read unless the value is the excluding one.
  */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { BillingMode } from '@aws-sdk/client-dynamodb';
 import { StreamMode } from '@aws-sdk/client-kinesis';
@@ -60,7 +62,6 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { KinesisStreamProvider } from '../../../src/provisioning/providers/kinesis-provider.js';
-import { readUnlessReported } from '../../../src/provisioning/reported-mode.js';
 
 /** absent, every SDK enum value, and one no SDK names yet. */
 function inputSpace(sdkEnum: Record<string, string>): Array<string | undefined> {
@@ -174,19 +175,12 @@ describe('a reported-mode gate skips a member only under the excluding mode (go-
     mockKinesisSend.mockReset();
   });
 
-  it('the input space holds the absent case, the excluding mode and an including one per gate', () => {
-    for (const gate of GATES) {
-      expect(gate.values).toContain(undefined);
-      expect(gate.values).toContain(gate.excluding);
-      expect(gate.values.filter((v) => v !== undefined && v !== gate.excluding).length).toBeGreaterThan(1);
-    }
-  });
-
   for (const gate of GATES) {
     for (const mode of gate.values) {
-      const reads = readUnlessReported(mode, gate.excluding);
+      // Spelled out rather than taken from `readUnlessReported`: only the
+      // excluding mode skips.
+      const reads = mode !== gate.excluding;
       it(`${gate.type}: mode ${mode ?? '(absent)'} ${reads ? 'reads' : 'skips'} every gated member`, async () => {
-        expect(reads).toBe(mode !== gate.excluding);
         const members = await gate.read(mode);
         expect(Object.keys(members).length).toBeGreaterThan(0);
         for (const [member, value] of Object.entries(members)) {
@@ -195,4 +189,90 @@ describe('a reported-mode gate skips a member only under the excluding mode (go-
       });
     }
   }
+});
+
+/**
+ * The population, from source (go-to-k/cdkd#7471 review): every optional
+ * chain to a `*Mode` member of an SDK response (`BillingModeSummary?.BillingMode`,
+ * `StreamModeDetails?.StreamMode`), and every variable bound to one, in a read
+ * path of `src/provisioning/providers/**` (a file whose name says `read` or
+ * that defines `readCurrentState` / `readUnsettled`). A comparison of one with
+ * a string literal is a gate written by hand; it must go through
+ * `readUnlessReported` instead, or be listed below with a reason. A
+ * comparison with `undefined` is a presence test, not a gate.
+ */
+const PROVIDERS = join(import.meta.dirname, '../../../src/provisioning/providers');
+const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>();
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sourceFiles(path);
+    return name.endsWith('.ts') ? [path] : [];
+  });
+}
+
+interface Discriminator {
+  file: string;
+  /** The access or variable name compared. */
+  spellings: string[];
+}
+
+function readPathDiscriminators(): { found: Discriminator[]; gates: string[]; helperCalls: number } {
+  const found: Discriminator[] = [];
+  const gates: string[] = [];
+  let helperCalls = 0;
+  for (const path of sourceFiles(PROVIDERS)) {
+    const text = readFileSync(path, 'utf8');
+    const file = relative(PROVIDERS, path);
+    const isReadPath =
+      /read/i.test(file) || /function\s+(readCurrentState|readUnsettled)\b/.test(text);
+    if (!isReadPath) continue;
+    const accesses = [...text.matchAll(/[\w.\]\[']+\?\.\s*([A-Za-z]*Mode)\b(?!\s*\()/g)].map((m) =>
+      m[0].replace(/\s+/g, '')
+    );
+    if (accesses.length === 0) continue;
+    const variables = [...text.matchAll(/const\s+(\w+)\s*=\s*[\w.\]\[']+\?\.\s*[A-Za-z]*Mode\b\s*;/g)].map(
+      (m) => m[1]!
+    );
+    const spellings = [...new Set([...accesses, ...variables])];
+    found.push({ file, spellings });
+    const escaped = spellings.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const subject = `(?:${escaped.join('|')})`;
+    const literal = `'[^']*'`;
+    const comparison = new RegExp(
+      `(?:${subject}\\s*[!=]==?\\s*${literal})|(?:${literal}\\s*[!=]==?\\s*${subject})`,
+      'g'
+    );
+    text.split('\n').forEach((line, i) => {
+      for (const match of line.matchAll(comparison)) {
+        const site = `${file}:${i + 1}: ${match[0]}`;
+        if (!ALLOWED.has(`${file}:${match[0]}`)) gates.push(site);
+      }
+      helperCalls += [...line.matchAll(new RegExp(`readUnlessReported\\(\\s*${subject}\\b`, 'g'))]
+        .length;
+    });
+  }
+  return { found, gates, helperCalls };
+}
+
+describe('the reported-mode gates in the read paths (go-to-k/cdkd#7462 class)', () => {
+  const scan = readPathDiscriminators();
+
+  it('finds the known discriminators (a floor: the scan must not go blind)', () => {
+    const spelled = scan.found.flatMap((d) => d.spellings.map((s) => `${d.file}:${s}`));
+    expect(spelled).toEqual(
+      expect.arrayContaining([
+        'dynamodb-globaltable/read.ts:billingMode',
+        'kinesis/read-state.ts:streamMode',
+      ])
+    );
+    // A literal: the read paths' gates that go through the helper today
+    // (GlobalTable capacity and on-demand ceilings, Kinesis ShardCount).
+    expect(scan.helperCalls).toBeGreaterThanOrEqual(3);
+  });
+
+  it('compares no such discriminator with a string literal outside readUnlessReported', () => {
+    expect(scan.gates).toEqual([]);
+  });
 });

@@ -127,9 +127,49 @@ interface Live {
   remoteIndexRead?: number;
   /** go-to-k/cdkd#7462: the auto-scaled write maximum (the template: 2). */
   writeMax?: number;
+  /**
+   * go-to-k/cdkd#7471 review: the table switched to PAY_PER_REQUEST out of
+   * band: the summary reports it, every throughput reads 0 and no auto-scaling
+   * or replica override remains.
+   */
+  onDemand?: boolean;
+}
+
+/** `table` as an on-demand table reports it (see `Live.onDemand`). */
+function asOnDemand(table: Record<string, unknown>): Record<string, unknown> {
+  const zero = { ReadCapacityUnits: 0, WriteCapacityUnits: 0 };
+  return {
+    ...table,
+    BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+    ProvisionedThroughput: zero,
+    GlobalSecondaryIndexes: (table['GlobalSecondaryIndexes'] as Array<Record<string, unknown>>).map(
+      (gsi) => ({ ...gsi, ProvisionedThroughput: zero })
+    ),
+    ...(Array.isArray(table['Replicas'])
+      ? {
+          Replicas: (table['Replicas'] as Array<Record<string, unknown>>).map((r) => ({
+            RegionName: r['RegionName'],
+            ReplicaStatus: r['ReplicaStatus'],
+          })),
+        }
+      : {}),
+  };
 }
 
 function serve(live: Live = {}): void {
+  serveProvisioned(live);
+  if (live.onDemand !== true) return;
+  const provisioned = mockSend.getMockImplementation()!;
+  mockSend.mockImplementation(async (cmd: { constructor: { name: string } }, region: string) => {
+    const answer = (await provisioned(cmd, region)) as { Table?: Record<string, unknown> };
+    return cmd.constructor.name === 'DescribeTableCommand' && answer.Table
+      ? { Table: asOnDemand(answer.Table) }
+      : answer;
+  });
+  mockAutoScalingSend.mockImplementation(async () => ({ ScalableTargets: [], ScalingPolicies: [] }));
+}
+
+function serveProvisioned(live: Live): void {
   const localIndex = live.localIndex ?? { read: 1, write: 1 };
   mockSend.mockImplementation(async (cmd: { constructor: { name: string } }, region: string) => {
     switch (cmd.constructor.name) {
@@ -458,17 +498,48 @@ describe('GlobalTable provisioned capacity drift (go-to-k/cdkd#7462)', () => {
     expect(await drift(await read(), await read())).toEqual([]);
   });
 
-  for (const [name, change] of [
-    ['the table read capacity', { tableRead: 2 }],
-    ['a cross-region replica index read override', { remoteIndexRead: 3 }],
-    ['the auto-scaled write maximum', { writeMax: 4 }],
+  // The comparator reports `Replicas` whole (an unordered list of objects), so
+  // `at` picks the changed member out of each side of the reported value.
+  const replica = (region: string) => (v: unknown) => byRegion(v)[region];
+  for (const [name, change, paths, at, before, after] of [
+    [
+      'the table read capacity',
+      { tableRead: 2 },
+      ['Replicas'],
+      (v: unknown) => replica('us-east-1')(v)?.['ReadProvisionedThroughputSettings'],
+      { ReadCapacityUnits: 1 },
+      { ReadCapacityUnits: 2 },
+    ],
+    [
+      'a cross-region replica index read override',
+      { remoteIndexRead: 3 },
+      ['Replicas'],
+      (v: unknown) => replica('us-west-2')(v)?.['GlobalSecondaryIndexes'],
+      [{ IndexName: 'byG', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 2 } }],
+      [{ IndexName: 'byG', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 3 } }],
+    ],
+    [
+      'the auto-scaled write maximum',
+      // The mock raises every write dimension, the index's too.
+      { writeMax: 4 },
+      [
+        'GlobalSecondaryIndexes',
+        'WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.MaxCapacity',
+      ],
+      (v: unknown) => v,
+      2,
+      4,
+    ],
   ] as const) {
     it(`reports ${name} changed out of band, against either baseline`, async () => {
       const current = await read();
       const changed = await read(change);
       for (const baseline of [preFixBaseline(current), current]) {
         const drifts = await drift(baseline, changed);
-        expect(drifts.length).toBeGreaterThan(0);
+        expect(drifts.map((d) => d.path)).toEqual(paths);
+        const reported = drifts.find((d) => d.path === paths[paths.length - 1])!;
+        expect(at(reported.stateValue)).toEqual(before);
+        expect(at(reported.awsValue)).toEqual(after);
       }
     });
   }
@@ -555,5 +626,83 @@ describe('GlobalTable provisioned capacity drift (go-to-k/cdkd#7462)', () => {
     expect(byRegion(out['Replicas'])['us-east-1']!['GlobalSecondaryIndexes']).toEqual([
       { IndexName: 'byG', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 1 } },
     ]);
+  });
+
+  describe('review of go-to-k/cdkd#7471', () => {
+    const updates = (): Array<Record<string, unknown>> =>
+      mockSend.mock.calls
+        .map((c) => c[0])
+        .filter((c): c is UpdateTableCommand => c instanceof UpdateTableCommand)
+        .map((c) => c.input as Record<string, unknown>);
+
+    // S1: a pre-fix baseline, the table switched to on-demand out of band.
+    it('drift --revert of a table switched to on-demand sends the DECLARED capacity with the flip, not 5/5', async () => {
+      const captured = preFixBaseline(await read());
+      const onDemand = await read({ onDemand: true });
+      expect(onDemand['BillingMode']).toBe('PAY_PER_REQUEST');
+      const drifts = await drift(captured, onDemand);
+      expect(drifts.map((d) => d.path).sort()).toEqual([
+        'BillingMode',
+        'GlobalSecondaryIndexes',
+        'Replicas',
+        'WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings',
+      ]);
+      const pair = await provider.canonicalizeDriftPair(TYPE, captured, onDemand, RECORD);
+      expect(pair.baseline['WriteProvisionedThroughputSettings']).toEqual(
+        RECORD['WriteProvisionedThroughputSettings']
+      );
+      serve({ onDemand: true });
+      mockSend.mockClear();
+      await provider.update('T', TABLE, TYPE, pair.baseline, onDemand);
+      const flip = updates().find((u) => u['BillingMode'] === 'PROVISIONED');
+      expect(flip).toBeDefined();
+      expect(flip!['ProvisionedThroughput']).toEqual({ ReadCapacityUnits: 1, WriteCapacityUnits: 1 });
+      expect(flip!['GlobalSecondaryIndexUpdates']).toEqual([
+        {
+          Update: {
+            IndexName: 'byG',
+            ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 },
+          },
+        },
+      ]);
+    });
+
+    // m2: the mode of a pre-fix baseline is PROVISIONED whatever the template says.
+    it('a pre-fix baseline reads as PROVISIONED even when the template declares no mode', async () => {
+      const undeclared = structuredClone(RECORD);
+      delete undeclared['BillingMode'];
+      const captured = preFixBaseline(await read());
+      const onDemand = await read({ onDemand: true });
+      const pair = await provider.canonicalizeDriftPair(TYPE, captured, onDemand, undeclared);
+      expect(pair.baseline['BillingMode']).toBe('PROVISIONED');
+      const drifts = await drift(captured, onDemand);
+      expect(drifts.map((d) => d.path)).toContain('BillingMode');
+    });
+
+    // M1: `SeedCapacity` is write-only; no read returns it.
+    it('reports no drift for an untouched table declaring SeedCapacity, against a pre-fix baseline', async () => {
+      const seeded = structuredClone(RECORD);
+      const write = seeded['WriteProvisionedThroughputSettings'] as Record<string, Record<string, unknown>>;
+      write['WriteCapacityAutoScalingSettings'] = { ...WRITE_AUTOSCALING, SeedCapacity: 1 };
+      for (const gsi of seeded['GlobalSecondaryIndexes'] as Array<Record<string, unknown>>) {
+        gsi['WriteProvisionedThroughputSettings'] = {
+          WriteCapacityAutoScalingSettings: { ...WRITE_AUTOSCALING, SeedCapacity: 1 },
+        };
+      }
+      serve();
+      const live = (await provider.readCurrentState(TABLE, 'T', TYPE, seeded)) as Record<
+        string,
+        unknown
+      >;
+      const pair = await provider.canonicalizeDriftPair(TYPE, preFixBaseline(live), live, seeded);
+      expect(
+        calculateResourceDrift(pair.baseline, pair.aws, {
+          ignorePaths: provider.getDriftUnknownPaths(TYPE, seeded),
+          unorderedPaths: provider.getDriftUnorderedPaths(TYPE),
+          unionWalkObjects: true,
+          resourceType: TYPE,
+        })
+      ).toEqual([]);
+    });
   });
 });

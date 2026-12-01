@@ -409,7 +409,9 @@ assert_no_drift() { # usage: assert_no_drift <phase>
   echo "    $1: no drift"
 }
 # Both changes reported, each against the template's value: the replica list
-# (the index override, 2 -> 3) and the write maximum (2 -> 4).
+# (the index override, 2 -> 3: only the raised entry reads 3) and the write
+# maximum (2 -> 4).
+INDEX_OVERRIDE_RAISED="{\"IndexName\":\"${INDEX}\",\"ReadProvisionedThroughputSettings\":{\"ReadCapacityUnits\":3}}"
 assert_capacity_drift() { # usage: assert_capacity_drift <phase>
   run_drift
   if [ "${DRIFT_RC}" != "1" ]; then
@@ -418,7 +420,17 @@ assert_capacity_drift() { # usage: assert_capacity_drift <phase>
     exit 1
   fi
   local marker
-  for marker in "- Replicas: [" "- WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.MaxCapacity: 2" "+ WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.MaxCapacity: 4"; do
+  if ! grep -F -- '+ Replicas: [' "${DRIFT_LOG}" | grep -qF -- "${INDEX_OVERRIDE_RAISED}"; then
+    echo "FAIL (go-to-k/cdkd#7462): $1: the reported live Replicas do not carry the raised index override ${INDEX_OVERRIDE_RAISED}" >&2
+    cat "${DRIFT_LOG}" >&2
+    exit 1
+  fi
+  if grep -F -- '- Replicas: [' "${DRIFT_LOG}" | grep -qF -- "${INDEX_OVERRIDE_RAISED}"; then
+    echo "FAIL (go-to-k/cdkd#7462): $1: the baseline side of Replicas already carries the raised override — the report does not show the 2 -> 3 change" >&2
+    cat "${DRIFT_LOG}" >&2
+    exit 1
+  fi
+  for marker in "- WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.MaxCapacity: 2" "+ WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.MaxCapacity: 4"; do
     if ! grep -qF -- "${marker}" "${DRIFT_LOG}"; then
       echo "FAIL (go-to-k/cdkd#7462): $1: cdkd drift did not report '${marker}'" >&2
       cat "${DRIFT_LOG}" >&2
@@ -431,8 +443,10 @@ wait_table_active() {
   local s=""
   for _ in $(seq 1 90); do
     s="$(aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" \
-      --query '[Table.TableStatus, Table.Replicas[0].ReplicaStatus]' --output text)" || return 1
-    [ "${s}" = "ACTIVE	ACTIVE" ] && return 0
+      --query '[Table.TableStatus, length(Table.Replicas), length(Table.Replicas[?ReplicaStatus!=`ACTIVE`])]' \
+      --output text)" || return 1
+    # The table and EVERY replica ACTIVE (and the replica list not empty).
+    [ "${s}" = "ACTIVE	1	0" ] && return 0
     sleep 10
   done
   echo "FAIL: table ${TABLE} did not return to ACTIVE (last: ${s})" >&2
@@ -485,9 +499,9 @@ jq --arg name "${TABLE}" '(.resources[] | select(.resourceType == "AWS::DynamoDB
   "${STATE_FILE}" >"${STATE_FILE}.legacy"
 # Guard: the rewrite must have produced the legacy shape (a vacuous jq path
 # would leave the current baseline and pass this phase without the heal).
-LEGACY_SHAPE="$(jq -c --arg name "${TABLE}" '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $name) | .observedProperties | [has("BillingMode"), .WriteProvisionedThroughputSettings, ([.Replicas[] | has("ReadProvisionedThroughputSettings")] | any)]]' "${STATE_FILE}.legacy")"
-if [ "${LEGACY_SHAPE}" != '[[false,{},false]]' ]; then
-  echo "FAIL: the legacy-baseline rewrite produced ${LEGACY_SHAPE}, expected [[false,{},false]]" >&2
+LEGACY_SHAPE="$(jq -c --arg name "${TABLE}" '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $name) | .observedProperties | [has("BillingMode"), .WriteProvisionedThroughputSettings, ([.Replicas[] | has("ReadProvisionedThroughputSettings")] | any), ([.GlobalSecondaryIndexes[] | has("WriteProvisionedThroughputSettings")] | any)]]' "${STATE_FILE}.legacy")"
+if [ "${LEGACY_SHAPE}" != '[[false,{},false,false]]' ]; then
+  echo "FAIL: the legacy-baseline rewrite produced ${LEGACY_SHAPE}, expected [[false,{},false,false]]" >&2
   exit 1
 fi
 aws s3 cp "${STATE_FILE}.legacy" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null

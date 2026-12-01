@@ -745,7 +745,7 @@ export async function readCurrentState(
             };
           }
         }
-        if (billingMode !== 'PROVISIONED') {
+        if (readUnlessReported(billingMode, 'PROVISIONED')) {
           // On-demand ceilings split the same write-here / read-on-the-
           // replica way. A CLEARED ceiling reads back as ABSENCE, never as
           // the `-1` reset sentinel (live-verified, #1423 / #1434), so an
@@ -877,7 +877,7 @@ export async function readCurrentState(
     }
     if (
       properties?.[TABLE_READ_PROVISIONED_KEY] !== undefined &&
-      billingMode !== 'PAY_PER_REQUEST' &&
+      provisioned &&
       table.ProvisionedThroughput?.ReadCapacityUnits !== undefined
     ) {
       result[TABLE_READ_PROVISIONED_KEY] = {
