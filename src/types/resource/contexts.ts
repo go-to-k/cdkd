@@ -519,6 +519,22 @@ export interface UpdateContext extends SecretMaskingContext {
   unsettledProperties?: ReadonlySet<string> | undefined;
 
   /**
+   * go-to-k/cdkd#7538: the `observedProperties` of the record this
+   * TEMPLATE-path update starts from, verbatim: what AWS held after the last
+   * deploy that record committed. A failed update does not refresh it, so
+   * beside {@link unsettledProperties} it is the pre-deploy value of a key
+   * the failed attempt changed. Not {@link restoredObservedProperties}
+   * (a rollback's restored record). Set ONLY by the deploy's in-place UPDATE,
+   * only with {@link unsettledProperties}, and only when the record has a
+   * snapshot. A provider converging an unsettled key the template does not
+   * declare reads it (`AWS::Kinesis::Stream`'s `RetentionPeriodHours`). It is
+   * persisted state: validate each value taken, as for the restored one.
+   * A key a SUCCESSFUL update left unsettled (still changing at AWS) has a
+   * post-update reading here, not a pre-deploy one: still a real reading.
+   */
+  currentRecordObservedProperties?: Readonly<Record<string, unknown>> | undefined;
+
+  /**
    * go-to-k/cdkd#6824: top-level NAMES (never values) whose previous side is a
    * `{{resolve:...}}` reference the template still spells the same way, at
    * the very secret version the record attests AWS was last sent. Decided by

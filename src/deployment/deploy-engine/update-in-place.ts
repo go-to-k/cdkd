@@ -48,7 +48,7 @@ import { type ResourceState, hasUnverifiableParameterRefusal } from '../../types
 import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { recordedTypedPayloadLeavesOf } from '../../provisioning/custom-resource-payload-types.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
-import { unsettledMarkSinks } from './update-in-place/unsettled-marks.js';
+import { unsettledMarkSinks, unsettledObservedContext } from './update-in-place/unsettled-marks.js';
 import { updatePolicyContext } from './update-policy.js';
 import { acceptedCreateOnlyDropsField, secretNamedAttributesField } from './record-shape.js';
 import { cachedCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
@@ -485,6 +485,7 @@ export async function updateInPlace(
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
               ...unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled }),
+              ...unsettledObservedContext(unsettled, currentResource), // #7538
               ...(unsettledItems.size > 0 && { unsettledItems }),
               ...(unchangedWriteOnlySecrets !== undefined && {
                 unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,
