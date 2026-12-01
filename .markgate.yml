@@ -1,6 +1,6 @@
 # markgate configuration — https://github.com/go-to-k/markgate
 #
-# TWO gates back a mechanical merge condition for this repo.
+# THREE gates back a mechanical merge condition for this repo.
 #
 # A marker-backed gate exists only under the rule in
 # `.claude/rules/hooks.md`: it may block when the harm completes at the moment
@@ -10,7 +10,8 @@
 # A state-schema bump is the FIRST case: the migration runs against state
 # documents that live in USERS' S3 buckets, one write upgrades them in place,
 # and nothing the maintainer can do afterwards puts them back — which is why
-# `integ-schema-migration` is here too.
+# `integ-schema-migration` is here too. `tla-sync` meets neither clause: it is
+# a maintainer-approved exception to that rule, recorded in hooks.md's roster.
 #
 # Gates:
 #   integ-destroy  — real-AWS deploy + destroy with zero orphan
@@ -39,6 +40,15 @@
 #                    in .claude/hooks/integ-schema-migration-gate.sh
 #                    blocks `gh pr merge` on a stale marker, and only for
 #                    a PR whose diff really changes the version constant.
+#   tla-sync       — an LLM sync review of the TLA+ models in specs/tla/
+#                    against the code they cite. Trace validation (CI) checks
+#                    the code paths its harness drives; this covers what it
+#                    cannot: paths the harness never runs, S3 calls or
+#                    protocol steps outside the recorded vocabulary, and a
+#                    model's abstraction or invariants going stale against
+#                    the code's intent. Set ONLY by the `tla-sync` skill on a
+#                    PASS verdict. `.claude/hooks/tla-sync-gate.sh` blocks
+#                    `gh pr merge` on a stale marker.
 #
 # `check`, `docs`, `verify-pr`, `pr-review`, `integ-broad` and `integ-local`
 # were removed. `/check`, `/check-docs`, `/verify-pr`
@@ -221,3 +231,44 @@ gates:
       - "src/types/state.ts"
       # The state-shape interfaces moved to the sibling directory (#5835).
       - "src/types/state/**"
+
+  tla-sync:
+    # `hash: diff` + `base: origin/main` for integ-destroy's reason: a cited
+    # file changed by ANOTHER PR already passed this gate there, so only this
+    # branch's own delta needs a fresh review. No TTL: the models and the code
+    # are both in this repo, so nothing drifts while neither changes.
+    hash: diff
+    base: origin/main
+    # Every file a model cites (each .tla header's "Cited files" block) plus
+    # the models themselves. tests/unit/scripts/tla-sync-scope.test.ts checks
+    # every cited file is matched here, so a new citation cannot fall outside.
+    include:
+      - "specs/tla/**"
+      - "docs/provider-rules.md"
+      - "src/cli/commands/deploy/helpers.ts"
+      - "src/cli/commands/rollback/replay.ts"
+      - "src/deployment/dag-executor.ts"
+      - "src/deployment/deploy-engine/create.ts"
+      - "src/deployment/deploy-engine/deploy-flow.ts"
+      - "src/deployment/deploy-engine/deploy-flow/journal-at-start.ts"
+      - "src/deployment/deploy-engine/deploy-flow/success-settle.ts"
+      - "src/deployment/deploy-engine/execute.ts"
+      - "src/deployment/deploy-engine/execute/force-quit-flush.ts"
+      - "src/deployment/deploy-engine/execute/provision-node.ts"
+      - "src/deployment/deploy-engine/execute/rollback-after-failure.ts"
+      - "src/deployment/deploy-engine/rollback/journal-write.ts"
+      - "src/deployment/deploy-engine/rollback/settle.ts"
+      - "src/deployment/force-quit-journal.ts"
+      - "src/deployment/generated-name-guard.ts"
+      - "src/deployment/prior-attempt-scope.ts"
+      - "src/deployment/rollback-executor/plan/classify.ts"
+      - "src/deployment/rollback-executor/plan/failed-ops.ts"
+      - "src/provisioning/created-resource-sink.ts"
+      - "src/provisioning/providers/create-token-ledger.ts"
+      - "src/state/create-token-ledger.ts"
+      - "src/state/lock-manager.ts"
+      - "src/state/lock-manager/**"
+      - "src/state/s3-state-backend/rollback-journal.ts"
+      - "src/state/s3-state-backend/state-record.ts"
+      - "tests/unit/state/_conditional-s3.ts"
+      - "tests/unit/state/lock-trace.test.ts"

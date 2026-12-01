@@ -69,9 +69,9 @@
 # verdict, so it is kept as coverage rather than as an explanation of anything.
 #
 # THE VACUITY FLOORS ARE SHALLOW, and that is worth stating rather than
-# discovering. They are calibrated to the table: two gates, so "the table was
+# discovering. They are calibrated to the table: three gates, so "the table was
 # read", "a hook was observed verifying" and "gates compared for rc-2 ordering"
-# are floored at 2. They catch a total breakage and one gate dropping out, and
+# are floored at 3. They catch a total breakage and one gate dropping out, and
 # nothing subtler. Fence 2's CANDIDATE floor counts hooks parsed out of
 # settings.json rather than markgate callers -- keep it calibrated to the
 # registered roster. Raise all of them when a gate is added.
@@ -170,6 +170,7 @@ export PATH="$SHIM:$PATH"
 TABLE="
 integ-destroy-gate|integ-destroy|prmerge-destroy
 integ-schema-migration-gate|integ-schema-migration|prmerge-schema
+tla-sync-gate|tla-sync|prmerge-tla
 "
 
 # Hooks that reference markgate but verify nothing, with the reason. Fence 2
@@ -267,7 +268,7 @@ while IFS='|' read -r hook gates key; do
   fi
 done <<< "$(printf '%s' "$TABLE" | sed '/^$/d')"
 
-if [ "$declared" -lt 2 ]; then
+if [ "$declared" -lt 3 ]; then
   ng "fence 3: the table declares only $declared hooks; it is not being read, so fences 1 and 2 mean nothing"
 elif [ -n "$unreached" ]; then
   ng "fence 3: these hooks never reached their markgate call, so nothing below asserts anything about them:$(printf '%b' "$unreached")\n    Usually the gate scope-checks the PR diff first -- give its probe an in-scope file in scope_env_for()."
@@ -383,7 +384,7 @@ done
 
 observed_count=0
 for _o in $observed; do observed_count=$((observed_count + 1)); done
-if [ "$observed_count" -lt 2 ]; then
+if [ "$observed_count" -lt 3 ]; then
   ng "fence 2: only $observed_count hooks were observed verifying a marker; the drive harness is not reaching them, so this comparison is vacuous"
 elif [ -z "$missing_from_table$stale_in_table$mentions_markgate" ]; then
   ok "fence 2: the table and the $observed_count observed markgate callers agree in both directions"
@@ -414,7 +415,7 @@ fi
 # that can catch this one.
 order_bad=""
 order_checked=0
-for gate_file in integ-destroy-gate integ-schema-migration-gate; do
+for gate_file in integ-destroy-gate integ-schema-migration-gate tla-sync-gate; do
   src="$HOOKS_DIR/$gate_file.sh"
   [ -f "$src" ] || { order_bad="$order_bad\n    - $gate_file.sh not found"; continue; }
   rc2_line=$(grep -n '^if \[ "\$status" -eq 2 \]; then' "$src" | head -1 | cut -d: -f1)
@@ -433,7 +434,7 @@ for gate_file in integ-destroy-gate integ-schema-migration-gate; do
   fi
 done
 
-if [ "$order_checked" -lt 2 ]; then
+if [ "$order_checked" -lt 3 ]; then
   ng "fence 4: only $order_checked of the markgate-backed gates were actually compared, so this assertion is vacuous:$(printf '%b' "$order_bad")"
 elif [ -n "$order_bad" ]; then
   ng "fence 4: a gate handles markgate rc-2 after its alias refusal:$(printf '%b' "$order_bad")"

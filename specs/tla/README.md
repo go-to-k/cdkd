@@ -1,0 +1,107 @@
+# TLA+ models of cdkd
+
+Three models of the parts of cdkd where concurrency, crashes or interleavings
+decide correctness, checked with TLC. Each model's header carries its code
+map (every action cites the `file:line` it models), its "Cited files" list and
+its modelling assumptions; this page is the index.
+
+| Model | Covers | Found |
+| --- | --- | --- |
+| `lock/CdkdLock.tla` | The S3 lease lock (acquire, expired-lock takeover, renewal, release, `cdkd force-unlock`) and the deploy's conditional `state.json` saves | #7523 |
+| `journal/CdkdJournal.tla` | `state.json`, the rollback journal and the create-token ledger against AWS, with `kill -9` between any two steps; `cdkd rollback`'s replay | #7524 |
+| `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 |
+
+## Running
+
+```bash
+specs/tla/run.sh ci            # every config whose invariants hold on main (CI runs this)
+specs/tla/run.sh bugs          # every bug-reproducing / assumption config: each must still FAIL
+specs/tla/run.sh one lock/A    # one config, TLC output as-is
+specs/tla/run.sh trace <dir>   # TLC over recorded lock traces (see below)
+```
+
+`run.sh` downloads `tla2tools.jar` v1.7.4 into `specs/tla/.tools/` and
+verifies its sha256. It uses `$TLA_JAVA`, else a working `java`, else Docker
+(`eclipse-temurin:21-jre`). `run.sh ci` takes under a minute.
+
+## Configs
+
+CI runs every config in `CI_CONFIGS` (`run.sh`); a red one means the code or
+the model changed so that an invariant that held on main no longer does.
+
+| Config | Constants that matter | Invariants | Verdict on main |
+| --- | --- | --- | --- |
+| `lock/A` | timely renewal, retry present, no force-unlock | MutualExclusion, NoLostUpdate | holds (CI) |
+| `lock/B` | renewals starve past the TTL, retry present | NoLostUpdate | **violated: #7523** |
+| `lock/C` | renewals starve, retry removed | NoLostUpdate | holds (CI) — the #7523 fix direction |
+| `lock/D` | one force-unlock, retry present | NoLostUpdate | **violated: #7523** |
+| `lock/E` | one force-unlock, retry removed | NoLostUpdate | holds (CI) — the #7523 fix direction |
+| `journal/P1w`, `P3`, `P3b` | write-ahead ledger; crashes; failing journal delete | NoUntrackedOrphan, PopOnce | holds (CI) |
+| `journal/P2`, `P2d` | a crash / a failing delete between the success save and the journal delete | NoStaleReplay | **violated: #7524** |
+| `journal/P4` | same | NoStaleJournal | **violated: #7524** |
+| `journal/P1` | `WriteAhead = FALSE` (a create with no ledger intent) | NoUntrackedOrphan | violated: assumption config — a `kill -9` between a create and its save leaves the resource untracked unless a ledger intent covers it, which is the gap the create-token ledger narrows for token types |
+| `dag/S1`, `S2`, `S4`, `S6`, `S8`, `D1`, `D2`, `L1`, `L2` | chain and diamond graphs, concurrency 1-3, the force-quit budget exit | DepsBeforeStart, ConcurrencyBound, SaveMonotone, NoDispatchAfterFailure, NoLostResource, Termination | holds (CI) |
+| `dag/S3` | `Window = TRUE` (awaits between recording a create and `completedOperations.push`) | NoLostResource | **violated: #7525** |
+| `dag/S9` | same | NoLostLearnedResource | **violated: #7525** (the narrower failed-create case) |
+| `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
+| `dag/S5` | `PostFail = TRUE` (a node fails after `completedOperations.push`) | NoDispatchAfterFailure | violated: `dag-executor.ts`'s header says "no new dispatch after first failure", but dispatch is gated only on `cancelled()`, which this path does not set |
+
+**When a fix merges**, move its configs from `BUG_CONFIGS` to `CI_CONFIGS` in
+`run.sh` (after changing the model's constants or actions to the fixed
+behavior) so the fix stays fenced.
+
+## Trace validation (lock model)
+
+Model checking proves the model; trace validation checks that the code is a
+model of it. Method: Cirstea, Kuppe, Merz et al., "Validating Traces of
+Distributed Programs Against TLA+ Specifications" (2024).
+
+1. `tests/unit/state/_conditional-s3.ts` is an in-memory S3 with conditional
+   writes (`If-Match` / `If-None-Match` on PutObject and DeleteObject, one
+   ETag counter, 412 `PreconditionFailed` / 404 `NoSuchKey` shaped as the SDK
+   throws them). Every call on `lock.json` / `state.json` parks at a gate and
+   is recorded when applied as `{proc, obj, op, cond, condEtag, outcome, etag,
+   exp, existed, t}` — at the S3 boundary, no production-code instrumentation.
+2. `tests/unit/state/lock-trace.test.ts` runs two real deploy flows
+   (`acquireLockWithRetry`, `getState`, two `persistStateAfterOutputFailure`
+   saves, `releaseLock`) and on some seeds a real `forceReleaseLock`. A seeded
+   scheduler picks which parked call S3 applies, when the fake clock advances
+   (renewal timers, retry sleeps, lease expiry) and which renewals fail with a
+   transient 503. 50 seeds; the test asserts the seeds reach an expired-lock
+   takeover, a force-unlock of a live lock, a lost renewal, a 412 save and its
+   retry, and a refused release. With `CDKD_TLA_TRACE_DIR` it writes each
+   trace (`traces/seed-N.ndjson`) and `TraceData.tla`.
+3. `lock/CdkdLockTrace.tla` instantiates CdkdLock and consumes one event per
+   step, requiring the matching CdkdLock action with the condition the code
+   sent and the outcome S3 gave. An unexplained event leaves no successor,
+   which TLC reports as a deadlock. Constants in `CdkdLockTrace.cfg` mirror
+   the harness (TTL 6000 ms, two saves, `RetryOnMismatch = TRUE`).
+
+CI (`ci.yml`, job `tla-models`) runs steps 2 and 3 on every PR.
+
+The first run of the check corrected the model, not the code: CdkdLock
+stamped a takeover's deadline at its PUT, while `acquire.ts` reads the clock
+once per attempt and reuses that body for the PUT after deleting the expired
+lock — so a takeover's lease is short by the takeover's own latency. The
+model now carries that reading (`stamp`, assumption L2).
+
+**The model and trace check describe main as it is, including #7523's
+retry.** When the #7523 fix merges, the retry PUT (`RetrySave`) disappears or
+becomes conditional on the body: update CdkdLock's retry actions,
+`RetryOnMismatch` in `CdkdLockTrace.cfg`, and the harness's coverage
+expectation `stateRetrySaved`, or this check goes red.
+
+Extending to the journal and DAG models: the same shape applies — record the
+S3 calls on `rollback-journal.json` / `create-tokens.json` and the provider
+calls at their boundaries, and write a `*Trace.tla` mapping each event to the
+model's action.
+
+## Keeping models and code in sync
+
+Trace validation only sees the paths its harness drives. The `tla-sync`
+markgate gate (`.markgate.yml`) covers the rest: a branch that changes a file
+any model cites (or a model) cannot merge until the `tla-sync` skill
+(`.claude/skills/tla-sync/SKILL.md`) reviews the change against the models and
+sets the marker. `.claude/hooks/tla-sync-gate.sh` enforces it;
+`tests/unit/scripts/tla-sync-scope.test.ts` keeps the gate's scope covering
+every cited file.

@@ -577,7 +577,7 @@ exercised_count=$(printf '%s' "$exercised_list" | wc -w | tr -d ' ')
 # `pull_request` rule means every change arrives through a PR (squash-only, no
 # bypass actors) -- so `git push origin main` is refused outright and both hooks
 # were duplicating the server rather than adding to it.
-EXPECTED_EXERCISED="bughunt-clean-gate dirty-path-restore-gate integ-destroy-gate integ-schema-migration-gate post-merge-orphan-push-gate"
+EXPECTED_EXERCISED="bughunt-clean-gate dirty-path-restore-gate integ-destroy-gate integ-schema-migration-gate post-merge-orphan-push-gate tla-sync-gate"
 missing=""
 for want in $EXPECTED_EXERCISED; do
   case " $exercised_list " in *" $want "*) ;; *) missing="$missing $want" ;; esac
