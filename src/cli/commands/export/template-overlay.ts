@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { displayIdent, displaySafe, truncateCodePoints } from '../../../utils/display-safe.js';
 import { type Tag as CfnTag } from '@aws-sdk/client-cloudformation';
 import { getLogger } from '../../../utils/logger.js';
@@ -117,7 +118,8 @@ export function filterTemplateForImport(
   // modify or add [Outputs]". This applies even to Outputs that only
   // reference imported resources. Strip them entirely here; phase 2
   // UPDATE re-submits the full synth template and restores Outputs
-  // along with the non-importable resources.
+  // along with the non-importable resources (it runs for them alone too:
+  // `phase2UpdateNeeded`).
   delete result['Outputs'];
 
   return result;
@@ -618,6 +620,35 @@ export function applyImportOverlayForPhase2(
     }
   }
   return result;
+}
+
+/**
+ * Whether a stack needs the phase-2 UPDATE (go-to-k/cdkd#7436): any
+ * difference between what phase 1 submits and the full template. Besides the
+ * resources phase 2 creates, phase 1 leaves out the `Outputs`, the
+ * `AWS::CDK::Metadata` resource, the intrinsics it substituted and the
+ * `DependsOn` entries it dropped, and adds `DeletionPolicy: Delete`; without
+ * the UPDATE, CloudFormation keeps that template, with no outputs or exports.
+ * `adoptedRows` are the nested-stack rows Phase 1B adds back, the same object
+ * in both templates. Equal templates skip it: CloudFormation refuses a change
+ * set with no changes.
+ */
+export function phase2UpdateNeeded(args: {
+  template: Record<string, unknown>;
+  phase1Imports: ImportPlanEntry[];
+  records: Record<string, unknown>;
+  phase2Count: number;
+  adoptedRows?: readonly string[];
+}): boolean {
+  if (args.phase2Count > 0) return true;
+  const imported = filterTemplateForImport(args.template, args.phase1Imports, false, args.records);
+  injectDeletionPolicyForImport(imported);
+  const full = applyImportOverlayForPhase2(args.template, args.phase1Imports);
+  const resources = full['Resources'];
+  if (resources && typeof resources === 'object') {
+    for (const id of args.adoptedRows ?? []) delete (resources as Record<string, unknown>)[id];
+  }
+  return !isDeepStrictEqual(imported, full);
 }
 
 /**

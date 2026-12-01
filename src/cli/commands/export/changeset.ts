@@ -557,6 +557,9 @@ export async function fetchCfnStackTemplate(
   return resp.TemplateBody;
 }
 
+/** CloudFormation's `StatusReason` for a change set with no changes. */
+const NO_CHANGES_REASON = /didn't contain changes|No updates are to be performed/;
+
 /**
  * Phase 2 of the 2-phase migration: a CFn UPDATE changeset that ADDs the
  * non-importable resources (`Custom::*`) to the just-created stack. CFn
@@ -633,6 +636,12 @@ export async function executeUpdateChangeSet(
         await cfnClient
           .send(new DeleteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName }))
           .catch(() => {});
+        // go-to-k/cdkd#7436: the stack already holds this template (phase 2
+        // also runs with nothing to create). The CDK CLI treats it the same.
+        if (NO_CHANGES_REASON.test(reason)) {
+          logger.info('The stack already matches the template; nothing to update.');
+          return;
+        }
         // As on the IMPORT side: the reason can quote a recorded value back.
         throw new Error(`UPDATE changeset FAILED: ${displayAwsMessage(reason)}`);
       } catch (innerErr) {

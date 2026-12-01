@@ -114,8 +114,8 @@ IMPORT changeset requires each of them.
   [Property references to phase-2 resources](#property-references-to-phase-2-resources).
 - **`DeletionPolicy: Delete` is added to each resource that has no
   `DeletionPolicy`.** An IMPORT requires one on every resource. `Delete` is
-  what CloudFormation applies by default, so the addition does not show up in
-  `cdk diff`.
+  what CloudFormation applies by default. Phase 2 submits the template without
+  it, so `cdk diff` after the export does not list it.
 - **An identifier property is overwritten when the template's literal value
   differs from the real one.** CloudFormation rejects a template whose
   identifier does not match the resource. This is the case described under
@@ -123,6 +123,12 @@ IMPORT changeset requires each of them.
 
 cdkd leaves an identifier property alone when the template omits it, or sets
 it with `Ref` or `Fn::GetAtt`.
+
+Phase 2 then submits the synthesized template as an UPDATE changeset, which
+undoes these changes and creates the `AWS::CDK::Metadata` resource phase 1
+does not import. It runs for a stack with nothing for phase 2 to create too,
+so the CloudFormation stack ends with the template's outputs and exports. It
+is skipped only when phase 1 already submitted the whole template.
 
 ### Property references to phase-2 resources
 

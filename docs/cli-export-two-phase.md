@@ -43,7 +43,7 @@ An asset already there is skipped.
 | Phase 2 creates a Custom Resource, and the stack has assets | Publishes them after the confirmation, before phase 1. |
 | The publish fails, for example no CDK bootstrap in the region | Stops before phase 1 and names each asset and its location. |
 | A bucket is missing or belongs to another account | Stops before any upload. |
-| Phase 2 only re-creates IAM, queue or topic policies, or no phase 2, no assets, `--template` | Publishes nothing and makes no extra call. |
+| Phase 2 creates no Custom Resource (it re-creates policies or only restores outputs), no assets, `--template` | Publishes nothing and makes no extra call. |
 
 A stack synthesized with `LegacyStackSynthesizer` publishes nothing here: its
 template's asset parameters already name the bucket cdkd published to.

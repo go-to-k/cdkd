@@ -60,6 +60,7 @@ import {
   injectDeletionPolicyForImport,
   injectRetainAndRewriteTemplateUrl,
   nestedRowWithPhase1References,
+  phase2UpdateNeeded,
   withoutDependsOnOutside,
 } from './template-overlay.js';
 import type {
@@ -111,6 +112,21 @@ export interface PerStackPlan {
   phase2Creates: Phase2CreateEntry[];
   recreateBeforePhase2: RecreateBeforePhase2Entry[];
   nestedStackRows: NestedStackRow[];
+}
+
+/**
+ * Whether a stack of the tree runs phase 2 (go-to-k/cdkd#7436): resources to
+ * create, or anything its Phase 1A / 1B templates leave out. Shared with the
+ * failure messages, so a stack is told to run phase 2 exactly when it would.
+ */
+export function stackNeedsPhase2(plan: PerStackPlan): boolean {
+  return phase2UpdateNeeded({
+    template: plan.template,
+    phase1Imports: plan.phase1Imports,
+    records: plan.state.resources,
+    phase2Count: plan.phase2Creates.length + plan.recreateBeforePhase2.length,
+    adoptedRows: plan.nestedStackRows.map((r) => r.logicalId),
+  });
 }
 
 /**
@@ -600,8 +616,9 @@ export async function runPerStackImportPhases(
       }
     }
 
-    const stackPhase2Count = plan.phase2Creates.length + plan.recreateBeforePhase2.length;
-    if (stackPhase2Count > 0) {
+    // go-to-k/cdkd#7436: also with nothing to create, for the `Outputs` and
+    // the rest of what Phase 1A / 1B leave out of the template.
+    if (stackNeedsPhase2(plan)) {
       // Phase-2 template must include the nested-stack rows we
       // injected (so CFn does not try to remove them) AND must apply
       // the same conditional `ResourceIdentifier` overlay as phase-1
@@ -660,7 +677,7 @@ export async function runPerStackImportPhases(
       logger.info(
         `  ✓ Phase 2: stack ${quotedOrNotShown(plan.cfnName)} updated ` +
           `(${plan.phase2Creates.length} non-importable CREATE, ` +
-          `${plan.recreateBeforePhase2.length} re-CREATE).`
+          `${plan.recreateBeforePhase2.length} re-CREATE, Outputs and the full template applied).`
       );
     }
 

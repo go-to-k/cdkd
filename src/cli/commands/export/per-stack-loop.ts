@@ -47,7 +47,11 @@ import {
   resumePreDeleteBlock,
 } from './pre-delete.js';
 import { assertCfnStackAbsent, awsStackNameArg, confirmPrompt } from './command-helpers.js';
-import { type PerStackPlan, runPerStackImportPhases } from './per-stack-phases.js';
+import {
+  type PerStackPlan,
+  runPerStackImportPhases,
+  stackNeedsPhase2,
+} from './per-stack-phases.js';
 import { exportedStackTagsByStack, refuseFlipTagBudget } from './exported-stack-tags.js';
 
 /**
@@ -635,8 +639,9 @@ export async function runPerStackImportLoop(args: {
               }\n`;
       if (failed === 'phase1' && completed.length === 0) return refusal.trimEnd();
       // Only the steps stack i still needs (go-to-k/cdkd#3988): a stack with
-      // no phase-2 work is not told to run one.
-      const hasPhase2 = plan.phase2Creates.length + plan.recreateBeforePhase2.length > 0;
+      // no phase-2 work is not told to run one (go-to-k/cdkd#7436: Outputs alone
+      // are phase-2 work).
+      const hasPhase2 = stackNeedsPhase2(plan);
       const steps = [
         ...(failed === 'phase1' ? ['IMPORT'] : []),
         ...(failed === 'imported' && plan.nestedStackRows.length > 0
