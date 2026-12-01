@@ -171,6 +171,12 @@ export interface ImportTask {
   overrideFromCloudFormation?: boolean;
   /** CloudFormation's deployed `Properties` for this logical id, when read (go-to-k/cdkd#6841). */
   cloudFormationDeployedProperties?: Record<string, unknown> | undefined;
+  /**
+   * `override` may spell a secret: a deployed-only row whose deployed
+   * properties read one (go-to-k/cdkd#7422), so the provider's lines and
+   * AWS's error text print it masked.
+   */
+  overrideReadsSecret?: boolean;
 }
 
 /** Per-filter counts from {@link mergeCfnDerivedOverrides}. */

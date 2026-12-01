@@ -6,7 +6,13 @@ import {
   type CloudFormationClient,
 } from '@aws-sdk/client-cloudformation';
 import { parseCfnTemplate } from '../../yaml-cfn.js';
-import { cfnFailureText } from '../retire-cfn-stack.js';
+import { cfnFailureText, NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
+import {
+  type NoEchoPositionSources,
+  readsNoEchoSource,
+} from '../../../deployment/secret-redaction.js';
+import { isCustomResourceType } from '../../../deployment/secret-redaction/secret-attribute-keys.js';
+import { noEchoParameterNamesOf } from '../../../deployment/deploy-engine/noecho.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
@@ -254,16 +260,6 @@ function subTargets(text: string, localVariables: ReadonlySet<string>, out: Set<
   }
 }
 
-/**
- * The `Ref` / `Fn::GetAtt` / `Fn::Sub` targets a value names (a parameter, a
- * resource or a pseudo parameter), at any depth.
- */
-export function referencedTargets(value: unknown): ReadonlySet<string> {
-  const names = newNames();
-  collectNames(value, names);
-  return names.targets;
-}
-
 function collectNames(value: unknown, out: ReferencedNames): void {
   if (value === null || typeof value !== 'object') return;
   if (Array.isArray(value)) {
@@ -332,9 +328,243 @@ function collectNames(value: unknown, out: ReferencedNames): void {
 }
 
 /**
- * The first path (`A.B.0`) at which `synth` holds a string spelling a dynamic
- * reference while `deployed` holds anything but such a string, or `undefined`.
- * Paths only, never values.
+ * go-to-k/cdkd#7422 / #7431 — what a migration counts as a `NoEcho` source
+ * when it reads a template bag, for {@link readsNoEchoSource}: the `NoEcho`
+ * parameters either template declares, and every attribute a producer could
+ * declare `NoEcho` (go-to-k/cdkd#2449), since a migration reads templates
+ * before any provider has answered:
+ *
+ *  - any attribute of a custom resource (a handler declares its whole `Data`
+ *    `NoEcho`, a fact of its response no template spells);
+ *  - an `Outputs.<Key>` attribute of a nested-stack row (a child output that
+ *    reads a `NoEcho` source);
+ *  - an attribute echoing a property of the same name that itself reads a
+ *    `NoEcho` source (an SSM parameter's `Value`), as the import's positional
+ *    arm declares it.
+ *
+ * Fail-closed: a bag too deep to walk reads as a source.
+ */
+export function migrationNoEchoSources(
+  synthTemplate: CloudFormationTemplate,
+  deployedTemplate: CloudFormationTemplate
+): NoEchoPositionSources {
+  const rows = [section(synthTemplate, 'Resources'), section(deployedTemplate, 'Resources')];
+  const visiting = new Set<string>();
+  // A verdict is final when it is true, or when the walk that produced it was
+  // complete (a cycle cut short below it reads false only on that path).
+  const known = new Map<string, boolean>();
+  let cuts = 0;
+  const sources: NoEchoPositionSources = {
+    parameters: new Set([
+      ...noEchoParameterNamesOf(synthTemplate),
+      ...noEchoParameterNamesOf(deployedTemplate),
+    ]),
+    attributeIsNoEcho: (logicalId, attribute) => {
+      for (const [index, resources] of rows.entries()) {
+        if (!hasOwn(resources, logicalId)) continue;
+        const row = resources[logicalId] as { Type?: unknown; Properties?: unknown } | null;
+        if (row === null || typeof row !== 'object') continue;
+        if (isCustomResourceType(row.Type)) return true;
+        if (row.Type === NESTED_STACK_RESOURCE_TYPE && attribute.startsWith('Outputs.'))
+          return true;
+        const properties = row.Properties;
+        if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) {
+          continue;
+        }
+        if (!hasOwn(properties as Record<string, unknown>, attribute)) continue;
+        // A cycle between rows reads nothing more.
+        // Per template: the other template's row is read too (either declares it).
+        const key = JSON.stringify([index, logicalId, attribute]);
+        const verdict = known.get(key);
+        if (verdict === true) return true;
+        if (verdict === false) continue;
+        if (visiting.has(key)) {
+          cuts++;
+          continue;
+        }
+        const outermost = visiting.size === 0;
+        const cutsBefore = cuts;
+        visiting.add(key);
+        let reads: boolean;
+        try {
+          reads = readsMigrationNoEchoSource(
+            (properties as Record<string, unknown>)[attribute],
+            sources
+          );
+        } finally {
+          visiting.delete(key);
+        }
+        // A false is final when the walk below it cut no cycle short, or
+        // when it is the outermost read (a cut there only re-entered itself).
+        if (reads || outermost || cuts === cutsBefore) known.set(key, reads);
+        if (reads) return true;
+      }
+      return false;
+    },
+  };
+  return sources;
+}
+
+/** {@link readsNoEchoSource}, reading a bag too deep to walk as a source (fail-closed). */
+export function readsMigrationNoEchoSource(node: unknown, sources: NoEchoPositionSources): boolean {
+  try {
+    return readsNoEchoSource(node, sources);
+  } catch {
+    return true;
+  }
+}
+
+function isIntrinsicNode(node: object): boolean {
+  if (Array.isArray(node)) return false;
+  const keys = Object.keys(node);
+  return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
+}
+
+/** What {@link literalStringsOf} adds for a bag too deep to scan: never a JSON spelling. */
+const UNREADABLE = '\u0000unreadable';
+
+/**
+ * The literals a template node holds (each a JSON spelling, so a number and
+ * the string of its digits differ): every string, number or boolean leaf, apart from
+ * the names an intrinsic looks up (a `Ref` target, `Fn::GetAtt` operands, an
+ * `Fn::If` condition) and an `Fn::Sub` string's `${...}` variables. What a
+ * deployed bag could hold a pasted-in secret as.
+ */
+function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0): Set<string> {
+  if (depth > 256) {
+    // Fail-closed: a bag too deep to read holds a literal no other bag does.
+    out.add(UNREADABLE);
+    return out;
+  }
+  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') {
+    // Typed: a numeric PIN is a literal too, and `1234` is not `"1234"`.
+    out.add(JSON.stringify(node));
+    return out;
+  }
+  if (node === null || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) literalStringsOf(item, out, depth + 1);
+    return out;
+  }
+  const record = node as Record<string, unknown>;
+  if (isIntrinsicNode(record)) {
+    const key = Object.keys(record)[0]!;
+    const arg = record[key];
+    if (key === 'Ref' || key === 'Fn::GetAtt') return out;
+    if (key === 'Fn::Sub') {
+      const [text, variables] = Array.isArray(arg) ? arg : [arg, undefined];
+      if (typeof text === 'string') {
+        out.add(JSON.stringify(text.replace(/\$\{[^}!][^}]*\}/g, '${}')));
+      } else literalStringsOf(text, out, depth + 1);
+      literalStringsOf(variables, out, depth + 1);
+      return out;
+    }
+    if (key === 'Fn::If' && Array.isArray(arg)) {
+      literalStringsOf(arg.slice(1), out, depth + 1);
+      return out;
+    }
+    literalStringsOf(arg, out, depth + 1);
+    return out;
+  }
+  for (const value of Object.values(record)) literalStringsOf(value, out, depth + 1);
+  return out;
+}
+
+function count(counts: Map<string, number>, key: string): void {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
+/**
+ * The `NoEcho` sources a template node reads, each a key counted per read: `Ref` / `${X}` of a
+ * `NoEcho` parameter, `Fn::GetAtt` / `${X.Attr}` of a `NoEcho` attribute (a
+ * computed attribute name counts as any). Every `Fn::If` branch counts. A node
+ * too deep to scan adds {@link UNREADABLE} when `failClosed` (the synthesized
+ * side: it may read anything); the deployed side adds nothing, so its depth
+ * never cancels a source the synthesized side reads.
+ */
+function noEchoSourcesOf(
+  node: unknown,
+  sources: NoEchoPositionSources,
+  failClosed: boolean,
+  out: Map<string, number> = new Map(),
+  depth = 0
+): Map<string, number> {
+  if (node === null || typeof node !== 'object') return out;
+  if (depth > 256) {
+    if (failClosed) count(out, UNREADABLE);
+    return out;
+  }
+  const next = (child: unknown): void => {
+    noEchoSourcesOf(child, sources, failClosed, out, depth + 1);
+  };
+  if (Array.isArray(node)) {
+    node.forEach(next);
+    return out;
+  }
+  const record = node as Record<string, unknown>;
+  const attribute = (target: string, name: string): void => {
+    if (sources.attributeIsNoEcho?.(target, name) === true) {
+      count(out, JSON.stringify(['attribute', target, name]));
+    }
+  };
+  const subText = (text: string, locals: ReadonlySet<string>): void => {
+    for (const match of text.matchAll(/\$\{([^}!][^}]*)\}/g)) {
+      const name = match[1]!.trim();
+      if (locals.has(name)) continue;
+      if (sources.parameters.has(name)) count(out, JSON.stringify(['parameter', name]));
+      const dot = name.indexOf('.');
+      if (dot > 0) attribute(name.slice(0, dot), name.slice(dot + 1));
+    }
+  };
+  if (isIntrinsicNode(record)) {
+    const key = Object.keys(record)[0]!;
+    const arg = record[key];
+    if (key === 'Ref') {
+      if (typeof arg === 'string' && sources.parameters.has(arg)) {
+        count(out, JSON.stringify(['parameter', arg]));
+      }
+      return out;
+    }
+    if (key === 'Fn::GetAtt') {
+      const [target, name] =
+        typeof arg === 'string'
+          ? [arg.slice(0, Math.max(arg.indexOf('.'), 0)), arg.slice(arg.indexOf('.') + 1)]
+          : Array.isArray(arg)
+            ? [arg[0], arg[1]]
+            : [undefined, undefined];
+      if (typeof target !== 'string') return out;
+      if (typeof name === 'string') {
+        attribute(target, name);
+        return out;
+      }
+      // A computed attribute name may name any attribute: counted as one,
+      // whatever the target (fail-closed).
+      count(out, JSON.stringify(['attribute', target, '*']));
+      next(name);
+      return out;
+    }
+    if (key === 'Fn::Sub') {
+      const [text, variables] = Array.isArray(arg) ? arg : [arg, undefined];
+      const locals =
+        variables !== null && typeof variables === 'object' && !Array.isArray(variables)
+          ? new Set(Object.keys(variables))
+          : new Set<string>();
+      if (typeof text === 'string') subText(text, locals);
+      else next(text);
+      next(variables);
+      return out;
+    }
+    next(arg);
+    return out;
+  }
+  for (const value of Object.values(record)) next(value);
+  return out;
+}
+
+/**
+ * The first path (`A.B.0`) at which the synthesized bag holds a string
+ * spelling a dynamic reference while the deployed bag holds anything but such
+ * a string, or `undefined`. Paths only, never values.
  */
 function dynamicReferenceDowngradePath(
   synth: unknown,
@@ -354,6 +584,101 @@ function dynamicReferenceDowngradePath(
     const childPath = path ? `${path}.${key}` : key;
     const next = hasOwn(deployedNode, key) ? deployedNode[key] : undefined;
     const found = dynamicReferenceDowngradePath(child, next, childPath);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
+ * go-to-k/cdkd#7431: the first path at which the code reads a `NoEcho` source
+ * the deployed bag does not read there, while the deployed bag there could
+ * hold its value as a literal, or `undefined`. Paths only, never values.
+ *
+ * A deployed literal counts only when the synthesized properties spell it
+ * nowhere (`synthLiterals`): a value the code still spells is no secret the
+ * record would add, so a shifted list element or an edited `Fn::Join` is not
+ * one. A node whose `NoEcho` reads the deployed one reads too (the same
+ * custom-resource attribute, an edited text around it) is never refused.
+ *
+ * Where the code reads a new source, the deployed side is compared:
+ *  - as a whole, for an intrinsic, a list (an index may have shifted) or a
+ *    node of another kind;
+ *  - key by key for two objects: a key both spell is walked, and one only the
+ *    synthesized side spells (a renamed key, or a value the code added) is
+ *    judged against the deployed keys the code no longer spells. A deleted
+ *    literal key beside an added read cannot be told from a rename, so it is
+ *    refused too.
+ */
+function noEchoDowngradePath(
+  synth: unknown,
+  deployed: unknown,
+  path: string,
+  sources: NoEchoPositionSources,
+  synthLiterals: ReadonlySet<string>
+): string | undefined {
+  if (synth === null || typeof synth !== 'object' || deployed === undefined) return undefined;
+  const synthSources = noEchoSourcesOf(synth, sources, true);
+  if (synthSources.size === 0) return undefined;
+  const deployedSources = noEchoSourcesOf(deployed, sources, false);
+  // Counted, not a set: the code may read the same source once more, where
+  // the deployed side held a literal.
+  const added = [...synthSources].some(
+    ([source, times]) => times > (deployedSources.get(source) ?? 0)
+  );
+  // A value the code now builds by an intrinsic reading a source, where the
+  // deployed side held plain values: a literal beside the same read there is
+  // no template text around it.
+  const collapsed =
+    synthSources.size > 0 &&
+    isIntrinsicNode(synth) &&
+    (deployed === null || typeof deployed !== 'object' || !isIntrinsicNode(deployed));
+  const newLiteral = (node: unknown): boolean => {
+    const held = literalStringsOf(node);
+    if (held.has(UNREADABLE)) return true;
+    for (const literal of held) if (!synthLiterals.has(literal)) return true;
+    return false;
+  };
+  const here = path || '(the whole bag)';
+  const objects =
+    !Array.isArray(synth) &&
+    !isIntrinsicNode(synth) &&
+    deployed !== null &&
+    typeof deployed === 'object' &&
+    !Array.isArray(deployed) &&
+    !isIntrinsicNode(deployed);
+  if (!objects) {
+    if ((added || collapsed) && newLiteral(deployed)) return here;
+    // Two lists of one length pair element by element too: a literal may sit
+    // where the code now reads a source both lists already read elsewhere.
+    if (Array.isArray(synth) && Array.isArray(deployed) && synth.length === deployed.length) {
+      for (const [index, child] of synth.entries()) {
+        const childPath = path ? `${path}.${index}` : String(index);
+        const found = noEchoDowngradePath(
+          child,
+          deployed[index],
+          childPath,
+          sources,
+          synthLiterals
+        );
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  }
+  const synthNode = synth as Record<string, unknown>;
+  const deployedNode = deployed as Record<string, unknown>;
+  const unmatched = Object.fromEntries(
+    Object.entries(deployedNode).filter(([key]) => !hasOwn(synthNode, key))
+  );
+  for (const [key, child] of Object.entries(synthNode)) {
+    const childPath = path ? `${path}.${key}` : key;
+    if (!hasOwn(deployedNode, key)) {
+      if (noEchoSourcesOf(child, sources, true).size > 0 && newLiteral(unmatched)) {
+        return childPath;
+      }
+      continue;
+    }
+    const found = noEchoDowngradePath(child, deployedNode[key], childPath, sources, synthLiterals);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -397,16 +722,32 @@ export function deployedPropertiesBlocker(
    * Resources only the deployed template declares that the migration adopts
    * too (go-to-k/cdkd#7402): a reference to one resolves from its record.
    */
-  adoptedDeployedOnly: ReadonlySet<string> = new Set()
+  adoptedDeployedOnly: ReadonlySet<string> = new Set(),
+  /** {@link migrationNoEchoSources} of the two templates, built once by a caller looping over rows. */
+  noEchoSources: NoEchoPositionSources = migrationNoEchoSources(synthTemplate, deployedTemplate)
 ): string | undefined {
   // A dynamic reference the code now spells where the deployed template held
   // something else (a literal, typically a secret pasted in before): recording
   // the deployed bag would persist that value, and the import's redaction
   // pairs against the bag it records, which spells no reference there. Keep
   // the synthesized bag, whose reference the redaction does see.
-  const downgraded = dynamicReferenceDowngradePath(synthProperties, deployedProperties, '');
-  if (downgraded !== undefined) {
-    return safeMsg`the synthesized properties hold a dynamic reference at ${downgraded} where the deployed ones do not`;
+  //
+  // go-to-k/cdkd#7431: the same for a value the code now reads from a
+  // `NoEcho` parameter or attribute: the import positions its mask from the
+  // recorded bag, which would hold the deployed literal there.
+  const noEcho = noEchoDowngradePath(
+    synthProperties,
+    deployedProperties,
+    '',
+    noEchoSources,
+    literalStringsOf(synthProperties)
+  );
+  if (noEcho !== undefined) {
+    return safeMsg`the synthesized properties read a NoEcho value at ${noEcho} where the deployed ones hold something else`;
+  }
+  const dynamic = dynamicReferenceDowngradePath(synthProperties, deployedProperties, '');
+  if (dynamic !== undefined) {
+    return safeMsg`the synthesized properties hold a dynamic reference at ${dynamic} where the deployed ones do not`;
   }
 
   const names = newNames();
@@ -533,6 +874,7 @@ export function overlayDeployedProperties(
   adoptedDeployedOnly: ReadonlySet<string> = new Set()
 ): DeployedPropertiesOverlay {
   const deployedResources = section(deployedTemplate, 'Resources');
+  const noEchoSources = migrationNoEchoSources(synthTemplate, deployedTemplate);
   const resources: Record<string, TemplateResource> = {};
   const pending: string[] = [];
   for (const [logicalId, resource] of Object.entries(synthTemplate.Resources)) {
@@ -553,7 +895,8 @@ export function overlayDeployedProperties(
             synthProperties,
             synthTemplate,
             deployedTemplate,
-            adoptedDeployedOnly
+            adoptedDeployedOnly,
+            noEchoSources
           );
     if (blocker !== undefined) {
       logger.warn(

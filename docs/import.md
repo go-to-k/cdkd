@@ -187,9 +187,17 @@ template:
 | They use a condition or mapping your template defines differently | A `Conditions` entry you edited |
 | The resource's type changed | A logical ID now used by another type |
 | Your code spells a dynamic reference where the deployed template held a value | A `{{resolve:secretsmanager:...}}` replacing a pasted-in literal |
+| Your code reads a `NoEcho` parameter or attribute where the deployed template held a literal value | A `Ref` to a `NoEcho` parameter replacing a pasted-in literal |
 
 For such a resource, `cdkd diff` does not show your change. Compare the
 resource in AWS with your template before you rely on the record.
+
+For the `NoEcho` row, cdkd treats every attribute of a custom resource and
+every output of a nested stack as possibly `NoEcho`. A deployed literal your
+template still spells somewhere does not count. A key you deleted, or a list
+element you removed (an IAM policy statement, say), in the same change that adds
+a `NoEcho` read beside it cannot be told apart from a renamed key or a moved
+element, so that resource keeps its synthesized properties too.
 
 A resource your code added after the last deploy has nothing in the deployed
 template, so it records your current properties, as before.
@@ -225,8 +233,11 @@ resolved against your current template (the cases in the table above), when
 its type cannot be imported, or when its import fails. The same applies to one
 whose deployed properties reference such a resource. cdkd then warns before
 the confirmation, naming the resource, its type and its physical id (`***` when
-its name is read from a dynamic reference or a `NoEcho` parameter); a nested
-stack's are warned when that nested stack is written, after the confirmation.
+its name is read from a dynamic reference, a `NoEcho` parameter, or an
+attribute that may be `NoEcho`: any custom resource's attribute or nested
+stack's output, so such a resource's id is masked even when the attribute is
+not secret); a nested stack's are warned when that nested stack is written, after
+the confirmation.
 If you continue, it stays in AWS and neither tool manages it. The last line of
 the run then says how many resources were left that way instead of claiming
 that cdkd manages every resource.

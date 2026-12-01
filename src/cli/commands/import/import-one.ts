@@ -7,6 +7,7 @@ import {
   maskSecretsInText,
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
+import { recordLogOnlyValue } from '../../../deployment/secret-redaction/log-only.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
 import { remedyLogicalId } from '../../../provisioning/import-helpers.js';
@@ -104,6 +105,13 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       } as ResourceState,
     });
   const readBag = printingBagWith(override);
+  if (task.overrideReadsSecret === true && override !== undefined) {
+    // go-to-k/cdkd#7422: the id, and the name an ARN or path ends in, which
+    // is what AWS's error text quotes.
+    recordLogOnlyValue(readBag, override);
+    const tail = override.split(/[:/]/).pop() ?? '';
+    if (tail !== override) recordLogOnlyValue(readBag, tail);
+  }
   try {
     const pseudoResolved = await resolvePseudoParameterIntrinsics(
       resource.Properties ?? {},
