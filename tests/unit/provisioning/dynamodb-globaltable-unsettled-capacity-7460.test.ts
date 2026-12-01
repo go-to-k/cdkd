@@ -633,7 +633,7 @@ describe('GlobalTable provisioned capacity drift (go-to-k/cdkd#7462)', () => {
       mockSend.mock.calls
         .map((c) => c[0])
         .filter((c): c is UpdateTableCommand => c instanceof UpdateTableCommand)
-        .map((c) => c.input as Record<string, unknown>);
+        .map((c) => c.input as unknown as Record<string, unknown>);
 
     // S1: a pre-fix baseline, the table switched to on-demand out of band.
     it('drift --revert of a table switched to on-demand sends the DECLARED capacity with the flip, not 5/5', async () => {
