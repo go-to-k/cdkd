@@ -20,11 +20,8 @@ import type { CfnStackResourceTree } from '../retire-cfn-stack/types.js';
  * plain `cdkd import` registers nothing, so its records keep the legacy
  * absence (or carry a prior record's value, `buildStackState`).
  */
-const migratedStackIds = new Map<string, string>();
-
-function keyOf(stackName: string, region: string): string {
-  return `${region}\u0000${stackName}`;
-}
+// region -> cdkd stack name -> StackId. Nested, so no composite string key.
+const migratedStackIds = new Map<string, Map<string, string>>();
 
 /** Record every stack of `tree` that reported a `StackId`, root first. */
 export function registerMigratedStackIds(
@@ -34,7 +31,12 @@ export function registerMigratedStackIds(
 ): void {
   const walk = (cdkdStackName: string, node: CfnStackResourceTree): void => {
     if (typeof node.stackId === 'string' && node.stackId.length > 0) {
-      migratedStackIds.set(keyOf(cdkdStackName, region), node.stackId);
+      let byStack = migratedStackIds.get(region);
+      if (byStack === undefined) {
+        byStack = new Map();
+        migratedStackIds.set(region, byStack);
+      }
+      byStack.set(cdkdStackName, node.stackId);
     }
     for (const [childLogicalId, child] of node.nested) {
       // Nested children live in the parent's region (`nested.ts`).
@@ -46,7 +48,7 @@ export function registerMigratedStackIds(
 
 /** The migrated CloudFormation `StackId` for the cdkd stack, if this run registered one. */
 export function migratedStackIdFor(stackName: string, region: string): string | undefined {
-  return migratedStackIds.get(keyOf(stackName, region));
+  return migratedStackIds.get(region)?.get(stackName);
 }
 
 /** Forget every registration (end of an import run). */
