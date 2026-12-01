@@ -490,6 +490,29 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
     expect(names[names.length - 1]).toBe('DescribeStacks');
   });
 
+  it('a failed ExecuteChangeSet whose change set still reads AVAILABLE did not run: puts back at once', async () => {
+    iam();
+    // A non-root nested stack is UPDATE_COMPLETE already: a settle read would
+    // call phase 2 completed.
+    const client = cfn(() => 'UPDATE_COMPLETE');
+    const base = client.send.getMockImplementation()!;
+    client.send.mockImplementation((async (cmd: { _name: string; input: Record<string, unknown> }) => {
+      if (cmd._name === 'ExecuteChangeSet') {
+        throw Object.assign(new Error('Throttling'), {
+          $metadata: { httpStatusCode: 400, attempts: 3 },
+        });
+      }
+      if (cmd._name === 'DescribeChangeSet') return { ExecutionStatus: 'AVAILABLE' };
+      return base(cmd);
+    }) as never);
+    await rejection(single(client));
+    expect(client.names()).not.toContain('DescribeStacks');
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([
+      'PutRolePolicy:RoleA',
+      'PutRolePolicy:RoleB',
+    ]);
+  });
+
   it('an ExecuteChangeSet failing without an answer may have run: waits for the stack first', async () => {
     iam();
     const client = cfn(() => 'UPDATE_ROLLBACK_COMPLETE');
@@ -933,6 +956,9 @@ describe('nested export: an interrupt puts the pre-deleted policies back (go-to-
       // The root was never started, so no failed IMPORT is in question.
       expect(err.message).toContain('exist for every stack IMPORTed before this one. ');
       expect(err.message).not.toContain('a failed IMPORT can leave it behind');
+      // The root still needs its IMPORT (adopting the child) before phase 2.
+      expect(err.message).toContain("Once this stack's IMPORT and phase 2");
+      expect(err.message).toContain('its IMPORT must also adopt its already-imported nested children');
     });
   });
 

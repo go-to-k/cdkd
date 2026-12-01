@@ -600,6 +600,25 @@ function isRefusedRequest(err: unknown): boolean {
   return typeof status === 'number' && status >= 400 && status < 500 && meta?.attempts === 1;
 }
 
+/**
+ * True only when CloudFormation reports the change set `AVAILABLE`, i.e. never
+ * executed; any other answer, or none, leaves the UPDATE possibly started.
+ */
+async function changeSetUnexecuted(
+  cfnClient: AwsClients['cloudFormation'],
+  stackName: string,
+  changeSetName: string
+): Promise<boolean> {
+  try {
+    const desc = await cfnClient.send(
+      new DescribeChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
+    );
+    return desc.ExecutionStatus === 'AVAILABLE';
+  } catch {
+    return false;
+  }
+}
+
 export async function executeUpdateChangeSet(
   cfnClient: AwsClients['cloudFormation'],
   stackName: string,
@@ -705,8 +724,16 @@ export async function executeUpdateChangeSet(
         );
       } catch (err) {
         // A first-attempt 4xx is a refusal: the stack was not touched. Anything
-        // else (a retried 4xx, a 5xx, a timeout, no answer) may have started it.
-        if (isRefusedRequest(err) && phase2Opts.progress) phase2Opts.progress.phase2Sent = false;
+        // else (a retried 4xx, a 5xx, a timeout, no answer) may have started it,
+        // unless the change set still reads unexecuted (one read, on this
+        // failure path only).
+        if (
+          phase2Opts.progress &&
+          (isRefusedRequest(err) ||
+            (await changeSetUnexecuted(cfnClient, stackName, changeSetName)))
+        ) {
+          phase2Opts.progress.phase2Sent = false;
+        }
         throw err;
       }
       await waitUntilStackUpdateComplete(
