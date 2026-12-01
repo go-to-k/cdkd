@@ -38,7 +38,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 459;
+export const MAX_UNMEASURED = 449;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -497,10 +497,10 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::IAM::Role': {
     Description: '#5004',
-    ManagedPolicyArns: UNMEASURED,
+    ManagedPolicyArns: '#7538',
     PermissionsBoundary: '#7506',
-    Policies: UNMEASURED,
-    Tags: UNMEASURED,
+    Policies: '#7538',
+    Tags: '#7538',
   },
   'AWS::IAM::User': {
     Groups: UNMEASURED,
@@ -572,32 +572,30 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     TumblingWindowInSeconds: UNMEASURED,
   },
   'AWS::Lambda::Function': {
-    Architectures: UNMEASURED,
+    Architectures: '#7538',
     CodeSigningConfigArn: '#7506',
     DeadLetterConfig: '#5004',
     Description: '#5004',
-    DurableConfig: UNMEASURED,
     Environment: '#5004',
     EphemeralStorage: '#5004',
     FileSystemConfigs: '#5004',
     FunctionScalingConfig: UNMEASURED,
-    Handler: UNMEASURED,
     ImageConfig: UNMEASURED,
     KmsKeyArn: '#5004',
     Layers: '#5004',
     LoggingConfig: '#5004',
     MemorySize: '#5004',
-    RecursiveLoop: UNMEASURED,
+    RecursiveLoop: '#7538',
     ReservedConcurrentExecutions: '#7506',
     Role: UNMEASURED,
     Runtime: UNMEASURED,
     RuntimeConfig: UNMEASURED,
-    RuntimeManagementConfig: UNMEASURED,
+    RuntimeManagementConfig: '#7538',
     SnapStart: '#5004',
-    Tags: UNMEASURED,
+    Tags: '#7538',
     Timeout: '#5004',
     TracingConfig: '#5004',
-    VpcConfig: UNMEASURED,
+    VpcConfig: '#7538',
   },
   'AWS::Lambda::MicrovmImage': {
     AdditionalOsCapabilities: UNMEASURED,

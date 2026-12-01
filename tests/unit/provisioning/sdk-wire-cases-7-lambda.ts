@@ -83,6 +83,18 @@ const ROLE_REQUIRED: Throw = {
 const CODE_REQUIRED_ON_UPDATE =
   'Code is required by CloudFormation, so its removal is not a template transition; update() redeploys only a present next Code (removalHandledInUpdate in lambda-function-provider.ts, lambda-function/update.ts)';
 
+// go-to-k/cdkd#7538: CloudFormation keeps the live handler on a Handler
+// removal (measured), so update() sends nothing for it
+// (lambda-function/handler-restore.ts).
+const HANDLER_KEPT =
+  'a removed Handler keeps the live handler, as CloudFormation does (go-to-k/cdkd#7538, lambda-function/handler-restore.ts)';
+// A DurableConfig presence toggle replaces the function before update() runs
+// (durableConfigPresenceToggled in replacement-rules), as CloudFormation
+// replaces it (go-to-k/cdkd#7038, re-measured go-to-k/cdkd#7538), and an
+// absent member changes nothing, so update() sends nothing for the removal.
+const DURABLE_CONFIG_REPLACES =
+  'a DurableConfig removal replaces the function (replacement-rules, CloudFormation replaces it: go-to-k/cdkd#7038, go-to-k/cdkd#7538), so update() sends nothing for it';
+
 /** Every zip-package property, the code an S3 object (#5305's members included). */
 const FUNCTION_FULL: Bag = {
   FunctionName: FN,
@@ -201,6 +213,8 @@ const FUNCTION_CASE: TypeCase = {
       variants: { 'Code.S3ObjectStorageMode': 'COPY' },
       expectedSilent: {
         'update-remove:Code': CODE_REQUIRED_ON_UPDATE,
+        'update-remove:Handler': HANDLER_KEPT,
+        'update-remove:DurableConfig': DURABLE_CONFIG_REPLACES,
         'create-vary:PackageType':
           'varied to Image, refused before any call beside CodeSigningConfigArn and RuntimeManagementConfig (refuseImageFunctionUnsupported); the container image bag varies it',
       },
@@ -228,7 +242,10 @@ const FUNCTION_CASE: TypeCase = {
         // AWS takes it on a GPU capacity provider only; this bag checks the wire.
         AcceleratorConfig: { AcceleratorMemorySize: 12 },
       },
-      expectedSilent: { 'update-remove:Code': CODE_REQUIRED_ON_UPDATE },
+      expectedSilent: {
+        'update-remove:Code': CODE_REQUIRED_ON_UPDATE,
+        'update-remove:Handler': HANDLER_KEPT,
+      },
       expectedRemovalThrows: {
         'create:Code': CODE_REQUIRED,
         'create:Role': ROLE_REQUIRED,
@@ -261,7 +278,10 @@ const FUNCTION_CASE: TypeCase = {
         Handler: 'index.handler',
         Runtime: 'python3.12',
       },
-      expectedSilent: { 'update-remove:Code': CODE_REQUIRED_ON_UPDATE },
+      expectedSilent: {
+        'update-remove:Code': CODE_REQUIRED_ON_UPDATE,
+        'update-remove:Handler': HANDLER_KEPT,
+      },
       expectedRemovalThrows: { 'create:Code': CODE_REQUIRED, 'create:Role': ROLE_REQUIRED },
     },
   ],

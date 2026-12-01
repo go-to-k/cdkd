@@ -170,10 +170,12 @@ export class LambdaFunctionProvider implements ResourceProvider {
     [
       'AWS::Lambda::Function',
       new Set([
+        // A removed Handler keeps the live one, as CloudFormation does
+        // (go-to-k/cdkd#7538, lambda-function/handler-restore.ts).
+        'Handler',
         // Required, or create-only (a removal replaces the function).
         'Code',
         'Role',
-        'Handler',
         'Runtime',
         'FunctionName',
         'PackageType',

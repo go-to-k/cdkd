@@ -320,7 +320,7 @@ lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph cl
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-capacity-provider-default-name	2026-11-29T10:15:57Z	PASS	635	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-config-field-removal	2026-11-29T12:37:23Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
+lambda-config-field-removal	2026-12-01T19:03:36Z	PASS	130	verify.sh	rc ok, orph clean; phase 2d rollback pass; #7538
 lambda-destinations	2026-11-29T12:44:13Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-durable-replacement	2026-11-29T12:36:12Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-env-removal	2026-11-29T12:55:43Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
