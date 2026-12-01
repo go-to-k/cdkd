@@ -87,12 +87,13 @@ cleanup() {
   for inst in $(aws rds describe-db-instances --filters "Name=db-cluster-id,Values=${CLUSTER}" --region "${REGION}" \
     --query 'DBInstances[].DBInstanceIdentifier' --output text 2>/dev/null); do
     aws rds delete-db-instance --db-instance-identifier "${inst}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
+    aws rds wait db-instance-deleted --db-instance-identifier "${inst}" --region "${REGION}" >/dev/null 2>&1
   done
   if aws rds describe-db-clusters --db-cluster-identifier "${CLUSTER}" --region "${REGION}" >/dev/null 2>&1; then
     aws rds remove-from-global-cluster --global-cluster-identifier "${GLOBAL}" \
       --db-cluster-identifier "$(aws rds describe-db-clusters --db-cluster-identifier "${CLUSTER}" --region "${REGION}" --query 'DBClusters[0].DBClusterArn' --output text 2>/dev/null)" \
       --region "${REGION}" >/dev/null 2>&1
-    sleep 60
+    aws rds wait db-cluster-available --db-cluster-identifier "${CLUSTER}" --region "${REGION}" >/dev/null 2>&1
     aws rds delete-db-cluster --db-cluster-identifier "${CLUSTER}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
     aws rds wait db-cluster-deleted --db-cluster-identifier "${CLUSTER}" --region "${REGION}" >/dev/null 2>&1
   fi

@@ -1,5 +1,9 @@
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
-import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import {
+  isThrottlingError,
+  isTransientServerError,
+  markNonRetryable,
+} from '../../../deployment/retryable-errors.js';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
 import { deleteThenWaitGone, isNamed, statusOrGone } from './direct-delete-wait.js';
 
@@ -467,10 +471,18 @@ export const imageBuilderImageDeletionSettings: DirectDelete = {
           // or cancelled one leaves the image AVAILABLE for good, which must
           // fail the delete and keep the record, never time out as success.
           if (executionId !== undefined) {
-            const execution = await client.send(
-              new GetLifecycleExecutionCommand({ lifecycleExecutionId: executionId })
-            );
-            const state = execution.lifecycleExecution?.state?.status;
+            let state: string | undefined;
+            try {
+              const execution = await client.send(
+                new GetLifecycleExecutionCommand({ lifecycleExecutionId: executionId })
+              );
+              state = execution.lifecycleExecution?.state?.status;
+            } catch (error) {
+              // A throttle or 5xx re-polls; any other failure (a caller
+              // without imagebuilder:GetLifecycleExecution) leaves the image
+              // read below to decide, never a silent "done".
+              if (isThrottlingError(error) || isTransientServerError(error)) throw error;
+            }
             if (state === 'FAILED' || state === 'CANCELLED') return 'DELETE_FAILED';
           }
           return statusOrGone(async () => {
