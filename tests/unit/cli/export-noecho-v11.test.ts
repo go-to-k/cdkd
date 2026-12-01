@@ -137,7 +137,68 @@ describe('cdkd export of a NoEcho-parameter-fed property (schema v11)', () => {
       { recreateImportUnsupported: true }
     );
     expect(result.blocked).toHaveLength(1);
-    expect(result.blocked[0]!.reason).toMatch(/pre-delete reads \(its principals or its name\)/);
+    expect(result.blocked[0]!.reason).toMatch(/pre-delete reads \(its principals, its name/);
+  });
+
+  it('blocks a topic policy whose pre-delete would read a marked topic, with the NoEcho reason (go-to-k/cdkd#7437)', async () => {
+    const topic = 'arn:aws:sns:us-east-1:123456789012:t';
+    const state = stateWith({}, [['Topics', 0]]);
+    state.resources['Param'] = {
+      physicalId: topic,
+      resourceType: 'AWS::SNS::TopicPolicy',
+      properties: { Topics: ['***'], PolicyDocument: { Statement: [] } },
+      attributes: {},
+      dependencies: [],
+      noEchoLeaves: [['Topics', 0]],
+    };
+    const result = await buildImportPlan(
+      state,
+      {
+        Parameters: { Token: { Type: 'String', NoEcho: true } },
+        Resources: {
+          Param: {
+            Type: 'AWS::SNS::TopicPolicy',
+            Properties: { Topics: [{ Ref: 'Token' }], PolicyDocument: { Statement: [] } },
+          },
+        },
+      },
+      cfnClientStub,
+      'Root',
+      { recreateImportUnsupported: true }
+    );
+    expect(result.recreateBeforePhase2).toEqual([]);
+    expect(result.blocked[0]!.reason).toMatch(/or the queues or topics it clears\), and cdkd state/);
+  });
+
+  it('blocks a queue policy whose pre-delete would read a marked queue, with the NoEcho reason (go-to-k/cdkd#7437)', async () => {
+    const queue = 'https://sqs.us-east-1.amazonaws.com/123456789012/q';
+    const state = stateWith({}, [['Queues', 0]]);
+    state.resources['Param'] = {
+      physicalId: queue,
+      resourceType: 'AWS::SQS::QueuePolicy',
+      properties: { Queues: ['***'], PolicyDocument: { Statement: [] } },
+      attributes: {},
+      dependencies: [],
+      noEchoLeaves: [['Queues', 0]],
+    };
+    const result = await buildImportPlan(
+      state,
+      {
+        Parameters: { Token: { Type: 'String', NoEcho: true } },
+        Resources: {
+          Param: {
+            Type: 'AWS::SQS::QueuePolicy',
+            Properties: { Queues: [{ Ref: 'Token' }], PolicyDocument: { Statement: [] } },
+          },
+        },
+      },
+      cfnClientStub,
+      'Root',
+      { recreateImportUnsupported: true }
+    );
+    expect(result.recreateBeforePhase2).toEqual([]);
+    expect(result.blocked).toHaveLength(1);
+    expect(result.blocked[0]!.reason).toMatch(/or the queues or topics it clears\), and cdkd state/);
   });
 
   it('lets an IAM policy through whose marked leaf is in its PolicyDocument, which the pre-delete never reads', async () => {

@@ -528,6 +528,7 @@
         "cc-to-sdk-reroute-common-types-8",
         "drift-revert",
         "export",
+        "export-common-shapes",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -564,6 +565,10 @@
           "l1"
         ],
         "export": [
+          "l2",
+          "literal"
+        ],
+        "export-common-shapes": [
           "l2",
           "literal"
         ],
@@ -613,6 +618,7 @@
       "integs": [
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
+        "export-common-shapes",
         "local-start-api-user-pool-authorizer",
         "serverless-api"
       ],
@@ -622,6 +628,9 @@
         ],
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
+          "literal"
+        ],
+        "export-common-shapes": [
           "literal"
         ],
         "local-start-api-user-pool-authorizer": [
@@ -638,6 +647,7 @@
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
         "export",
+        "export-common-shapes",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -656,6 +666,10 @@
           "literal"
         ],
         "export": [
+          "l2",
+          "literal"
+        ],
+        "export-common-shapes": [
           "l2",
           "literal"
         ],
@@ -693,6 +707,7 @@
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
         "export",
+        "export-common-shapes",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -712,6 +727,10 @@
         ],
         "export": [
           "l2"
+        ],
+        "export-common-shapes": [
+          "l2",
+          "literal"
         ],
         "local-aws-emulator": [
           "l2"
@@ -749,6 +768,7 @@
         "cc-to-sdk-reroute-common-types-8",
         "drift-revert",
         "export",
+        "export-common-shapes",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -776,6 +796,10 @@
           "l1"
         ],
         "export": [
+          "l2",
+          "literal"
+        ],
+        "export-common-shapes": [
           "l2",
           "literal"
         ],
@@ -1472,6 +1496,7 @@
         "cognito-resource-server",
         "cognito-schema-rollback",
         "cognito-userpool-user-ref",
+        "export-common-shapes",
         "import-attribute-readback-final",
         "local-start-alb-cognito-from-state",
         "local-start-api-user-pool-authorizer",
@@ -1526,6 +1551,10 @@
         ],
         "cognito-userpool-user-ref": [
           "l2"
+        ],
+        "export-common-shapes": [
+          "l2",
+          "literal"
         ],
         "import-attribute-readback-final": [
           "l1"
@@ -11048,6 +11077,7 @@
       "integs": [
         "composite-stack",
         "drift-sns-sibling-subscription",
+        "export-common-shapes",
         "import-migrate-removed-resource",
         "noecho-named-producer",
         "replace-resource-flag",
@@ -11066,6 +11096,9 @@
         ],
         "drift-sns-sibling-subscription": [
           "l1",
+          "literal"
+        ],
+        "export-common-shapes": [
           "literal"
         ],
         "import-migrate-removed-resource": [
@@ -11129,6 +11162,7 @@
         "event-driven",
         "eventbridge-pipes",
         "export",
+        "export-common-shapes",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getatt-cloudtrail-appsync",
@@ -11243,6 +11277,10 @@
           "l2"
         ],
         "export": [
+          "l2",
+          "literal"
+        ],
+        "export-common-shapes": [
           "l2",
           "literal"
         ],
@@ -11436,6 +11474,7 @@
         "codecommit",
         "cross-region-concurrent-stacks",
         "drift-verbatim-readback",
+        "export-common-shapes",
         "iam-propagation-stress",
         "local-aws-emulator",
         "migrate-from-cfn",
@@ -11455,6 +11494,9 @@
         ],
         "drift-verbatim-readback": [
           "l1",
+          "literal"
+        ],
+        "export-common-shapes": [
           "literal"
         ],
         "iam-propagation-stress": [
@@ -11531,6 +11573,7 @@
         "eventbridge-input-transformer",
         "eventbridge-pipes",
         "eventsourcemapping-race",
+        "export-common-shapes",
         "fifo-sqs-event-source",
         "full-stack-demo",
         "generated-name-lifecycle",
@@ -11750,6 +11793,10 @@
           "l2"
         ],
         "eventsourcemapping-race": [
+          "l2",
+          "literal"
+        ],
+        "export-common-shapes": [
           "l2",
           "literal"
         ],
@@ -12025,6 +12072,7 @@
       "integs": [
         "cross-stack-secret-import",
         "drift-verbatim-readback",
+        "export-common-shapes",
         "iam-propagation-stress",
         "import-migrate-removed-resource",
         "local-aws-emulator",
@@ -12040,6 +12088,9 @@
         ],
         "drift-verbatim-readback": [
           "l1",
+          "literal"
+        ],
+        "export-common-shapes": [
           "literal"
         ],
         "iam-propagation-stress": [

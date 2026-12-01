@@ -11,6 +11,11 @@ import { type RecreateBeforePhase2Entry } from './plan-types.js';
 import { plainOrNotShown, recordValueOrNotShown, rowIdent, showRecordValue } from './render.js';
 import { isSsmParameterType } from './parameters.js';
 import { captureInlinePolicyDocument, type PreDeleteJournal } from './pre-delete-restore.js';
+import {
+  isResourcePolicyType,
+  preDeleteResourcePolicy,
+  resourcePolicyListingLines,
+} from './resource-policy-pre-delete.js';
 
 /**
  * Per-type AWS SDK delete handler invoked between phase-1 IMPORT and
@@ -112,7 +117,95 @@ export const PRE_DELETE_HANDLERS: Record<string, PreDeleteHandler> = {
       );
     }
   },
+  // go-to-k/cdkd#7437: the one policy of each recorded queue / topic is read
+  // and journaled, not deleted: phase 2's CREATE overwrites it in place.
+  'AWS::SQS::QueuePolicy': preDeleteResourcePolicy,
+  'AWS::SNS::TopicPolicy': preDeleteResourcePolicy,
 };
+
+/**
+ * go-to-k/cdkd#7437: whether the between-phase step DELETES the AWS-side
+ * resource. Only an `AWS::IAM::Policy` is: a queue / topic policy is read and
+ * journaled, and phase 2's CREATE overwrites it in place.
+ */
+export function deletesBeforePhase2(resourceType: string): boolean {
+  return !isResourcePolicyType(resourceType);
+}
+
+/** How many `recreateBeforePhase2` rows are deleted first, and how many are re-created in place. */
+export function recreateSplit(recreate: readonly { resourceType: string }[]): {
+  deleted: number;
+  inPlace: number;
+} {
+  const deleted = recreate.filter((r) => deletesBeforePhase2(r.resourceType)).length;
+  return { deleted, inPlace: recreate.length - deleted };
+}
+
+/** How the plan heading says the rows are re-created (IAM-only keeps its wording). */
+export function recreateHow(recreate: readonly { resourceType: string }[]): string {
+  const { deleted, inPlace } = recreateSplit(recreate);
+  if (inPlace === 0) return 'after cdkd deletes the AWS-side resource';
+  if (deleted === 0) return 'in place, with nothing deleted first';
+  return 'an IAM policy after cdkd deletes it, a queue or topic policy in place';
+}
+
+/** The nested plan's per-stack count of the rows (IAM-only keeps its wording). */
+export function recreateSummary(recreate: readonly { resourceType: string }[]): string {
+  const { deleted, inPlace } = recreateSplit(recreate);
+  if (inPlace === 0) return `${deleted} pre-delete + re-CREATE`;
+  return deleted === 0
+    ? `${inPlace} re-CREATE`
+    : `${recreate.length} re-CREATE (${deleted} pre-deleted first)`;
+}
+
+/**
+ * The nested resume text's by-hand deletes before a stack's phase 2: the IAM
+ * rows only, and nothing at all when the stack has none (a queue / topic
+ * policy needs no delete).
+ */
+export function resumePreDeleteBlock(
+  recreate: readonly {
+    resourceType: string;
+    physicalId?: string;
+    properties?: Record<string, unknown>;
+  }[]
+): string {
+  if (recreateSplit(recreate).deleted === 0) return '';
+  return (
+    `Before this stack's phase 2, delete its IMPORT-unsupported resources by hand, ` +
+    `which phase 2 re-CREATEs:\n` +
+    preDeleteManualCommands(recreate)
+      .map((line) => `  ${line}\n`)
+      .join('')
+  );
+}
+
+/** The progress line before one row's between-phase step (go-to-k/cdkd#7437). */
+export function preDeleteStepLine(entry: { logicalId: string; resourceType: string }): string {
+  return deletesBeforePhase2(entry.resourceType)
+    ? `Pre-deleting AWS resource for ${rowIdent(entry.logicalId)} ` +
+        `(${rowIdent(entry.resourceType)}) so CFn can re-CREATE in phase 2...`
+    : `Reading the policy of ${rowIdent(entry.logicalId)} (${rowIdent(entry.resourceType)}), ` +
+        'which phase 2 replaces in place, so cdkd can put it back if phase 2 fails...';
+}
+
+/** The confirmation's sentence on the `recreateBeforePhase2` rows; `tail` closes the DELETE sentence. */
+export function recreateConfirmNote(
+  recreate: readonly { resourceType: string }[],
+  tail: string
+): string {
+  const { deleted, inPlace } = recreateSplit(recreate);
+  return (
+    (deleted > 0
+      ? ` cdkd will also DELETE ${deleted} AWS resource(s) between phases so CFn can ` +
+        `re-CREATE them in phase 2 (brief unavailability window — ${tail}).`
+      : '') +
+    (inPlace > 0
+      ? ` Phase 2 will also re-CREATE ${inPlace} queue or topic policy(ies) in place, with ` +
+        'nothing deleted first.'
+      : '')
+  );
+}
 
 /**
  * Exported for unit testing — look up the pre-delete handler for
@@ -455,6 +548,7 @@ export function preDeleteListingLines(entry: RecreateBeforePhase2Entry): string[
   const head =
     `${rowIdent(entry.logicalId)} (${rowIdent(entry.resourceType)}) — physicalId: ` +
     recordValueOrNotShown(displayPhysicalId(entry.resourceType, entry.physicalId));
+  if (isResourcePolicyType(entry.resourceType)) return [head, ...resourcePolicyListingLines(entry)];
   if (entry.resourceType !== 'AWS::IAM::Policy') return [head];
   const targets = policyDetachTargets(entry);
   // UNREACHABLE from both callers: `buildImportPlan` blocks a refusing policy

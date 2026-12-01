@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-export-common-shapes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-AWS integ test for `cdkd export` over everyday CDK shapes: a Cognito client and domain, an HTTP API JWT authorizer, and an SNS -> SQS subscription's queue policy",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1135.1",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

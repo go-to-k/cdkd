@@ -7,6 +7,7 @@ import { phase2RetryCommand } from './command-helpers.js';
 import { type RecreateBeforePhase2Entry } from './plan-types.js';
 import { preDeleteManualCommands } from './pre-delete.js';
 import {
+  isPreDeletedResourcePolicy,
   restorePreDeletedPolicies,
   waitForStackToSettle,
   type PreDeleteJournal,
@@ -17,7 +18,9 @@ import { plainOrNotShown, quotedOrNotShown, recordValueOrNotShown } from './rend
 // `recordValueOrNotShown`: both names come from the state record, and the
 // message ends in commands to paste.
 const attachment = (e: PreDeletedPolicy): string =>
-  `${recordValueOrNotShown(e.policyName)} on ${e.kind} ${recordValueOrNotShown(e.principal)}`;
+  isPreDeletedResourcePolicy(e)
+    ? `the policy of ${e.kind} ${recordValueOrNotShown(e.target)}`
+    : `${recordValueOrNotShown(e.policyName)} on ${e.kind} ${recordValueOrNotShown(e.principal)}`;
 
 /** What {@link putBackPreDeleted} did, and the lines the failure message carries about it. */
 export interface PutBackResult {
@@ -49,15 +52,43 @@ export async function putBackPreDeleted(args: {
   };
   restore?: typeof restorePreDeletedPolicies;
 }): Promise<PutBackResult> {
-  const { journal } = args;
+  // go-to-k/cdkd#7437: before phase 2 (no `stack`) a queue's or topic's
+  // policy was only read, never changed, so there is nothing to put back.
+  const journal = args.stack
+    ? args.journal
+    : args.journal.filter((e) => !isPreDeletedResourcePolicy(e));
   if (journal.length === 0) return { text: '', restored: 0 };
   const logger = getLogger();
   const all = journal.map(attachment).join(', ');
+  // go-to-k/cdkd#7437: a journal holding a queue / topic policy is worded for
+  // both kinds; an inline-policy-only one keeps the IAM wording.
+  const iamOnly = !journal.some(isPreDeletedResourcePolicy);
+  const noun = iamOnly ? 'inline policy attachment(s)' : 'policy(ies)';
+  const kinds = [
+    ...(journal.some((e) => !isPreDeletedResourcePolicy(e)) ? ['principals'] : []),
+    ...(journal.some((e) => e.kind === 'queue') ? ['queues'] : []),
+    ...(journal.some((e) => e.kind === 'topic') ? ['topics'] : []),
+  ];
+  const holders =
+    kinds.length > 1
+      ? `${kinds.slice(0, -1).join(', ')} and ${kinds[kinds.length - 1]}`
+      : kinds[0]!;
+  const reattach = iamOnly ? 're-attach' : 'put back';
+  const reattached = iamOnly ? 're-attached' : 'put back';
+  // A queue / topic policy is not deleted before phase 2 (its CREATE
+  // overwrites it); a failed phase 2's rollback is what removes it.
+  const hasInline = journal.some((e) => !isPreDeletedResourcePolicy(e));
+  const hasResource = journal.some(isPreDeletedResourcePolicy);
+  const beforeRerun = !hasResource
+    ? 'Phase 2 re-CREATEs them, so delete them again right before re-running it by hand (the commands are below).'
+    : !hasInline
+      ? "Phase 2's CREATE replaces a queue's or topic's policy in place, so nothing needs deleting before re-running it by hand."
+      : "Phase 2 re-CREATEs them: delete the inline policies again right before re-running it by hand (the commands are below); a queue's or topic's policy needs no delete.";
   let status: string | undefined;
   if (args.stack) {
     logger.info(
       safeMsg`Waiting for CloudFormation to finish with ${quotedOrNotShown(args.stack.cfnStackName)} ` +
-        safeMsg`before putting back the ${journal.length} inline policy attachment(s) cdkd removed...`
+        safeMsg`before putting back the ${journal.length} ${noun} the export removed...`
     );
     status = await waitForStackToSettle(
       args.stack.cfnClient,
@@ -68,11 +99,11 @@ export async function putBackPreDeleted(args: {
       return {
         restored: 0,
         text:
-          `  - cdkd did NOT put back the ${journal.length} inline policy attachment(s) it removed ` +
-          `before phase 2 (${all}): CloudFormation was still changing the stack (or it could not ` +
+          `  - cdkd did NOT put back the ${journal.length} ${noun} ${iamOnly ? 'it removed before phase 2' : 'phase 2 replaced'} ` +
+          `(${all}): CloudFormation was still changing the stack (or it could not ` +
           `be read) when cdkd stopped waiting, and its rollback would remove them again. Those ` +
-          `principals are WITHOUT the policies now. Once the stack is no longer *_IN_PROGRESS, ` +
-          `re-attach each one from the PolicyDocument cdkd state records for it (cdkd state is ` +
+          `${holders} ${iamOnly ? 'are' : 'may be'} WITHOUT the policies now. Once the stack is no longer *_IN_PROGRESS, ` +
+          `${reattach} each one from the PolicyDocument cdkd state records for it (cdkd state is ` +
           `unchanged), or finish phase 2 by hand.\n`,
       };
     }
@@ -86,28 +117,26 @@ export async function putBackPreDeleted(args: {
       };
     }
   }
-  logger.info(
-    safeMsg`Putting back the ${journal.length} inline policy attachment(s) cdkd removed...`
-  );
+  logger.info(safeMsg`Putting back the ${journal.length} ${noun} the export removed...`);
   const outcome = await (args.restore ?? restorePreDeletedPolicies)(journal);
   let text = '';
   if (outcome.restored.length > 0) {
     text +=
-      `  - cdkd put back the ${outcome.restored.length} inline policy attachment(s) it removed or was removing ` +
-      `(${outcome.restored.map(attachment).join(', ')}), so those principals keep their ` +
-      `permissions. Phase 2 re-CREATEs them, so delete them again right before re-running it ` +
-      `by hand (the commands are below).\n`;
+      `  - cdkd put back the ${outcome.restored.length} ${noun} ${iamOnly ? 'it removed or was removing' : 'the export removed'} ` +
+      `(${outcome.restored.map(attachment).join(', ')}), so those ${holders} keep their ` +
+      `permissions. ${beforeRerun}\n`;
     if (status === 'UPDATE_ROLLBACK_FAILED') {
       text +=
         '    The stack is UPDATE_ROLLBACK_FAILED: a continue-update-rollback deletes the ' +
-        'policies CloudFormation created, under these same names, so check them again after it.\n';
+        `policies CloudFormation created, ${iamOnly ? 'under these same names' : `on these same ${holders}`}, ` +
+        'so check them again after it.\n';
     }
   }
   if (outcome.failed.length > 0) {
     text +=
       `  - cdkd could NOT put back ${outcome.failed
         .map((f) => `${attachment(f.entry)} (${displayAwsMessage(f.reason)})`)
-        .join(', ')}. Those principals are WITHOUT the policy until it is re-attached from the ` +
+        .join(', ')}. Those ${holders} are WITHOUT the policy until it is ${reattached} from the ` +
       `PolicyDocument cdkd state records for it (cdkd state is unchanged).\n`;
   }
   return { text, restored: outcome.restored.length };
@@ -127,6 +156,7 @@ export function preDeleteFailureError(args: {
 }): Error {
   const { entry, recreate, orphan } = args;
   const msg = describeAwsFailure(args.err).detail;
+  const hasInlinePolicy = recreate.some((r) => r.resourceType === 'AWS::IAM::Policy');
   return new Error(
     `Phase 1 (IMPORT) succeeded; pre-delete of ${plainOrNotShown(entry.logicalId)} ` +
       `(${plainOrNotShown(entry.resourceType)}, physicalId: ${recordValueOrNotShown(displayPhysicalId(entry.resourceType, entry.physicalId))}) failed: ` +
@@ -138,15 +168,22 @@ export function preDeleteFailureError(args: {
       args.putBack.text +
       `To recover manually:\n` +
       `  1. Fix the failure cause (typically IAM permissions for the underlying ` +
-      `AWS API — iam:Delete{Role,User,Group}Policy for an inline policy).\n` +
-      `  2. Delete the AWS-side IMPORT-unsupported resources by hand:\n` +
-      preDeleteManualCommands(recreate)
-        .map((line) => `       ${line}\n`)
-        .join('') +
-      `     (one per entry in the pre-delete list logged above).\n` +
-      `  3. Right after, run the phase-2 UPDATE manually with the full synth template:\n` +
+      `AWS API — iam:Delete{Role,User,Group}Policy for an inline policy, sqs:GetQueueAttributes or ` +
+      `sns:GetTopicAttributes to read a queue or topic policy).\n` +
+      (hasInlinePolicy
+        ? (recreate.every((r) => r.resourceType === 'AWS::IAM::Policy')
+            ? `  2. Delete the AWS-side IMPORT-unsupported resources by hand:\n`
+            : `  2. Delete the inline IAM policies by hand (a queue's or topic's policy needs no ` +
+              `delete: phase 2's CREATE replaces it):\n`) +
+          preDeleteManualCommands(recreate)
+            .map((line) => `       ${line}\n`)
+            .join('') +
+          `     (one per entry in the pre-delete list logged above).\n` +
+          `  3. Right after, run the phase-2 UPDATE manually with the full synth template:\n`
+        : `  2. Run the phase-2 UPDATE manually with the full synth template (a queue's or ` +
+          `topic's policy needs no delete first: phase 2's CREATE replaces it):\n`) +
       `       ${phase2RetryCommand(args.cfnStackName)}\n` +
-      `  4. Once phase 2 succeeds, clean up cdkd's stale state record.${orphan.note}\n` +
+      `  ${hasInlinePolicy ? 4 : 3}. Once phase 2 succeeds, clean up cdkd's stale state record.${orphan.note}\n` +
       `     Run: ${orphan.command}`
   );
 }
@@ -163,6 +200,10 @@ export function phase2FailureError(args: {
   const { recreate, orphan } = args;
   const msg = describeAwsFailure(args.err).detail;
   const phase2Count = args.phase2Creates + recreate.length;
+  // Only an inline IAM policy is deleted again before a re-run: a queue's or
+  // topic's policy is overwritten by phase 2's CREATE (go-to-k/cdkd#7437).
+  const deleteFirst =
+    args.putBack.restored > 0 && recreate.some((r) => r.resourceType === 'AWS::IAM::Policy');
   if (args.putBack.phase2Completed) {
     // The waiter gave up (or a call failed) after the UPDATE was accepted, and
     // it completed: nothing is left to re-run.
@@ -187,7 +228,7 @@ export function phase2FailureError(args: {
       args.putBack.text +
       `  1. Fix the failure cause (typically an onCreate Lambda error).\n` +
       `  2. Re-run the phase 2 UPDATE manually with the full synth template` +
-      (args.putBack.restored > 0
+      (deleteFirst
         ? `, right after deleting the inline policies cdkd put back:\n` +
           preDeleteManualCommands(recreate)
             .map((line) => `       ${line}\n`)

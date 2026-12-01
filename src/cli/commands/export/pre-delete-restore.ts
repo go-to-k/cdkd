@@ -16,13 +16,34 @@ import { getLogger } from '../../../utils/logger.js';
  * pre-delete puts each entry back, so the principals do not stay without the
  * permissions CloudFormation was to re-create.
  */
-export interface PreDeletedPolicy {
+export interface PreDeletedInlinePolicy {
   logicalId: string;
   kind: 'role' | 'user' | 'group';
   principal: string;
   policyName: string;
   /** The policy document as IAM accepts it on a `Put*Policy` (JSON text). */
   document: string;
+}
+
+/**
+ * The one policy of a queue or topic the pre-delete of an
+ * `AWS::SQS::QueuePolicy` / `AWS::SNS::TopicPolicy` cleared, with the document
+ * it held just before (go-to-k/cdkd#7437).
+ */
+export interface PreDeletedResourcePolicy {
+  logicalId: string;
+  kind: 'queue' | 'topic';
+  /** The queue URL / topic ARN. */
+  target: string;
+  /** The `Policy` attribute as `SetQueueAttributes` / `SetTopicAttributes` take it. */
+  document: string;
+}
+
+export type PreDeletedPolicy = PreDeletedInlinePolicy | PreDeletedResourcePolicy;
+
+/** A journaled queue / topic policy, as opposed to an inline IAM policy. */
+export function isPreDeletedResourcePolicy(e: PreDeletedPolicy): e is PreDeletedResourcePolicy {
+  return e.kind === 'queue' || e.kind === 'topic';
 }
 
 /** What one export run's pre-delete removed, in removal order. */
@@ -98,6 +119,93 @@ export function usableRecordedDocument(recorded: unknown): string | undefined {
   return typeof recorded === 'string' ? recorded : JSON.stringify(recorded);
 }
 
+/** The region a queue URL (`sqs.<region>.amazonaws.com`, `<region>.queue.amazonaws.com`) or topic ARN names. */
+export function resourcePolicyTargetRegion(
+  kind: 'queue' | 'topic',
+  target: string
+): string | undefined {
+  if (kind === 'topic') {
+    const region = target.split(':')[3];
+    return region !== undefined && region.length > 0 ? region : undefined;
+  }
+  return /^https?:\/\/(?:sqs\.)?([a-z]+(?:-[a-z]+)+-\d+)\./.exec(target)?.[1];
+}
+
+function isGoneError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return /QueueDoesNotExist|NonExistentQueue|NotFound/.test(err.name);
+}
+
+/**
+ * The `Policy` attribute `kind` `target` holds, read live before phase 2
+ * overwrites it (go-to-k/cdkd#7437): what was there is what goes back after a
+ * failed phase 2's rollback, which leaves the queue with no policy. `undefined`
+ * when the queue or topic is gone, or a queue holds no policy.
+ *
+ * A DENIED read falls back to the document cdkd state records, unless it
+ * holds cdkd's redaction mask or a dynamic reference; with neither it THROWS,
+ * before phase 2, as {@link captureInlinePolicyDocument} does.
+ */
+export async function captureResourcePolicyDocument(
+  kind: 'queue' | 'topic',
+  target: string,
+  recordedDocument: unknown
+): Promise<string | undefined> {
+  const region = resourcePolicyTargetRegion(kind, target);
+  let live: string | undefined;
+  try {
+    if (kind === 'queue') {
+      const sqs = await import('@aws-sdk/client-sqs');
+      const client = new sqs.SQSClient({ ...ambientClientDefaults(), ...(region && { region }) });
+      const out = await client.send(
+        new sqs.GetQueueAttributesCommand({ QueueUrl: target, AttributeNames: ['Policy'] })
+      );
+      live = out.Attributes?.['Policy'];
+    } else {
+      const sns = await import('@aws-sdk/client-sns');
+      const client = new sns.SNSClient({ ...ambientClientDefaults(), ...(region && { region }) });
+      const out = await client.send(new sns.GetTopicAttributesCommand({ TopicArn: target }));
+      live = out.Attributes?.['Policy'];
+    }
+  } catch (err) {
+    if (isGoneError(err)) return undefined;
+    const denied = err instanceof Error && /AccessDenied|AuthorizationError/.test(err.name);
+    const recorded = denied ? usableRecordedDocument(recordedDocument) : undefined;
+    if (recorded !== undefined) return recorded;
+    throw new Error(
+      `${describeAwsFailure(err).summary} (reading the policy of the ${kind}, so cdkd can put it ` +
+        'back if the export fails, and could not use the copy cdkd state records)',
+      { cause: err instanceof Error ? err : undefined }
+    );
+  }
+  return typeof live === 'string' && live.length > 0 ? live : undefined;
+}
+
+/** Write `entry.document` back as the one policy of its queue or topic. */
+async function putBackResourcePolicy(entry: PreDeletedResourcePolicy): Promise<void> {
+  const region = resourcePolicyTargetRegion(entry.kind, entry.target);
+  if (entry.kind === 'queue') {
+    const sqs = await import('@aws-sdk/client-sqs');
+    const client = new sqs.SQSClient({ ...ambientClientDefaults(), ...(region && { region }) });
+    await client.send(
+      new sqs.SetQueueAttributesCommand({
+        QueueUrl: entry.target,
+        Attributes: { Policy: entry.document },
+      })
+    );
+    return;
+  }
+  const sns = await import('@aws-sdk/client-sns');
+  const client = new sns.SNSClient({ ...ambientClientDefaults(), ...(region && { region }) });
+  await client.send(
+    new sns.SetTopicAttributesCommand({
+      TopicArn: entry.target,
+      AttributeName: 'Policy',
+      AttributeValue: entry.document,
+    })
+  );
+}
+
 /** The outcome of {@link restorePreDeletedPolicies}. */
 export interface RestoreOutcome {
   restored: PreDeletedPolicy[];
@@ -116,10 +224,16 @@ export async function restorePreDeletedPolicies(
   const outcome: RestoreOutcome = { restored: [], failed: [] };
   if (journal.length === 0) return outcome;
   const iam = await import('@aws-sdk/client-iam');
-  const client = injectedClient ?? new iam.IAMClient({ ...ambientClientDefaults() });
+  let client: IAMClient | undefined = injectedClient;
   for (const entry of journal) {
-    const input = { PolicyName: entry.policyName, PolicyDocument: entry.document };
     try {
+      if (isPreDeletedResourcePolicy(entry)) {
+        await putBackResourcePolicy(entry);
+        outcome.restored.push(entry);
+        continue;
+      }
+      client ??= new iam.IAMClient({ ...ambientClientDefaults() });
+      const input = { PolicyName: entry.policyName, PolicyDocument: entry.document };
       if (entry.kind === 'role') {
         await client.send(new iam.PutRolePolicyCommand({ ...input, RoleName: entry.principal }));
       } else if (entry.kind === 'user') {
@@ -132,7 +246,7 @@ export async function restorePreDeletedPolicies(
       const failure = describeAwsFailure(err);
       // AWS's own text can name the caller's identity: debug only.
       if (failure.redacted)
-        getLogger().debug(safeMsg`Put-back of an inline policy failed: ${failure.detail}`);
+        getLogger().debug(safeMsg`Put-back of a pre-deleted policy failed: ${failure.detail}`);
       outcome.failed.push({ entry, reason: failure.summary });
     }
   }

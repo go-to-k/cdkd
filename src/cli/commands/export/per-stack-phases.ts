@@ -35,7 +35,6 @@ import {
   quotedOrNotShown,
   quotedRegion,
   recordValueOrNotShown,
-  rowIdent,
   safeDetail,
   spacedAccountClause,
 } from './render.js';
@@ -45,7 +44,13 @@ import {
   type Phase2CreateEntry,
   type RecreateBeforePhase2Entry,
 } from './plan-types.js';
-import { PRE_DELETE_HANDLERS, preDeleteManualCommands } from './pre-delete.js';
+import {
+  PRE_DELETE_HANDLERS,
+  deletesBeforePhase2,
+  preDeleteManualCommands,
+  preDeleteStepLine,
+  recreateSplit,
+} from './pre-delete.js';
 import { type PreDeleteJournal } from './pre-delete-restore.js';
 import { putBackPreDeleted } from './phase2-recovery.js';
 import {
@@ -549,11 +554,7 @@ export async function runPerStackImportPhases(
               nestedResumeTail(i, 'adopted')
           );
         }
-        logger.info(
-          `  Pre-deleting AWS resource for ${rowIdent(entry.logicalId)} ` +
-            `(${rowIdent(entry.resourceType)}) ` +
-            `so CFn can re-CREATE in phase 2...`
-        );
+        logger.info(`  ${preDeleteStepLine(entry)}`);
         try {
           await handler(entry, preDeleted);
         } catch (err) {
@@ -580,18 +581,21 @@ export async function runPerStackImportPhases(
               `resources may still exist in AWS unmanaged.\n` +
               putBack.text +
               `To recover: fix the failure ` +
-              `cause, delete the pre-delete resources of this stack by hand:\n` +
-              preDeleteManualCommands(plan.recreateBeforePhase2)
-                .map((line) => `  ${line}\n`)
-                .join('') +
-              `then run the phase-2 UPDATE for ${quotedOrNotShown(plan.cfnName)} by hand with ` +
+              (recreateSplit(plan.recreateBeforePhase2).deleted > 0
+                ? `cause, delete the pre-delete resources of this stack by hand:\n` +
+                  preDeleteManualCommands(plan.recreateBeforePhase2)
+                    .map((line) => `  ${line}\n`)
+                    .join('') +
+                  `then `
+                : `cause, then `) +
+              `run the phase-2 UPDATE for ${quotedOrNotShown(plan.cfnName)} by hand with ` +
               `its full synth template. ` +
               nestedResumeTail(i, 'phase2'),
             { cause: err instanceof Error ? err : undefined }
           );
         }
         logger.info(
-          `    ${preDeletedLine(displayPhysicalId(entry.resourceType, entry.physicalId))}`
+          `    ${preDeletedLine(displayPhysicalId(entry.resourceType, entry.physicalId), !deletesBeforePhase2(entry.resourceType))}`
         );
       }
     }
@@ -643,7 +647,7 @@ export async function runPerStackImportPhases(
             (putBack.phase2Completed
               ? `Its phase 2 completed after all: skip that UPDATE, and only clean up its record.\n`
               : '') +
-            (putBack.restored > 0
+            (putBack.restored > 0 && recreateSplit(plan.recreateBeforePhase2).deleted > 0
               ? `Delete them again right before that UPDATE:\n` +
                 preDeleteManualCommands(plan.recreateBeforePhase2)
                   .map((line) => `  ${line}\n`)

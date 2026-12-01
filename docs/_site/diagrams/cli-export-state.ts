@@ -37,7 +37,7 @@ const exportRun: Diagram = {
   id: 'export-run',
   title: 'The steps of a cdkd export run',
   description:
-    'cdkd export first builds the import plan: it synthesizes the app or reads --template, classifies every resource and resolves each identifier, with no lock and no AWS writes, and reports blocked resources here. It then locks the stack and asks for confirmation; --dry-run stops before this step. Phase 1 creates the CloudFormation stack with an IMPORT changeset. Phase 2, which runs only when the stack has Custom Resources or AWS::IAM::Policy resources, deletes those inline policies and submits an UPDATE changeset with the full template; a failure there leaves both the CloudFormation stack and the cdkd state in place. Last, cdkd deletes its state record and releases the lock.',
+    'cdkd export first builds the import plan: it synthesizes the app or reads --template, classifies every resource and resolves each identifier, with no lock and no AWS writes, and reports blocked resources here. It then locks the stack and asks for confirmation; --dry-run stops before this step. Phase 1 creates the CloudFormation stack with an IMPORT changeset. Phase 2, which runs only when the stack has Custom Resources or IAM, queue or topic policies, deletes the inline IAM policies and submits an UPDATE changeset with the full template; a failure there leaves both the CloudFormation stack and the cdkd state in place. Last, cdkd deletes its state record and releases the lock.',
   rows: [['plan'], ['lock'], ['phase1'], ['phase2'], ['done']],
   nodes: [
     {
@@ -61,8 +61,8 @@ const exportRun: Diagram = {
       id: 'phase2',
       title: 'Phase 2: UPDATE changeset',
       detail: [
-        'Only with Custom Resources or AWS::IAM::Policy',
-        'Deletes the inline policies, then CloudFormation creates both kinds',
+        'Only with Custom Resources or IAM, queue or topic policies',
+        'Deletes the inline IAM policies, then CloudFormation creates them all',
       ],
       note: 'A failure here leaves the CloudFormation stack and the cdkd state in place',
     },

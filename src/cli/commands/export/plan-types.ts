@@ -224,6 +224,17 @@ export interface RecreateBeforePhase2Entry {
    * name (go-to-k/cdkd#3910).
    */
   policyNameUnconfirmed?: boolean;
+  /**
+   * cdkd state's recorded attributes. An `AWS::SQS::QueuePolicy` records the
+   * queues it wrote there (go-to-k/cdkd#7437).
+   */
+  attributes?: Record<string, unknown>;
+  /**
+   * For an `AWS::SQS::QueuePolicy` / `AWS::SNS::TopicPolicy`: the recorded
+   * queues / topics whose policy the pre-delete clears that the template names
+   * only through a value cdkd cannot resolve (go-to-k/cdkd#7437).
+   */
+  unconfirmedTargets?: string[];
 }
 
 /**
@@ -253,6 +264,17 @@ export const IMPORT_UNSUPPORTED_RECREATABLE_TYPES: ReadonlySet<string> = new Set
   // CDK auto-emits this type for L2 grants (ECS Task Execution Role
   // ECR pull policy, Lambda execution role inline policies, etc.).
   'AWS::IAM::Policy',
+  // go-to-k/cdkd#7437. AWS::SQS::QueuePolicy / AWS::SNS::TopicPolicy —
+  // `NON_PROVISIONABLE`, `handlers: ['create', 'update', 'delete']`, identified
+  // by a generated `Id` (live `DescribeType`, us-east-1). A queue or topic holds
+  // ONE policy, which the CREATE overwrites in place (measured live: a CREATE
+  // over a queue / topic holding a policy succeeds and replaces it), so
+  // nothing is deleted first; the step only journals the live policy, which a
+  // failed phase 2's rollback would leave the queue without. CDK emits one for every `SqsSubscription`,
+  // `queue.addToResourcePolicy` and `topic.addToResourcePolicy`.
+  // An S3 bucket policy is importable (identifier `Bucket`), so it is not here.
+  'AWS::SQS::QueuePolicy',
+  'AWS::SNS::TopicPolicy',
 ]);
 
 /**

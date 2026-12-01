@@ -45,7 +45,7 @@ const NOT_SHOWN = '(not shown: it is not a plain identifier)';
 const ALLOWED_HAND_QUOTES: Readonly<Record<string, { count: number; reason: string }>> = {
   VPC_CIDR_ASSOCIATION_ID_PREFIX: { count: 1, reason: 'a cdkd constant' },
   EIP_ALLOCATION_ID_PREFIX: { count: 1, reason: 'a cdkd constant' },
-  compositeShape: { count: 2, reason: 'a cdkd literal id shape (`<a>|<b>`)' },
+  compositeShape: { count: 3, reason: 'a cdkd literal id shape (`<a>|<b>`)' },
   key: { count: 1, reason: "a property name from cdkd's own splitter table" },
   physicalIdShape: { count: 1, reason: 'a cdkd literal id shape from COMPOSITE_PHYSICAL_ID_IDENTIFIERS' },
   'compositeIdentifier.field': { count: 1, reason: "a field name from cdkd's own registry" },

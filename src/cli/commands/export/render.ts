@@ -279,8 +279,11 @@ export function showRecordValue(value: unknown): string {
  * by the single-stack and nested-stack paths so the two cannot render the
  * recorded physical id differently. Exported for the unit cases.
  */
-export function preDeletedLine(physicalId: unknown): string {
-  return `✓ deleted ${showRecordValue(physicalId)}`;
+export function preDeletedLine(physicalId: unknown, readOnly = false): string {
+  // go-to-k/cdkd#7437: a queue / topic policy is read, not deleted.
+  return readOnly
+    ? `✓ read the policy of ${showRecordValue(physicalId)} (phase 2 replaces it in place)`
+    : `✓ deleted ${showRecordValue(physicalId)}`;
 }
 
 /**
