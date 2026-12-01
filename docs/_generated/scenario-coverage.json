@@ -1357,6 +1357,11 @@
       "scenarios": []
     },
     {
+      "name": "dynamodb-globaltable-unsettled-index-insights",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "dynamodb-gsi-update",
       "annotated": false,
       "scenarios": []
@@ -3037,6 +3042,11 @@
       "scenarios": []
     },
     {
+      "name": "resource-policy-fresh-principal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "retain-orphan-redeploy",
       "annotated": false,
       "scenarios": []
@@ -4663,6 +4673,7 @@
     "dynamodb-fix-forward-orphan",
     "dynamodb-globaltable-implied-stream",
     "dynamodb-globaltable-replica-settings",
+    "dynamodb-globaltable-unsettled-index-insights",
     "dynamodb-gsi-update",
     "dynamodb-ondemand",
     "dynamodb-sse",
@@ -4853,6 +4864,7 @@
     "replacement-immutable-name",
     "replacement-rename-onto-holder",
     "require-approval-broadening",
+    "resource-policy-fresh-principal",
     "retain-orphan-redeploy",
     "retain-orphan-secret",
     "role-arn-default-region",

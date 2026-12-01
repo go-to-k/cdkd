@@ -14,11 +14,13 @@ import {
   hasReplayMayCollide,
   isAmbiguousOutcomeError,
   isIamPropagationError,
+  isResourcePolicyPrincipalError,
   markReplayMayCollide,
   isNameCooldownError,
   isTransientServerError,
   isMarkedNonRetryable,
   isRetryableTransientError,
+  markNonRetryable,
   retryClassificationText,
 } from './retryable-errors.js';
 import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
@@ -795,4 +797,39 @@ function retryErrorClass(error: unknown): string {
     (part): part is string => part !== undefined
   );
   return parts.length > 0 ? `${name} (${parts.join(', ')})` : name;
+}
+
+/**
+ * Retry a resource-policy write a provider makes AFTER its main create call
+ * (issue #7428) while AWS refuses a principal IAM has not propagated yet.
+ *
+ * Only that refusal ({@link isResourcePolicyPrincipalError}) is retried, on the
+ * dense IAM-propagation grid, so an access denial still fails on the first
+ * attempt. When the grid runs out the refusal is reported with a `warn` and
+ * rethrown marked non-retryable: the engine's own retry matches the same
+ * wording, and replaying the whole create() would collide with the resource
+ * this attempt made, hiding the refusal behind an "already exists".
+ */
+export async function withResourcePolicyPrincipalRetry<T>(
+  op: () => Promise<T>,
+  logicalId: string,
+  opts: Pick<WithRetryOptions, 'logger' | 'isInterrupted' | 'onInterrupted' | 'sleep'>
+): Promise<T> {
+  try {
+    return await withRetry(op, logicalId, {
+      ...opts,
+      isRetryable: (classificationText) => isResourcePolicyPrincipalError(classificationText),
+      maxRetries: IAM_PROPAGATION_MAX_RETRIES,
+      initialDelayMs: IAM_PROPAGATION_INITIAL_DELAY_MS,
+      maxDelayMs: IAM_PROPAGATION_MAX_DELAY_MS,
+    });
+  } catch (error) {
+    if (error instanceof Error && isResourcePolicyPrincipalError(retryClassificationText(error))) {
+      opts.logger?.warn?.(
+        safeMsg`${logicalId}: AWS still refused a principal in the resource policy after ${IAM_PROPAGATION_MAX_RETRIES} retries; giving up`
+      );
+      throw markNonRetryable(error);
+    }
+    throw error;
+  }
 }

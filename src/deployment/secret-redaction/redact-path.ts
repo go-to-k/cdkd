@@ -216,6 +216,11 @@ export function redactByPath(
           return redactForState(bag, { provenance: 'value-scan', secrets });
         return secrets.get(bag) ?? bag;
       }
+      // go-to-k/cdkd#7441: a bag of the PREVIOUS generation holds what AWS
+      // was left with, not this source's reference: the leaf is scanned for a
+      // plaintext this pass resolved, never overwritten.
+      if (rules.bagIsPreviousGeneration)
+        return redactForState(bag, { provenance: 'value-scan', secrets });
       // The source leaf IS what state should hold — exact, and immune to two
       // expressions sharing one resolved value.
       return source;

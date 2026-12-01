@@ -5,6 +5,7 @@ import { type DeleteContext } from '../../region-check.js';
 import { planTagDiff, tagPlanWarning } from '../../tag-list.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
+  isResourcePolicyPrincipalError,
   markRedactedCause,
   relayedNameCollision,
   wrapMaskedAwsError,
@@ -327,7 +328,11 @@ export async function retryOnTransientControlPlane<T>(
         ) ||
         name === 'IncorrectFileSystemLifeCycleState' ||
         name === 'ConflictException' ||
-        name === 'ThrottlingException';
+        name === 'ThrottlingException' ||
+        // go-to-k/cdkd#7428: `PutFileSystemPolicy` refuses a principal IAM
+        // has not propagated yet ("Policy contains invalid Principal block",
+        // about 12 s for a role this deploy just created).
+        isResourcePolicyPrincipalError(msg);
       if (!transient || attempt >= maxAttempts) throw error;
       log.debug(
         `Transient error on "${label}" (attempt ${attempt}/${maxAttempts}): ${msg} — retrying in ${delayMs}ms`

@@ -55,7 +55,11 @@ function runFor(readiness: DeferredReadinessRun): DeployRun {
   const engine = {
     deferredReadiness: readiness,
     dagBuilder: new DagBuilder(),
-    secretsRun: { perResourceSecrets: new Map(), secretNameNeedles: new Map() },
+    secretsRun: {
+      perResourceSecrets: new Map(),
+      secretNameNeedles: new Map(),
+      previousGenerationIds: new Set(),
+    },
     logger: { info: () => undefined, debug: () => undefined },
     replacementRun,
     attemptedResolvedProps: new Map(),

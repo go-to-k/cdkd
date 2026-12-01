@@ -31,7 +31,12 @@ import {
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
-import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
+import {
+  createMaskedRetryLogger,
+  maskerOrIdentity,
+  type MaskerFn,
+} from '../masked-retry-logger.js';
+import { withResourcePolicyPrincipalRetry } from '../../deployment/retry.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
@@ -295,9 +300,27 @@ export class EventBridgeBusProvider implements ResourceProvider {
       // CloudFormation makes it (`PutPermission` with the whole document).
       const policy = policyDocument(properties['Policy']);
       if (policy !== undefined) {
-        await this.eventBridgeClient.send(
-          new PutPermissionCommand({ EventBusName: name, Policy: policy })
-        );
+        // go-to-k/cdkd#7428: EventBridge refuses a principal IAM has not
+        // propagated yet ("Policy contains an invalid principal", about 9 s
+        // for a role this deploy just created). Retried HERE: replaying the
+        // whole create() would collide with the bus this attempt made.
+        const watch = startInterruptWatch(`EventBus ${logicalId} policy`);
+        try {
+          await withResourcePolicyPrincipalRetry(
+            () =>
+              this.eventBridgeClient.send(
+                new PutPermissionCommand({ EventBusName: name, Policy: policy })
+              ),
+            logicalId,
+            {
+              logger: createMaskedRetryLogger(this.logger, context?.maskSecrets),
+              isInterrupted: watch.isInterrupted,
+              onInterrupted: watch.onInterrupted,
+            }
+          );
+        } finally {
+          watch.dispose();
+        }
       }
 
       return {

@@ -26,9 +26,9 @@ ledger row (`/run-integ` step 11; the final run's row replaces theirs, #5795),
 and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
 (§8-d says when it follows instead) → rebase → integ → marker (an hour-long
-probe stales the base, #5475). A UNIT-test-only fix round may overlap the
-parent's integ in the lane's tree; a `src/**` one, even unpushed, takes ship.md
-§9's `--detach` sibling.
+probe stales the base, #5475). A UNIT-test-only fix round may overlap an
+integ in the integ's tree, whoever runs either; a `src/**` one, even unpushed, takes
+ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427 re-ran twice).
 Brief the lane: no build, `/check` or `/verify-pr` there (a build rewrites the
 live fixture's `dist/`), no rebase or install, never the live fixture's
 directory, and stage only its own test files (the integ's ledger row lands
@@ -84,9 +84,8 @@ checks.
   own run: a PR on its path runs the flag and the ledger NOTE names the mode
   (#5577). A publish / upload path is SKIPPED when the destination already
   holds the object (the asset bucket persists across runs): take a fixture
-  with a fresh destination and name the evidence the path ran — #6184's
-  multipart proof was `asset-migration`'s ETag ending `-5`, while
-  `bucket-deployment` passed on a HeadObject skip.
+  with a fresh destination and name the evidence the path ran (#6184: an
+  ETag ending `-5`, not a HeadObject skip).
 - **A change to what cdkd PRINTS or DECIDES** (a message's text or line split,
   a refuse / adopt outcome) → `grep -rlF --include='*.sh' --include='*.ts'
   --include='*.mjs' --exclude-dir=node_modules '<old text>' tests/integration`

@@ -269,6 +269,12 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     // not resolved this deploy there is none, and `scrubResourceRecord` falls
     // back to the record's own `properties` for the observed bag (#1900).
     const templateProps = this.secretsRun.perResourceTemplateProps.get(logicalId);
+    // go-to-k/cdkd#7441: a record a failure or the automatic rollback left at
+    // the previous generation is not this deploy's resolution of that bag: a
+    // `{{resolve:...}}` source leaf must not be written over the value AWS
+    // still holds, or the next deploy sees no change.
+    const previousGeneration =
+      this.secretsRun.previousGenerationIds.has(logicalId) && !isThisDeploysWrite(record);
     // Issue #1852: merged BEFORE the scrub, so a healed value enters the
     // same pass a provider-recorded attribute does. That pass has no needles
     // for an UNCHANGED record (nothing resolved for it this deploy), so what
@@ -288,7 +294,10 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       // go-to-k/cdkd#5047: the walk reads no mark, so the claims the record's
       // bags carry (`propertiesToRecord`, `drainObservedCaptures`) are stated
       // here, off the very objects those producers installed.
-      sameGenerationClaimsOf(healed)
+      {
+        ...sameGenerationClaimsOf(healed),
+        ...(previousGeneration && { propertiesPreviousGeneration: true }),
+      }
     );
     // go-to-k/cdkd#4451: the masked properties' template fingerprints, read
     // off the SCRUBBED bag (only it holds `***`), and rebuilt only for a
@@ -441,7 +450,16 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
                   orphanSecrets ?? new Map<string, string>(),
                   orphanTemplateProps,
                   undefined,
-                  sameGenerationClaimsOf(entry.state)
+                  {
+                    ...sameGenerationClaimsOf(entry.state),
+                    // go-to-k/cdkd#7441: a record this deploy did not write (a
+                    // superseded OLD copy, a retained one) is the previous
+                    // generation: a `{{resolve:...}}` source leaf must not be
+                    // spelled over its own value, which re-adoption restores.
+                    ...(!isThisDeploysWrite(entry.state) && {
+                      propertiesPreviousGeneration: true,
+                    }),
+                  }
                 )
               ),
               orphanTemplateProps,
@@ -855,6 +873,11 @@ export function withParentInfo(this: DeployEngine, state: StackState): StackStat
  * What the deploy engine's producer marks say about a record's two walked
  * bags, as {@link scrubResourceRecord}'s explicit claims (go-to-k/cdkd#5047).
  */
+/** go-to-k/cdkd#7441: is the record's `properties` bag one this deploy wrote? */
+function isThisDeploysWrite(record: ResourceState): boolean {
+  return isSameGenerationBag(record.properties) || isWrittenFromDeployedTemplate(record.properties);
+}
+
 function sameGenerationClaimsOf(record: ResourceState): ScrubGenerationClaims {
   return {
     // A provider's leaf-certified `effectiveProperties` too (go-to-k/cdkd#5063).
