@@ -265,6 +265,10 @@ describe('generated: every satisfiable dependency pair holds (#7535)', () => {
       const out = planRollback(completed, resources).map((i) => i.op.logicalId);
       expect([...out].sort()).toEqual(completed.map((o) => o.logicalId).sort());
 
+      // The order the step-1 sort receives. It is the plain reverse only while
+      // the generator makes no delete-first op, no IAM writer sharing a policy
+      // name and no secret or revision reader: a generator adding one must
+      // derive this from the earlier reorders instead.
       const input = [...completed].reverse().map((o) => o.logicalId);
       const reach = opReach([...completed].reverse(), resources);
       const pos = (list: string[], id: string) => list.indexOf(id);
