@@ -34,8 +34,6 @@ first, so that you see all such resources at once.
 | `AWS::AppSync::GraphQLSchema` |
 | `AWS::AppSync::GraphQLApi` |
 | `AWS::EC2::NetworkAclEntry` |
-| `AWS::SQS::QueuePolicy` |
-| `AWS::SNS::TopicPolicy` |
 
 For each such resource, do one of these before you export:
 
@@ -43,9 +41,10 @@ For each such resource, do one of these before you export:
   in CloudFormation afterwards.
 - Destroy it, and let CloudFormation create it fresh after the export.
 
-Custom Resources and `AWS::IAM::Policy` cannot be imported either, but cdkd
-migrates them in a second phase. See
-[cdkd export: custom resources and IAM policies](cli-export-two-phase.md).
+Custom Resources, `AWS::IAM::Policy`, `AWS::SQS::QueuePolicy` and
+`AWS::SNS::TopicPolicy` cannot be imported either, but cdkd migrates them in a
+second phase. See
+[cdkd export: custom resources and policies](cli-export-two-phase.md).
 
 ### The list is not what cdkd checks
 
@@ -85,7 +84,11 @@ the nested stack's state, or import it again.
 
 Some types have an identifier with more than one field, and cdkd needs a
 mapping for each such type to build it. The export refuses a type it has no
-mapping for. Remove the resource before exporting.
+mapping for. To keep the resource, detach it with
+[`cdkd state orphan --resource`](cli-state-writing.md#cdkd-state-orphan) and remove it from the app before exporting,
+then adopt it into the CloudFormation stack with a resource import
+(`cdk import`). Or destroy it and let CloudFormation create it fresh. Please
+also open a cdkd issue naming the type.
 [Composite identifiers](cli-export.md#composite-identifiers) lists the types
 cdkd can map.
 
@@ -246,6 +249,6 @@ the export refuses the tree because that record is missing.
 ## Related
 
 - [`cdkd export`](cli-export.md): the command, its common blocks and its options
-- [cdkd export: custom resources and IAM policies](cli-export-two-phase.md): the types cdkd migrates in a second phase
+- [cdkd export: custom resources and policies](cli-export-two-phase.md): the types cdkd migrates in a second phase
 - [`cdkd import`](import.md): the command most remedies on this page use
 - [State Store](state-management.md): state records and composite physical ids

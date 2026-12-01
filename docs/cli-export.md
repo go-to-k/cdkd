@@ -141,9 +141,9 @@ blocks, including a damaged state record and a recorded value of `***`.
 
 - [cdkd export: what blocks an export](cli-export-blocks.md): every reason an
   export is refused, and the remedy for each.
-- [cdkd export: custom resources and IAM policies](cli-export-two-phase.md):
-  the two kinds of resource that need a second phase, and what that phase
-  does to them.
+- [cdkd export: custom resources and policies](cli-export-two-phase.md):
+  the resources that need a second phase (Custom Resources, IAM policies,
+  queue and topic policies), and what that phase does to them.
 - [cdkd export: nested stacks](cli-export-nested-stacks.md): how a tree of
   nested stacks is exported, named, and recovered after a failure.
 - [cdkd export: the template CloudFormation receives](cli-export-template.md):
@@ -162,7 +162,7 @@ blocks, including a damaged state record and a recorded value of `***`.
 | `-t`, `--tags <key=value>` | the stack's tags | Tags for the CloudFormation stack in place of the stack's own, as [`cdkd deploy --tags`](cli-deploy.md#stack-tags) applies them. Repeatable. Also read from `tags` in `cdk.json`. |
 | `--stack-region <region>` | — | Region of the cdkd state record. Required when the stack name has state in several regions, or only in a region other than the app's `env.region`. |
 | `--include-non-importable` | off | Migrate Custom Resources in a second phase instead of refusing. |
-| `--no-recreate-import-unsupported` | off | Refuse on `AWS::IAM::Policy` instead of deleting and re-creating it. |
+| `--no-recreate-import-unsupported` | off | Refuse on `AWS::IAM::Policy`, `AWS::SQS::QueuePolicy` and `AWS::SNS::TopicPolicy` instead of re-creating them in phase 2. |
 | `--parameter <key=value>` | template `Default` | Template Parameter value. Repeatable. |
 | `--accept-transient-context` | off | Allow `-c` overrides at export time. |
 | `--strict-cross-stack` | off | Refuse when other stacks in the app read this one through `Fn::GetStackOutput`. |
@@ -204,7 +204,7 @@ modifying them.
 ┌────────────────────────────────────┐
 │ Phase 2: UPDATE changeset          │  A failure here leaves the
 │  only with Custom Resources or     │  CloudFormation stack and
-│  AWS::IAM::Policy                  │  the cdkd state in place
+│  IAM, queue or topic policies      │  the cdkd state in place
 └─────────────────┬──────────────────┘
                   ▼
 ┌────────────────────────────────────┐
@@ -216,9 +216,10 @@ The lock keeps a concurrent `cdkd deploy` or `cdkd destroy` out of the stack
 for the whole run.
 
 Most stacks need only phase 1. Phase 2 runs when the stack has Custom
-Resources or `AWS::IAM::Policy` resources, which CloudFormation cannot import
-and has to create instead.
-[cdkd export: custom resources and IAM policies](cli-export-two-phase.md)
+Resources, `AWS::IAM::Policy`, `AWS::SQS::QueuePolicy` or
+`AWS::SNS::TopicPolicy` resources, which CloudFormation cannot import and has
+to create instead.
+[cdkd export: custom resources and policies](cli-export-two-phase.md)
 describes it. When phase 2 creates a Custom Resource, the stack's assets are
 also published to the locations its template names, before phase 1.
 
@@ -290,19 +291,25 @@ type CloudFormation cannot import.
 
 Some types have an identifier with more than one field. cdkd builds it from
 the physical id. Where a field is the parent's id (`ApiId`, `FunctionName`,
-`RestApiId`), cdkd takes it from the recorded properties.
+`RestApiId`, `UserPoolId`) and the physical id holds only the child's,
+cdkd takes it from the recorded properties.
 
 | Service | Resource types |
 | --- | --- |
 | API Gateway (REST) | `AWS::ApiGateway::Method`, `AWS::ApiGateway::Resource`, `AWS::ApiGateway::Deployment`, `AWS::ApiGateway::Stage`, `AWS::ApiGateway::Authorizer`, `AWS::ApiGateway::Model`, `AWS::ApiGateway::RequestValidator` |
-| API Gateway (HTTP) | `AWS::ApiGatewayV2::Integration`, `AWS::ApiGatewayV2::Route`, `AWS::ApiGatewayV2::Stage` |
+| API Gateway (HTTP) | `AWS::ApiGatewayV2::Integration`, `AWS::ApiGatewayV2::Route`, `AWS::ApiGatewayV2::Stage`, `AWS::ApiGatewayV2::Authorizer` |
+| Cognito | `AWS::Cognito::UserPoolClient`, `AWS::Cognito::UserPoolDomain` |
 | EC2 | `AWS::EC2::VPCGatewayAttachment`, `AWS::EC2::VPCCidrBlock`, `AWS::EC2::Route`, `AWS::EC2::EIP` |
 | Lambda | `AWS::Lambda::EventInvokeConfig`, `AWS::Lambda::Permission` |
 | AppSync | `AWS::AppSync::ApiKey` |
 | S3 Tables | `AWS::S3Tables::Namespace` |
 
 A type with a multi-field identifier that is not in this table is refused, and
-the message names the type.
+the message names the type. To keep such a resource, detach it with
+[`cdkd state orphan --resource`](cli-state-writing.md#cdkd-state-orphan) and remove it from the app before exporting,
+then adopt it into the CloudFormation stack with a resource import
+(`cdk import`). Or destroy it and let CloudFormation create it fresh. Please
+also open a cdkd issue naming the type.
 
 Five more types use an identifier that cdkd reads from what it recorded at
 deploy time. See

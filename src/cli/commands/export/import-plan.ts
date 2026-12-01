@@ -46,6 +46,7 @@ import {
 } from './composite-physical-id.js';
 import { quotedOrNotShown } from './render.js';
 import { policyDetachTargets, policyTemplateCheck } from './pre-delete.js';
+import { resourcePolicyPlanBlock } from './resource-policy-pre-delete.js';
 import { type CompositeIdResult } from './composite-id-splitters.js';
 import { unrepresentableOverlayFields, unrepresentableOverlayMessage } from './template-overlay.js';
 
@@ -254,8 +255,8 @@ export async function buildImportPlan(
         logicalId,
         resourceType,
         reason:
-          "a NoEcho template parameter feeds a property this resource's pre-delete reads (its principals or " +
-          "its name), and cdkd state holds only the redaction mask ('***') there, so the export cannot tell " +
+          "a NoEcho template parameter feeds a property this resource's pre-delete reads (its principals, " +
+          "its name, or the queues or topics it clears), and cdkd state holds only the redaction mask ('***') there, so the export cannot tell " +
           'what to remove. Export this stack without that resource and adopt it into CloudFormation by hand, ' +
           'passing the parameter value yourself.',
       });
@@ -343,7 +344,20 @@ export async function buildImportPlan(
           resourceType,
           physicalId: stateEntry.physicalId,
           properties: stateEntry.properties,
+          ...(stateEntry.attributes && { attributes: stateEntry.attributes }),
         };
+        // go-to-k/cdkd#7437: a queue / topic policy's own checks.
+        const policyBlock = resourcePolicyPlanBlock(
+          entry,
+          (raw as { Properties?: unknown }).Properties,
+          templateResources as Record<string, unknown>,
+          state.resources,
+          options.rootStackName
+        );
+        if (policyBlock) {
+          blocked.push(policyBlock);
+          continue;
+        }
         // A pre-delete that would refuse is refused HERE, before the lock and
         // before phase 1: the handler's refusal would otherwise fire between
         // phases, after the CloudFormation stack exists (go-to-k/cdkd#3857).
@@ -778,6 +792,9 @@ const NOECHO_PRE_DELETE_KEYS: ReadonlySet<string> = new Set([
   'Users',
   'Groups',
   'PolicyName',
+  // go-to-k/cdkd#7437: what a queue / topic policy pre-delete clears.
+  'Queues',
+  'Topics',
 ]);
 
 /**

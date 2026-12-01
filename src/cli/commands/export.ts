@@ -189,9 +189,10 @@ export function createExportCommand(): Command {
     .option(
       '--no-recreate-import-unsupported',
       'Block instead of auto-handling resource types AWS does NOT support in IMPORT ' +
-        'changesets (AWS::IAM::Policy). ' +
-        'Default behavior: cdkd skips these from phase 1, deletes the AWS-side resource ' +
-        'between phases, and lets CFn re-CREATE in phase 2 (brief unavailability window). ' +
+        'changesets (AWS::IAM::Policy, AWS::SQS::QueuePolicy, AWS::SNS::TopicPolicy). ' +
+        'Default behavior: cdkd skips these from phase 1 and lets CFn re-CREATE them in ' +
+        'phase 2; an inline IAM policy is deleted between phases first (brief unavailability ' +
+        'window), a queue or topic policy is overwritten in place. ' +
         'With this flag, the export aborts with a clear error instead.'
     )
     // go-to-k/cdkd#6909: the stack tags a deploy with the same flag applies.

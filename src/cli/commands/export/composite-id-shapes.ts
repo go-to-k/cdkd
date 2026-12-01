@@ -332,6 +332,105 @@ export function restApiChildSplitter(options: {
   };
 }
 
+/**
+ * A Cognito user pool id: `<region>_<suffix>` (`us-east-1_t1TBpabHO`). The
+ * region always carries a `-`, which neither {@link COGNITO_CLIENT_ID_PATTERN}
+ * nor {@link COGNITO_DOMAIN_PATTERN} admits, and the `_` is never in a domain:
+ * so a pool id matches neither child shape, and a reversed pair is refused.
+ */
+export const COGNITO_USER_POOL_ID_PATTERN = /^[a-z]+(?:-[a-z]+)+-\d+_[0-9a-zA-Z]+$/;
+
+/** A Cognito app client id: AWS's documented `[\w+]+` (no `-`, no `|`). */
+export const COGNITO_CLIENT_ID_PATTERN = /^[\w+]+$/;
+
+/**
+ * A Cognito user pool domain: a prefix (`my-app-x1`) or a custom domain
+ * (`auth.example.com`). Never a `_`, so never a pool id.
+ */
+export const COGNITO_DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
+
+/** An id API Gateway v2 generates (an API id, an authorizer id). */
+export const APIGWV2_GENERATED_ID_PATTERN = /^[a-z0-9]+$/;
+
+/**
+ * go-to-k/cdkd#7437: a splitter for a child type whose CFn primary identifier
+ * is a parent id plus one child id, both segments bound by SHAPE.
+ *
+ * Two stored shapes are accepted: Cloud Control's `|`-joined identifier, in
+ * CFn primaryIdentifier order (hence `childFirstInCompositeId`), and a BARE
+ * child id whose parent is the recorded `parentField` property, the shape an
+ * SDK provider writes.
+ *
+ * Each segment must match its pattern and the two may not be equal. Where the
+ * patterns overlap (`parentAndChildShapesOverlap`: two API Gateway v2 ids look
+ * alike), the recorded parent property is REQUIRED and must equal the parent
+ * segment, which is then the binding. Elsewhere a recorded parent that
+ * differs from the id's is refused too: one of the two is stale.
+ */
+export function parentChildSplitter(options: {
+  resourceType: string;
+  parentField: string;
+  childField: string;
+  parentPattern: RegExp;
+  childPattern: RegExp;
+  childFirstInCompositeId: boolean;
+  parentAndChildShapesOverlap: boolean;
+  /** The child field is `readOnlyProperties`, so only the parent is overlaid. */
+  narrowOverlayToParent: boolean;
+}): CompositeIdSplitter {
+  const { resourceType, parentField, childField } = options;
+  const compositeShape = options.childFirstInCompositeId
+    ? `<${childField}>|<${parentField}>`
+    : `<${parentField}>|<${childField}>`;
+  return (physicalId, properties) => {
+    const shown = (): string => showRecordValue(displayPhysicalId(resourceType, physicalId));
+    if (!physicalId.trim()) {
+      throw new Error(`empty physical id for ${resourceType} (expected a ${childField})`);
+    }
+    const parts = physicalId.split('|');
+    if (parts.length > 2) {
+      throw new Error(
+        `expected a bare ${childField} or '${compositeShape}', got ${parts.length} parts: ${shown()}`
+      );
+    }
+    let parent: string;
+    let child: string;
+    const recorded = properties[parentField];
+    if (parts.length === 2) {
+      const [a, b] = parts as [string, string];
+      [parent, child] = options.childFirstInCompositeId ? [b, a] : [a, b];
+      const mustMatch = typeof recorded === 'string' || options.parentAndChildShapesOverlap;
+      if (mustMatch && recorded !== parent) {
+        throw new Error(
+          `${shown()} does not carry the recorded ${parentField} ` +
+            `${typeof recorded === 'string' ? showRecordValue(recorded) : '(none recorded)'} ` +
+            `as its ${parentField} segment: the segments may be reversed, or the record is ` +
+            'stale; re-deploy the resource to refresh state'
+        );
+      }
+    } else {
+      parent = readStringProperty(properties, parentField, resourceType);
+      child = physicalId;
+    }
+    if (
+      !options.parentPattern.test(parent) ||
+      !options.childPattern.test(child) ||
+      parent === child
+    ) {
+      throw new Error(
+        `${shown()} is not a ${parentField} and a ${childField}: CloudFormation identifies ` +
+          `${resourceType} by [${parentField}, ${childField}], and the values cdkd recorded do ` +
+          'not have those shapes (the segments may be reversed). State entry may be corrupt; ' +
+          're-deploy the resource to refresh state'
+      );
+    }
+    const resourceIdentifier = { [parentField]: parent, [childField]: child };
+    return options.narrowOverlayToParent
+      ? { resourceIdentifier, propertiesOverlay: { [parentField]: parent } }
+      : { resourceIdentifier };
+  };
+}
+
 export function readStringProperty(
   properties: Record<string, unknown>,
   key: string,

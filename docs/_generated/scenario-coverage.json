@@ -1630,6 +1630,13 @@
       ]
     },
     {
+      "name": "export-common-shapes",
+      "annotated": true,
+      "scenarios": [
+        "export-to-cfn-handover"
+      ]
+    },
+    {
       "name": "export-nested-stack",
       "annotated": false,
       "scenarios": []
@@ -4048,7 +4055,8 @@
       "scenario": "export-to-cfn-handover",
       "description": "cdkd → CloudFormation migration via 2-phase IMPORT changeset + phase-2 UPDATE.",
       "fixtures": [
-        "export"
+        "export",
+        "export-common-shapes"
       ]
     },
     {

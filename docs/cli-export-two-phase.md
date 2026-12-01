@@ -1,22 +1,24 @@
 ---
-title: "cdkd export: custom resources and IAM policies"
-description: "How cdkd export migrates the two kinds of resource CloudFormation cannot import, Custom Resources and AWS::IAM::Policy, in a second phase, and how to recover when that phase fails."
+title: "cdkd export: custom resources and policies"
+description: "How cdkd export migrates the resources CloudFormation cannot import (Custom Resources, AWS::IAM::Policy, and queue and topic policies) in a second phase, and how to recover when that phase fails."
 ---
 
-# cdkd export: custom resources and IAM policies
+# cdkd export: custom resources and policies
 
-CloudFormation cannot import two kinds of resource that CDK stacks often
-contain: Custom Resources and `AWS::IAM::Policy`. [`cdkd export`](cli-export.md)
-migrates them in a second phase. Phase 1 imports everything else. Phase 2 then
+CloudFormation cannot import some kinds of resource that CDK stacks often
+contain: Custom Resources, `AWS::IAM::Policy`, and the queue and topic policies
+`AWS::SQS::QueuePolicy` and `AWS::SNS::TopicPolicy`.
+[`cdkd export`](cli-export.md) migrates them in a second phase. Phase 1 imports everything else. Phase 2 then
 submits the full template as an UPDATE changeset, and CloudFormation creates
 these resources itself.
 
-The two kinds differ in what you have to do:
+They differ in what you have to do:
 
 | Resource | Needs a flag | What phase 2 costs |
 | --- | --- | --- |
 | Custom Resource | `--include-non-importable` | The backing Lambda is invoked with a `Create` event again. |
 | `AWS::IAM::Policy` | no | The permission is missing until phase 2 completes. |
+| `AWS::SQS::QueuePolicy`, `AWS::SNS::TopicPolicy` | no | Nothing: phase 2's CREATE replaces the policy in place. |
 
 ```bash
 cdkd export MyStack --include-non-importable --dry-run   # preview both phases
@@ -41,7 +43,7 @@ An asset already there is skipped.
 | Phase 2 creates a Custom Resource, and the stack has assets | Publishes them after the confirmation, before phase 1. |
 | The publish fails, for example no CDK bootstrap in the region | Stops before phase 1 and names each asset and its location. |
 | A bucket is missing or belongs to another account | Stops before any upload. |
-| Phase 2 only re-creates IAM policies, or no phase 2, no assets, `--template` | Publishes nothing and makes no extra call. |
+| Phase 2 only re-creates IAM, queue or topic policies, or no phase 2, no assets, `--template` | Publishes nothing and makes no extra call. |
 
 A stack synthesized with `LegacyStackSynthesizer` publishes nothing here: its
 template's asset parameters already name the bucket cdkd published to.
@@ -170,14 +172,53 @@ exists. The error gives the steps to finish by hand:
 2. Right after, run the phase-2 UPDATE yourself.
 3. Remove the state record with `cdkd state orphan`.
 
+## Queue and topic policies are re-created in place
+
+An `AWS::SQS::QueuePolicy` or `AWS::SNS::TopicPolicy` writes the one resource
+policy of each queue or topic it names. CDK emits one for an SNS subscription
+to an SQS queue (`SqsSubscription`), and for `addToResourcePolicy` on a queue
+or topic. cdkd handles them without a flag:
+
+1. Phase 1 leaves the policy out.
+2. cdkd reads each queue's or topic's policy. Nothing is deleted.
+3. Phase 2 has CloudFormation create the policy from the template. The create
+   replaces the queue's or topic's policy in place, so the queue or topic
+   keeps a policy throughout.
+
+If phase 2 fails, CloudFormation's rollback deletes the policy it created,
+which leaves the queue or topic without one. cdkd then puts back the policy
+it read in step 2, as it does for an `AWS::IAM::Policy`. Reading needs
+`sqs:GetQueueAttributes` or `sns:GetTopicAttributes`, and putting back needs
+`sqs:SetQueueAttributes` or `sns:SetTopicAttributes`. A denied read falls back
+to the document cdkd state records, under the same conditions as for an
+inline policy.
+
+cdkd checks the record against the template first, and stops the export with
+no AWS change when:
+
+- **State records a queue or topic the template does not name.** After the
+  export its policy would be managed by no stack. This is usually a template change
+  that has not been deployed: run `cdkd diff`, then `cdkd deploy`.
+- **Two policies of the stack write the same queue or topic.** It holds one
+  policy, so phase 2 would leave only one of them. Merge them into one in the
+  app and deploy.
+- **State does not record which queues or topics the policy wrote.** Import
+  the policy again with `cdkd import ... --force`.
+
+A queue or topic that the template names through a value cdkd cannot resolve,
+such as `Fn::ImportValue`, is marked in the plan, and the export proceeds.
+
 ## If phase 2 fails
 
 cdkd keeps its state record, and the CloudFormation stack from phase 1 stays.
 Once CloudFormation has rolled the update back, cdkd puts back the inline
-policies it deleted. The error says which ones it put back, and names any it
-could not. The error prints the recovery:
+policies it deleted and the queue and topic policies the rollback removed.
+The error says which ones it put back, and names any it could not. The error
+prints the recovery:
 
-1. The `aws iam delete-*-policy` commands for the policies cdkd put back.
+1. The `aws iam delete-*-policy` commands for the inline policies cdkd put
+   back. A queue or topic policy needs no delete: phase 2's create replaces
+   it.
 2. An `aws cloudformation create-change-set --change-set-type UPDATE` command
    that finishes phase 2, run right after them.
 3. `cdkd state orphan`, which removes the state record once the update has

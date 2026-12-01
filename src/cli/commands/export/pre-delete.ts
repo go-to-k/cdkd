@@ -11,6 +11,11 @@ import { type RecreateBeforePhase2Entry } from './plan-types.js';
 import { plainOrNotShown, recordValueOrNotShown, rowIdent, showRecordValue } from './render.js';
 import { isSsmParameterType } from './parameters.js';
 import { captureInlinePolicyDocument, type PreDeleteJournal } from './pre-delete-restore.js';
+import {
+  isResourcePolicyType,
+  preDeleteResourcePolicy,
+  resourcePolicyListingLines,
+} from './resource-policy-pre-delete.js';
 
 /**
  * Per-type AWS SDK delete handler invoked between phase-1 IMPORT and
@@ -112,6 +117,10 @@ export const PRE_DELETE_HANDLERS: Record<string, PreDeleteHandler> = {
       );
     }
   },
+  // go-to-k/cdkd#7437: the one policy of each recorded queue / topic is read
+  // and journaled, not deleted: phase 2's CREATE overwrites it in place.
+  'AWS::SQS::QueuePolicy': preDeleteResourcePolicy,
+  'AWS::SNS::TopicPolicy': preDeleteResourcePolicy,
 };
 
 /**
@@ -455,6 +464,7 @@ export function preDeleteListingLines(entry: RecreateBeforePhase2Entry): string[
   const head =
     `${rowIdent(entry.logicalId)} (${rowIdent(entry.resourceType)}) — physicalId: ` +
     recordValueOrNotShown(displayPhysicalId(entry.resourceType, entry.physicalId));
+  if (isResourcePolicyType(entry.resourceType)) return [head, ...resourcePolicyListingLines(entry)];
   if (entry.resourceType !== 'AWS::IAM::Policy') return [head];
   const targets = policyDetachTargets(entry);
   // UNREACHABLE from both callers: `buildImportPlan` blocks a refusing policy

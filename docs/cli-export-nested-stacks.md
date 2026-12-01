@@ -114,7 +114,7 @@ error prints:
 - If the failed stack has a phase 2, run the inline-policy deletes the error
   lists right before that phase. When the failed stack's pre-delete or phase 2
   failed, cdkd has already put its deleted inline policies back.
-  [cdkd export: custom resources and IAM policies](cli-export-two-phase.md)
+  [cdkd export: custom resources and policies](cli-export-two-phase.md)
   explains phase 2.
 - Migrate the stacks that were not imported yet with a CloudFormation IMPORT
   by hand. Adopt nested children as AWS's "Nest an existing stack" procedure

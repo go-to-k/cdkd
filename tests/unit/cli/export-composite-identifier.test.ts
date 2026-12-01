@@ -1,6 +1,3 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
 import {
   buildImportPlan,
@@ -11,6 +8,7 @@ import {
   splitCompositePhysicalId,
   groupBlockedReasons,
 } from '../../../src/cli/commands/export.js';
+import { UNBUILDABLE_IDENTIFIER_REMEDY } from '../../../src/cli/commands/export/type-schema.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 import { PASTE_PAYLOADS, spansThatRun, withPasteDir } from '../utils/paste-harness.js';
@@ -1951,15 +1949,15 @@ describe('buildImportPlan — AWS::AppSync::GraphQLApi / ::ApiKey (issue #3414)'
   });
 });
 
-describe('the splitter refusals name files that exist', () => {
-  // Both refusals tell a contributor which file to edit. The tables moved once
-  // (export.ts split into export/*.ts), so the paths are pinned AND checked on
-  // disk: the next move reddens here instead of shipping a dead pointer.
-  const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
+describe('the splitter refusals name a user action, not a cdkd source file (go-to-k/cdkd#7437)', () => {
+  // The user runs an installed binary: a refusal telling them to edit cdkd's
+  // source names nothing they can do.
   const pathsIn = (reason: string): string[] =>
-    [...reason.matchAll(/src\/cli\/commands\/[\w/.-]+\.ts/g)].map((m) => m[0]);
+    [...reason.matchAll(/src\/[\w/.-]+\.ts|COMPOSITE_ID_SPLITTERS|COMPOSITE_PHYSICAL_ID/g)].map(
+      (m) => m[0]
+    );
 
-  it('the registry-drift refusal names composite-physical-id.ts and composite-id-splitters.ts', async () => {
+  it('the registry-drift refusal names the remedy and no source file', async () => {
     const state = stateWith({
       Table: {
         resourceType: 'AWS::S3Tables::Table',
@@ -1979,15 +1977,13 @@ describe('the splitter refusals name files that exist', () => {
       }),
       'MyStack'
     );
-    const paths = pathsIn(plan.blocked[0]!.reason);
-    expect(paths).toEqual([
-      'src/cli/commands/export/composite-physical-id.ts',
-      'src/cli/commands/export/composite-id-splitters.ts',
-    ]);
-    for (const p of paths) expect(existsSync(join(repoRoot, p)), p).toBe(true);
+    const reason = plan.blocked[0]!.reason;
+    expect(reason).toMatch(/now reports primaryIdentifier \[TableBucketARN, Namespace\]/);
+    expect(pathsIn(reason)).toEqual([]);
+    expect(reason).toContain(UNBUILDABLE_IDENTIFIER_REMEDY);
   });
 
-  it('the missing-splitter refusal names composite-id-splitters.ts', async () => {
+  it('the missing-splitter refusal names the remedy and no source file', async () => {
     const state = stateWith({
       Thing: { resourceType: 'AWS::Fake::Composite', physicalId: 'a|b', attributes: {} },
     });
@@ -2006,8 +2002,8 @@ describe('the splitter refusals name files that exist', () => {
     expect(plan.phase1Imports).toEqual([]);
     const reason = plan.blocked[0]!.reason;
     expect(reason).toMatch(/composite primary identifier \(2 fields: First, Second\)/);
-    const paths = pathsIn(reason);
-    expect(paths).toEqual(['src/cli/commands/export/composite-id-splitters.ts']);
-    for (const p of paths) expect(existsSync(join(repoRoot, p)), p).toBe(true);
+    expect(pathsIn(reason)).toEqual([]);
+    expect(reason).toContain(UNBUILDABLE_IDENTIFIER_REMEDY);
+    expect(reason).toMatch(/detach it from cdkd with cdkd state orphan and --resource/);
   });
 });

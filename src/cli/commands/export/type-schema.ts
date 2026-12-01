@@ -1,4 +1,5 @@
 import { getLogger } from '../../../utils/logger.js';
+import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { describeTypeWithThrottleRetry } from '../../../provisioning/describe-type.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
@@ -38,6 +39,17 @@ export type PrimaryIdentifierCacheEntry = {
   fields: string[];
   importSupport: 'importable' | 'unsupported' | 'unknown';
 };
+
+/**
+ * What a user does about an import identifier this cdkd release cannot build
+ * (go-to-k/cdkd#7437): steps with an installed binary, never an edit to cdkd.
+ */
+export const UNBUILDABLE_IDENTIFIER_REMEDY =
+  `To keep the resource, detach it from cdkd with ${cdkdRemedy('cdkd state orphan')} and --resource (the ` +
+  'AWS resource stays) and remove it from the app before exporting, then adopt it into the ' +
+  'CloudFormation stack with a CloudFormation resource import (cdk import); or destroy it ' +
+  'first and let CloudFormation create it fresh. Please also open a cdkd issue naming the ' +
+  'resource type (https://github.com/go-to-k/cdkd/issues).';
 
 /**
  * Build the `ResourceIdentifier` map CloudFormation IMPORT expects in
@@ -102,13 +114,13 @@ export async function resolveResourceIdentifier(
       : registered;
   if (compositeIdentifier) {
     if (entry.fields.length !== 1 || entry.fields[0] !== compositeIdentifier.field) {
+      // go-to-k/cdkd#7437: the remedy is the user's, not an edit to cdkd's
+      // source (they run an installed binary).
       throw new Error(
-        `${resourceType} is registered in COMPOSITE_PHYSICAL_ID_IDENTIFIERS as identified by ` +
-          `'${compositeIdentifier.field}', but CloudFormation now reports primaryIdentifier ` +
-          `[${entry.fields.join(', ')}]. The registry schema changed under cdkd — update the ` +
-          `entry in src/cli/commands/export/composite-physical-id.ts (or move the type to ` +
-          `COMPOSITE_ID_SPLITTERS in src/cli/commands/export/composite-id-splitters.ts if ` +
-          `its identifier is now composite too)`
+        `cdkd builds the import identifier of ${resourceType} as '${compositeIdentifier.field}', but ` +
+          `CloudFormation now reports primaryIdentifier [${entry.fields.join(', ')}]: the ` +
+          `registry schema changed under cdkd, and this cdkd release cannot build the new identifier. ` +
+          UNBUILDABLE_IDENTIFIER_REMEDY
       );
     }
     const value = await resolveIdentifierValue(
@@ -139,12 +151,13 @@ export async function resolveResourceIdentifier(
     ? COMPOSITE_ID_SPLITTERS[resourceType]
     : undefined;
   if (!splitter) {
+    // go-to-k/cdkd#7437: a remedy the user can take, not an edit to cdkd's
+    // source. `composite primary identifier` is the phrase fixtures grep.
     throw new Error(
       `resource type uses a composite primary identifier ` +
-        `(${entry.fields.length} fields: ${entry.fields.join(', ')}); ` +
-        `add an entry to COMPOSITE_ID_SPLITTERS in src/cli/commands/export/composite-id-splitters.ts ` +
-        `that parses cdkd's physicalId for this type, or destroy the resource ` +
-        `first and let CFn create it fresh`
+        `(${entry.fields.length} fields: ${entry.fields.join(', ')}), and this cdkd release ` +
+        `cannot build it from the physical id it recorded. ` +
+        UNBUILDABLE_IDENTIFIER_REMEDY
     );
   }
 

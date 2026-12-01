@@ -1,7 +1,12 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { showRecordValue } from './render.js';
 import {
+  APIGWV2_GENERATED_ID_PATTERN,
+  COGNITO_CLIENT_ID_PATTERN,
+  COGNITO_DOMAIN_PATTERN,
+  COGNITO_USER_POOL_ID_PATTERN,
   EIP_ALLOCATION_ID_PREFIX,
+  parentChildSplitter,
   EIP_PUBLIC_IP_PATTERN,
   VPC_CIDR_ASSOCIATION_ID_PREFIX,
   VPC_ID_PATTERN,
@@ -719,6 +724,53 @@ export const COMPOSITE_ID_SPLITTERS: Record<string, CompositeIdSplitter> = {
       propertiesOverlay: { ApiId: apiId },
     };
   },
+  // go-to-k/cdkd#7437. No SDK provider registers either Cognito child, so
+  // both route through Cloud Control, whose physicalId is the CFn
+  // primaryIdentifier `|`-joined in schema order: `<UserPoolId>|<ClientId>`
+  // (`us-east-1_t1TBpabHO|9fut2hkhdues45051mvms2os5`, as the intrinsic
+  // resolver decodes it) and `<UserPoolId>|<Domain>`. A bare child id, with
+  // the pool from the recorded `UserPoolId`, is accepted defensively. The
+  // pool id, the client id and the domain have disjoint shapes, so both
+  // segments are bound. `ClientId` is `readOnlyProperties` (live
+  // `DescribeType`, us-east-1), so the client's overlay narrows to
+  // `UserPoolId`; the domain declares no identifier field read-only.
+  'AWS::Cognito::UserPoolClient': parentChildSplitter({
+    resourceType: 'AWS::Cognito::UserPoolClient',
+    parentField: 'UserPoolId',
+    childField: 'ClientId',
+    parentPattern: COGNITO_USER_POOL_ID_PATTERN,
+    childPattern: COGNITO_CLIENT_ID_PATTERN,
+    childFirstInCompositeId: false,
+    parentAndChildShapesOverlap: false,
+    narrowOverlayToParent: true,
+  }),
+  'AWS::Cognito::UserPoolDomain': parentChildSplitter({
+    resourceType: 'AWS::Cognito::UserPoolDomain',
+    parentField: 'UserPoolId',
+    childField: 'Domain',
+    parentPattern: COGNITO_USER_POOL_ID_PATTERN,
+    childPattern: COGNITO_DOMAIN_PATTERN,
+    childFirstInCompositeId: false,
+    parentAndChildShapesOverlap: false,
+    narrowOverlayToParent: false,
+  }),
+  // go-to-k/cdkd#7437. cdkd's SDK provider stores the BARE `authorizerId`
+  // (apigatewayv2/authorizer.ts) and reads `ApiId` from the recorded
+  // properties; the Cloud Control route stores `<AuthorizerId>|<ApiId>` (CFn
+  // primaryIdentifier order). Both ids are short lowercase alphanumerics, so
+  // shape cannot tell them apart: the recorded `ApiId` is required and must be
+  // the id's `ApiId` segment. `AuthorizerId` is `readOnlyProperties`, so the
+  // overlay narrows to `ApiId`.
+  'AWS::ApiGatewayV2::Authorizer': parentChildSplitter({
+    resourceType: 'AWS::ApiGatewayV2::Authorizer',
+    parentField: 'ApiId',
+    childField: 'AuthorizerId',
+    parentPattern: APIGWV2_GENERATED_ID_PATTERN,
+    childPattern: APIGWV2_GENERATED_ID_PATTERN,
+    childFirstInCompositeId: true,
+    parentAndChildShapesOverlap: true,
+    narrowOverlayToParent: true,
+  }),
 };
 
 /**

@@ -207,6 +207,20 @@ Phase 1A's copy of each leaf (an IMPORT may not change a resource the stack
 already holds), and runs each re-added row's `Parameters` through the same
 substitution. Phase 2 submits the full template.
 
+## The queue and topic policy step
+
+An `AWS::SQS::QueuePolicy` / `AWS::SNS::TopicPolicy` names its queues or
+topics the way the provider's own delete reads them: a queue policy's
+written-queue attribute plus its id and its recorded `Queues`, a topic policy's
+ARN list. The plan compares them with the template's `Queues` / `Topics`
+(literals, and `Ref`s to a recorded queue or topic of the same template), and
+refuses one another record of the stack also writes. Between the phases each
+`Policy` attribute is read into the same journal and nothing is deleted:
+CloudFormation's CREATE of these types overwrites the queue's or topic's
+policy in place, while a rollback's delete leaves it with none. The put-back
+writes the journal with `SetQueueAttributes` / `SetTopicAttributes`, in the
+queue's or topic's region.
+
 ## Nested-stack changesets
 
 cdkd walks the cdkd state tree recursively and submits one IMPORT changeset per
