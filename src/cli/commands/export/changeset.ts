@@ -571,6 +571,29 @@ const NO_CHANGES_REASON = /didn't contain changes|No updates are to be performed
  * (cdkd state is intentionally NOT deleted between phases, so a phase-2
  * failure leaves a recoverable state).
  */
+/** The phase-2 UPDATE stopped on an interrupt before its ExecuteChangeSet (go-to-k/cdkd#7451). */
+export class Phase2InterruptedError extends Error {
+  constructor() {
+    super('Interrupted before the phase-2 UPDATE was executed');
+    this.name = 'Phase2InterruptedError';
+    Object.setPrototypeOf(this, Phase2InterruptedError.prototype);
+  }
+}
+
+/** The error an interrupt itself raises in the phase-2 UPDATE: no failure of its own. */
+export function isPhase2InterruptError(err: unknown): boolean {
+  return (
+    err instanceof Phase2InterruptedError || (err instanceof Error && err.name === 'AbortError')
+  );
+}
+
+/** An AWS answer refusing the request (HTTP 4xx), as opposed to a failure that may have applied it. */
+function isRefusedRequest(err: unknown): boolean {
+  const status = (err as { $metadata?: { httpStatusCode?: unknown } } | null)?.$metadata
+    ?.httpStatusCode;
+  return typeof status === 'number' && status >= 400 && status < 500;
+}
+
 export async function executeUpdateChangeSet(
   cfnClient: AwsClients['cloudFormation'],
   stackName: string,
@@ -581,15 +604,16 @@ export async function executeUpdateChangeSet(
   /**
    * go-to-k/cdkd#7451: an interrupt aborts `abortSignal`; the UPDATE is then
    * not executed, or (once executed) its wait ends, CloudFormation going on.
-   * `onExecuteSent` runs right before the ExecuteChangeSet request: from
-   * there on CloudFormation may be changing the stack.
+   * `progress.phase2Sent` turns true right before the ExecuteChangeSet
+   * request (from there on CloudFormation may be changing the stack), and back
+   * to false when CloudFormation refuses that request outright.
    */
-  phase2Opts: { abortSignal?: AbortSignal; onExecuteSent?: () => void } = {}
+  phase2Opts: { abortSignal?: AbortSignal; progress?: { phase2Sent: boolean } } = {}
 ): Promise<void> {
   const logger = getLogger();
   const { abortSignal } = phase2Opts;
   const stopIfInterrupted = (): void => {
-    if (abortSignal?.aborted) throw new Error('Interrupted before the phase-2 UPDATE was executed');
+    if (abortSignal?.aborted) throw new Phase2InterruptedError();
   };
   stopIfInterrupted();
   const changeSetName = `cdkd-phase2-${Date.now()}`;
@@ -668,10 +692,17 @@ export async function executeUpdateChangeSet(
     try {
       // An interrupt during the change set's creation: never execute it.
       stopIfInterrupted();
-      phase2Opts.onExecuteSent?.();
-      await cfnClient.send(
-        new ExecuteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
-      );
+      if (phase2Opts.progress) phase2Opts.progress.phase2Sent = true;
+      try {
+        await cfnClient.send(
+          new ExecuteChangeSetCommand({ StackName: stackName, ChangeSetName: changeSetName })
+        );
+      } catch (err) {
+        // A 4xx answer is a refusal: the stack was not touched. Anything else
+        // (a 5xx, a timeout, no answer) may have started the UPDATE.
+        if (isRefusedRequest(err) && phase2Opts.progress) phase2Opts.progress.phase2Sent = false;
+        throw err;
+      }
       await waitUntilStackUpdateComplete(
         // Minutes-scale CFn operation: 10s polling is dense enough and stays
         // within the repo-wide waiter cap (issue #1291 item 5).

@@ -225,6 +225,8 @@ export function forceQuitPhase2Lines(args: {
   cfnStackName: string;
   phase2Sent: boolean;
   recreate: readonly RecreateBeforePhase2Entry[];
+  /** What the pre-delete removed or read so far. */
+  journal: PreDeleteJournal;
 }): string {
   const { recreate } = args;
   const status = pasteableCommand(withPasteableAwsProfile('aws cloudformation describe-stacks'), [
@@ -232,6 +234,9 @@ export function forceQuitPhase2Lines(args: {
     { literal: "--query 'Stacks[0].StackStatus'" },
   ]).command;
   return (
+    (args.journal.length > 0
+      ? `Removed or replaced so far: ${describeJournal(args.journal)}.\n`
+      : '') +
     `cdkd state is UNCHANGED; DO NOT run \`cdkd deploy\` against ` +
     `${quotedOrNotShown(args.cfnStackName)}.\n` +
     (args.phase2Sent
@@ -256,6 +261,7 @@ export function singleStackForceQuitRecovery(args: {
   cfnStackName: string;
   phase2Sent: boolean;
   recreate: readonly RecreateBeforePhase2Entry[];
+  journal: PreDeleteJournal;
   orphan: { note: string; command: string };
 }): string {
   return (
@@ -275,9 +281,10 @@ export function phase2FailureError(args: {
   orphan: { note: string; command: string };
   /**
    * go-to-k/cdkd#7451: the export stopped on an interrupt rather than a
-   * failure; `phase2Sent` once the UPDATE may have been executed.
+   * failure; `phase2Sent` once the UPDATE may have been executed, `failure`
+   * when the step in flight also failed on its own.
    */
-  interrupted?: { phase2Sent: boolean };
+  interrupted?: { phase2Sent: boolean; failure?: unknown };
 }): Error {
   const { recreate, orphan, interrupted } = args;
   const msg = describeAwsFailure(args.err).detail;
@@ -315,14 +322,20 @@ export function phase2FailureError(args: {
         `Custom Resource(s) + ${recreate.length} IMPORT-unsupported)`
       : `holds every resource, but not yet the template's Outputs (nor the rest of what ` +
         `phase 1 leaves out, such as the CDK metadata)`;
+  const alsoFailed =
+    interrupted?.failure !== undefined
+      ? `The step in progress also failed: ` +
+        `${displayAwsMessage(describeAwsFailure(interrupted.failure).detail)}\n\n`
+      : '';
   const headline = !interrupted
     ? `Phase 1 (IMPORT) succeeded; phase 2 (UPDATE) failed: ${displayAwsMessage(msg)}\n\n`
-    : interrupted.phase2Sent
-      ? `Phase 1 (IMPORT) succeeded; interrupted during phase 2 (UPDATE), which CloudFormation ` +
-        `did not complete.\n\n`
-      : `Phase 1 (IMPORT) succeeded; interrupted before phase 2 (UPDATE) was executed.\n\n`;
+    : (interrupted.phase2Sent
+        ? `Phase 1 (IMPORT) succeeded; interrupted during phase 2 (UPDATE), which CloudFormation ` +
+          `has not completed.\n\n`
+        : `Phase 1 (IMPORT) succeeded; interrupted before phase 2 (UPDATE) was executed.\n\n`) +
+      alsoFailed;
   const steps = [
-    ...(interrupted
+    ...(interrupted && interrupted.failure === undefined
       ? []
       : [
           `Fix the failure cause${phase2Count > 0 ? ' (typically an onCreate Lambda error)' : ''}.\n`,
@@ -331,7 +344,7 @@ export function phase2FailureError(args: {
       `with the full synth template` +
       (deleteFirst
         ? `, right after deleting the inline policies ` +
-          `${args.putBack.restored > 0 ? 'cdkd put back' : '(each is attached again)'}:\n` +
+          `${args.putBack.restored > 0 ? 'cdkd put back' : '(a NoSuchEntity answer means one is already gone)'}:\n` +
           preDeleteManualCommands(recreate)
             .map((line) => `       ${line}\n`)
             .join('')

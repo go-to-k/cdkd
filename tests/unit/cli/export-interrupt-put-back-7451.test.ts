@@ -11,6 +11,9 @@
  * - A second signal exits 130 at once, with the recovery and the lock line.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const sink = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -107,6 +110,7 @@ import {
   ExportInterruptedError,
   watchPutBackInterrupt,
 } from '../../../src/cli/commands/export/interrupt-put-back.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { runPerStackImportLoop, type CdkdStateStackTree } from '../../../src/cli/commands/export.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -228,7 +232,46 @@ const rejection = <T>(p: Promise<T>): Promise<Error> =>
     (e: unknown) => e as Error
   );
 
+/** Every `logger.info` line of the case. */
+const infoLines = (): string[] =>
+  (getLogger().info as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) =>
+    String(c[0])
+  );
+
+const abortError = (): Error => {
+  const e = new Error('Request was aborted');
+  e.name = 'AbortError';
+  return e;
+};
+
+/** A CloudFormation client whose ExecuteChangeSet throws `err`. */
+function executeThrows(client: ReturnType<typeof cfn>, err: Error): void {
+  const base = client.send.getMockImplementation()!;
+  client.send.mockImplementation((async (cmd: { _name: string; input: Record<string, unknown> }) => {
+    if (cmd._name === 'ExecuteChangeSet') throw err;
+    return base(cmd);
+  }) as never);
+}
+
 describe('watchPutBackInterrupt (go-to-k/cdkd#7451)', () => {
+  it('still prints a recovery line when the recovery text cannot be built', () => {
+    const watch = watchPutBackInterrupt({
+      journal: [],
+      forceQuit: () => {
+        throw new Error('boom');
+      },
+      releaseLocks: vi.fn(),
+    });
+    try {
+      process.emit('SIGINT', 'SIGINT');
+      process.emit('SIGINT', 'SIGINT');
+      expect(exitSpy).toHaveBeenCalledWith(130);
+      expect(stderr).toContain('cdkd could not build the recovery steps.');
+    } finally {
+      watch.dispose();
+    }
+  });
+
   it('records the first SIGINT and aborts; the second exits 130 with the recovery', () => {
     const releaseLocks = vi.fn();
     const watch = watchPutBackInterrupt({
@@ -302,7 +345,9 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
     expect(err).toBeInstanceOf(ExportInterruptedError);
     // RoleB untouched, nothing put back.
     expect(iamCalls()).toEqual(['GetRolePolicy:RoleA', 'DeleteRolePolicy:RoleA']);
-    expect(err.message).toContain('right after deleting the inline policies (each is attached again)');
+    expect(err.message).toContain(
+      'right after deleting the inline policies (a NoSuchEntity answer means one is already gone)'
+    );
     expect(err.message).toContain('aws iam delete-role-policy');
   });
 
@@ -387,6 +432,7 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
     expect(exitSpy).toHaveBeenCalledWith(130);
     expect(releaseLock).toHaveBeenCalledWith('MyStack', 'us-east-1');
     expect(stderr).toContain('Force-quit: the 1 policy(ies) the export removed or replaced so far may NOT be put back.');
+    expect(stderr).toContain('Removed or replaced so far: PolicyA on role RoleA.');
     expect(stderr).toContain('Phase 2 was not started.');
     expect(stderr).toContain('Delete the inline policies right before it');
     expect(stderr).toContain('aws iam delete-role-policy');
@@ -407,6 +453,64 @@ describe('single-stack export: an interrupt puts the pre-deleted policies back (
     await rejection(single(cfn(() => 'UPDATE_ROLLBACK_COMPLETE')));
     expect(stderr).toContain("Phase 2's UPDATE was submitted, and CloudFormation goes on with it.");
     expect(stderr).toContain("aws cloudformation describe-stacks --stack-name MyStack --query 'Stacks[0].StackStatus'");
+  });
+
+  it('an ExecuteChangeSet CloudFormation refuses (4xx) changed nothing: puts back at once', async () => {
+    iam();
+    const client = cfn(() => 'UPDATE_COMPLETE');
+    executeThrows(
+      client,
+      Object.assign(new Error('Throttling'), { $metadata: { httpStatusCode: 400 } })
+    );
+    const err = await rejection(single(client));
+    expect(client.names()).not.toContain('DescribeStacks');
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([
+      'PutRolePolicy:RoleA',
+      'PutRolePolicy:RoleB',
+    ]);
+    expect(err.message).toContain('phase 2 (UPDATE) failed');
+  });
+
+  it('an ExecuteChangeSet failing without an answer may have run: waits for the stack first', async () => {
+    iam();
+    const client = cfn(() => 'UPDATE_ROLLBACK_COMPLETE');
+    executeThrows(client, new Error('socket hang up'));
+    await rejection(single(client));
+    const names = client.names();
+    expect(names[names.length - 1]).toBe('DescribeStacks');
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([
+      'PutRolePolicy:RoleA',
+      'PutRolePolicy:RoleB',
+    ]);
+  });
+
+  it('keeps a failure of the step in flight beside the interrupt', async () => {
+    iam();
+    waitChangeSetCreate.mockImplementation(async () => {
+      process.emit('SIGINT', 'SIGINT');
+      throw new Error('Waiter has failed');
+    });
+    const client = cfn(() => 'IMPORT_COMPLETE');
+    const base = client.send.getMockImplementation()!;
+    client.send.mockImplementation((async (cmd: { _name: string; input: Record<string, unknown> }) =>
+      cmd._name === 'DescribeChangeSet' ? { StatusReason: 'Template error: bad' } : base(cmd)) as never);
+    const err = await rejection(single(client));
+    expect(err).toBeInstanceOf(ExportInterruptedError);
+    expect(err.message).toContain(
+      'The step in progress also failed: UPDATE changeset FAILED: Template error: bad'
+    );
+    expect(err.message).toContain('Fix the failure cause');
+  });
+
+  it('an UPDATE completing before the interrupt takes effect finishes the export', async () => {
+    iam();
+    waitStackUpdate.mockImplementation(async () => {
+      process.emit('SIGINT', 'SIGINT');
+      return { state: 'SUCCESS' };
+    });
+    await single(cfn(() => 'UPDATE_COMPLETE'));
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([]);
+    expect(infoLines()).toContain('Interrupted after phase 2 completed: finishing the export.');
   });
 
   it('arms nothing when nothing is pre-deleted', async () => {
@@ -468,44 +572,117 @@ function state(stackName: string, resources: StackState['resources']): StackStat
   } as unknown as StackState;
 }
 
-function policyTree(): { tree: CdkdStateStackTree; rootTemplate: Record<string, unknown> } {
+type Tree = {
+  tree: CdkdStateStackTree;
+  rootTemplate: Record<string, unknown>;
+  nestedTemplates?: Record<string, string>;
+};
+
+const bucketRecord = (physicalId: string) => ({
+  physicalId,
+  resourceType: 'AWS::S3::Bucket',
+  properties: {},
+  attributes: {},
+  dependencies: [],
+});
+const policyRecord = (name: string, role: string) => ({
+  physicalId: name,
+  resourceType: 'AWS::IAM::Policy',
+  properties: { Roles: [role] },
+  attributes: {},
+  dependencies: [],
+});
+const policyRow = (name: string, role: string) => ({
+  Type: 'AWS::IAM::Policy',
+  Properties: { PolicyName: name, Roles: [role] },
+});
+
+/** A root-only tree; each `[logicalId, policyName, role]` is one inline policy. */
+function policyTree(
+  policies: Array<[string, string, string]> = [['HandlerPolicy', 'HandlerPolicyName', 'RoleA']]
+): Tree {
+  const records: StackState['resources'] = { MyBucket: bucketRecord('b1') };
+  const rows: Record<string, unknown> = {
+    MyBucket: { Type: 'AWS::S3::Bucket', DeletionPolicy: 'Retain', Properties: {} },
+  };
+  for (const [id, name, role] of policies) {
+    records[id] = policyRecord(name, role);
+    rows[id] = policyRow(name, role);
+  }
+  return {
+    tree: { stackName: 'Root', region: 'us-east-1', state: state('Root', records), nestedChildren: new Map() },
+    rootTemplate: { Resources: rows },
+  };
+}
+
+/** Root (one policy on RoleR) adopting child `Root~Child` (one policy on RoleC). */
+function childTree(dir: string): Tree {
+  const childPath = join(dir, 'Child.template.json');
+  writeFileSync(
+    childPath,
+    JSON.stringify({
+      Resources: {
+        ChildBucket: { Type: 'AWS::S3::Bucket', DeletionPolicy: 'Retain', Properties: {} },
+        ChildPolicy: policyRow('ChildPolicyName', 'RoleC'),
+      },
+    }),
+    'utf-8'
+  );
   const root = state('Root', {
-    MyBucket: {
-      physicalId: 'b1',
-      resourceType: 'AWS::S3::Bucket',
+    ParentBucket: bucketRecord('b1'),
+    RootPolicy: policyRecord('RootPolicyName', 'RoleR'),
+    Child: {
+      physicalId: 'arn:x',
+      resourceType: 'AWS::CloudFormation::Stack',
       properties: {},
       attributes: {},
       dependencies: [],
     },
-    HandlerPolicy: {
-      physicalId: 'HandlerPolicyName',
-      resourceType: 'AWS::IAM::Policy',
-      properties: { Roles: ['RoleA'] },
-      attributes: {},
-      dependencies: [],
-    },
   });
+  const child = {
+    ...state('Root~Child', {
+      ChildBucket: bucketRecord('b2'),
+      ChildPolicy: policyRecord('ChildPolicyName', 'RoleC'),
+    }),
+    parentStack: 'Root',
+    parentLogicalId: 'Child',
+    parentRegion: 'us-east-1',
+  } as unknown as StackState;
   return {
-    tree: { stackName: 'Root', region: 'us-east-1', state: root, nestedChildren: new Map() },
+    tree: {
+      stackName: 'Root',
+      region: 'us-east-1',
+      state: root,
+      nestedChildren: new Map([
+        ['Child', { stackName: 'Root~Child', region: 'us-east-1', state: child, nestedChildren: new Map() }],
+      ]),
+    },
     rootTemplate: {
       Resources: {
-        MyBucket: { Type: 'AWS::S3::Bucket', DeletionPolicy: 'Retain', Properties: {} },
-        HandlerPolicy: {
-          Type: 'AWS::IAM::Policy',
-          Properties: { PolicyName: 'HandlerPolicyName', Roles: ['RoleA'] },
+        ParentBucket: { Type: 'AWS::S3::Bucket', DeletionPolicy: 'Retain', Properties: {} },
+        RootPolicy: policyRow('RootPolicyName', 'RoleR'),
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: { TemplateURL: 'https://x/Child.template.json' },
+          Metadata: { 'aws:asset:path': 'Child.template.json' },
         },
       },
     },
+    nestedTemplates: { Child: childPath },
   };
 }
 
-function nested(client: ReturnType<typeof cfn>, releaseLock = vi.fn(async () => undefined)) {
-  const { tree, rootTemplate } = policyTree();
+function nested(
+  client: ReturnType<typeof cfn>,
+  releaseLock = vi.fn(async () => undefined),
+  shape: Tree = policyTree()
+) {
+  const { tree, rootTemplate } = shape;
   return runPerStackImportLoop({
     lockRecovery: {},
     rootStackName: 'Root',
     rootRegion: 'us-east-1',
-    rootStackInfoNestedTemplates: {},
+    rootStackInfoNestedTemplates: shape.nestedTemplates ?? {},
     rootTemplateFormat: 'json',
     tree,
     rootTemplate,
@@ -575,7 +752,7 @@ describe('nested export: an interrupt puts the pre-deleted policies back (go-to-
     const err = await rejection(nested(cfn(() => 'IMPORT_COMPLETE', true)));
     expect(err).toBeInstanceOf(ExportInterruptedError);
     expect(err.message).toContain(
-      'Delete the inline policies right before that UPDATE (each is attached again):\n  aws iam delete-role-policy'
+      'Delete the inline policies right before that UPDATE (a NoSuchEntity answer means one is already gone):\n  aws iam delete-role-policy'
     );
   });
 
@@ -617,6 +794,104 @@ describe('nested export: an interrupt puts the pre-deleted policies back (go-to-
     expect(err).not.toBeInstanceOf(ExportInterruptedError);
     expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual(['PutRolePolicy:RoleA']);
     expect(err.message).not.toContain('Its phase 2 completed after all');
+  });
+
+  it('stops between two pre-deletes of one stack', async () => {
+    iam((role) => {
+      if (role === 'RoleA') process.emit('SIGINT', 'SIGINT');
+    });
+    const err = await rejection(
+      nested(
+        cfn(() => 'IMPORT_COMPLETE', true),
+        undefined,
+        policyTree([
+          ['PolA', 'PolicyA', 'RoleA'],
+          ['PolB', 'PolicyB', 'RoleB'],
+        ])
+      )
+    );
+    expect(err).toBeInstanceOf(ExportInterruptedError);
+    expect(iamCalls()).toEqual(['GetRolePolicy:RoleA', 'DeleteRolePolicy:RoleA', 'PutRolePolicy:RoleA']);
+  });
+
+  it('arms nothing for a stack with nothing to pre-delete', async () => {
+    let during = -1;
+    waitStackUpdate.mockImplementation(async () => {
+      during = process.listenerCount('SIGINT');
+      return { state: 'SUCCESS' };
+    });
+    const shape = policyTree([]);
+    // An Output gives the stack a phase 2 to run without a pre-delete.
+    shape.rootTemplate['Outputs'] = { Out: { Value: 'x' } };
+    await nested(cfn(() => 'UPDATE_COMPLETE', true), undefined, shape);
+    expect(during).toBe(listenersBefore.int);
+  });
+
+  it('during the UPDATE that then completes: puts nothing back and says phase 2 completed', async () => {
+    iam();
+    waitStackUpdate.mockImplementation(async (cfg: { abortSignal?: AbortSignal }) => {
+      process.emit('SIGINT', 'SIGINT');
+      if (cfg.abortSignal?.aborted) throw abortError();
+      return { state: 'SUCCESS' };
+    });
+    const err = await rejection(nested(cfn(() => 'UPDATE_COMPLETE', true)));
+    expect(err).toBeInstanceOf(ExportInterruptedError);
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual([]);
+    expect(err.message).toContain('Its phase 2 completed after all');
+  });
+
+  it('keeps a failure of the step in flight beside the interrupt', async () => {
+    iam();
+    waitChangeSetCreate.mockImplementation(
+      async (_cfg: unknown, input: { ChangeSetName?: string }) => {
+        if (String(input.ChangeSetName).startsWith('cdkd-phase2-')) {
+          process.emit('SIGINT', 'SIGINT');
+          throw new Error('Waiter has failed');
+        }
+        return { state: 'SUCCESS' };
+      }
+    );
+    const err = await rejection(nested(cfn(() => 'IMPORT_COMPLETE', true)));
+    expect(err).toBeInstanceOf(ExportInterruptedError);
+    expect(err.message).toContain('The step in progress also failed: UPDATE changeset FAILED');
+  });
+
+  describe('in a tree with a child', () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'cdkd-export-7451-'));
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    it("a child's force-quit releases every lock of the tree", async () => {
+      const releaseLock = vi.fn(async () => undefined);
+      iam((role) => {
+        if (role === 'RoleC') {
+          process.emit('SIGINT', 'SIGINT');
+          process.emit('SIGINT', 'SIGINT');
+        }
+      });
+      await rejection(nested(cfn(() => 'IMPORT_COMPLETE', true), releaseLock, childTree(dir)));
+      expect(exitSpy).toHaveBeenCalledWith(130);
+      expect(releaseLock).toHaveBeenCalledWith('Root~Child', 'us-east-1');
+      expect(releaseLock).toHaveBeenCalledWith('Root', 'us-east-1');
+      expect(stderr).toContain('Removed or replaced so far: ChildPolicyName on role RoleC.');
+    });
+
+    it("an interrupt landing once the child's phase 2 completed stops before the root", async () => {
+      iam();
+      waitStackUpdate.mockImplementation(async () => {
+        process.emit('SIGINT', 'SIGINT');
+        return { state: 'SUCCESS' };
+      });
+      const err = await rejection(nested(cfn(() => 'UPDATE_COMPLETE', true), undefined, childTree(dir)));
+      expect(err).toBeInstanceOf(ExportInterruptedError);
+      expect(err.message).toContain(
+        "Interrupted after phase 2 of cdkd stack 'Root~Child' (CFn name"
+      );
+      // The root's pre-delete never ran.
+      expect(iamCalls().some((c) => c.endsWith(':RoleR'))).toBe(false);
+    });
   });
 
   it('a second signal exits 130, releasing the tree locks and printing the recovery', async () => {

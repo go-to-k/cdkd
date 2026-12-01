@@ -23,10 +23,11 @@
 #   7. cdkd deploy + export CdkdExportNoPhase2 (nothing for phase 2 to
 #      create): its CFn stack holds the template's Outputs and export
 #      (go-to-k/cdkd#7436), then delete-stack
-#   9. cdkd deploy + export CdkdExportInterrupt, sending the export SIGINT
-#      right after its inline policy's pre-delete: it exits 130 with the role
-#      holding the policy again (go-to-k/cdkd#7451); then orphan its record,
-#      delete the policy and delete-stack
+#   9. twice, cdkd deploy + export CdkdExportInterrupt, sending the export
+#      SIGINT right after its inline policy's pre-delete (9a) and once its
+#      phase-2 UPDATE is executed (9b): it exits 130 with the role holding the
+#      policy again (go-to-k/cdkd#7451); then orphan its record, delete the
+#      policy and delete-stack
 #
 # Auto-resolves AWS account ID + state bucket. Run from anywhere.
 set -euo pipefail
@@ -1071,78 +1072,98 @@ for lid in sorted(deleted):
     echo "[verify] step 8 ok"
 
     # go-to-k/cdkd#7451: an interrupt between the inline policy's pre-delete
-    # and the end of phase 2 puts the policy back before cdkd exits. The
-    # SIGINT is sent once the export logs the delete, so the policy IS gone
-    # when it lands: before the fix Node died there and the role stayed
-    # without it. Wherever it lands after that (the change set, the UPDATE),
-    # the role holds the policy at exit: cdkd's put-back, or phase 2's.
-    echo "[verify] step 9: cdkd deploy + interrupted export of ${INTERRUPT_STACK}"
-    ${CLI} deploy "${INTERRUPT_STACK}" --state-bucket "${STATE_BUCKET}" --verbose
-    INTERRUPT_LOG="$(mktemp)"
-    ${CLI} export "${INTERRUPT_STACK}" --state-bucket "${STATE_BUCKET}" -y --verbose \
-      >"${INTERRUPT_LOG}" 2>&1 </dev/null &
-    INTERRUPT_PID=$!
-    SENT=""
-    for _ in $(seq 1 1500); do
-      if grep -qF "✓ deleted ${INTERRUPT_POLICY}" "${INTERRUPT_LOG}"; then
-        kill -INT "${INTERRUPT_PID}"
-        SENT=1
-        break
+    # and the end of phase 2 leaves the role holding the policy when cdkd
+    # exits: cdkd's put-back, or phase 2's own CREATE. Each arm sends SIGINT
+    # once the export logs its trigger line, so the policy IS deleted when the
+    # signal lands (before the fix Node died there, the role left without it):
+    #   9a. right after the delete: the change set is stopped or the UPDATE runs
+    #   9b. once the UPDATE is executed: cdkd stops waiting, does not cancel,
+    #       and waits for the stack to settle before it decides
+    interrupted_export_arm() {
+      local label="$1" trigger="$2" sentinel="$3"
+      echo "[verify] step ${label}: cdkd deploy + export of ${INTERRUPT_STACK}, SIGINT after '${trigger}'"
+      ${CLI} deploy "${INTERRUPT_STACK}" --state-bucket "${STATE_BUCKET}" --verbose
+      local log
+      log="$(mktemp)"
+      ${CLI} export "${INTERRUPT_STACK}" --state-bucket "${STATE_BUCKET}" -y --verbose \
+        >"${log}" 2>&1 </dev/null &
+      INTERRUPT_PID=$!
+      local sent="" rc
+      for _ in $(seq 1 1500); do
+        if grep -qF "${trigger}" "${log}"; then
+          kill -INT "${INTERRUPT_PID}"
+          sent=1
+          break
+        fi
+        kill -0 "${INTERRUPT_PID}" 2>/dev/null || break
+        sleep 0.2
+      done
+      set +e
+      wait "${INTERRUPT_PID}"
+      rc=$?
+      set -e
+      INTERRUPT_PID=""
+      sed 's/^/  | /' "${log}"
+      if [ -z "${sent}" ]; then
+        echo "[verify] FAIL: the export never logged '${trigger}' (premise gone, or log wording changed)"
+        exit 1
       fi
-      kill -0 "${INTERRUPT_PID}" 2>/dev/null || break
-      sleep 0.2
-    done
-    set +e
-    wait "${INTERRUPT_PID}"
-    INTERRUPT_RC=$?
-    set -e
-    INTERRUPT_PID=""
-    sed 's/^/  | /' "${INTERRUPT_LOG}"
-    if [ -z "${SENT}" ]; then
-      echo "[verify] FAIL: the export never logged '✓ deleted ${INTERRUPT_POLICY}' (premise gone, or log wording changed)"
-      exit 1
-    fi
-    if [ "${INTERRUPT_RC}" -ne 130 ]; then
-      echo "[verify] FAIL: the interrupted export exited ${INTERRUPT_RC}, expected 130"
-      exit 1
-    fi
-    # The fixed binary says it stopped on the interrupt (sentinel for the
-    # wording the outcome greps below read).
-    if ! grep -qiF "interrupted" "${INTERRUPT_LOG}" || ! grep -qF "cdkd state orphan ${INTERRUPT_STACK}" "${INTERRUPT_LOG}"; then
-      echo "[verify] FAIL: the export printed no interrupt message with its recovery"
-      exit 1
-    fi
-    # The discriminating read: the role holds the policy again.
-    if ! aws iam get-role-policy --role-name "${INTERRUPT_ROLE}" --policy-name "${INTERRUPT_POLICY}" \
-      --query PolicyName --output text >/dev/null; then
-      echo "[verify] FAIL: ${INTERRUPT_ROLE} lacks ${INTERRUPT_POLICY} after the interrupted export"
-      exit 1
-    fi
-    PUT_BACK=""
-    if grep -qF "UPDATE_COMPLETE: phase 2 completed" "${INTERRUPT_LOG}"; then
-      echo "[verify] NOTE: the SIGINT landed during the UPDATE, which completed: phase 2 re-created the policy"
-    elif grep -qF "cdkd put back the 1 inline policy attachment(s)" "${INTERRUPT_LOG}"; then
-      echo "[verify] NOTE: cdkd put the policy back"
-      PUT_BACK=1
-    else
-      echo "[verify] FAIL: the log says neither that phase 2 completed nor that cdkd put the policy back"
-      exit 1
-    fi
-    rm -f "${INTERRUPT_LOG}"
-    echo "[verify] step 9 ok: the interrupted export left the role with its policy"
-    echo "[verify] step 10: orphan ${INTERRUPT_STACK}'s record, then delete the stack"
-    ${CLI} state orphan "${INTERRUPT_STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" -f
-    # A put-back policy is no CloudFormation resource, and the role's delete
-    # refuses while it is attached.
-    if [ -n "${PUT_BACK}" ]; then
-      aws iam delete-role-policy --role-name "${INTERRUPT_ROLE}" --policy-name "${INTERRUPT_POLICY}"
-    fi
-    aws cloudformation delete-stack --stack-name "${INTERRUPT_STACK}" --region "${REGION}"
-    aws cloudformation wait stack-delete-complete --stack-name "${INTERRUPT_STACK}" --region "${REGION}"
-    assert_gone "role ${INTERRUPT_ROLE} still present" aws iam get-role --role-name "${INTERRUPT_ROLE}"
-    assert_gone "cdkd state for ${INTERRUPT_STACK} still present" aws s3api head-object --bucket "${STATE_BUCKET}" \
-      --key "cdkd/${INTERRUPT_STACK}/${REGION}/state.json" --region "${REGION}"
-    echo "[verify] step 10 ok"
+      if [ "${rc}" -ne 130 ]; then
+        echo "[verify] FAIL: the interrupted export exited ${rc}, expected 130"
+        exit 1
+      fi
+      # The fixed binary says it stopped on the interrupt, with its recovery
+      # (sentinel for the wording the outcome greps below read).
+      if ! grep -qiF "interrupted" "${log}" || ! grep -qF "cdkd state orphan ${INTERRUPT_STACK}" "${log}"; then
+        echo "[verify] FAIL: the export printed no interrupt message with its recovery"
+        exit 1
+      fi
+      if [ -n "${sentinel}" ] && ! grep -qF "${sentinel}" "${log}"; then
+        echo "[verify] FAIL: the export did not log '${sentinel}'"
+        exit 1
+      fi
+      # The discriminating read: the role holds the policy again. IAM reads
+      # are eventually consistent, so a miss is re-read before it fails.
+      local held=""
+      for _ in $(seq 1 6); do
+        if aws iam get-role-policy --role-name "${INTERRUPT_ROLE}" --policy-name "${INTERRUPT_POLICY}" \
+          --query PolicyName --output text >/dev/null; then
+          held=1
+          break
+        fi
+        sleep 5
+      done
+      if [ -z "${held}" ]; then
+        echo "[verify] FAIL: ${INTERRUPT_ROLE} lacks ${INTERRUPT_POLICY} after the interrupted export"
+        exit 1
+      fi
+      local put_back=""
+      if grep -qF "UPDATE_COMPLETE: phase 2 completed" "${log}"; then
+        echo "[verify] NOTE: phase 2 completed and re-created the policy"
+      elif grep -qF "cdkd put back the 1 inline policy attachment(s)" "${log}"; then
+        echo "[verify] NOTE: cdkd put the policy back"
+        put_back=1
+      else
+        echo "[verify] FAIL: the log says neither that phase 2 completed nor that cdkd put the policy back"
+        exit 1
+      fi
+      rm -f "${log}"
+      echo "[verify] step ${label} ok: the interrupted export left the role with its policy"
+      echo "[verify] step ${label} teardown: orphan ${INTERRUPT_STACK}'s record, then delete the stack"
+      ${CLI} state orphan "${INTERRUPT_STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" -f
+      # A put-back policy is no CloudFormation resource, and the role's delete
+      # refuses while it is attached.
+      if [ -n "${put_back}" ]; then
+        aws iam delete-role-policy --role-name "${INTERRUPT_ROLE}" --policy-name "${INTERRUPT_POLICY}"
+      fi
+      aws cloudformation delete-stack --stack-name "${INTERRUPT_STACK}" --region "${REGION}"
+      aws cloudformation wait stack-delete-complete --stack-name "${INTERRUPT_STACK}" --region "${REGION}"
+      assert_gone "role ${INTERRUPT_ROLE} still present" aws iam get-role --role-name "${INTERRUPT_ROLE}"
+      assert_gone "cdkd state for ${INTERRUPT_STACK} still present" aws s3api head-object --bucket "${STATE_BUCKET}" \
+        --key "cdkd/${INTERRUPT_STACK}/${REGION}/state.json" --region "${REGION}"
+    }
+    interrupted_export_arm 9a "✓ deleted ${INTERRUPT_POLICY}" ""
+    interrupted_export_arm 9b "Executing UPDATE changeset..." "Waiting for CloudFormation to finish with '${INTERRUPT_STACK}'"
     ;;
 
   *)

@@ -8,7 +8,11 @@ import {
 import { type AwsClients } from '../../../utils/aws-clients.js';
 import { getLogger } from '../../../utils/logger.js';
 import { type TemplateFormat } from '../../yaml-cfn.js';
-import { executeUpdateChangeSet, type ChangeSetUploadOpts } from './changeset.js';
+import {
+  executeUpdateChangeSet,
+  isPhase2InterruptError,
+  type ChangeSetUploadOpts,
+} from './changeset.js';
 import { watchPutBackInterrupt, type PutBackInterruptWatch } from './interrupt-put-back.js';
 import {
   phase2DoneLine,
@@ -35,7 +39,9 @@ import { plainOrNotShown, preDeletedLine } from './render.js';
  * about to complete) nor puts the policies back at once (the rollback of a phase
  * 2 that fails later deletes the policies under the same names); it waits until
  * the stack settles, and puts them back unless phase 2 completed, as after a
- * failure. A second signal exits at once.
+ * failure. An UPDATE that completes before the interrupt takes effect leaves
+ * nothing to put back, and the export is finished. A second signal exits at
+ * once.
  */
 export async function runSingleStackPreDeleteAndPhase2(args: {
   cfnClient: AwsClients['cloudFormation'];
@@ -58,7 +64,7 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
   const logger = getLogger();
   const { recreate, cfnStackName, orphan } = args;
   const preDeleted: PreDeleteJournal = [];
-  // Set right before the ExecuteChangeSet request (a closure writes it).
+  // `executeUpdateChangeSet` sets it once its ExecuteChangeSet may have run.
   const progress = { phase2Sent: false };
   // Armed only when something is removed or replaced: with nothing to put
   // back an interrupt keeps Node's default exit.
@@ -71,6 +77,7 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
               cfnStackName,
               phase2Sent: progress.phase2Sent,
               recreate,
+              journal: preDeleted,
               orphan,
             }) +
             `${forceQuitRecoveryClause(args.lock.stackName, args.lock.region, args.lock.recovery).trimStart()}\n`,
@@ -81,7 +88,8 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
           },
         })
       : undefined;
-  const interruptedError = async (): Promise<Error> => {
+  // `err`: what the step in flight threw, kept when it is a failure of its own.
+  const interruptedError = async (err?: unknown): Promise<Error> => {
     const putBack = await putBackPreDeleted({
       journal: preDeleted,
       recreate,
@@ -94,7 +102,10 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
       recreate,
       putBack,
       orphan,
-      interrupted: { phase2Sent: progress.phase2Sent },
+      interrupted: {
+        phase2Sent: progress.phase2Sent,
+        ...(err !== undefined && !isPhase2InterruptError(err) && { failure: err }),
+      },
     });
   };
   try {
@@ -140,16 +151,17 @@ export async function runSingleStackPreDeleteAndPhase2(args: {
         args.cfnParameters,
         args.templateFormat,
         args.uploadOpts,
-        {
-          ...(watch && { abortSignal: watch.signal }),
-          onExecuteSent: () => {
-            progress.phase2Sent = true;
-          },
-        }
+        { ...(watch && { abortSignal: watch.signal }), progress }
       );
       logger.info(phase2DoneLine(args.phase2Creates, recreate.length));
+      // Phase 2 completed before the interrupt took effect: the policies are
+      // CloudFormation's now, and what is left (stack tags, the record's
+      // removal) finishes the export rather than leaving it half done.
+      if (watch?.interrupted()) {
+        logger.info('Interrupted after phase 2 completed: finishing the export.');
+      }
     } catch (err) {
-      if (watch?.interrupted()) throw await interruptedError();
+      if (watch?.interrupted()) throw await interruptedError(err);
       // go-to-k/cdkd#7435: the inline policies removed above go back once
       // CloudFormation's rollback of the UPDATE has ended. A failure before the
       // UPDATE was executed changed nothing on the stack, so nothing to wait for.

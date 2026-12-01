@@ -25,6 +25,7 @@ import {
   fetchCfnStackTemplate,
   applyExportedStackTags,
   flipStackToUpdateComplete,
+  isPhase2InterruptError,
   submitImportChangeSet,
 } from './changeset.js';
 import {
@@ -572,6 +573,7 @@ export async function runPerStackImportPhases(
                   cfnStackName: plan.cfnName,
                   phase2Sent: progress.phase2Sent,
                   recreate: plan.recreateBeforePhase2,
+                  journal: preDeleted,
                 }) + `${nestedResumeTail(i, 'phase2')}\n`;
               // Each through the lock-recovery builder, which gates the name.
               for (const n of leafFirst) {
@@ -588,7 +590,8 @@ export async function runPerStackImportPhases(
             },
           })
         : undefined;
-    const interruptedError = async (): Promise<Error> => {
+    // `err`: what the step in flight threw, kept when it is a failure of its own.
+    const interruptedError = async (err?: unknown): Promise<Error> => {
       const putBack = await putBackPreDeleted({
         journal: preDeleted,
         recreate: plan.recreateBeforePhase2,
@@ -605,6 +608,10 @@ export async function runPerStackImportPhases(
           ` for cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
           `${quotedOrNotShown(plan.cfnName)}). Its phase-1 IMPORT succeeded and cdkd state is ` +
           `preserved; run the phase-2 UPDATE by hand with its full synth template.\n` +
+          (err !== undefined && !isPhase2InterruptError(err)
+            ? `The step in progress also failed: ` +
+              `${displayAwsMessage(describeAwsFailure(err).detail)}\n`
+            : '') +
           putBack.text +
           (putBack.phase2Completed
             ? `Its phase 2 completed after all: skip that UPDATE, and only clean up its record.\n`
@@ -612,7 +619,7 @@ export async function runPerStackImportPhases(
           (hasInline && putBack.restored > 0
             ? `Delete them again right before that UPDATE:\n`
             : hasInline && !progress.phase2Sent
-              ? `Delete the inline policies right before that UPDATE (each is attached again):\n`
+              ? `Delete the inline policies right before that UPDATE (a NoSuchEntity answer means one is already gone):\n`
               : '') +
           (hasInline && (putBack.restored > 0 || !progress.phase2Sent)
             ? preDeleteManualCommands(plan.recreateBeforePhase2)
@@ -711,15 +718,10 @@ export async function runPerStackImportPhases(
             stackParameters,
             plan.templateFormat,
             deps.uploadOpts,
-            {
-              ...(watch && { abortSignal: watch.signal }),
-              onExecuteSent: () => {
-                progress.phase2Sent = true;
-              },
-            }
+            { ...(watch && { abortSignal: watch.signal }), progress }
           );
         } catch (err) {
-          if (watch?.interrupted()) throw await interruptedError();
+          if (watch?.interrupted()) throw await interruptedError(err);
           // A failure before the UPDATE was executed changed nothing on the
           // stack: no wait, and no false "completed" over a non-root stack its
           // closing flip already left UPDATE_COMPLETE.
@@ -763,6 +765,19 @@ export async function runPerStackImportPhases(
       }
     } finally {
       watch?.dispose();
+    }
+    // An interrupt that landed once this stack's phase 2 had completed: its
+    // policies are CloudFormation's, so stop before the next stack's pre-delete
+    // (the last stack is finished instead, as on the single-stack path).
+    if (watch?.interrupted() && i < perStackPlans.length - 1) {
+      throw new ExportInterruptedError(
+        `Interrupted after phase 2 of cdkd stack ${quotedOrNotShown(plan.cdkdName)} (CFn name ` +
+          `${quotedOrNotShown(plan.cfnName)}) completed; the export stopped before the next stack.\n` +
+          nestedResumeTail(i + 1, 'phase1')
+      );
+    }
+    if (watch?.interrupted()) {
+      logger.info('Interrupted after the last phase 2 completed: finishing the export.');
     }
 
     // go-to-k/cdkd#6887: the root's stack tags, after its last change set (a

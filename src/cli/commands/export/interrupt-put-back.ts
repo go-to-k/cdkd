@@ -32,7 +32,8 @@ export interface PutBackInterruptWatch {
  * leaving the stack's principals without them.
  *
  * - First signal: record it, abort `signal`, and say what happens next; the
- *   caller stops after the step in flight and puts the journal back. SIGTERM
+ *   caller stops after the step in flight and puts the journal back (a stack
+ *   whose phase 2 completed first is finished instead). SIGTERM
  *   counts as SIGINT (the `forwardSigtermToSigint` convention).
  * - Second: print `forceQuit()` (the policies may NOT be back, and the exact
  *   recovery), run `releaseLocks` (best-effort), exit 130 at once.
@@ -54,8 +55,9 @@ export function watchPutBackInterrupt(opts: {
       controller.abort();
       process.stderr.write(
         '\nInterrupted — cdkd stops after the step in progress and puts back the policies ' +
-          'the export removed or replaced before it exits (press Ctrl-C again to quit at ' +
-          'once, without putting them back)...\n'
+          'the export removed or replaced before it exits; a stack whose phase 2 already ' +
+          'completed is finished first (press Ctrl-C again to quit at once, without putting ' +
+          'them back)...\n'
       );
       return;
     }
@@ -63,7 +65,11 @@ export function watchPutBackInterrupt(opts: {
     try {
       text = opts.forceQuit();
     } catch {
-      text = '';
+      // Never silent: the operator is about to lose the process.
+      text =
+        'cdkd could not build the recovery steps. Check the CloudFormation stack, re-attach ' +
+        'each inline policy from the PolicyDocument cdkd state records, and release any stack ' +
+        'lock the next run reports with the command that run prints.\n';
     }
     try {
       opts.releaseLocks();
