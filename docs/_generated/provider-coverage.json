@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T02:24:38.104Z",
+  "generatedAt": "2026-11-30T16:11:52.439Z",
   "summary": {
     "tier1Count": 151,
-    "tier2Count": 1683,
+    "tier2Count": 1688,
     "tier3Count": 322,
-    "totalCount": 2156
+    "totalCount": 2161
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -580,6 +580,8 @@
     "AWS::ControlTower::EnabledBaseline",
     "AWS::ControlTower::EnabledControl",
     "AWS::ControlTower::LandingZone",
+    "AWS::CredentialBroker::CredentialProvider",
+    "AWS::CredentialBroker::CredentialProviderPool",
     "AWS::CustomerProfiles::CalculatedAttributeDefinition",
     "AWS::CustomerProfiles::Domain",
     "AWS::CustomerProfiles::DomainObjectType",
@@ -800,6 +802,7 @@
     "AWS::EC2::VerifiedAccessTrustProvider",
     "AWS::EC2::Volume",
     "AWS::EC2::VolumeAttachment",
+    "AWS::ECR::PublicPremiumRepository",
     "AWS::ECR::PublicRepository",
     "AWS::ECR::PullThroughCacheRule",
     "AWS::ECR::PullTimeUpdateExclusion",
@@ -1286,6 +1289,8 @@
     "AWS::NetworkManager::LinkAssociation",
     "AWS::NetworkManager::Site",
     "AWS::NetworkManager::SiteToSiteVpnAttachment",
+    "AWS::NetworkManager::SseConnect",
+    "AWS::NetworkManager::SseConnectTransitGatewayAttachment",
     "AWS::NetworkManager::TransitGatewayPeering",
     "AWS::NetworkManager::TransitGatewayRegistration",
     "AWS::NetworkManager::TransitGatewayRouteTableAttachment",

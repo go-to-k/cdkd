@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-11-29",
+  "generatedAt": "2026-11-30",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -457,6 +457,8 @@
     "AWS::ControlTower::EnabledBaseline": ["EnabledBaselineIdentifier"],
     "AWS::ControlTower::EnabledControl": ["TargetIdentifier","ControlIdentifier"],
     "AWS::ControlTower::LandingZone": ["LandingZoneIdentifier"],
+    "AWS::CredentialBroker::CredentialProvider": ["CredentialProviderArn"],
+    "AWS::CredentialBroker::CredentialProviderPool": ["CredentialProviderPoolArn"],
     "AWS::CustomerProfiles::CalculatedAttributeDefinition": ["DomainName","CalculatedAttributeName"],
     "AWS::CustomerProfiles::Domain": ["DomainName"],
     "AWS::CustomerProfiles::DomainObjectType": ["DomainName","ObjectTypeName"],
@@ -700,6 +702,7 @@
     "AWS::EC2::VerifiedAccessTrustProvider": ["VerifiedAccessTrustProviderId"],
     "AWS::EC2::Volume": ["VolumeId"],
     "AWS::EC2::VolumeAttachment": ["VolumeId","InstanceId"],
+    "AWS::ECR::PublicPremiumRepository": ["RepositoryName"],
     "AWS::ECR::PublicRepository": ["RepositoryName"],
     "AWS::ECR::PullThroughCacheRule": ["EcrRepositoryPrefix"],
     "AWS::ECR::PullTimeUpdateExclusion": ["PrincipalArn"],
@@ -1245,6 +1248,8 @@
     "AWS::NetworkManager::LinkAssociation": ["GlobalNetworkId","DeviceId","LinkId"],
     "AWS::NetworkManager::Site": ["GlobalNetworkId","SiteId"],
     "AWS::NetworkManager::SiteToSiteVpnAttachment": ["AttachmentId"],
+    "AWS::NetworkManager::SseConnect": ["Arn"],
+    "AWS::NetworkManager::SseConnectTransitGatewayAttachment": ["Arn"],
     "AWS::NetworkManager::TransitGatewayPeering": ["PeeringId"],
     "AWS::NetworkManager::TransitGatewayRegistration": ["GlobalNetworkId","TransitGatewayArn"],
     "AWS::NetworkManager::TransitGatewayRouteTableAttachment": ["AttachmentId"],
