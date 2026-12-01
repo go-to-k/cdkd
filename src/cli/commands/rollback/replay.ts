@@ -165,10 +165,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
   // first operation and the `finally` releases the lock — instead of
   // killing the process with the just-written lock stranded.
   let interrupted = false;
-  // Set when the retry save declined to write over a record rewritten mid-run
-  // by another process (go-to-k/cdkd#7523), including one with a divergent
-  // body region (go-to-k/cdkd#3370). The segment in flight
-  // FINISHES — deliberately NOT routed through `isInterrupted`, which the
+  // Set when the retry save declined to write over a record another process
+  // rewrote mid-run (go-to-k/cdkd#7523, #3370). The segment in flight FINISHES — deliberately NOT routed through `isInterrupted`, which the
   // executor also hands to in-arm retries, so a stop there can abort a
   // delete-new-first reverse-replacement between its delete and its re-create
   // and leave neither resource. Those ops act in the region the START-of-run
@@ -559,9 +557,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     // wrote is declined instead. `afterOp` therefore never throws.
     let currentEtag = record.etag;
     const saveState = async (): Promise<void> => {
-      // Once a save declined a divergent rewrite, no later op's save may land
-      // on that record either. Not left to the stale ETag alone: an explicit
-      // skip does not depend on the backend refusing the conditional write.
+      // Once a save declined a rewrite, no later op's save may land on that record
+      // either: an explicit skip, not left to the backend refusing a stale ETag.
       if (declinedRewrite) return;
       // `skippedOutputs` (issue #2740) is dropped rather than spread through, as `cdkd import`,
       // `cdkd drift --accept` and the orphan rewrite drop it. Like `import`, this writer can ADD an
@@ -594,7 +591,6 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         });
       } catch {
         try {
-          // go-to-k/cdkd#7523: retried only over this run's own last write.
           currentEtag = await retryStateSaveOverOwnWrite(
             setup.stateBackend,
             stackName,
