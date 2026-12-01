@@ -543,7 +543,9 @@ function nested(client: ReturnType<typeof cfn>, releaseLock = vi.fn(async () => 
 describe('nested export: an interrupt puts the pre-deleted policies back (go-to-k/cdkd#7451)', () => {
   it('during the pre-delete: no phase-2 change set, the policy goes back at once', async () => {
     iam(() => process.emit('SIGINT', 'SIGINT'));
-    const client = cfn(() => 'IMPORT_COMPLETE', true);
+    // UPDATE_COMPLETE, as a non-root stack reads after its closing flip: a
+    // settle read here would take it for a completed phase 2 and put nothing back.
+    const client = cfn(() => 'UPDATE_COMPLETE', true);
     const err = await rejection(nested(client));
     expect(err).toBeInstanceOf(ExportInterruptedError);
     expect(iamCalls()).toEqual([
@@ -599,6 +601,22 @@ describe('nested export: an interrupt puts the pre-deleted policies back (go-to-
     expect(client.send.mock.calls.map((c) => c[0]._name)).not.toContain('CancelUpdateStack');
     expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual(['PutRolePolicy:RoleA']);
     expect(err.message).toContain("Interrupted during phase 2 (UPDATE) for cdkd stack 'Root'");
+  });
+
+  it('a phase 2 failing before its UPDATE was executed puts back, whatever the stack status reads', async () => {
+    iam();
+    const client = cfn(() => 'UPDATE_COMPLETE', true);
+    const base = client.send.getMockImplementation()!;
+    client.send.mockImplementation((async (cmd: { _name: string; input: Record<string, unknown> }) => {
+      if (cmd._name === 'CreateChangeSet' && cmd.input['ChangeSetType'] === 'UPDATE') {
+        throw new Error('ValidationError');
+      }
+      return base(cmd);
+    }) as never);
+    const err = await rejection(nested(client));
+    expect(err).not.toBeInstanceOf(ExportInterruptedError);
+    expect(iamCalls().filter((c) => c.startsWith('Put'))).toEqual(['PutRolePolicy:RoleA']);
+    expect(err.message).not.toContain('Its phase 2 completed after all');
   });
 
   it('a second signal exits 130, releasing the tree locks and printing the recovery', async () => {
