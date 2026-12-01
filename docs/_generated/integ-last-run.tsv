@@ -66,7 +66,7 @@ cc-to-sdk-reroute	2026-11-29T11:22:20Z	PASS	182	verify.sh	rc ok, orph clean; #72
 cc-to-sdk-reroute-cloudfront-distribution	2026-11-29T09:59:38Z	PASS	478	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types	2026-11-29T10:52:37Z	PASS	327	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-to-sdk-reroute-common-types-11	2026-11-29T08:19:49Z	PASS	2318	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
 cc-to-sdk-reroute-common-types-12	2026-11-29T11:20:11Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-2	2026-11-29T16:00:37Z	PASS	438	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-3	2026-11-29T10:50:27Z	PASS	272	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -107,7 +107,7 @@ conditions-and-if	2026-11-29T12:47:00Z	PASS	68	verify.sh	rc ok, orph clean; #720
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-instance	2026-11-29T11:13:45Z	PASS	228	verify.sh	rc ok, orph clean; #7208 full sweep
 context-test	2026-11-29T13:02:14Z	PASS	29	standard	rc ok, orph clean; #7208 full sweep
-created-before-failure-revert	2026-11-29T11:28:21Z	PASS	202	verify.sh	rc ok, orph clean; #7208 full sweep
+created-before-failure-revert	2026-12-01T16:27:26Z	PASS	200	verify.sh	rc ok, orph clean (#7523, own bucket)
 creation-policy-cfn-init	2026-11-29T09:46:48Z	PASS	335	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-backend-same-stack	2026-11-29T10:54:32Z	PASS	313	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-backend-same-stack-migration	2026-11-29T11:12:53Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -394,7 +394,7 @@ loggroup-never-expire-guard	2026-11-29T12:37:55Z	PASS	100	verify.sh	rc ok, orph 
 logs-delivery	2026-11-29T12:31:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 logs-loggroup-fix-forward-orphan	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 sha ab2096ecc; 7/9 policy and 6/9 log group reads reordered, all clean; rc ok, orph clean (verify.sh asserts)
-lost-child-after-failed-deploy	2026-11-28T18:52:45Z	PASS	127	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+lost-child-after-failed-deploy	2026-12-01T16:27:26Z	PASS	90	verify.sh	rc ok, orph clean (#7523, own bucket)
 macro-expansion	2026-11-29T12:54:32Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 microservices	2026-12-01T17:28:05Z	PASS	60	standard	rc ok, orph clean (#7525 PR #7530 sha 81f8ffe93)
 migrate-from-cfn	2026-11-30T19:48:41Z	PASS	401	verify.sh	#7402 PR #7406 at 30f01e02d (merged base); own state bucket; rc ok, orph clean
@@ -415,7 +415,7 @@ nested-stack	2026-11-29T12:58:44Z	PASS	74	verify.sh	rc ok, orph clean; #7208 ful
 nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack-rollback	2026-11-29T12:35:34Z	PASS	104	verify.sh	rc ok, orph clean; #7208 full sweep
+nested-stack-rollback	2026-12-01T16:27:26Z	PASS	95	verify.sh	rc ok, orph clean (#7523, own bucket)
 nested-stack-secret	2026-11-30T13:43:43Z	PASS	391	verify.sh	rc ok, orph clean (#7388)
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep

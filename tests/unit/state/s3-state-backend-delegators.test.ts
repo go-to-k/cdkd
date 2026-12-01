@@ -83,6 +83,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['rawObjectExists', 'state-record', 1],
   ['getState', 'state-record', 3],
   ['saveState', 'state-record', 4],
+  ['readOwnStateWrite', 'state-record', 2],
   ['deleteState', 'state-record', 2],
   ['purgeDeletedStateHistory', 'state-record', 2],
   ['otherRegionHistoryState', 'state-record', 3],

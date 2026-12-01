@@ -111,6 +111,7 @@ import {
 } from '../state/name-generation.js';
 import { displayIdent, displaySafe, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { withRecordedDependencies } from './deploy-engine/record-shape.js';
+import { childStateSaver } from './nested-child-state-saver.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import {
   ledgerForStack,
@@ -753,8 +754,6 @@ export async function revertNestedChildFromJournal(args: {
     // the oldest segment is its own failure segment, which carries none.
     const restoredOutputs = segments.find((s) => s.previousOutputs)?.previousOutputs;
     const restoredReads = segments.find((s) => s.previousCrossStackReads)?.previousCrossStackReads;
-    let currentEtag = stateData!.etag;
-    let persisted = false;
     // Off during the replay: the per-op saves record the resources only, and
     // the outputs / reads are restored only once no op has failed — otherwise
     // consumers would read the pre-run exports over resources that still hold
@@ -799,30 +798,17 @@ export async function revertNestedChildFromJournal(args: {
       if (restoredReads && !restoredReads.outputReads) delete state.outputReads;
       return state;
     };
-    // Best-effort, mirroring `cdkd rollback`: the AWS revert already happened,
-    // so a failed save is a warning, not a failed revert.
-    const save = async (): Promise<void> => {
-      persisted = false;
-      try {
-        currentEtag = await ctx.stateBackend.saveState(childStackName, region, nextState(), {
-          ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
-        });
-        persisted = true;
-      } catch {
-        try {
-          const fresh = await ctx.stateBackend.getState(childStackName, region);
-          currentEtag = await ctx.stateBackend.saveState(childStackName, region, nextState(), {
-            ...(fresh?.etag !== undefined && { expectedEtag: fresh.etag }),
-          });
-          persisted = true;
-        } catch (retryError) {
-          logger.warn(
-            safeMsg`Failed to persist the state of nested stack ${shownChild} after reverting it: ` +
-              safeMsg`${errorText(retryError)}. The resources were reverted in AWS.`
-          );
-        }
-      }
-    };
+    const saver = childStateSaver({
+      stateBackend: ctx.stateBackend,
+      childStackName,
+      region,
+      etag: stateData!.etag,
+      nextState,
+      shownChild,
+      logicalId,
+      logger,
+    });
+    const save = saver.save;
 
     // The UNION of the record and the pre-run reads: `base` was saved by the
     // deploy being undone and holds only ITS reads, while the replay restores
@@ -969,9 +955,10 @@ export async function revertNestedChildFromJournal(args: {
       );
     }
     await save();
+    saver.throwIfDeclined();
     // Only what was PERSISTED is published: the index must not serve outputs
     // the child's record does not hold.
-    if (restoring && persisted && restoredOutputs && ctx.exportIndexStore) {
+    if (restoring && saver.persisted() && restoredOutputs && ctx.exportIndexStore) {
       await ctx.exportIndexStore.updateForStack(
         childStackName,
         region,

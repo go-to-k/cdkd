@@ -59,6 +59,8 @@ import {
   rawObjectExists,
   getState,
   saveState,
+  readOwnStateWrite,
+  type OwnStateWriteRead,
   deleteState,
   purgeDeletedStateHistory,
   otherRegionHistoryState,
@@ -399,6 +401,14 @@ export class S3StateBackend {
     } = {}
   ): Promise<string> {
     return saveState.call(this, stackName, region, state, options);
+  }
+
+  /**
+   * go-to-k/cdkd#7523: whether the record still holds a body this process
+   * wrote — the only case a failure path's 412 retry may overwrite it.
+   */
+  readOwnStateWrite(stackName: string, region: string): Promise<OwnStateWriteRead> {
+    return readOwnStateWrite.call(this, stackName, region);
   }
 
   deleteState(stackName: string, region: string): Promise<void> {

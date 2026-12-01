@@ -140,6 +140,8 @@ interface FakeBackend {
   setRollbackJournalFailedOperations: ReturnType<typeof vi.fn>;
   deleteState: ReturnType<typeof vi.fn>;
   deleteRollbackJournal: ReturnType<typeof vi.fn>;
+  readOwnStateWrite: ReturnType<typeof vi.fn>;
+  stackRef: ReturnType<typeof vi.fn>;
   listTopLevelPrefixes?: ReturnType<typeof vi.fn>;
   getRegistryMarker?: ReturnType<typeof vi.fn>;
   claimRegistryMarker?: ReturnType<typeof vi.fn>;
@@ -182,6 +184,10 @@ function installSetup(backend: Partial<FakeBackend>): FakeBackend {
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
+    // go-to-k/cdkd#7523: a failed save's retry finds this run's own write
+    // (the lost-response case), unless a case says otherwise.
+    readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
+    stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     ...backend,
   };
   setupMock.mockResolvedValue({
@@ -2692,6 +2698,45 @@ describe('rollbackCommand — a planted journal cannot forge a plan row (#3064)'
     expect(line).toContain('caf\u00e9');
     expect(line).toContain('- delete   RealDatabase');
   });
+
+  // go-to-k/cdkd#7523: the retry after a lost conditional save writes only
+  // over this run's own write; any other record is left, with the journal.
+  it('retries a lost save over its OWN write under the re-read ETag and pops the segment', async () => {
+    const backend = installOneCreateSegment();
+    backend.saveState.mockRejectedValueOnce(new Error('PreconditionFailed')).mockResolvedValue('etag-2');
+    await rollbackCommand('S', { ...baseOpts });
+    expect(backend.readOwnStateWrite).toHaveBeenCalledTimes(1);
+    expect(backend.saveState.mock.calls[1]![3]).toEqual({ expectedEtag: 'etag-own' });
+    expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(1);
+  });
+
+  for (const [label, read] of [
+    ['another process wrote the record', { kind: 'foreign' }],
+    ['the record cannot be re-read', { kind: 'unreadable', error: new Error('SlowDown') }],
+  ] as const) {
+    it(`does not overwrite the record when ${label}: journal kept, exits partial`, async () => {
+      const { getLogger } = await import('../../../../src/utils/logger.js');
+      const warn = getLogger().warn as unknown as ReturnType<typeof vi.fn>;
+      const backend = installOneCreateSegment();
+      backend.saveState.mockRejectedValueOnce(new Error('PreconditionFailed')).mockResolvedValue('etag-2');
+      backend.readOwnStateWrite.mockResolvedValue(read);
+      const thrown = await rollbackCommand('S', { ...baseOpts }).catch((e: unknown) => e);
+      // Only the lost first attempt: no retry and no later save landed.
+      expect(backend.saveState).toHaveBeenCalledTimes(1);
+      expect(backend.popRollbackJournalSegment).not.toHaveBeenCalled();
+      expect(backend.deleteState).not.toHaveBeenCalled();
+      expect((thrown as Error).constructor.name).toBe('PartialFailureError');
+      expect((thrown as Error).message).toContain(
+        "Rollback stopped: the state record could not be confirmed as this run's own write"
+      );
+      expect((thrown as Error).message).toContain(
+        'wait for any other cdkd process on this stack to finish, then re-run the rollback.'
+      );
+      const lines = warn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(lines).toContain('Did not persist state after a rollback operation: Did not overwrite the state');
+      expect(lines).not.toContain('Failed to persist state');
+    });
+  }
 
   it('the failed-persist warning renders the S3 error through the DENYLIST too', async () => {
     // The second free-form render. `saveState` is retried once against a fresh
