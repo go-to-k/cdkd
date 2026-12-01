@@ -296,7 +296,11 @@ async function destroyStackInRegion(
   // limitation in CloudFormation's own strong-reference enforcement.
   const needsStrongRefCheck = !!(state.outputs && Object.keys(state.outputs).length > 0);
   if (needsStrongRefCheck) {
-    const consumers = await scanActiveConsumers(stackName, regionForState, ctx);
+    const consumers = await scanActiveConsumers(
+      stackName,
+      regionForState,
+      preflightScanContext(ctx)
+    );
     if (consumers.length > 0) {
       throw new StackHasActiveImportsError(stackName, regionForState, consumers);
     }
@@ -488,4 +492,26 @@ async function destroyStackInRegion(
       restoreBaseRegionAndClients,
     })
   );
+}
+
+/**
+ * The pre-flight consumer scan's context: the listing this command's target
+ * selection already took when the caller threaded one, else `ctx` itself
+ * (go-to-k/cdkd#7481). Only the PRE-flight may reuse it — the lock-protected
+ * scan re-lists, since it exists to see a consumer recorded after the
+ * pre-flight.
+ */
+function preflightScanContext(
+  ctx: DestroyRunnerContext
+): Parameters<typeof scanActiveConsumers>[2] {
+  const listed = ctx.preflightStateRefs;
+  if (listed === undefined) return ctx;
+  const backend = ctx.stateBackend;
+  return {
+    baseRegion: ctx.baseRegion,
+    stateBackend: {
+      listStacks: () => Promise.resolve([...listed]),
+      getState: (stackName, region, options) => backend.getState(stackName, region, options),
+    },
+  };
 }

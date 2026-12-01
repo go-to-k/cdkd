@@ -137,7 +137,7 @@ deletion-policy-snapshot-heavy	2026-11-28T19:04:50Z	PASS	816	verify.sh	us-west-2
 depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 deploy-first-force-quit	2026-11-30T17:04:26Z	PASS	155	verify.sh	rc ok, orph clean
 deploy-force-quit-rollback	2026-11-29T11:26:00Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
-deployment-events	2026-11-29T13:02:09Z	PASS	41	verify.sh	rc ok, orph clean; #7208 full sweep
+deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-11-29T09:35:46Z	PASS	188	verify.sh	#7272 at 0042ac1f9; main 23c704a9b FAILs 3/3 (group back 5 s after destroy); rc ok, orph clean
 destroy-data-guard	2026-11-29T12:49:20Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-failed-delete-keeps-dependencies	2026-11-29T12:57:31Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -297,7 +297,7 @@ import-noecho-parameter	2026-12-01T04:48:23Z	PASS	135	verify.sh	#7449 PR #7454 a
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 import-retain-destroy	2026-11-29T12:30:19Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
 import-secret-observed	2026-11-29T20:15:47Z	PASS	160	verify.sh	#7330 2e217ae71 rc ok, orph clean
-import-value-strong-ref	2026-11-29T11:04:42Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
+import-value-strong-ref	2026-12-01T05:52:21Z	PASS	216	verify.sh	rc ok, orph clean (#7481)
 importvalue-chain	2026-11-29T12:26:40Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
 infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 inplace-attr-propagation	2026-11-29T16:01:17Z	PASS	80	verify.sh	cda356d51 #7285 PR #7290 us-east-1; rc 0, destroy 0 errors, orph clean
@@ -309,7 +309,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-12-01T04:36:05Z	PASS	231	verify.sh	rc ok, orph clean
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-11-30T18:48:07Z	PASS	141	verify.sh	rc ok, orph clean (#7441)
+lambda	2026-12-01T05:37:33Z	PASS	116	verify.sh	rc ok, orph clean (#7481)
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

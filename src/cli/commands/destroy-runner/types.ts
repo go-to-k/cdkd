@@ -5,7 +5,7 @@
 import { getLogger } from '../../../utils/logger.js';
 import type { TemplateNoEchoReresolver } from '../../../deployment/noecho-delete-reresolution.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
-import type { S3StateBackend } from '../../../state/s3-state-backend.js';
+import type { S3StateBackend, StackStateRef } from '../../../state/s3-state-backend.js';
 import type { LockManager } from '../../../state/lock-manager.js';
 import type { CrossPrefixSource } from '../cross-prefix-gate.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
@@ -66,6 +66,14 @@ export interface DestroyRunnerContext {
    * which is the pre-#3328 behaviour: no refusal.
    */
   divergentBodyRegion?: unknown;
+
+  /**
+   * The whole-bucket `listStacks()` this command's target selection took, for
+   * the PRE-flight consumer scan to reuse instead of listing again
+   * (go-to-k/cdkd#7481). The lock-protected scan never reads it. Unset (a
+   * nested child, `cdkd state destroy`) lists as before.
+   */
+  preflightStateRefs?: readonly StackStateRef[];
 
   /** Caller's --profile, if any. */
   profile?: string;
