@@ -11,14 +11,17 @@
  * baseline back, removing what the sibling attached.
  *
  * {@link SIBLING_WRITE_PAIRS} records EVERY such pair the audit found, with
- * one of three verdicts:
+ * one of four verdicts:
  *  - `table`: handled here, by a row of {@link SIBLING_OWNED_ROWS};
  *  - `helper`: handled by a per-pair module that predates this table and also
  *    filters the parent's own readback and deploy-time capture
  *    (`iam-sibling-managed-policies.ts`, `sg-sibling-rules.ts`, or an
  *    `undeclaredUncomparedDriftKeys` entry in `cli/commands/drift/baseline-keys.ts`);
  *  - `none`: the parent's drift read never returns the child's members, so
- *    the pair does not collide (the evidence names the read).
+ *    the pair does not collide (the evidence names the read);
+ *  - `live-owned` (go-to-k/cdkd#7510): a scaler writes a property the parent
+ *    DECLARES too; its live value is the scaler's
+ *    (`sibling-owned-members/scaling-owned.ts`).
  * A new colliding pair is a row of {@link SIBLING_OWNED_ROWS}, not new code.
  *
  * What a row does, always from the stack's OWN state records (no AWS call):
@@ -62,9 +65,19 @@ import {
 } from './sibling-owned-members/rows.js';
 
 import { withLiveHelperOwnedMembers } from './sibling-owned-members/helper-readd.js';
+import {
+  scalingOwnedPaths,
+  withLiveScalingOwnedValues,
+} from './sibling-owned-members/scaling-owned.js';
 
 export { SIBLING_OWNED_ROWS } from './sibling-owned-members/rows.js';
 export { SIBLING_WRITE_PAIRS, type SiblingWritePair } from './sibling-owned-members/pairs.js';
+export {
+  scalingOwnedPaths,
+  scalingOwnedDifferences,
+  formatOwnedPath,
+  type ScalingOwnedPath,
+} from './sibling-owned-members/scaling-owned.js';
 
 /** Marker for {@link setAt}: remove the key. */
 const REMOVE: unique symbol = Symbol('remove');
@@ -304,7 +317,12 @@ export function stripSiblingOwnedParentMembers(
       aws: withoutOwned(out.aws, row, owned, properties),
     };
   }
-  return out;
+  // go-to-k/cdkd#7510: a declared property a scaler record of the stack owns
+  // at runtime (`sibling-owned-members/scaling-owned.ts`) compares the live
+  // value against itself.
+  const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
+  if (scaled.length === 0) return out;
+  return { baseline: withLiveScalingOwnedValues(out.baseline, out.aws, scaled), aws: out.aws };
 }
 
 /**
@@ -461,7 +479,10 @@ export function siblingOwnedRevertDesired(
         ? stripped
         : setAt(stripped, path, result);
   }
-  return out;
+  // go-to-k/cdkd#7510: a scaler-owned property goes back at its LIVE value,
+  // so `update()` sees no change there and never lowers what the scaler set.
+  const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
+  return scaled.length === 0 ? out : withLiveScalingOwnedValues(out, aws, scaled);
 }
 
 /** A {@link SIBLING_OWNED_ROWS} key of one record and what to drop from its baseline (`undefined`: the whole key). */
