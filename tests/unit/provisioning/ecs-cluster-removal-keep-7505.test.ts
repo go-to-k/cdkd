@@ -286,6 +286,38 @@ describe('ECS Cluster update: a removed member is kept as CloudFormation does (#
     expect(updateCalls()).toEqual([]);
   });
 
+  // A snapshot leaf can hold cdkd's own redaction; sent, it would rewrite the
+  // live value to text that names nothing.
+  it.each([
+    ['ClusterSettings', { ClusterSettings: [{ Name: 'containerInsights', Value: '***' }] }],
+    ['ServiceConnectDefaults', { ServiceConnectDefaults: { Namespace: '{{resolve:ssm:/ns}}' } }],
+    [
+      'Configuration',
+      {
+        Configuration: {
+          ExecuteCommandConfiguration: {
+            Logging: 'OVERRIDE',
+            LogConfiguration: { S3KeyPrefix: '***' },
+          },
+        },
+      },
+    ],
+  ])('keeps the live %s when its snapshot reading holds a redaction', async (member, observed) => {
+    const previous: Record<string, unknown> = {
+      ClusterName: NAME,
+      ClusterSettings: INSIGHTS,
+      ServiceConnectDefaults: { Namespace: NS },
+      Configuration: EXEC_LOGGING,
+    };
+    const desired: Record<string, unknown> = { ...previous };
+    delete desired[member];
+    await provider.update('C', NAME, TYPE, desired, previous, {
+      replayingState: true,
+      restoredObservedProperties: { ClusterName: NAME, ClusterSettings: INSIGHTS, ...observed },
+    });
+    expect(updateCalls()).toEqual([]);
+  });
+
   it('keeps a live value whose snapshot reading is unusable', async () => {
     await provider.update(
       'C',

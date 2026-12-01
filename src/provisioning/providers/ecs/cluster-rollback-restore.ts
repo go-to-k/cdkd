@@ -5,6 +5,7 @@ import type {
 } from '@aws-sdk/client-ecs';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { pascalToCamelCaseKeys } from '../agentcore-case-convert.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 /**
  * go-to-k/cdkd#7505 / #7507: what a rollback revert sends for a cluster
@@ -23,7 +24,9 @@ import { pascalToCamelCaseKeys } from '../agentcore-case-convert.js';
  *   reads back as the unconfigured cluster's behavior: measured, exec logging
  *   `DEFAULT` and no managed-storage key);
  * - no snapshot, or an unusable value: keep what the failed deploy applied and
- *   say so. `replayingState` alone never licenses removing a live value.
+ *   say so. A value holding cdkd's own redaction (`***`, a `{{resolve:...}}`
+ *   expression) is unusable: sent, it would rewrite the live value to text
+ *   that names nothing. `replayingState` alone never licenses removing a live value.
  *
  * `undefined` from each reader means "send nothing for this member".
  */
@@ -60,6 +63,7 @@ export function restoredClusterSettings(
   if (observed === undefined) return [];
   if (
     !Array.isArray(observed) ||
+    isRedactedRecordedValue(observed) ||
     !observed.every(
       (s) => isPlainObject(s) && typeof s['Name'] === 'string' && typeof s['Value'] === 'string'
     )
@@ -85,7 +89,11 @@ export function restoredServiceConnectDefaults(
   const observed = snapshot['ServiceConnectDefaults'];
   // AWS's documented "clear the default namespace" sentinel.
   if (observed === undefined) return { namespace: '' };
-  if (!isPlainObject(observed) || typeof observed['Namespace'] !== 'string') {
+  if (
+    !isPlainObject(observed) ||
+    typeof observed['Namespace'] !== 'string' ||
+    isRedactedRecordedValue(observed)
+  ) {
     keepWarning(replay, 'ServiceConnectDefaults');
     return undefined;
   }
@@ -129,7 +137,7 @@ export function restoredClusterConfiguration(
     }
     const observed = observedConfiguration[member];
     if (observed === undefined) out[member] = {};
-    else if (isPlainObject(observed)) out[member] = observed;
+    else if (isPlainObject(observed) && !isRedactedRecordedValue(observed)) out[member] = observed;
     else keepWarning(replay, `Configuration.${member}`);
   }
   if (Object.keys(out).length === 0) return undefined;
