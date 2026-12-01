@@ -680,6 +680,9 @@ const MESSAGE_SINK_RECEIVERS: ReadonlySet<string> = new Set([
  * throws none today, so adding one lands inside the fence.
  */
 const MESSAGE_SINK_FACTORIES: ReadonlySet<string> = new Set([
+  // The refusal of a create whose key a holder outside the stack holds
+  // (go-to-k/cdkd#7433); its callers pass a masked message.
+  'foreignHolderRefusal',
   // The #7132 settle waits' terminal-status failures (ECS cluster attachments, EMR scaling policy).
   'clusterSettleFailure',
   'scalingPolicyFailure',

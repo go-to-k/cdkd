@@ -6,7 +6,7 @@ import {
   type IAMClient,
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { describeAwsFailure, safeStringify } from '../../../utils/aws-failure-text.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   getPriorAttempts,
@@ -152,7 +152,7 @@ export class ForeignInlinePolicyError extends ProvisioningError {}
 const holderReadFailures = new WeakSet<object>();
 
 function markHolderReadFailure(error: unknown): Error {
-  const wrapped = error instanceof Error ? error : new Error(String(error));
+  const wrapped = error instanceof Error ? error : new Error(safeStringify(error));
   holderReadFailures.add(wrapped);
   return wrapped;
 }

@@ -34,7 +34,7 @@ import {
 } from '../../../deployment/prior-attempt-scope.js';
 import { isAmbiguousOutcomeError } from '../../../deployment/retryable-errors.js';
 import { isAccessDeniedError } from '../../name-lookup.js';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { describeAwsFailure, safeStringify } from '../../../utils/aws-failure-text.js';
 import {
   foreignHolderRefusal,
   ownAttemptLeft,
@@ -119,17 +119,14 @@ export async function refuseForeignListener(
     if (hasErrorName(error, ['LoadBalancerNotFoundException'])) return 'free';
     if (isAccessDeniedError(error)) {
       this.logger.warn(
-        `Listener ${logicalId}: could not read the listeners of its load balancer ` +
-          `(${describeAwsFailure(error).summary}), so cdkd cannot tell whether port ${port} holds a ` +
-          `listener it does not own; creating anyway. Grant elasticloadbalancing:DescribeListeners ` +
-          `to the deploying principal to enable this check.`
+        safeMsg`Listener ${logicalId}: could not read the listeners of its load balancer (${describeAwsFailure(error).summary}), so cdkd cannot tell whether port ${String(port)} holds a listener it does not own; creating anyway. Grant elasticloadbalancing:DescribeListeners to the deploying principal to enable this check.`
       );
       return 'unknown';
     }
     // A throttle or 5xx is left to the engine's retry; nothing was sent by
     // this attempt, so its bag is no evidence, unless an earlier create of
     // this dispatch may have landed.
-    const readFailure = error instanceof Error ? error : new Error(String(error));
+    const readFailure = error instanceof Error ? error : new Error(safeStringify(error));
     throw getPriorAttempts(logicalId)?.possiblyLanded() === true
       ? readFailure
       : markRefusedBeforeApplying(readFailure);
@@ -141,7 +138,7 @@ export async function refuseForeignListener(
   );
   if (sibling !== undefined) {
     this.logger.debug(
-      `Listener ${logicalId}: this stack's ${sibling} holds the listener on port ${port}; creating`
+      safeMsg`Listener ${logicalId}: this stack's ${sibling} holds the listener on port ${String(port)}; creating`
     );
     return 'held';
   }
