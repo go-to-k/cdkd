@@ -60,6 +60,7 @@ import { refuseDeferredExportChanges } from './deploy-flow/plan-checks.js';
 import { type ForceQuitFlushRegistrar, withForceQuitFlushScope } from '../force-quit-journal.js';
 import { forceQuitFlusher } from './execute/force-quit-flush.js';
 import type { AffectedExport } from '../export-change-guard.js';
+import { retryStateSaveOverOwnWrite } from '../../state/state-save-conflict.js';
 
 /**
  * Execute deployment by processing resources via event-driven DAG dispatch.
@@ -812,7 +813,8 @@ async function executeDeploymentBody(
  *
  * ETag handling mirrors the post-rollback save: expected-ETag first (or
  * unconditional when `pendingMigration` — same as the per-resource save),
- * then a fresh-ETag retry, then warn. Best-effort: the deploy error being
+ * then one retry over this process's own landed write only
+ * (`retryStateSaveOverOwnWrite`, go-to-k/cdkd#7523), then warn. Best-effort: the deploy error being
  * rethrown is the primary signal; a failed save only warns.
  */
 export async function persistStateAfterOutputFailure(
@@ -879,15 +881,12 @@ export async function persistStateAfterOutputFailure(
       safeMsg`Retrying state save after ${after} (ETag mismatch): ${asIsMessage(describeAwsFailure(saveError).detail)}`
     );
     try {
-      const freshState = await engine.stateBackend.getState(stackName, engine.stackRegion);
-      const freshEtag = freshState?.etag;
-      await engine.stateBackend.saveState(
+      // go-to-k/cdkd#7523: only over this process's own last write.
+      await retryStateSaveOverOwnWrite(
+        engine.stateBackend,
         stackName,
         engine.stackRegion,
-        engine.withParentInfo(buildState()),
-        {
-          ...(freshEtag !== undefined && { expectedEtag: freshEtag }),
-        }
+        engine.withParentInfo(buildState())
       );
       engine.logger.debug(safeMsg`State saved after ${after} (retry succeeded)`);
     } catch (retryError) {

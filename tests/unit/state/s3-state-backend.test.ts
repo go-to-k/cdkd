@@ -1277,6 +1277,98 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
     });
   });
 
+  describe('readOwnStateWrite (go-to-k/cdkd#7523)', () => {
+    const preconditionFailed = () =>
+      Object.assign(new Error('At least one of the pre-conditions failed'), {
+        name: 'PreconditionFailed',
+        $metadata: { httpStatusCode: 412 },
+      });
+    const record = (body: string, etag = '"stored"') => ({
+      Body: { transformToString: () => Promise.resolve(body) },
+      ETag: etag,
+    });
+    /** The body string `saveState` PUT, from the client call it made. */
+    const putBody = (call: number): string => s3Client.send.mock.calls[call][0].input.Body as string;
+
+    it('finds the body of its own last successful save, under the stored ETag', async () => {
+      s3Client.send.mockResolvedValueOnce({ ETag: '"one"' });
+      await backend.saveState('OwnOk', 'us-west-2', v2State('OwnOk', 'us-west-2'));
+      s3Client.send.mockResolvedValueOnce(record(putBody(0), '"one"'));
+
+      await expect(backend.readOwnStateWrite('OwnOk', 'us-west-2')).resolves.toEqual({
+        kind: 'own',
+        etag: '"one"',
+      });
+      const get = s3Client.send.mock.calls[1][0];
+      expect(get).toBeInstanceOf(GetObjectCommand);
+      expect(get.input.Key).toBe('cdkd/OwnOk/us-west-2/state.json');
+    });
+
+    it('finds a save whose PUT threw (it may have landed with its answer lost)', async () => {
+      s3Client.send.mockResolvedValueOnce({ ETag: '"one"' });
+      await backend.saveState('OwnLost', 'us-west-2', v2State('OwnLost', 'us-west-2'));
+      s3Client.send.mockRejectedValueOnce(preconditionFailed());
+      const second = { ...v2State('OwnLost', 'us-west-2'), lastModified: 42 };
+      await expect(
+        backend.saveState('OwnLost', 'us-west-2', second, { expectedEtag: '"one"' })
+      ).rejects.toThrow(StateError);
+      // The lost PUT's body is the one stored.
+      s3Client.send.mockResolvedValueOnce(record(putBody(1), '"two"'));
+
+      await expect(backend.readOwnStateWrite('OwnLost', 'us-west-2')).resolves.toEqual({
+        kind: 'own',
+        etag: '"two"',
+      });
+    });
+
+    it('reports a record another process wrote as foreign', async () => {
+      s3Client.send.mockResolvedValueOnce({ ETag: '"one"' });
+      await backend.saveState('Foreign', 'us-west-2', v2State('Foreign', 'us-west-2'));
+      const theirs = JSON.stringify({ ...v2State('Foreign', 'us-west-2'), lastModified: 7 }, null, 2);
+      s3Client.send.mockResolvedValueOnce(record(theirs, '"theirs"'));
+
+      await expect(backend.readOwnStateWrite('Foreign', 'us-west-2')).resolves.toEqual({
+        kind: 'foreign',
+      });
+    });
+
+    it('a later successful save retires the earlier bodies', async () => {
+      s3Client.send.mockResolvedValueOnce({ ETag: '"one"' });
+      await backend.saveState('Retired', 'us-west-2', { ...v2State('Retired', 'us-west-2'), lastModified: 1 });
+      s3Client.send.mockResolvedValueOnce({ ETag: '"two"' });
+      await backend.saveState('Retired', 'us-west-2', { ...v2State('Retired', 'us-west-2'), lastModified: 2 });
+      // Another process restored the FIRST body over the second.
+      s3Client.send.mockResolvedValueOnce(record(putBody(0), '"restored"'));
+
+      await expect(backend.readOwnStateWrite('Retired', 'us-west-2')).resolves.toEqual({
+        kind: 'foreign',
+      });
+    });
+
+    it('reports foreign without reading when this process never saved the key', async () => {
+      await expect(backend.readOwnStateWrite('NeverSaved', 'us-west-2')).resolves.toEqual({
+        kind: 'foreign',
+      });
+      expect(s3Client.send).not.toHaveBeenCalled();
+    });
+
+    it('reports a deleted record as foreign and a failed read as unreadable', async () => {
+      s3Client.send.mockResolvedValueOnce({ ETag: '"one"' });
+      await backend.saveState('Gone', 'us-west-2', v2State('Gone', 'us-west-2'));
+      s3Client.send.mockRejectedValueOnce(new NoSuchKey({ message: 'gone', $metadata: {} }));
+      await expect(backend.readOwnStateWrite('Gone', 'us-west-2')).resolves.toEqual({
+        kind: 'foreign',
+      });
+
+      const denied = Object.assign(new Error('Access Denied'), { name: 'AccessDenied' });
+      s3Client.send.mockRejectedValueOnce(denied);
+      await expect(backend.readOwnStateWrite('Gone', 'us-west-2')).resolves.toEqual({
+        kind: 'unreadable',
+        error: denied,
+      });
+    });
+  });
+
   describe('saveState', () => {
     it('writes to the new region-scoped key and forces the current schema version on disk', async () => {
       s3Client.send.mockResolvedValueOnce({ ETag: '"new"' });

@@ -194,6 +194,9 @@ function buildEngine(
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
     warmConnections: vi.fn().mockResolvedValue(undefined),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
+    // go-to-k/cdkd#7523: a retried save finds this process's own write.
+    readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'etag-own' }),
+    stackRef: (stack: string, region: string) => `${stack} (${region})`,
   };
 
   const changes = new Map([
@@ -232,7 +235,7 @@ function buildEngine(
     { concurrency: 4, roleArn: 'arn:aws:iam::1:role/r' },
     STACK_REGION
   );
-  return { engine, provider, saveState };
+  return { engine, provider, saveState, backend: mockStateBackend };
 }
 
 const template: CloudFormationTemplate = {
@@ -546,4 +549,55 @@ describe('persistStateAfterOutputFailure keeps the snapshot too (issue #2057 fix
       { sourceStack: 'Producer', sourceRegion: PRODUCER_REGION, outputName: 'SharedSecret' },
     ]);
   });
+});
+
+describe('the post-rollback retry save writes only over its own write (go-to-k/cdkd#7523)', () => {
+  /** Rejects the THIRD save (the post-rollback one) once, as the retry case above. */
+  function lostPostRollbackSave(read: unknown) {
+    const built = buildEngine();
+    built.backend.readOwnStateWrite.mockResolvedValue(read);
+    let rejected = false;
+    built.saveState.mockImplementation(async () => {
+      if (!rejected && built.saveState.mock.calls.length === 3) {
+        rejected = true;
+        throw new Error('PreconditionFailed: ETag mismatch');
+      }
+      return 'etag-1';
+    });
+    return built;
+  }
+  const warned = async (): Promise<string> => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    return (getLogger().warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join('\n');
+  };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('(b) CONTROL: its own landed write is saved over under the re-read ETag', async () => {
+    const { engine, saveState, backend } = lostPostRollbackSave({ kind: 'own', etag: 'etag-own' });
+    await expect(engine.deploy(stackName, template)).rejects.toThrow();
+    expect(saveState).toHaveBeenCalledTimes(4);
+    expect(saveState.mock.calls[3]![3]).toEqual({ expectedEtag: 'etag-own' });
+    expect(backend.readOwnStateWrite).toHaveBeenCalledTimes(1);
+  });
+
+  for (const [label, read, text] of [
+    ['(a) another process wrote the record', { kind: 'foreign' }, 'changed by another process'],
+    [
+      '(c) the record cannot be re-read',
+      { kind: 'unreadable', error: new Error('SlowDown') },
+      'could not be re-read',
+    ],
+  ] as const) {
+    it(`${label}: no overwrite, and a warning`, async () => {
+      const { engine, saveState, backend } = lostPostRollbackSave(read);
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      // The rejected attempt only: no retry PUT landed over the record.
+      expect(saveState).toHaveBeenCalledTimes(3);
+      expect(backend.readOwnStateWrite).toHaveBeenCalledTimes(1);
+      const lines = await warned();
+      expect(lines).toContain('Failed to save state after rollback: Did not overwrite');
+      expect(lines).toContain(text);
+    });
+  }
 });

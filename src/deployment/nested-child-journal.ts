@@ -111,6 +111,10 @@ import {
 } from '../state/name-generation.js';
 import { displayIdent, displaySafe, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { withRecordedDependencies } from './deploy-engine/record-shape.js';
+import {
+  retryStateSaveOverOwnWrite,
+  StateOverwriteRefusedError,
+} from '../state/state-save-conflict.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import {
   ledgerForStack,
@@ -800,9 +804,13 @@ export async function revertNestedChildFromJournal(args: {
       return state;
     };
     // Best-effort, mirroring `cdkd rollback`: the AWS revert already happened,
-    // so a failed save is a warning, not a failed revert.
+    // so a failed save is a warning, not a failed revert. Except a record
+    // another process wrote under this one (go-to-k/cdkd#7523): no later save
+    // lands on it, and the row fails below so the journal re-runs the revert.
+    let declinedRewrite: string | undefined;
     const save = async (): Promise<void> => {
       persisted = false;
+      if (declinedRewrite !== undefined) return;
       try {
         currentEtag = await ctx.stateBackend.saveState(childStackName, region, nextState(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
@@ -810,12 +818,18 @@ export async function revertNestedChildFromJournal(args: {
         persisted = true;
       } catch {
         try {
-          const fresh = await ctx.stateBackend.getState(childStackName, region);
-          currentEtag = await ctx.stateBackend.saveState(childStackName, region, nextState(), {
-            ...(fresh?.etag !== undefined && { expectedEtag: fresh.etag }),
-          });
+          // go-to-k/cdkd#7523: only over this process's own last write.
+          currentEtag = await retryStateSaveOverOwnWrite(
+            ctx.stateBackend,
+            childStackName,
+            region,
+            nextState()
+          );
           persisted = true;
         } catch (retryError) {
+          if (retryError instanceof StateOverwriteRefusedError) {
+            declinedRewrite = errorText(retryError);
+          }
           logger.warn(
             safeMsg`Failed to persist the state of nested stack ${shownChild} after reverting it: ` +
               safeMsg`${errorText(retryError)}. The resources were reverted in AWS.`
@@ -969,6 +983,9 @@ export async function revertNestedChildFromJournal(args: {
       );
     }
     await save();
+    if (declinedRewrite !== undefined) {
+      refuse(`its state record was not saved after the revert: ${declinedRewrite}`);
+    }
     // Only what was PERSISTED is published: the index must not serve outputs
     // the child's record does not hold.
     if (restoring && persisted && restoredOutputs && ctx.exportIndexStore) {

@@ -270,6 +270,14 @@ function install(opts: {
     saveState.mockRejectedValueOnce(new Error('PreconditionFailed'));
   }
   saveState.mockResolvedValue('etag-2');
+  // go-to-k/cdkd#7523: the retry overwrites only this run's own write. An
+  // agreeing re-read models that (the lost first save landed); a divergent
+  // rewrite is never a body this run wrote.
+  const readOwnStateWrite = vi
+    .fn()
+    .mockResolvedValue(
+      opts.rereadBodyRegion === KEY_REGION ? { kind: 'own', etag: 'etag-own' } : { kind: 'foreign' }
+    );
   setupMock.mockResolvedValue({
     stateBackend: {
       listTopLevelPrefixes: vi.fn().mockResolvedValue([]),
@@ -288,6 +296,8 @@ function install(opts: {
         ],
       }),
       saveState,
+      readOwnStateWrite,
+      stackRef: (stack: string, region: string) => `${stack} (${region})`,
       popRollbackJournalSegment,
       setRollbackJournalFailedOperations,
       deleteState,
@@ -304,7 +314,14 @@ function install(opts: {
     exportIndexStore: {},
     dispose: vi.fn(),
   });
-  return { getState, saveState, popRollbackJournalSegment, deleteState, setRollbackJournalFailedOperations };
+  return {
+    getState,
+    saveState,
+    readOwnStateWrite,
+    popRollbackJournalSegment,
+    deleteState,
+    setRollbackJournalFailedOperations,
+  };
 }
 
 const opts = (revertFailed?: boolean) =>
@@ -554,7 +571,10 @@ describe('cdkd rollback does not write over a record rewritten mid-run with a di
     const h = install({ ...TWO_CREATES, bodyRegion: KEY_REGION, rereadBodyRegion: KEY_REGION });
     const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
     expect(thrown).toBeUndefined();
-    expect(h.getState).toHaveBeenCalledTimes(2);
+    // The retry proved the record its own (go-to-k/cdkd#7523), so it re-read
+    // nothing else.
+    expect(h.readOwnStateWrite).toHaveBeenCalledTimes(1);
+    expect(h.getState).toHaveBeenCalledTimes(1);
     // Lost first save + its retry, then the second op's save.
     expect(h.saveState).toHaveBeenCalledTimes(3);
     expect(replayProvider.delete).toHaveBeenCalledTimes(2);

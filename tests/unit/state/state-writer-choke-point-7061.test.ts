@@ -65,6 +65,8 @@ const TARGETS: ReadonlyMap<string, number> = new Map([
   ['saveState', 2],
   // `scrub`'s exported save wrapper: a new caller of it writes a bag too.
   ['saveScrubbedState', 3],
+  // go-to-k/cdkd#7523: the failure paths' own-write retry; its callers' states are classified.
+  ['retryStateSaveOverOwnWrite', 3],
   ['appendRollbackJournalSegment', 2],
   ['setRollbackJournalFailedOperations', 2],
   ['rewriteRollbackJournalFailedOperations', 2],
@@ -147,6 +149,11 @@ const SITES: Record<string, Site> = {
     count: 1,
   },
   // ...and its callers, so a new caller handing it an arbitrary bag is seen.
+  ['src/state/state-save-conflict.ts#retryStateSaveOverOwnWrite#state']: {
+    kind: 'carry',
+    why: 'the failure paths\' own-write retry (go-to-k/cdkd#7523) writes the state its caller built, each caller classified here',
+    count: 1,
+  },
   ['src/cli/commands/scrub/stack-rewrite.ts#scrubStackRewritePass#nextState']: {
     kind: 'scrubbed',
     via: [{ at: 'src/cli/commands/scrub/stack-rewrite.ts#scrubStackRewritePass', calls: 'scrubResourceRecord' }],

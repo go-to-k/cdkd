@@ -42,6 +42,7 @@ import {
 import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
 import type { DeployRun } from './run.js';
 import { movedOutputs } from '../../rollback-executor/revision-readers.js';
+import { retryStateSaveOverOwnWrite } from '../../../state/state-save-conflict.js';
 
 /**
  * The interrupted path's recovery. Not `recoveryHint`: a nested child's
@@ -377,13 +378,13 @@ export async function rollbackFailedDeploy(
       );
     }
   } catch (saveError) {
-    // ETag mismatch from per-resource saves — force overwrite with fresh ETag
+    // go-to-k/cdkd#7523: retried only over this process's own last write (a
+    // PUT that landed with its answer lost); a record another process wrote
+    // is left alone, and the journal kept below re-runs the rollback.
     engine.logger.debug(
       safeMsg`Retrying state save after rollback (ETag mismatch): ${asIsMessage(describeAwsFailure(saveError).detail)}`
     );
     try {
-      const freshState = await engine.stateBackend.getState(stackName, engine.stackRegion);
-      const freshEtag = freshState?.etag;
       recordUnsettledMarks(engine, newResources);
       const postRollbackState: StackState = {
         version: STATE_SCHEMA_VERSION_CURRENT,
@@ -413,13 +414,11 @@ export async function rollbackFailedDeploy(
         ),
         lastModified: Date.now(),
       };
-      await engine.stateBackend.saveState(
+      await retryStateSaveOverOwnWrite(
+        engine.stateBackend,
         stackName,
         engine.stackRegion,
-        engine.withParentInfo(postRollbackState),
-        {
-          ...(freshEtag !== undefined && { expectedEtag: freshEtag }),
-        }
+        engine.withParentInfo(postRollbackState)
       );
       engine.logger.debug('State saved after deployment failure (retry succeeded)');
       if (autoRollbackClean) {
