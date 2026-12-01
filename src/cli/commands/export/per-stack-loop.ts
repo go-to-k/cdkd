@@ -450,6 +450,11 @@ export async function runPerStackImportLoop(args: {
         (plan.phase2Creates.length > 0 ? `, ${plan.phase2Creates.length} phase-2 CREATE(s)` : '') +
         (plan.recreateBeforePhase2.length > 0
           ? `, ${recreateSummary(plan.recreateBeforePhase2)}`
+          : '') +
+        // go-to-k/cdkd#7436: a phase 2 with nothing to create, for the Outputs.
+        (plan.phase2Creates.length + plan.recreateBeforePhase2.length === 0 &&
+        stackNeedsPhase2(plan)
+          ? ', a phase-2 UPDATE restoring its Outputs'
           : '')
     );
     // Each row named, as the single-stack plan does: the tree-wide

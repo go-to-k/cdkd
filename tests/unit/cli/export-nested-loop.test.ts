@@ -1009,9 +1009,15 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     );
     expect(childUpdate).toBeGreaterThan(-1);
     expect(calls.findIndex((c) => c.name === 'GetTemplate')).toBeGreaterThan(childUpdate);
-    expect(infoSpy.mock.calls.map((c) => String(c[0]))).toContain(
+    const info = infoSpy.mock.calls.map((c) => String(c[0]));
+    expect(info).toContain(
       "  ✓ Phase 2: stack 'Root-Child' updated to the full synthesized template, its Outputs included."
     );
+    // The plan names it; the parent, whose template phase 1 submits whole, has none.
+    expect(info).toContain(
+      "  ['Root~Child'] → CFn stack 'Root-Child': 1 leaf import(s), a phase-2 UPDATE restoring its Outputs"
+    );
+    expect(info.filter((l) => l.includes('a phase-2 UPDATE restoring its Outputs'))).toHaveLength(1);
   });
 
   it('imports leaf first, then parent with child-ARN adoption', async () => {
