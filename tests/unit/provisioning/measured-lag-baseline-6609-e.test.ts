@@ -570,7 +570,15 @@ const regionDouble =
   (cmd: unknown): Promise<unknown> => {
     if (cmd instanceof DescribeTableCommand) {
       return Promise.resolve({
-        Table: { TableName: GT, TableArn: arn, TableStatus: 'ACTIVE', ...table },
+        // On demand, as `props()` declares: DynamoDB reports the mode
+        // (go-to-k/cdkd#7462 reads capacity unless it does).
+        Table: {
+          TableName: GT,
+          TableArn: arn,
+          TableStatus: 'ACTIVE',
+          BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+          ...table,
+        },
       });
     }
     if (cmd instanceof ListTagsOfResourceCommand) return tags().then((Tags) => ({ Tags }));
