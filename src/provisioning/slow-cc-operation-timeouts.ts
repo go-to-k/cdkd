@@ -76,6 +76,13 @@ const SLOW_CC_OPERATION_TIMEOUTS: Record<string, SlowOperationTimeouts> = {
     update: 60 * MINUTE_MS,
     delete: 60 * MINUTE_MS,
   },
+  // A single-shard db.t4g.small cluster took 13.5 minutes to create and, in
+  // the next run, outlived the flat 15-minute poll cap (go-to-k/cdkd#7515's
+  // integ, us-east-1); CloudFormation's create handler allows 3 days.
+  'AWS::MemoryDB::Cluster': {
+    create: 60 * MINUTE_MS,
+    delete: 60 * MINUTE_MS,
+  },
   'AWS::RDS::DBInstance': {
     create: 60 * MINUTE_MS,
     delete: 60 * MINUTE_MS,
