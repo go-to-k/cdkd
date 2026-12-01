@@ -25,10 +25,10 @@ fix round waits on it (#2762). It and §8-d's probe set no marker and commit no
 ledger row (`/run-integ` step 11; the final run's row replaces theirs, #5795),
 and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
-(§8-d says when it follows instead) → rebase → integ → marker (an hour-long
-probe stales the base, #5475). A UNIT-test-only fix round may overlap an
-integ in the integ's tree, whoever runs either; a `src/**` one, even unpushed, takes
-ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427 re-ran twice).
+(§8-d says when it follows instead) → rebase (#5475) → FULL suite on rx, whose
+file-reading fences (the 1000-line cap) `--changed` skips (#7481) → integ → marker.
+A UNIT-test-only fix round may overlap an integ in the integ's tree, whoever runs either; a `src/**` one, even unpushed, takes
+ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
 Brief the lane: no build, `/check` or `/verify-pr` there (a build rewrites the
 live fixture's `dist/`), no rebase or install, never the live fixture's
 directory, and stage only its own test files (the integ's ledger row lands
@@ -36,7 +36,7 @@ there, #4302). A lane REPORTS
 `mise exec -- markgate status integ-destroy --explain`'s line, never "integ not
 needed": comment- and display-only edits count (#3873). The PARENT names the
 fixture at DISPATCH whenever the plan touches a scoped file, not at merge
-(#6762's display-only wraps met the gate at `gh pr merge`).
+(#6762).
 The gate's `hash: diff` stales on a rebase only when main changed a scoped
 file THIS branch changes too, so a set marker on a MERGEABLE PR needs no
 rebase (`mise exec -- markgate status`; after ANY rebase or main merge, re-read
