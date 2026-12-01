@@ -66,6 +66,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { completeCapacityBaseline } from '../../../src/provisioning/providers/dynamodb-globaltable/capacity-baseline.js';
 
 const TYPE = 'AWS::DynamoDB::GlobalTable';
 const TABLE = 'gt4';
@@ -523,6 +524,36 @@ describe('GlobalTable provisioned capacity drift (go-to-k/cdkd#7462)', () => {
           },
         ],
       },
+    ]);
+  });
+
+  it('completes no capacity on a baseline recorded on demand (a move to provisioned stays reported)', () => {
+    const aws = { BillingMode: 'PROVISIONED', WriteProvisionedThroughputSettings: { WriteCapacityUnits: 5 } };
+    const baseline = { BillingMode: 'PAY_PER_REQUEST', WriteProvisionedThroughputSettings: {} };
+    expect(completeCapacityBaseline(baseline, aws, RECORD)).toBe(baseline);
+  });
+
+  it('adds a replica index entry only for an index the baseline itself records', () => {
+    const aws = {
+      BillingMode: 'PROVISIONED',
+      Replicas: [
+        {
+          Region: 'us-east-1',
+          GlobalSecondaryIndexes: [
+            { IndexName: 'byG', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 1 } },
+            { IndexName: 'byNew', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 9 } },
+          ],
+        },
+      ],
+    };
+    const baseline = {
+      BillingMode: 'PROVISIONED',
+      GlobalSecondaryIndexes: [{ IndexName: 'byG' }],
+      Replicas: [{ Region: 'us-east-1' }],
+    };
+    const out = completeCapacityBaseline(baseline, aws, RECORD);
+    expect(byRegion(out['Replicas'])['us-east-1']!['GlobalSecondaryIndexes']).toEqual([
+      { IndexName: 'byG', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 1 } },
     ]);
   });
 });
