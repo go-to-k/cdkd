@@ -221,6 +221,9 @@ export async function createListener(
       })
     );
 
+    // The create answered: a later failure is a wiring step's, and whatever
+    // it left is known by its ARN, not by a create that may have landed.
+    createSent = false;
     const listener = response.Listeners?.[0];
     if (!listener || !listener.ListenerArn) {
       throw new Error('CreateListener did not return Listener ARN');

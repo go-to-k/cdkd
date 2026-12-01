@@ -452,7 +452,7 @@
       "verdict": "adopts-same-id",
       "create": "CreateService with identical parameters hands back the ACTIVE service of that name",
       "guard": "delete asks the surviving records (src/provisioning/providers/ecs/service-delete.ts)",
-      "outside": "aws-refuses: CreateService refuses a service name the cluster holds, even with identical settings (measured, A/B comments on #7433)"
+      "outside": "aws-refuses: CreateService refuses a service name the cluster holds, even with identical settings (AWS refusal measured live, comment on #7433)"
     },
     {
       "type": "AWS::ECS::TaskDefinition",

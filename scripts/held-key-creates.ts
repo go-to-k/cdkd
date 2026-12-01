@@ -443,7 +443,7 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
   'AWS::ECS::Cluster': nameRefused,
   'AWS::ECS::Service': {
     verdict: 'aws-refuses',
-    evidence: `CreateService refuses a service name the cluster holds, even with identical settings (${MEASURED_7433})`,
+    evidence: 'CreateService refuses a service name the cluster holds, even with identical settings (AWS refusal measured live, comment on #7433)',
   },
   'AWS::ElasticLoadBalancingV2::Listener': refusedAt(
     `an identical listener on the port refuses with AlreadyExists (${MEASURED_7433})`,

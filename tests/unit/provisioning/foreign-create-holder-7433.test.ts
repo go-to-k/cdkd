@@ -209,6 +209,29 @@ describe('ELBv2 Listener create on a port another listener holds (#7433)', () =>
     expect(calls).toBe(2);
   });
 
+  it('records no possibly-landed create when only a wiring step after an answered create fails', async () => {
+    elbSend.mockImplementation((command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'DescribeListenersCommand') return Promise.resolve({ Listeners: [] });
+      if (command.constructor.name === 'CreateListenerCommand') {
+        return Promise.resolve({ Listeners: [{ ListenerArn: HELD_ARN }] });
+      }
+      if (command.constructor.name === 'ModifyListenerAttributesCommand') {
+        return Promise.reject(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }));
+      }
+      return Promise.resolve({});
+    });
+    const lookup = priorAttemptLookup('L', () => Promise.resolve([]));
+    await withPriorAttempts(lookup, () =>
+      rejected(
+        provider.create('L', LISTENER, {
+          ...LISTENER_PROPS,
+          ListenerAttributes: [{ Key: 'routing.http.response.server.enabled', Value: 'false' }],
+        })
+      )
+    );
+    expect(lookup.possiblyLanded()).toBe(false);
+  });
+
   it('keeps the evidence of a possibly-landed create when the next read then fails', async () => {
     answer(Object.assign(new Error('Rate exceeded'), { name: 'Throttling' }));
     const lookup = priorAttemptLookup('L', () => Promise.resolve([]));
