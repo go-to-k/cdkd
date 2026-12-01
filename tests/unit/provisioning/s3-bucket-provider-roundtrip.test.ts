@@ -1645,7 +1645,7 @@ describe('S3BucketProvider sub-config diff (PR #215)', () => {
   });
 
   // -------------------------------------------------------------------
-  // AccelerateConfiguration (Put-only — Suspended clears)
+  // AccelerateConfiguration (Put-only; a template removal keeps it, #7506)
   // -------------------------------------------------------------------
 
   it('AccelerateConfiguration: absent -> Enabled fires PutBucketAccelerateConfiguration', async () => {
@@ -1662,7 +1662,7 @@ describe('S3BucketProvider sub-config diff (PR #215)', () => {
     expect(callsOf(PutBucketAccelerateConfigurationCommand)).toHaveLength(1);
   });
 
-  it('AccelerateConfiguration: present -> absent fires Put with Status=Suspended', async () => {
+  it('AccelerateConfiguration: present -> absent sends nothing, as CloudFormation keeps it (#7506)', async () => {
     await provider.update(
       'L',
       BUCKET_NAME,
@@ -1673,12 +1673,7 @@ describe('S3BucketProvider sub-config diff (PR #215)', () => {
         AccelerateConfiguration: { AccelerationStatus: 'Enabled' },
       }
     );
-    const calls = callsOf(PutBucketAccelerateConfigurationCommand);
-    expect(calls).toHaveLength(1);
-    expect(
-      (calls[0] as { input: { AccelerateConfiguration: { Status: string } } }).input
-        .AccelerateConfiguration.Status
-    ).toBe('Suspended');
+    expect(callsOf(PutBucketAccelerateConfigurationCommand)).toHaveLength(0);
   });
 
   it('AccelerateConfiguration: unchanged fires no SDK call', async () => {

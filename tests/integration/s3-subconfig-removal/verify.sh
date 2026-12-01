@@ -13,6 +13,7 @@
 #   OwnershipControls              -> CFn DELETES
 #   BucketEncryption               -> CFn RESETS to the SSE-S3 (AES256) default
 #   PublicAccessBlockConfiguration -> CFn KEEPS it (cdkd already at parity)
+#   AccelerateConfiguration        -> CFn KEEPS it (go-to-k/cdkd#7506)
 #
 # The PublicAccessBlock row is the guard against over-fixing: it looks identical
 # to the other three in the provider source, so asserting that it SURVIVES is
@@ -42,7 +43,13 @@
 #      STANDARD as CloudFormation does, and Phase 2d drives drift over it
 #      undeclared. The value is read through storage-class.mjs: the AWS CLI may
 #      not model the API.
-#   5. Destroy; assert the bucket is gone and the state file is removed.
+#   5. go-to-k/cdkd#7506: the first bucket also declares AccelerateConfiguration
+#      Enabled; Phase 2's removal must keep it Enabled, as CloudFormation does.
+#      Phase 2r adds it back as Suspended beside a queue SQS refuses (created
+#      after the bucket), so the deploy fails and rolls back; the rollback must
+#      put back Enabled from the restored record's observed snapshot, which a
+#      blind reset would leave Suspended.
+#   6. Destroy; assert the bucket is gone and the state file is removed.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -178,6 +185,8 @@ OWNERSHIP_P1="$(aws s3api get-bucket-ownership-controls --bucket "${BUCKET_NAME}
 SSE_ALGO_P1="$(aws s3api get-bucket-encryption --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --query 'ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' \
   --output text)"
+ACCEL_P1="$(aws s3api get-bucket-accelerate-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
+  --query 'Status' --output text)"
 PAB_P1="$(aws s3api get-public-access-block --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --query 'PublicAccessBlockConfiguration.BlockPublicAcls' --output text)"
 
@@ -197,7 +206,11 @@ if [ "${PAB_P1}" != "True" ]; then
   echo "FAIL: expected BlockPublicAcls True after Phase 1, got ${PAB_P1}" >&2
   exit 1
 fi
-echo "    baseline applied: versioning=Enabled ownership=BucketOwnerPreferred sse=aws:kms pab=True"
+if [ "${ACCEL_P1}" != "Enabled" ]; then
+  echo "FAIL: expected transfer acceleration Enabled after Phase 1, got ${ACCEL_P1}" >&2
+  exit 1
+fi
+echo "    baseline applied: versioning=Enabled ownership=BucketOwnerPreferred sse=aws:kms pab=True accelerate=Enabled"
 
 # go-to-k/cdkd#2762: the prefix names the bucket, on the SDK route.
 metadata_record() {
@@ -393,6 +406,17 @@ if [ "${PAB_P2}" != "True" ]; then
 fi
 echo "    PublicAccessBlockConfiguration removed -> retained (CFn parity, not a bug)"
 
+accelerate_status() {
+  aws s3api get-bucket-accelerate-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
+    --query 'Status' --output text
+}
+# go-to-k/cdkd#7506: CFn keeps a removed AccelerateConfiguration (measured A/B).
+# Pre-fix cdkd sent Suspended. The versioning / encryption resets above prove
+# this same update ran.
+assert_equals "removing AccelerateConfiguration must keep it (CFn parity, #7506)" Enabled \
+  "$(accelerate_status)"
+echo "    AccelerateConfiguration removed -> retained Enabled (CFn parity)"
+
 # go-to-k/cdkd#7461: CFn resets a removed DefaultStorageClass to STANDARD.
 assert_subconfig_sdk_route "Phase 2"
 SC_P2="$(storage_class get)"
@@ -422,6 +446,38 @@ echo "    ABAC bucket re-tagged, journal and inventory tables updated"
 echo "==> Phase 2b: drift must be clean after the removal update"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
 echo "    drift clean"
+
+# --- Phase 2r: a rollback puts back the kept acceleration (go-to-k/cdkd#7506) --
+# The state record no longer names AccelerateConfiguration, so only its
+# observed snapshot says it was Enabled before this failing deploy.
+echo "==> Phase 2r: add AccelerateConfiguration Suspended beside a queue SQS refuses (expect a rollback)"
+DEPLOY_2R_LOG="$(mktemp)"
+if CDKD_TEST_UPDATE=true CDKD_TEST_ACCEL_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_2R_LOG}" 2>&1; then
+  echo "FAIL: the deploy with the refused queue succeeded. Tail:" >&2
+  tail -30 "${DEPLOY_2R_LOG}" >&2
+  exit 1
+fi
+# The forward update and the rollback both wrote acceleration (cdkd's debug
+# line in applyAccelerateConfiguration), the deploy failed on the queue, and it
+# rolled back.
+ACCEL_PUTS="$(grep -cF "Applied accelerate configuration to bucket" "${DEPLOY_2R_LOG}" || true)"
+[ "${ACCEL_PUTS}" -ge 2 ] ||
+  { echo "FAIL: expected the forward and the rollback accelerate write, saw ${ACCEL_PUTS}. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
+grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${DEPLOY_2R_LOG}" >/dev/null ||
+  { echo "FAIL: no failure line names DoomedQueue. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
+grep -qiF "rollback completed" "${DEPLOY_2R_LOG}" ||
+  { echo "FAIL: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
+# "Rollback completed." prints even when a rollback op failed; that case
+# names its failures, so refuse it here. The live read below is the proof.
+if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" "${DEPLOY_2R_LOG}"; then
+  echo "FAIL: the rollback reported failed operations. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1
+fi
+rm -f "${DEPLOY_2R_LOG}"
+assert_equals "the rollback must put back the pre-deploy acceleration (#7506)" Enabled \
+  "$(accelerate_status)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
+echo "    rolled back to Enabled, drift clean"
 
 # --- Phase 2c: remove ABAC and the metadata configuration (go-to-k/cdkd#2762) --
 # CloudFormation sets AbacStatus back to Disabled and deletes the configuration.

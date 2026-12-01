@@ -524,7 +524,7 @@ s3-lifecycle	2026-11-29T10:11:21Z	PASS	544	verify.sh	rc ok, orph clean; #7208 fu
 s3-object-lock	2026-11-29T12:51:12Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-replication-and-filter	2026-11-29T12:50:24Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-subconfig-removal	2026-12-01T07:25:22Z	PASS	366	verify.sh	rc ok, orph clean; #7461 DefaultStorageClass at 3ce55a2
+s3-subconfig-removal	2026-12-01T14:01:45Z	PASS	371	verify.sh	rc ok, orph clean; #7506 accelerate keep + rollback arm at 6722e6f
 s3-tables	2026-11-29T10:56:45Z	PASS	257	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-vectors	2026-11-29T12:51:29Z	PASS	73	verify.sh	rc ok, orph clean; #7208 full sweep
 sagemaker-domain-vpc	2026-11-29T10:08:56Z	PASS	555	verify.sh	rc ok, orph clean; #7208 full sweep

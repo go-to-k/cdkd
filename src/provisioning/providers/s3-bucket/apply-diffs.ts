@@ -26,6 +26,7 @@ import { effectiveNotificationConfiguration } from './effective-items.js';
 import { metadataConfigurationRefusal } from './metadata.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { recordLifecycleWrite } from './lifecycle-baseline.js';
+import { restoredAccelerateConfiguration } from './accelerate-restore.js';
 
 /**
  * Apply the diff between previous and new sub-configs, issuing Put / Delete
@@ -313,6 +314,8 @@ export async function applySubConfigDiffs(
         );
         return;
       }
+      // CloudFormation deletes the controls too, with no BucketOwnerEnforced
+      // fallback (measured, #7506).
       await this.s3Client.send(new DeleteBucketOwnershipControlsCommand({ Bucket: bucketName }));
       this.logger.debug(`Deleted ownership controls on bucket ${this.shown(bucketName)}`);
     }
@@ -358,6 +361,7 @@ export async function applySubConfigDiffs(
         );
         return;
       }
+      // CloudFormation resets it too: AES256, BucketKeyEnabled false (measured, #7506).
       await this.s3Client.send(new DeleteBucketEncryptionCommand({ Bucket: bucketName }));
       this.logger.debug(`Deleted bucket encryption on bucket ${this.shown(bucketName)}`);
     }
@@ -410,6 +414,7 @@ export async function applySubConfigDiffs(
       else recordEffectiveFold('LifecycleConfiguration', effectiveLifecycleConfiguration(cfg));
     },
     async () => {
+      // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(new DeleteBucketLifecycleCommand({ Bucket: bucketName }));
       recordLifecycleWrite(this, bucketName, 'delete');
       this.logger.debug(`Deleted lifecycle configuration on bucket ${this.shown(bucketName)}`);
@@ -446,6 +451,7 @@ export async function applySubConfigDiffs(
       await this.applyCorsConfiguration(bucketName, cfg);
     },
     async () => {
+      // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(new DeleteBucketCorsCommand({ Bucket: bucketName }));
       this.logger.debug(`Deleted CORS configuration on bucket ${this.shown(bucketName)}`);
     }
@@ -458,6 +464,7 @@ export async function applySubConfigDiffs(
     properties['WebsiteConfiguration'] as Record<string, unknown> | undefined,
     async (cfg) => this.applyWebsiteConfiguration(bucketName, cfg),
     async () => {
+      // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(new DeleteBucketWebsiteCommand({ Bucket: bucketName }));
       this.logger.debug(`Deleted website configuration on bucket ${this.shown(bucketName)}`);
     }
@@ -528,6 +535,7 @@ export async function applySubConfigDiffs(
       if (!applied) retainPrevious('ReplicationConfiguration');
     },
     async () => {
+      // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(new DeleteBucketReplicationCommand({ Bucket: bucketName }));
       this.logger.debug(`Deleted replication configuration on bucket ${this.shown(bucketName)}`);
     }
@@ -558,15 +566,30 @@ export async function applySubConfigDiffs(
     }
   );
 
-  // Accelerate — no DeleteBucketAccelerate API; clearing is via
-  // PutBucketAccelerateConfiguration with Status='Suspended'.
-  await this.diffSubConfig(
-    bucketName,
-    previousProperties['AccelerateConfiguration'] as Record<string, unknown> | undefined,
-    properties['AccelerateConfiguration'] as Record<string, unknown> | undefined,
-    async (cfg) => this.applyAccelerateConfiguration(bucketName, cfg),
-    async () => this.applyAccelerateConfiguration(bucketName, { AccelerationStatus: 'Suspended' })
-  );
+  // Accelerate. go-to-k/cdkd#7506: a template that REMOVES it sends nothing —
+  // CloudFormation keeps the live status (measured: Enabled stayed Enabled).
+  // Only a rollback revert (`replayingState`) reaches the removal arm, and it
+  // puts back the status AWS held after the restored record's deploy, read
+  // from its `observedProperties`: the record alone cannot say whether
+  // acceleration was on before the failed deploy (#7507's shape).
+  const accelerateKeptOnRemoval =
+    context?.replayingState !== true && properties['AccelerateConfiguration'] == null;
+  if (!accelerateKeptOnRemoval) {
+    await this.diffSubConfig(
+      bucketName,
+      previousProperties['AccelerateConfiguration'] as Record<string, unknown> | undefined,
+      properties['AccelerateConfiguration'] as Record<string, unknown> | undefined,
+      async (cfg) => this.applyAccelerateConfiguration(bucketName, cfg),
+      async () => {
+        const restored = restoredAccelerateConfiguration(
+          context?.restoredObservedProperties,
+          (m) => this.logger.warn(m),
+          this.shown(bucketName)
+        );
+        if (restored !== undefined) await this.applyAccelerateConfiguration(bucketName, restored);
+      }
+    );
+  }
 
   // Metrics (per-id diff)
   //
@@ -585,6 +608,7 @@ export async function applySubConfigDiffs(
       metricsOutcomes.record(String(id), outcome);
     },
     async (id) => {
+      // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(
         new DeleteBucketMetricsConfigurationCommand({ Bucket: bucketName, Id: id })
       );
@@ -617,6 +641,7 @@ export async function applySubConfigDiffs(
       analyticsOutcomes.record(String(id), outcome);
     },
     async (id) => {
+      // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(
         new DeleteBucketAnalyticsConfigurationCommand({ Bucket: bucketName, Id: id })
       );
@@ -646,6 +671,7 @@ export async function applySubConfigDiffs(
       intelligentTieringOutcomes.record(String(id), outcome);
     },
     async (id) => {
+      // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(
         new DeleteBucketIntelligentTieringConfigurationCommand({
           Bucket: bucketName,
@@ -676,6 +702,7 @@ export async function applySubConfigDiffs(
       inventoryOutcomes.record(String(id), outcome);
     },
     async (id) => {
+      // CloudFormation resets it too (measured, #7506).
       await this.s3Client.send(
         new DeleteBucketInventoryConfigurationCommand({ Bucket: bucketName, Id: id })
       );
@@ -744,6 +771,7 @@ export async function applySubConfigDiffs(
       // would describe a bucket whose versioning is still Enabled.
       retainPrevious('VersioningConfiguration');
     } else {
+      // CloudFormation suspends it too on removal (measured, #7506).
       await this.applyVersioning(bucketName, { Status: 'Suspended' });
     }
   }

@@ -2946,6 +2946,7 @@
         "s3-directory-bucket",
         "s3-lifecycle",
         "s3-retry-own-bucket",
+        "s3-subconfig-removal",
         "s3-vectors",
         "schema-v12-to-v13-migration",
         "schema-v17-to-v18-migration",
