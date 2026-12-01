@@ -11,6 +11,11 @@ import {
   ProvisioningError,
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
+import {
+  foreignHolderRefusal,
+  ownAttemptLeft,
+  stackRecordHoldingKey,
+} from '../../foreign-create-holder.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
@@ -441,14 +446,49 @@ export async function createSubnetNetworkAclAssociation(
     );
 
     let currentAssociationId: string | undefined;
+    let currentAcl: { id: string | undefined; isDefault: boolean } | undefined;
     for (const nacl of describeResponse.NetworkAcls ?? []) {
       for (const assoc of nacl.Associations ?? []) {
         if (assoc.SubnetId === subnetId) {
           currentAssociationId = assoc.NetworkAclAssociationId;
+          currentAcl = { id: nacl.NetworkAclId, isDefault: nacl.IsDefault === true };
           break;
         }
       }
       if (currentAssociationId) break;
+    }
+
+    // go-to-k/cdkd#7433: a subnet on a network ACL other than its VPC's
+    // default was associated by someone; replacing that association takes
+    // the subnet off their ACL, and this stack's destroy would then leave it
+    // on the default one. CloudFormation refuses ("... already exists"); so
+    // does this, unless the stack itself holds the association.
+    if (currentAssociationId && currentAcl && !currentAcl.isDefault) {
+      const heldAssociation = currentAssociationId;
+      const sibling = stackRecordHoldingKey(
+        context?.replayingState === true,
+        (write) =>
+          write.resourceType === resourceType &&
+          (write.physicalId === heldAssociation || write.properties?.['SubnetId'] === subnetId)
+      );
+      const own =
+        sibling === undefined &&
+        currentAcl.id === networkAclId &&
+        (await ownAttemptLeft(logicalId, heldAssociation));
+      if (sibling === undefined && !own) {
+        throw foreignHolderRefusal(
+          maskerOrIdentity(context?.maskSecrets)(
+            `Failed to create SubnetNetworkAclAssociation ${logicalId}: Subnet ${subnetId} is ` +
+              `already associated with network ACL ${currentAcl.id ?? '(unknown)'} ` +
+              `(${heldAssociation}), not its VPC's default. Nothing was sent: this stack does not ` +
+              `own that association, and replacing it would move the subnet off that network ACL. ` +
+              `Associate the subnet back with its VPC's default network ACL first if that ` +
+              `association is no longer used.`
+          ),
+          resourceType,
+          logicalId
+        );
+      }
     }
 
     if (!currentAssociationId) {

@@ -25,6 +25,11 @@
  *                  `name-refusal` type missing from
  *                  `NAME_ADOPTING_SDK_CREATE_TYPES`, a `recorded` marker its
  *                  file does not contain;
+ *   - outside    — an `adopts-same-id` / `upserts-other-id` row with no
+ *                  `FOREIGN_HOLDER` entry, an entry for no such row, or a
+ *                  `cfn-refuses` entry whose create-side refusal does not
+ *                  hold: neither the row's `name-refusal` nor a `guard`
+ *                  marker its file contains (go-to-k/cdkd#7433);
  *   - stale file — `docs/_generated/held-key-creates.{json,md}` is not what
  *                  this script writes.
  *
@@ -42,7 +47,9 @@ import { fileURLToPath } from 'node:url';
 import { escapeCell } from './markdown-table.ts';
 import {
   CLOUD_CONTROL_MEASURED,
+  FOREIGN_HOLDER,
   HELD_KEY_CREATES,
+  type ForeignHolderRow,
   type HeldKeyGuard,
   type HeldKeyRow,
   type HeldKeyVerdict,
@@ -89,6 +96,7 @@ export interface Findings {
   stale: string[];
   unguarded: string[];
   brokenGuards: string[];
+  outside: string[];
 }
 
 const NEEDS_GUARD: ReadonlySet<HeldKeyVerdict> = new Set(['adopts-same-id', 'upserts-other-id']);
@@ -119,13 +127,59 @@ function guardProblem(type: string, guard: HeldKeyGuard, host: SourceHost, adopt
   }
 }
 
+/** go-to-k/cdkd#7433: what `FOREIGN_HOLDER` owes each adopting row. */
+function outsideProblems(
+  rows: Readonly<Record<string, HeldKeyRow>>,
+  foreign: Readonly<Record<string, ForeignHolderRow>>,
+  host: SourceHost
+): string[] {
+  const out: string[] = [];
+  for (const [type, row] of Object.entries(rows).sort(([a], [b]) => a.localeCompare(b))) {
+    const entry = foreign[type];
+    if (!NEEDS_GUARD.has(row.verdict)) {
+      if (entry !== undefined) out.push(`${type}: a FOREIGN_HOLDER entry for a ${row.verdict} row`);
+      continue;
+    }
+    if (entry === undefined) {
+      out.push(`${type}: no FOREIGN_HOLDER entry (what CloudFormation does on a holder outside the stack)`);
+      continue;
+    }
+    if (entry.verdict !== 'cfn-refuses' || row.guard?.kind === 'name-refusal') continue;
+    if (entry.guard === undefined) {
+      out.push(`${type}: CloudFormation refuses a holder outside the stack, and cdkd names no create-side refusal`);
+      continue;
+    }
+    let text: string;
+    try {
+      text = host(entry.guard.file);
+    } catch {
+      out.push(`${type}: ${entry.guard.file} does not exist`);
+      continue;
+    }
+    if (!text.includes(entry.guard.marker)) {
+      out.push(`${type}: ${entry.guard.file} no longer contains "${entry.guard.marker}"`);
+    }
+  }
+  for (const type of Object.keys(foreign)) {
+    if (rows[type] === undefined) out.push(`${type}: a FOREIGN_HOLDER entry naming no row`);
+  }
+  return out;
+}
+
 export function analyze(
   host: SourceHost = diskHost,
-  rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES
+  rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES,
+  foreign: Readonly<Record<string, ForeignHolderRow>> = FOREIGN_HOLDER
 ): Findings {
   const registered = registeredTypes(host(REGISTER_FILE));
   const adopting = nameAdoptingTypes(host(NAME_ADOPTING_FILE));
-  const findings: Findings = { gaps: [], stale: [], unguarded: [], brokenGuards: [] };
+  const findings: Findings = {
+    gaps: [],
+    stale: [],
+    unguarded: [],
+    brokenGuards: [],
+    outside: outsideProblems(rows, foreign, host),
+  };
   for (const type of registered) if (rows[type] === undefined) findings.gaps.push(type);
   for (const [type, row] of Object.entries(rows).sort(([a], [b]) => a.localeCompare(b))) {
     if (!registered.includes(type)) findings.stale.push(type);
@@ -141,7 +195,13 @@ export function analyze(
 
 export interface Report {
   counts: Record<HeldKeyVerdict, number>;
-  rows: Array<{ type: string; verdict: HeldKeyVerdict; create: string; guard: string }>;
+  rows: Array<{
+    type: string;
+    verdict: HeldKeyVerdict;
+    create: string;
+    guard: string;
+    outside: string;
+  }>;
   cloudControl: Array<{ type: string; verdict: HeldKeyVerdict; create: string }>;
 }
 
@@ -157,7 +217,14 @@ function guardText(guard: HeldKeyGuard | undefined): string {
   }
 }
 
-export function buildReport(rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES): Report {
+function outsideText(entry: ForeignHolderRow | undefined): string {
+  return entry === undefined ? '' : `${entry.verdict}: ${entry.evidence}`;
+}
+
+export function buildReport(
+  rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES,
+  foreign: Readonly<Record<string, ForeignHolderRow>> = FOREIGN_HOLDER
+): Report {
   const counts: Record<HeldKeyVerdict, number> = {
     refuses: 0,
     'adopts-same-id': 0,
@@ -167,7 +234,13 @@ export function buildReport(rows: Readonly<Record<string, HeldKeyRow>> = HELD_KE
   const out: Report['rows'] = [];
   for (const [type, row] of Object.entries(rows).sort(([a], [b]) => a.localeCompare(b))) {
     counts[row.verdict]++;
-    out.push({ type, verdict: row.verdict, create: row.create, guard: guardText(row.guard) });
+    out.push({
+      type,
+      verdict: row.verdict,
+      create: row.create,
+      guard: guardText(row.guard),
+      outside: outsideText(foreign[type]),
+    });
   }
   return {
     counts,
@@ -191,17 +264,20 @@ export function renderMarkdown(report: Report): string {
     'the key it writes (go-to-k/cdkd#7372), as after a construct is renamed: its new logical id',
     'is created before the old one is deleted. An `adopts-same-id` or `upserts-other-id` row',
     'names the guard that keeps the delete of either record from removing what the other',
-    'describes.',
+    'describes. Its last column says what CloudFormation does when the key is held by an',
+    'object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.',
     '',
     `${report.rows.length} types: ${Object.entries(report.counts)
       .map(([verdict, n]) => `${n} ${verdict}`)
       .join(', ')}.`,
     '',
-    '| Type | On a held key | What the create does | Guard |',
-    '| --- | --- | --- | --- |',
+    '| Type | On a held key | What the create does | Guard | Held outside the stack |',
+    '| --- | --- | --- | --- | --- |',
   ];
   for (const r of report.rows) {
-    lines.push(`| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.create)} | ${escapeCell(r.guard)} |`);
+    lines.push(
+      `| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.create)} | ${escapeCell(r.guard)} | ${escapeCell(r.outside)} |`
+    );
   }
   lines.push(
     '',
@@ -258,6 +334,11 @@ function main(): void {
         'unguarded'
       ) +
       section('Guards that no longer hold:\n', f.brokenGuards, 'guard') +
+      section(
+        'A create landing on an object held OUTSIDE the stack must refuse where CloudFormation does (#7433):\n',
+        f.outside,
+        'outside'
+      ) +
       section('Generated files are stale — run `vp run gen:held-key-creates`:\n', staleFiles, 'stale file');
     if (text !== '') {
       process.stderr.write(`held-key-creates: FAIL\n${text}`);

@@ -6,6 +6,7 @@ import {
   type TargetDescription,
 } from '@aws-sdk/client-elastic-load-balancing-v2';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
+import type { NameHeldBefore } from './create-ownership.js';
 import type { RetryLogger } from '../../deployment/retry.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
@@ -54,6 +55,8 @@ import { updateLoadBalancer } from './elbv2/load-balancer-update.js';
 import { createTargetGroup, updateTargetGroup, deleteTargetGroup } from './elbv2/target-group.js';
 import {
   listenerPortHeld,
+  listenerOnPort,
+  refuseForeignListener,
   createListener,
   updateListener,
   deleteListener,
@@ -488,13 +491,42 @@ export class ELBv2Provider implements ResourceProvider {
     return listenerPortHeld.call(this, loadBalancerArn, port);
   }
 
+  listenerOnPort(loadBalancerArn: string, port: number | undefined): Promise<string | undefined> {
+    return listenerOnPort.call(this, loadBalancerArn, port);
+  }
+
+  refuseForeignListener(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    maskSecrets: SecretMasker | undefined,
+    replayingState: boolean
+  ): Promise<NameHeldBefore> {
+    return refuseForeignListener.call(
+      this,
+      logicalId,
+      resourceType,
+      properties,
+      maskSecrets,
+      replayingState
+    );
+  }
+
   createListener(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    maskSecrets?: SecretMasker
+    maskSecrets?: SecretMasker,
+    replayingState = false
   ): Promise<ResourceCreateResult> {
-    return createListener.call(this, logicalId, resourceType, properties, maskSecrets);
+    return createListener.call(
+      this,
+      logicalId,
+      resourceType,
+      properties,
+      maskSecrets,
+      replayingState
+    );
   }
 
   updateListener(

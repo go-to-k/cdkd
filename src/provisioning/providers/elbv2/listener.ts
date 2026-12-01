@@ -28,12 +28,15 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
+import { isAccessDeniedError } from '../../name-lookup.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
-  hasErrorName,
-  nameHeldBefore,
-  skippedCleanupText,
-  type NameHeldBefore,
-} from '../create-ownership.js';
+  foreignHolderRefusal,
+  ownAttemptLeft,
+  stackRecordHoldingKey,
+} from '../../foreign-create-holder.js';
+import { hasErrorName, skippedCleanupText, type NameHeldBefore } from '../create-ownership.js';
 import {
   RETAIN_REMOVED_ATTRIBUTE,
   MISLEADING_IF_KEPT_ATTRIBUTE,
@@ -57,6 +60,18 @@ export async function listenerPortHeld(
   loadBalancerArn: string,
   port: number | undefined
 ): Promise<boolean> {
+  return (await listenerOnPort.call(this, loadBalancerArn, port)) !== undefined;
+}
+
+/**
+ * The ARN of the listener on `port` of `loadBalancerArn`, or `undefined` when
+ * none sits there (go-to-k/cdkd#7433). Pages like {@link listenerPortHeld}.
+ */
+export async function listenerOnPort(
+  this: ELBv2Provider,
+  loadBalancerArn: string,
+  port: number | undefined
+): Promise<string | undefined> {
   let marker: string | undefined;
   for (let page = 0; page < 100; page++) {
     const response = await this.getClient().send(
@@ -65,11 +80,75 @@ export async function listenerPortHeld(
         ...(marker !== undefined && { Marker: marker }),
       })
     );
-    if ((response.Listeners ?? []).some((l) => l.Port === port)) return true;
-    if (!response.NextMarker) return false;
+    const held = (response.Listeners ?? []).find((l) => l.Port === port);
+    if (held) return held.ListenerArn ?? '';
+    if (!response.NextMarker) return undefined;
     marker = response.NextMarker;
   }
   throw new Error('DescribeListeners did not finish paging');
+}
+
+/**
+ * Refuse a listener CREATE whose port another owner's listener holds
+ * (go-to-k/cdkd#7433; `foreign-create-holder.ts`). A free port, an
+ * unreadable load balancer (the create then answers for itself), a listener
+ * another record of this stack holds, or this logical id's own leftover lets
+ * the create go ahead; a denied read warns and goes ahead too, and any other
+ * failed read is thrown for the engine's retry. Answers whether the port was
+ * held before the create, for the wiring-failure cleanup (#4403).
+ */
+export async function refuseForeignListener(
+  this: ELBv2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  maskSecrets: SecretMasker | undefined,
+  replayingState: boolean
+): Promise<NameHeldBefore> {
+  const loadBalancerArn = properties['LoadBalancerArn'];
+  const port = properties['Port'] !== undefined ? Number(properties['Port']) : undefined;
+  if (typeof loadBalancerArn !== 'string') return 'unknown';
+  let holder: string | undefined;
+  try {
+    holder = await this.listenerOnPort(loadBalancerArn, port);
+  } catch (error) {
+    if (hasErrorName(error, ['LoadBalancerNotFoundException'])) return 'free';
+    if (isAccessDeniedError(error)) {
+      this.logger.warn(
+        `Listener ${logicalId}: could not read the listeners of its load balancer ` +
+          `(${describeAwsFailure(error).summary}), so cdkd cannot tell whether port ${port} holds a ` +
+          `listener it does not own; creating anyway. Grant elasticloadbalancing:DescribeListeners ` +
+          `to the deploying principal to enable this check.`
+      );
+      return 'unknown';
+    }
+    // A throttle or 5xx is left to the engine's retry; nothing was sent.
+    throw markRefusedBeforeApplying(error instanceof Error ? error : new Error(String(error)));
+  }
+  if (holder === undefined) return 'free';
+  const sibling = stackRecordHoldingKey(
+    replayingState,
+    (write) => write.resourceType === resourceType && write.physicalId === holder
+  );
+  if (sibling !== undefined) {
+    this.logger.debug(
+      `Listener ${logicalId}: this stack's ${sibling} holds the listener on port ${port}; creating`
+    );
+    return 'held';
+  }
+  if (holder !== '' && (await ownAttemptLeft(logicalId, holder))) return 'held';
+  const mask = maskerOrIdentity(maskSecrets);
+  throw foreignHolderRefusal(
+    mask(
+      `Failed to create Listener ${logicalId}: A listener already exists on port ${port} of load ` +
+        `balancer ${loadBalancerArn}${holder ? ` (${holder})` : ''}. Nothing was sent: this stack ` +
+        `does not own it, and creating over it would record it as this stack's, so a later ` +
+        `destroy would delete it. Choose another Port, or delete the existing listener first if ` +
+        `it is no longer used.`
+    ),
+    resourceType,
+    logicalId
+  );
 }
 
 export async function createListener(
@@ -77,7 +156,8 @@ export async function createListener(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  maskSecrets?: SecretMasker
+  maskSecrets?: SecretMasker,
+  replayingState = false
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Listener ${logicalId}`);
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
@@ -101,19 +181,17 @@ export async function createListener(
 
     // Whether the cleanup below may delete what CreateListener returns: on
     // identical settings it hands back the listener already on this port
-    // (go-to-k/cdkd#4403). Asked only when a wiring step can fail.
+    // (go-to-k/cdkd#4403). go-to-k/cdkd#7433: that read also refuses a port
+    // another owner's listener holds, as CloudFormation does ("... already
+    // exists"), since this stack would record it and its destroy delete it.
     const listenerAttributes = this.normalizeAttributes(properties['ListenerAttributes']);
-    const heldBefore: NameHeldBefore =
-      listenerAttributes.length > 0
-        ? await nameHeldBefore(
-            () =>
-              this.listenerPortHeld(
-                properties['LoadBalancerArn'] as string,
-                properties['Port'] !== undefined ? Number(properties['Port']) : undefined
-              ),
-            (error) => hasErrorName(error, ['LoadBalancerNotFoundException'])
-          )
-        : 'free';
+    const heldBefore: NameHeldBefore = await this.refuseForeignListener(
+      logicalId,
+      resourceType,
+      properties,
+      maskSecrets,
+      replayingState
+    );
 
     const response = await this.getClient().send(
       new CreateListenerCommand({

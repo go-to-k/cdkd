@@ -1348,6 +1348,8 @@ export const CASES_16_EC2: TypeCase[] = [
             NetworkAcls: [
               {
                 NetworkAclId: 'acl-0',
+                // go-to-k/cdkd#7433: a non-default ACL is another owner's and refuses the create.
+                IsDefault: true,
                 Associations: [
                   {
                     SubnetId: (input['Filters'] as { Values: string[] }[] | undefined)?.[0]?.Values[0],

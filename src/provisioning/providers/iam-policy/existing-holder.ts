@@ -12,10 +12,9 @@ import {
   getPriorAttempts,
   markRefusedBeforeApplying,
 } from '../../../deployment/prior-attempt-scope.js';
-import { getStackRecords, type JournaledWrite } from '../../../deployment/stack-records-scope.js';
 import { isAccessDeniedError } from '../../name-lookup.js';
 import { policyContentKey } from '../../policy-document-content.js';
-import { logicalIdShown } from '../../composite-id.js';
+import { stackRecordHoldingKey } from '../../foreign-create-holder.js';
 import { PRINCIPAL_READ_CONCURRENCY } from './principal-identity.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
@@ -53,8 +52,10 @@ const STANDALONE_TYPE = {
  *   and got no definite answer for (`notePossiblyLanded`), or the one a bag
  *   the stack's rollback journal keeps for an earlier failed or interrupted
  *   attempt sent, on the same principal under the same name;
- * - on a rollback replay (`replayingState`), also this logical id's own record
- *   and the replayed journal's writes. Any other holder refuses there too.
+ * - this logical id's own record: the old policy of its own create-first
+ *   replacement (or, on a rollback replay, the forward deploy's copy);
+ * - on a rollback replay (`replayingState`), also the replayed journal's
+ *   writes. Any other holder refuses there too.
  *
  * A read refused with 403 warns and creates, as before this check (the
  * deploying role may lack `iam:Get*Policy`); any other read failure is thrown
@@ -106,7 +107,7 @@ export async function assertNoForeignInlinePolicy(args: {
     const held = read.value;
     if (held === ABSENT) continue;
 
-    const sibling = stackRecordHoldingName(logicalId, principal, policyName, args.replayingState);
+    const sibling = stackRecordHoldingName(principal, policyName, args.replayingState);
     if (sibling !== undefined) {
       log.debug(
         `IAM policy ${logicalId}: this stack's ${sibling} already writes inline policy ` +
@@ -240,28 +241,21 @@ function strings(value: unknown): string[] {
 }
 
 /**
- * Another record of this stack writing `policyName` on the principal, shown
- * for a message; `undefined` for none. Principal names compare ignoring case
- * (IAM holds them unique that way), policy names exactly. No bound view (a
- * caller outside a deploy) is no holder.
- *
- * A rollback replay (`replayingState`) also counts this logical id's own
- * record (the forward deploy's copy, which the replay deletes after) and the
- * writes of the journal it replays: what it restores may land over either,
- * and over nothing else.
+ * A record of this stack writing `policyName` on the principal, shown for a
+ * message; `undefined` for none (`foreign-create-holder.ts`, go-to-k/cdkd#7433:
+ * this logical id's own record counts, as the old policy of a create-first
+ * replacement). Principal names compare ignoring case (IAM holds them unique
+ * that way), policy names exactly.
  */
 function stackRecordHoldingName(
-  logicalId: string,
   [kind, name]: InlinePolicyPrincipal,
   policyName: string,
   replayingState: boolean
 ): string | undefined {
-  const view = getStackRecords();
-  if (view === undefined) return undefined;
   const target = name.toLowerCase();
   const names = (value: unknown): boolean =>
     strings(value).some((entry) => entry.toLowerCase() === target);
-  const holds = (write: JournaledWrite): boolean => {
+  return stackRecordHoldingKey(replayingState, (write) => {
     const properties = write.properties ?? {};
     const physicalId = typeof write.physicalId === 'string' ? write.physicalId : '';
     if (write.resourceType === 'AWS::IAM::Policy') {
@@ -293,17 +287,7 @@ function stackRecordHoldingName(
       );
     }
     return false;
-  };
-  for (const [lid, record] of view.live()) {
-    if (lid === logicalId && !replayingState) continue;
-    if (holds(record)) return logicalIdShown(lid);
-  }
-  if (replayingState) {
-    for (const write of view.journaledWrites?.() ?? []) {
-      if (holds(write)) return 'rolled-back write';
-    }
-  }
-  return undefined;
+  });
 }
 
 /**
