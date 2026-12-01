@@ -123,7 +123,7 @@ custom-resource-getatt-data	2026-11-29T10:34:07Z	PASS	305	verify.sh	rc ok, orph 
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-nested	2026-11-29T20:15:47Z	PASS	1257	verify.sh	#7330 2e217ae71 rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-custom-resource-physid-replace	2026-11-29T11:33:46Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
+custom-resource-physid-replace	2026-12-01T18:37:47Z	PASS	166	verify.sh	rc ok, orph clean, own bucket (#7532)
 custom-resource-provider	2026-11-30T17:39:00Z	PASS	300	verify.sh	rc ok, orph clean; handler saw the stack-scoped StackId (#7400)
 custom-resource-resolved-secret	2026-11-29T10:29:03Z	PASS	343	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -224,7 +224,7 @@ elbv2-same-name-replacement	2026-11-29T12:48:08Z	PASS	63	verify.sh	rc ok, orph c
 emr-cluster	2026-11-29T08:28:12Z	PASS	1947	verify.sh	rc ok, orph clean; #7208 full sweep
 emr-instance-configs	2026-11-29T08:35:31Z	PASS	1967	verify.sh	rc ok, orph clean; #7208 full sweep
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
-esm-replacement-rollback	2026-12-01T18:12:29Z	PASS	95	verify.sh	own bucket, rc 0, orph clean (#7535, a5e64b603)
+esm-replacement-rollback	2026-12-01T18:37:47Z	PASS	100	verify.sh	rc ok, orph clean, own bucket (#7532)
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 eventbridge	2026-11-29T11:42:25Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -473,10 +473,10 @@ remote-nested-stack-refusal	2026-11-29T13:02:41Z	PASS	23	verify.sh	rc ok, orph c
 removal-delete-failure-kept	2026-11-29T12:53:40Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 remove-protection	2026-12-01T17:53:26Z	PASS	706	verify.sh	rc 0, orph clean (#7535, 65988dd9a)
 remove-protection-compensation	2026-11-29T10:53:01Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
-remove-protection-journaled-orphan	2026-11-28T18:52:45Z	PASS	673	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+remove-protection-journaled-orphan	2026-12-01T18:37:47Z	PASS	712	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7532)
 rename-refactor	2026-11-29T12:33:51Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
-replace-delete-first-failed-rollback	2026-12-01T18:13:59Z	PASS	185	verify.sh	own bucket, rc 0, orph clean (#7535, a5e64b603)
+replace-delete-first-failed-rollback	2026-12-01T18:37:47Z	PASS	185	verify.sh	rc ok, orph clean, own bucket (#7532)
 replace-predelete-snapshot-failed-rollback	2026-11-29T11:39:12Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 replace-resource-flag	2026-11-29T12:41:26Z	PASS	83	verify.sh	rc ok, orph clean; #7208 full sweep
 replace-snapshot-failed-rollback	2026-11-29T09:09:34Z	PASS	1601	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -493,17 +493,17 @@ retain-orphan-redeploy	2026-11-29T11:27:30Z	PASS	208	verify.sh	rc ok, orph clean
 retain-orphan-secret	2026-11-30T18:50:34Z	PASS	120	verify.sh	rc ok, orph clean (#7441)
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
-rollback-command	2026-12-01T18:26:00Z	PASS	902	verify.sh	own bucket, rc 0, orph clean (#7535, a5e64b603)
+rollback-command	2026-12-01T18:37:47Z	PASS	962	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7532)
 rollback-cross-region-secret	2026-11-30T18:48:08Z	PASS	290	verify.sh	rc ok, orph clean, own bucket (#7441)
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-explicit-name-rewrite	2026-11-29T18:56:20Z	PASS	201	verify.sh	PR7326 de840d42b; own state bucket, rc 0, orph clean
-rollback-failure-injection	2026-12-01T18:31:29Z	PASS	381	verify.sh	own bucket, rc 0, orph clean (#7535, a5e64b603)
+rollback-failure-injection	2026-12-01T18:37:47Z	PASS	1409	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7532)
 rollback-inplace-revert-order	2026-12-01T17:58:00Z	PASS	241	verify.sh	own bucket, rc ok, orph clean; negative control FAILs on origin/main (#7535, a259cd8b0)
 rollback-minted-id-survivor	2026-11-30T12:24:12Z	PASS	65	verify.sh	rc ok, orph clean
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-11-29T17:44:20Z	PASS	111	verify.sh	rc ok, orph clean (#7298)
 rollback-regenerated-secret	2026-12-01T18:13:29Z	PASS	155	verify.sh	own bucket, rc 0, orph clean (#7535, a5e64b603)
-rollback-replacement-retain	2026-11-29T12:52:17Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
+rollback-replacement-retain	2026-12-01T18:37:47Z	PASS	76	verify.sh	rc ok, orph clean, own bucket (#7532)
 rollback-replay-cc-generated-name	2026-11-29T11:39:57Z	PASS	153	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-same-id-recreate	2026-11-29T11:36:40Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
