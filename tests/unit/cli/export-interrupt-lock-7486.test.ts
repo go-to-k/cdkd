@@ -1235,6 +1235,18 @@ describe('nested cdkd export: an interrupt releases every lock and says what is 
     expect(stderr).toContain('cdkd state orphan Root --stack-region us-east-1');
   });
 
+  it("a force-quit during the child's closing flip prints its resume steps, not both IMPORT outcomes", async () => {
+    const client = cfn(() => 'UPDATE_COMPLETE');
+    onCommand(client, 'UpdateStack', () => {
+      sigint();
+      sigint();
+    });
+    await loop(client).catch(() => undefined);
+    expect(exitSpy).toHaveBeenCalledWith(130);
+    expect(stderr).not.toContain('If the IMPORT completed');
+    expect(stderr).toContain('closing no-op tag update');
+  });
+
   it("a force-quit while the root's adoption change set is created says it changes nothing", async () => {
     const client = cfn(() => 'UPDATE_COMPLETE');
     let creates = 0;
