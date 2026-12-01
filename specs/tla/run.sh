@@ -17,14 +17,16 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 
 # Configs whose invariants hold on main. CI runs these.
 CI_CONFIGS="lock/A lock/C lock/E journal/P1w journal/P3 journal/P3b
+journal/P2 journal/P2d journal/P4 journal/P24x
 dag/S1 dag/S2 dag/S4 dag/S6 dag/S8 dag/D1 dag/D2 dag/L1 dag/L2"
 
 # Configs that MUST report a violation of the NAMED invariant: a bug that is
 # open on main (issue number in README.md) or an assumption switched off on
-# purpose. Not in CI. When the fix for an issue merges, move its configs to
-# CI_CONFIGS.
+# purpose, or a `-prefix` witness that keeps a merged fix's counterexample
+# reproducing with the fix switched off. Not in CI. When the fix for an issue
+# merges, move its configs to CI_CONFIGS and keep a `-prefix` copy here.
 BUG_CONFIGS="lock/B:NoLostUpdate lock/D:NoLostUpdate
-journal/P2:NoStaleReplay journal/P2d:NoStaleReplay journal/P4:NoStaleJournal
+journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal
 dag/S3:NoLostResource dag/S9:NoLostLearnedResource
 journal/P1:NoUntrackedOrphan dag/S5:NoDispatchAfterFailure dag/S7:NoLostResource"
 

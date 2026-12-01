@@ -8,7 +8,7 @@ its modelling assumptions; this page is the index.
 | Model | Covers | Found |
 | --- | --- | --- |
 | `lock/CdkdLock.tla` | The S3 lease lock (acquire, expired-lock takeover, renewal, release, `cdkd force-unlock`) and the deploy's conditional `state.json` saves | #7523 |
-| `journal/CdkdJournal.tla` | `state.json`, the rollback journal and the create-token ledger against AWS, with `kill -9` between any two steps; `cdkd rollback`'s replay | #7524 |
+| `journal/CdkdJournal.tla` | `state.json`, the rollback journal and the create-token ledger against AWS, with `kill -9` between any two steps; `cdkd rollback`'s replay | #7524 (fixed by #7529, modelled as `StampSuperseded`) |
 | `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 |
 
 ## Running
@@ -36,9 +36,10 @@ the model changed so that an invariant that held on main no longer does.
 | `lock/C` | renewals starve, retry removed | NoLostUpdate | holds (CI) — the #7523 fix direction |
 | `lock/D` | one force-unlock, retry present | NoLostUpdate | **violated: #7523** |
 | `lock/E` | one force-unlock, retry removed | NoLostUpdate | holds (CI) — the #7523 fix direction |
-| `journal/P1w`, `P3`, `P3b` | write-ahead ledger; crashes; failing journal delete | NoUntrackedOrphan, PopOnce | holds (CI) |
-| `journal/P2`, `P2d` | a crash / a failing delete between the success save and the journal delete | NoStaleReplay | **violated: #7524** |
-| `journal/P4` | same | NoStaleJournal | **violated: #7524** |
+| `journal/P1w`, `P3`, `P3b` | write-ahead ledger; crashes; failing journal delete (all journal configs carry `StampSuperseded`, TRUE on main) | NoUntrackedOrphan, PopOnce | holds (CI) |
+| `journal/P2`, `P2d`, `P24x` | a crash / a failing delete between the success save and the journal delete; `StampSuperseded = TRUE` (#7524's fix: the success save names the segments it superseded, and `cdkd rollback` sets them aside) | NoStaleReplay (`P24x` also NoStaleJournal, PopOnce, 3 deploys) | holds (CI) |
+| `journal/P4` | same, fix on | NoStaleJournal, weakened to "every segment older than the last success is named as superseded" — a stale segment can still survive a kill, but inert | holds (CI) |
+| `journal/P2-prefix`, `P2d-prefix`, `P4-prefix` | the same configs with `StampSuperseded = FALSE` (main before #7529) | NoStaleReplay, NoStaleJournal | **violated: #7524**, kept as pre-fix witnesses (`run.sh bugs`) |
 | `journal/P1` | `WriteAhead = FALSE` (a create with no ledger intent) | NoUntrackedOrphan | violated: assumption config — a `kill -9` between a create and its save leaves the resource untracked unless a ledger intent covers it, which is the gap the create-token ledger narrows for token types |
 | `dag/S1`, `S2`, `S4`, `S6`, `S8`, `D1`, `D2`, `L1`, `L2` | chain and diamond graphs, concurrency 1-3, the force-quit budget exit | DepsBeforeStart, ConcurrencyBound, SaveMonotone, NoDispatchAfterFailure, NoLostResource, Termination | holds (CI) |
 | `dag/S3` | `Window = TRUE` (awaits between recording a create and `completedOperations.push`) | NoLostResource | **violated: #7525** |
@@ -46,9 +47,11 @@ the model changed so that an invariant that held on main no longer does.
 | `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
 | `dag/S5` | `PostFail = TRUE` (a node fails after `completedOperations.push`) | NoDispatchAfterFailure | violated: `dag-executor.ts`'s header says "no new dispatch after first failure", but dispatch is gated only on `cancelled()`, which this path does not set |
 
-**When a fix merges**, move its configs from `BUG_CONFIGS` to `CI_CONFIGS` in
-`run.sh` (after changing the model's constants or actions to the fixed
-behavior) so the fix stays fenced.
+**When a fix merges**, model the fixed behavior (a trait constant such as
+`StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to
+`CI_CONFIGS` in `run.sh` so the fix stays fenced, and keep a `-prefix` copy with
+the fix switched off in `BUG_CONFIGS` as the counterexample's witness (#7524 is
+the worked example).
 
 ## Trace validation (lock model)
 
