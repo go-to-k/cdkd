@@ -265,4 +265,22 @@ describe('cdkd drift on properties Application Auto Scaling owns (go-to-k/cdkd#7
     expect(live[TABLE]).toEqual(tableBag(4, 3, false));
     expect(live[SERVICE]).toMatchObject(serviceBag(3, 0));
   });
+
+  it('--revert of an unowned member beside a scaled one (same block) restores it alone', async () => {
+    // ReadCapacityUnits has no scalable target: a genuine out-of-band change in
+    // the block whose WriteCapacityUnits the target owns, and in the GSI list.
+    live[TABLE] = {
+      ...tableBag(4, 3),
+      ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 4 },
+      GlobalSecondaryIndexes: [
+        { IndexName: 'gsi', ProvisionedThroughput: { ReadCapacityUnits: 6, WriteCapacityUnits: 3 } },
+      ],
+    };
+    mockGetState.mockResolvedValue(stack(true));
+
+    expect(await runDrift([])).toBe(1);
+    await runDrift(['--revert', '--yes']);
+
+    expect(live[TABLE]).toEqual(tableBag(4, 3));
+  });
 });

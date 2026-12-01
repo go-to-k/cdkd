@@ -1768,6 +1768,7 @@
         "bench-sdk",
         "composite-stack",
         "data-pipeline",
+        "drift-revert-autoscaling",
         "dynamodb-autoscaling",
         "dynamodb-fix-forward-orphan",
         "dynamodb-gsi-update",
@@ -1821,6 +1822,10 @@
         ],
         "data-pipeline": [
           "l2"
+        ],
+        "drift-revert-autoscaling": [
+          "l2",
+          "literal"
         ],
         "dynamodb-autoscaling": [
           "l2",
@@ -2067,6 +2072,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -2235,6 +2241,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-autoscaling": [
           "l2"
         ],
         "drift-revert-batch-fargate": [
@@ -2529,6 +2538,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -2688,6 +2698,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-autoscaling": [
           "l2"
         ],
         "drift-revert-batch-fargate": [
@@ -3015,6 +3028,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -3177,6 +3191,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-autoscaling": [
           "l2"
         ],
         "drift-revert-batch-fargate": [
@@ -3467,6 +3484,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -3634,6 +3652,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-autoscaling": [
           "l2"
         ],
         "drift-revert-batch-fargate": [
@@ -4276,6 +4297,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -4461,6 +4483,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-autoscaling": [
           "l2"
         ],
         "drift-revert-batch-fargate": [
@@ -4823,6 +4848,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -4982,6 +5008,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-autoscaling": [
           "l2"
         ],
         "drift-revert-batch-fargate": [
@@ -5267,6 +5296,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -5468,6 +5498,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-autoscaling": [
           "l2"
         ],
         "drift-revert-batch-fargate": [
@@ -5858,6 +5891,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-revert-arrays",
+        "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
@@ -6025,6 +6059,9 @@
           "l2"
         ],
         "drift-revert-arrays": [
+          "l2"
+        ],
+        "drift-revert-autoscaling": [
           "l2"
         ],
         "drift-revert-batch-fargate": [
@@ -6380,6 +6417,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "drift-ecs-capacity-association",
         "drift-revert",
+        "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
         "ecs-fargate",
@@ -6409,6 +6447,9 @@
         ],
         "drift-revert": [
           "l1"
+        ],
+        "drift-revert-autoscaling": [
+          "l2"
         ],
         "ecs-bluegreen": [
           "l2"
@@ -6477,6 +6518,7 @@
       "resourceType": "AWS::ECS::Service",
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
+        "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-service-circuit-breaker-rollback",
@@ -6495,6 +6537,10 @@
       "signals": {
         "cc-to-sdk-reroute-ecs-service": [
           "l1",
+          "literal"
+        ],
+        "drift-revert-autoscaling": [
+          "l2",
           "literal"
         ],
         "ecs-bluegreen": [
@@ -6556,6 +6602,7 @@
       "resourceType": "AWS::ECS::TaskDefinition",
       "integs": [
         "cc-to-sdk-reroute-ecs-service",
+        "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-schedule-targets",
@@ -6582,6 +6629,9 @@
       "signals": {
         "cc-to-sdk-reroute-ecs-service": [
           "l1"
+        ],
+        "drift-revert-autoscaling": [
+          "l2"
         ],
         "ecs-bluegreen": [
           "l2"

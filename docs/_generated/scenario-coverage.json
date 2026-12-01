@@ -1264,6 +1264,11 @@
       ]
     },
     {
+      "name": "drift-revert-autoscaling",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert-batch-fargate",
       "annotated": false,
       "scenarios": []
@@ -4709,6 +4714,7 @@
     "drift-cc-read-only-props",
     "drift-ecs-capacity-association",
     "drift-json-string-content",
+    "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
     "drift-revert-cloudfront-dependents",
     "drift-revert-events-connection-basic",
