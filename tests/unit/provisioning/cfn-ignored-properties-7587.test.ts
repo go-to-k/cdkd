@@ -22,6 +22,7 @@ import {
   CFN_ENFORCED_UNDECLARED_TYPES,
   CFN_IGNORED_UNDECLARED_TYPES,
 } from '../../../src/provisioning/undeclared-properties-measured.js';
+import { runInStackAwsScope } from '../../../src/utils/stack-aws-scope.js';
 
 const LG = 'AWS::Logs::LogGroup';
 const SG = 'AWS::EC2::SecurityGroup';
@@ -152,6 +153,24 @@ describe('resolveCfnIgnoredProperties (go-to-k/cdkd#7587)', () => {
     );
     expect(live).toHaveBeenCalledTimes(1);
     expect(isCfnIgnoredProperty(LG, BOGUS)).toBe(true);
+  });
+
+  it('confirms a key per region: another region still reads its own live schema', async () => {
+    const inRegion = <T>(region: string, fn: () => T): T =>
+      runInStackAwsScope({ region } as Parameters<typeof runInStackAwsScope>[0], fn);
+    const resources = [{ resourceType: LG, properties: { [BOGUS]: 'x' } }];
+    await inRegion('us-east-1', () =>
+      resolveCfnIgnoredProperties(resources, undefined, NONE, liveSchema([]))
+    );
+    expect(inRegion('us-east-1', () => isCfnIgnoredProperty(LG, BOGUS))).toBe(true);
+    // Published in eu-west-1 already: that region keeps the Cloud Control route.
+    const live = liveSchema([BOGUS]);
+    await inRegion('eu-west-1', () => resolveCfnIgnoredProperties(resources, undefined, NONE, live));
+    expect(live).toHaveBeenCalledTimes(1);
+    expect(inRegion('eu-west-1', () => isCfnIgnoredProperty(LG, BOGUS))).toBe(false);
+    expect(
+      inRegion('eu-west-1', () => findRoutableUnrecognizedProperties(LG, { [BOGUS]: 'x' }, NONE))
+    ).toEqual([BOGUS]);
   });
 
   it('makes no second call for a key already confirmed', async () => {

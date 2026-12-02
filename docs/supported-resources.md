@@ -124,6 +124,9 @@ property of a listed type against what its provider writes:
   `addPropertyOverride`. The resource also goes through Cloud Control, which
   applies a real property and rejects a misspelled one. On a type Cloud
   Control cannot serve, the resource stays on the SDK provider and cdkd warns.
+  So does a property the type's live CloudFormation schema lacks too on
+  `AWS::Logs::LogGroup` or `AWS::EC2::SecurityGroup`, where CloudFormation
+  ignores it.
 - **A property is read-only**, such as an ARN or id that AWS assigns. It
   cannot be set from a template, so the resource stays on the SDK provider
   and cdkd warns.

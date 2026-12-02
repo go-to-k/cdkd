@@ -7,26 +7,43 @@
  * (`findRoutableUnrecognizedProperties`) and the SDK-route warn, so every
  * surface that describes or decides a route agrees.
  *
- * Kept free of imports: `property-coverage.ts` reads it, and the resolver
- * imports `property-coverage.ts`. Process-wide on purpose: the fact is about
- * the TYPE, not a stack, and is never retracted.
+ * Imports only the stack-scope reader: `property-coverage.ts` reads this
+ * module, and the resolver imports `property-coverage.ts`. Process-wide and
+ * never retracted, keyed by REGION and type: `DescribeType` reads the
+ * stack's own region, whose registry may lag another's (a property published
+ * in one region first must not be dropped in that region because another
+ * stack of the same run confirmed it absent elsewhere).
  */
+import { ambientRegion } from '../utils/stack-aws-scope.js';
+
 const confirmed = new Map<string, Set<string>>();
 
-/** True when `property` on `resourceType` is a confirmed CloudFormation-ignored key. */
-export function isCfnIgnoredProperty(resourceType: string, property: string): boolean {
-  return confirmed.get(resourceType)?.has(property) === true;
+/** The registry key of `resourceType` in the current stack's region. */
+function scopedKey(resourceType: string): string {
+  return `${ambientRegion() ?? ''}|${resourceType}`;
 }
 
-/** Record keys the live registry schema confirmed the type does not have. */
+/**
+ * True when `property` on `resourceType` is a confirmed CloudFormation-ignored
+ * key in the current stack's region.
+ */
+export function isCfnIgnoredProperty(resourceType: string, property: string): boolean {
+  return confirmed.get(scopedKey(resourceType))?.has(property) === true;
+}
+
+/**
+ * Record keys the live registry schema (read in the current stack's region)
+ * confirmed the type does not have.
+ */
 export function recordCfnIgnoredProperties(
   resourceType: string,
   properties: Iterable<string>
 ): void {
-  let keys = confirmed.get(resourceType);
+  const key = scopedKey(resourceType);
+  let keys = confirmed.get(key);
   if (keys === undefined) {
     keys = new Set();
-    confirmed.set(resourceType, keys);
+    confirmed.set(key, keys);
   }
   for (const property of properties) keys.add(property);
 }
