@@ -201,8 +201,10 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
     why:
       '`observedDropper` (`StackRecordsView.recordObservedDropped`, go-to-k/cdkd#7538) — a `:`-form ' +
       "WRITE of the record's own bag minus one key, after a delete detached the value AWS held " +
-      'there (a stage\'s kept client certificate): it adds no leaf, and the record persists ' +
-      'through the engine choke point. Drop-only is pinned in removed-referents-7538.test.ts.',
+      'there (a stage\'s kept client certificate): it adds no leaf. The deploy view persists ' +
+      'through the engine choke point; the replay view of a standalone `cdkd rollback` saves ' +
+      'without a scrub, and is safe because the result is a subset of a bag already redacted ' +
+      'at load or per op. Drop-only is pinned in removed-referents-7538.test.ts.',
   },
   'src/cli/commands/drift/accept.ts': {
     sites: 1,
