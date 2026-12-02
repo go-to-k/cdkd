@@ -62,6 +62,20 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Amplify::Branch', [['BasicAuthConfig']]],
   ['AWS::Amplify::Domain', [['CertificateSettings']]],
   ['AWS::Amplify::Webhook', [['AppId']]],
+  [
+    'AWS::AmplifyGen3::App',
+    [
+      ['PreviewEnvironment', 'EnvironmentVariables', '*', 'Value'],
+      ['ProductionEnvironment', 'EnvironmentVariables', '*', 'Value'],
+      ['SourceConfig', 'GitHubSource', 'ProductionBranch'],
+      ['SourceConfig', 'GitLabSource', 'ProductionBranch'],
+    ],
+  ],
+  ['AWS::AmplifyGen3::DomainAssociation', []],
+  ['AWS::AmplifyGen3::Environment', [['EnvironmentVariables', '*', 'Value']]],
+  ['AWS::AmplifyGen3::IntegrationConfiguration', [['EnvironmentVariables', '*', 'Value']]],
+  ['AWS::AmplifyGen3::IntegrationConnection', []],
+  ['AWS::AmplifyGen3::NetworkConnector', []],
   ['AWS::AmplifyUIBuilder::Component', []],
   ['AWS::AmplifyUIBuilder::Form', []],
   ['AWS::AmplifyUIBuilder::Theme', []],
@@ -263,6 +277,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::ARCRegionSwitch::Plan', []],
   ['AWS::ARCZonalShift::AutoshiftObserverNotificationStatus', []],
   ['AWS::ARCZonalShift::ZonalAutoshiftConfiguration', []],
+  ['AWS::Assurance::Environment', []],
   ['AWS::Athena::CapacityReservation', []],
   ['AWS::Athena::DataCatalog', []],
   ['AWS::Athena::NamedQuery', []],
@@ -2824,6 +2839,16 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Redshift::SnapshotSchedule', []],
   ['AWS::Redshift::UsageLimit', []],
   [
+    'AWS::RedshiftServerless::ExpressConfiguration',
+    [
+      ['LoggingConfiguration', 'LogDestinationType'],
+      ['LoggingConfiguration', 'S3TableAction'],
+      ['LoggingConfiguration', 'S3TableGranularity'],
+      ['LoggingConfiguration', 'S3TableKmsKeyId'],
+      ['LoggingConfiguration', 'S3TableNames'],
+    ],
+  ],
+  [
     'AWS::RedshiftServerless::Namespace',
     [
       ['AdminUserPassword'],
@@ -2982,6 +3007,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::S3Outposts::BucketPolicy', []],
   ['AWS::S3Outposts::Endpoint', []],
   ['AWS::S3Tables::Namespace', []],
+  ['AWS::S3Tables::StorageLens', []],
   ['AWS::S3Tables::Table', [['IcebergMetadata'], ['WithoutMetadata']]],
   ['AWS::S3Tables::TableBucket', []],
   ['AWS::S3Tables::TableBucketPolicy', []],
@@ -3462,6 +3488,13 @@ export const UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ],
   ['AWS::AgentRegistry::RegistryRecord', [['RegistryId']]],
   ['AWS::Amplify::Webhook', [['AppId']]],
+  [
+    'AWS::AmplifyGen3::App',
+    [
+      ['SourceConfig', 'GitHubSource', 'ProductionBranch'],
+      ['SourceConfig', 'GitLabSource', 'ProductionBranch'],
+    ],
+  ],
   ['AWS::ApiGateway::ApiKey', [['GenerateDistinctId']]],
   ['AWS::ApiGateway::Deployment', [['DeploymentCanarySettings']]],
   ['AWS::APIPortal::ProductApiPage', [['ManagedApiId']]],

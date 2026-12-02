@@ -79,6 +79,30 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::AmazonMQ::Configuration', ['Tags[]']],
   ['AWS::Amplify::Webhook', ['Tags[]']],
   [
+    'AWS::AmplifyGen3::App',
+    [
+      'PreviewEnvironment.EnvironmentVariables[]',
+      'PreviewEnvironment.SourceConfig.GitSource.DeploymentTriggerEvents[]',
+      'PreviewEnvironment.WafLogConfigs[]',
+      'ProductionEnvironment.EnvironmentVariables[]',
+      'ProductionEnvironment.SourceConfig.GitSource.DeploymentTriggerEvents[]',
+      'ProductionEnvironment.WafLogConfigs[]',
+      'Tags[]',
+    ],
+  ],
+  ['AWS::AmplifyGen3::DomainAssociation', ['Tags[]']],
+  [
+    'AWS::AmplifyGen3::Environment',
+    [
+      'EnvironmentVariables[]',
+      'SourceConfig.GitSource.DeploymentTriggerEvents[]',
+      'Tags[]',
+      'WafLogConfigs[]',
+    ],
+  ],
+  ['AWS::AmplifyGen3::IntegrationConfiguration', ['EnvironmentVariables[]', 'Tags[]']],
+  ['AWS::AmplifyGen3::NetworkConnector', ['SecurityGroupIds[]', 'SubnetIds[]', 'Tags[]']],
+  [
     'AWS::ApiGateway::Authorizer',
     [
       'JwtConfiguration.DefaultAlgorithms[]',
@@ -244,6 +268,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
       'PracticeRunConfiguration.OutcomeAlarms[]',
     ],
   ],
+  ['AWS::Assurance::Environment', ['OrganizationalUnitIds[]', 'Regions[]', 'Tags[]']],
   [
     'AWS::Athena::CapacityReservation',
     [
@@ -3672,6 +3697,15 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::Redshift::SnapshotSchedule', ['ScheduleDefinitions[]', 'Tags[]']],
   ['AWS::Redshift::UsageLimit', ['Tags[]']],
   [
+    'AWS::RedshiftServerless::ExpressConfiguration',
+    [
+      'ConfigParameters[]',
+      'LoggingConfiguration.LogExports[]',
+      'LoggingConfiguration.S3TableNames[]',
+      'LoggingConfiguration.S3TablePublishStatus.S3Tables[]',
+    ],
+  ],
+  [
     'AWS::RedshiftServerless::Namespace',
     [
       'IamRoles[]',
@@ -3901,6 +3935,17 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ],
   ],
   ['AWS::S3Outposts::Endpoint', ['NetworkInterfaces[]']],
+  [
+    'AWS::S3Tables::StorageLens',
+    [
+      'AdvancedMetricsCategories[]',
+      'Exclude.Regions[]',
+      'Exclude.TableBuckets[]',
+      'Include.Regions[]',
+      'Include.TableBuckets[]',
+      'Tags[]',
+    ],
+  ],
   [
     'AWS::S3Tables::Table',
     [
