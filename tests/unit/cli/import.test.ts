@@ -538,6 +538,85 @@ describe('cdkd import', () => {
     expect(mockReleaseLock).not.toHaveBeenCalled();
   });
 
+  // go-to-k/cdkd#7580: CloudFormation's IMPORT change set refuses a resource
+  // missing a schema-required top-level property (measured: an instance
+  // profile without `Roles` FAILED `Required property [Roles] not found`), so
+  // `cdkd import` refuses it too, instead of recording a definition a later
+  // rollback revert reads as "no roles".
+  describe('the top-level required pre-flight (go-to-k/cdkd#7580)', () => {
+    const profile = (properties: Record<string, unknown>) =>
+      template({
+        Profile: {
+          Type: 'AWS::IAM::InstanceProfile',
+          Properties: { InstanceProfileName: 'p', ...properties },
+          Metadata: { 'aws:cdk:path': 'S/Profile' },
+        },
+      });
+    let providerImport: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      providerImport = vi.fn(async () => ({ physicalId: 'p', attributes: {} }));
+      mockHasProvider.mockReturnValue(true);
+      mockGetProvider.mockImplementation(() => ({ import: providerImport }));
+    });
+
+    it('refuses a missing key before the dispatch reads AWS, on --dry-run too', async () => {
+      for (const extra of [[], ['--dry-run']]) {
+        mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', profile({}))] });
+        errorSpy.mockClear();
+        await expect(runImport(['import', '--app', 'x', '--yes', ...extra])).rejects.toThrow();
+        const message = String(errorSpy.mock.calls[0]?.[0]);
+        expect(message).toContain('Profile (AWS::IAM::InstanceProfile): missing required property Roles');
+        expect(message).toContain('nothing was imported and cdkd state was not written');
+      }
+      expect(providerImport).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('refuses an AWS::NoValue before the dispatch', async () => {
+      mockSynthesize.mockResolvedValue({
+        stacks: [stackInfo('S', profile({ Roles: { Ref: 'AWS::NoValue' } }))],
+      });
+      await expect(runImport(['import', '--app', 'x', '--yes'])).rejects.toThrow();
+      expect(String(errorSpy.mock.calls[0]?.[0])).toContain('missing required property Roles');
+      expect(providerImport).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('refuses an Fn::If the evaluated conditions resolve to AWS::NoValue, before the state write', async () => {
+      const withCondition = (equal: boolean): CloudFormationTemplate => ({
+        ...profile({ Roles: { 'Fn::If': ['HasRoles', ['r'], { Ref: 'AWS::NoValue' }] } }),
+        Conditions: { HasRoles: { 'Fn::Equals': ['a', equal ? 'a' : 'b'] } },
+      });
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', withCondition(false))] });
+      await expect(runImport(['import', '--app', 'x', '--yes'])).rejects.toThrow();
+      const message = String(errorSpy.mock.calls[0]?.[0]);
+      expect(message).toContain('missing required property Roles');
+      expect(message).toContain('so cdkd state was not written.');
+      // Undecided before the dispatch, so the resource WAS read.
+      expect(providerImport).toHaveBeenCalledTimes(1);
+      expect(mockSaveState).not.toHaveBeenCalled();
+
+      // Control: the condition selecting the list imports and writes state.
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', withCondition(true))] });
+      await runImport(['import', '--app', 'x', '--yes']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks only the rows a selective import records', async () => {
+      const tmpl = template({
+        ...profile({ Roles: ['r'] }).Resources,
+        Other: {
+          Type: 'AWS::IAM::InstanceProfile',
+          Properties: { InstanceProfileName: 'o' },
+          Metadata: { 'aws:cdk:path': 'S/Other' },
+        },
+      });
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+      await runImport(['import', '--app', 'x', '--yes', '--resource', 'Profile=p']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('rejects auto-mode import when state already exists without --force', async () => {
     const tmpl = template({
       MyBucket: { Type: 'AWS::S3::Bucket', Properties: {}, Metadata: { 'aws:cdk:path': 'S/MyBucket' } },
