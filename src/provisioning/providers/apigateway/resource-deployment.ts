@@ -509,7 +509,12 @@ export async function deleteDeployment(
       remedy = stageReferenceRemedy(referent, refusal);
       // A failing detach leaves the original refusal to be reported.
       const detached = await detachStackStages(this.apiGatewayClient, referent, this.logger).catch(
-        () => 0
+        () => {
+          this.logger.warn(
+            `Could not detach the canary deployment's stage before deleting it; see the delete error.`
+          );
+          return 0;
+        }
       );
       if (detached === 0) throw error;
       await send();
