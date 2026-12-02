@@ -16,10 +16,9 @@ paths its harness drives; this review is for what it cannot see.
    `mise exec -- markgate status tla-sync --explain` (the `scope:` block is on
    stderr). Every file there needs a verdict; a model file in the list means the
    models changed and step 3 applies to it as well.
-2. **Map each file to its model**: the "Cited files" block in the header of
-   `specs/tla/lock/CdkdLock.tla`, `journal/CdkdJournal.tla`,
-   `dag/CdkdDag.tla`, `traits/CdkdTraits.tla`,
-   `rollback-order/CdkdRollbackOrder.tla` (a file may be cited by more than one).
+2. **Map each file to its model**: the "Cited files" block in each model's
+   header (`specs/tla/*/Cdkd*.tla`, not `*Trace.tla`; a file may be cited by
+   more than one).
 3. **Review each file against each model citing it** — read the branch's diff
    of that file (`git diff origin/main...HEAD -- <file>`) and the model's
    actions that cite it. Answer, with a `file:line`:
