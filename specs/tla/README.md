@@ -1,7 +1,7 @@
 # TLA+ models of cdkd
 
-Four models of the parts of cdkd where concurrency, crashes or interleavings
-decide correctness, checked with TLC. Each model's header carries its code
+Five models of the parts of cdkd where concurrency, crashes, interleavings or
+an operation order decide correctness, checked with TLC. Each model's header carries its code
 map (every action cites the `file:line` it models), its "Cited files" list and
 its modelling assumptions; this page is the index.
 
@@ -11,6 +11,7 @@ its modelling assumptions; this page is the index.
 | `journal/CdkdJournal.tla` | `state.json`, the rollback journal and the create-token ledger against AWS, with `kill -9` between any two steps; `cdkd rollback`'s replay | #7524 (fixed by #7529, modelled as `StampSuperseded`) |
 | `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 (fixed by #7530, modelled as `FlushReadsRecords`); #7528 (fixed by #7539, modelled as `FlushRechecks`); #7540 (fixed, modelled as `HaltOnFailure`) |
 | `traits/CdkdTraits.tla` | Create, automatic rollback, destroy and delete-first replacement of a producer / consumer pair under AWS timing traits (principal propagation, async delete, pending-after-create, in-use refusal), each path with its retry budget | #7532 (fixed by retrying every rollback replay delete, modelled as `RbDelBudget = 3`) |
+| `rollback-order/CdkdRollbackOrder.tla` | The order the rollback replays a failed deploy's completed ops (in-place reverts, create-first and delete-first reversals, the renamed-reversal hoist, CREATE deletes) over 3-4 resources with Ref / DependsOn / grant edges, against an AWS that refuses an op whose referent or grant is not in the state it needs | the class #6423 / #7377 / #7535 (fixed by #6448, #7387, #7537; modelled as `Fix6423`, `Fix7377`, `Fix7537`); open on main: F1-F5, #7556 (see the model header) |
 
 ## Running
 
@@ -23,7 +24,7 @@ specs/tla/run.sh trace <dir>   # TLC over recorded lock traces (see below)
 
 `run.sh` downloads `tla2tools.jar` v1.7.4 into `specs/tla/.tools/` and
 verifies its sha256. It uses `$TLA_JAVA`, else a working `java`, else Docker
-(`eclipse-temurin:21-jre`). `run.sh ci` takes about a minute and a half (most of it `lock/E`).
+(`eclipse-temurin:21-jre`). `run.sh ci` takes about three minutes (most of it `lock/D`, `lock/E` and `rollback-order/O4`).
 
 ## Configs
 
@@ -52,6 +53,10 @@ the model changed so that an invariant that held on main no longer does.
 | `traits/R-prefix` | as R with `RbDelBudget = 0` (main before #7532: one call per rollback delete) | P2 | **violated: #7532**, pre-fix witness |
 | `dag/S5` | `PostFail = TRUE` (a node fails after `completedOperations.push` without setting `engine.interrupted`), `HaltOnFailure = TRUE` (main) | NoDispatchAfterFailure | holds (CI) — #7540 fixed: the executor stops dispatch at the first rejection it records |
 | `dag/S5-prefix` | as S5 with `HaltOnFailure = FALSE` (main before #7540: dispatch gated only on `cancelled()`) | NoDispatchAfterFailure | **violated: #7540**, pre-fix witness |
+| `rollback-order/O3`, `O3n`, `O4` | every op kind x edge kind (both templates, one only) x completed subset and order, 3 resources (`O3n`: deletes never refused in use; `O4`: 4 resources, edges in both templates); `Skip` leaves out the open shapes F1-F5 | NoRefusal, Restored | holds (CI) — #6423, #7377, #7535 fixed |
+| `rollback-order/O3-6423-prefix`, `O3-7377-prefix`, `O3-7537-prefix` | as O3 with that fix off (`Fix6423` / `Fix7377` / `Fix7537 = FALSE`, main before #6448 / #7387 / #7537) | NoRefusal | **violated: #6423, #7377, #7535**, pre-fix witnesses |
+| `rollback-order/F1` .. `F5` | as O3 with one open shape let in (model header, "FOUND") | NoRefusal | **violated: #7556**, open on main |
+| `rollback-order/I3` | `Implicit = TRUE`: a grant only dag-builder's implicit custom-resource policy edge orders | NoRefusal | violated: assumption config — the edge is in no record, so the rollback cannot order it; CloudFormation has no such edge either (parity, not a finding) |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to
