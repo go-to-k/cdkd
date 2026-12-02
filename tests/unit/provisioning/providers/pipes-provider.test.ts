@@ -261,7 +261,7 @@ describe('PipesPipeProvider.update', () => {
     expect(result.attributes?.['LastModifiedTime']).toBe(accepted.toISOString());
   });
 
-  it('clears a removed Description, Enrichment and key, and turns a removed LogConfiguration OFF', async () => {
+  it('clears a removed Description and Enrichment, and keeps a removed key and LogConfiguration (#7538)', async () => {
     route({ UpdatePipeCommand: () => ({ LastModifiedTime: MODIFIED }), DescribePipeCommand: () => described() });
     const provider = new PipesPipeProvider({ sleep: noSleep });
     const previous = {
@@ -277,8 +277,8 @@ describe('PipesPipeProvider.update', () => {
     const input = sent(UpdatePipeCommand)[0]!.input;
     expect(input.Description).toBe('');
     expect(input.Enrichment).toBe('');
-    expect(input.KmsKeyIdentifier).toBe('');
-    expect(input.LogConfiguration).toEqual({ Level: 'OFF' });
+    expect(input).not.toHaveProperty('KmsKeyIdentifier');
+    expect(input).not.toHaveProperty('LogConfiguration');
   });
 
   it('a Tags-only change tags through the pipe ARN and sends no UpdatePipe', async () => {
@@ -810,9 +810,11 @@ describe('PipesPipeProvider review-round cases', () => {
     }
   });
 
-  it('declares SourceParameters, Tags and both parameter blocks (#6233) as handled in update()', () => {
+  it('declares SourceParameters, Tags, both parameter blocks (#6233) and the kept key and logging (#7538) as handled in update()', () => {
     expect([...new PipesPipeProvider().removalHandledInUpdate.get(TYPE)!].sort()).toEqual([
       'EnrichmentParameters',
+      'KmsKeyIdentifier',
+      'LogConfiguration',
       'SourceParameters',
       'Tags',
       'TargetParameters',

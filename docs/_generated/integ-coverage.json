@@ -8735,6 +8735,7 @@
         "kms-encryption",
         "lambda-microvm-image",
         "loggroup-kms-associate",
+        "pipes-input-template-removal",
         "propagation-races-2",
         "rds-dbinstance-backfill",
         "s3-directory-bucket",
@@ -8805,6 +8806,9 @@
           "l2"
         ],
         "loggroup-kms-associate": [
+          "l2"
+        ],
+        "pipes-input-template-removal": [
           "l2"
         ],
         "propagation-races-2": [
@@ -10072,6 +10076,7 @@
         "no-wait-getatt-rds-endpoint",
         "orphan-getatt-takeover",
         "perf-cross-backend-check",
+        "pipes-input-template-removal",
         "recreate-renamed-logs-delivery",
         "ref-shape-compound-cc-ids",
         "remove-protection",
@@ -10226,6 +10231,9 @@
         "perf-cross-backend-check": [
           "l2",
           "literal"
+        ],
+        "pipes-input-template-removal": [
+          "l2"
         ],
         "recreate-renamed-logs-delivery": [
           "l2"

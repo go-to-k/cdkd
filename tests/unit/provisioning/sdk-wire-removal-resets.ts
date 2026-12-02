@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 138;
+export const MAX_UNMEASURED = 136;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -626,8 +626,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     DesiredState: '#7538',
     Enrichment: '#7538',
     EnrichmentParameters: '#7538',
-    KmsKeyIdentifier: UNMEASURED,
-    LogConfiguration: UNMEASURED,
     RoleArn: '#7538',
     Tags: '#7538',
     Target: '#7538',

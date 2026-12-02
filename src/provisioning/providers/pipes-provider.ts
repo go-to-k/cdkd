@@ -142,9 +142,9 @@ export class PipesPipeProvider implements ResourceProvider {
   /**
    * Clear values for a property the template REMOVED (`UpdatePipe` merges:
    * an absent field keeps the live value). `''` clears the description, the
-   * enrichment and a customer managed key (the API documents the empty string
-   * as "use the AWS owned key"); `RUNNING` is CloudFormation's default
-   * `DesiredState`; `Level: OFF` turns logging off.
+   * enrichment; `RUNNING` is CloudFormation's default `DesiredState`.
+   * `KmsKeyIdentifier` and `LogConfiguration` are not reset: CloudFormation
+   * keeps both (go-to-k/cdkd#7538, `pipes/removal-restore.ts`).
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     [
@@ -152,9 +152,7 @@ export class PipesPipeProvider implements ResourceProvider {
       new Map<string, unknown>([
         ['Description', ''],
         ['Enrichment', ''],
-        ['KmsKeyIdentifier', ''],
         ['DesiredState', 'RUNNING'],
-        ['LogConfiguration', { Level: 'OFF' }],
       ]),
     ],
   ]);
@@ -166,11 +164,20 @@ export class PipesPipeProvider implements ResourceProvider {
    * `toUpdateParameterBlock` (go-to-k/cdkd#6233), which clears a removed
    * `InputTemplate`; `update()` itself reports every other member those blocks
    * drop, so the removal is still reported rather than claimed.
+   * `KmsKeyIdentifier` and `LogConfiguration` keep their live values, as
+   * CloudFormation does (go-to-k/cdkd#7538, `pipes/removal-restore.ts`).
    */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::Pipes::Pipe',
-      new Set(['SourceParameters', 'Tags', 'EnrichmentParameters', 'TargetParameters']),
+      new Set([
+        'SourceParameters',
+        'Tags',
+        'EnrichmentParameters',
+        'TargetParameters',
+        'KmsKeyIdentifier',
+        'LogConfiguration',
+      ]),
     ],
   ]);
 
@@ -349,12 +356,10 @@ export class PipesPipeProvider implements ResourceProvider {
     return value as PipeLogConfigurationParameters;
   }
 
-  /** Whether anything `UpdatePipe` carries differs; a Tags-only change skips it. */
-  pipeFieldsChanged(desired: Record<string, unknown>, previous: Record<string, unknown>): boolean {
-    return this.changedPipeFields(desired, previous).length > 0;
-  }
-
-  /** The non-`Tags` top-level keys whose desired value differs from `previous`. */
+  /**
+   * The non-`Tags` top-level keys whose desired value differs from `previous`;
+   * none skips `UpdatePipe` (a Tags-only change).
+   */
   changedPipeFields(desired: Record<string, unknown>, previous: Record<string, unknown>): string[] {
     const keys = new Set([...Object.keys(desired), ...Object.keys(previous)]);
     keys.delete('Tags');

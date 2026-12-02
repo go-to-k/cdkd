@@ -42,6 +42,8 @@
      src/provisioning/providers/apigateway/removal-restore.ts
      src/provisioning/providers/appconfig-environment-restore.ts
      src/provisioning/providers/appconfig-environment-provider.ts
+     src/provisioning/providers/pipes/removal-restore.ts
+     src/provisioning/providers/pipes/key-referent-detach.ts
 
    ONE resource, ONE keep-on-removal property P.  Values Vals, AWS's default
    Default (Kinesis 24 h, acceleration off, no cluster setting, IAM path /).
@@ -80,12 +82,16 @@
             -- P diffs as unchanged; a reference whose referent this deploy
             deletes, :195 (or one kept by an earlier deploy, :150, and on the
             referent's refused delete, stage-referent-detach.ts), is detached
-            instead: the model has no referent --).
+            instead: the model has no referent --,
+            pipes/removal-restore.ts:113 -- P leaves the diff; a KMS key
+            this deploy deletes is detached, :105, and one a later deploy
+            deletes on the key's delete path, key-referent-detach.ts --).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts:11,
-            update-in-place.ts:489, retention-restore.ts:40); no usable
-            snapshot: send nothing and warn (retention-restore.ts:54).
+            update-in-place.ts:489, retention-restore.ts:40,
+            pipes/removal-restore.ts:110); no usable snapshot: send nothing
+            and warn (retention-restore.ts:54, pipes/removal-restore.ts:133).
             BlindUnsettledReset = TRUE: #7545's first design, Default.
             (Unreached for the VPC endpoint's PrivateDnsEnabled and the
             AppConfig environment's Description: neither provider marks
@@ -125,7 +131,8 @@
             lambda-event-invoke-config-restore.ts:180,
             path-restore.ts:58, private-dns-restore.ts:42,
             appconfig-environment-restore.ts:47,
-            apigateway/removal-restore.ts:190; kms-restore.ts is
+            apigateway/removal-restore.ts:190, pipes/removal-restore.ts:101;
+            kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
@@ -140,17 +147,20 @@
             which does the same, a snapshot lacking the key being AWS holding
             none (sent as ''); apigateway/removal-restore.ts:199-206, where
             a key the snapshot lacks is AWS holding none and the update's reset
-            arm runs); no usable snapshot: send nothing and warn
+            arm runs; pipes/removal-restore.ts:102, :128, where the
+            read-back's '' / {} placeholders restore none); no usable snapshot:
+            send nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
             lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
             path-restore.ts:68, private-dns-restore.ts:47,
             appconfig-environment-restore.ts:56,
-            apigateway/removal-restore.ts:208-213).
+            apigateway/removal-restore.ts:208-213, pipes/removal-restore.ts:133).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:187-200,
-            lambda-event-invoke-config-provider.ts:536-551): the same
+            lambda-event-invoke-config-provider.ts:536-551, a disabled or
+            pending-deletion key, pipes/removal-restore.ts:176): the same
             send-nothing-and-warn arm.
             BlindRollbackReset = TRUE: main before #7513, Default.
           The restored record's snapshot is re-read after the revert, only

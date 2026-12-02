@@ -93,9 +93,8 @@ describe('PipesPipeProvider delegators hand every argument to the moved body', (
     expect(Object.getOwnPropertyNames(PipesPipeProvider.prototype).length).toBe(
       // constructor, wrapCaughtError, getClient, getCreateClient,
       // logGoneOnDelete, describeIfExists, getDriftUnknownPaths, describe,
-      // attributesOf, logConfigurationOf, pipeFieldsChanged, changedPipeFields,
-      // readStateForDelete
-      own.length + 13
+      // attributesOf, logConfigurationOf, changedPipeFields, readStateForDelete
+      own.length + 12
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

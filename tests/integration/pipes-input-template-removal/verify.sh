@@ -17,6 +17,18 @@
 # restores the baseline; phase 5 removes `Enrichment` together with
 # `EnrichmentParameters`, so the update sends both clears at once.
 #
+# go-to-k/cdkd#7538: the pipe also declares a customer managed key and an
+# ERROR-level log configuration. Phase 2 removes both from the pipe (the key
+# and the log group stay in the stack): CloudFormation keeps both live values
+# (real CloudFormation A/B), so the cleared InputTemplates prove the update ran
+# while the key and logging must survive it. Phase 5 also removes the key
+# go-to-k/cdkd#7603, in two steps: phase 5 also removes only the pipe's
+# `KmsKeyIdentifier` and starts the pipe (the key is kept); phase 6 deletes the
+# key RESOURCE while the pipe's template is unchanged. cdkd switches the pipe to
+# the AWS owned key on the key's delete path, before the key's deletion
+# (CloudFormation keeps the reference and the pipe stops delivering), so the
+# pipe reads no key, was not updated, and still delivers a message.
+#
 # Run via: /run-integ pipes-input-template-removal
 #         or: bash tests/integration/pipes-input-template-removal/verify.sh
 
@@ -71,7 +83,7 @@ cleanup() {
   echo ""
   echo "==> Cleanup (errors tolerated)"
   ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
-  rm -f "${PHASE2_LOG:-}" "${PHASE3_LOG:-}"
+  rm -f "${PHASE2_LOG:-}" "${PHASE3_LOG:-}" "${PHASE6_LOG:-}"
   exit ${rc}
 }
 trap cleanup EXIT
@@ -123,11 +135,24 @@ PIPE=$(physical_id "${STATE_BODY}" Pipe)
 SOURCE_URL=$(physical_id "${STATE_BODY}" Source)
 TARGET_URL=$(physical_id "${STATE_BODY}" Target)
 FN=$(physical_id "${STATE_BODY}" Enrichment)
-if [[ -z "${PIPE}" || -z "${SOURCE_URL}" || -z "${TARGET_URL}" || -z "${FN}" ]]; then
+KEY_ID=$(physical_id "${STATE_BODY}" PipeKey)
+LOG_GROUP=$(physical_id "${STATE_BODY}" PipeLogs)
+if [[ -z "${PIPE}" || -z "${SOURCE_URL}" || -z "${TARGET_URL}" || -z "${FN}" || -z "${KEY_ID}" || -z "${LOG_GROUP}" ]]; then
   echo "FAIL: could not resolve every physical id from cdkd state"
-  echo "    Pipe='${PIPE}' Source='${SOURCE_URL}' Target='${TARGET_URL}' Enrichment='${FN}'"
+  echo "    Pipe='${PIPE}' Source='${SOURCE_URL}' Target='${TARGET_URL}' Enrichment='${FN}' PipeKey='${KEY_ID}' PipeLogs='${LOG_GROUP}'"
   exit 1
 fi
+# The pipe's live key and logging, which phase 2 must leave as they are.
+expect_kept_key_and_logging() { # usage: expect_kept_key_and_logging <context>
+  expect_field "${PIPE}" KmsKeyIdentifier "${KEY_ID}" "$1"
+  expect_field "${PIPE}" LogConfiguration.Level ERROR "$1"
+  local arn
+  arn=$(pipe_field "${PIPE}" LogConfiguration.CloudwatchLogsLogDestination.LogGroupArn)
+  case "${arn}" in
+    *":log-group:${LOG_GROUP}"|*":log-group:${LOG_GROUP}:*") echo "    LogGroupArn=${arn} (✓)" ;;
+    *) echo "FAIL: $1: the pipe logs to '${arn}', expected log group ${LOG_GROUP}"; exit 1 ;;
+  esac
+}
 echo "    pipe: ${PIPE}"
 
 echo ""
@@ -136,9 +161,27 @@ expect_field "${PIPE}" TargetParameters.InputTemplate "${TARGET_TEMPLATE}" "base
 expect_field "${PIPE}" EnrichmentParameters.InputTemplate "${ENRICHMENT_TEMPLATE}" "baseline"
 expect_field "${PIPE}" TargetParameters.SqsQueueParameters.MessageGroupId cdkd-6233-group "baseline"
 expect_field "${PIPE}" Description cdkd-6233-kept "baseline"
+expect_kept_key_and_logging "baseline"
 
 echo ""
-echo "==> Phase 2: re-deploy with CDKD_TEST_REMOVAL=true (EnrichmentParameters + target InputTemplate removed)"
+echo "==> Phase 2 premise: the removal template declares no KmsKeyIdentifier / LogConfiguration"
+CDKD_TEST_REMOVAL=true ${CDKD} synth --region "${AWS_REGION}" >/dev/null
+DECLARED=$(jq -r '[.Resources[] | select(.Type == "AWS::Pipes::Pipe") | .Properties
+  | (has("KmsKeyIdentifier"), has("LogConfiguration"))] | map(tostring) | join(",")' \
+  "cdk.out/${STACK}.template.json")
+if [[ "${DECLARED}" != "false,false" ]]; then
+  echo "FAIL: the removal template's pipe still declares KmsKeyIdentifier,LogConfiguration ('${DECLARED}', expected 'false,false')"
+  exit 1
+fi
+KEY_DECLARED=$(jq -r '[.Resources[] | select(.Type == "AWS::KMS::Key")] | length' "cdk.out/${STACK}.template.json")
+if [[ "${KEY_DECLARED}" != "1" ]]; then
+  echo "FAIL: the removal template must keep the key resource (found ${KEY_DECLARED} AWS::KMS::Key)"
+  exit 1
+fi
+echo "    premise holds (✓)"
+
+echo ""
+echo "==> Phase 2: re-deploy with CDKD_TEST_REMOVAL=true (EnrichmentParameters + target InputTemplate + key + logging removed)"
 PHASE2_LOG="$(mktemp -t pipes-input-template-removal-phase2)"
 CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 \
   | tee "${PHASE2_LOG}"
@@ -154,6 +197,10 @@ expect_field "${PIPE}" TargetParameters.SqsQueueParameters.MessageGroupId cdkd-6
 expect_field "${PIPE}" Description cdkd-6233-kept "after removal"
 expect_field "${PIPE}" Enrichment "$(aws lambda get-function --function-name "${FN}" --region "${AWS_REGION}" \
   --query Configuration.FunctionArn --output text)" "after removal"
+
+echo ""
+echo "==> Assert the removed key and logging were KEPT, as CloudFormation keeps them (go-to-k/cdkd#7538)"
+expect_kept_key_and_logging "after removal"
 
 echo ""
 echo "==> Assert no removal warning printed (nothing was left in place)"
@@ -208,15 +255,61 @@ echo "==> Phase 4: re-deploy the baseline (both InputTemplates added back)"
 ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 expect_field "${PIPE}" TargetParameters.InputTemplate "${TARGET_TEMPLATE}" "after re-adding"
 expect_field "${PIPE}" EnrichmentParameters.InputTemplate "${ENRICHMENT_TEMPLATE}" "after re-adding"
+expect_kept_key_and_logging "after re-adding"
 
 echo ""
-echo "==> Phase 5: remove Enrichment TOGETHER with EnrichmentParameters (CDKD_TEST_REMOVE_ENRICHMENT=true)"
+echo "==> Phase 5: remove Enrichment TOGETHER with EnrichmentParameters; remove ONLY the pipe's KmsKeyIdentifier; start the pipe"
 # The update carries `Enrichment: ''` beside `EnrichmentParameters:
 # { InputTemplate: '' }`; AWS must accept the pair and hold neither.
-CDKD_TEST_REMOVE_ENRICHMENT=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+# go-to-k/cdkd#7603 step 1: the key stays in the stack, so the pipe keeps it.
+CDKD_TEST_REMOVE_ENRICHMENT=true CDKD_TEST_DROP_KEY_PROP=true CDKD_TEST_RUNNING=true \
+  ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 expect_field "${PIPE}" Enrichment None "after removing the enrichment"
 expect_field "${PIPE}" EnrichmentParameters.InputTemplate None "after removing the enrichment"
 expect_field "${PIPE}" TargetParameters.InputTemplate "${TARGET_TEMPLATE}" "after removing the enrichment"
+expect_field "${PIPE}" CurrentState RUNNING "after starting the pipe"
+expect_field "${PIPE}" KmsKeyIdentifier "${KEY_ID}" "after removing only the pipe's KmsKeyIdentifier"
+
+echo ""
+echo "==> Phase 6: delete the key resource; the pipe's template is unchanged (go-to-k/cdkd#7603 step 2)"
+CDKD_TEST_REMOVE_ENRICHMENT=true CDKD_TEST_REMOVE_KEY=true CDKD_TEST_RUNNING=true \
+  ${CDKD} synth --region "${AWS_REGION}" >/dev/null
+KEYS_LEFT=$(jq -r '[.Resources[] | select(.Type == "AWS::KMS::Key")] | length' "cdk.out/${STACK}.template.json")
+[[ "${KEYS_LEFT}" == "0" ]] || { echo "FAIL: the phase-6 template still declares ${KEYS_LEFT} AWS::KMS::Key"; exit 1; }
+PHASE6_LOG="$(mktemp -t pipes-input-template-removal-phase6)"
+CDKD_TEST_REMOVE_ENRICHMENT=true CDKD_TEST_REMOVE_KEY=true CDKD_TEST_RUNNING=true \
+  ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 | tee "${PHASE6_LOG}"
+PHASE6_PLAIN=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE6_LOG}")
+rm -f "${PHASE6_LOG}"
+if grep -qE 'Pipe \(AWS::Pipes::Pipe\)[[:space:]]+updated' <<<"${PHASE6_PLAIN}"; then
+  echo "FAIL: phase 6 updated the pipe; the detach must come from the key's delete path, not a pipe update"
+  exit 1
+fi
+grep -q 'switched to the AWS owned key so KMS key' <<<"${PHASE6_PLAIN}" \
+  || { echo "FAIL: phase 6 printed no delete-path detach line for the pipe (go-to-k/cdkd#7603)"; exit 1; }
+LIVE_KEY=$(pipe_field "${PIPE}" KmsKeyIdentifier)
+if [[ "${LIVE_KEY}" != "None" && -n "${LIVE_KEY}" ]]; then
+  echo "FAIL: after deleting the key, the pipe still names key '${LIVE_KEY}' (go-to-k/cdkd#7603)"
+  exit 1
+fi
+echo "    KmsKeyIdentifier=${LIVE_KEY} (detached, ✓)"
+KEY_STATE=$(aws kms describe-key --key-id "${KEY_ID}" --region "${AWS_REGION}" --query KeyMetadata.KeyState --output text)
+[[ "${KEY_STATE}" == "PendingDeletion" ]] || { echo "FAIL: the removed key ${KEY_ID} is '${KEY_STATE}', expected PendingDeletion"; exit 1; }
+echo "    key ${KEY_ID} PendingDeletion (✓)"
+expect_field "${PIPE}" CurrentState RUNNING "after deleting the key"
+
+echo ""
+echo "==> Assert the pipe still delivers after the key's deletion"
+PROBE_BODY="cdkd-7603-$(date +%s)"
+aws sqs send-message --queue-url "${SOURCE_URL}" --message-body "${PROBE_BODY}" --region "${AWS_REGION}" >/dev/null
+DELIVERED=""
+for _ in $(seq 1 9); do
+  GOT=$(aws sqs receive-message --queue-url "${TARGET_URL}" --wait-time-seconds 20 --region "${AWS_REGION}" \
+    --query 'Messages[0].Body' --output text)
+  if [[ "${GOT}" == *"${PROBE_BODY}"* ]]; then DELIVERED=1; break; fi
+done
+[[ -n "${DELIVERED}" ]] || { echo "FAIL: the pipe delivered nothing within 3 minutes of the key's deletion (go-to-k/cdkd#7603)"; exit 1; }
+echo "    message delivered after the key's deletion (✓)"
 
 echo ""
 echo "==> Destroy"
@@ -232,10 +325,13 @@ assert_gone "source queue ${SOURCE_URL} still exists after destroy" \
   aws sqs get-queue-attributes --queue-url "${SOURCE_URL}" --region "${AWS_REGION}"
 assert_gone "target queue ${TARGET_URL} still exists after destroy" \
   aws sqs get-queue-attributes --queue-url "${TARGET_URL}" --region "${AWS_REGION}"
+LOG_LEFT=$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${AWS_REGION}" \
+  --query "length(logGroups[?logGroupName=='${LOG_GROUP}'])" --output text)
+[[ "${LOG_LEFT}" == "0" ]] || { echo "FAIL: log group ${LOG_GROUP} still exists after destroy"; exit 1; }
 assert_gone "state ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-echo "    pipe, function, both queues gone, state removed (✓)"
+echo "    pipe, function, both queues, log group gone, state removed (✓)"
 
 trap - EXIT INT TERM
 echo ""
-echo "PASS: pipes-input-template-removal (#6233 removed InputTemplates cleared; siblings kept; no-op + drift clean; enrichment + parameters removed together)"
+echo "PASS: pipes-input-template-removal (#6233 removed InputTemplates cleared; siblings kept; #7538 removed key + logging kept; #7603 pipe detached on the key's delete and still delivering; no-op + drift clean; enrichment + parameters removed together)"

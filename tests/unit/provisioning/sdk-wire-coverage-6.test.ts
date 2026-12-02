@@ -128,7 +128,7 @@ describe('AWS::Pipes::Pipe removals on update send their reset values', () => {
     });
   });
 
-  it('a removed description, enrichment, key, state and logging reset', async () => {
+  it('a removed description, enrichment and state reset; a removed key and logging are kept (#7538)', async () => {
     const body = await sentBody(
       { ...base },
       {
@@ -143,9 +143,10 @@ describe('AWS::Pipes::Pipe removals on update send their reset values', () => {
     expect(body).toMatchObject({
       Description: '',
       Enrichment: '',
-      KmsKeyIdentifier: '',
       DesiredState: 'RUNNING',
-      LogConfiguration: { Level: 'OFF' },
     });
+    // CloudFormation keeps both live values (go-to-k/cdkd#7538).
+    expect(body).not.toHaveProperty('KmsKeyIdentifier');
+    expect(body).not.toHaveProperty('LogConfiguration');
   });
 });

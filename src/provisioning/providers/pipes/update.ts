@@ -14,8 +14,10 @@ import {
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
 import { assertRegionMatch } from '../../region-check.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { withRemovalDefaults } from '../../update-removal.js';
+import { isUnusableKeyRefusal, withPipeKeptRemovals } from './removal-restore.js';
 import { planTagDiff, tagMapAsList, tagPlanWarning } from '../../tag-list.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
@@ -77,12 +79,23 @@ export async function update(
       );
     }
   }
-  const desired = withRemovalDefaults(
-    this.removalDefaults,
-    resourceType,
-    properties,
+  // go-to-k/cdkd#7538: a removed KmsKeyIdentifier / LogConfiguration keeps
+  // its live value, as CloudFormation does; `unsent` leaves it out of the diff.
+  const { desired, unsent, restored } = withPipeKeptRemovals(
+    withRemovalDefaults(
+      this.removalDefaults,
+      resourceType,
+      properties,
+      previousProperties,
+      context
+    ),
     previousProperties,
-    context
+    context,
+    (message) => this.logger.warn(mask(message)),
+    logicalId
+  );
+  const changedFields = this.changedPipeFields(desired, previousProperties).filter(
+    (key) => !unsent.has(key)
   );
   const desiredTags = desiredTagMap(desired['Tags'], logicalId, physicalId);
   this.logger.debug(mask(`Updating Pipe ${logicalId}: ${physicalId}`));
@@ -95,7 +108,7 @@ export async function update(
   const targetUnknown = context?.unsettledProperties?.has('TargetParameters') === true;
   let settled: DescribePipeCommandOutput | undefined;
   try {
-    if (this.pipeFieldsChanged(desired, previousProperties) || targetUnknown) {
+    if (changedFields.length > 0 || targetUnknown) {
       // go-to-k/cdkd#6233: a removed InputTemplate is sent as '' (UpdatePipe
       // keeps an omitted member); any other removed member is reported.
       const enrichmentParameters = toUpdateParameterBlock(
@@ -149,11 +162,32 @@ export async function update(
       if (sourceParameters !== undefined) input.SourceParameters = sourceParameters;
       // Every key the call changes, before it: the settle wait that follows
       // can fail with the change accepted.
-      for (const key of this.changedPipeFields(desired, previousProperties)) {
+      for (const key of changedFields) {
         context?.markUnsettled?.(key);
       }
       if (targetUnknown) context?.markUnsettled?.('TargetParameters');
-      const accepted = await this.getClient().send(new UpdatePipeCommand(input));
+      let accepted;
+      try {
+        accepted = await this.getClient().send(new UpdatePipeCommand(input));
+      } catch (error) {
+        // go-to-k/cdkd#7538: a restored reading naming a key now disabled or
+        // pending deletion (a later deploy deleted it) is dropped; the live key stays.
+        if (
+          !restored.has('KmsKeyIdentifier') ||
+          !isUnusableKeyRefusal(error, input.KmsKeyIdentifier)
+        ) {
+          throw error;
+        }
+        delete input.KmsKeyIdentifier;
+        this.logger.warn(
+          mask(
+            safeMsg`Pipe ${logicalId}: AWS refused the recorded KmsKeyIdentifier ` +
+              `(the key is disabled or pending deletion), so the live key stays. ` +
+              `Declare KmsKeyIdentifier to set it.`
+          )
+        );
+        accepted = await this.getClient().send(new UpdatePipeCommand(input));
+      }
       settled = await this.waitForSettled(
         physicalId,
         logicalId,
