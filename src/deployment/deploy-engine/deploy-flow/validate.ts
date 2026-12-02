@@ -3,6 +3,7 @@ import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
+import { resolveCfnIgnoredProperties } from '../../../provisioning/cfn-ignored-properties.js';
 
 /**
  * Steps 3 to 4 of a deploy: type and property validation, then the dependency
@@ -71,6 +72,15 @@ export async function validateAndBuildGraph(
   // report below would otherwise announce a Cloud Control route for it. Its
   // only AWS call (DescribeType) is made for a type with such a key.
   await validateUndeclaredProperties(
+    resourcesForPropertyCheck,
+    engine.noEchoRun.noEchoConditions,
+    engine.providerRegistry.getAllowedUnsupportedProperties?.() ?? new Set()
+  );
+  // A key CloudFormation IGNORES on its type (#7587) is confirmed against the
+  // live registry schema here, so the routing report below and every later
+  // route decision keep its resource on the SDK provider. Its only AWS call
+  // (DescribeType) is made for a type with such a key.
+  await resolveCfnIgnoredProperties(
     resourcesForPropertyCheck,
     engine.noEchoRun.noEchoConditions,
     engine.providerRegistry.getAllowedUnsupportedProperties?.() ?? new Set()

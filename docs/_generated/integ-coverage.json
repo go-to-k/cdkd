@@ -10085,6 +10085,7 @@
         "stepfunctions-removal-keep",
         "tags-propagation",
         "type-change-replacement",
+        "unrecognized-key-autoroute",
         "wide-independent"
       ],
       "signals": {
@@ -10269,6 +10270,10 @@
           "l2"
         ],
         "type-change-replacement": [
+          "literal"
+        ],
+        "unrecognized-key-autoroute": [
+          "l1",
           "literal"
         ],
         "wide-independent": [

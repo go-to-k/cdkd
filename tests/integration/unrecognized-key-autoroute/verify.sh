@@ -35,7 +35,13 @@
 #                        refused naming both topics; the second topic must not
 #                        exist, have no state record, and the first topic must
 #                        be intact.
-#   7 destroy         -- both topics and the state object gone.
+#   6b ignored-key    -- ADD a log group carrying the typo key, with the topic's
+#                        flag: AWS::Logs::LogGroup is a type CloudFormation
+#                        IGNORES such a key on (issue 7587), so the deploy
+#                        succeeds on the SDK route (Cloud Control would refuse
+#                        the key), warns the key will NOT reach AWS, and the
+#                        live log group does not carry it.
+#   7 destroy         -- both topics, the log group and the state object gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket
@@ -85,6 +91,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 TOPIC_NAME="${STACK}-topic"
 FRESH_NAME="${STACK}-fresh"
+LG_NAME="${STACK}-lg"
+LG_TYPE="AWS::Logs::LogGroup"
 UNKNOWN_KEY="CdkdIntegUnknownKey"
 TOPIC_TYPE="AWS::SNS::Topic"
 POLICY_TYPE="AWS::IAM::ManagedPolicy"
@@ -96,6 +104,7 @@ REPO_ROOT="${PWD}/../../.."
 # every state assertion read `null` and pass vacuously.
 LOGICAL_ID=""
 FRESH_LOGICAL_ID=""
+LG_LOGICAL_ID=""
 POLICY_LOGICAL_ID=""
 # Set once the caller identity is known; cleanup skips the by-name deletes
 # while they are empty.
@@ -112,6 +121,7 @@ cleanup() {
   [ -n "${TOPIC_ARN}" ] && aws sns delete-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${FRESH_ARN}" ] && aws sns delete-topic --topic-arn "${FRESH_ARN}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${POLICY_ARN}" ] && aws iam delete-policy --policy-arn "${POLICY_ARN}" >/dev/null 2>&1
+  aws logs delete-log-group --log-group-name "${LG_NAME}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1 || true
@@ -249,6 +259,11 @@ const mp = 'AWS::IAM::ManagedPolicy';
 if (!und.CFN_ENFORCED_UNDECLARED_TYPES.has(mp)) fail(mp + ' is not an enforced type');
 if ((gen.TOP_LEVEL_PROPERTIES.get(mp) ?? []).includes('Tags')) fail(mp + ' declares Tags');
 if (!table.get(mp)?.handled.has('Tags')) fail(mp + ' provider no longer writes Tags');
+const lg = 'AWS::Logs::LogGroup';
+const lgCov = table.get(lg);
+if (!und.CFN_IGNORED_UNDECLARED_TYPES.has(lg)) fail(lg + ' is not a CloudFormation-ignoring type');
+if (!lgCov || lgCov.ccRouteUnavailable) fail(lg + ' has no routable coverage entry');
+if (lgCov.handled.has(process.env.KEY) || lgCov.sdkUnwired.has(process.env.KEY)) fail(process.env.KEY + ' is in the ' + lg + ' snapshot');
 "); then
   echo "FAIL: a premise of this fixture no longer holds (see above) -- do NOT debug the deploy" >&2
   exit 1
@@ -299,7 +314,11 @@ synth_modes "typo,display3,readonly,fresh"
 FRESH_LOGICAL_ID=$(jq -r --arg n "${FRESH_NAME}" '.Resources | to_entries[] | select(.value.Type == "AWS::SNS::Topic" and .value.Properties.TopicName == $n) | .key' "${TEMPLATE}")
 [ -n "${FRESH_LOGICAL_ID}" ] || { echo "FAIL: the fresh template has no ${TOPIC_TYPE} named ${FRESH_NAME}" >&2; exit 1; }
 [ "$(tprop "${FRESH_LOGICAL_ID}" "${UNKNOWN_KEY}")" = '"v1"' ] || { echo "FAIL: the fresh topic does not carry ${UNKNOWN_KEY}" >&2; exit 1; }
-echo "    OK: resources ${LOGICAL_ID} / ${FRESH_LOGICAL_ID} / ${POLICY_LOGICAL_ID}; each mode differs as the phases need"
+synth_modes "typo,display3,readonly,loggroup"
+LG_LOGICAL_ID=$(jq -r --arg n "${LG_NAME}" '.Resources | to_entries[] | select(.value.Type == "AWS::Logs::LogGroup" and .value.Properties.LogGroupName == $n) | .key' "${TEMPLATE}")
+[ -n "${LG_LOGICAL_ID}" ] || { echo "FAIL: the loggroup template has no ${LG_TYPE} named ${LG_NAME}" >&2; exit 1; }
+[ "$(tprop "${LG_LOGICAL_ID}" "${UNKNOWN_KEY}")" = '"v1"' ] || { echo "FAIL: the log group does not carry ${UNKNOWN_KEY}" >&2; exit 1; }
+echo "    OK: resources ${LOGICAL_ID} / ${FRESH_LOGICAL_ID} / ${POLICY_LOGICAL_ID} / ${LG_LOGICAL_ID}; each mode differs as the phases need"
 
 echo "==> Phase 1: base deploy (SDK route)"
 deploy_ok "phase 1" env -u CDKD_TEST_UPDATE \
@@ -403,8 +422,32 @@ DN6=$(live_display_name)
 [ "${DN6}" = "cdkd-integ-v4" ] || { echo "FAIL: the first topic changed (DisplayName ${DN6}, expected cdkd-integ-v4)" >&2; exit 1; }
 echo "    OK: nothing created, no record, first topic intact"
 
+echo "==> Phase 6b: a key CloudFormation IGNORES (LogGroup) deploys on the SDK route (issue 7587)"
+PLAIN6B=$(deploy_ok "phase 6b" env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --prefer-sdk-route "${PREFER_TOPIC}")
+if grep -qF "${LG_LOGICAL_ID} (${LG_TYPE}): routing via Cloud Control API" <<<"${PLAIN6B}"; then
+  echo "FAIL (phase 6b): cdkd announced a Cloud Control route for ${LG_LOGICAL_ID}" >&2; exit 1
+fi
+LGWARN=$(grep -F "${LG_LOGICAL_ID} (${LG_TYPE}):" <<<"${PLAIN6B}" | grep -F 'will NOT reach AWS' || true)
+[ -n "${LGWARN}" ] || { echo "FAIL (phase 6b): no 'will NOT reach AWS' warn for ${LG_LOGICAL_ID}" >&2; exit 1; }
+grep -qF "nor this type's live CloudFormation registry schema" <<<"${LGWARN}" || {
+  echo "FAIL (phase 6b): the warn for ${LG_LOGICAL_ID} does not name the live registry schema check (wording drift, or the wrong bucket): ${LGWARN}" >&2; exit 1; }
+LGLAYER=$(record "${LG_LOGICAL_ID}" '.provisionedBy')
+[ "${LGLAYER}" = "sdk" ] || { echo "FAIL (phase 6b): the log group recorded provisionedBy=${LGLAYER}, expected sdk" >&2; exit 1; }
+LGRET=$(aws logs describe-log-groups --log-group-name-prefix "${LG_NAME}" --region "${REGION}" \
+  --query "logGroups[?logGroupName=='${LG_NAME}'].retentionInDays | [0]" --output text)
+[ "${LGRET}" = "1" ] || { echo "FAIL (phase 6b): live log group ${LG_NAME} missing or retention ${LGRET}, expected 1" >&2; exit 1; }
+LGMODEL=$(aws cloudcontrol get-resource --type-name "${LG_TYPE}" --identifier "${LG_NAME}" --region "${REGION}" \
+  --query 'ResourceDescription.Properties' --output text)
+[ -n "${LGMODEL}" ] || { echo "FAIL (phase 6b): could not read the live log group model" >&2; exit 1; }
+if grep -qF "${UNKNOWN_KEY}" <<<"${LGMODEL}"; then
+  echo "FAIL (phase 6b): the live log group carries ${UNKNOWN_KEY}: ${LGMODEL}" >&2; exit 1
+fi
+echo "    OK: deployed on sdk, warned, key absent live"
+
 echo "==> Phase 7: destroy + gone-probes"
-env CDKD_TEST_UPDATE=typo,display3,readonly \
+env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup \
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "topic ${TOPIC_NAME} still exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
@@ -412,9 +455,12 @@ assert_gone "topic ${FRESH_NAME} exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${FRESH_ARN}" --region "${REGION}"
 assert_gone "policy ${POLICY_NAME} exists after destroy" \
   aws iam get-policy --policy-arn "${POLICY_ARN}"
+LGLEFT=$(aws logs describe-log-groups --log-group-name-prefix "${LG_NAME}" --region "${REGION}" \
+  --query "length(logGroups[?logGroupName=='${LG_NAME}'])" --output text)
+[ "${LGLEFT}" = "0" ] || { echo "FAIL: log group ${LG_NAME} still exists after destroy" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
 trap - EXIT INT TERM
-echo "[verify] PASS — unrecognized-key-autoroute (undeclared keys refused pre-flight; read-only and flagged unwritten keys stay on SDK)"
+echo "[verify] PASS — unrecognized-key-autoroute (undeclared keys refused pre-flight; read-only, flagged unwritten and CloudFormation-ignored keys stay on SDK)"

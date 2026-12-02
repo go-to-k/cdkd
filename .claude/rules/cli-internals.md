@@ -120,11 +120,11 @@ new unguarded copy cannot be written.
   (#614) REPORTS rather than rejects and auto-routes that resource through Cloud
   Control; each `<ResourceType>:<PropertyName>` token opts back INTO the drop,
   keeping it on the SDK route — and the property is then not written to
-  the STATE record either, so removing the flag lets the auto-route deliver it
-  (a create-only one needs a replacement, which the deploy refuses until
-  `--replace` / `--recreate-via-cc-api` opts in, #2790). The check runs AFTER `validateResourceTypes`, and
-  is a no-op for a Tier 2 / Custom / unknown type. A property absent from the CFn
+  the STATE record, so dropping the flag lets the auto-route deliver it
+  (a create-only one needs a replacement, refused until
+  `--replace` / `--recreate-via-cc-api` opts in, #2790). It runs AFTER `validateResourceTypes`, a
+  no-op for a Tier 2 / Custom / unknown type. A property absent from the CFn
   schema snapshot routes like a drop unless read-only, on a type with no CC
   route, or held unchanged by the record
   ([design](../../docs/design/3713-route-unrecognized-properties.md)), unless
-  `undeclared-properties.ts` refuses it first (#7573).
+  `undeclared-properties.ts` refuses it first (#7573) or CFn ignores it (#7587).

@@ -10,6 +10,8 @@ import {
   unsupportedPropertyIssueUrl,
 } from '../property-coverage.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { isCfnIgnoredProperty } from '../cfn-ignored-registry.js';
+import { CFN_IGNORED_UNDECLARED_TYPES } from '../undeclared-properties-measured.js';
 import {
   CC_BROKEN_REASON,
   STICKY_CC_MIGRATION_EXEMPT,
@@ -333,6 +335,8 @@ export function reportSdkUnwiredDecisions(
  *   wrote carries the template's bag, whose value the live resource may hold.
  * - UNROUTABLE TYPE also covers a `'cc-broken'` sticky-CC exemption, whose
  *   Cloud Control handler cannot manage the type at all.
+ * - IGNORED: a key the deploy pre-flight confirmed against the live registry
+ *   schema on a type CloudFormation ignores such a key on (#7587).
  *
  * Fires only on the SDK route. `provisionedBy: 'cc-api'` from state (minus
  * the `STICKY_CC_MIGRATION_EXEMPT` types that return to their SDK provider)
@@ -383,7 +387,14 @@ export function reportUnrecognizedProperties(
   // either the type has no Cloud Control route, or the recorded bag holds it
   // unchanged (`findRoutableUnrecognizedProperties`' baseline arm).
   const readOnly = unrecognized.filter((p) => coverage?.readOnly.has(p) === true);
-  const notReadOnly = unrecognized.filter((p) => coverage?.readOnly.has(p) !== true);
+  // Confirmed against the live registry schema by the deploy pre-flight
+  // (`cfn-ignored-properties.ts`, #7587): CloudFormation ignores these.
+  const ignored = unrecognized.filter(
+    (p) => coverage?.readOnly.has(p) !== true && isCfnIgnoredProperty(resourceType, p)
+  );
+  const notReadOnly = unrecognized.filter(
+    (p) => coverage?.readOnly.has(p) !== true && !ignored.includes(p)
+  );
   // A recorded key whose RAW value still holds an intrinsic cannot be
   // compared before resolution (see the docstring), so it gets its own
   // sentence rather than the "unchanged" one, which could be false for it.
@@ -406,6 +417,15 @@ export function reportUnrecognizedProperties(
         `which no engine sets (CloudFormation ignores it too); remove it.`
     );
   }
+  if (ignored.length > 0) {
+    sentences.push(
+      `${ignored.join(', ')} ${isAre(ignored)} in neither cdkd's CFn schema snapshot nor ` +
+        `this type's live CloudFormation registry schema. CloudFormation ignores such a key on ` +
+        `this type (Cloud Control would refuse it), so this resource stays on its SDK provider, ` +
+        `which does not send ${ignored.length === 1 ? 'it' : 'them'}; remove ` +
+        `${ignored.length === 1 ? 'it' : 'them'}.`
+    );
+  }
   if (rest.length > 0 && unroutable !== undefined) {
     sentences.push(
       `${rest.join(', ')} ${isAre(rest)} not in cdkd's CFn schema snapshot, and this type ` +
@@ -419,9 +439,14 @@ export function reportUnrecognizedProperties(
       `${rest.join(', ')} ${isAre(rest)} not in cdkd's CFn schema snapshot and unchanged ` +
         `since this resource was deployed on the SDK route, so it stays there and cdkd ` +
         `does not send ${rest.length === 1 ? 'it' : 'them'}. ` +
-        `Changing ${rest.length === 1 ? 'it' : 'one'} routes the resource via Cloud Control ` +
-        `API, which applies a property AWS published since the snapshot and rejects a ` +
-        `misspelled one, as CloudFormation does.`
+        (CFN_IGNORED_UNDECLARED_TYPES.has(resourceType)
+          ? `Changing ${rest.length === 1 ? 'it' : 'one'} re-checks the type's live ` +
+            `CloudFormation registry schema: a property AWS published since the snapshot ` +
+            `routes the resource via Cloud Control API, and any other key stays here, as ` +
+            `CloudFormation ignores it on this type.`
+          : `Changing ${rest.length === 1 ? 'it' : 'one'} routes the resource via Cloud Control ` +
+            `API, which applies a property AWS published since the snapshot and rejects a ` +
+            `misspelled one, as CloudFormation does.`)
     );
   }
   if (undecided.length > 0) {
@@ -438,7 +463,7 @@ export function reportUnrecognizedProperties(
     `${logicalId} (${resourceType}): ${unrecognized.length === 1 ? 'a property' : 'properties'} ` +
       // Only the undecided bucket can still reach AWS; any other bucket present
       // makes the definite claim true for at least one named property.
-      `${readOnly.length + rest.length > 0 ? 'will NOT' : 'may not'} reach AWS — the deploy ` +
+      `${readOnly.length + ignored.length + rest.length > 0 ? 'will NOT' : 'may not'} reach AWS — the deploy ` +
       `will still report success. ${sentences.join(' ')} ` +
       `If the drop is intended — an addPropertyOverride escape hatch — silence this via ` +
       `--prefer-sdk-route ${overrideHint}.`

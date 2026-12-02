@@ -163,3 +163,16 @@ export const CFN_ACCEPTED_UNDECLARED: ReadonlyMap<string, ReadonlySet<string>> =
   ['AWS::ApiGatewayV2::Stage', new Set(['AccessPolicyId'])],
   ['AWS::Route53::RecordSet', new Set(['GeoProximityLocation'])],
 ]);
+
+/**
+ * Types on which CloudFormation was MEASURED to IGNORE an undeclared top-level
+ * property (us-east-1, 2026-12-02, #7573 / #7587): a CREATE change set with a
+ * bogus key reached CREATE_COMPLETE and an UPDATE adding it UPDATE_COMPLETE,
+ * the key unapplied (an event names it `extraneous`). Cloud Control refuses
+ * the same key, so `cfn-ignored-properties.ts` keeps such a key off the Cloud
+ * Control route once the live registry schema confirms the type lacks it.
+ */
+export const CFN_IGNORED_UNDECLARED_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EC2::SecurityGroup',
+  'AWS::Logs::LogGroup',
+]);
