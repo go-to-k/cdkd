@@ -29,6 +29,12 @@ provider's `update()` must omit attributes so the cached value survives.
    same update moves the user and a group from `/` to `/cdkd-moved/` (#3723:
    `Path` is mutable in place, and cdkd used to drop it); assert IAM holds the
    new path and state records the moved principals' ARNs.
+   **2c** (`CDKD_TEST_REMOVAL=true`, go-to-k/cdkd#7538) — `Path` removed from
+   both (absent in the synthesized template), beside a companion tag / inline
+   policy; both stay at `/cdkd-moved/` in place, as CloudFormation keeps them,
+   and drift reports neither. **2d** (`CDKD_TEST_PATH_ROLLBACK=true`) —
+   `/cdkd-rollback/` declared beside a queue SQS refuses; the rollback puts
+   both back at `/cdkd-moved/` from the restored record's observed snapshot.
 3. **destroy** — assert the user (with its key), the group, the secret, and
    the state file are gone.
 
