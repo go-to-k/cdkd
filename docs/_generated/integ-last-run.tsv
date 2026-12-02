@@ -511,7 +511,7 @@ rollback-replacement-retain	2026-12-02T02:44:27Z	PASS	110	verify.sh	rc ok, orph 
 rollback-replay-cc-generated-name	2026-12-02T02:44:27Z	PASS	186	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
-rollback-skip-delete-first	2026-12-02T04:08:36Z	PASS	235	verify.sh	#7567 premise: new copy retained (DeletionPolicy Retain) -> skip kept; own bucket us-east-1; destroy 0 err, 0 orph
+rollback-skip-delete-first	2026-12-02T04:14:33Z	PASS	220	verify.sh	#7567 premise: new copy retained (DeletionPolicy Retain) -> skip kept; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-sqs-cooldown	2026-11-29T11:35:04Z	PASS	159	verify.sh	rc ok, orph clean; #7208 full sweep
 route53	2026-11-29T10:05:19Z	PASS	538	verify.sh	rc ok, orph clean; #7208 full sweep
 route53-drift-import	2026-11-29T12:33:53Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep

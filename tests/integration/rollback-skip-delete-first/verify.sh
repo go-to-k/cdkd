@@ -29,7 +29,6 @@
 # ~1.4 s under a NEW ARN and reaches `active` 107-122 s later; a provisioning
 # load balancer can be deleted, and is not found by ARN right after.
 #
-# Phases:
 # Premise history (go-to-k/cdkd#7567): the fixture was written (#7343) when
 # every failed delete-first replacement was skipped. #7349 (64d3206fb) made
 # the rollback re-create the deleted old resource instead, so without the
@@ -38,6 +37,7 @@
 # still reach that skips; the re-create itself is pinned by
 # `replace-delete-first-failed-rollback`.
 #
+# Phases:
 #   1. Deploy the internal ALB (and its public-subnet VPC). Record its ARN.
 #   2. Deploy the internet-facing ALB (DeletionPolicy Retain, UpdateReplacePolicy
 #      Delete) with --replace and a 30 s per-type --resource-timeout. MUST
@@ -455,6 +455,8 @@ echo "[verify] phase 3 ok: the rollback replayed the skip, exited 2, cleared the
 # ---------------------------------------------------------------------------
 echo "[verify] phase 4: delete the retained ${NEW_ARN##*/}, wait for ${LB_NAME}'s interfaces to leave the subnets, then destroy"
 reap_lb
+assert_gone "phase 4: the retained ${NEW_ARN##*/} survived its delete" \
+  aws elbv2 describe-load-balancers --names "${LB_NAME}" --region "${REGION}"
 wait_lb_enis_released 900 \
   || { echo "[verify] FAIL: phase 4: the deleted ALBs' network interfaces are still in the subnets (or unreadable)" >&2; exit 1; }
 env -u CDKD_TEST_UPDATE ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
