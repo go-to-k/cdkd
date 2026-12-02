@@ -79,7 +79,7 @@ API_NAME="cdkd-stage-props-api"
 STAGE_NAME="live"
 LOG_GROUP_NAME="cdkd-stage-props-logs"
 CERT_DESCRIPTION="cdkd-stage-props-cert"
-CERT2_DESCRIPTION="cdkd-stage-props-cert-2"
+# A prefix: the unnamed stage's certificate is "${CERT_DESCRIPTION}-2" (#7538).
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -102,7 +102,7 @@ cleanup() {
   fi
 
   for cert_id in $(aws apigateway get-client-certificates --region "${REGION}" \
-    --query "items[?description=='${CERT_DESCRIPTION}' || description=='${CERT2_DESCRIPTION}'].clientCertificateId" --output text 2>/dev/null); do
+    --query "items[?starts_with(description, '${CERT_DESCRIPTION}')].clientCertificateId" --output text 2>/dev/null); do
     aws apigateway delete-client-certificate --region "${REGION}" \
       --client-certificate-id "${cert_id}" >/dev/null 2>&1
   done
@@ -394,7 +394,7 @@ if [ "${API_LEFT}" != "0" ]; then
   exit 1
 fi
 CERT_LEFT="$(aws apigateway get-client-certificates --region "${REGION}" \
-  --query "length(items[?description=='${CERT_DESCRIPTION}' || description=='${CERT2_DESCRIPTION}'])" --output text)"
+  --query "length(items[?starts_with(description, '${CERT_DESCRIPTION}')])" --output text)"
 if [ "${CERT_LEFT}" != "0" ]; then
   echo "FAIL: client certificate still present after destroy (count=${CERT_LEFT})" >&2
   exit 1
