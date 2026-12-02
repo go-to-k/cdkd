@@ -582,6 +582,16 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     // THIS write's value scan rewrote into a secret reference or the mask is
     // the evidence the key held a secret.
     for (const coordinate of maskedStringLeaves(priorProperties, () => true)) {
+      // A top-level key the template still sets unchanged removed nothing:
+      // skipped before the list pairing below walks it (a large keyed list).
+      const top = coordinate[0];
+      if (
+        typeof top === 'string' &&
+        Object.hasOwn(properties, top) &&
+        JSON.stringify(properties[top]) === JSON.stringify(priorProperties[top])
+      ) {
+        continue;
+      }
       const removal = removedKeyOf(coordinate, priorProperties, properties);
       if (removal === undefined) continue;
       const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);

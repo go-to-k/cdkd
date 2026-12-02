@@ -212,6 +212,20 @@ describe('a secret at a removed key is never persisted from a readback (go-to-k/
     expect(cases).toBe(pairs.length * 4);
   }, 120_000);
 
+  it('a key that read a NoEcho parameter, masked by the value scan, is named from a template bag spelling only the Ref', () => {
+    // The automatic rollback of a deploy that ADDED it: the template bag holds
+    // `{ Ref: <NoEcho parameter> }`, the bag the mask-only needle masked.
+    const out = maskOffTemplateEchoes({
+      bag: { Fixture7602: 'kept-7602', Description: '***' },
+      readback: { Fixture7602: 'kept-7602', Description: PLAINTEXT },
+      properties: { Fixture7602: 'kept-7602' },
+      physicalId: 'phys-7602',
+      prior: [{ properties: { Fixture7602: 'kept-7602', Description: { Ref: 'SecretParam' } } }],
+    });
+    expect(JSON.stringify(out.bag)).not.toContain(PLAINTEXT);
+    expect(out.leaves).toEqual([['Description']]);
+  });
+
   describe('the rollback observed refresh after a revert to a record lacking the key', () => {
     const restored: ResourceState = {
       physicalId: 'phys-7602',
