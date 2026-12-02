@@ -46,6 +46,12 @@ import type { Construct } from 'constructs';
  *   still references, so cdkd detaches both before the deletes
  *   (go-to-k/cdkd#7538; CloudFormation leaves both live outside the stack).
  *
+ * - Phase 2e (CDKD_TEST_CERT_REMOVAL=true, with all of the above): the
+ *   `ClientCert` resource leaves the stack while the stage still holds it
+ *   (its reference was removed, and kept, in phase 2). The certificate's
+ *   delete is refused while the stage references it; cdkd detaches the stage
+ *   and deletes again (go-to-k/cdkd#7538).
+ *
  * go-to-k/cdkd#7366: a second stage, `UnnamedStage`, declares no StageName.
  * CloudFormation generates one; cdkd refused the create before the fix.
  */
@@ -56,6 +62,7 @@ export class ApigwStagePropsStack extends cdk.Stack {
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
     const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
     const referentsGone = isRemoval && process.env.CDKD_TEST_REFERENT_REMOVAL === 'true';
+    const certGone = referentsGone && process.env.CDKD_TEST_CERT_REMOVAL === 'true';
 
     const api = new apigateway.CfnRestApi(this, 'Api', {
       name: 'cdkd-stage-props-api',
@@ -79,7 +86,11 @@ export class ApigwStagePropsStack extends cdk.Stack {
     });
     deployment.addDependency(method);
 
-    const clientCert = new apigateway.CfnClientCertificate(this, 'ClientCert', {
+    // Phase 2e (go-to-k/cdkd#7538): the certificate the stage still holds,
+    // kept since phase 2 removed the reference, leaves the stack.
+    const clientCert = certGone
+      ? undefined
+      : new apigateway.CfnClientCertificate(this, 'ClientCert', {
       description: 'cdkd-stage-props-cert',
     });
 
@@ -141,7 +152,7 @@ export class ApigwStagePropsStack extends cdk.Stack {
               destinationArn: accessLogArn,
               format: '{"requestId":"$context.requestId","status":"$context.status"}',
             },
-            clientCertificateId: clientCert.ref,
+            clientCertificateId: clientCert!.ref,
             tracingEnabled: true,
             description: 'cdkd-7538-stage-description',
           }),
@@ -150,7 +161,7 @@ export class ApigwStagePropsStack extends cdk.Stack {
     stage.addDependency(account);
     // #7538: the removed ClientCertificateId stays attached, so the stage
     // must go before the certificate on destroy (no Ref orders it any more).
-    stage.addDependency(clientCert);
+    if (clientCert) stage.addDependency(clientCert);
 
     // go-to-k/cdkd#7366: a stage WITHOUT a name, on the same deployment.
     // go-to-k/cdkd#7538: the unnamed stage's own certificate and canary

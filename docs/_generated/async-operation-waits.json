@@ -122,6 +122,7 @@
         }
       ],
       "files": [
+        "src/provisioning/providers/apigateway/stage-referent-detach.ts",
         "src/provisioning/providers/apigateway/stage.ts"
       ],
       "units": [

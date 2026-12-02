@@ -24,6 +24,11 @@
 #      CanarySetting with the canary's Deployment, in one deploy. cdkd detaches
 #      both before deleting them (#7538): the deploy succeeds, both referents
 #      are gone, the stage holds neither.
+#   2e. CERT REMOVAL (CDKD_TEST_CERT_REMOVAL=true too): the certificate the
+#      main stage kept since phase 2 leaves the stack. Its delete is refused
+#      while the stage references it; cdkd detaches the stage and deletes
+#      again (#7538): the deploy succeeds, the certificate is gone, the stage
+#      holds none.
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
@@ -345,6 +350,26 @@ assert_gone "issue #7538 — certificate ${UNNAMED_CERT} still exists after its 
 assert_gone "issue #7538 — canary deployment ${UNNAMED_CANARY_DEP} still exists after its removal" \
   aws apigateway get-deployment --region "${REGION}" --rest-api-id "${API_ID}" --deployment-id "${UNNAMED_CANARY_DEP}"
 echo "    unnamed stage detached; its certificate and canary deployment deleted (issue #7538)"
+
+# --- Phase 2e: the kept certificate's resource removed later (#7538) ----------
+# The stage's template dropped ClientCertificateId in phase 2 and the stage
+# kept it (asserted there). Before the delete-side detach this deploy failed
+# in cleanup: "Cannot delete client certificate ... is referenced in stage".
+echo "==> Phase 2e: re-deploy removing the client certificate the main stage still holds"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true CDKD_TEST_CERT_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+MAIN_CERT_P2E="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name "${STAGE_NAME}" | jq -r '.clientCertificateId // ""')"
+if [ -n "${MAIN_CERT_P2E}" ]; then
+  echo "FAIL: issue #7538 — stage ${STAGE_NAME} still holds certificate '${MAIN_CERT_P2E}' after the certificate left the stack" >&2
+  exit 1
+fi
+assert_gone "issue #7538 — certificate ${CERT_ID_LIVE} still exists after its removal" \
+  aws apigateway get-client-certificate --region "${REGION}" --client-certificate-id "${CERT_ID_LIVE}"
+echo "    stage ${STAGE_NAME} detached; its kept certificate deleted (issue #7538)"
+echo "==> Phase 2e: drift read-back (expect no drift)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    drift clean after the certificate removal"
 
 # --- Phase 2b: out-of-band change to fields the readback now returns (#6696) --
 # Before #6696 the Method readback never returned ApiKeyRequired and the Stage
