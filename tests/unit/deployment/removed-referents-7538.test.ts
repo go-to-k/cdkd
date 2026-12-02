@@ -45,3 +45,24 @@ describe('removedReferentsContext (go-to-k/cdkd#7538)', () => {
     ).toEqual({});
   });
 });
+
+describe('StackRecordsView.recordObservedDropped (go-to-k/cdkd#7538)', () => {
+  it('only drops the key: every value left is the record\'s own, and no bag appears', () => {
+    const secretish = { Format: '***' };
+    const records: Record<string, ResourceState> = {
+      Stage: {
+        ...record('AWS::ApiGateway::Stage', 'live'),
+        observedProperties: { ClientCertificateId: 'cert-1', AccessLogSetting: secretish },
+      } as ResourceState,
+      Bare: record('AWS::ApiGateway::Stage', 's2'),
+    };
+    const view = deployStackRecordsView(records, { ...records }, new Set());
+    expect(view.recordObservedDropped?.('Stage', 'ClientCertificateId')).toBe(true);
+    expect(records['Stage']!.observedProperties).toEqual({ AccessLogSetting: secretish });
+    expect(records['Stage']!.observedProperties!['AccessLogSetting']).toBe(secretish);
+    expect(view.recordObservedDropped?.('Bare', 'ClientCertificateId')).toBe(true);
+    expect(records['Bare']!.observedProperties).toBeUndefined();
+    expect(view.recordObservedDropped?.('Missing', 'ClientCertificateId')).toBe(false);
+    expect(Object.keys(records)).toEqual(['Stage', 'Bare']);
+  });
+});

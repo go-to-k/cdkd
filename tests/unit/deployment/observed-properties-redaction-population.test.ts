@@ -196,6 +196,14 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'and its table-driven twin (go-to-k/cdkd#6610), which drops or empties a member list; ' +
       "the record persists through the same engine choke point.",
   },
+  'src/deployment/stack-records-scope.ts': {
+    sites: 1,
+    why:
+      '`observedDropper` (`StackRecordsView.recordObservedDropped`, go-to-k/cdkd#7538) — a `:`-form ' +
+      "WRITE of the record's own bag minus one key, after a delete detached the value AWS held " +
+      'there (a stage\'s kept client certificate): it adds no leaf, and the record persists ' +
+      'through the engine choke point. Drop-only is pinned in removed-referents-7538.test.ts.',
+  },
   'src/cli/commands/drift/accept.ts': {
     sites: 1,
     why:
@@ -397,9 +405,10 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#7154's observed twin positioning added one: 24 across 17.
     // go-to-k/cdkd#7167's stored reference put-back added one: 25 across 18.
     // go-to-k/cdkd#7292's revision-reader copy of a stored bag added one: 27 across 20.
+    // go-to-k/cdkd#7538's observed-key drop after a detach added one: 28 across 21.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(27);
-    expect(Object.keys(EXPECTED)).toHaveLength(20);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(28);
+    expect(Object.keys(EXPECTED)).toHaveLength(21);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {
