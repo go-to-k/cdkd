@@ -250,11 +250,11 @@ LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rbsdf.XXXXXX")"
 # The retained new copy holds the fixture's name, internet-facing.
 assert_new_copy_live() { # usage: assert_new_copy_live <phase>
   local live
-  live="$(aws elbv2 describe-load-balancers --names "${LB_NAME}" --region "${REGION}" \
-    --query 'LoadBalancers[0].[LoadBalancerArn,Scheme]' --output text)" || {
+  if ! live="$(aws elbv2 describe-load-balancers --names "${LB_NAME}" --region "${REGION}" \
+    --query 'LoadBalancers[0].[LoadBalancerArn,Scheme]' --output text)"; then
     echo "[verify] FAIL: $1: could not read ${LB_NAME} — the retained new copy is gone" >&2
     exit 1
-  }
+  fi
   if [ "${live}" != "${NEW_ARN}	internet-facing" ]; then
     echo "[verify] FAIL: $1: ${LB_NAME} reads '${live}', expected the retained '${NEW_ARN}<TAB>internet-facing'" >&2
     exit 1
