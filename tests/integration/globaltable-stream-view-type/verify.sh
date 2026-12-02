@@ -253,7 +253,7 @@ SYNTH_DIR="${LOG_DIR}/synth-removals"
 CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" synth --region "${REGION}" \
   --output "${SYNTH_DIR}" >/dev/null
 REMOVAL_HAS="$(jq -c '[.Resources | to_entries[] | select(.key | startswith("RemovalTable7538")) | .value.Properties
-  | has("BillingMode", "StreamSpecification", "WriteProvisionedThroughputSettings")]' \
+  | [has("BillingMode"), has("StreamSpecification"), has("WriteProvisionedThroughputSettings")]]' \
   "${SYNTH_DIR}/${STACK}.template.json")"
 [ "${REMOVAL_HAS}" = "[[false,false,true]]" ] ||
   { echo "FAIL: Phase 2e premise: the removal template reads ${REMOVAL_HAS} (BillingMode, StreamSpecification, WriteProvisionedThroughputSettings), expected [[false,false,true]]" >&2; exit 1; }
