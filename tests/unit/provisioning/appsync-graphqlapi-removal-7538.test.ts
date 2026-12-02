@@ -277,28 +277,26 @@ describe('AppSync GraphQLApi removals (#7538)', () => {
       expect(warned()).toContain('no single usable one is recorded');
     });
 
-    it('takes the recorded entry at the same index when two share its type', async () => {
-      const twoIssuers = [
-        { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://a' } },
-        { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://b' } },
+    it('never takes the same-index entry either when two share its type', async () => {
+      // The forward change inserted issuer X at index 0; the revert keeps only
+      // issuer Y, whose block is missing. Index 0 matching must not trust X.
+      const recorded = [
+        { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://x' } },
+        { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://y' } },
       ];
-      await provider.update(
+      const result = await provider.update(
         'L',
         'api-1',
         TYPE,
-        {
-          ...base,
-          AdditionalAuthenticationProviders: [
-            twoIssuers[0],
-            { AuthenticationType: 'OPENID_CONNECT' },
-          ],
-        },
-        { ...base, AdditionalAuthenticationProviders: twoIssuers },
+        { ...base, AdditionalAuthenticationProviders: [{ AuthenticationType: 'OPENID_CONNECT' }] },
+        { ...base, AdditionalAuthenticationProviders: recorded },
         { replayingState: true }
       );
-      expect(sentInput().additionalAuthenticationProviders?.[1]?.openIDConnectConfig?.issuer).toBe(
-        'https://b'
+      expect(result.effectiveProperties).toBeUndefined();
+      expect(sentInput().additionalAuthenticationProviders?.[0]).not.toHaveProperty(
+        'openIDConnectConfig'
       );
+      expect(warned()).toContain('no single usable one is recorded');
     });
 
     it('sends the entry as is when no recorded entry of its type is usable', async () => {
