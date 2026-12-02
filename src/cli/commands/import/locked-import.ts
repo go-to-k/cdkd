@@ -36,7 +36,7 @@ import { captureObservedForImportedResources } from './observed-capture.js';
 import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
 import { resolveImportedProperties } from './resolve-properties.js';
-import { refuseImportMissingRequired } from './required-properties.js';
+import { refuseImportPropertyViolations } from './required-properties.js';
 import {
   planDeployedOnlyResources,
   settleDeployedOnly,
@@ -363,8 +363,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       const removed = deployedOnlyResource.get(logicalId);
       return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;
     });
-  // go-to-k/cdkd#7580: before the dispatch reads AWS (`required-properties.ts`).
-  refuseImportMissingRequired(
+  // go-to-k/cdkd#7580 / #7590: before the dispatch reads AWS (`required-properties.ts`).
+  await refuseImportPropertyViolations(
     dispatchResources.filter((r) => !selectiveMode || overrides.has(r.logicalId)),
     undefined,
     'nothing was imported and cdkd state was not written'
@@ -732,10 +732,10 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   );
   // Read now: `stackState` is replaced by a copy below (go-to-k/cdkd#7449).
   const rootConditionVerdicts = importConditionVerdictsOf(stackState);
-  // go-to-k/cdkd#7580: an `Fn::If` the resolution's conditions select
-  // `AWS::NoValue` for, on the definitions this run records.
+  // go-to-k/cdkd#7580 / #7590: an `Fn::If` the resolution's conditions
+  // decide, on the definitions this run records.
   const rebuiltIds = rebuiltLogicalIdsFrom(rows, recordTemplate);
-  refuseImportMissingRequired(
+  await refuseImportPropertyViolations(
     [...rebuiltIds].map((logicalId) => ({
       logicalId,
       resource: recordTemplate.Resources[logicalId]!,

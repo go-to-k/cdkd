@@ -123,6 +123,18 @@ export class ImportAutoModeStack extends cdk.Stack {
       );
     }
 
+    // go-to-k/cdkd#7590: synthesized only under `-c cdkdImportUndeclaredKey=1`,
+    // by the refusal phase of verify.sh, never deployed: the adopted policy
+    // declaring a top-level property `AWS::IAM::ManagedPolicy` does not have,
+    // which CloudFormation refuses (`Unsupported property`) and `cdkd import`
+    // must refuse before reading AWS.
+    if (String(this.node.tryGetContext('cdkdImportUndeclaredKey')) === '1') {
+      (policy.node.defaultChild as iam.CfnManagedPolicy).addPropertyOverride(
+        'CdkdBogus7590',
+        'x'
+      );
+    }
+
     new cdk.CfnOutput(this, 'TableName', {
       value: table.ref,
       description:
