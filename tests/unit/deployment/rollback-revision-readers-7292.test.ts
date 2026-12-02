@@ -18,9 +18,8 @@ import {
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import { planRollback } from '../../../src/deployment/rollback-executor/plan.js';
+import { planRollback, replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import {
-  orderAfterRevisionReverts,
   outputsAfterRevisionMoves,
   movedOutputs,
   noteRevisionMove,
@@ -105,6 +104,25 @@ const state = (type = JD): Record<string, ResourceState> => ({
   Pol: rec('pol', POLICY, policyProps(FWD), ['Jd']),
   Param: rec('/hunt/jd-arn', PARAM, paramProps(FWD, 'two'), ['Jd']),
 });
+
+/**
+ * go-to-k/cdkd#7556: the replay order of a step-1 list (reverse completion
+ * order, what `orderAfterRevisionReverts` received before the one replay
+ * order replaced it). An op with no record in `s` gets one the deploy
+ * changed in place, so it reverts.
+ */
+const stepOrder = (stepOne: CompletedOperation[], s: Record<string, ResourceState>): string[] => {
+  const records = { ...s };
+  for (const o of stepOne) {
+    if (Object.hasOwn(records, o.logicalId)) continue;
+    records[o.logicalId] = {
+      ...o.previousState!,
+      physicalId: o.physicalId!,
+      properties: { ...o.previousState!.properties, Deployed: true },
+    };
+  }
+  return planRollback([...stepOne].reverse(), records).map((item) => item.op.logicalId);
+};
 
 describe('rollback of a job definition revision and its readers (#7292)', () => {
   let calls: string[];
@@ -250,10 +268,9 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     expect(policyResource(sent['Pol'])).toBe(PRE);
   });
 
-  it('does not move an op that depends on the job definition but holds none of its revisions', () => {
+  it('reverts an op depending on the job definition after it, whether or not it holds a revision (#7556)', () => {
     const tagOp = op('Tag', PARAM, rec('/hunt/tag', PARAM, { Value: 'plain' }, ['Jd']));
-    const ordered = orderAfterRevisionReverts([tagOp, jdOp()], state());
-    expect(ordered.map((o) => o.logicalId)).toEqual(['Tag', 'Jd']);
+    expect(stepOrder([tagOp, jdOp()], state())).toEqual(['Jd', 'Tag']);
   });
 
   it('keeps the old value when the job definition revert fails', async () => {
@@ -276,19 +293,13 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
     expect(lines[0]).toContain('cdkd deploy');
   });
 
-  it('keeps a reader in place behind an op that depends on it', async () => {
-    // Completion order: Jd, Param, then a resource reading Param.
+  it('reverts a reader after the job definition and the op reading the reader after it (#7556)', async () => {
+    // Before #7556, a reader read by an op between it and the job definition
+    // kept its slot, and the stale revision.
     const userOp = op('User', PARAM, rec('/hunt/user', PARAM, { Value: 'a' }, ['Param']));
     const s = { ...state(), User: rec('/hunt/user', PARAM, { Value: 'b' }, ['Param']) };
-    const ordered = orderAfterRevisionReverts([userOp, paramOp(), jdOp()], s);
-    // Nothing between Param and the job definition reads Param: it moves.
-    expect(ordered.map((o) => o.logicalId)).toEqual(['User', 'Jd', 'Param']);
-    // Param is read by an op between it and the job definition: it keeps its slot.
-    const blocked = orderAfterRevisionReverts(
-      [paramOp(), op('User', PARAM, rec('/hunt/user', PARAM, { Value: 'a' }, ['Param'])), jdOp()],
-      s
-    );
-    expect(blocked.map((o) => o.logicalId)).toEqual(['Param', 'User', 'Jd']);
+    expect(stepOrder([userOp, paramOp(), jdOp()], s)).toEqual(['Jd', 'Param', 'User']);
+    expect(stepOrder([paramOp(), userOp, jdOp()], s)).toEqual(['Jd', 'Param', 'User']);
   });
 
   it('resumes after the job definition was already reverted (cdkd rollback re-run)', async () => {
@@ -383,7 +394,6 @@ describe('rollback of a job definition revision and its readers (#7292)', () => 
 
 describe('revision ordering limits (#7292)', () => {
   const s = state();
-  const ids = (ops: CompletedOperation[]): string[] => ops.map((o) => o.logicalId);
   const reader = (deps: string[]): CompletedOperation =>
     op('R', PARAM, rec('/r', PARAM, { Value: PRE }, deps));
   const other = (id: string, type = PARAM, deps: string[] = []): CompletedOperation =>
@@ -392,60 +402,54 @@ describe('revision ordering limits (#7292)', () => {
   it('moves a reader past an in-place dependency of its own (a state machine and its function)', () => {
     const sm = op('Sm', SFN, rec('sm', SFN, { DefinitionString: `{"jd":"${PRE}"}` }, ['Jd', 'F']));
     const fn = other('F', 'AWS::Lambda::Function');
-    expect(ids(orderAfterRevisionReverts([sm, fn, jdOp()], s))).toEqual(['F', 'Jd', 'Sm']);
+    expect(stepOrder([sm, fn, jdOp()], s)).toEqual(['F', 'Jd', 'Sm']);
   });
 
-  it('never moves a reader past a replacement it depends on itself', () => {
+  it('moves a reader past a replacement it names: its old copy first, its new copy deleted after (#7556)', () => {
     const replaced = op('K', PARAM, rec('/k-old', PARAM, { Value: 'x' }), '/k-new');
-    expect(ids(orderAfterRevisionReverts([reader(['Jd', 'K']), replaced, jdOp()], s))).toEqual([
-      'R',
-      'K',
-      'Jd',
-    ]);
-    // Only the current record naming the dependency counts too.
-    const current = { ...s, R: rec('/r', PARAM, { Value: FWD }, ['Jd', 'K']) };
-    expect(ids(orderAfterRevisionReverts([reader(['Jd']), replaced, jdOp()], current))).toEqual([
-      'R',
-      'K',
-      'Jd',
-    ]);
+    const both = { ...s, R: rec('/r', PARAM, { Value: FWD }, ['Jd', 'K']) };
+    const steps = replaySteps(
+      [jdOp(), replaced, reader(['Jd', 'K'])],
+      { ...both, K: rec('/k-new', PARAM, { Value: 'x' }) }
+    ).map((step) => `${step.op.logicalId}:${step.part}`);
+    expect(steps).toEqual(['K:recreate', 'Jd:all', 'R:all', 'K:delete-new']);
+    // Only the current record naming it: the reader still leaves the new copy first.
+    const current = replaySteps(
+      [jdOp(), replaced, reader(['Jd'])],
+      { ...both, K: rec('/k-new', PARAM, { Value: 'x' }) }
+    ).map((step) => `${step.op.logicalId}:${step.part}`);
+    expect(current.indexOf('R:all')).toBeGreaterThan(current.indexOf('Jd:all'));
+    expect(current.at(-1)).toMatch(/^K:(all|delete-new)$/);
   });
 
   it('never moves a reader past a standalone inline policy', () => {
     const rolePolicy = other('Rp', 'AWS::IAM::RolePolicy');
-    expect(ids(orderAfterRevisionReverts([reader(['Jd']), rolePolicy, jdOp()], s))).toEqual([
+    expect(stepOrder([reader(['Jd']), rolePolicy, jdOp()], s)).toEqual([
       'R',
       'Rp',
       'Jd',
     ]);
   });
 
-  it("never moves a reader past an op whose CURRENT record depends on it", () => {
+  it('moves a reader after the job definition past an op whose CURRENT record depends on it (#7556)', () => {
+    // An in-place revert deletes nothing U names, so U's current record holds
+    // the reader nowhere; before #7556 it kept the reader on the stale revision.
     const withUser = { ...s, U: rec('/U', PARAM, { Value: 'x' }, ['R']) };
-    expect(ids(orderAfterRevisionReverts([reader(['Jd']), other('U'), jdOp()], withUser))).toEqual([
-      'R',
-      'U',
-      'Jd',
-    ]);
-    // Without that edge it moves.
-    expect(ids(orderAfterRevisionReverts([reader(['Jd']), other('U'), jdOp()], s))).toEqual([
-      'U',
-      'Jd',
-      'R',
-    ]);
+    expect(stepOrder([reader(['Jd']), other('U'), jdOp()], withUser)).toEqual(['Jd', 'R', 'U']);
+    expect(stepOrder([reader(['Jd']), other('U'), jdOp()], s)).toEqual(['Jd', 'R', 'U']);
   });
 
-  it('keeps an upstream that is itself a reader behind its own reader', () => {
+  it('orders a chain of revision readers by their dependencies (#7556)', () => {
     const J1_PRE = 'arn:aws:batch:us-east-1:123456789012:job-definition/one:1';
     const j1 = op('J1', JD, rec('one', JD, jdProps('a'), [], { JobDefinitionArn: J1_PRE }));
-    // J2 reads J1's revision; R reads J2's: J2 may not move past R.
+    // J2 reads J1's revision; R reads J2's. Before #7556 J2 stayed behind R.
     const j2 = op(
       'J2',
       JD,
       rec('hunt-jd', JD, { ...jdProps('b'), Parent: J1_PRE }, ['J1'], { JobDefinitionArn: PRE })
     );
     const r = op('R', PARAM, rec('/r', PARAM, { Value: PRE }, ['J2']));
-    expect(ids(orderAfterRevisionReverts([j2, r, j1], s))).toEqual(['J2', 'R', 'J1']);
+    expect(stepOrder([j2, r, j1], s)).toEqual(['J1', 'J2', 'R']);
   });
 });
 
@@ -523,10 +527,6 @@ describe('revision helpers (#7292)', () => {
       // Nor does a reader's masked leaf move.
       const reader = op('P', PARAM, rec('/p', PARAM, { Value: masked, Secret: '***' }, ['Jd']));
       expect(withRevisionReaderProperties(reader, found)).toBe(reader);
-      expect(orderAfterRevisionReverts([reader, masks], {}).map((o) => o.logicalId)).toEqual([
-        'P',
-        'Jd',
-      ]);
     }
   });
 

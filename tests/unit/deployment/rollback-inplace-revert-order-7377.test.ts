@@ -13,13 +13,7 @@ import {
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import {
-  orderDeleteFirstAfterDependencies,
-  orderInPlaceRevertsAfterDependencies,
-  planRollback,
-} from '../../../src/deployment/rollback-executor/plan.js';
-import { blocksMove } from '../../../src/deployment/rollback-executor/revision-readers.js';
-import { opReach } from '../../../src/deployment/rollback-executor/plan/op-reach.js';
+import { planRollback, replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -78,6 +72,19 @@ const state = (): Record<string, ResourceState> => ({
   Esm: rec('uuid', ESM, { FunctionName: 'fn' }, ['Dlq', 'Fn']),
 });
 
+/**
+ * go-to-k/cdkd#7556: the replay order of a step-1 list (reverse completion
+ * order, what `orderInPlaceRevertsAfterDependencies` received before the one
+ * replay order replaced it).
+ */
+const stepOrder = (
+  stepOne: CompletedOperation[],
+  s: Record<string, ResourceState>,
+  orphans = new Set<string>()
+): string[] => planRollback([...stepOne].reverse(), s, orphans).map((item) => item.op.logicalId);
+const stepParts = (stepOne: CompletedOperation[], s: Record<string, ResourceState>): string[] =>
+  replaySteps([...stepOne].reverse(), s).map((step) => `${step.op.logicalId}:${step.part}`);
+
 describe('an in-place revert runs after the in-place reverts it depends on (#7377)', () => {
   let calls: string[];
   let canSend: boolean;
@@ -135,9 +142,11 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
     expect(order).toEqual(['Policy', 'Esm']);
   });
 
-  it('does not walk through an op that is not an in-place revert', () => {
-    // The function was REPLACED: its reversal deletes the new copy the mapping
-    // names, so the mapping must move off it first; the walk stops there.
+  it('orders through a replaced op: its old copy after what it reads, its new copy deleted last (#7556)', () => {
+    // The function was REPLACED: its old copy is re-created after the policy
+    // it reads and before the mapping naming it; the mapping moves off the
+    // new copy before that copy is deleted. Before #7556 the walk stopped at
+    // the function and the mapping reverted before the policy.
     const fnReplaced: CompletedOperation = {
       logicalId: 'Fn',
       changeType: 'UPDATE',
@@ -150,11 +159,7 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
     };
     const s = { ...state(), Fn: rec('fn2', FUNCTION, {}, ['Policy']) };
     const reversed = [esmOp(), fnReplaced, policyOp()];
-    expect(orderInPlaceRevertsAfterDependencies(reversed, s).map((o) => o.logicalId)).toEqual([
-      'Esm',
-      'Fn',
-      'Policy',
-    ]);
+    expect(stepParts(reversed, s)).toEqual(['Policy:all', 'Fn:recreate', 'Esm:all', 'Fn:delete-new']);
   });
 
   it('takes along an in-place revert in between that depends on the moved one', () => {
@@ -169,14 +174,10 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
     };
     const s = { ...state(), Other: rec('other', QUEUE, { v: 'new' }, ['Esm']) };
     const reversed = [esmOp(), other, policyOp()];
-    expect(orderInPlaceRevertsAfterDependencies(reversed, s).map((o) => o.logicalId)).toEqual([
-      'Policy',
-      'Esm',
-      'Other',
-    ]);
+    expect(stepOrder(reversed, s)).toEqual(['Policy', 'Esm', 'Other']);
   });
 
-  it('never moves past another kind of op that depends on the moved one', () => {
+  it('re-creates a replaced op reading the moved one after it', () => {
     // Other was REPLACED and reads the mapping: it is a wall, not carried.
     const other: CompletedOperation = {
       ...policyOp(),
@@ -188,16 +189,10 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
     };
     const s = { ...state(), Other: rec('other2', QUEUE, {}, ['Esm']) };
     const reversed = [esmOp(), other, policyOp()];
-    // The mapping keeps its slot ahead of Other; the policy, which reads
-    // neither, goes ahead of the mapping instead (#7535).
-    expect(orderInPlaceRevertsAfterDependencies(reversed, s).map((o) => o.logicalId)).toEqual([
-      'Policy',
-      'Esm',
-      'Other',
-    ]);
+    expect(stepOrder(reversed, s)).toEqual(['Policy', 'Esm', 'Other']);
   });
 
-  it('never moves past a delete-first reversal that depends on it through an unchanged record', () => {
+  it('re-creates a delete-first reversal after what it reaches through an unchanged record', () => {
     // Review of #7377: X (in-place policy) depends on Y (in-place queue); an
     // unchanged function U reads X; schedule D is re-created delete-first and
     // reads U. Reverse completion [X, D, Y]: moving X after Y would re-create D
@@ -234,21 +229,13 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
       D: rec('d', 'AWS::Scheduler::Schedule', { G: 'g2' }, ['U']),
     };
     const reversed = [x, d, y];
-    // X keeps its slot ahead of D; Y, which reads neither, goes ahead of X
-    // instead (#7535), so D is re-created on X's OLD configuration.
-    expect(orderInPlaceRevertsAfterDependencies(reversed, s).map((o) => o.logicalId)).toEqual([
-      'Y',
-      'X',
-      'D',
-    ]);
-    // The same wall holds in #6423's reorder and the shared #7292 limit.
-    expect(orderDeleteFirstAfterDependencies(reversed, s)).toEqual(reversed);
-    expect(blocksMove([d, y], x, new Set(['Y']), opReach(reversed, s))).toBe(true);
+    // D is re-created on X's OLD configuration, X after Y.
+    expect(stepOrder(reversed, s)).toEqual(['Y', 'X', 'D']);
   });
 
-  it("#6423's reorder never moves a delete-first reversal past an op reading it through an unchanged record", () => {
-    // D (delete-first) waits for Z; W reads D through the unchanged V. Moved
-    // past W, W would be reverted to name the old D before it is re-created.
+  it('a delete-first reversal goes after its dependency and before an op reading it through an unchanged record (#7556 F4)', () => {
+    // D (delete-first) waits for Z; W reads D through the unchanged V. Before
+    // #7556 D kept its slot, re-created on Z's NEW configuration.
     const inPlaceOp = (id: string, deps: string[]): CompletedOperation => ({
       ...policyOp(),
       logicalId: id,
@@ -275,7 +262,7 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
       W: rec('W', QUEUE, { v: 'new' }, ['V']),
     };
     const reversed = [d, inPlaceOp('W', ['V']), inPlaceOp('Z', [])];
-    expect(orderDeleteFirstAfterDependencies(reversed, s)).toEqual(reversed);
+    expect(stepOrder(reversed, s)).toEqual(['Z', 'D', 'W']);
   });
 
   it('never moves past a standalone inline policy (#4821)', () => {
@@ -289,83 +276,13 @@ describe('an in-place revert runs after the in-place reverts it depends on (#737
     };
     const s = { ...state(), Inline: rec('inline', 'AWS::IAM::RolePolicy', {}) };
     const reversed = [esmOp(), inline, policyOp()];
-    expect(orderInPlaceRevertsAfterDependencies(reversed, s)).toEqual(reversed);
+    expect(stepOrder(reversed, s)).toEqual(['Esm', 'Inline', 'Policy']);
   });
 
   it('leaves an op an --orphan flag skips where it is', () => {
     const reversed = [esmOp(), policyOp()];
-    expect(
-      orderInPlaceRevertsAfterDependencies(reversed, state(), new Set(['Esm'])).map((o) => o.logicalId)
-    ).toEqual(['Esm', 'Policy']);
+    expect(stepOrder(reversed, state(), new Set(['Esm']))).toEqual(['Esm', 'Policy']);
   });
-});
-
-// The walls: with replacement ops mixed in, a pair one of which reaches the
-// other through unchanged records keeps its order whenever either is not an
-// in-place revert, and in-place pairs still settle dependencies-first where no
-// wall stands between them.
-describe('generated: walls hold with replacement ops mixed in (#7377)', () => {
-  function prng(seed: number): () => number {
-    let s = seed >>> 0;
-    return () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 2 ** 32;
-    };
-  }
-
-  for (let seed = 1; seed <= 200; seed++) {
-    it(`seed ${seed}`, () => {
-      const rand = prng(seed + 1000);
-      const n = 3 + Math.floor(rand() * 9);
-      const ids = Array.from({ length: n }, (_, i) => `R${i}`);
-      const deps = new Map<string, string[]>(
-        ids.map((id, i) => [id, ids.slice(0, i).filter(() => rand() < 0.35)])
-      );
-      const kind = new Map<string, 'none' | 'inplace' | 'replace'>(
-        ids.map((id) => {
-          const r = rand();
-          return [id, r < 0.35 ? 'none' : r < 0.75 ? 'inplace' : 'replace'];
-        })
-      );
-      const resources: Record<string, ResourceState> = {};
-      for (const id of ids) {
-        const live = kind.get(id) === 'replace' ? `${id}-new` : id;
-        resources[id] = rec(live, QUEUE, { v: 'new' }, deps.get(id)!);
-      }
-      const ops: CompletedOperation[] = ids
-        .filter((id) => kind.get(id) !== 'none')
-        .map((id) => ({
-          logicalId: id,
-          changeType: 'UPDATE',
-          resourceType: QUEUE,
-          provisionedBy: 'sdk',
-          physicalId: kind.get(id) === 'replace' ? `${id}-new` : id,
-          previousState: rec(id, QUEUE, { v: 'old' }, deps.get(id)!),
-          properties: { v: 'new' },
-          oldResourceRetained: false,
-        }));
-      // Any input order: an earlier pass may have reordered the list.
-      const input = [...ops].reverse();
-      if (seed % 2 === 0) {
-        for (let i = input.length - 1; i > 0; i--) {
-          const j = Math.floor(rand() * (i + 1));
-          [input[i], input[j]] = [input[j]!, input[i]!];
-        }
-      }
-      const out = orderInPlaceRevertsAfterDependencies(input, resources).map((o) => o.logicalId);
-      expect([...out].sort()).toEqual(ops.map((o) => o.logicalId).sort());
-
-      const reach = opReach(input, resources);
-      const before = (list: string[], a: string, b: string) => list.indexOf(a) < list.indexOf(b);
-      const inIds = input.map((o) => o.logicalId);
-      for (const a of inIds) {
-        for (const b of reach(a)) {
-          if (kind.get(a) === 'inplace' && kind.get(b) === 'inplace') continue;
-          expect(before(out, a, b), `${a} vs ${b} in ${out.join(',')}`).toBe(before(inIds, a, b));
-        }
-      }
-    });
-  }
 });
 
 // The class: for any dependency graph of in-place reverts and unchanged records,
@@ -406,9 +323,7 @@ describe('generated: dependencies first over random graphs (#7377)', () => {
           oldResourceRetained: false,
         }));
 
-      const out = orderInPlaceRevertsAfterDependencies([...ops].reverse(), resources).map(
-        (o) => o.logicalId
-      );
+      const out = planRollback(ops, resources).map((item) => item.op.logicalId);
       expect([...out].sort()).toEqual(ops.map((o) => o.logicalId).sort());
 
       // What each changed id reaches through unchanged ids.

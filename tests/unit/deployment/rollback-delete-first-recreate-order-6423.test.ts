@@ -11,10 +11,7 @@ import {
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import {
-  orderDeleteFirstAfterDependencies,
-  planRollback,
-} from '../../../src/deployment/rollback-executor/plan.js';
+import { planRollback, replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -64,6 +61,25 @@ const scheduleOp = (extra: Partial<CompletedOperation> = {}): CompletedOperation
   properties: { GroupName: 'g2', RoleArn: 'role' },
   ...extra,
 });
+
+/**
+ * go-to-k/cdkd#7556: the replay order of a step-1 list (reverse completion
+ * order, what `orderDeleteFirstAfterDependencies` received before the one
+ * replay order replaced it). An op with no record in `s` gets the one the
+ * deploy left: its own id, its old record's dependencies, new properties.
+ */
+function stepOrder(stepOne: CompletedOperation[], s: Record<string, ResourceState>): string[] {
+  const records = { ...s };
+  for (const o of stepOne) {
+    if (Object.hasOwn(records, o.logicalId)) continue;
+    records[o.logicalId] = {
+      ...o.previousState!,
+      physicalId: o.physicalId!,
+      properties: { ...o.previousState!.properties, Deployed: true },
+    };
+  }
+  return planRollback([...stepOne].reverse(), records).map((item) => item.op.logicalId);
+}
 
 describe('a delete-first reversal re-creates after its dependencies revert (#6423)', () => {
   let calls: string[];
@@ -129,28 +145,21 @@ describe('a delete-first reversal re-creates after its dependencies revert (#642
     expect(order).toEqual(['Role', 'Schedule']);
   });
 
-  it('keeps reverse completion order for a reversal that did not delete first', () => {
+  it('orders an in-place revert after its dependency too (#7377, #7556)', () => {
     const ops = [roleOp(), scheduleOp({ oldDeletedBeforeCreate: undefined })];
-    expect(orderDeleteFirstAfterDependencies([...ops].reverse(), state()).map((o) => o.logicalId)).toEqual([
-      'Schedule',
-      'Role',
-    ]);
+    expect(stepOrder([...ops].reverse(), state())).toEqual(['Role', 'Schedule']);
   });
 
   it('moves only past ops it depends on, keeping the rest in place', () => {
     const other: CompletedOperation = { ...roleOp(), logicalId: 'Other', physicalId: 'other' };
     // Reverse completion: Schedule, Role, Other. Schedule needs only Role.
     const reversed = [scheduleOp(), roleOp(), other];
-    expect(orderDeleteFirstAfterDependencies(reversed, state()).map((o) => o.logicalId)).toEqual([
-      'Role',
-      'Schedule',
-      'Other',
-    ]);
+    expect(stepOrder(reversed, state())).toEqual(['Role', 'Schedule', 'Other']);
   });
 
   it('leaves a delete-first reversal whose dependencies already reverted before it', () => {
     const reversed = [roleOp(), scheduleOp()];
-    expect(orderDeleteFirstAfterDependencies(reversed, state())).toEqual(reversed);
+    expect(stepOrder(reversed, state())).toEqual(['Role', 'Schedule']);
   });
 
   // Review of #6423: the cases a single front-to-back pass got wrong.
@@ -171,19 +180,15 @@ describe('a delete-first reversal re-creates after its dependencies revert (#642
   it('settles a chain of delete-first reversals: each after its own dependency', () => {
     // Forward completion C, B, A; A needs B, B needs C, A and B delete-first.
     const reversed = [deleteFirst('A', ['B']), deleteFirst('B', ['C']), plain('C')];
-    expect(orderDeleteFirstAfterDependencies(reversed, {}).map((o) => o.logicalId)).toEqual([
-      'C',
-      'B',
-      'A',
-    ]);
+    expect(stepOrder(reversed, {})).toEqual(['C', 'B', 'A']);
   });
 
-  it('a cycle of two delete-first reversals stops', () => {
+  it('a cycle of two delete-first reversals keeps both, one of the two edges', () => {
     const reversed = [deleteFirst('A', ['B']), deleteFirst('B', ['A'])];
-    expect(orderDeleteFirstAfterDependencies(reversed, {})).toHaveLength(2);
+    expect([...stepOrder(reversed, {})].sort()).toEqual(['A', 'B']);
   });
 
-  it('does not move past a renamed reversal, which the replay re-creates ahead (#5064)', () => {
+  it('re-creates a renamed reversal it names first, and deletes its new copy after (#5064, #7556 F1)', () => {
     const renamedGroup: CompletedOperation = {
       ...roleOp(),
       logicalId: 'Grp',
@@ -195,20 +200,18 @@ describe('a delete-first reversal re-creates after its dependencies revert (#642
       Grp: rec('g2', 'AWS::Scheduler::ScheduleGroup', { Name: 'g2' }),
       Sched: rec('Sched', SCHEDULE, {}, ['Grp']),
     };
-    const reversed = [deleteFirst('Sched', ['Grp']), renamedGroup];
-    expect(orderDeleteFirstAfterDependencies(reversed, resources).map((o) => o.logicalId)).toEqual([
-      'Sched',
-      'Grp',
+    const steps = replaySteps([renamedGroup, deleteFirst('Sched', ['Grp'])], resources);
+    expect(steps.map((st) => `${st.op.logicalId}:${st.part}`)).toEqual([
+      'Grp:recreate',
+      'Sched:all',
+      'Grp:delete-new',
     ]);
   });
 
-  it('keeps its slot rather than move past an op that depends on it', () => {
+  it('moves an op depending on it along, after it (#7556)', () => {
+    // Before #7556 the reversal kept its slot ahead of the role it needs.
     const reversed = [deleteFirst('Sched', ['Role']), plain('Perm', ['Sched']), plain('Role')];
-    expect(orderDeleteFirstAfterDependencies(reversed, {}).map((o) => o.logicalId)).toEqual([
-      'Sched',
-      'Perm',
-      'Role',
-    ]);
+    expect(stepOrder(reversed, {})).toEqual(['Role', 'Sched', 'Perm']);
   });
 
   it('keeps its slot rather than move past a standalone inline policy (#4821)', () => {
@@ -217,10 +220,6 @@ describe('a delete-first reversal re-creates after its dependencies revert (#642
       plain('Pol', [], 'AWS::IAM::RolePolicy'),
       plain('Role'),
     ];
-    expect(orderDeleteFirstAfterDependencies(reversed, {}).map((o) => o.logicalId)).toEqual([
-      'Sched',
-      'Pol',
-      'Role',
-    ]);
+    expect(stepOrder(reversed, {})).toEqual(['Sched', 'Pol', 'Role']);
   });
 });

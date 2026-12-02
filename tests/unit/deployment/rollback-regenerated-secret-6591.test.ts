@@ -64,7 +64,6 @@ import { resolveReplayProps } from '../../../src/deployment/rollback-executor/re
 import { ReplayResolvers } from '../../../src/deployment/rollback-executor/replay-secrets.js';
 import {
   attemptUsesCompletedCreate,
-  orderAfterRegeneratedSecrets,
   regeneratedSecretAddresses,
   revertRegeneratesSecret,
   secretsManagerTokenSecretId,
@@ -327,20 +326,27 @@ describe('rollback of a regenerated secret (#6591)', () => {
   });
 });
 
-describe('orderAfterRegeneratedSecrets (#6591)', () => {
+// go-to-k/cdkd#7556: the reader's place now comes from the one replay order
+// (`orderReplaySteps`), which puts every write after what its old record
+// names; these were `orderAfterRegeneratedSecrets`'s own cases. Each takes
+// the step-1 order the old pass received (reverse completion order).
+describe('a reader of a regenerated secret in the replay order (#6591, #7556)', () => {
+  const order = (stepOne: CompletedOperation[], s: Record<string, ResourceState>): string[] =>
+    planRollback([...stepOne].reverse(), s).map((item) => item.op.logicalId);
+
   it('moves a reader after the regenerated secret', () => {
-    const ordered = orderAfterRegeneratedSecrets([fnOp(), secretOp()], state());
-    expect(ordered.map((op) => op.logicalId)).toEqual(['Sec', 'Fn']);
+    expect(order([fnOp(), secretOp()], state())).toEqual(['Sec', 'Fn']);
   });
 
-  it('leaves the order alone when nothing regenerates', () => {
+  it('orders a reader after the secret it names even when nothing regenerates', () => {
     const s = state();
-    s['Sec'] = rec(ARN, SECRET, { GenerateSecretString: gen(20) });
-    const ordered = orderAfterRegeneratedSecrets([fnOp(), secretOp(20)], s);
-    expect(ordered.map((op) => op.logicalId)).toEqual(['Fn', 'Sec']);
+    s['Sec'] = rec(ARN, SECRET, { GenerateSecretString: gen(20), Description: 'new' });
+    expect(order([fnOp(), secretOp(20)], s)).toEqual(['Sec', 'Fn']);
   });
 
-  it('never moves a reader past an op that depends on it', () => {
+  it('moves a reader and the op depending on it after the secret, in dependency order', () => {
+    // Before #7556 the reader stayed ahead of the secret (the alias, which
+    // depends on it, blocked the move) and kept the pre-deploy value.
     const dependent: CompletedOperation = {
       logicalId: 'Alias',
       changeType: 'UPDATE',
@@ -350,12 +356,12 @@ describe('orderAfterRegeneratedSecrets (#6591)', () => {
       previousState: rec('alias', 'AWS::Lambda::Alias', {}, ['Fn']),
       oldResourceRetained: false,
     };
-    const ordered = orderAfterRegeneratedSecrets([fnOp(), dependent, secretOp()], state());
-    expect(ordered.map((op) => op.logicalId)).toEqual(['Fn', 'Alias', 'Sec']);
+    const s = state();
+    s['Alias'] = rec('alias', 'AWS::Lambda::Alias', { v: 2 }, ['Fn']);
+    expect(order([fnOp(), dependent, secretOp()], s)).toEqual(['Sec', 'Fn', 'Alias']);
   });
 
-  // go-to-k/cdkd#7292: the same limit as the revision readers' order.
-  it('moves a reader past an in-place dependency of its own, never past a replacement', () => {
+  it('moves a reader past an in-place dependency of its own, and past a replacement it names', () => {
     const role = (physicalId: string): CompletedOperation => ({
       logicalId: 'Role',
       changeType: 'UPDATE',
@@ -367,10 +373,15 @@ describe('orderAfterRegeneratedSecrets (#6591)', () => {
     });
     const reader = fnOp();
     reader.previousState = { ...reader.previousState!, dependencies: ['Sec', 'Role'] };
-    const inPlace = orderAfterRegeneratedSecrets([reader, role('role'), secretOp()], state());
-    expect(inPlace.map((op) => op.logicalId)).toEqual(['Role', 'Sec', 'Fn']);
-    const replaced = orderAfterRegeneratedSecrets([reader, role('role-2'), secretOp()], state());
-    expect(replaced.map((op) => op.logicalId)).toEqual(['Fn', 'Role', 'Sec']);
+    const inPlace = state();
+    inPlace['Role'] = rec('role', 'AWS::IAM::Role', { v: 2 });
+    expect(order([reader, role('role'), secretOp()], inPlace)).toEqual(['Role', 'Sec', 'Fn']);
+    // The replaced role's old copy is re-created ahead of the reader that
+    // names it; its new copy, which the reader's current record does not
+    // name, is deleted after.
+    const replaced = state();
+    replaced['Role'] = rec('role-2', 'AWS::IAM::Role', {});
+    expect(order([reader, role('role-2'), secretOp()], replaced)).toEqual(['Role', 'Sec', 'Fn']);
   });
 });
 

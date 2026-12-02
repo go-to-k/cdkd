@@ -2,8 +2,6 @@ import { dynamicReferenceBody } from '../secret-redaction/recorded-secrecy.js';
 import type { ResourceState } from '../../types/state.js';
 import { type CompletedOperation } from './types.js';
 import { deepEqual, isReplacementOp } from './plan/classify.js';
-import { blocksMove } from './revision-readers.js';
-import { opReach } from './plan/op-reach.js';
 import { dynamicReferenceTokens } from '../secret-redaction.js';
 
 /**
@@ -87,55 +85,6 @@ export function leafReadsSecret(leaf: string, addresses: ReadonlySet<string>): b
     const id = secretsManagerTokenSecretId(token);
     return id !== undefined && addresses.has(id);
   });
-}
-
-/**
- * Step 1's order with every op whose old record depends on a regenerated
- * secret moved to just after that secret's revert, so its restore resolves the
- * value the secret holds once reverted. The limits mirror
- * `orderDeleteFirstAfterDependencies`: never past an op that depends on the
- * moved one, nor past a standalone inline policy (#4821), nor past a
- * replacement the moved one depends on (`blocksMove`, go-to-k/cdkd#7292); processed
- * latest-first and repeated until nothing moves, bounded.
- */
-export function orderAfterRegeneratedSecrets(
-  ops: readonly CompletedOperation[],
-  stateResources: Record<string, ResourceState>
-): CompletedOperation[] {
-  const out = [...ops];
-  const secrets = new Set(
-    ops.filter((op) => revertRegeneratesSecret(op, stateResources)).map((op) => op.logicalId)
-  );
-  if (secrets.size === 0) return out;
-  const reach = opReach(ops, stateResources);
-  for (let pass = 0; pass < out.length; pass++) {
-    let moved = false;
-    for (const op of [...out].reverse()) {
-      if (op.changeType === 'CREATE') continue;
-      // The OLD record's dependencies only: a dependency only the deployed
-      // record has carries no token the restore resolves.
-      const deps = new Set(
-        (Array.isArray(op.previousState?.dependencies) ? op.previousState.dependencies : []).filter(
-          (id): id is string => typeof id === 'string' && id !== op.logicalId && secrets.has(id)
-        )
-      );
-      if (deps.size === 0) continue;
-      const from = out.indexOf(op);
-      let last = -1;
-      out.forEach((other, at) => {
-        if (other !== op && deps.has(other.logicalId)) last = at;
-      });
-      if (last <= from) continue;
-      const between = out.slice(from + 1, last + 1);
-      // go-to-k/cdkd#7292: nor past a replacement it depends on itself.
-      if (blocksMove(between, op, deps, reach)) continue;
-      out.splice(from, 1);
-      out.splice(last, 0, op);
-      moved = true;
-    }
-    if (!moved) break;
-  }
-  return out;
 }
 
 /**

@@ -15,11 +15,7 @@ import {
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import {
-  orderInPlaceRevertsAfterDependencies,
-  planRollback,
-} from '../../../src/deployment/rollback-executor/plan.js';
-import { opReach } from '../../../src/deployment/rollback-executor/plan/op-reach.js';
+import { planRollback, replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -141,19 +137,21 @@ describe('a dependency walled off from its dependent reverts ahead of it (#7535)
 
   it('reverts the role policy before the function and its event invoke config', () => {
     const { completed, state } = lambdaStack();
-    const order = planRollback(completed, state).map((i) => i.op.logicalId);
-    const at = (id: string) => order.indexOf(id);
+    const order = replaySteps(completed, state).map((st) => `${st.op.logicalId}:${st.part}`);
+    const at = (id: string) => order.findIndex((step) => step.startsWith(`${id}:`));
     expect(at('Policy')).toBeLessThan(at('Fn'));
     expect(at('Policy')).toBeLessThan(at('Eic'));
     expect(at('Fn')).toBeLessThan(at('Eic'));
-    // The function still leaves the new layer before the reversal deletes it.
-    expect(at('Fn')).toBeLessThan(at('Layer'));
+    // The old layer is back before the function names it, and the function
+    // leaves the new layer before the reversal deletes it.
+    expect(order.indexOf('Layer:recreate')).toBeLessThan(at('Fn'));
+    expect(at('Fn')).toBeLessThan(order.indexOf('Layer:delete-new'));
   });
 
   it('reverts the shared role policy first when a sibling function using it is replaced too', () => {
-    // Review of #7535: Fn2 shares the role's default policy and was replaced, so
-    // its reversal is a wall on both sides: Fn cannot go after the layer, and
-    // the policy cannot pass Fn2 on its own. A valid order still exists.
+    // Review of #7535: Fn2 shares the role's default policy and was replaced.
+    // Since #7556 its old copy, which needs the old policy too, is re-created
+    // after the policy's revert.
     const { completed, state } = lambdaStack();
     const fn2 = op('Fn2', 'AWS::Lambda::Function', ['Role', 'Policy'], true);
     state['Fn2'] = rec('Fn2-new', 'AWS::Lambda::Function', { v: 'new' }, ['Role', 'Policy']);
@@ -161,17 +159,17 @@ describe('a dependency walled off from its dependent reverts ahead of it (#7535)
       [completed[0]!, fn2, completed[1]!, ...completed.slice(2)],
       [completed[0]!, completed[1]!, fn2, ...completed.slice(2)],
     ]) {
-      const order = planRollback(forward, state).map((i) => i.op.logicalId);
-      const at = (id: string) => order.indexOf(id);
+      const order = replaySteps(forward, state).map((st) => `${st.op.logicalId}:${st.part}`);
+      const at = (id: string) => order.findIndex((step) => step.startsWith(`${id}:`));
       expect(at('Policy'), order.join(',')).toBeLessThan(at('Fn'));
-      expect(at('Fn2'), order.join(',')).toBeLessThan(at('Policy'));
+      expect(at('Policy'), order.join(',')).toBeLessThan(at('Fn2'));
       expect(at('Fn'), order.join(',')).toBeLessThan(at('Eic'));
-      expect(at('Fn'), order.join(',')).toBeLessThan(at('Layer'));
+      expect(at('Fn'), order.join(',')).toBeLessThan(order.indexOf('Layer:delete-new'));
     }
   });
 
-  it('never moves a dependency ahead of a replacement that reads it', () => {
-    // R is replaced and reads D: their order stays as it came.
+  it('re-creates a replacement after the dependency it reads, ahead of its reader (#7556)', () => {
+    // R is replaced and reads D; X reads both.
     const d = op('D', QUEUE, []);
     const r = op('R', QUEUE, ['D'], true);
     const x = op('X', QUEUE, ['R', 'D']);
@@ -180,12 +178,8 @@ describe('a dependency walled off from its dependent reverts ahead of it (#7535)
       R: rec('R-new', QUEUE, { v: 'new' }, ['D']),
       X: rec('X', QUEUE, { v: 'new' }, ['R', 'D']),
     };
-    const input = [x, r, d];
-    expect(orderInPlaceRevertsAfterDependencies(input, state).map((o) => o.logicalId)).toEqual([
-      'X',
-      'R',
-      'D',
-    ]);
+    const steps = replaySteps([d, r, x], state).map((st) => `${st.op.logicalId}:${st.part}`);
+    expect(steps).toEqual(['D:all', 'R:recreate', 'X:all', 'R:delete-new']);
   });
 
   it('never moves a standalone inline policy ahead', () => {
@@ -195,140 +189,4 @@ describe('a dependency walled off from its dependent reverts ahead of it (#7535)
     const order = planRollback(completed, state).map((i) => i.op.logicalId);
     expect(order[order.length - 1]).toBe('Policy');
   });
-});
-
-// The class: over random graphs of unchanged, in-place and replaced records
-// (some of them standalone inline policies, some with an old record whose
-// dependencies differ from the current one), in any completion order, the
-// whole step-1 plan holds every HARD pair (one op reaches the other through
-// either record and they are not an in-place revert and the in-place revert
-// its OLD record reaches: kept from the input), keeps every standalone inline
-// policy where it was against every other op (#4821), and holds every SOFT
-// pair (an in-place revert after the in-place reverts its old record reaches)
-// that can hold beside them: a soft pair left broken must be impossible, i.e.
-// the hard pairs plus the soft pairs the plan keeps already put its op first.
-describe('generated: every satisfiable dependency pair holds (#7535)', () => {
-  function prng(seed: number): () => number {
-    let s = seed >>> 0;
-    return () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 2 ** 32;
-    };
-  }
-  const POLICY_TYPE = 'AWS::IAM::RolePolicy';
-
-  // Seed 414 of the first version's generator is the review's counterexample.
-  const seeds = [414, ...Array.from({ length: 2000 }, (_, i) => i + 1)];
-  for (const seed of seeds) {
-    it(`seed ${seed}`, () => {
-      const rand = prng(seed + 7535);
-      const n = 3 + Math.floor(rand() * 12);
-      const ids = Array.from({ length: n }, (_, i) => `R${i}`);
-      const deps = new Map<string, string[]>(
-        ids.map((id, i) => [id, ids.slice(0, i).filter(() => rand() < 0.35)])
-      );
-      // The old record's dependencies drift from the current ones for a few ids.
-      const prevDeps = new Map<string, string[]>(
-        ids.map((id, i) => [
-          id,
-          rand() < 0.2 ? ids.slice(0, i).filter(() => rand() < 0.35) : deps.get(id)!,
-        ])
-      );
-      const kind = new Map<string, 'none' | 'inplace' | 'replace'>(
-        ids.map((id) => {
-          const r = rand();
-          return [id, r < 0.3 ? 'none' : r < 0.75 ? 'inplace' : 'replace'];
-        })
-      );
-      const type = new Map<string, string>(
-        ids.map((id) => [id, rand() < 0.12 ? POLICY_TYPE : QUEUE])
-      );
-      const resources: Record<string, ResourceState> = {};
-      for (const id of ids) {
-        const live = kind.get(id) === 'replace' ? `${id}-new` : id;
-        resources[id] = rec(live, type.get(id)!, { v: 'new' }, deps.get(id)!);
-      }
-      // Forward completion follows the DAG, or any order a parallel deploy
-      // could leave for unrelated ops.
-      const completed = ids
-        .filter((id) => kind.get(id) !== 'none')
-        .map((id) => {
-          const o = op(id, type.get(id)!, prevDeps.get(id)!, kind.get(id) === 'replace');
-          return o;
-        });
-      if (seed % 3 === 0 && seed !== 414) {
-        for (let i = completed.length - 1; i > 0; i--) {
-          const j = Math.floor(rand() * (i + 1));
-          [completed[i], completed[j]] = [completed[j]!, completed[i]!];
-        }
-      }
-      const out = planRollback(completed, resources).map((i) => i.op.logicalId);
-      expect([...out].sort()).toEqual(completed.map((o) => o.logicalId).sort());
-
-      // The order the step-1 sort receives. It is the plain reverse only while
-      // the generator makes no delete-first op, no IAM writer sharing a policy
-      // name and no secret or revision reader: a generator adding one must
-      // derive this from the earlier reorders instead.
-      const input = [...completed].reverse().map((o) => o.logicalId);
-      const reach = opReach([...completed].reverse(), resources);
-      const pos = (list: string[], id: string) => list.indexOf(id);
-      const isOp = (id: string) => kind.get(id) !== 'none';
-      // What an in-place revert's OLD record reaches through unchanged records.
-      const oldReach = (id: string): Set<string> => {
-        const found = new Set<string>();
-        const seen = new Set<string>();
-        const stack = [...prevDeps.get(id)!];
-        while (stack.length > 0) {
-          const next = stack.pop()!;
-          if (seen.has(next)) continue;
-          seen.add(next);
-          if (isOp(next)) found.add(next);
-          else stack.push(...deps.get(next)!);
-        }
-        return found;
-      };
-      const edges: Array<[string, string]> = [];
-      const soft: Array<[string, string]> = [];
-      const keep = (a: string, b: string): [string, string] =>
-        pos(input, a) < pos(input, b) ? [a, b] : [b, a];
-      for (const a of input) {
-        for (const b of reach(a)) {
-          if (kind.get(a) === 'inplace' && kind.get(b) === 'inplace' && oldReach(a).has(b)) {
-            soft.push([b, a]);
-          } else {
-            edges.push(keep(a, b));
-          }
-        }
-        if (type.get(a) === POLICY_TYPE) {
-          for (const b of input) if (b !== a) edges.push(keep(a, b));
-        }
-      }
-      for (const [first, second] of edges) {
-        expect(pos(out, first), `hard ${first}<${second} in ${out.join(',')}`).toBeLessThan(
-          pos(out, second)
-        );
-      }
-      const kept = soft.filter(([d, x]) => pos(out, d) < pos(out, x));
-      const graph = [...edges, ...kept];
-      const path = (from: string, to: string): boolean => {
-        const seen = new Set([from]);
-        const stack = [from];
-        while (stack.length > 0) {
-          const next = stack.pop()!;
-          if (next === to) return true;
-          for (const [f, t] of graph) {
-            if (f === next && !seen.has(t)) {
-              seen.add(t);
-              stack.push(t);
-            }
-          }
-        }
-        return false;
-      };
-      for (const [d, x] of soft) {
-        if (pos(out, d) < pos(out, x)) continue;
-        expect(path(x, d), `soft ${d}<${x} broken but satisfiable in ${out.join(',')}`).toBe(true);
-      }
-    });
-  }
 });

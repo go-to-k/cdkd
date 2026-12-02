@@ -4,9 +4,6 @@ import {
   HAND_IN_PLACE_UPDATE_DERIVED_ATTRS,
   HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
 } from '../../analyzer/diff-calculator/shared.js';
-import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
-import { isReplacementOp } from './plan/classify.js';
-import { opReach, type OpReach } from './plan/op-reach.js';
 import {
   mentionsMask,
   recordedSecrecyOf,
@@ -172,88 +169,6 @@ export function substituteRevisions<T>(value: T, moves: ReadonlyMap<string, stri
 
 function dependsOn(record: { dependencies?: unknown } | undefined, logicalId: string): boolean {
   return Array.isArray(record?.dependencies) && record.dependencies.includes(logicalId);
-}
-
-/**
- * Step 1's order with every op whose OLD record reads the revision of an
- * earlier-completed revision type's revert moved to just after that revert.
- * The limits ({@link blocksMove}, shared with `orderAfterRegeneratedSecrets`):
- * never past an op that depends on the moved one, nor past a replacement the
- * moved one depends on, nor past a standalone inline policy (#4821);
- * processed latest-first and repeated until nothing moves, bounded. An op it
- * cannot move keeps its slot and its old value (`readersLeftOnOldRevision`
- * names it after the replay).
- */
-export function orderAfterRevisionReverts(
-  ops: readonly CompletedOperation[],
-  stateResources: Record<string, ResourceState>
-): CompletedOperation[] {
-  const out = [...ops];
-  const upstreams = new Map<string, string[]>();
-  for (const op of ops) {
-    const values = oldRevisionValues(op);
-    if (values.length > 0) upstreams.set(op.logicalId, values);
-  }
-  if (upstreams.size === 0) return out;
-  const reach = opReach(ops, stateResources);
-  for (let pass = 0; pass < out.length; pass++) {
-    let moved = false;
-    for (const op of [...out].reverse()) {
-      if (op.changeType === 'CREATE' || op.previousState === undefined) continue;
-      const props = op.previousState.properties;
-      const deps = new Set(
-        (Array.isArray(op.previousState.dependencies) ? op.previousState.dependencies : []).filter(
-          (id): id is string =>
-            typeof id === 'string' &&
-            id !== op.logicalId &&
-            upstreams.has(id) &&
-            holdsValue(props, upstreams.get(id)!)
-        )
-      );
-      if (deps.size === 0) continue;
-      const from = out.indexOf(op);
-      let last = -1;
-      out.forEach((other, at) => {
-        if (other !== op && deps.has(other.logicalId)) last = at;
-      });
-      if (last <= from) continue;
-      const between = out.slice(from + 1, last + 1);
-      if (blocksMove(between, op, deps, reach)) continue;
-      out.splice(from, 1);
-      out.splice(last, 0, op);
-      moved = true;
-    }
-    if (!moved) break;
-  }
-  return out;
-}
-
-/**
- * Whether `op` may not move past `between` to after the upstreams it waits
- * for (`upstreams`): a standalone inline policy (#4821), an op depending on
- * `op`, or a REPLACEMENT op `op` itself depends on (old or current record)
- * other than those upstreams: its reversal deletes the new copy at its slot
- * while the moved reader still names it. An in-place dependency keeps its id,
- * so reverting it before its reader is harmless and does not stop the move.
- * Both dependencies are read through `reach`, which walks records no op
- * changed (go-to-k/cdkd#7377): a direct-only read misses an op depending on
- * `op` through an unchanged record. Shared with
- * `orderAfterRegeneratedSecrets` (go-to-k/cdkd#7292, the same mechanism).
- */
-export function blocksMove(
-  between: readonly CompletedOperation[],
-  op: CompletedOperation,
-  upstreams: ReadonlySet<string>,
-  reach: OpReach
-): boolean {
-  return between.some(
-    (other) =>
-      isStandaloneInlinePolicyType(other.resourceType) ||
-      reach(other.logicalId).has(op.logicalId) ||
-      (!upstreams.has(other.logicalId) &&
-        isReplacementOp(other) &&
-        reach(op.logicalId).has(other.logicalId))
-  );
 }
 
 /**

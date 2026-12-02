@@ -19,10 +19,7 @@ import type {
   SupersededResourceRecord,
 } from '../../types/state.js';
 import { carryLogOnlyValues, type RecordedSecretValues } from '../secret-redaction.js';
-import {
-  orderInlinePolicyReversals,
-  RollbackInlinePolicyWriters,
-} from '../inline-policy-claims.js';
+import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
 import {
   type CompletedOperation,
@@ -33,24 +30,20 @@ import {
 import { ReplayResolvers } from './replay-secrets.js';
 import {
   leafReadsSecret,
-  orderAfterRegeneratedSecrets,
   regeneratedSecretAddresses,
   revertRegeneratesSecret,
 } from './regenerated-secrets.js';
 import {
   partitionOps,
-  sortRollbackCreates,
   classifyRollbackOp,
   resolveReplacementOldType,
   withPreviousPolicies,
   unroutableReplacementError,
   markDeleteFirstBlocked,
-  orderDeleteFirstAfterDependencies,
-  orderInPlaceRevertsAfterDependencies,
   renamedReverseReplacement,
+  replaySteps,
   revertReferences,
 } from './plan.js';
-import { opReach } from './plan/op-reach.js';
 import { createOpMasker, addRecordNames } from './names.js';
 import {
   safe,
@@ -67,7 +60,6 @@ import { replayReverseReplacement } from './replay-reverse-replacement.js';
 import {
   forwardRevisionValues,
   noteRevisionMove,
-  orderAfterRevisionReverts,
   readersLeftOnOldRevision,
   revertMayMoveRevision,
   withRevisionReaderProperties,
@@ -79,8 +71,10 @@ import {
  * place), reverting each. Best-effort: a provider failure is caught, warned,
  * and counted; replay continues.
  *
- * - UPDATE / DELETE first (reverse completion order), then CREATE deletions
- *   in reverse dependency order (dependents deleted before dependencies).
+ * - One order over every op (`replaySteps`, go-to-k/cdkd#7556): reverse
+ *   completion order, then the CREATE deletions dependents-first, except where
+ *   a write needs what its old record names restored first, or a delete needs
+ *   what names the deleted copy moved off it first.
  * - `afterOp` is invoked after each op that MUTATED state (so the command can
  *   persist state incrementally, mirroring `saveStateAfterResource`).
  *   Standalone `cdkd rollback` and a nested child's journal replay
@@ -216,43 +210,21 @@ export async function replayRollbackUnbound(
   // resource this segment took away keeps the create-first order.
   markDeleteFirstBlocked(operations, options.failedOperations);
 
-  const { createOps, otherOps } = partitionOps(operations);
-  // go-to-k/cdkd#5096: what this segment created, which the CREATE pass below
-  // deletes -- never a child a same-id parent reversal leaves behind.
+  const { createOps } = partitionOps(operations);
+  // go-to-k/cdkd#5096: what this segment created, which its CREATE deletes
+  // remove -- never a child a same-id parent reversal leaves behind.
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
-  // Step 1: UPDATE/DELETE rollbacks in reverse completion order, except that
-  // a standalone inline policy is reversed after an IAM writer sharing its
-  // name on its principal (go-to-k/cdkd#4821).
-  //
-  // go-to-k/cdkd#5064: and except that a renamed reverse-replacement
-  // (`renamedReverseReplacement`) re-creates its old resource BEFORE the first
-  // op whose revert may name it, which reverse completion order runs first;
-  // its new copy is deleted at its own slot, once those ops have moved off it.
-  // The re-create of one it depends on runs before its own.
-  // go-to-k/cdkd#6423: and a delete-first reversal runs after the reverts of
-  // the ops its old record depends on.
-  // go-to-k/cdkd#7377: and an in-place revert runs after the in-place reverts
-  // of what its old record depends on, through unchanged records.
-  // go-to-k/cdkd#6591: and an op whose old record depends on a secret whose
-  // revert regenerates its value runs after that revert.
-  // go-to-k/cdkd#7292: and an op whose old record reads a revision ARN a
-  // revert moves runs after that revert, sent the revision it recorded.
-  const stepOne = orderAfterRevisionReverts(
-    orderAfterRegeneratedSecrets(
-      orderInPlaceRevertsAfterDependencies(
-        orderDeleteFirstAfterDependencies(
-          orderInlinePolicyReversals([...otherOps].reverse(), stateResources),
-          stateResources,
-          orphanLogicalIds
-        ),
-        stateResources,
-        orphanLogicalIds
-      ),
-      stateResources
-    ),
-    stateResources
-  );
+  // go-to-k/cdkd#7556: ONE order over every op kind, from one dependency
+  // relation (`orderReplaySteps`): a write of an old configuration (an
+  // in-place revert, a re-create of an old copy, a delete-first reversal)
+  // after whatever its old record reaches is restored -- #6423, #7377, #7535,
+  // a regenerated secret (#6591), a moved revision (#7292) -- and a delete of
+  // a copy (a replacement's new copy, a created resource) after whatever still
+  // names it has moved off it. A renamed reversal (#5064) may run as two
+  // steps: its re-create ahead of the first op naming its old copy, the
+  // delete of its new copy after the last op naming that copy.
+  const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
   // go-to-k/cdkd#7292: what each completed revert of a revision type moved.
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
@@ -260,24 +232,19 @@ export async function replayRollbackUnbound(
   const regenerated = new Map<string, Set<string>>();
   // The regenerating secret reverts not yet run.
   const pendingRegenerating = new Map(
-    stepOne
+    steps
+      .filter((step) => step.op.changeType !== 'CREATE' && step.part !== 'delete-new')
+      .map((step) => step.op)
       .filter((op) => revertRegeneratesSecret(op, stateResources))
       .map((op) => [op.logicalId, regeneratedSecretAddresses(op)] as const)
   );
-  // go-to-k/cdkd#7377: the ops each step-1 op reaches through unchanged records.
-  const stepReach = opReach(stepOne, stateResources);
-  const stepOneIds = new Map<string, CompletedOperation>();
-  const stepOneIndex = new Map<CompletedOperation, number>();
-  stepOne.forEach((op, at) => {
-    if (!stepOneIds.has(op.logicalId)) stepOneIds.set(op.logicalId, op);
-    stepOneIndex.set(op, at);
-  });
-  // Every op replayed so far, ahead of its slot or at it: none runs twice.
-  const started = new Set<CompletedOperation>();
   const pendingNewDeletes = new Map<
     CompletedOperation,
     { finish: () => Promise<void>; keep: ((reason: string) => void) | undefined }
   >();
+  // The split reversals whose re-create ran ahead, its new copy's delete
+  // deferred to their `delete-new` step.
+  const recreatedAhead = new Set<CompletedOperation>();
   // The ops whose revert failed or was skipped: a pending new copy one of
   // them names is still in use by it.
   const failedOps = new Set<CompletedOperation>();
@@ -287,7 +254,7 @@ export async function replayRollbackUnbound(
         failed !== target && revertReferences(failed, stateResources).has(target.logicalId)
     );
   // The physical ids those pending deletes are to remove: still live, so a
-  // reversal whose old id is one of them waits for its slot.
+  // reversal whose old id is one of them waits for its delete step.
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
     const failuresBefore = result.failures;
@@ -308,9 +275,9 @@ export async function replayRollbackUnbound(
       return addresses !== undefined && leafReadsSecret(oldText, addresses);
     });
     if (op.changeType !== 'CREATE' && typeof blockedBehind === 'string') {
-      // The order could not put this op after the secret (an op depending on
-      // it sits between them): it is restored at its record's version, which
-      // the secret's restore is about to replace.
+      // The order could not put this op after the secret (their dependencies
+      // form a cycle): it is restored at its record's version, which the
+      // secret's restore is about to replace.
       ctx.logger.warn(
         safeMsg`Rollback restores ${shownLogicalId(op.logicalId)} before secret ${shownLogicalId(blockedBehind)}, whose restore generates a new value, so it may keep the value from before the deploy. Run ${proseQuoted(cdkdRemedy('cdkd drift', stackName, '--revert'))} after the rollback to restore it from the secret's current value.`
       );
@@ -358,96 +325,12 @@ export async function replayRollbackUnbound(
       noteRevisionMove(revisionMoves, op, stateResources, forward);
     }
   };
-  const recreateAhead = async (refs: ReadonlySet<string>): Promise<void> => {
-    for (const target of [...refs].map((id) => stepOneIds.get(id))) {
-      if (target === undefined || started.has(target)) continue;
-      if (!renamedReverseReplacement(target, stateResources, orphanLogicalIds, pendingNewIds)) {
-        continue;
-      }
-      // Its own old record names an op still to revert BEFORE its slot that is
-      // not a renamed reversal: re-created now, it would read that op's NEW
-      // values. It keeps its slot, after that op. One reverting after its slot
-      // ran after the re-create before too. go-to-k/cdkd#7377: also one it
-      // reaches only through a record no op changed.
-      const ownRefs = revertReferences(target, stateResources);
-      if (
-        [...ownRefs, ...stepReach(target.logicalId)].some((id) => {
-          const named = stepOneIds.get(id);
-          return (
-            named !== undefined &&
-            !started.has(named) &&
-            stepOneIndex.get(named)! < stepOneIndex.get(target)! &&
-            !renamedReverseReplacement(named, stateResources, orphanLogicalIds, pendingNewIds)
-          );
-        })
-      ) {
-        continue;
-      }
-      if (options.isInterrupted?.()) return;
-      started.add(target);
-      await recreateAhead(ownRefs);
-      if (options.isInterrupted?.()) return;
-      const newId = stateResources[target.logicalId]?.physicalId;
-      await runOp(target, {
-        defer: (finish, keep) => {
-          pendingNewDeletes.set(target, {
-            finish: async () => {
-              await finish();
-              if (typeof newId === 'string') pendingNewIds.delete(newId);
-            },
-            // Kept, it stays live: its id stays pending for later reversals.
-            keep,
-          });
-          if (typeof newId === 'string') pendingNewIds.add(newId);
-        },
-        onSuperseded: options.onSuperseded,
-        onSupersededSettled: options.onSupersededSettled,
-      });
-    }
-  };
-  for (const op of stepOne) {
+  for (const { op, part } of steps) {
     if (options.isInterrupted?.()) {
       result.interrupted = true;
       break;
     }
-    if (!started.has(op)) await recreateAhead(revertReferences(op, stateResources));
-    if (options.isInterrupted?.()) {
-      result.interrupted = true;
-      break;
-    }
-    if (started.has(op)) {
-      const pending = pendingNewDeletes.get(op);
-      pendingNewDeletes.delete(op);
-      if (pending?.keep !== undefined && usedByFailedRevert(op)) {
-        pending.keep('a resource that references it did not revert');
-      } else {
-        await pending?.finish();
-      }
-      continue;
-    }
-    started.add(op);
-    await runOp(op);
-  }
-  // Interrupted with a new copy still pending: its old resource is back and
-  // its record says so, so a re-run reads the op as done and would never
-  // delete it. Recorded as superseded, it is kept for the next deploy, which
-  // deletes it after the ops left unreverted move off it; otherwise deleted
-  // now, and an op left unreverted that still names it reverts to the old one
-  // on that re-run.
-  for (const pending of pendingNewDeletes.values()) {
-    if (pending.keep !== undefined) pending.keep('the rollback was interrupted');
-    else await pending.finish();
-  }
-  pendingNewDeletes.clear();
-
-  // Step 2: CREATE rollbacks (deletions) in dependency-aware order.
-  if (!result.interrupted && createOps.length > 0) {
-    const sorted = sortRollbackCreates(createOps, stateResources);
-    for (const op of sorted) {
-      if (options.isInterrupted?.()) {
-        result.interrupted = true;
-        break;
-      }
+    if (op.changeType === 'CREATE') {
       await replaySingle(
         op,
         stateResources,
@@ -465,8 +348,55 @@ export async function replayRollbackUnbound(
         undefined,
         movedIdCleanups
       );
+      continue;
     }
+    if (part === 'recreate') {
+      // Re-checked against the state as it stands: an old id a pending new
+      // copy (or, since the plan, a record) holds waits, and the whole
+      // reversal runs at its delete step instead.
+      if (!renamedReverseReplacement(op, stateResources, orphanLogicalIds, pendingNewIds)) continue;
+      recreatedAhead.add(op);
+      const newId = stateResources[op.logicalId]?.physicalId;
+      await runOp(op, {
+        defer: (finish, keep) => {
+          pendingNewDeletes.set(op, {
+            finish: async () => {
+              await finish();
+              if (typeof newId === 'string') pendingNewIds.delete(newId);
+            },
+            // Kept, it stays live: its id stays pending for later reversals.
+            keep,
+          });
+          if (typeof newId === 'string') pendingNewIds.add(newId);
+        },
+        onSuperseded: options.onSuperseded,
+        onSupersededSettled: options.onSupersededSettled,
+      });
+      continue;
+    }
+    if (part === 'delete-new' && recreatedAhead.has(op)) {
+      const pending = pendingNewDeletes.get(op);
+      pendingNewDeletes.delete(op);
+      if (pending?.keep !== undefined && usedByFailedRevert(op)) {
+        pending.keep('a resource that references it did not revert');
+      } else {
+        await pending?.finish();
+      }
+      continue;
+    }
+    await runOp(op);
   }
+  // Interrupted with a new copy still pending: its old resource is back and
+  // its record says so, so a re-run reads the op as done and would never
+  // delete it. Recorded as superseded, it is kept for the next deploy, which
+  // deletes it after the ops left unreverted move off it; otherwise deleted
+  // now, and an op left unreverted that still names it reverts to the old one
+  // on that re-run.
+  for (const pending of pendingNewDeletes.values()) {
+    if (pending.keep !== undefined) pending.keep('the rollback was interrupted');
+    else await pending.finish();
+  }
+  pendingNewDeletes.clear();
 
   // go-to-k/cdkd#6120: after the last op, as CloudFormation's
   // UPDATE_ROLLBACK_COMPLETE_CLEANUP sends them.
