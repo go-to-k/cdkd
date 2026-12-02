@@ -31,6 +31,7 @@ const URL = 'AWS::Lambda::Url';
 const MEASURED_REQUIRED: Record<string, readonly string[]> = {
   'AWS::ApiGateway::Authorizer': ['Name',  'RestApiId',  'Type'],
   'AWS::ApiGateway::Deployment': ['RestApiId'],
+  'AWS::ApiGateway::Method': ['HttpMethod',  'ResourceId',  'RestApiId'],
   'AWS::ApiGateway::Resource': ['ParentId',  'PathPart',  'RestApiId'],
   'AWS::ApiGateway::Stage': ['RestApiId'],
   'AWS::ApiGatewayV2::Authorizer': ['ApiId',  'AuthorizerType',  'Name'],
@@ -62,6 +63,8 @@ const MEASURED_REQUIRED: Record<string, readonly string[]> = {
   'AWS::EC2::NetworkAclEntry': ['NetworkAclId',  'Protocol',  'RuleAction',  'RuleNumber'],
   'AWS::EC2::Route': ['RouteTableId'],
   'AWS::EC2::RouteTable': ['VpcId'],
+  'AWS::EC2::SecurityGroup': ['GroupDescription'],
+  'AWS::EC2::SecurityGroupIngress': ['IpProtocol'],
   'AWS::EC2::Subnet': ['VpcId'],
   'AWS::EC2::SubnetNetworkAclAssociation': ['NetworkAclId',  'SubnetId'],
   'AWS::EC2::SubnetRouteTableAssociation': ['RouteTableId',  'SubnetId'],
@@ -80,12 +83,16 @@ const MEASURED_REQUIRED: Record<string, readonly string[]> = {
   'AWS::Glue::SecurityConfiguration': ['EncryptionConfiguration',  'Name'],
   'AWS::Glue::Table': ['CatalogId',  'DatabaseName'],
   'AWS::Glue::Trigger': ['Actions',  'Type'],
+  'AWS::IAM::AccessKey': ['UserName'],
   'AWS::IAM::InstanceProfile': ['Roles'],
   'AWS::IAM::ManagedPolicy': ['PolicyDocument'],
   'AWS::IAM::Policy': ['PolicyDocument',  'PolicyName'],
   'AWS::IAM::Role': ['AssumeRolePolicyDocument'],
+  'AWS::IAM::UserToGroupAddition': ['GroupName',  'Users'],
+  'AWS::KMS::Alias': ['AliasName',  'TargetKeyId'],
   'AWS::Kinesis::StreamConsumer': ['ConsumerName',  'StreamARN'],
   'AWS::Lambda::EventInvokeConfig': ['FunctionName',  'Qualifier'],
+  'AWS::Lambda::EventSourceMapping': ['FunctionName'],
   'AWS::Lambda::Function': ['Code',  'Role'],
   'AWS::Lambda::LayerVersion': ['Content'],
   'AWS::Lambda::NetworkConnector': ['Configuration'],
@@ -116,6 +123,7 @@ const MEASURED_REQUIRED: Record<string, readonly string[]> = {
   'AWS::ServiceDiscovery::HttpNamespace': ['Name'],
   'AWS::ServiceDiscovery::PrivateDnsNamespace': ['Name'],
   'AWS::ServiceDiscovery::PublicDnsNamespace': ['Name'],
+  'AWS::StepFunctions::StateMachine': ['RoleArn'],
 };
 const FN = { 'Fn::GetAtt': ['Fn', 'Arn'] };
 const NO_VALUE = { Ref: 'AWS::NoValue' };
@@ -131,6 +139,10 @@ function missing(
 describe('findTopLevelRequiredViolation against the shipped table', () => {
   it('refuses a Lambda URL without AuthType (the #7571 public-URL case)', () => {
     expect(missing(URL, { TargetFunctionArn: FN })).toEqual(['AuthType']);
+  });
+
+  it('refuses a type CloudFormation refuses only at execution (UserToGroupAddition)', () => {
+    expect(missing('AWS::IAM::UserToGroupAddition', { Users: ['u'] })).toEqual(['GroupName']);
   });
 
   it('refuses an InstanceProfile without Roles (the #7571 credential-loss case)', () => {
@@ -205,10 +217,10 @@ describe('findTopLevelRequiredViolation against the shipped table', () => {
   });
 
   it('does not check a type CloudFormation was measured NOT to enforce, nor an unknown type', () => {
-    // Accepted by a CREATE change set with `Properties: {}` (us-east-1).
-    expect(CFN_ENFORCED_TOP_LEVEL_TYPES.has('AWS::EC2::SecurityGroup')).toBe(false);
-    expect(TOP_LEVEL_REQUIRED.has('AWS::EC2::SecurityGroup')).toBe(true);
-    expect(missing('AWS::EC2::SecurityGroup', {})).toBeUndefined();
+    // Accepted by a CREATE change set and not measured at execution (us-east-1).
+    expect(CFN_ENFORCED_TOP_LEVEL_TYPES.has('AWS::WAFv2::WebACL')).toBe(false);
+    expect(TOP_LEVEL_REQUIRED.has('AWS::WAFv2::WebACL')).toBe(true);
+    expect(missing('AWS::WAFv2::WebACL', {})).toBeUndefined();
     expect(missing('Custom::Thing', {})).toBeUndefined();
     // Enforced by CloudFormation, exempted because fixtures deploy without five members.
     expect(CFN_ENFORCED_TOP_LEVEL_TYPES.has('AWS::Lambda::MicrovmImage')).toBe(false);

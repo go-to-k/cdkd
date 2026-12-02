@@ -61,21 +61,29 @@ import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
  * false condition selects `AWS::NoValue` was refused the same way, the true
  * branch accepted.
  *
- * Measured NOT enforced at change-set creation (the change set was created):
- * ApiGateway Method, Budgets Budget, CloudFormation Stack, EC2 SecurityGroup +
- * SecurityGroupIngress, EFS AccessPoint, EMR Cluster + InstanceFleetConfig +
- * InstanceGroupConfig, ELBv2 Listener + ListenerCertificate, FSx FileSystem,
- * GameLift GameServerGroup, IAM AccessKey + UserToGroupAddition, KMS Alias,
- * Lambda EventSourceMapping, RDS DBProxy + DBProxyTargetGroup, Step Functions
- * StateMachine, WAFv2 WebACL. Some may still fail later at execution; that
- * was not measured (no change set was executed), so they stay unchecked. A
- * type added to the table later is not checked until it is measured, and a
- * schema refresh that changes a measured type's list fails
- * `top-level-required.test.ts` (`MEASURED_REQUIRED`) until it is re-measured.
+ * Eight more types are enforced by an EXECUTION-time measurement
+ * (us-east-1, 2026-12-02): an UPDATE change set removing each listed property
+ * from a deployed resource was created, but executing it failed in the
+ * handler ("Property X cannot be empty.", "Model validation failed (#:
+ * required key [X] not found)", a service error) and the stack rolled back:
+ * ApiGateway Method, EC2 SecurityGroup + SecurityGroupIngress, IAM AccessKey
+ * + UserToGroupAddition, KMS Alias, Lambda EventSourceMapping, Step Functions
+ * StateMachine. cdkd refuses earlier than CloudFormation with the same net
+ * outcome: nothing changes.
+ *
+ * Not measured either way (the change set was created and no execution was
+ * measured), so not checked: Budgets Budget, CloudFormation Stack, EFS
+ * AccessPoint, EMR Cluster + InstanceFleetConfig + InstanceGroupConfig, ELBv2
+ * Listener + ListenerCertificate, FSx FileSystem, GameLift GameServerGroup,
+ * RDS DBProxy + DBProxyTargetGroup, WAFv2 WebACL. A type added to the table
+ * later is not checked until it is measured, and a schema refresh that
+ * changes a measured type's list fails `top-level-required.test.ts`
+ * (`MEASURED_REQUIRED`) until it is re-measured.
  */
 export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Authorizer',
   'AWS::ApiGateway::Deployment',
+  'AWS::ApiGateway::Method',
   'AWS::ApiGateway::Resource',
   'AWS::ApiGateway::Stage',
   'AWS::ApiGatewayV2::Authorizer',
@@ -107,6 +115,8 @@ export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::NetworkAclEntry',
   'AWS::EC2::Route',
   'AWS::EC2::RouteTable',
+  'AWS::EC2::SecurityGroup',
+  'AWS::EC2::SecurityGroupIngress',
   'AWS::EC2::Subnet',
   'AWS::EC2::SubnetNetworkAclAssociation',
   'AWS::EC2::SubnetRouteTableAssociation',
@@ -125,12 +135,16 @@ export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::Glue::SecurityConfiguration',
   'AWS::Glue::Table',
   'AWS::Glue::Trigger',
+  'AWS::IAM::AccessKey',
   'AWS::IAM::InstanceProfile',
   'AWS::IAM::ManagedPolicy',
   'AWS::IAM::Policy',
   'AWS::IAM::Role',
+  'AWS::IAM::UserToGroupAddition',
+  'AWS::KMS::Alias',
   'AWS::Kinesis::StreamConsumer',
   'AWS::Lambda::EventInvokeConfig',
+  'AWS::Lambda::EventSourceMapping',
   'AWS::Lambda::Function',
   'AWS::Lambda::LayerVersion',
   'AWS::Lambda::NetworkConnector',
@@ -161,6 +175,7 @@ export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::ServiceDiscovery::HttpNamespace',
   'AWS::ServiceDiscovery::PrivateDnsNamespace',
   'AWS::ServiceDiscovery::PublicDnsNamespace',
+  'AWS::StepFunctions::StateMachine',
 ]);
 
 /** One resource missing one or more required top-level properties. */
