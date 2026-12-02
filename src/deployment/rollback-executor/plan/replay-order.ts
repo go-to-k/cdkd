@@ -334,7 +334,7 @@ export function orderReplaySteps(
       ...new Set(dropped.map((d) => `${shownLogicalId(d.first)} before ${shownLogicalId(d.then)}`)),
     ];
     logger.warn(
-      safeMsg`  Rollback: cannot also order ${pairs.join(', ')}: together with the other ordering constraints (the dependencies their records list, or a standalone inline policy's place) they form a cycle, so those keep the order the deploy completed them in.`
+      safeMsg`  Rollback: cannot also order ${pairs.join(', ')}: together with the other ordering constraints (the dependencies their records list, a standalone inline policy's place, or a name one replacement hands to another) they form a cycle, so those keep the reverse of the order the deploy completed them in.`
     );
   }
 
