@@ -92,10 +92,12 @@ Daily, on `bot/cfn-schema-refresh/<YYYY-MM-DD>`:
 
    **A cycle that only REMOVES properties gets an entry too**, because it
    ships a delta of its own: a withdrawn property loses the row that made it
-   route through Cloud Control and becomes unrecognized. A new resource, or a
-   changed value, still routes and Cloud Control rejects the key AWS withdrew;
-   an existing resource carrying it unchanged stays on the SDK path with a
-   warn. The entry says which of the two things
+   route through Cloud Control and becomes unrecognized. On a type the
+   undeclared-property pre-flight checks (#7573), any template still carrying
+   it is refused before deploy, since the live schema lacks it too. Elsewhere a
+   new resource, or a changed value, still routes and Cloud Control rejects
+   the key AWS withdrew; an existing resource carrying it unchanged stays on
+   the SDK path with a warn. The entry says which of the two things
    follows for each type — it keeps auto-routing on another property, or a new
    resource of that type without the withdrawn key returns to the SDK path
    while one already recorded `provisionedBy: 'cc-api'` stays where it is. A property the provider

@@ -109,11 +109,18 @@ names the property in each case.
   keeps its route, and changing the value moves it.
 
 A property the bundled schema does not know also covers a property AWS
-published later, a typo, and an `addPropertyOverride` key. On any other
-resource it moves the resource to Cloud Control like a known one. Cloud
-Control then applies a real property and rejects a misspelled one with
-`Model validation failed (#: extraneous key [...] is not permitted)`, as
-CloudFormation does.
+published later, a typo, and an `addPropertyOverride` key. On most types
+cdkd first checks the type's live CloudFormation schema: when that lacks the
+property too, the deploy is refused before anything is written ("declare a
+property their type does not have"), as CloudFormation refuses the template.
+`--prefer-sdk-route` still deploys such a property unwritten when the SDK
+provider does not write it, so on those types the last two cases above
+apply only with it.
+A property the live schema has (AWS published it after cdkd's bundled copy)
+moves the resource to Cloud Control like a known one, and Cloud Control
+applies it. On a type cdkd does not check, an unknown property moves the
+resource too, and Cloud Control rejects a misspelled one with
+`Model validation failed (#: extraneous key [...] is not permitted)`.
 
 ## `--prefer-sdk-route` (deploy)
 
@@ -145,7 +152,7 @@ route, leave the flag off, because the default already gets the property to
 AWS.
 
 cdkd does not store the flag. Pass it on every deploy for as long as you want
-the override. A deploy without it moves the resource to Cloud Control, unless Cloud Control cannot manage the type, where the deploy is refused.
+the override. A deploy without it moves the resource to Cloud Control, unless Cloud Control cannot manage the type, where the deploy is refused; a property the type does not have at all is refused first on most types (see above).
 
 ### What state records, and what `cdkd diff` shows
 

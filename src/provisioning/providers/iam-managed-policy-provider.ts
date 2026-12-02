@@ -164,6 +164,11 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
         'Groups',
         'Roles',
         'Users',
+        // Not a CloudFormation property: the deploy pre-flight refuses a
+        // template declaring it (go-to-k/cdkd#7573) unless the live registry
+        // schema cannot be read. Kept for the REMOVAL: a policy an earlier
+        // cdkd tagged has `Tags` in its record, and the update dropping them
+        // untags it, reaching what CloudFormation would have deployed.
         'Tags',
       ]),
     ],
@@ -723,7 +728,9 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
 
   /**
    * Diff the policy's tags. Both sides are read through `planTagDiff`
-   * (go-to-k/cdkd#3994): an unreadable record untags nothing.
+   * (go-to-k/cdkd#3994): an unreadable record untags nothing. Since
+   * go-to-k/cdkd#7573 the pre-flight refuses a template declaring `Tags`, so
+   * this mostly untags what an earlier cdkd applied.
    */
   async updateTags(
     policyArn: string,

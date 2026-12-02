@@ -48,7 +48,7 @@ Each exclusion is derivable offline, so the predicate stays a table lookup.
 | A key in `--prefer-sdk-route` | The user chose to leave it unwritten. |
 | A type whose SDK provider declares `disableCcApiFallback`, or `NON_PROVISIONABLE` | There is no Cloud Control route. Routing would make `getProviderFor` refuse a template it deploys today. |
 | A `'cc-broken'` sticky-CC exemption (`AWS::Scheduler::Schedule`) | Its Cloud Control handler cannot manage the type: a schedule in a custom group fails UPDATE with NotFound, so routing a real new property would break a deploy that works today. |
-| A key the state record holds unchanged (compared as JSON, so a prototype or key-order difference is not a change; a recorded `{{resolve:...}}` secret cannot be compared and counts as unchanged) | Zero regression for existing deployments. Without it, an unrelated update would flip an SDK resource to Cloud Control, failing on a typo or on a type whose SDK physical id is not Cloud Control's identifier. Changing or adding the key is what routes. |
+| A key the state record holds unchanged (compared as JSON, so a prototype or key-order difference is not a change; a recorded `{{resolve:...}}` secret cannot be compared and counts as unchanged) | Zero regression for existing deployments (superseded by #7573 on the types its pre-flight checks, where the key is refused). Without it, an unrelated update would flip an SDK resource to Cloud Control, failing on a typo or on a type whose SDK physical id is not Cloud Control's identifier. Changing or adding the key is what routes. |
 
 The generator folds the no-route rows into `ccRouteUnavailable`, reading
 `disableCcApiFallback` from provider source, the `'cc-broken'` entries from

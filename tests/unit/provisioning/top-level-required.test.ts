@@ -342,7 +342,9 @@ describe('deploy-flow threading', () => {
         effectiveTemplate: effectiveTemplate as never,
       });
     };
-    expect(() => run({ Iam: false })).toThrow(/Url \(AWS::Lambda::Url\): missing required property AuthType/);
-    expect(() => run({ Iam: true })).not.toThrow();
+    await expect(run({ Iam: false })).rejects.toThrow(
+      /Url \(AWS::Lambda::Url\): missing required property AuthType/
+    );
+    await expect(run({ Iam: true })).resolves.toBeDefined();
   });
 });

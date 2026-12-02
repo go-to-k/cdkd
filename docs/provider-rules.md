@@ -1996,7 +1996,11 @@ Checklist when writing or reviewing an `update()`:
   MISSING top-level required property is refused the same way by
   `src/provisioning/top-level-required.ts` (issue #7571), from each fixture's
   `definitionRequired['#top']` list, for its own measured
-  `CFN_ENFORCED_TOP_LEVEL_TYPES`.
+  `CFN_ENFORCED_TOP_LEVEL_TYPES`; a top-level key the type does NOT have, by
+  `src/provisioning/undeclared-properties.ts` (issue #7573), which confirms
+  each hit against the live `DescribeType` schema before refusing. A provider
+  writing a property the schema lacks fails `undeclared-properties.test.ts`
+  until CloudFormation's verdict on it is measured.
   Answering the second question no longer needs a live `describe-type`: since
   issue #1800 each `tests/fixtures/cfn-schemas/*.json` carries a
   `definitionRequired` section (per definition, its `required` list; the
@@ -2980,6 +2984,8 @@ Newly unaccounted writable properties land in `_todo-backfill.json`; do not file
 
 There is deliberately **no CI staleness check** on `main`. It would go red whenever AWS publishes a property — noise on a schedule nobody controls, the same reasoning `gen:aws-cli-removals` carries in `vite.config.ts`. A scheduled job whose red is confined to its own PR is the shape that argument leaves open.
 
+**Refused first, on most types.** Before routing, the deploy pre-flight (`src/provisioning/undeclared-properties.ts`, #7573) refuses an unrecognized property on the types CloudFormation was measured to refuse one on, once the type's live `DescribeType` schema confirms it lacks the property too. So on those types the rows below apply only to a property AWS published after the snapshot, a read-only one, and one `--prefer-sdk-route` names that the provider does not write.
+
 **What stays on the SDK route.** An unrecognized property does not route in four cases. The first three produce a deploy-time **warning** that names the property, says it will not reach AWS, and gives the reason; the fourth is silent:
 
 | Case | Why it stays |
@@ -2989,7 +2995,7 @@ There is deliberately **no CI staleness check** on `main`. It would go red whene
 | The resource was deployed on the SDK route with the property, and its value is unchanged | cdkd keeps an existing resource on its route. Changing the value routes it. |
 | `--prefer-sdk-route <Type>:<Prop>` names it | You chose the drop; the warning is suppressed. |
 
-A misspelled property on a new resource, or one newly added, is routed like any other and Cloud Control rejects it with `Unsupported property`, as CloudFormation does.
+A misspelled property is refused by that pre-flight. On a type it does not check, a misspelled property on a new resource, or one newly added, is routed like any other and Cloud Control rejects it with `extraneous key [...] is not permitted`, as CloudFormation does on most types (not `AWS::Logs::LogGroup` / `AWS::EC2::SecurityGroup`, #7587).
 
 ### "Bogus" entries and the tolerance list
 

@@ -481,7 +481,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::IAM::ManagedPolicy': {
     Groups: '#7538',
     Roles: '#7538',
-    Tags: UNMEASURED,
+    Tags: '#7573',
     Users: '#7538',
   },
   'AWS::IAM::Policy': {

@@ -195,9 +195,10 @@ function isUnresolvedIntrinsic(value: unknown): value is Record<string, unknown>
 /**
  * True when `value` resolves to nothing on this deploy: `AWS::NoValue`, or an
  * `Fn::If` whose selected branch does. An `Fn::If` on a condition missing
- * from `conditions` is not decided here (PRESENT).
+ * from `conditions` is not decided here (PRESENT). Shared with the
+ * undeclared-property check (`undeclared-properties.ts`, #7573).
  */
-function resolvesToNoValue(
+export function resolvesToNoValue(
   value: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined
 ): boolean {
