@@ -601,7 +601,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
 
     // An unknown DeleteOption would make the delete fall back to SAFE_DELETE
     // (removing an Auto Scaling group the template meant to keep): refused
-    // from a template, as the schema enum makes CloudFormation do; a state
+    // from a template, since the schema's enum admits only those three; a state
     // record (a rollback replay, a drift revert) only warns.
     const deleteOptionRefusal = deleteOptionProblem(properties['DeleteOption']);
     if (deleteOptionRefusal !== undefined) {

@@ -177,14 +177,12 @@ TAG="$(aws gamelift list-tags-for-resource --resource-arn "${GSG_ARN}" --region 
 echo "    ${GSG_ARN} ACTIVE, Auto Scaling group recorded and output"
 
 # The drift readback (RoleArn, InstanceDefinitions, the enums, Tags) must
-# match what the deploy recorded: exit 1 is drift (or a failure); 2 means only
-# that the write-only properties could not be compared.
+# match what the deploy recorded, and compare completely: exit 1 is drift (or
+# a failure), 2 an incomplete comparison (an unreadable resource).
 DRIFT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
-case "${DRIFT_RC}" in
-  0|2) echo "    cdkd drift reports no drift right after the deploy (rc ${DRIFT_RC})" ;;
-  *) echo "FAIL: cdkd drift exited ${DRIFT_RC} right after the deploy" >&2; exit 1 ;;
-esac
+[ "${DRIFT_RC}" = "0" ] || { echo "FAIL: cdkd drift exited ${DRIFT_RC} right after the deploy" >&2; exit 1; }
+echo "    cdkd drift reports no drift right after the deploy"
 
 # --- Phase 1b: seed a Cloud Control record -------------------------------
 echo "==> Phase 1b: seed the group record to provisionedBy=cc-api"

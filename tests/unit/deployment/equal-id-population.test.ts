@@ -107,6 +107,7 @@ const ROWS: ReadonlyArray<readonly [string, IdClass, string]> = [
   ['AWS::Events::EventBus', 'name', 'bus name, unique per account and region'],
   ['AWS::Events::Rule', 'composite', 'rule ARN carries bus and rule name; Name is the only create-only'],
   ['AWS::FSx::FileSystem', 'minted', 'AWS-assigned fs- id'],
+  ['AWS::GameLift::GameServerGroup', 'name', 'the group ARN: account, region and the unique GameServerGroupName'],
   ['AWS::Glue::Connection', 'name', 'connection name per catalog; a CatalogId move to another account is out of scope (one account)'],
   ['AWS::Glue::Crawler', 'name', 'crawler name, unique per account and region'],
   ['AWS::Glue::Database', 'name', 'database name, unique per catalog (account and region)'],

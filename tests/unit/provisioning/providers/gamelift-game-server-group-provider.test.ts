@@ -11,9 +11,10 @@ import {
 } from '@aws-sdk/client-gamelift';
 
 const warn = vi.fn();
+const debug = vi.fn();
 vi.mock('../../../../src/utils/logger.js', () => {
   const childLogger = {
-    debug: vi.fn(),
+    debug: (...args: unknown[]) => debug(...args),
     info: vi.fn(),
     warn: (...args: unknown[]) => warn(...args),
     error: vi.fn(),
@@ -470,6 +471,11 @@ describe('GameLiftGameServerGroupProvider', () => {
         replayingState: true,
       });
       expect(warn).toHaveBeenCalledWith(expect.stringMatching(/DeleteOption must be one of/));
+      warn.mockReset();
+      await provider.update('Gsg', ARN, TYPE, baseProps({ DeleteOption: 'Retain' }), baseProps(), {
+        desiredFromAwsReadback: true,
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/DeleteOption must be one of/));
     });
 
     it('a not-found update from a client in another region is refused as a region mismatch', async () => {
@@ -576,6 +582,27 @@ describe('GameLiftGameServerGroupProvider', () => {
       );
     });
 
+    it('masks the physical id in the delete line and in the wait warning', async () => {
+      vi.useFakeTimers();
+      scriptStatuses(['DELETING']);
+      warn.mockReset();
+      debug.mockReset();
+      const maskSecrets = (t: string): string => t.replaceAll(NAME, '***');
+      const pending = provider
+        .delete('Gsg', ARN, TYPE, {}, { expectedRegion: 'us-east-1', maskSecrets })
+        .then(
+          () => 'resolved',
+          (e: unknown) => e
+        );
+      // Past the gone-wait's cap: it warns and returns.
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+      expect(await pending).toBe('resolved');
+      const lines = [...warn.mock.calls, ...debug.mock.calls].map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes('***'))).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/stopped waiting/));
+      for (const line of lines) expect(line).not.toContain(NAME);
+    });
+
     it('refuses a record from another region before any call', async () => {
       await expect(provider.delete('Gsg', ARN, TYPE, {}, { expectedRegion: 'eu-west-1' })).rejects.toThrow(
         /does not match stack state region eu-west-1/
@@ -658,9 +685,11 @@ describe('GameLiftGameServerGroupProvider', () => {
       });
       expect(sentOf(DescribeGameServerGroupCommand)[0]?.input).toEqual({ GameServerGroupName: NAME });
 
-      mockSend.mockReset();
-      scriptStatuses(['DELETING']);
-      expect(await provider.import(input)).toBeNull();
+      for (const status of ['DELETING', 'DELETE_SCHEDULED']) {
+        mockSend.mockReset();
+        scriptStatuses([status]);
+        expect(await provider.import(input), status).toBeNull();
+      }
 
       mockSend.mockReset();
       mockSend.mockRejectedValue(notFound());

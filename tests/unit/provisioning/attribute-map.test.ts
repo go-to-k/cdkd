@@ -676,7 +676,11 @@ const FLOORS = {
 // ...))`, one hop deeper, so `javaInstantText`'s `value.toISOString()` and
 // its `value` receiver drop past the cap too (measured: 52 on main, 54 with the wrap).
 // The same formatting chain as #6242, not a fallback.
-const DEPTH_DROPPED_CAP = 54;
+// Raised to 59 by go-to-k/cdkd#7549: `gamelift-game-server-group-provider.ts`
+// records the `DescribeGameServerGroup` answer its ACTIVE wait returns, so the
+// walk follows it into the poll loop and drops five past the cap. A wait's
+// last read, not a fallback (the same shape as #6912).
+const DEPTH_DROPPED_CAP = 59;
 
 /**
  * The fence's verdict over a scan: hits that match no allow-list entry, and
