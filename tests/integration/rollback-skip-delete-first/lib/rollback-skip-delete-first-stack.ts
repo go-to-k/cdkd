@@ -23,6 +23,15 @@ export const LOAD_BALANCER_NAME = 'cdkd-rb-skip-delete-first';
  * reports its ARN before the provider's active-state wait (90-180 s). A
  * 30 s per-type `--resource-timeout` fires inside that wait.
  *
+ * The flipped template also sets `DeletionPolicy: Retain` (its
+ * `UpdateReplacePolicy` stays `Delete`, so the old load balancer is still
+ * deleted first). Since go-to-k/cdkd#7349 the rollback RE-CREATES the old
+ * resource a failed delete-first replacement deleted; it skips the op only
+ * while the new copy is kept for good and may hold the old name. The
+ * retained orphan is that copy (`replay-failed-replaced-deleted.ts`,
+ * `newCopy === 'left'`), so the rollback still skips, which is what this
+ * fixture pins (go-to-k/cdkd#7567).
+ *
  * The load balancer is an L1 so the template carries no
  * `LoadBalancerAttributes` and no security group of its own: the create is
  * the one call the test needs, and the VPC's default group serves it. The
@@ -56,6 +65,11 @@ export class RollbackSkipDeleteFirstStack extends cdk.Stack {
       subnets: vpc.publicSubnets.map((subnet) => subnet.subnetId),
     });
     alb.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    if (flipped) {
+      // The new copy the failed replacement leaves is retained by the
+      // rollback; verify.sh deletes it by name before the destroy.
+      alb.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.RETAIN;
+    }
     // An internet-facing load balancer needs the gateway attached first.
     alb.node.addDependency(vpc.internetConnectivityEstablished);
   }

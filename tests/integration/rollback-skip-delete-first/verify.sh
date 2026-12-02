@@ -9,9 +9,13 @@
 #     wait), so the failed UPDATE is tagged `replacementOrphaned: delete-first`
 #     and its new resource is journaled as a sibling CREATE orphan;
 #   - rollback/perform.ts: the UPDATE joins the replay (`replacementNeverSwapped`);
-#   - rollback-executor/plan/failed-ops.ts: the record still names the deleted
-#     old ARN, so it is `skip-failed-replaced-deleted`;
-#   - rollback-executor/replay-failed-replaced-deleted.ts: the skip is warned,
+#   - rollback-executor/plan/failed-ops.ts: the op journals
+#     `oldDeletedBeforeCreate`, so it is `recreate-failed-replaced-deleted`;
+#   - rollback-executor/replay-failed-replaced-deleted.ts: since #7349 that
+#     action RE-CREATES the deleted old resource, unless the new copy is kept
+#     for good and may hold its name (`newCopy === 'left'`). The flipped
+#     template's `DeletionPolicy: Retain` keeps it (the orphan's
+#     `orphan-failed-create-retain`), so the re-create is skipped: warned,
 #     counted and recorded as ROLLBACK_RESOURCE_SKIPPED;
 #   - execute/rollback-after-failure.ts: `skipped === 0` is false, so the
 #     `auto-rollback-started` segment is KEPT, not settled.
@@ -26,23 +30,34 @@
 # load balancer can be deleted, and is not found by ARN right after.
 #
 # Phases:
+# Premise history (go-to-k/cdkd#7567): the fixture was written (#7343) when
+# every failed delete-first replacement was skipped. #7349 (64d3206fb) made
+# the rollback re-create the deleted old resource instead, so without the
+# retained new copy the rollback re-creates the ALB, skips nothing, settles
+# the journal, and phase 2 fails. The retained copy is the shape a deploy can
+# still reach that skips; the re-create itself is pinned by
+# `replace-delete-first-failed-rollback`.
+#
 #   1. Deploy the internal ALB (and its public-subnet VPC). Record its ARN.
-#   2. Deploy the internet-facing ALB with --replace and a 30 s per-type
-#      --resource-timeout. MUST exit 1. Assert:
+#   2. Deploy the internet-facing ALB (DeletionPolicy Retain, UpdateReplacePolicy
+#      Delete) with --replace and a 30 s per-type --resource-timeout. MUST
+#      exit 1. Assert:
 #        - premise: the old ALB is gone (delete-first ran), the deadline fired
 #          (the timeout line, and the RESOURCE_FAILED event), and the journal
 #          holds the new ALB's ARN, a different one, as the created orphan;
-#        - the skip: the warn line, the summary line and one
-#          ROLLBACK_RESOURCE_SKIPPED event for Alb's UPDATE;
+#        - the skip: the warn line naming the kept new copy, the summary
+#          line and one ROLLBACK_RESOURCE_SKIPPED event for Alb's UPDATE;
+#        - the new copy was retained (its line), and is still live;
 #        - the journal KEPT the auto-rollback-started segment naming the
 #          skipped UPDATE (`replacementOrphaned: delete-first`);
-#        - the record still names the old ARN, and the new ALB is gone (the
-#          rollback deleted the orphan).
+#        - the record still names the old ARN.
 #   3. `cdkd rollback --force` replays the kept segment: MUST exit 2
 #      (PartialFailureError, "skipped/unrecoverable"), print the skip again,
-#      record one ROLLBACK_RESOURCE_SKIPPED, and remove the journal.
-#   4. Wait for the deleted ALBs' network interfaces to leave the subnets,
-#      destroy, and assert the state, journal, VPC and both ALBs gone.
+#      record one ROLLBACK_RESOURCE_SKIPPED, and remove the journal. The
+#      retained copy is still live.
+#   4. Delete the retained copy (it is in no record), wait for the ALBs'
+#      network interfaces to leave the subnets, destroy, and assert the
+#      state, journal, VPC and both ALBs gone.
 #
 # Real-AWS cost: one VPC (two public subnets, an internet gateway), no NAT
 # gateway, no Elastic IP. ~10-15 min, most of it the baseline ALB's active
@@ -123,6 +138,11 @@ TIMEOUT_SENTINEL="(elapsed "
 #   rollback-executor/replay-failed-replaced-deleted.ts skipFailedReplacedDeleted
 SKIP_NEEDLE="Rollback: Skipping failed UPDATE of ${LB_LOGICAL_ID} (${LB_TYPE}) — its replacement deleted the old resource"
 SKIP_SENTINEL="before the new one's create failed, so there is nothing to revert"
+#   the same line's `keptNewCopy` suffix (the #7349 `newCopy === 'left'` skip)
+KEPT_NEEDLE="so there is nothing to revert (the new copy its replacement left is kept, and may hold its name)"
+#   rollback-executor/replay-failed.ts `orphan-failed-create-retain`
+RETAIN_NEEDLE="Rollback: leaving partially-created ${LB_LOGICAL_ID} (${LB_TYPE}) in AWS (DeletionPolicy: Retain)"
+RETAIN_SENTINEL="Rollback: leaving partially-created "
 #   deploy-engine/execute/rollback-after-failure.ts (skipped > 0, journal kept)
 SUMMARY_NEEDLE="The automatic rollback could not revert 1 operation(s)"
 SUMMARY_SENTINEL="each is recorded as a ROLLBACK_RESOURCE_SKIPPED event"
@@ -226,6 +246,20 @@ command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
 cleanup
 CLEANED_UP=0
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rbsdf.XXXXXX")"
+
+# The retained new copy holds the fixture's name, internet-facing.
+assert_new_copy_live() { # usage: assert_new_copy_live <phase>
+  local live
+  live="$(aws elbv2 describe-load-balancers --names "${LB_NAME}" --region "${REGION}" \
+    --query 'LoadBalancers[0].[LoadBalancerArn,Scheme]' --output text)" || {
+    echo "[verify] FAIL: $1: could not read ${LB_NAME} — the retained new copy is gone" >&2
+    exit 1
+  }
+  if [ "${live}" != "${NEW_ARN}	internet-facing" ]; then
+    echo "[verify] FAIL: $1: ${LB_NAME} reads '${live}', expected the retained '${NEW_ARN}<TAB>internet-facing'" >&2
+    exit 1
+  fi
+}
 
 # usage: expect_line <log> <needle> <sentinel> <what>
 expect_line() {
@@ -356,6 +390,8 @@ echo "[verify]   ok: journal kept the auto-rollback-started segment naming the s
 
 # THE SKIP, as printed and as recorded.
 expect_line "${P2_LOG}" "${SKIP_NEEDLE}" "${SKIP_SENTINEL}" "phase 2: the skip warning"
+expect_line "${P2_LOG}" "${KEPT_NEEDLE}" "${SKIP_SENTINEL}" "phase 2: the skip naming the kept new copy"
+expect_line "${P2_LOG}" "${RETAIN_NEEDLE}" "${RETAIN_SENTINEL}" "phase 2: the retained new copy"
 expect_line "${P2_LOG}" "${SUMMARY_NEEDLE}" "${SUMMARY_SENTINEL}" "phase 2: the skip summary"
 if ! grep -F -- "${SUMMARY_NEEDLE}" "${P2_LOG}" | grep -qF -- "${SUMMARY_KEPT}"; then
   echo "[verify] FAIL: phase 2: the skip summary does not say '${SUMMARY_KEPT}'" >&2
@@ -373,15 +409,14 @@ if ! jq -e --arg id "${LB_LOGICAL_ID}" \
   exit 1
 fi
 
-# The record is unmoved, and the rollback deleted the orphan.
+# The record is unmoved, and the rollback kept the retained orphan.
 P2_RECORDED="$(state_json | jq -r --arg id "${LB_LOGICAL_ID}" '.resources[$id].physicalId // ""')"
 if [ "${P2_RECORDED}" != "${OLD_ARN}" ]; then
   echo "[verify] FAIL: phase 2: state records ${LB_LOGICAL_ID} as '${P2_RECORDED}', expected the old ARN" >&2
   exit 1
 fi
-assert_gone "phase 2: the new ALB ${NEW_ARN} survived the automatic rollback" \
-  aws elbv2 describe-load-balancers --load-balancer-arns "${NEW_ARN}" --region "${REGION}"
-echo "[verify] phase 2 ok: the skip was warned, recorded, and its segment kept"
+assert_new_copy_live "phase 2"
+echo "[verify] phase 2 ok: the new copy retained, the skip warned, recorded, and its segment kept"
 
 # ---------------------------------------------------------------------------
 # PHASE 3: cdkd rollback replays the kept segment
@@ -396,6 +431,7 @@ if [ "${P3_RC}" -ne 2 ]; then
   exit 1
 fi
 expect_line "${P3_LOG}" "${SKIP_NEEDLE}" "${SKIP_SENTINEL}" "phase 3: the replayed skip warning"
+expect_line "${P3_LOG}" "${KEPT_NEEDLE}" "${SKIP_SENTINEL}" "phase 3: the replayed skip naming the kept new copy"
 expect_line "${P3_LOG}" "${RB_NEEDLE}" "${RB_SENTINEL}" "phase 3: the partial-rollback summary"
 P3_RUN_ID="$(newest_run_id rollback)"
 if ! P3_EVENTS="$(${CLI} events "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --run "${P3_RUN_ID}" --format json)"; then
@@ -411,12 +447,14 @@ if ! jq -e --arg id "${LB_LOGICAL_ID}" \
 fi
 assert_gone "phase 3: rollback journal still present after the rollback replayed the kept segment" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+assert_new_copy_live "phase 3"
 echo "[verify] phase 3 ok: the rollback replayed the skip, exited 2, cleared the journal"
 
 # ---------------------------------------------------------------------------
 # PHASE 4: destroy
 # ---------------------------------------------------------------------------
-echo "[verify] phase 4: wait for ${LB_NAME}'s interfaces to leave the subnets, then destroy"
+echo "[verify] phase 4: delete the retained ${NEW_ARN##*/}, wait for ${LB_NAME}'s interfaces to leave the subnets, then destroy"
+reap_lb
 wait_lb_enis_released 900 \
   || { echo "[verify] FAIL: phase 4: the deleted ALBs' network interfaces are still in the subnets (or unreadable)" >&2; exit 1; }
 env -u CDKD_TEST_UPDATE ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -431,4 +469,4 @@ assert_gone "a load balancer named ${LB_NAME} still exists after destroy" \
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — an automatic rollback that skipped a delete-first replacement kept its journal segment, and cdkd rollback replayed it"
+echo "[verify] PASS — an automatic rollback that skipped a delete-first replacement (its new copy retained) kept its journal segment, and cdkd rollback replayed it"
