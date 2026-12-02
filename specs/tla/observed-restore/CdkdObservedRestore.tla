@@ -72,9 +72,11 @@
             (apply-diffs.ts:575, kinesis/update.ts:181, retention-restore.ts:39,
             lambda-event-invoke-config-provider.ts:525 -- with another
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
-            private-dns-restore.ts:40, apigateway/removal-restore.ts:157-163
+            private-dns-restore.ts:40, apigateway/removal-restore.ts:191-197
             -- P diffs as unchanged; a reference whose referent this deploy
-            deletes, :161, resets instead: the model has no referent --).
+            deletes, :195 (or one kept by an earlier deploy, :150, and on the
+            referent's refused delete, stage-referent-detach.ts), is detached
+            instead: the model has no referent --).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts:11,
@@ -117,7 +119,7 @@
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
             lambda-event-invoke-config-restore.ts:180,
             path-restore.ts:58, private-dns-restore.ts:42,
-            apigateway/removal-restore.ts:156; kms-restore.ts is
+            apigateway/removal-restore.ts:190; kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
@@ -128,14 +130,14 @@
             kms-restore.ts:33-35, where an absent key is the
             AWS-owned one, path-restore.ts:59-67, private-dns-restore.ts:43-45,
             which skips a snapshot equal to the failed side's declared value,
-            what AWS already holds; apigateway/removal-restore.ts:165-172, where
+            what AWS already holds; apigateway/removal-restore.ts:199-206, where
             a key the snapshot lacks is AWS holding none and the update's reset
             arm runs); no usable snapshot: send nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
             lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
             path-restore.ts:68, private-dns-restore.ts:47,
-            apigateway/removal-restore.ts:174-179).
+            apigateway/removal-restore.ts:208-213).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:187-200,
