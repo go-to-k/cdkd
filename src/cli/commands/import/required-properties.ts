@@ -22,26 +22,74 @@
  *
  * Only the resources this run records are checked: an out-of-scope row of a
  * selective import is not written, so it is not this import's to refuse.
+ *
+ * The same two passes run the deploy pre-flight's undeclared-property rule
+ * (`undeclared-properties.ts`, #7573; go-to-k/cdkd#7590): CloudFormation's
+ * resource import refuses a key the type does not have, and a recorded one
+ * makes the next `cdkd deploy` of the template refuse. Its live `DescribeType`
+ * confirmation is included (a call only for a type holding such a key), and
+ * `cdkd import` takes no `--prefer-sdk-route`, so no key is exempted. Here an
+ * `Fn::If` is the lenient side's opposite: an undeclared key whose `Fn::If`
+ * may select `AWS::NoValue` is left to the second pass, where the evaluated
+ * conditions decide it.
  */
 import type { TemplateResource } from '../../../types/resource.js';
+import { hasOwnKey } from '../../../utils/own-keys.js';
 import { logicalIdShown } from '../../../provisioning/composite-id.js';
 import { validateTopLevelRequiredProperties } from '../../../provisioning/provider-registry/validate.js';
+import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
 
-/** Refuse, naming each resource, when one lacks a property its type requires. */
-export function refuseImportMissingRequired(
+/**
+ * Refuse, naming each resource, when one lacks a property its type requires
+ * or declares one its type does not have. `conditions` is `undefined` on the
+ * first pass (nothing evaluated yet) and the evaluated verdicts on the second.
+ */
+export async function refuseImportPropertyViolations(
   resources: Iterable<{ logicalId: string; resource: TemplateResource }>,
   conditions: Readonly<Record<string, boolean>> | undefined,
-  outcome: string
-): void {
-  validateTopLevelRequiredProperties(
-    [...resources].map(({ logicalId, resource }) => ({
-      // Displayed only: a template id that is not a plain identifier is
-      // described rather than printed (go-to-k/cdkd#4107).
-      logicalId: logicalIdShown(logicalId),
-      resourceType: resource.Type,
-      properties: resource.Properties,
-    })),
+  outcome: string,
+  pass: 'before-dispatch' | 'before-state-write'
+): Promise<void> {
+  const shown = [...resources].map(({ logicalId, resource }) => ({
+    // Displayed only: a template id that is not a plain identifier is
+    // described rather than printed (go-to-k/cdkd#4107).
+    logicalId: logicalIdShown(logicalId),
+    resourceType: resource.Type,
+    properties: resource.Properties,
+  }));
+  validateTopLevelRequiredProperties(shown, conditions, outcome);
+  await validateUndeclaredProperties(
+    pass === 'before-dispatch'
+      ? shown.map((r) => ({ ...r, properties: withoutUndecidedKeys(r.properties) }))
+      : shown,
     conditions,
+    new Set(),
+    undefined,
     outcome
+  );
+}
+
+/**
+ * `properties` minus each key whose value is an `Fn::If`: no condition is
+ * evaluated before the dispatch, and one selecting `AWS::NoValue` makes the
+ * key absent, which CloudFormation accepts.
+ */
+function withoutUndecidedKeys(
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (
+    typeof properties !== 'object' ||
+    properties === null ||
+    Array.isArray(properties) ||
+    // An intrinsic bag is skipped by the rule itself; dropping its `Fn::If`
+    // key would expose the sibling keys it discards.
+    Object.keys(properties).some((key) => key === 'Ref' || key.startsWith('Fn::'))
+  ) {
+    return properties;
+  }
+  return Object.fromEntries(
+    Object.entries(properties).filter(
+      ([, value]) => !(typeof value === 'object' && value !== null && hasOwnKey(value, 'Fn::If'))
+    )
   );
 }

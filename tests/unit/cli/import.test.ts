@@ -33,6 +33,14 @@ const errorSpy = vi.hoisted(() => vi.fn());
 const infoSpy = vi.hoisted(() => vi.fn());
 const warnSpy = vi.hoisted(() => vi.fn());
 const debugSpy = vi.hoisted(() => vi.fn());
+// go-to-k/cdkd#7590: the undeclared-property pre-flight's live registry read.
+// No default (`mockReset: true`): an unset mock resolves `undefined`, a schema
+// that cannot be read, which refuses nothing.
+const mockDescribeType = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/provisioning/describe-type.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/describe-type.js')>()),
+  describeTypeWithThrottleRetry: mockDescribeType,
+}));
 
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
@@ -614,6 +622,108 @@ describe('cdkd import', () => {
       mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
       await runImport(['import', '--app', 'x', '--yes', '--resource', 'Profile=p']);
       expect(mockSaveState).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // go-to-k/cdkd#7590: CloudFormation's resource import refuses a template
+  // declaring a top-level property the type does not have, as its change sets
+  // do (#7573), so `cdkd import` refuses it too instead of recording a key the
+  // next `cdkd deploy` of the template refuses.
+  describe('the undeclared-property pre-flight (go-to-k/cdkd#7590)', () => {
+    const BOGUS = 'CdkdBogus7590';
+    const liveSchema = (...extra: string[]) => ({
+      Schema: JSON.stringify({
+        properties: Object.fromEntries(
+          ['InstanceProfileName', 'Path', 'Roles', 'Arn', ...extra].map((k) => [k, {}])
+        ),
+      }),
+    });
+    const profile = (properties: Record<string, unknown>, id = 'Profile') =>
+      template({
+        [id]: {
+          Type: 'AWS::IAM::InstanceProfile',
+          Properties: { InstanceProfileName: 'p', Roles: ['r'], ...properties },
+          Metadata: { 'aws:cdk:path': `S/${id}` },
+        },
+      });
+    let providerImport: ReturnType<typeof vi.fn>;
+    beforeEach(() => {
+      providerImport = vi.fn(async () => ({ physicalId: 'p', attributes: {} }));
+      mockHasProvider.mockReturnValue(true);
+      mockGetProvider.mockImplementation(() => ({ import: providerImport }));
+      mockDescribeType.mockResolvedValue(liveSchema());
+    });
+
+    it('refuses an undeclared key before the dispatch reads AWS, on --dry-run too', async () => {
+      for (const extra of [[], ['--dry-run']]) {
+        mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', profile({ [BOGUS]: 'x' }))] });
+        errorSpy.mockClear();
+        await expect(runImport(['import', '--app', 'x', '--yes', ...extra])).rejects.toThrow();
+        const message = String(errorSpy.mock.calls[0]?.[0]);
+        expect(message).toContain(`Profile (AWS::IAM::InstanceProfile): property ${BOGUS}`);
+        expect(message).toContain(
+          'so nothing was imported and cdkd state was not written. Neither'
+        );
+      }
+      expect(mockDescribeType).toHaveBeenCalledWith('AWS::IAM::InstanceProfile');
+      expect(providerImport).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('imports a key the live registry schema declares (published after the snapshot)', async () => {
+      mockDescribeType.mockResolvedValue(liveSchema(BOGUS));
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', profile({ [BOGUS]: 'x' }))] });
+      await runImport(['import', '--app', 'x', '--yes']);
+      expect(providerImport).toHaveBeenCalledTimes(1);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+    });
+
+    it('imports when the live registry schema cannot be read', async () => {
+      mockDescribeType.mockRejectedValue(
+        Object.assign(new Error('denied'), { name: 'AccessDeniedException' })
+      );
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', profile({ [BOGUS]: 'x' }))] });
+      await runImport(['import', '--app', 'x', '--yes']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+    });
+
+    it('makes no DescribeType call for a template without an undeclared key', async () => {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', profile({}))] });
+      await runImport(['import', '--app', 'x', '--yes']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+      expect(mockDescribeType).not.toHaveBeenCalled();
+    });
+
+    it('decides an Fn::If key with the evaluated conditions, before the state write', async () => {
+      const withCondition = (equal: boolean): CloudFormationTemplate => ({
+        ...profile({ [BOGUS]: { 'Fn::If': ['HasKey', 'x', { Ref: 'AWS::NoValue' }] } }),
+        Conditions: { HasKey: { 'Fn::Equals': ['a', equal ? 'a' : 'b'] } },
+      });
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', withCondition(true))] });
+      await expect(runImport(['import', '--app', 'x', '--yes'])).rejects.toThrow();
+      const message = String(errorSpy.mock.calls[0]?.[0]);
+      expect(message).toContain(`property ${BOGUS}`);
+      expect(message).toContain('so cdkd state was not written. Neither');
+      // Undecided before the dispatch, so the resource WAS read.
+      expect(providerImport).toHaveBeenCalledTimes(1);
+      expect(mockSaveState).not.toHaveBeenCalled();
+
+      // Control: the condition selecting AWS::NoValue leaves the key absent,
+      // which CloudFormation accepts.
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', withCondition(false))] });
+      await runImport(['import', '--app', 'x', '--yes']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks only the rows a selective import records', async () => {
+      const tmpl = template({
+        ...profile({}).Resources,
+        ...profile({ [BOGUS]: 'x' }, 'Other').Resources,
+      });
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+      await runImport(['import', '--app', 'x', '--yes', '--resource', 'Profile=p']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+      expect(mockDescribeType).not.toHaveBeenCalled();
     });
   });
 

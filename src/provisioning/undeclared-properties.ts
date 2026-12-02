@@ -208,7 +208,9 @@ export async function validateUndeclaredProperties(
   }>,
   conditions: Readonly<Record<string, boolean>> | undefined,
   allowedKeys: ReadonlySet<string>,
-  liveSchemaProperties: LiveSchemaProperties = liveRegistrySchemaProperties
+  liveSchemaProperties: LiveSchemaProperties = liveRegistrySchemaProperties,
+  /** What the refusal left undone; `cdkd import` names its state write (#7590). */
+  outcome = 'nothing was deployed'
 ): Promise<void> {
   const candidates: UndeclaredPropertyViolation[] = [];
   for (const { logicalId, resourceType, properties } of resources) {
@@ -217,12 +219,13 @@ export async function validateUndeclaredProperties(
   }
   if (candidates.length === 0) return;
   const confirmed = await confirmUndeclaredProperties(candidates, liveSchemaProperties);
-  if (confirmed.length > 0) throw new Error(buildUndeclaredPropertiesMessage(confirmed));
+  if (confirmed.length > 0) throw new Error(buildUndeclaredPropertiesMessage(confirmed, outcome));
 }
 
 /** The aggregated refusal for every confirmed violation. */
 export function buildUndeclaredPropertiesMessage(
-  violations: readonly UndeclaredPropertyViolation[]
+  violations: readonly UndeclaredPropertyViolation[],
+  outcome = 'nothing was deployed'
 ): string {
   const lines = violations.map(
     (v) =>
@@ -232,8 +235,8 @@ export function buildUndeclaredPropertiesMessage(
   return (
     `The following resources declare a property their type does not have:\n` +
     lines.join('\n') +
-    `\n\nCloudFormation refuses the same template ("Unsupported property [...]"), so nothing ` +
-    `was deployed. Neither cdkd's CloudFormation schema snapshot (refreshed daily) nor the ` +
+    `\n\nCloudFormation refuses the same template ("Unsupported property [...]"), so ` +
+    `${outcome}. Neither cdkd's CloudFormation schema snapshot (refreshed daily) nor the ` +
     `type's live CloudFormation registry schema lists these properties. Remove them from ` +
     `the template.`
   );

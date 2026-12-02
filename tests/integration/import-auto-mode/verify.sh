@@ -342,6 +342,43 @@ fi
 echo "==> Phase 4c ok: refused with the required-property message, state.json unchanged"
 
 # ---------------------------------------------------------------------------
+echo "==> Phase 4d: cdkd import refuses a property the type does not have (#7590)"
+# ---------------------------------------------------------------------------
+# The app adds `CdkdBogus7590` to the adopted policy under this context key.
+# CloudFormation refuses that template (`Unsupported property`); cdkd import
+# must refuse it (after the live DescribeType confirms the key is unknown)
+# before the dispatch, leaving the state phase 3 wrote untouched. Pre-fix the
+# import recorded the key and exited 0.
+REFUSE_LOG="$(mktemp)"
+set +e
+AWS_REGION="${REGION}" node "${LOCAL_DIST}" import "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" -c cdkdImportUndeclaredKey=1 \
+  --yes --force >"${REFUSE_LOG}" 2>&1
+REFUSE_RC=$?
+set -e
+if [ "${REFUSE_RC}" -eq 0 ]; then
+  echo "FAIL: cdkd import accepted a policy declaring CdkdBogus7590" >&2
+  cat "${REFUSE_LOG}" >&2
+  rm -f "${REFUSE_LOG}"
+  exit 1
+fi
+if ! grep -qF "(AWS::IAM::ManagedPolicy): property CdkdBogus7590" "${REFUSE_LOG}" ||
+  ! grep -qF "so nothing was imported and cdkd state was not written" "${REFUSE_LOG}"; then
+  echo "FAIL: cdkd import failed, but not with the undeclared-property refusal" >&2
+  cat "${REFUSE_LOG}" >&2
+  rm -f "${REFUSE_LOG}"
+  exit 1
+fi
+rm -f "${REFUSE_LOG}"
+ETAG_AFTER="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
+  --query ETag --output text)"
+if [ "${ETAG_AFTER}" != "${ETAG_BEFORE}" ]; then
+  echo "FAIL: state.json changed (${ETAG_BEFORE} -> ${ETAG_AFTER}) although the import refused" >&2
+  exit 1
+fi
+echo "==> Phase 4d ok: refused with the undeclared-property message, state.json unchanged"
+
+# ---------------------------------------------------------------------------
 echo "==> Phase 5: cdkd destroy + assert the policy is gone"
 # ---------------------------------------------------------------------------
 AWS_REGION="${REGION}" node "${LOCAL_DIST}" destroy "${STACK}" \
