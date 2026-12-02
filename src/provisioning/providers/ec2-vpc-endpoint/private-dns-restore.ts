@@ -46,8 +46,8 @@ export function restoredPrivateDns(
   }
   warn(
     safeMsg`VPC endpoint ${logicalId}: the restored template declares no PrivateDnsEnabled and cdkd ` +
-      `recorded no usable pre-deploy reading of it, so the private DNS setting the failed ` +
-      `deploy applied stays. Declare PrivateDnsEnabled to set it.`
+      `recorded no usable pre-deploy reading of it, so whatever private DNS setting the ` +
+      `failed deploy left stays. Declare PrivateDnsEnabled to set it.`
   );
   return undefined;
 }
