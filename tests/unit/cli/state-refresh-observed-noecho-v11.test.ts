@@ -387,6 +387,29 @@ describe('cdkd state refresh-observed on a v11 record with NoEcho coordinates', 
     expect(saved.observedMaskedLeaves).toBeUndefined();
   });
 
+  it('keeps a named position masked when nothing in the record can find its value again (go-to-k/cdkd#7602)', async () => {
+    // A deploy removed `Description`, whose reference AWS kept the resolved
+    // text of: the record names the position, and no reference is left.
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    const record = makeResource({
+      physicalId: 'db',
+      resourceType: 'AWS::RDS::DBInstance',
+      properties: { Name: 'db-7602' },
+      observedProperties: { Name: 'db-7602', Description: '***' },
+    });
+    record.observedMaskedLeaves = [['Description']];
+    mockGetState.mockResolvedValueOnce(makeState({ Db: record }));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'db-7602', Description: 'kept-pl41ntext-7602' }),
+    });
+
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const [, , savedState] = mockSaveState.mock.calls[0] as unknown as [string, string, StackState];
+    expect(JSON.stringify(savedState)).not.toContain('kept-pl41ntext-7602');
+    expect(savedState.resources['Db']!.observedMaskedLeaves).toEqual([['Description']]);
+  });
+
   it('masks a whole-*** leaf of a record that names NO coordinate (pre-v11 #2449 reader, import / scrub; review round 9 SECURITY)', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce(
