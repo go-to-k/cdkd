@@ -15,11 +15,13 @@ vi.mock('@aws-sdk/client-firehose', async () => {
   };
 });
 
+const warn = vi.hoisted(() => vi.fn());
+
 vi.mock('../../../src/utils/logger.js', () => {
   const childLogger = {
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn,
     error: vi.fn(),
     child: vi.fn(function (this: unknown) {
       return this;
@@ -64,6 +66,7 @@ describe('Firehose S3 ↔ ExtendedS3 destination switch (go-to-k/cdkd#7538)', ()
 
   beforeEach(() => {
     mockSend.mockReset();
+    warn.mockReset();
     mockSend.mockImplementation((command: unknown) => {
       if (command instanceof DescribeDeliveryStreamCommand) {
         return Promise.resolve({
@@ -121,6 +124,36 @@ describe('Firehose S3 ↔ ExtendedS3 destination switch (go-to-k/cdkd#7538)', ()
       RoleARN: ROLE,
       CompressionFormat: 'GZIP',
     });
+  });
+
+  it('ExtendedS3 → S3 warns naming each extended-only member left in effect', async () => {
+    await provider.update(
+      'F',
+      STREAM,
+      TYPE,
+      { S3DestinationConfiguration: { BucketARN: BUCKET, RoleARN: ROLE } },
+      {
+        ExtendedS3DestinationConfiguration: {
+          BucketARN: BUCKET,
+          RoleARN: ROLE,
+          ProcessingConfiguration: { Enabled: true },
+          S3BackupMode: 'Disabled',
+        },
+      }
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain('ProcessingConfiguration, S3BackupMode');
+  });
+
+  it('a switch carrying only legacy-shape members warns nothing', async () => {
+    await provider.update(
+      'F',
+      STREAM,
+      TYPE,
+      { S3DestinationConfiguration: { BucketARN: BUCKET, RoleARN: ROLE, Prefix: 'p/' } },
+      { ExtendedS3DestinationConfiguration: { BucketARN: BUCKET, RoleARN: ROLE, Prefix: 'q/' } }
+    );
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it.each([

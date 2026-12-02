@@ -326,6 +326,14 @@ export async function applyUpdate(
     if (JSON.stringify(nextDest) !== JSON.stringify(prevDest)) {
       await this.applyS3DestinationUpdate(logicalId, physicalId, nextDest);
     }
+    if (prevDestKey === 'ExtendedS3DestinationConfiguration') {
+      const kept = Object.keys(prevDest).filter((key) => !S3_SHAPE_MEMBERS.has(key));
+      if (kept.length > 0) {
+        this.logger.warn(
+          safeMsg`${logicalId} (AWS::KinesisFirehose::DeliveryStream): the switch to S3DestinationConfiguration leaves ${kept.join(', ')} of the previous ExtendedS3DestinationConfiguration in effect, since the legacy shape cannot express them. Switch back to ExtendedS3DestinationConfiguration to change them, or replace the stream.`
+        );
+      }
+    }
   }
 
   if (activeDest === 'RedshiftDestinationConfiguration') {
@@ -438,6 +446,18 @@ export async function applyUpdate(
   };
 }
 
+/** The members `S3DestinationConfiguration` has (CloudFormation schema). */
+const S3_SHAPE_MEMBERS: ReadonlySet<string> = new Set([
+  'BucketARN',
+  'BufferingHints',
+  'CloudWatchLoggingOptions',
+  'CompressionFormat',
+  'EncryptionConfiguration',
+  'ErrorOutputPrefix',
+  'Prefix',
+  'RoleARN',
+]);
+
 const S3_SHAPES: ReadonlySet<string> = new Set([
   'ExtendedS3DestinationConfiguration',
   'S3DestinationConfiguration',
@@ -456,7 +476,8 @@ const S3_SHAPES: ReadonlySet<string> = new Set([
  * place, stream ARN and `CreateTimestamp` unchanged), so `update()` diffs the
  * new block against the old shape's and sends the new shape's update. A member
  * only the extended shape has, left out by a switch to the legacy shape, is
- * not sent and so stays live, as on any removed member (#1160).
+ * not sent and so stays live, as on any removed member (#1160); `update()`
+ * warns naming each one, since the legacy shape cannot clear it.
  */
 export function isS3ShapeSwitch(destKey: string, prevDestKey: string): boolean {
   return destKey !== prevDestKey && S3_SHAPES.has(destKey) && S3_SHAPES.has(prevDestKey);

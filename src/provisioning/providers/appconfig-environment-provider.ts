@@ -422,9 +422,17 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     return result;
   }
 
-  /** `DeletionProtectionCheck` is write-only: nothing reads it back. */
-  getDriftUnknownPaths(): string[] {
-    return ['DeletionProtectionCheck'];
+  /**
+   * `DeletionProtectionCheck` is write-only: nothing reads it back. A declared
+   * empty `Monitors` reads back as no key (`GetEnvironment` omits an empty
+   * list), so on a record without an observed baseline it is not compared.
+   */
+  getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
+    const monitors = properties?.['Monitors'];
+    return [
+      'DeletionProtectionCheck',
+      ...(Array.isArray(monitors) && monitors.length === 0 ? ['Monitors'] : []),
+    ];
   }
 
   /**

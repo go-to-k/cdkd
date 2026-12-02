@@ -105,6 +105,18 @@ describe('AppConfig Environment Description on removal (go-to-k/cdkd#7538)', () 
     expect(updateInput()).toHaveProperty('Description', '');
   });
 
+  it('a rollback revert sends nothing when the snapshot lacks it and the failed deploy declared ""', async () => {
+    await provider.update(
+      'Env',
+      ID,
+      TYPE,
+      { Name: 'e1' },
+      { Name: 'e1', Description: '' },
+      revert({ Name: 'e1', Tags: [] })
+    );
+    expect(updateInput()).not.toHaveProperty('Description');
+  });
+
   it('a rollback revert sends nothing when the snapshot equals the failed declared value', async () => {
     await provider.update(
       'Env',
@@ -222,5 +234,19 @@ describe('AppConfigEnvironmentProvider.readCurrentState (go-to-k/cdkd#7538)', ()
         : Promise.resolve({ ApplicationId: 'app123', Name: 'e1' })
     );
     await expect(provider.readCurrentState(ID, 'Env', TYPE)).rejects.toThrow('denied');
+  });
+});
+
+describe('AppConfigEnvironmentProvider.getDriftUnknownPaths', () => {
+  const provider = new AppConfigEnvironmentProvider();
+  it('declares the write-only DeletionProtectionCheck, and Monitors only when declared empty', () => {
+    expect(provider.getDriftUnknownPaths(TYPE, { Monitors: [] })).toEqual([
+      'DeletionProtectionCheck',
+      'Monitors',
+    ]);
+    expect(provider.getDriftUnknownPaths(TYPE, { Monitors: [{ AlarmArn: 'a' }] })).toEqual([
+      'DeletionProtectionCheck',
+    ]);
+    expect(provider.getDriftUnknownPaths(TYPE)).toEqual(['DeletionProtectionCheck']);
   });
 });
