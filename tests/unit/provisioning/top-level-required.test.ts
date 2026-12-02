@@ -205,6 +205,7 @@ describe('deploy-flow threading', () => {
       providerRegistry: registry,
       logger: { debug: vi.fn() },
       dagBuilder: { buildGraph: vi.fn(), getExecutionLevels: vi.fn(() => []) },
+      noEchoRun: { noEchoConditions: undefined as Record<string, boolean> | undefined },
     };
     const effectiveTemplate = {
       Resources: {
@@ -217,12 +218,13 @@ describe('deploy-flow threading', () => {
         },
       },
     };
-    const run = (conditions: Record<string, boolean>) =>
-      validateAndBuildGraph(engine as never, {
+    const run = (conditions: Record<string, boolean>) => {
+      engine.noEchoRun.noEchoConditions = conditions;
+      return validateAndBuildGraph(engine as never, {
         currentState: { resources: {} } as never,
         effectiveTemplate: effectiveTemplate as never,
-        conditions,
       });
+    };
     expect(() => run({ Iam: false })).toThrow(/Url \(AWS::Lambda::Url\): missing required property AuthType/);
     expect(() => run({ Iam: true })).not.toThrow();
   });

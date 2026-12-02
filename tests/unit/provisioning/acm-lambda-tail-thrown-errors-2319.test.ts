@@ -350,7 +350,12 @@ function sites(): Site[] {
       action: 'lambda:CreateFunctionUrlConfig',
       prefix: 'Failed to create Lambda URL Res: ',
       run: (mask) =>
-        new LambdaUrlProvider().create('Res', URL_TYPE, { TargetFunctionArn: URL_FN }, ctx(mask)),
+        new LambdaUrlProvider().create(
+          'Res',
+          URL_TYPE,
+          { TargetFunctionArn: URL_FN, AuthType: 'AWS_IAM' },
+          ctx(mask)
+        ),
     },
     {
       site: 'function URL update',

@@ -12,12 +12,9 @@ export function validateAndBuildGraph(
   {
     currentState,
     effectiveTemplate,
-    conditions,
   }: {
     currentState: StackState;
     effectiveTemplate: CloudFormationTemplate;
-    /** This deploy's evaluated condition values (the top-level `required` check's `Fn::If`). */
-    conditions?: Readonly<Record<string, boolean>>;
   }
 ): {
   dag: ReturnType<DeployEngine['dagBuilder']['buildGraph']>;
@@ -64,7 +61,14 @@ export function validateAndBuildGraph(
       // routing lines describe the route `getProviderFor` takes (#3713).
       previousProperties: currentState.resources[logicalId]?.properties,
     }));
-  engine.providerRegistry.validateResourceProperties(resourcesForPropertyCheck, conditions);
+  // This deploy's evaluated condition values, recorded by `deploy-flow.ts`
+  // before this step (the update paths read the same field): the top-level
+  // `required` check decides an `Fn::If` that may select `AWS::NoValue` with
+  // them (#7571).
+  engine.providerRegistry.validateResourceProperties(
+    resourcesForPropertyCheck,
+    engine.noEchoRun.noEchoConditions
+  );
   engine.logger.debug(`All resource properties validated`);
 
   // 4. Build dependency graph

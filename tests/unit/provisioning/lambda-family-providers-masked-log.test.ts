@@ -199,7 +199,12 @@ describe('LambdaUrlProvider masked log sinks (issue #2177)', () => {
       },
     });
     const error = await thrown(
-      new LambdaUrlProvider().create('Url', type, { TargetFunctionArn: TINY }, { maskSecrets })
+      new LambdaUrlProvider().create(
+        'Url',
+        type,
+        { TargetFunctionArn: TINY, AuthType: 'AWS_IAM' },
+        { maskSecrets }
+      )
     );
     expectRedactedFailure(error, raw, `function:${TINY}`, 'function:***');
   });
@@ -294,7 +299,7 @@ describe('LambdaUrlProvider masked log sinks (issue #2177)', () => {
       },
     });
     const error = await thrown(
-      new LambdaUrlProvider().create('Url', type, { TargetFunctionArn: ARN_SECRET }, { maskSecrets })
+      new LambdaUrlProvider().create('Url', type, { TargetFunctionArn: ARN_SECRET, AuthType: 'AWS_IAM' }, { maskSecrets })
     );
     expectRedactedFailure(error, raw, ARN_SECRET_NAME);
   });
@@ -386,7 +391,7 @@ describe('LambdaUrlProvider masked log sinks (issue #2177)', () => {
       },
     });
     const error = await thrown(
-      new LambdaUrlProvider().create('Url', type, { TargetFunctionArn: fnArn(LONG) })
+      new LambdaUrlProvider().create('Url', type, { TargetFunctionArn: fnArn(LONG), AuthType: 'AWS_IAM' })
     );
     expect(error.message).toContain(`ResourceNotFoundException. ${VERBOSE_POINTER}`);
     expect(error.message).not.toContain(LONG);

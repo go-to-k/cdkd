@@ -46,7 +46,7 @@
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:474) is drained on the
-              success path (deploy-flow.ts:821, observed-capture.ts:222-283),
+              success path (deploy-flow.ts:820, observed-capture.ts:222-283),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
               is the record at deploy start (provision-node.ts:85, :447).
@@ -82,7 +82,7 @@
           an undeclared name is proven, unsettled-convergence.ts:314).
        outcomes
           ok        success: the capture is drained into the record
-                    (deploy-flow.ts:821).
+                    (deploy-flow.ts:820).
           failRb    R completed, a later resource fails, automatic rollback
                     (rollback-after-failure.ts:203) reverts R's completed op.
           failNoRb  R completed, a later resource fails, `--no-rollback`: the
@@ -327,7 +327,7 @@ Deploy(t, touched, out, applied, lagged) ==
              IN
              CASE out = "ok" ->
                     /\ live' = mid
-                    /\ rec' = [built EXCEPT !.obs = reading]  \* deploy-flow.ts:821
+                    /\ rec' = [built EXCEPT !.obs = reading]  \* deploy-flow.ts:820
                     /\ drift' = Captured(built, mid)
                     /\ preAttempt' = IF stillUns THEN preAttempt ELSE None
                     /\ seg' = NoSeg

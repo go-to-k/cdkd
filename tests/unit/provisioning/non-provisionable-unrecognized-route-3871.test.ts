@@ -9,6 +9,7 @@
  * those siblings must keep their route. Runs through the REAL registration.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { TOP_LEVEL_REQUIRED } from '../../../src/provisioning/top-level-required.generated.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { loadProviderClasses, registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.js';
@@ -75,7 +76,15 @@ describe('NON_PROVISIONABLE SDK types keep an unrecognized key on the SDK route 
         const { registry, warn } = realRegistry();
         expect(() =>
           registry.validateResourceProperties([
-            { logicalId: 'R', resourceType, properties: { [UNKNOWN]: 'x' } },
+            {
+              logicalId: 'R',
+              resourceType,
+              // The required properties, so only the unknown key is under test (#7571).
+              properties: {
+                ...Object.fromEntries((TOP_LEVEL_REQUIRED.get(resourceType) ?? []).map((p) => [p, 'x'])),
+                [UNKNOWN]: 'x',
+              },
+            },
           ])
         ).not.toThrow();
         const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes(UNKNOWN));
