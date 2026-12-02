@@ -715,6 +715,44 @@ describe('cdkd import', () => {
       expect(mockSaveState).toHaveBeenCalledTimes(1);
     });
 
+    it('imports an Fn::If key whose condition the resolution could not evaluate', async () => {
+      // The evaluation throws, so no verdict is recorded: the condition stays
+      // undecided, and it may select AWS::NoValue, which CloudFormation accepts.
+      const tmpl: CloudFormationTemplate = {
+        ...profile({ [BOGUS]: { 'Fn::If': ['HasKey', 'x', { Ref: 'AWS::NoValue' }] } }),
+        Conditions: { HasKey: { 'Fn::Equals': [{ 'Fn::Select': [5, ['a']] }, 'a'] } },
+      };
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+      await runImport(['import', '--app', 'x', '--yes']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+      expect(mockDescribeType).not.toHaveBeenCalled();
+    });
+
+    it('skips a resource whose Condition is not decided true, as deploy does', async () => {
+      for (const [equal, refused] of [
+        [false, false],
+        [true, true],
+      ] as const) {
+        const tmpl: CloudFormationTemplate = {
+          ...template({
+            Profile: { ...profile({ [BOGUS]: 'x' }).Resources['Profile']!, Condition: 'Keep' },
+          }),
+          Conditions: { Keep: { 'Fn::Equals': ['a', equal ? 'a' : 'b'] } },
+        };
+        mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+        mockSaveState.mockClear();
+        errorSpy.mockClear();
+        if (refused) {
+          await expect(runImport(['import', '--app', 'x', '--yes'])).rejects.toThrow();
+          expect(String(errorSpy.mock.calls[0]?.[0])).toContain('so cdkd state was not written.');
+          expect(mockSaveState).not.toHaveBeenCalled();
+        } else {
+          await runImport(['import', '--app', 'x', '--yes']);
+          expect(mockSaveState).toHaveBeenCalledTimes(1);
+        }
+      }
+    });
+
     it('checks only the rows a selective import records', async () => {
       const tmpl = template({
         ...profile({}).Resources,

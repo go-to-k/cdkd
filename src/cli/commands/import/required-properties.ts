@@ -29,9 +29,11 @@
  * makes the next `cdkd deploy` of the template refuse. Its live `DescribeType`
  * confirmation is included (a call only for a type holding such a key), and
  * `cdkd import` takes no `--prefer-sdk-route`, so no key is exempted. Here an
- * `Fn::If` is the lenient side's opposite: an undeclared key whose `Fn::If`
- * may select `AWS::NoValue` is left to the second pass, where the evaluated
- * conditions decide it.
+ * `Fn::If` falls on the lenient side the other way round: an undeclared key
+ * behind an `Fn::If` whose condition is not decided (before the dispatch, or
+ * a condition the resolution could not evaluate, e.g. one reading a parameter
+ * import has no value for) is NOT refused, since a condition selecting
+ * `AWS::NoValue` makes the key absent, which CloudFormation accepts.
  */
 import type { TemplateResource } from '../../../types/resource.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
@@ -47,21 +49,26 @@ import { validateUndeclaredProperties } from '../../../provisioning/undeclared-p
 export async function refuseImportPropertyViolations(
   resources: Iterable<{ logicalId: string; resource: TemplateResource }>,
   conditions: Readonly<Record<string, boolean>> | undefined,
-  outcome: string,
-  pass: 'before-dispatch' | 'before-state-write'
+  outcome: string
 ): Promise<void> {
-  const shown = [...resources].map(({ logicalId, resource }) => ({
-    // Displayed only: a template id that is not a plain identifier is
-    // described rather than printed (go-to-k/cdkd#4107).
-    logicalId: logicalIdShown(logicalId),
-    resourceType: resource.Type,
-    properties: resource.Properties,
-  }));
+  const shown = [...resources]
+    // A resource behind a `Condition` the conditions do not decide true may
+    // not exist on this template, and `cdkd deploy` checks only the resources
+    // its conditions keep (`filterResourcesByCondition`).
+    .filter(
+      ({ resource }) =>
+        typeof resource.Condition !== 'string' || conditions?.[resource.Condition] === true
+    )
+    .map(({ logicalId, resource }) => ({
+      // Displayed only: a template id that is not a plain identifier is
+      // described rather than printed (go-to-k/cdkd#4107).
+      logicalId: logicalIdShown(logicalId),
+      resourceType: resource.Type,
+      properties: resource.Properties,
+    }));
   validateTopLevelRequiredProperties(shown, conditions, outcome);
   await validateUndeclaredProperties(
-    pass === 'before-dispatch'
-      ? shown.map((r) => ({ ...r, properties: withoutUndecidedKeys(r.properties) }))
-      : shown,
+    shown.map((r) => ({ ...r, properties: withoutUndecidedKeys(r.properties, conditions) })),
     conditions,
     new Set(),
     undefined,
@@ -70,12 +77,12 @@ export async function refuseImportPropertyViolations(
 }
 
 /**
- * `properties` minus each key whose value is an `Fn::If`: no condition is
- * evaluated before the dispatch, and one selecting `AWS::NoValue` makes the
- * key absent, which CloudFormation accepts.
+ * `properties` minus each key whose value is an `Fn::If` chain reaching a
+ * condition `conditions` does not decide: it may select `AWS::NoValue`.
  */
 function withoutUndecidedKeys(
-  properties: Record<string, unknown> | undefined
+  properties: Record<string, unknown> | undefined,
+  conditions: Readonly<Record<string, boolean>> | undefined
 ): Record<string, unknown> | undefined {
   if (
     typeof properties !== 'object' ||
@@ -88,8 +95,20 @@ function withoutUndecidedKeys(
     return properties;
   }
   return Object.fromEntries(
-    Object.entries(properties).filter(
-      ([, value]) => !(typeof value === 'object' && value !== null && hasOwnKey(value, 'Fn::If'))
-    )
+    Object.entries(properties).filter(([, value]) => !undecidedIf(value, conditions))
   );
+}
+
+/** True when `value` is an `Fn::If` whose selected branch depends on an undecided condition. */
+function undecidedIf(
+  value: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): boolean {
+  if (typeof value !== 'object' || value === null || !hasOwnKey(value, 'Fn::If')) return false;
+  const args = (value as Record<string, unknown>)['Fn::If'];
+  if (!Array.isArray(args) || args.length !== 3 || typeof args[0] !== 'string') return false;
+  const verdict =
+    conditions !== undefined && hasOwnKey(conditions, args[0]) ? conditions[args[0]] : undefined;
+  if (typeof verdict !== 'boolean') return true;
+  return undecidedIf(verdict ? args[1] : args[2], conditions);
 }

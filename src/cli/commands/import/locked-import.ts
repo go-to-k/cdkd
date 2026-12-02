@@ -367,8 +367,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   await refuseImportPropertyViolations(
     dispatchResources.filter((r) => !selectiveMode || overrides.has(r.logicalId)),
     undefined,
-    'nothing was imported and cdkd state was not written',
-    'before-dispatch'
+    'nothing was imported and cdkd state was not written'
   );
   let rows = await settleRows(await collectRows());
 
@@ -744,8 +743,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     rootConditionVerdicts,
     migrationCfnStackName !== undefined
       ? 'cdkd state was not written and the CloudFormation stack was not deleted'
-      : 'cdkd state was not written',
-    'before-state-write'
+      : 'cdkd state was not written'
   );
 
   // Populate observedProperties for the freshly-imported resources so
