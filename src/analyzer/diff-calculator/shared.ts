@@ -2,6 +2,7 @@ import type { ResourceChange } from '../../types/state.js';
 import type { ReplacementSiblings } from '../replacement-rules.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
+import { mentionsMask } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { maskDeep, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
 import { declaredIamPathMove } from '../../provisioning/providers/iam-user-group/shared.js';
@@ -557,7 +558,7 @@ function declaredIamPathMovesArn(
  */
 export function iamPathOfArn(arn: unknown): string | undefined {
   // A partly masked ARN can read as a shorter path: never trust one.
-  if (typeof arn !== 'string' || arn.includes(SECRET_MASK)) return undefined;
+  if (typeof arn !== 'string' || mentionsMask(arn)) return undefined;
   const parts = arn.split(':');
   if (parts.length < 6 || parts[0] !== 'arn' || parts[2] !== 'iam') return undefined;
   const resource = parts.slice(5).join(':');
