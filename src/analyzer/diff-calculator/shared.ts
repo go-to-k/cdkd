@@ -552,11 +552,12 @@ function declaredIamPathMovesArn(
 
 /**
  * The path in an IAM user / group ARN (`arn:<p>:iam::<acct>:user/<path><name>`),
- * or `undefined` for anything else (absent, redacted, malformed). IAM names
+ * or `undefined` for anything else (absent, wholly or partly masked, malformed). IAM names
  * hold no `/`, so the path runs to the last one.
  */
 export function iamPathOfArn(arn: unknown): string | undefined {
-  if (typeof arn !== 'string') return undefined;
+  // A partly masked ARN can read as a shorter path: never trust one.
+  if (typeof arn !== 'string' || arn.includes(SECRET_MASK)) return undefined;
   const parts = arn.split(':');
   if (parts.length < 6 || parts[0] !== 'arn' || parts[2] !== 'iam') return undefined;
   const resource = parts.slice(5).join(':');

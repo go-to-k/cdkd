@@ -104,7 +104,15 @@ describe('iamPathOfArn', () => {
     expect(iamPathOfArn(arn)).toBe(path);
   });
 
-  it.each([undefined, 7, '***', 'arn:aws:iam::1:user', 'arn:aws:iam::1:user/a/', 'arn:aws:iam::1:role/x'])(
+  it.each([
+    undefined,
+    7,
+    '***',
+    'arn:aws:iam::1:user/a/***',
+    'arn:aws:iam::1:user',
+    'arn:aws:iam::1:user/a/',
+    'arn:aws:iam::1:role/x',
+  ])(
     'refuses %s',
     (arn) => {
       expect(iamPathOfArn(arn)).toBeUndefined();
