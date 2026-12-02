@@ -41,7 +41,18 @@
 #                        succeeds on the SDK route (Cloud Control would refuse
 #                        the key), warns the key will NOT reach AWS, and the
 #                        live log group does not carry it.
-#   7 destroy         -- both topics, the log group and the state object gone.
+#   6c cc-create      -- ADD a second log group carrying the typo key AND a
+#                        ResourcePolicyDocument (SDK-unwired, so it routes
+#                        through Cloud Control for that reason; issue 7594):
+#                        the deploy succeeds with a cc-api record, warns the
+#                        key will NOT reach AWS, and the live model lacks it.
+#                        Before 7594 Cloud Control refused the key.
+#   6d cc-noop        -- the same template again: no changes.
+#   6e cc-update      -- the key changes to v2 beside a retention change: the
+#                        Cloud Control update applies the retention only.
+#   6f cc-remove      -- the key is removed beside another retention change:
+#                        never patched, so the update succeeds.
+#   7 destroy         -- both topics, both log groups and the state object gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket
@@ -92,6 +103,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 TOPIC_NAME="${STACK}-topic"
 FRESH_NAME="${STACK}-fresh"
 LG_NAME="${STACK}-lg"
+CC_LG_NAME="${STACK}-lg-cc"
 LG_TYPE="AWS::Logs::LogGroup"
 UNKNOWN_KEY="CdkdIntegUnknownKey"
 TOPIC_TYPE="AWS::SNS::Topic"
@@ -105,6 +117,7 @@ REPO_ROOT="${PWD}/../../.."
 LOGICAL_ID=""
 FRESH_LOGICAL_ID=""
 LG_LOGICAL_ID=""
+CC_LG_LOGICAL_ID=""
 POLICY_LOGICAL_ID=""
 # Set once the caller identity is known; cleanup skips the by-name deletes
 # while they are empty.
@@ -122,6 +135,7 @@ cleanup() {
   [ -n "${FRESH_ARN}" ] && aws sns delete-topic --topic-arn "${FRESH_ARN}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${POLICY_ARN}" ] && aws iam delete-policy --policy-arn "${POLICY_ARN}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "${LG_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws logs delete-log-group --log-group-name "${CC_LG_NAME}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1 || true
@@ -264,6 +278,7 @@ const lgCov = table.get(lg);
 if (!und.CFN_IGNORED_UNDECLARED_TYPES.has(lg)) fail(lg + ' is not a CloudFormation-ignoring type');
 if (!lgCov || lgCov.ccRouteUnavailable) fail(lg + ' has no routable coverage entry');
 if (lgCov.handled.has(process.env.KEY) || lgCov.sdkUnwired.has(process.env.KEY)) fail(process.env.KEY + ' is in the ' + lg + ' snapshot');
+if (!lgCov.sdkUnwired.has('ResourcePolicyDocument')) fail(lg + ' ResourcePolicyDocument is no longer SDK-unwired; phase 6c would not route through Cloud Control');
 "); then
   echo "FAIL: a premise of this fixture no longer holds (see above) -- do NOT debug the deploy" >&2
   exit 1
@@ -318,7 +333,19 @@ synth_modes "typo,display3,readonly,loggroup"
 LG_LOGICAL_ID=$(jq -r --arg n "${LG_NAME}" '.Resources | to_entries[] | select(.value.Type == "AWS::Logs::LogGroup" and .value.Properties.LogGroupName == $n) | .key' "${TEMPLATE}")
 [ -n "${LG_LOGICAL_ID}" ] || { echo "FAIL: the loggroup template has no ${LG_TYPE} named ${LG_NAME}" >&2; exit 1; }
 [ "$(tprop "${LG_LOGICAL_ID}" "${UNKNOWN_KEY}")" = '"v1"' ] || { echo "FAIL: the log group does not carry ${UNKNOWN_KEY}" >&2; exit 1; }
-echo "    OK: resources ${LOGICAL_ID} / ${FRESH_LOGICAL_ID} / ${POLICY_LOGICAL_ID} / ${LG_LOGICAL_ID}; each mode differs as the phases need"
+synth_modes "typo,display3,readonly,loggroup,cclg"
+CC_LG_LOGICAL_ID=$(jq -r --arg n "${CC_LG_NAME}" '.Resources | to_entries[] | select(.value.Type == "AWS::Logs::LogGroup" and .value.Properties.LogGroupName == $n) | .key' "${TEMPLATE}")
+[ -n "${CC_LG_LOGICAL_ID}" ] || { echo "FAIL: the cclg template has no ${LG_TYPE} named ${CC_LG_NAME}" >&2; exit 1; }
+[ "$(tprop "${CC_LG_LOGICAL_ID}" "${UNKNOWN_KEY}")" = '"v1"' ] || { echo "FAIL: the cclg log group does not carry ${UNKNOWN_KEY}=v1" >&2; exit 1; }
+[ "$(tprop "${CC_LG_LOGICAL_ID}" ResourcePolicyDocument)" != "null" ] || { echo "FAIL: the cclg log group does not carry ResourcePolicyDocument" >&2; exit 1; }
+synth_modes "typo,display3,readonly,loggroup,cclg,cclg2"
+[ "$(tprop "${CC_LG_LOGICAL_ID}" "${UNKNOWN_KEY}")" = '"v2"' ] || { echo "FAIL: the cclg2 log group does not carry ${UNKNOWN_KEY}=v2" >&2; exit 1; }
+[ "$(tprop "${CC_LG_LOGICAL_ID}" RetentionInDays)" = "3" ] || { echo "FAIL: the cclg2 log group retention is not 3" >&2; exit 1; }
+synth_modes "typo,display3,readonly,loggroup,cclg,cclg2,cclg3"
+[ "$(tprop "${CC_LG_LOGICAL_ID}" "${UNKNOWN_KEY}")" = "null" ] || { echo "FAIL: the cclg3 log group still carries ${UNKNOWN_KEY}" >&2; exit 1; }
+[ "$(tprop "${CC_LG_LOGICAL_ID}" RetentionInDays)" = "5" ] || { echo "FAIL: the cclg3 log group retention is not 5" >&2; exit 1; }
+[ "$(tprop "${CC_LG_LOGICAL_ID}" ResourcePolicyDocument)" != "null" ] || { echo "FAIL: the cclg3 log group dropped ResourcePolicyDocument" >&2; exit 1; }
+echo "    OK: resources ${LOGICAL_ID} / ${FRESH_LOGICAL_ID} / ${POLICY_LOGICAL_ID} / ${LG_LOGICAL_ID} / ${CC_LG_LOGICAL_ID}; each mode differs as the phases need"
 
 echo "==> Phase 1: base deploy (SDK route)"
 deploy_ok "phase 1" env -u CDKD_TEST_UPDATE \
@@ -446,8 +473,80 @@ if grep -qF "${UNKNOWN_KEY}" <<<"${LGMODEL}"; then
 fi
 echo "    OK: deployed on sdk, warned, key absent live"
 
+# cc_lg_model -- the second log group's live Cloud Control model (JSON text).
+cc_lg_model() {
+  aws cloudcontrol get-resource --type-name "${LG_TYPE}" --identifier "${CC_LG_NAME}" --region "${REGION}" \
+    --query 'ResourceDescription.Properties' --output text
+}
+
+# assert_cc_lg <label> <expected-retention> -- the Cloud Control log group is on
+# a cc-api record, AWS holds the expected retention and its resource policy, and
+# the live model lacks the typo key.
+assert_cc_lg() {
+  local label="$1" want="$2" layer model
+  layer=$(record "${CC_LG_LOGICAL_ID}" '.provisionedBy')
+  [ "${layer}" = "cc-api" ] || { echo "FAIL (${label}): ${CC_LG_LOGICAL_ID} recorded provisionedBy=${layer}, expected cc-api (ResourcePolicyDocument no longer routes it?)" >&2; exit 1; }
+  model=$(cc_lg_model)
+  [ -n "${model}" ] || { echo "FAIL (${label}): could not read the live model of ${CC_LG_NAME}" >&2; exit 1; }
+  [ "$(jq -r '.RetentionInDays' <<<"${model}")" = "${want}" ] || {
+    echo "FAIL (${label}): live retention of ${CC_LG_NAME} is not ${want}: ${model}" >&2; exit 1; }
+  [ "$(jq -r '.ResourcePolicyDocument // "ABSENT"' <<<"${model}")" != "ABSENT" ] || {
+    echo "FAIL (${label}): the live model of ${CC_LG_NAME} has no ResourcePolicyDocument: ${model}" >&2; exit 1; }
+  if grep -qF "${UNKNOWN_KEY}" <<<"${model}"; then
+    echo "FAIL (${label}): the live model of ${CC_LG_NAME} carries ${UNKNOWN_KEY}: ${model}" >&2; exit 1
+  fi
+}
+
+# assert_cc_warn <label> <plain-output> -- the Cloud Control drop warn names the
+# second log group. SENTINEL: the parsed marker is the "will NOT reach AWS"
+# line naming it; the independent marker is the Cloud Control clause.
+assert_cc_warn() {
+  local warn
+  warn=$(grep -F "${CC_LG_LOGICAL_ID} (${LG_TYPE}):" <<<"$2" | grep -F 'will NOT reach AWS' || true)
+  [ -n "${warn}" ] || { echo "FAIL ($1): no 'will NOT reach AWS' warn for ${CC_LG_LOGICAL_ID}" >&2; exit 1; }
+  grep -qF "out of what it sends Cloud Control" <<<"${warn}" || {
+    echo "FAIL ($1): the warn for ${CC_LG_LOGICAL_ID} does not say the key is left out of the Cloud Control call (wording drift?): ${warn}" >&2; exit 1; }
+}
+
+echo "==> Phase 6c: THE 7594 ARM -- a CloudFormation-ignored key on a log group Cloud Control creates"
+PLAIN6C=$(deploy_ok "phase 6c" env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup,cclg \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --prefer-sdk-route "${PREFER_TOPIC}")
+assert_cc_warn "phase 6c" "${PLAIN6C}"
+assert_cc_lg "phase 6c" "1"
+CCKEY=$(record "${CC_LG_LOGICAL_ID}" ".properties.${UNKNOWN_KEY} // \"ABSENT\"")
+[ "${CCKEY}" = "v1" ] || { echo "FAIL (phase 6c): the record does not keep the template's ${UNKNOWN_KEY}=v1 (got ${CCKEY}); the next deploy would diff it" >&2; exit 1; }
+echo "    OK: created through Cloud Control, warned, key absent live, record keeps it"
+
+echo "==> Phase 6d: the same template again -- no changes"
+PLAIN6D=$(deploy_ok "phase 6d" env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup,cclg \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --prefer-sdk-route "${PREFER_TOPIC}")
+grep -qF "No changes detected for stack ${STACK}" <<<"${PLAIN6D}" || {
+  echo "FAIL (phase 6d): the unchanged redeploy planned changes; the record and the template disagree" >&2; exit 1; }
+echo "    OK: no changes"
+
+echo "==> Phase 6e: the key changes beside a retention change -- a Cloud Control UPDATE"
+PLAIN6E=$(deploy_ok "phase 6e" env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup,cclg,cclg2 \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --prefer-sdk-route "${PREFER_TOPIC}")
+assert_cc_warn "phase 6e" "${PLAIN6E}"
+assert_cc_lg "phase 6e" "3"
+CCKEY=$(record "${CC_LG_LOGICAL_ID}" ".properties.${UNKNOWN_KEY} // \"ABSENT\"")
+[ "${CCKEY}" = "v2" ] || { echo "FAIL (phase 6e): the record does not carry ${UNKNOWN_KEY}=v2 (got ${CCKEY})" >&2; exit 1; }
+echo "    OK: retention applied, key never sent"
+
+echo "==> Phase 6f: the key is removed beside a retention change"
+deploy_ok "phase 6f" env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup,cclg,cclg2,cclg3 \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --prefer-sdk-route "${PREFER_TOPIC}" >/dev/null
+assert_cc_lg "phase 6f" "5"
+CCKEY=$(record "${CC_LG_LOGICAL_ID}" ".properties.${UNKNOWN_KEY} // \"ABSENT\"")
+[ "${CCKEY}" = "ABSENT" ] || { echo "FAIL (phase 6f): the record still carries ${UNKNOWN_KEY}=${CCKEY}" >&2; exit 1; }
+echo "    OK: retention applied, removal never patched"
+
 echo "==> Phase 7: destroy + gone-probes"
-env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup \
+env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup,cclg,cclg2,cclg3 \
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "topic ${TOPIC_NAME} still exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
@@ -458,9 +557,12 @@ assert_gone "policy ${POLICY_NAME} exists after destroy" \
 LGLEFT=$(aws logs describe-log-groups --log-group-name-prefix "${LG_NAME}" --region "${REGION}" \
   --query "length(logGroups[?logGroupName=='${LG_NAME}'])" --output text)
 [ "${LGLEFT}" = "0" ] || { echo "FAIL: log group ${LG_NAME} still exists after destroy" >&2; exit 1; }
+CCLEFT=$(aws logs describe-log-groups --log-group-name-prefix "${CC_LG_NAME}" --region "${REGION}" \
+  --query "length(logGroups[?logGroupName=='${CC_LG_NAME}'])" --output text)
+[ "${CCLEFT}" = "0" ] || { echo "FAIL: log group ${CC_LG_NAME} still exists after destroy" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
 trap - EXIT INT TERM
-echo "[verify] PASS — unrecognized-key-autoroute (undeclared keys refused pre-flight; read-only, flagged unwritten and CloudFormation-ignored keys stay on SDK)"
+echo "[verify] PASS — unrecognized-key-autoroute (undeclared keys refused pre-flight; read-only, flagged unwritten and CloudFormation-ignored keys stay on SDK; a Cloud Control-routed log group leaves an ignored key unsent)"

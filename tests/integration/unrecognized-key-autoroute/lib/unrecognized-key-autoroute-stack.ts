@@ -37,6 +37,14 @@ import * as sns from 'aws-cdk-lib/aws-sns';
  *   loggroup -- PLUS a log group carrying the typo key from creation: a type
  *               CloudFormation IGNORES such a key on (issue 7587), so it
  *               deploys on the SDK route with the key unsent.
+ *   cclg     -- PLUS a SECOND log group carrying the typo key AND a
+ *               `ResourcePolicyDocument`, which its SDK provider does not
+ *               write, so it routes through Cloud Control for that reason
+ *               (issue 7594): Cloud Control is sent everything but the key.
+ *   cclg2    -- the second log group's key changes to v2 and its retention
+ *               to 3: a Cloud Control UPDATE of a `cc-api` record.
+ *   cclg3    -- the key is removed and the retention goes to 5: the key
+ *               only the record holds is never patched either.
  *
  * Every phase that must reach a provider changes DisplayName: routing is
  * decided while PROVISIONING, so a NO_CHANGE resource never routes at all.
@@ -105,6 +113,35 @@ export class UnrecognizedKeyAutorouteStack extends cdk.Stack {
         retentionInDays: 1,
       });
       group.addPropertyOverride('CdkdIntegUnknownKey', 'v1');
+    }
+
+    if (updateMode.includes('cclg')) {
+      // Created through Cloud Control (ResourcePolicyDocument), which would
+      // refuse the typo key CloudFormation ignores (issue 7594).
+      const ccName = `${this.stackName}-lg-cc`;
+      const ccGroup = new logs.CfnLogGroup(this, 'CcIgnoredKeyLogGroup', {
+        logGroupName: ccName,
+        retentionInDays: updateMode.includes('cclg3') ? 5 : updateMode.includes('cclg2') ? 3 : 1,
+      });
+      ccGroup.addPropertyOverride('ResourcePolicyDocument', {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            // A bare account ID: a log-group resource policy refuses an ARN
+            // principal (measured by sdk-to-cc-autoroute).
+            Principal: { AWS: this.account },
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+            Resource: `arn:${this.partition}:logs:${this.region}:${this.account}:log-group:${ccName}:*`,
+          },
+        ],
+      });
+      if (!updateMode.includes('cclg3')) {
+        ccGroup.addPropertyOverride(
+          'CdkdIntegUnknownKey',
+          updateMode.includes('cclg2') ? 'v2' : 'v1'
+        );
+      }
     }
 
     new cdk.CfnOutput(this, 'TopicArnOutput', { value: topic.ref });

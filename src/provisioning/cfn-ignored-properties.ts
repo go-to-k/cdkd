@@ -21,9 +21,9 @@
  * holding an intrinsic counts as changed (its resolved value may differ from
  * the record), at the cost of one call.
  *
- * Residual: a resource that routes through Cloud Control for another reason
- * (another SDK-unwired key, a sticky `cc-api` record) still sends the key,
- * which Cloud Control refuses.
+ * A resource that routes through Cloud Control for another reason (another
+ * SDK-unwired key, a sticky `cc-api` record) leaves the key out of what it
+ * sends Cloud Control instead (`cloud-control/cfn-ignored-keys.ts`, #7594).
  */
 import {
   liveRegistrySchemaProperties,
