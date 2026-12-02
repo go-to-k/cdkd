@@ -52,14 +52,16 @@
               success only.
        UPDATE  (update-in-place.ts:426) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
-            which is the RECORD's value, an absent one read as Default
-            (kinesis/update.ts:186-188; S3 diffs record vs template,
-            apply-diffs.ts:578).
+            which is the RECORD's value, or AWS's live value when the record
+            omits P (kinesis/update.ts:202-209, readLiveRetentionHours, #7563;
+            S3 diffs record vs template, apply-diffs.ts:578).
+            LiveReadOnAbsent = FALSE: main before #7568, an absent record
+            value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
             (settleUnsettledPrevious, unsettled-convergence.ts:121,
             update-in-place.ts:322), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
-            (apply-diffs.ts:575, kinesis/update.ts:180, retention-restore.ts:39).
+            (apply-diffs.ts:575, kinesis/update.ts:181, retention-restore.ts:39).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts:11,
@@ -84,7 +86,7 @@
                     and journal, so it is not a separate action.
           dlRb / dlNoRb  R's own update fails after its call was sent (the
                     deadline, #5380): AWS may or may not have applied it, P is
-                    marked unsettled (kinesis/update.ts:192,
+                    marked unsettled (kinesis/update.ts:218,
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
                     dlRb: the failed op is reverted (replay-failed.ts:606).
@@ -137,16 +139,25 @@
                                as it is or sets the value AWS held before the
                                failed attempt that left P unsettled.
 
-   FOUND (#7563, open on main, left out of the CI config by DeclareDefault = FALSE,
-   violating in K1.cfg): kinesis/update.ts:186-188 reads an ABSENT previous
-   side as AWS's default 24, which a template removal no longer makes true
-   (#7545 keeps the live retention).  Declare 48, remove it (48 kept, record
-   omits it), declare 24: effectiveNew 24 = effectiveOld 24, no
-   DecreaseStreamRetentionPeriod call, the stream keeps 48 while the record
-   says 24 -- DeclaredIsApplied.  Probed against the provider with mocked
-   SDK calls: desired 24 over a previous side without the key sends no
-   retention call; desired 48 sends IncreaseStreamRetentionPeriod 48.  (S3
-   diffs record vs template and sends.)
+   FIXED (#7563, by #7568; K1.cfg holds, K1-prefix.cfg is the pre-fix
+   witness with LiveReadOnAbsent = FALSE): kinesis/update.ts read an ABSENT
+   previous side as AWS's default 24, which a template removal no longer
+   makes true (#7545 keeps the live retention).  Declare 48, remove it (48
+   kept, record omits it), declare 24: effectiveNew 24 = effectiveOld 24, no
+   DecreaseStreamRetentionPeriod call, the stream kept 48 while the record
+   said 24 -- DeclaredIsApplied.  The fix compares a declared value with the
+   LIVE retention when the record omits it (one DescribeStreamSummary,
+   kinesis/update.ts:202-209), as CloudFormation does (A/B: 48, removed, 24
+   -> 24).  A rollback revert over a failed record that omits P and left it
+   settled sends nothing (revertOverRemoval, kinesis/update.ts:202): the
+   failed deploy removed P and sent nothing, so AWS holds the pre-deploy
+   value; an unsettled P still converges, against the live value.  (S3
+   diffs record vs template and sends.)  Kinesis DesiredShardLevelMetrics
+   takes the same fix for a NON-EMPTY list over a record WITHOUT the list,
+   but a declared [] there is CloudFormation's no-op and a list over a
+   recorded one ([] included) is a plain diff that keeps an out-of-band
+   metric (A/Bs, #7563), so that set-valued property is outside
+   DeclaredIsApplied and not modelled.
 
    PARITY CONFIG (not a finding): K2.cfg checks RollbackRestoresPreDeployStrict
    (no warned exemption).  Create at w, remove P under --no-rollback while a
@@ -166,7 +177,7 @@
    reading w as the snapshot; the next template removes P and the retry
    converges to w, the failed attempt's value.  The code keeps P unsettled
    exactly because that reading is unproven, yet installs it.  Kinesis reads
-   after its own wait (waitForStreamActive, kinesis/update.ts:208), so on main
+   after its own wait (waitForStreamActive, kinesis/update.ts:234), so on main
    the shape needs a provider with a snapshot-restore arm whose update returns
    before AWS shows the value; the config shows read-after-write is
    load-bearing.
@@ -190,14 +201,15 @@
 EXTENDS Naturals
 
 CONSTANTS Vals, Default, MaxDeploys, MaxOob, DeclareDefault, Lag,
-          BlindRollbackReset, BlindUnsettledReset
+          BlindRollbackReset, BlindUnsettledReset, LiveReadOnAbsent
 
 None == "none"
 Decl == IF DeclareDefault THEN Vals ELSE Vals \ {Default}
 Tmpl == Decl \cup {None}
 Rec(d, o, u) == [decl |-> d, obs |-> o, uns |-> u]
-\* kinesis/update.ts:186-187: an absent previous side reads as AWS's default.
-EffOld(d) == IF d = None THEN Default ELSE d
+\* LiveReadOnAbsent = FALSE (main before #7568): an absent previous side reads
+\* as AWS's default.  TRUE: the live value L (kinesis/update.ts:209).
+EffOld(d, L) == IF d # None THEN d ELSE IF LiveReadOnAbsent THEN L ELSE Default
 
 VARIABLES live, rec, phase, seg, n, oob, drift, preAttempt, ev
 vars == <<live, rec, phase, seg, n, oob, drift, preAttempt, ev>>
@@ -220,7 +232,7 @@ FwdTarget(t, r, L) ==
   ELSE <<None, TRUE>>                                 \* no usable reading: warn
 \* The previous side the provider compares the target with: the record's
 \* value, or (P unsettled) what AWS holds now (update-in-place.ts:322).
-FwdOld(r, L) == IF r.uns THEN L ELSE EffOld(r.decl)
+FwdOld(r, L) == IF r.uns THEN L ELSE EffOld(r.decl, L)
 FwdSends(t, r, L) == LET x == FwdTarget(t, r, L)[1] IN x # None /\ x # FwdOld(r, L)
 
 \* ------------------------------------------------- the rollback revert
@@ -233,7 +245,10 @@ RevTarget(prev, failedDecl, u) ==
 \* Returns <<live after, warned, record after>>.
 Revert(prev, failedDecl, u, cur) ==
   LET x == RevTarget(prev, failedDecl, u)
-      sent == x[1] # None /\ x[1] # EffOld(failedDecl)
+      \* kinesis/update.ts:202 (revertOverRemoval): the failed record omits P
+      \* and left it settled, so its deploy sent nothing for P.
+      skip == LiveReadOnAbsent /\ prev.decl # None /\ failedDecl = None /\ ~u
+      sent == ~skip /\ x[1] # None /\ x[1] # EffOld(failedDecl, cur)
       after == IF sent THEN x[1] ELSE cur
       uns == (u \/ prev.uns) /\ prev.decl # None /\ after # prev.decl
   IN <<after, x[2],

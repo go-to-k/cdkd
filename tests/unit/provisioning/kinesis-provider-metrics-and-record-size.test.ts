@@ -58,7 +58,12 @@ const ACTIVE = {
 // With both fixtures carrying the same string, reading the wrong response field
 // would be undetectable.
 const SUMMARY = {
-  StreamDescriptionSummary: { StreamARN: 'arn:summary', StreamStatus: 'ACTIVE', OpenShardCount: 1 },
+  StreamDescriptionSummary: {
+    StreamARN: 'arn:summary',
+    StreamStatus: 'ACTIVE',
+    OpenShardCount: 1,
+    RetentionPeriodHours: 24,
+  },
 };
 
 /** The seven names AWS expands `ALL` into (measured us-east-1, 2026-08-12). */
@@ -742,7 +747,8 @@ describe('KinesisStreamProvider update: RetentionPeriodHours (go-to-k/cdkd#1710)
     expect(call.input.RetentionPeriodHours).toBe(48);
   });
 
-  it('reads an unusable PREVIOUS value as the default, never refusing it', async () => {
+  // go-to-k/cdkd#7563: unknown, so the live retention (24 here) is compared.
+  it('reads an unusable PREVIOUS value as unknown (the live retention), never refusing it', async () => {
     await provider.update(
       'L',
       'mystream',

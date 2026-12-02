@@ -73,6 +73,7 @@ function serve(live: {
             StreamARN: ARN,
             StreamStatus: live.status ?? 'ACTIVE',
             OpenShardCount: live.shards ?? 1,
+            RetentionPeriodHours: live.retention ?? 24,
             EnhancedMonitoring: [{ ShardLevelMetrics: live.metrics ?? [] }],
           },
         };
