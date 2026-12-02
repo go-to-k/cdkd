@@ -14,7 +14,7 @@ names the guard that keeps the delete of either record from removing what the ot
 describes. Its last column says what CloudFormation does when the key is held by an
 object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 
-151 types: 85 refuses, 23 adopts-same-id, 6 upserts-other-id, 37 unique.
+152 types: 86 refuses, 23 adopts-same-id, 6 upserts-other-id, 37 unique.
 
 | Type | On a held key | What the create does | Guard | Held outside the stack |
 | --- | --- | --- | --- | --- |
@@ -99,6 +99,7 @@ object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 | `AWS::Events::EventBus` | refuses | CreateEventBus: a taken name is refused (already-exists) |  |  |
 | `AWS::Events::Rule` | adopts-same-id | PutRule overwrites the rule of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) |
 | `AWS::FSx::FileSystem` | unique | an AWS-minted id per create (the client token carries the logical id) |  |  |
+| `AWS::GameLift::GameServerGroup` | refuses | CreateGameServerGroup: a taken name is refused (already-exists) (ConflictException) |  |  |
 | `AWS::Glue::Connection` | refuses | CreateConnection: a taken name is refused (already-exists) |  |  |
 | `AWS::Glue::Crawler` | refuses | CreateCrawler: a taken name is refused (already-exists) |  |  |
 | `AWS::Glue::Database` | refuses | CreateDatabase: a taken name is refused (already-exists) |  |  |

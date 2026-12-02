@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 151,
+    "types": 152,
     "typesWithoutCreateCall": 5,
-    "createOperations": 162,
-    "requiredMembersCfnRequired": 174,
-    "sites": 135,
-    "constant": 12,
+    "createOperations": 163,
+    "requiredMembersCfnRequired": 177,
+    "sites": 138,
+    "constant": 14,
     "derived": 86,
     "cfnRequired": 22,
-    "cfnRefuses": 14,
+    "cfnRefuses": 15,
     "cfnSame": 1,
     "unmeasured": 0,
     "unmapped": 0,
@@ -990,6 +990,18 @@
         }
       ],
       "note": "extra: BackupId"
+    },
+    {
+      "type": "AWS::GameLift::GameServerGroup",
+      "unit": "src/provisioning/providers/gamelift-game-server-group-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "gamelift",
+          "operation": "CreateGameServerGroup"
+        }
+      ],
+      "note": ""
     },
     {
       "type": "AWS::Glue::Connection",
@@ -2528,6 +2540,39 @@
       "classification": "derived",
       "evidence": "BackupId: backupId",
       "note": "the path runs only when BackupId is set"
+    },
+    {
+      "key": "AWS::GameLift::GameServerGroup CreateGameServerGroup.LaunchTemplate",
+      "type": "AWS::GameLift::GameServerGroup",
+      "unit": "src/provisioning/providers/gamelift-game-server-group-provider.ts",
+      "operation": "CreateGameServerGroup",
+      "member": "LaunchTemplate",
+      "cfnProperty": "LaunchTemplate",
+      "classification": "cfn-refuses",
+      "evidence": "LaunchTemplate is required (CloudFormation refuses a group without one)",
+      "note": "refused before any call; CloudFormation refuses the omission too: \"Cannot invoke \"software.amazon.gamelift.gameservergroup.LaunchTemplate.getLaunchTemplateId()\" because \"launchTemplate\" is null\" (HandlerErrorCode: InternalFailure; CloudFormation A/B 2026-12-02, us-east-1, #7549)"
+    },
+    {
+      "key": "AWS::GameLift::GameServerGroup CreateGameServerGroup.MaxSize",
+      "type": "AWS::GameLift::GameServerGroup",
+      "unit": "src/provisioning/providers/gamelift-game-server-group-provider.ts",
+      "operation": "CreateGameServerGroup",
+      "member": "MaxSize",
+      "cfnProperty": "MaxSize",
+      "classification": "constant",
+      "evidence": "const DEFAULT_MAX_SIZE = 1;",
+      "note": "1, what CloudFormation creates the group with when MaxSize is omitted: its Auto Scaling group read MaxSize 1 (CloudFormation A/B 2026-12-02, us-east-1, #7549)"
+    },
+    {
+      "key": "AWS::GameLift::GameServerGroup CreateGameServerGroup.MinSize",
+      "type": "AWS::GameLift::GameServerGroup",
+      "unit": "src/provisioning/providers/gamelift-game-server-group-provider.ts",
+      "operation": "CreateGameServerGroup",
+      "member": "MinSize",
+      "cfnProperty": "MinSize",
+      "classification": "constant",
+      "evidence": "const DEFAULT_MIN_SIZE = 0;",
+      "note": "0, what CloudFormation creates the group with when MinSize is omitted: its Auto Scaling group read MinSize 0 (CloudFormation A/B 2026-12-02, us-east-1, #7549)"
     },
     {
       "key": "AWS::Glue::Crawler CreateCrawler.Name",

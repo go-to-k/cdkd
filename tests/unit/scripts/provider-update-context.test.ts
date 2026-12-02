@@ -253,6 +253,7 @@ describe('provider UpdateContext fence — the real tree', () => {
       'EventBridgeRuleProvider',
       'FSxFileSystemProvider',
       'FirehoseProvider',
+      'GameLiftGameServerGroupProvider',
       'GlueConnectionProvider',
       'GlueCrawlerProvider',
       'GlueJobProvider',

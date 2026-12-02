@@ -1,6 +1,6 @@
 {
   "counts": {
-    "refuses": 85,
+    "refuses": 86,
     "adopts-same-id": 23,
     "upserts-other-id": 6,
     "unique": 37
@@ -570,6 +570,13 @@
       "type": "AWS::FSx::FileSystem",
       "verdict": "unique",
       "create": "an AWS-minted id per create (the client token carries the logical id)",
+      "guard": "",
+      "outside": ""
+    },
+    {
+      "type": "AWS::GameLift::GameServerGroup",
+      "verdict": "refuses",
+      "create": "CreateGameServerGroup: a taken name is refused (already-exists) (ConflictException)",
       "guard": "",
       "outside": ""
     },

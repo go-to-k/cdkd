@@ -81,6 +81,7 @@
     "AWS::Events::EventBus",
     "AWS::Events::Rule",
     "AWS::FSx::FileSystem",
+    "AWS::GameLift::GameServerGroup",
     "AWS::Glue::Connection",
     "AWS::Glue::Crawler",
     "AWS::Glue::Database",
@@ -7908,6 +7909,7 @@
         "firehose-iceberg-destination",
         "firehose-msk-source",
         "force-delete-options",
+        "gamelift-game-server-group",
         "gc-custom-asset-names",
         "generated-name-lifecycle",
         "getatt-cache-kinesis-lambda-ec2",
@@ -8198,6 +8200,9 @@
         ],
         "force-delete-options": [
           "literal"
+        ],
+        "gamelift-game-server-group": [
+          "l2"
         ],
         "gc-custom-asset-names": [
           "literal"
@@ -13357,7 +13362,8 @@
     }
   ],
   "orphans": [
-    "AWS::CloudFormation::WaitCondition"
+    "AWS::CloudFormation::WaitCondition",
+    "AWS::GameLift::GameServerGroup"
   ],
   "allowListed": [
     {

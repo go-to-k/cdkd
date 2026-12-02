@@ -18,10 +18,10 @@ showed the same result), or `unmeasured` (the provider sends nothing and only a 
 can say what CloudFormation sends).
 `vp run audit:sdk-create-defaults:check` fails on an unmapped one.
 
-- Types: 151 (5 without an SDK create call)
-- Create operations audited: 162
-- Required members CloudFormation also requires: 174
-- Sites: 135 (constant 12, derived 86, cfn-required 22, cfn-refuses 14, cfn-same 1, unmeasured 0, unmapped 0)
+- Types: 152 (5 without an SDK create call)
+- Create operations audited: 163
+- Required members CloudFormation also requires: 177
+- Sites: 138 (constant 14, derived 86, cfn-required 22, cfn-refuses 15, cfn-same 1, unmeasured 0, unmapped 0)
 - Measured-half candidates: 247
 
 ## Sites
@@ -88,6 +88,9 @@ can say what CloudFormation sends).
 | AWS::Events::Archive | `CreateArchive.EventSourceArn` | (none) | cfn-required | from the CFn-required SourceArn |
 | AWS::Events::Rule | `PutRule.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::FSx::FileSystem | `CreateFileSystemFromBackup.BackupId` | BackupId | derived | the path runs only when BackupId is set |
+| AWS::GameLift::GameServerGroup | `CreateGameServerGroup.LaunchTemplate` | LaunchTemplate | cfn-refuses | refused before any call; CloudFormation refuses the omission too: "Cannot invoke "software.amazon.gamelift.gameservergroup.LaunchTemplate.getLaunchTemplateId()" because "launchTemplate" is null" (HandlerErrorCode: InternalFailure; CloudFormation A/B 2026-12-02, us-east-1, #7549) |
+| AWS::GameLift::GameServerGroup | `CreateGameServerGroup.MaxSize` | MaxSize | constant | 1, what CloudFormation creates the group with when MaxSize is omitted: its Auto Scaling group read MaxSize 1 (CloudFormation A/B 2026-12-02, us-east-1, #7549) |
+| AWS::GameLift::GameServerGroup | `CreateGameServerGroup.MinSize` | MinSize | constant | 0, what CloudFormation creates the group with when MinSize is omitted: its Auto Scaling group read MinSize 0 (CloudFormation A/B 2026-12-02, us-east-1, #7549) |
 | AWS::Glue::Crawler | `CreateCrawler.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::Glue::Job | `CreateJob.Name` | Name | derived | a generated physical name when the template names none |
 | AWS::Glue::Trigger | `CreateTrigger.Name` | Name | derived | a generated physical name when the template names none |
@@ -509,6 +512,7 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::Events::EventBus | auto | eventbridge:CreateEventBus |  |
 | AWS::Events::Rule | auto | eventbridge:PutRule |  |
 | AWS::FSx::FileSystem | auto | fsx:CreateFileSystem, fsx:CreateFileSystemFromBackup | extra: BackupId |
+| AWS::GameLift::GameServerGroup | auto | gamelift:CreateGameServerGroup |  |
 | AWS::Glue::Connection | auto | glue:CreateConnection |  |
 | AWS::Glue::Crawler | auto | glue:CreateCrawler |  |
 | AWS::Glue::Database | auto | glue:CreateDatabase |  |

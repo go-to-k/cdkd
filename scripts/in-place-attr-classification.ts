@@ -684,6 +684,12 @@ const HAND_CLASSIFICATION: Classification = {
     DNSName: FIXED_ENDPOINT,
     LustreMountName: never('assigned at create'),
   },
+  'AWS::GameLift::GameServerGroup': {
+    GameServerGroupArn: never('built from the name, which update() refuses to change'),
+    AutoScalingGroupArn: never(
+      'the Auto Scaling group GameLift builds at create; UpdateGameServerGroup keeps it (integ gamelift-game-server-group)'
+    ),
+  },
   'AWS::Glue::Connection': {
     Name: never('a ConnectionInput.Name change replaces the connection (create-only path)'),
   },

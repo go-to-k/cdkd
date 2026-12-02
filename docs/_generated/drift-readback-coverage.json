@@ -1,10 +1,10 @@
 {
   "summary": {
-    "types": 151,
+    "types": 152,
     "noReadback": 2,
-    "properties": 1593,
-    "read": 1450,
-    "unknown": 119,
+    "properties": 1605,
+    "read": 1456,
+    "unknown": 125,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -4209,6 +4209,63 @@
         {
           "property": "WindowsConfiguration",
           "status": "read"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::GameLift::GameServerGroup",
+      "file": "src/provisioning/providers/gamelift-game-server-group-provider.ts",
+      "className": "GameLiftGameServerGroupProvider",
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "AutoScalingPolicy",
+          "status": "unknown"
+        },
+        {
+          "property": "BalancingStrategy",
+          "status": "read"
+        },
+        {
+          "property": "DeleteOption",
+          "status": "unknown"
+        },
+        {
+          "property": "GameServerGroupName",
+          "status": "read"
+        },
+        {
+          "property": "GameServerProtectionPolicy",
+          "status": "read"
+        },
+        {
+          "property": "InstanceDefinitions",
+          "status": "read"
+        },
+        {
+          "property": "LaunchTemplate",
+          "status": "unknown"
+        },
+        {
+          "property": "MaxSize",
+          "status": "unknown"
+        },
+        {
+          "property": "MinSize",
+          "status": "unknown"
+        },
+        {
+          "property": "RoleArn",
+          "status": "read"
+        },
+        {
+          "property": "Tags",
+          "status": "read"
+        },
+        {
+          "property": "VpcSubnets",
+          "status": "unknown"
         }
       ],
       "unresolved": []

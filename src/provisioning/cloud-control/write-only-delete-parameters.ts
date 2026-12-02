@@ -16,7 +16,6 @@ import {
   kmsReplicaKeyPendingWindow,
   locationApiKeyForceDelete,
   bedrockAutomatedReasoningPolicyForceDelete,
-  gameLiftGameServerGroupDeleteOption,
   workspacesVolumeAssociationForceDisassociate,
   imageBuilderImageDeletionSettings,
 } from './write-only-delete-parameters/force-deletes.js';
@@ -240,7 +239,10 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
   {
     type: 'AWS::GameLift::GameServerGroup',
     path: 'DeleteOption',
-    verdict: { kind: 'forwarded', forward: gameLiftGameServerGroupDeleteOption },
+    verdict: {
+      kind: 'sdk-provider',
+      note: 'GameLiftGameServerGroupProvider sends it (#7549); STICKY_CC_MIGRATION_EXEMPT (cc-broken) moves every cc-api record there',
+    },
   },
   {
     type: 'AWS::ImageBuilder::Image',

@@ -1,0 +1,203 @@
+{
+  "resourceType": "AWS::GameLift::GameServerGroup",
+  "generatedAt": "2026-12-02",
+  "properties": [
+    "AutoScalingGroupArn",
+    "AutoScalingPolicy",
+    "BalancingStrategy",
+    "DeleteOption",
+    "GameServerGroupArn",
+    "GameServerGroupName",
+    "GameServerProtectionPolicy",
+    "InstanceDefinitions",
+    "LaunchTemplate",
+    "MaxSize",
+    "MinSize",
+    "RoleArn",
+    "Tags",
+    "VpcSubnets"
+  ],
+  "readOnlyProperties": [
+    "AutoScalingGroupArn",
+    "GameServerGroupArn"
+  ],
+  "createOnlyProperties": [],
+  "createOnlyPropertyPaths": [],
+  "primaryIdentifier": [
+    "GameServerGroupArn"
+  ],
+  "nestedProperties": {
+    "AutoScalingPolicy": [
+      "EstimatedInstanceWarmup",
+      "TargetTrackingConfiguration",
+      "TargetValue"
+    ],
+    "InstanceDefinitions": [
+      "InstanceType",
+      "WeightedCapacity"
+    ],
+    "LaunchTemplate": [
+      "LaunchTemplateId",
+      "LaunchTemplateName",
+      "Version"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "nestedPropertyPaths": {
+    "AutoScalingPolicy": [
+      "EstimatedInstanceWarmup",
+      "TargetTrackingConfiguration",
+      "TargetTrackingConfiguration.TargetValue"
+    ],
+    "InstanceDefinitions": [
+      "InstanceType",
+      "WeightedCapacity"
+    ],
+    "LaunchTemplate": [
+      "LaunchTemplateId",
+      "LaunchTemplateName",
+      "Version"
+    ],
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "definitionShapes": {
+    "#top": {
+      "AutoScalingGroupArn": "scalar",
+      "AutoScalingPolicy": "object",
+      "BalancingStrategy": "scalar",
+      "DeleteOption": "scalar",
+      "GameServerGroupArn": "scalar",
+      "GameServerGroupName": "scalar",
+      "GameServerProtectionPolicy": "scalar",
+      "InstanceDefinitions": "array",
+      "LaunchTemplate": "object",
+      "MaxSize": "scalar",
+      "MinSize": "scalar",
+      "RoleArn": "scalar",
+      "Tags": "array",
+      "VpcSubnets": "array"
+    },
+    "AutoScalingPolicy": {
+      "EstimatedInstanceWarmup": "scalar",
+      "TargetTrackingConfiguration": "object"
+    },
+    "TargetTrackingConfiguration": {
+      "TargetValue": "scalar"
+    },
+    "InstanceDefinition": {
+      "InstanceType": "scalar",
+      "WeightedCapacity": "scalar"
+    },
+    "LaunchTemplate": {
+      "LaunchTemplateId": "scalar",
+      "LaunchTemplateName": "scalar",
+      "Version": "scalar"
+    },
+    "Tag": {
+      "Key": "scalar",
+      "Value": "scalar"
+    },
+    "GameServerGroup": {
+      "AutoScalingGroupArn": "scalar",
+      "BalancingStrategy": "scalar",
+      "CreationTime": "scalar",
+      "GameServerGroupArn": "scalar",
+      "GameServerGroupName": "scalar",
+      "GameServerProtectionPolicy": "scalar",
+      "InstanceDefinitions": "array",
+      "LastUpdatedTime": "scalar",
+      "RoleArn": "scalar",
+      "Status": "scalar",
+      "StatusReason": "scalar",
+      "SuspendedActions": "array"
+    }
+  },
+  "definitionRequired": {
+    "#top": [
+      "GameServerGroupName",
+      "InstanceDefinitions",
+      "RoleArn"
+    ],
+    "AutoScalingPolicy": [
+      "TargetTrackingConfiguration"
+    ],
+    "TargetTrackingConfiguration": [
+      "TargetValue"
+    ],
+    "InstanceDefinition": [
+      "InstanceType"
+    ]
+  },
+  "nestedRequired": {
+    "AutoScalingPolicy": [
+      "TargetTrackingConfiguration"
+    ],
+    "AutoScalingPolicy.TargetTrackingConfiguration": [
+      "TargetValue"
+    ],
+    "InstanceDefinitions": [
+      "InstanceType"
+    ]
+  },
+  "propertyShapes": {
+    "AutoScalingPolicy": "object",
+    "AutoScalingPolicy.TargetTrackingConfiguration": "object",
+    "InstanceDefinitions": "array",
+    "InstanceDefinitions[]": "object",
+    "LaunchTemplate": "object",
+    "Tags": "array",
+    "Tags[]": "object",
+    "VpcSubnets": "array"
+  },
+  "propertyTypes": {
+    "AutoScalingGroupArn": "string",
+    "AutoScalingPolicy": "object",
+    "AutoScalingPolicy.EstimatedInstanceWarmup": "number",
+    "AutoScalingPolicy.TargetTrackingConfiguration": "object",
+    "AutoScalingPolicy.TargetTrackingConfiguration.TargetValue": "number",
+    "BalancingStrategy": "string",
+    "DeleteOption": "string",
+    "GameServerGroupArn": "string",
+    "GameServerGroupName": "string",
+    "GameServerProtectionPolicy": "string",
+    "InstanceDefinitions": "array",
+    "InstanceDefinitions[]": "object",
+    "InstanceDefinitions[].InstanceType": "string",
+    "InstanceDefinitions[].WeightedCapacity": "string",
+    "LaunchTemplate": "object",
+    "LaunchTemplate.LaunchTemplateId": "string",
+    "LaunchTemplate.LaunchTemplateName": "string",
+    "LaunchTemplate.Version": "string",
+    "MaxSize": "number",
+    "MinSize": "number",
+    "RoleArn": "string",
+    "Tags": "array",
+    "Tags[]": "object",
+    "Tags[].Key": "string",
+    "Tags[].Value": "string",
+    "VpcSubnets": "array",
+    "VpcSubnets[]": "string"
+  },
+  "propertyEnums": {
+    "BalancingStrategy": [
+      "ON_DEMAND_ONLY",
+      "SPOT_ONLY",
+      "SPOT_PREFERRED"
+    ],
+    "DeleteOption": [
+      "FORCE_DELETE",
+      "RETAIN",
+      "SAFE_DELETE"
+    ],
+    "GameServerProtectionPolicy": [
+      "FULL_PROTECTION",
+      "NO_PROTECTION"
+    ]
+  }
+}

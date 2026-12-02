@@ -12,11 +12,11 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **151**
-- Handled properties classified: **1590**
-- Read on the update path: **1158**
+- SDK provider types: **152**
+- Handled properties classified: **1602**
+- Read on the update path: **1169**
 - Replacement: **411**
-- Allow-listed (does NOT block CI): **21**
+- Allow-listed (does NOT block CI): **22**
 - Handled names outside the schema's writable properties (not classified): **13**
 - **Gaps (blocks CI): 0**
 
@@ -41,6 +41,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::ECR::Repository` | `EmptyOnDelete` | allow-listed | `ECRProvider` | delete-time input: DeleteRepository's force flag (#1340) reads it from the record the update rewrites |
 | `AWS::ECS::TaskDefinition` | `TrustedExecutionConfiguration` | allow-listed | `ECSProvider` | refused: updateTaskDefinition refuses every changed key but Tags through a loop over the bag's keys, which names no property (#6301) |
 | `AWS::Events::EventBus` | `EventSourceName` | allow-listed | `EventBridgeBusProvider` | create-time partner-source binding: UpdateEventBus has no such member; CloudFormation documents No interruption (unmeasured) |
+| `AWS::GameLift::GameServerGroup` | `DeleteOption` | allow-listed | `GameLiftGameServerGroupProvider` | delete-time input: DeleteGameServerGroup (#7549) reads it from the record the update rewrites |
 | `AWS::Glue::SecurityConfiguration` | `EncryptionConfiguration` | allow-listed | `GlueSecurityConfigurationProvider` | refused: the update refuses every change with ResourceUpdateNotSupportedError, as Glue has no UpdateSecurityConfiguration |
 | `AWS::Glue::Trigger` | `StartOnCreation` | allow-listed | `GlueTriggerProvider` | create-time action: TriggerUpdate has no such member; CloudFormation documents No interruption (unmeasured) |
 | `AWS::KMS::Key` | `PendingWindowInDays` | allow-listed | `KMSProvider` | delete-time input: ScheduleKeyDeletion reads it from the record the update rewrites |
@@ -131,6 +132,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Events::EventBus` | `EventBridgeBusProvider` | DeadLetterConfig, Description, KmsKeyIdentifier, LogConfig, Policy, Tags | Name |
 | `AWS::Events::Rule` | `EventBridgeRuleProvider` | Description, EventPattern, RoleArn, ScheduleExpression, State, Tags, Targets | EventBusName, Name |
 | `AWS::FSx::FileSystem` | `FSxFileSystemProvider` | FileSystemTypeVersion, LustreConfiguration, NetworkType, OntapConfiguration, OpenZFSConfiguration, StorageCapacity, StorageType, Tags, WindowsConfiguration | BackupId, FileSystemType, KmsKeyId, SecurityGroupIds, SubnetIds |
+| `AWS::GameLift::GameServerGroup` | `GameLiftGameServerGroupProvider` | AutoScalingPolicy, BalancingStrategy, GameServerGroupName, GameServerProtectionPolicy, InstanceDefinitions, LaunchTemplate, MaxSize, MinSize, RoleArn, Tags, VpcSubnets |  |
 | `AWS::Glue::Connection` | `GlueConnectionProvider` | ConnectionInput, Tags | CatalogId |
 | `AWS::Glue::Crawler` | `GlueCrawlerProvider` | Classifiers, Configuration, CrawlerSecurityConfiguration, DatabaseName, Description, LakeFormationConfiguration, RecrawlPolicy, Role, Schedule, SchemaChangePolicy, TablePrefix, Tags, Targets | Name |
 | `AWS::Glue::Database` | `GlueProvider` | CatalogId, DatabaseInput | DatabaseName |

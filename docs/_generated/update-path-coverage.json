@@ -1,10 +1,10 @@
 {
   "summary": {
-    "types": 151,
-    "properties": 1590,
-    "update": 1158,
+    "types": 152,
+    "properties": 1602,
+    "update": 1169,
     "replacement": 411,
-    "allowListed": 21,
+    "allowListed": 22,
     "gap": 0,
     "outsideSchema": 13
   },
@@ -4469,6 +4469,64 @@
         },
         {
           "property": "WindowsConfiguration",
+          "status": "update"
+        }
+      ],
+      "outsideSchema": [],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::GameLift::GameServerGroup",
+      "file": "src/provisioning/providers/gamelift-game-server-group-provider.ts",
+      "className": "GameLiftGameServerGroupProvider",
+      "properties": [
+        {
+          "property": "AutoScalingPolicy",
+          "status": "update"
+        },
+        {
+          "property": "BalancingStrategy",
+          "status": "update"
+        },
+        {
+          "property": "DeleteOption",
+          "status": "allow-listed",
+          "rationale": "delete-time input: DeleteGameServerGroup (#7549) reads it from the record the update rewrites"
+        },
+        {
+          "property": "GameServerGroupName",
+          "status": "update"
+        },
+        {
+          "property": "GameServerProtectionPolicy",
+          "status": "update"
+        },
+        {
+          "property": "InstanceDefinitions",
+          "status": "update"
+        },
+        {
+          "property": "LaunchTemplate",
+          "status": "update"
+        },
+        {
+          "property": "MaxSize",
+          "status": "update"
+        },
+        {
+          "property": "MinSize",
+          "status": "update"
+        },
+        {
+          "property": "RoleArn",
+          "status": "update"
+        },
+        {
+          "property": "Tags",
+          "status": "update"
+        },
+        {
+          "property": "VpcSubnets",
           "status": "update"
         }
       ],

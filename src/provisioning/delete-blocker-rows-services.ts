@@ -288,6 +288,13 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
     )
   ),
   none(
+    'AWS::GameLift::GameServerGroup',
+    'DeleteGameServerGroupCommand',
+    perms(
+      "gamelift:DeleteGameServerGroup, gamelift:DescribeGameServerGroup, autoscaling:DeleteAutoScalingGroup, autoscaling:SetInstanceProtection, autoscaling:ResumeProcesses (the autoscaling:* grants serve DeleteGameServerGroup removing the group's own Auto Scaling group, which the recorded DeleteOption RETAIN keeps; active game servers are the user's DeleteOption FORCE_DELETE choice, forwarded)"
+    )
+  ),
+  none(
     'AWS::Logs::LogGroup',
     'DeleteLogGroupCommand',
     perms(

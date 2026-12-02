@@ -276,6 +276,7 @@ per AWS call, whether cdkd waits for it at all.
 | `AWS::Lambda::EventSourceMapping` | Return while `Creating` / `Updating` | Wait for the mapping to leave `Creating` / `Updating` (`Enabled`, or `Disabled` for `Enabled: false`); a mapping that settles opposite to the `Enabled` the call sent draws a warning, and one that reads `Deleting` fails the deploy | same as default | Waits | Waits |
 | `AWS::DynamoDB::Table` / `GlobalTable` with `KinesisStreamSpecification` or `ContributorInsightsSpecification` | Return while the Kinesis destination reads `ENABLING` / `UPDATING` and Contributor Insights `ENABLING` / `DISABLING` | Wait for the destination to read `ACTIVE` (15-20 s; a GlobalTable precision change about 3 min) and Contributor Insights `ENABLED` / `DISABLED` (1-2 s); `ENABLE_FAILED` or `FAILED` fails the deploy | same as default | Waits | Waits (separate `aws_dynamodb_kinesis_streaming_destination` / `aws_dynamodb_contributor_insights` resources) |
 | `AWS::Connect::Instance` | Return while `CREATION_IN_PROGRESS`, once the instance accepts dependent calls (about 20 s after `CreateInstance`) and once the declared `Attributes` are written; only a `false` for a member the instance turns on by itself (`ContactLens`, `EarlyMedia` and six others) waits until those defaults land (about 40 s), since an earlier write would be overwritten; a `Fn::GetAtt` of `ServiceRole` still waits for `ACTIVE`, since the role exists only then | Wait for `ACTIVE` (about 55-85 s), then write again any declared attribute a late default overwrote; a `CREATION_FAILED` instance fails the deploy | same as default | Waits | Waits |
+| `AWS::GameLift::GameServerGroup` | Return while `NEW` / `ACTIVATING`; a `Fn::GetAtt` of `AutoScalingGroupArn` still waits for `ACTIVE`, since the Auto Scaling group exists only then | Wait for `ACTIVE` (about 35 s); an `ERROR` group fails the deploy and is deleted | same as default | Waits | Waits |
 | `AWS::Lambda::Alias` with `--update-policy` and `CodeDeployLambdaAliasUpdate` | Waits, as the default does | Wait for the CodeDeploy deployment that shifts the alias to the new version to succeed; a failed or stopped deployment fails the deploy | same as default | Waits | n/a |
 | `AWS::Route53::HostedZone` / `RecordSet` / `RecordSetGroup` | same as default | Return while the change is `PENDING` | Wait for `INSYNC` (24-37 s per zone or record change, 78-81 s per VPC association); a wait that runs out warns | Waits | Waits |
 | `AWS::EC2::Instance` monitoring, metadata options or IAM instance profile change | Return after the call | Wait for the change to read back (about 1 s) | same as default | Waits | Waits |
@@ -355,7 +356,8 @@ return leaves unfinished, and what `--full-wait` does when a wait runs out.
   - releasing the gateway's last associated address waits until another
     address the template keeps has associated.
 - **CloudFront, `AWS::Lambda::MicrovmImage`, `AWS::BedrockAgentCore::Runtime`,
-  `AWS::Events::Archive`, `AWS::Connect::Instance` and `AWS::EC2::VPCEndpoint`
+  `AWS::Events::Archive`, `AWS::Connect::Instance`, `AWS::EC2::VPCEndpoint` and
+  `AWS::GameLift::GameServerGroup`
   through Cloud Control.** cdkd provisions common resource types by calling
   the service's own API, and the rest through the AWS Cloud Control API. The
   early return in the table applies only to the first route. A resource of

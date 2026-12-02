@@ -153,6 +153,7 @@ export const UPDATE_PATH_ALLOW_LIST: ReadonlyMap<string, AllowListEntry> = new M
   ['AWS::AppConfig::Environment#DeletionProtectionCheck', DELETE_TIME('DeleteEnvironment (#5875)')],
   ['AWS::ECR::Repository#EmptyOnDelete', DELETE_TIME("DeleteRepository's force flag (#1340)")],
   ['AWS::KMS::Key#PendingWindowInDays', DELETE_TIME('ScheduleKeyDeletion')],
+  ['AWS::GameLift::GameServerGroup#DeleteOption', DELETE_TIME('DeleteGameServerGroup (#7549)')],
   ...(['Count', 'Handle', 'Timeout'] as const).map(
     (prop): [string, AllowListEntry] => [
       `AWS::CloudFormation::WaitCondition#${prop}`,

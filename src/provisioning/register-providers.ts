@@ -65,6 +65,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     EventBridgeBusProvider,
     EventBridgeArchiveProvider,
     ConnectInstanceProvider,
+    GameLiftGameServerGroupProvider,
     EC2Provider,
     EC2VPCEndpointProvider,
     ApiGatewayProvider,
@@ -188,6 +189,8 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   registry.register('AWS::Events::EventBus', new EventBridgeBusProvider());
   registry.register('AWS::Events::Archive', new EventBridgeArchiveProvider());
   registry.register('AWS::Connect::Instance', new ConnectInstanceProvider());
+  // go-to-k/cdkd#7549: the Cloud Control create handler fails for this type.
+  registry.register('AWS::GameLift::GameServerGroup', new GameLiftGameServerGroupProvider());
 
   // EC2 / Networking
   const ec2Provider = new EC2Provider();
