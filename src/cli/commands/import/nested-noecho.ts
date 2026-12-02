@@ -23,14 +23,20 @@ export function recordImportConditionVerdicts(
  * (go-to-k/cdkd#7449): the import binds a child's parameters to their
  * `Default`, the deploy to what the parent passes, so a condition reading any
  * declared parameter (directly or through another condition) is dropped, and
- * its `Fn::If` reads both branches. A definition too deep to walk is dropped.
+ * its `Fn::If` reads both branches. So is one reading `AWS::StackName` or
+ * `AWS::StackId`, which the import evaluates without the stack's name
+ * (go-to-k/cdkd#7592). A definition too deep to walk is dropped.
  */
 export function verdictsIndependentOfParameters(
   template: CloudFormationTemplate,
   verdicts: Readonly<Record<string, boolean>> | undefined
 ): Record<string, boolean> | undefined {
   if (verdicts === undefined) return undefined;
-  const parameters = new Set(Object.keys(ownObject(template, 'Parameters') ?? {}));
+  const parameters = new Set([
+    ...Object.keys(ownObject(template, 'Parameters') ?? {}),
+    'AWS::StackName',
+    'AWS::StackId',
+  ]);
   const definitions = ownObject(template, 'Conditions') ?? {};
   const known = new Map<string, boolean>();
   const readsParameter = (name: string, visiting: Set<string>): boolean => {

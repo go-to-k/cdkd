@@ -46,6 +46,19 @@ class ChildNestedStack extends cdk.NestedStack {
     // Override CDK's auto-generated hash suffix so verify.sh's assertions
     // pin the logical id directly.
     (this.param.node.defaultChild as cdk.CfnResource).overrideLogicalId('ChildParam');
+
+    // go-to-k/cdkd#7592: synthesized only under `-c cdkdImportNestedViolation=`
+    // (`undeclared` / `required`), by verify.sh's refusal phase, never
+    // deployed: a child resource declaring a property its type does not have,
+    // or missing one it requires, which `cdkd import` must refuse before the
+    // ROOT's state write.
+    const violation = String(this.node.tryGetContext('cdkdImportNestedViolation') ?? '');
+    if (violation === 'undeclared' || violation === 'required') {
+      const bad = new ssm.CfnParameter(this, 'ChildViolation', { type: 'String', value: 'x' });
+      bad.overrideLogicalId('ChildViolation');
+      if (violation === 'undeclared') bad.addPropertyOverride('CdkdBogus7592', 'x');
+      else bad.addPropertyDeletionOverride('Value');
+    }
   }
 }
 
