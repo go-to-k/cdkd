@@ -57,7 +57,7 @@
               A record with no snapshot is refreshed at deploy start
               (deploy-flow.ts:416, observed-capture.ts:359) and drained on
               success only.
-       UPDATE  (update-in-place.ts:426) the provider's write of P:
+       UPDATE  (update-in-place.ts:427) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
             which is the RECORD's value, or AWS's live value when the record
             omits P (kinesis/update.ts:202-209, readLiveRetentionHours, #7563;
@@ -67,26 +67,27 @@
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
             (settleUnsettledPrevious, unsettled-convergence.ts:121,
-            update-in-place.ts:322), so t is sent unless AWS holds it.
+            update-in-place.ts:323), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:575, kinesis/update.ts:181, retention-restore.ts:39,
             lambda-event-invoke-config-provider.ts:525 -- with another
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
-            private-dns-restore.ts:40, apigateway/removal-restore.ts:116-118
-            -- P diffs as unchanged --).
+            private-dns-restore.ts:40, apigateway/removal-restore.ts:157-163
+            -- P diffs as unchanged; a reference whose referent this deploy
+            deletes, :161, resets instead: the model has no referent --).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts:11,
-            update-in-place.ts:488, retention-restore.ts:40); no usable
+            update-in-place.ts:489, retention-restore.ts:40); no usable
             snapshot: send nothing and warn (retention-restore.ts:54).
             BlindUnsettledReset = TRUE: #7545's first design, Default.
             (Unreached for the VPC endpoint's PrivateDnsEnabled: its
             provider marks nothing unsettled.)
           A completed update REBUILDS the record with no snapshot
-          (update-in-place.ts:850-908) and kicks off a capture
-          (update-in-place.ts:950) that only the success path drains.  P stays
+          (update-in-place.ts:852-910) and kicks off a capture
+          (update-in-place.ts:952) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:685, unsettled-convergence.ts:272;
+          not show it yet (update-in-place.ts:687, unsettled-convergence.ts:272;
           an undeclared name is proven, unsettled-convergence.ts:314).
        outcomes
           ok        success: the capture is drained into the record
@@ -116,7 +117,7 @@
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
             lambda-event-invoke-config-restore.ts:180,
             path-restore.ts:58, private-dns-restore.ts:42,
-            apigateway/removal-restore.ts:115; kms-restore.ts is
+            apigateway/removal-restore.ts:156; kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
@@ -127,14 +128,14 @@
             kms-restore.ts:33-35, where an absent key is the
             AWS-owned one, path-restore.ts:59-67, private-dns-restore.ts:43-45,
             which skips a snapshot equal to the failed side's declared value,
-            what AWS already holds; apigateway/removal-restore.ts:120-127, where
+            what AWS already holds; apigateway/removal-restore.ts:165-172, where
             a key the snapshot lacks is AWS holding none and the update's reset
             arm runs); no usable snapshot: send nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
             lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
             path-restore.ts:68, private-dns-restore.ts:47,
-            apigateway/removal-restore.ts:129-134).
+            apigateway/removal-restore.ts:174-179).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:187-200,
@@ -194,7 +195,7 @@
    PARITY CONFIG (not a finding): K2.cfg checks RollbackRestoresPreDeployStrict
    (no warned exemption).  Create at w, remove P under --no-rollback while a
    later resource fails (the rebuilt record has no snapshot,
-   update-in-place.ts:850, and the failure save drains nothing,
+   update-in-place.ts:852, and the failure save drains nothing,
    rollback-after-failure.ts:355), then declare v and fail with the automatic
    rollback: the restored record neither declares P nor has a snapshot, so the
    revert warns and v stays, not w.  CloudFormation rolls an UPDATE_FAILED
@@ -205,7 +206,7 @@
    right after a write may still show the old value.  Counterexample: an
    unsettled P (a deadline left the attempted w applied, the record keeps v's
    snapshot), a retry declaring v succeeds but AWS does not show v yet, so P
-   stays unsettled (update-in-place.ts:685) while the drain installs the
+   stays unsettled (update-in-place.ts:687) while the drain installs the
    reading w as the snapshot; the next template removes P and the retry
    converges to w, the failed attempt's value.  The code keeps P unsettled
    exactly because that reading is unproven, yet installs it.  Kinesis reads
@@ -263,7 +264,7 @@ FwdTarget(t, r, L) ==
   ELSE IF r.obs # None THEN <<r.obs, FALSE>>          \* currentRecordObservedProperties
   ELSE <<None, TRUE>>                                 \* no usable reading: warn
 \* The previous side the provider compares the target with: the record's
-\* value, or (P unsettled) what AWS holds now (update-in-place.ts:322).
+\* value, or (P unsettled) what AWS holds now (update-in-place.ts:323).
 FwdOld(r, L) == IF r.uns THEN L ELSE EffOld(r.decl, L)
 FwdSends(t, r, L) == LET x == FwdTarget(t, r, L)[1] IN x # None /\ x # FwdOld(r, L)
 
@@ -336,7 +337,7 @@ Deploy(t, touched, out, applied, lagged) ==
           /\ lagged \in (IF Lag /\ sends THEN BOOLEAN ELSE {FALSE})
           /\ LET reading == IF lagged THEN L ELSE mid
                  stillUns == r.uns /\ t # None /\ reading # t
-                 built == Rec(t, None, stillUns)              \* update-in-place.ts:850
+                 built == Rec(t, None, stillUns)              \* update-in-place.ts:852
                  fwd == [base EXCEPT !.mid = mid, !.fwdDone = TRUE, !.fwdWarned = ft[2]]
              IN
              CASE out = "ok" ->

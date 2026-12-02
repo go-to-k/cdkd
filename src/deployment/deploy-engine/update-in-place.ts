@@ -49,6 +49,7 @@ import { customResourceStackIdField } from '../../provisioning/custom-resource-s
 import { recordedTypedPayloadLeavesOf } from '../../provisioning/custom-resource-payload-types.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
 import { unsettledMarkSinks, unsettledObservedContext } from './update-in-place/unsettled-marks.js';
+import { removedReferentsContext } from './update-in-place/removed-referents.js';
 import { updatePolicyContext } from './update-policy.js';
 import { acceptedCreateOnlyDropsField, secretNamedAttributesField } from './record-shape.js';
 import { cachedCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
@@ -486,6 +487,7 @@ export async function updateInPlace(
               ...unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled }),
               ...unsettledObservedContext(unsettled, currentResource), // #7538
+              ...removedReferentsContext(engine.stackRecordsView), // #7538
               ...(unsettledItems.size > 0 && { unsettledItems }),
               ...(unchangedWriteOnlySecrets !== undefined && {
                 unchangedWriteOnlySecretProperties: unchangedWriteOnlySecrets,

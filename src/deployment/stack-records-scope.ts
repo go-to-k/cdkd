@@ -108,6 +108,12 @@ export interface StackRecordsView {
    */
   readonly retainedLeaving?: (logicalId: string) => boolean;
   /**
+   * go-to-k/cdkd#7538: the records this deploy DELETES as template removals
+   * (a retained one excluded), as they stood before it ran. Only a deploy has
+   * any.
+   */
+  readonly removing?: () => Iterable<readonly [string, ResourceState]>;
+  /**
    * go-to-k/cdkd#7395: point `logicalId`'s record at `physicalId` (and the
    * `attributes` spelling it), after a delete moved the AWS object that
    * surviving record holds to an id AWS minted (a rollback's
@@ -258,6 +264,10 @@ export function deployStackRecordsView(
       deleting.has(lid) &&
       Object.hasOwn(before, lid) &&
       shouldRetainResource(before[lid]!.deletionPolicy),
+    removing: () =>
+      Object.entries(before).filter(
+        ([lid, record]) => deleting.has(lid) && !shouldRetainResource(record.deletionPolicy)
+      ),
     survivors: () => [
       ...settled().filter(([lid]) => !deleting.has(lid)),
       ...Object.entries(before).filter(

@@ -1,0 +1,39 @@
+/**
+ * go-to-k/cdkd#7538: `UpdateContext.removedInThisDeploy` names only the
+ * records a deploy deletes as template removals, never a retained one or a
+ * record that stays.
+ */
+import { describe, it, expect } from 'vite-plus/test';
+import { deployStackRecordsView } from '../../../src/deployment/stack-records-scope.js';
+import { removedReferentsContext } from '../../../src/deployment/deploy-engine/update-in-place/removed-referents.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const record = (resourceType: string, physicalId: string, extra: Partial<ResourceState> = {}) =>
+  ({ resourceType, physicalId, properties: { RestApiId: 'api-1' }, ...extra }) as ResourceState;
+
+describe('removedReferentsContext (go-to-k/cdkd#7538)', () => {
+  const before = {
+    Cert: record('AWS::ApiGateway::ClientCertificate', 'cert-1'),
+    Kept: record('AWS::ApiGateway::ClientCertificate', 'cert-2', { deletionPolicy: 'Retain' }),
+    Stays: record('AWS::ApiGateway::ClientCertificate', 'cert-3'),
+  };
+  const view = deployStackRecordsView({ ...before }, before, new Set(['Cert', 'Kept']));
+  const { removedInThisDeploy } = removedReferentsContext(view);
+
+  it('answers the deleted record properties', () => {
+    expect(removedInThisDeploy?.('AWS::ApiGateway::ClientCertificate', 'cert-1')).toEqual({
+      RestApiId: 'api-1',
+    });
+  });
+
+  it('answers undefined for a retained removal, a surviving record, another type or id', () => {
+    expect(removedInThisDeploy?.('AWS::ApiGateway::ClientCertificate', 'cert-2')).toBeUndefined();
+    expect(removedInThisDeploy?.('AWS::ApiGateway::ClientCertificate', 'cert-3')).toBeUndefined();
+    expect(removedInThisDeploy?.('AWS::ApiGateway::Deployment', 'cert-1')).toBeUndefined();
+    expect(removedInThisDeploy?.('AWS::ApiGateway::ClientCertificate', 'nope')).toBeUndefined();
+  });
+
+  it('sets nothing without a deploy view', () => {
+    expect(removedReferentsContext(undefined)).toEqual({});
+  });
+});

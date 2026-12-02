@@ -26,11 +26,26 @@ import { isPlainObjectBlock } from './shared.js';
  *   changing the live value;
  * - a `cdkd drift --revert` (`desiredFromAwsReadback`) is left alone: its
  *   desired bag is a readback, where an absent key is AWS holding none.
+ *
+ * One deliberate departure (maintainer decision on #7538): a kept REFERENCE
+ * whose referent this same deploy deletes from the stack — the stage's
+ * `ClientCertificateId` with its `AWS::ApiGateway::ClientCertificate`, its
+ * `CanarySetting` with the canary's `AWS::ApiGateway::Deployment` — is
+ * DETACHED (the update's reset arm runs). API Gateway refuses to delete a
+ * certificate or deployment a stage still references; CloudFormation's
+ * cleanup then fails (certificate) or reports success (deployment) and leaves
+ * the referent live outside the stack (real CloudFormation A/B, us-east-1).
+ * Detaching is what the user asked for and what cdkd did before #7538. Only a
+ * referent that is a record of this stack, deleted by this deploy
+ * (`UpdateContext.removedInThisDeploy`); one referenced from outside is kept.
  */
 
 /** How the update reached `update()`. */
 export type KeepMode =
-  | { readonly kind: 'template' }
+  | {
+      readonly kind: 'template';
+      readonly removedInThisDeploy?: UpdateContext['removedInThisDeploy'];
+    }
   | { readonly kind: 'readback' }
   | {
       readonly kind: 'replay';
@@ -45,7 +60,10 @@ export function keepModeOf(
   if (context?.replayingState === true) {
     return { kind: 'replay', restoredObservedProperties: context.restoredObservedProperties, warn };
   }
-  return context?.desiredFromAwsReadback === true ? { kind: 'readback' } : { kind: 'template' };
+  if (context?.desiredFromAwsReadback === true) return { kind: 'readback' };
+  return context?.removedInThisDeploy !== undefined
+    ? { kind: 'template', removedInThisDeploy: context.removedInThisDeploy }
+    : { kind: 'template' };
 }
 
 /** A snapshot value's shape check, per kept property. */
@@ -95,6 +113,28 @@ export const STAGE_KEPT_ON_REMOVAL: Readonly<Record<string, SnapshotCheck>> = {
 };
 
 /**
+ * Whether the kept `value` of `key` names a referent `removed` deletes from
+ * this stack: the stage's client certificate, or its canary's deployment on
+ * the same REST API.
+ */
+type ReferentCheck = (
+  value: unknown,
+  previousProperties: Readonly<Record<string, unknown>>,
+  removed: NonNullable<UpdateContext['removedInThisDeploy']>
+) => boolean;
+
+export const STAGE_REFERENTS: Readonly<Record<string, ReferentCheck>> = {
+  ClientCertificateId: (value, _previous, removed) =>
+    typeof value === 'string' && removed('AWS::ApiGateway::ClientCertificate', value) !== undefined,
+  CanarySetting: (value, previous, removed) => {
+    const deploymentId = isPlainObjectBlock(value) ? value['DeploymentId'] : undefined;
+    if (typeof deploymentId !== 'string') return false;
+    const deployment = removed('AWS::ApiGateway::Deployment', deploymentId);
+    return deployment !== undefined && deployment['RestApiId'] === previous['RestApiId'];
+  },
+};
+
+/**
  * The desired bag the update diffs against `previousProperties`: `properties`
  * with each kept key it omits, while the previous side declares it, set to
  * the value to hold — the previous side's (nothing sent) or, on a rollback
@@ -107,13 +147,18 @@ export function withKeptRemovals(
   properties: Readonly<Record<string, unknown>>,
   previousProperties: Readonly<Record<string, unknown>>,
   mode: KeepMode,
-  label: string
+  label: string,
+  referents: Readonly<Record<string, ReferentCheck>> = {}
 ): Record<string, unknown> {
   const desired: Record<string, unknown> = { ...properties };
   if (mode.kind === 'readback') return desired;
   for (const [key, check] of Object.entries(kept)) {
     if (desired[key] !== undefined || previousProperties[key] === undefined) continue;
     if (mode.kind === 'template') {
+      const removed = mode.removedInThisDeploy;
+      const referent = Object.hasOwn(referents, key) ? referents[key] : undefined;
+      // Left absent: the referent goes in this deploy, so the reset detaches.
+      if (removed && referent?.(previousProperties[key], previousProperties, removed)) continue;
       desired[key] = previousProperties[key];
       continue;
     }

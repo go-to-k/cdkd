@@ -203,6 +203,57 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
   });
 
   describe('AWS::ApiGateway::Stage', () => {
+    /** A deploy's `removedInThisDeploy` over `records` ([type, physicalId, properties]). */
+    const removing = (
+      ...records: Array<[string, string, Record<string, unknown>]>
+    ): { removedInThisDeploy: (t: string, id: string) => Record<string, unknown> | undefined } => ({
+      removedInThisDeploy: (t, id) => records.find(([rt, rid]) => rt === t && rid === id)?.[2],
+    });
+
+    it('detaches a kept client certificate and canary whose referents this deploy deletes', async () => {
+      await provider.update(
+        'Stage',
+        'live',
+        STAGE,
+        { ...STAGE_BASE },
+        STAGE_FULL,
+        removing(
+          ['AWS::ApiGateway::ClientCertificate', 'cert-1', { Description: 'c' }],
+          ['AWS::ApiGateway::Deployment', 'dep-2', { RestApiId: 'api-1' }]
+        )
+      );
+      expect(patches('UpdateStageCommand')).toEqual([
+        [
+          { op: 'replace', path: '/clientCertificateId', value: '' },
+          { op: 'remove', path: '/canarySettings' },
+        ],
+      ]);
+    });
+
+    it('keeps them when the deleted records are other ones (another id, type or REST API)', async () => {
+      await provider.update(
+        'Stage',
+        'live',
+        STAGE,
+        { ...STAGE_BASE },
+        STAGE_FULL,
+        removing(
+          ['AWS::ApiGateway::ClientCertificate', 'cert-2', {}],
+          ['AWS::ApiGateway::Deployment', 'cert-1', { RestApiId: 'api-1' }],
+          ['AWS::ApiGateway::Deployment', 'dep-2', { RestApiId: 'api-other' }]
+        )
+      );
+      expect(patches('UpdateStageCommand')).toEqual([]);
+    });
+
+    it('a rollback revert ignores the deploy-only removal set', async () => {
+      await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, STAGE_FULL, {
+        ...replay(STAGE_FULL),
+        ...removing(['AWS::ApiGateway::ClientCertificate', 'cert-1', {}]),
+      });
+      expect(patches('UpdateStageCommand')).toEqual([]);
+    });
+
     it('a template removing all seven sends nothing for them', async () => {
       await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, STAGE_FULL);
       expect(patches('UpdateStageCommand')).toEqual([]);

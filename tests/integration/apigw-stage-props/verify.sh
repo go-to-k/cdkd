@@ -19,6 +19,11 @@
 #   2c. REMOVAL (CDKD_TEST_REMOVAL=true too): CanarySetting removed as a
 #      whole, kept live as CloudFormation keeps it (#7538); the companion
 #      change moves the `flag` stage variable. Drift is clean.
+#   2d. REFERENT REMOVAL (CDKD_TEST_REFERENT_REMOVAL=true too): the unnamed
+#      stage drops ClientCertificateId with its certificate resource and
+#      CanarySetting with the canary's Deployment, in one deploy. cdkd detaches
+#      both before deleting them (#7538): the deploy succeeds, both referents
+#      are gone, the stage holds neither.
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
@@ -74,6 +79,7 @@ API_NAME="cdkd-stage-props-api"
 STAGE_NAME="live"
 LOG_GROUP_NAME="cdkd-stage-props-logs"
 CERT_DESCRIPTION="cdkd-stage-props-cert"
+CERT2_DESCRIPTION="cdkd-stage-props-cert-2"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -96,7 +102,7 @@ cleanup() {
   fi
 
   for cert_id in $(aws apigateway get-client-certificates --region "${REGION}" \
-    --query "items[?description=='${CERT_DESCRIPTION}'].clientCertificateId" --output text 2>/dev/null); do
+    --query "items[?description=='${CERT_DESCRIPTION}' || description=='${CERT2_DESCRIPTION}'].clientCertificateId" --output text 2>/dev/null); do
     aws apigateway delete-client-certificate --region "${REGION}" \
       --client-certificate-id "${cert_id}" >/dev/null 2>&1
   done
@@ -223,6 +229,18 @@ if [ "${UNNAMED_LIVE}" != "${UNNAMED_STAGE}" ]; then
 fi
 echo "    unnamed stage created as ${UNNAMED_STAGE} via the SDK provider (issue #7366)"
 
+# Issue #7538 baseline for phase 2d: the unnamed stage's own certificate and
+# canary deployment.
+UNNAMED_JSON="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name "${UNNAMED_STAGE}")"
+UNNAMED_CERT="$(printf '%s' "${UNNAMED_JSON}" | jq -r '.clientCertificateId // empty')"
+UNNAMED_CANARY_DEP="$(printf '%s' "${UNNAMED_JSON}" | jq -r '.canarySettings.deploymentId // empty')"
+if [ -z "${UNNAMED_CERT}" ] || [ -z "${UNNAMED_CANARY_DEP}" ]; then
+  echo "FAIL: issue #7538 baseline — the unnamed stage holds cert '${UNNAMED_CERT}' and canary deployment '${UNNAMED_CANARY_DEP}', expected both" >&2
+  exit 1
+fi
+echo "    unnamed stage holds its certificate ${UNNAMED_CERT} and canary deployment ${UNNAMED_CANARY_DEP}"
+
 echo "==> Phase 1: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after deploy"
@@ -307,6 +325,27 @@ echo "==> Phase 2c: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after the canary removal"
 
+# --- Phase 2d: reference and referent removed together (#7538) -----------------
+# Before the detach, the stage kept both references and the certificate's
+# delete failed the deploy ("Cannot delete client certificate ... is
+# referenced in stage"), the deployment's likewise ("Active stages with
+# canary settings pointing to this deployment must be moved or deleted").
+echo "==> Phase 2d: re-deploy removing the unnamed stage's certificate + canary deployment with their references"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+UNNAMED_JSON_P2D="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name "${UNNAMED_STAGE}")"
+UNNAMED_REFS_P2D="$(printf '%s' "${UNNAMED_JSON_P2D}" | jq -c '[.clientCertificateId, .canarySettings]')"
+if [ "${UNNAMED_REFS_P2D}" != "[null,null]" ]; then
+  echo "FAIL: issue #7538 — the unnamed stage still holds [clientCertificateId, canarySettings] = ${UNNAMED_REFS_P2D} after both referents left the stack" >&2
+  exit 1
+fi
+assert_gone "issue #7538 — certificate ${UNNAMED_CERT} still exists after its removal" \
+  aws apigateway get-client-certificate --region "${REGION}" --client-certificate-id "${UNNAMED_CERT}"
+assert_gone "issue #7538 — canary deployment ${UNNAMED_CANARY_DEP} still exists after its removal" \
+  aws apigateway get-deployment --region "${REGION}" --rest-api-id "${API_ID}" --deployment-id "${UNNAMED_CANARY_DEP}"
+echo "    unnamed stage detached; its certificate and canary deployment deleted (issue #7538)"
+
 # --- Phase 2b: out-of-band change to fields the readback now returns (#6696) --
 # Before #6696 the Method readback never returned ApiKeyRequired and the Stage
 # readback never returned Tags, so the deploy-time baseline lacked both and
@@ -355,7 +394,7 @@ if [ "${API_LEFT}" != "0" ]; then
   exit 1
 fi
 CERT_LEFT="$(aws apigateway get-client-certificates --region "${REGION}" \
-  --query "length(items[?description=='${CERT_DESCRIPTION}'])" --output text)"
+  --query "length(items[?description=='${CERT_DESCRIPTION}' || description=='${CERT2_DESCRIPTION}'])" --output text)"
 if [ "${CERT_LEFT}" != "0" ]; then
   echo "FAIL: client certificate still present after destroy (count=${CERT_LEFT})" >&2
   exit 1

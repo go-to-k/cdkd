@@ -14,7 +14,12 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
 import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
-import { STAGE_KEPT_ON_REMOVAL, withKeptRemovals, type KeepMode } from './removal-restore.js';
+import {
+  STAGE_KEPT_ON_REMOVAL,
+  STAGE_REFERENTS,
+  withKeptRemovals,
+  type KeepMode,
+} from './removal-restore.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import {
@@ -255,13 +260,15 @@ export async function updateStage(
   // `desired` holds the value to keep, so the diffs below send nothing for
   // it. Their reset arms (`''`, `false`, `remove`) now run only for an
   // explicit value, or for a rollback revert whose pre-deploy snapshot shows
-  // AWS held none.
+  // AWS held none. A kept client certificate or canary whose referent this
+  // deploy deletes from the stack is detached instead (removal-restore.ts).
   const desired = withKeptRemovals(
     STAGE_KEPT_ON_REMOVAL,
     properties,
     previousProperties,
     keep,
-    `${logicalId} (${resourceType})`
+    `${logicalId} (${resourceType})`,
+    STAGE_REFERENTS
   );
 
   const deploymentId = properties['DeploymentId'] as string | undefined;
@@ -331,8 +338,8 @@ export async function updateStage(
 
   // ClientCertificateId — scalar (#609 backfill). A template removal keeps
   // the certificate attached, as CloudFormation does (go-to-k/cdkd#7538).
-  // An explicit '' (or a rollback revert to a stage that had none) detaches
-  // it: UpdateStage supports `remove` only for map keys / whole nested
+  // An explicit '' (a rollback revert to a stage that had none, or a removal
+  // beside the certificate's own removal from the stack) detaches it: UpdateStage supports `remove` only for map keys / whole nested
   // blocks, and API Gateway reads an empty-string replace as a detach.
   const clientCertificateId = desired['ClientCertificateId'] as string | undefined;
   const prevClientCertificateId = previousProperties['ClientCertificateId'] as string | undefined;
@@ -412,7 +419,8 @@ export async function updateStage(
   // CanarySetting — nested canary release block (#609 backfill). The WHOLE
   // block dropped from the template leaves the canary in place, as
   // CloudFormation does (go-to-k/cdkd#7538); `remove /canarySettings` runs
-  // only on a rollback revert to a stage that had none. Sub-field changes
+  // only on a rollback revert to a stage that had none, or when the canary's
+  // deployment leaves the stack in the same deploy. Sub-field changes
   // patch the individual
   // /canarySettings/* paths; a scalar sub-field dropped while the block
   // remains reverts to its CFn/API default (0 / '' / false).

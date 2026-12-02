@@ -39,6 +39,13 @@ import type { Construct } from 'constructs';
  * DocumentationVersion needs a DocumentationPart/Version resource pair and
  * stays unit-only for the same fixture-scope reason.
  *
+ * - Phase 2d (CDKD_TEST_REFERENT_REMOVAL=true, with the two above):
+ *   `UnnamedStage` drops its ClientCertificateId AND the certificate
+ *   resource, and its CanarySetting AND the canary's own Deployment, in ONE
+ *   deploy. API Gateway refuses to delete a certificate or deployment a stage
+ *   still references, so cdkd detaches both before the deletes
+ *   (go-to-k/cdkd#7538; CloudFormation leaves both live outside the stack).
+ *
  * go-to-k/cdkd#7366: a second stage, `UnnamedStage`, declares no StageName.
  * CloudFormation generates one; cdkd refused the create before the fix.
  */
@@ -48,6 +55,7 @@ export class ApigwStagePropsStack extends cdk.Stack {
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
     const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
+    const referentsGone = isRemoval && process.env.CDKD_TEST_REFERENT_REMOVAL === 'true';
 
     const api = new apigateway.CfnRestApi(this, 'Api', {
       name: 'cdkd-stage-props-api',
@@ -145,10 +153,29 @@ export class ApigwStagePropsStack extends cdk.Stack {
     stage.addDependency(clientCert);
 
     // go-to-k/cdkd#7366: a stage WITHOUT a name, on the same deployment.
+    // go-to-k/cdkd#7538: the unnamed stage's own certificate and canary
+    // deployment, both removed WITH the stage's reference in phase 2d.
+    const unnamedCert = referentsGone
+      ? undefined
+      : new apigateway.CfnClientCertificate(this, 'UnnamedStageCert', {
+          description: 'cdkd-stage-props-cert-2',
+        });
+    let canaryDeployment: apigateway.CfnDeployment | undefined;
+    if (!referentsGone) {
+      canaryDeployment = new apigateway.CfnDeployment(this, 'CanaryDeployment', {
+        restApiId: api.ref,
+        description: 'cdkd-7538-canary',
+      });
+      canaryDeployment.addDependency(method);
+    }
     const unnamedStage = new apigateway.CfnStage(this, 'UnnamedStage', {
       restApiId: api.ref,
       deploymentId: deployment.ref,
       description: 'cdkd #7366: no stage name declared',
+      ...(unnamedCert && { clientCertificateId: unnamedCert.ref }),
+      ...(canaryDeployment && {
+        canarySetting: { percentTraffic: 5, deploymentId: canaryDeployment.ref },
+      }),
     });
 
     new cdk.CfnOutput(this, 'RestApiId', { value: api.ref });

@@ -407,6 +407,20 @@ export interface UpdateContext extends SecretMaskingContext {
   removedProperties?: ReadonlySet<string> | undefined;
 
   /**
+   * go-to-k/cdkd#7538: the `properties` of the stack record of `resourceType`
+   * recorded under `physicalId` when this deploy DELETES it as a template
+   * removal (not retained), else `undefined`. Set by `cdkd deploy`'s in-place
+   * UPDATE only; removals are deleted after every update lands. A provider
+   * that keeps a removed reference, as CloudFormation does, detaches it
+   * instead when its referent goes in the same deploy, which AWS would
+   * otherwise refuse to delete (API Gateway: a stage's client certificate or
+   * canary deployment). A referent outside the stack is never in it.
+   */
+  removedInThisDeploy?:
+    | ((resourceType: string, physicalId: string) => Readonly<Record<string, unknown>> | undefined)
+    | undefined;
+
+  /**
    * go-to-k/cdkd#5112: the top-level properties this update CHANGES, decided
    * as CloudFormation decides it, template to template. The state record is
    * REDACTED (a dynamic reference stays its `{{resolve:...}}` token, a `NoEcho`
