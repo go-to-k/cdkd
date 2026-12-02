@@ -559,9 +559,11 @@ function keepRecordedAuthConfigs(
       );
     }
   }
-  const desiredList: unknown = properties['AdditionalAuthenticationProviders'];
+  // A CFn-shaped bag patch, converted member by member later (`toSdkAdditionalAuthProviders`).
+  const listKey = 'AdditionalAuthenticationProviders';
+  const desiredList: unknown = properties[listKey];
   if (missing.additional && Array.isArray(desiredList)) {
-    const previousList: unknown = previousProperties['AdditionalAuthenticationProviders'];
+    const previousList: unknown = previousProperties[listKey];
     const recordedEntries = (Array.isArray(previousList) ? previousList : []).filter(
       (entry: unknown): entry is Record<string, unknown> =>
         entry !== null && typeof entry === 'object' && !Array.isArray(entry)
@@ -586,7 +588,7 @@ function keepRecordedAuthConfigs(
       );
       return { ...cfn, [key]: structuredClone(source[key]) };
     });
-    kept['AdditionalAuthenticationProviders'] = filled;
+    kept[listKey] = filled;
   }
   return keptAny ? kept : properties;
 }
