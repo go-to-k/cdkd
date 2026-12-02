@@ -119,14 +119,10 @@ export function refuseInlineRulesWithoutProtocol(
     ['SecurityGroupIngress', 'ingress'],
     ['SecurityGroupEgress', 'egress'],
   ] as const) {
-    const unchanged = new Set(
-      rules(previousProperties, key).map((r) =>
-        JSON.stringify([keyOf(r, direction), r['Description'] ?? null])
-      )
-    );
-    const sent = rules(properties, key).filter(
-      (r) => !unchanged.has(JSON.stringify([keyOf(r, direction), r['Description'] ?? null]))
-    );
+    const ruleIdentity = (r: Record<string, unknown>): string =>
+      JSON.stringify([keyOf(r, direction), r['Description'] ?? null]);
+    const unchanged = new Set(rules(previousProperties, key).map(ruleIdentity));
+    const sent = rules(properties, key).filter((r) => !unchanged.has(ruleIdentity(r)));
     if (!sent.some(unusableIpProtocol)) continue;
     throw markNonRetryable(
       markRefusedBeforeApplying(
