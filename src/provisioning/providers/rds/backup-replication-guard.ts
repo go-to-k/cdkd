@@ -24,8 +24,9 @@ import { liveBackupReplicationRegions, type BackupReplicationPlan } from './inst
  * Whether the instance is encrypted, and what it lists, is read live
  * (`DescribeDBInstances`), only for a plan starting without a key: a snapshot
  * restore or a read replica is encrypted whatever the template says. A read
- * that fails fails the update before any change (a retry may read it); one
- * that finds no instance leaves the plan as it is.
+ * that fails (a missing instance included: the read names it, so RDS answers
+ * `DBInstanceNotFound`) fails the update before any change, and a retry may
+ * read it.
  *
  * A `cdkd drift --revert` is left to `applyBackupReplication`, which refuses
  * any keyless restart of an encrypted instance before its stop.
