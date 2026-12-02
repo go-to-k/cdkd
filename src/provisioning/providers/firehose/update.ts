@@ -142,9 +142,10 @@ import {
  *     `S3DestinationUpdate` payload produced by
  *     {@link mapS3ConfigToUpdate}; see {@link applyS3DestinationUpdate}.
  *
- * Destination-type SWITCHES (e.g. ExtendedS3 → Redshift) are immutable
- * on AWS; cdkd surfaces `ResourceUpdateNotSupportedError` so the caller
- * can `cdkd deploy --replace`.
+ * Destination-type SWITCHES (e.g. ExtendedS3 → Redshift) are refused with
+ * `ResourceUpdateNotSupportedError` so the caller can `cdkd deploy
+ * --replace`, except ExtendedS3 ↔ S3, which updates in place
+ * ({@link isS3ShapeSwitch}, #7538).
  */
 export async function update(
   this: FirehoseProvider,
@@ -255,9 +256,11 @@ export async function applyUpdate(
   const destKey = this.findDestinationKey(properties);
   const prevDestKey = this.findDestinationKey(previousProperties);
 
-  // Destination-type switch is immutable on AWS (UpdateDestination only
-  // accepts the SAME destination type; switching types requires replace).
-  if (destKey && prevDestKey && destKey !== prevDestKey) {
+  // A destination-type switch is refused (CloudFormation refuses the ones it
+  // was measured on: "Changing the destination type to or from HttpEndpoint
+  // is not supported at this time"), except between the two S3 shapes
+  // (go-to-k/cdkd#7538, isS3ShapeSwitch).
+  if (destKey && prevDestKey && destKey !== prevDestKey && !isS3ShapeSwitch(destKey, prevDestKey)) {
     throw new ResourceUpdateNotSupportedError(
       resourceType,
       logicalId,
@@ -303,7 +306,11 @@ export async function applyUpdate(
 
   if (activeDest === 'ExtendedS3DestinationConfiguration') {
     const nextDest = (properties[activeDest] ?? {}) as Record<string, unknown>;
-    const prevDest = (previousProperties[activeDest] ?? {}) as Record<string, unknown>;
+    // On an S3-shape switch the previous side is the other shape's block.
+    const prevDest = (previousProperties[prevDestKey ?? activeDest] ?? {}) as Record<
+      string,
+      unknown
+    >;
     if (JSON.stringify(nextDest) !== JSON.stringify(prevDest)) {
       await this.applyExtendedS3DestinationUpdate(logicalId, physicalId, nextDest);
     }
@@ -311,7 +318,11 @@ export async function applyUpdate(
 
   if (activeDest === 'S3DestinationConfiguration') {
     const nextDest = (properties[activeDest] ?? {}) as Record<string, unknown>;
-    const prevDest = (previousProperties[activeDest] ?? {}) as Record<string, unknown>;
+    // On an S3-shape switch the previous side is the other shape's block.
+    const prevDest = (previousProperties[prevDestKey ?? activeDest] ?? {}) as Record<
+      string,
+      unknown
+    >;
     if (JSON.stringify(nextDest) !== JSON.stringify(prevDest)) {
       await this.applyS3DestinationUpdate(logicalId, physicalId, nextDest);
     }
@@ -425,6 +436,30 @@ export async function applyUpdate(
       ),
     }),
   };
+}
+
+const S3_SHAPES: ReadonlySet<string> = new Set([
+  'ExtendedS3DestinationConfiguration',
+  'S3DestinationConfiguration',
+]);
+
+/**
+ * go-to-k/cdkd#7538: whether a destination switch is between the legacy
+ * `S3DestinationConfiguration` and `ExtendedS3DestinationConfiguration`.
+ * CloudFormation updates either switch in place (real CloudFormation A/B:
+ * `UPDATE_COMPLETE`, same stream), and Firehose holds both as one S3
+ * destination (`DescribeDeliveryStream` lists an `S3DestinationDescription`
+ * and an `ExtendedS3DestinationDescription` for a stream created with either
+ * shape). `UpdateDestination` takes the NEW shape's update on either stream
+ * (measured us-east-1: `S3DestinationUpdate` on an ExtendedS3-created stream
+ * and `ExtendedS3DestinationUpdate` on an S3-created one each applied in
+ * place, stream ARN and `CreateTimestamp` unchanged), so `update()` diffs the
+ * new block against the old shape's and sends the new shape's update. A member
+ * only the extended shape has, left out by a switch to the legacy shape, is
+ * not sent and so stays live, as on any removed member (#1160).
+ */
+export function isS3ShapeSwitch(destKey: string, prevDestKey: string): boolean {
+  return destKey !== prevDestKey && S3_SHAPES.has(destKey) && S3_SHAPES.has(prevDestKey);
 }
 
 /**

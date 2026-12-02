@@ -3,6 +3,7 @@ import {
   CreateEnvironmentCommand,
   DeleteEnvironmentCommand,
   GetEnvironmentCommand,
+  ListTagsForResourceCommand,
   TagResourceCommand,
   UntagResourceCommand,
   UpdateEnvironmentCommand,
@@ -13,9 +14,11 @@ import { getLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { clearOnUpdateRemoval } from '../update-removal.js';
+import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import type {
   ResourceImportInput,
   ResourceImportResult,
+  ResourceNotFound,
   ResourceProvider,
   CreateContext,
   ResourceCreateResult,
@@ -37,6 +40,8 @@ import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { planTagDiff, refuseMalformedDesiredTags, tagPlanWarning } from '../tag-list.js';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { safeMsg } from '../../utils/display-safe.js';
+import { normalizeAwsTagsToCfn } from '../import-helpers.js';
+import { descriptionToSend } from './appconfig-environment-restore.js';
 
 const TYPE = 'AWS::AppConfig::Environment';
 
@@ -244,10 +249,16 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
         this.monitorsOf(previousProperties['Monitors']),
         []
       );
-      const description = clearOnUpdateRemoval(
-        properties['Description'] as string | undefined,
-        previousProperties['Description'] as string | undefined,
-        ''
+      // go-to-k/cdkd#7538: CloudFormation keeps the live Description on a
+      // removal; only a rollback revert puts back the pre-deploy reading.
+      const description = descriptionToSend(
+        properties,
+        previousProperties,
+        context?.replayingState === true
+          ? { restoredObservedProperties: context.restoredObservedProperties }
+          : undefined,
+        (message) => this.logger.warn(message),
+        logicalId
       );
       await this.getClient().send(
         new UpdateEnvironmentCommand({
@@ -358,6 +369,57 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
           )
       );
     }
+  }
+
+  /**
+   * The environment as AWS holds it, in template shape: the deploy's
+   * `observedProperties` snapshot a rollback revert restores `Description`
+   * from (go-to-k/cdkd#7538), and the drift baseline. `GetEnvironment` omits
+   * `Description` and `Monitors` when the environment has none, so they are
+   * emitted only when present; `Tags` always (a failed read throws rather than
+   * reading as "no tags"). `DeletionProtectionCheck` is a parameter of
+   * `DeleteEnvironment`, stored nowhere, so it is never read back.
+   */
+  async readCurrentState(
+    physicalId: string,
+    logicalId: string,
+    resourceType: string
+  ): Promise<Record<string, unknown> | ResourceNotFound> {
+    this.assertType(resourceType, logicalId, physicalId);
+    const { applicationId, environmentId } = this.splitId(physicalId, resourceType, logicalId);
+    const isNotFound = (err: unknown): boolean =>
+      (err as { name?: unknown } | null)?.name === 'ResourceNotFoundException';
+    let env;
+    try {
+      env = await this.getClient().send(
+        new GetEnvironmentCommand({ ApplicationId: applicationId, EnvironmentId: environmentId })
+      );
+    } catch (err) {
+      if (isNotFound(err)) return RESOURCE_NOT_FOUND;
+      throw err;
+    }
+    const result: Record<string, unknown> = {};
+    if (env.ApplicationId !== undefined) result['ApplicationId'] = env.ApplicationId;
+    if (env.Name !== undefined) result['Name'] = env.Name;
+    if (env.Description !== undefined) result['Description'] = env.Description;
+    if (env.Monitors !== undefined && env.Monitors.length > 0) {
+      result['Monitors'] = env.Monitors.map((m) => ({
+        ...(m.AlarmArn !== undefined && { AlarmArn: m.AlarmArn }),
+        ...(m.AlarmRoleArn !== undefined && { AlarmRoleArn: m.AlarmRoleArn }),
+      }));
+    }
+    try {
+      const tags = await this.getClient().send(
+        new ListTagsForResourceCommand({
+          ResourceArn: await this.environmentArn(applicationId, environmentId),
+        })
+      );
+      result['Tags'] = normalizeAwsTagsToCfn(tags.Tags);
+    } catch (err) {
+      if (isNotFound(err)) return RESOURCE_NOT_FOUND;
+      throw err;
+    }
+    return result;
   }
 
   /**

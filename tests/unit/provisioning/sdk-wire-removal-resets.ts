@@ -111,7 +111,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::AppConfig::Environment': {
-    Description: UNMEASURED,
     Monitors: '#7538',
     Tags: '#7538',
   },

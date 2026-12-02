@@ -20,7 +20,6 @@ const NO_READ: Reason = {
 /** Resource type -> why no revert of its read-back can be checked on the fakes. */
 export const REVERT_READBACK_EXEMPT: Record<string, Reason> = {
   'AWS::ApiGateway::Resource': CREATE_ONLY,
-  'AWS::AppConfig::Environment': NO_READ,
   'AWS::CloudFormation::Stack': NO_READ,
   'AWS::CloudFormation::WaitCondition': {
     why: 'its read-back holds no property, so there is nothing to revert',

@@ -22,6 +22,11 @@
 #      processing is disabled.
 #   9. `cdkd drift` exits 0: AWS now reports the disabled block with explicit
 #      members, which mean the same as the never-set block.
+#  9b. Switch `Legacy` from S3DestinationConfiguration to
+#      ExtendedS3DestinationConfiguration (prefix `switched/`), then back
+#      (prefix `back/`), go-to-k/cdkd#7538: each deploy exits 0, updates the
+#      SAME stream (ARN and CreateTimestamp unchanged; CloudFormation updates
+#      both switches in place) to the new prefix, and `cdkd drift` exits 0.
 #  10. Destroy + gone-probes.
 #
 # Required env vars:
@@ -253,6 +258,47 @@ echo "    ok: Phase 8: processing disabled"
 echo "==> Phase 9: cdkd drift reads the disabled block as the never-set one"
 run_drift
 expect_drift_rc 0 "Phase 9"
+
+# --- Phase 9b: S3 <-> ExtendedS3 destination switch (go-to-k/cdkd#7538) -------
+legacy_identity() { # -> "<ARN> <CreateTimestamp>"
+  aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+    --query 'DeliveryStreamDescription.[DeliveryStreamARN,CreateTimestamp]' --output text
+}
+LEGACY_IDENTITY="$(legacy_identity)"
+for step in extended:ExtendedS3DestinationConfiguration:S3DestinationConfiguration:switched/ \
+  back:S3DestinationConfiguration:ExtendedS3DestinationConfiguration:back/; do
+  IFS=: read -r mode declared dropped prefix <<<"${step}"
+  echo "==> Phase 9b (${mode}): Legacy declares ${declared} (prefix ${prefix}) instead of ${dropped}"
+  CDKD_TEST_DEST_SWITCH="${mode}" node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+  SHAPE="$(jq -r --arg d "${declared}" --arg x "${dropped}" \
+    '.Resources.Legacy.Properties // {} | "\(has($d)) \(has($x)) \(.[$d].Prefix // "")"' \
+    "cdk.out/${STACK}.template.json")"
+  if [ "${SHAPE}" != "true false ${prefix}" ]; then
+    echo "FAIL: Phase 9b (${mode}): premise: the synthesized Legacy stream is '${SHAPE}', want 'true false ${prefix}' (declares ${declared}, not ${dropped})" >&2
+    exit 1
+  fi
+  set +e
+  CDKD_TEST_DEST_SWITCH="${mode}" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes
+  SWITCH_RC=$?
+  set -e
+  if [ "${SWITCH_RC}" != "0" ]; then
+    echo "FAIL: Phase 9b (${mode}): the deploy switching Legacy to ${declared} exited ${SWITCH_RC}; CloudFormation updates it in place (go-to-k/cdkd#7538)" >&2
+    exit 1
+  fi
+  if [ "$(legacy_identity)" != "${LEGACY_IDENTITY}" ]; then
+    echo "FAIL: Phase 9b (${mode}): Legacy is no longer the same stream (ARN / CreateTimestamp '${LEGACY_IDENTITY}' -> '$(legacy_identity)'); the switch must update it in place (go-to-k/cdkd#7538)" >&2
+    exit 1
+  fi
+  LIVE_PREFIX="$(stream_dest "${LEGACY_STREAM}" 'Prefix' | jq -r .)"
+  if [ "${LIVE_PREFIX}" != "${prefix}" ]; then
+    echo "FAIL: Phase 9b (${mode}): live Legacy prefix is '${LIVE_PREFIX}', want '${prefix}' (the switch sent no update)" >&2
+    exit 1
+  fi
+  run_drift
+  expect_drift_rc 0 "Phase 9b (${mode}) drift"
+  echo "    ok: Phase 9b (${mode}): same stream, prefix ${prefix}, drift clean"
+done
 
 echo "==> Phase 10: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

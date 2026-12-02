@@ -995,7 +995,7 @@ describe('SDK wire coverage ledger', () => {
 describe('the read-back revert check ledger (#7025)', () => {
   // Every cased type runs the check inside `describeWireCases` unless it is
   // exempt or handles no properties; a new exemption lowers this by hand.
-  const CHECKED_TYPES = 136;
+  const CHECKED_TYPES = 137;
   const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
 
   it('exempts only cased types, and checks the rest', () => {

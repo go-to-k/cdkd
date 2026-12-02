@@ -40,6 +40,8 @@
      src/provisioning/providers/ec2-vpc-endpoint/private-dns-restore.ts
      src/provisioning/providers/ec2-vpc-endpoint-provider.ts
      src/provisioning/providers/apigateway/removal-restore.ts
+     src/provisioning/providers/appconfig-environment-restore.ts
+     src/provisioning/providers/appconfig-environment-provider.ts
 
    ONE resource, ONE keep-on-removal property P.  Values Vals, AWS's default
    Default (Kinesis 24 h, acceleration off, no cluster setting, IAM path /).
@@ -72,7 +74,9 @@
             (apply-diffs.ts:575, kinesis/update.ts:181, retention-restore.ts:39,
             lambda-event-invoke-config-provider.ts:525 -- with another
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
-            private-dns-restore.ts:40, apigateway/removal-restore.ts:191-197
+            private-dns-restore.ts:40, apigateway/removal-restore.ts:191-197,
+            appconfig-environment-restore.ts:45, a revert's snapshot handed
+            only under replayingState, appconfig-environment-provider.ts:257
             -- P diffs as unchanged; a reference whose referent this deploy
             deletes, :195 (or one kept by an earlier deploy, :150, and on the
             referent's refused delete, stage-referent-detach.ts), is detached
@@ -119,6 +123,7 @@
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
             lambda-event-invoke-config-restore.ts:180,
             path-restore.ts:58, private-dns-restore.ts:42,
+            appconfig-environment-restore.ts:47,
             apigateway/removal-restore.ts:190; kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
@@ -130,13 +135,16 @@
             kms-restore.ts:33-35, where an absent key is the
             AWS-owned one, path-restore.ts:59-67, private-dns-restore.ts:43-45,
             which skips a snapshot equal to the failed side's declared value,
-            what AWS already holds; apigateway/removal-restore.ts:199-206, where
+            what AWS already holds; appconfig-environment-restore.ts:50-54,
+            which does the same, a snapshot lacking the key being AWS holding
+            none (sent as ''); apigateway/removal-restore.ts:199-206, where
             a key the snapshot lacks is AWS holding none and the update's reset
             arm runs); no usable snapshot: send nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
             lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
             path-restore.ts:68, private-dns-restore.ts:47,
+            appconfig-environment-restore.ts:56,
             apigateway/removal-restore.ts:208-213).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns

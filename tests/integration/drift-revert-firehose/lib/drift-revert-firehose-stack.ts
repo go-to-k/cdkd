@@ -18,6 +18,11 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
  *   ExtendedS3 shape too.
  * - `Processor`: a Lambda the verify script attaches to `L2` as a processor out
  *   of band, for the revert back to "no processing".
+ *
+ * `CDKD_TEST_DEST_SWITCH` (go-to-k/cdkd#7538): `extended` declares `Legacy`'s
+ * destination as `ExtendedS3DestinationConfiguration` with the prefix
+ * `switched/`, `back` as `S3DestinationConfiguration` again with `back/`.
+ * CloudFormation updates either switch in place; the same stream must stay.
  */
 export class DriftRevertFirehoseStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -41,15 +46,20 @@ export class DriftRevertFirehoseStack extends cdk.Stack {
       assumedBy: new iam.ServicePrincipal('firehose.amazonaws.com'),
     });
     bucket.grantReadWrite(legacyRole);
+    const destSwitch = process.env.CDKD_TEST_DEST_SWITCH;
+    const legacyDest = {
+      bucketArn: bucket.bucketArn,
+      roleArn: legacyRole.roleArn,
+      prefix:
+        destSwitch === 'extended' ? 'switched/' : destSwitch === 'back' ? 'back/' : 'legacy/',
+      bufferingHints: { intervalInSeconds: 300, sizeInMBs: 5 },
+      compressionFormat: 'GZIP',
+    };
     const legacy = new firehose.CfnDeliveryStream(this, 'Legacy', {
       deliveryStreamType: 'DirectPut',
-      s3DestinationConfiguration: {
-        bucketArn: bucket.bucketArn,
-        roleArn: legacyRole.roleArn,
-        prefix: 'legacy/',
-        bufferingHints: { intervalInSeconds: 300, sizeInMBs: 5 },
-        compressionFormat: 'GZIP',
-      },
+      ...(destSwitch === 'extended'
+        ? { extendedS3DestinationConfiguration: legacyDest }
+        : { s3DestinationConfiguration: legacyDest }),
     });
     legacy.node.addDependency(legacyRole);
 

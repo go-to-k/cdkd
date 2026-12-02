@@ -15,6 +15,11 @@
 #      with content feature=v1, and a deployment exists.
 #   2. Re-deploy with CDKD_TEST_UPDATE=true (content feature=v2). Assert a
 #      hosted config version 2 exists with feature=v2.
+#  2b. Re-deploy with CDKD_TEST_REMOVAL=true too (go-to-k/cdkd#7538): the
+#      synthesized environment declares no Description; after the deploy the
+#      environment keeps its id and its Description "desc A" (CloudFormation
+#      keeps it), and `cdkd drift` reports it clean (its provider reads it back).
+#      Phases 3 and on keep CDKD_TEST_REMOVAL=true.
 #   3. Re-deploy with CDKD_TEST_PROFILE_TYPE_CHANGE=true too (go-to-k/cdkd#7083):
 #      the FlagsProfile's Type goes AWS.Freeform -> AWS.AppConfig.FeatureFlags,
 #      which AppConfig refuses in place, so cdkd plans a replacement. The type
@@ -143,7 +148,7 @@ cleanup
 
 # --- Phase 1: deploy the full chain -----------------------------------
 echo "==> Phase 1: deploy AppConfig chain (the compound-id Ref regression proof)"
-env -u CDKD_TEST_UPDATE -u CDKD_TEST_PROFILE_TYPE_CHANGE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_PROFILE_TYPE_CHANGE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 APP_ID="$(app_id)"
@@ -164,10 +169,19 @@ if [ "${DEPLOY_COUNT_P1}" -lt 1 ] 2>/dev/null; then
   exit 1
 fi
 echo "    deployment created (3-segment Ref chain resolved)"
+ENV_ID="$(aws appconfig list-environments --application-id "${APP_ID}" --region "${REGION}" --query "Items[?Name=='${STACK}-env'].Id | [0]" --output text)"
+env_description() {
+  aws appconfig get-environment --application-id "${APP_ID}" --environment-id "${ENV_ID}" --region "${REGION}" \
+    --query 'Description' --output text
+}
+if [ -z "${ENV_ID}" ] || [ "${ENV_ID}" = "None" ] || [ "$(env_description)" != "desc A" ]; then
+  echo "FAIL: #7538 premise: environment ${STACK}-env (id '${ENV_ID}') does not hold Description 'desc A' after Phase 1" >&2
+  exit 1
+fi
 
 # --- Phase 2: UPDATE the hosted config content ------------------------
 echo "==> Phase 2: re-deploy bumping the hosted config content (feature=v2)"
-CDKD_TEST_UPDATE=true env -u CDKD_TEST_PROFILE_TYPE_CHANGE node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true env -u CDKD_TEST_PROFILE_TYPE_CHANGE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 VER2="$(aws appconfig list-hosted-configuration-versions --application-id "${APP_ID}" --configuration-profile-id "${PROFILE_ID}" --region "${REGION}" --query 'Items[?VersionNumber==`2`] | [0].VersionNumber' --output text)"
@@ -176,6 +190,40 @@ if [ "${VER2}" != "2" ]; then
   exit 1
 fi
 echo "    hosted config version 2 created (UPDATE reached AWS)"
+
+# --- Phase 2b: REMOVAL of the environment's Description (go-to-k/cdkd#7538) ---
+echo "==> Phase 2b: drop the environment's Description (CloudFormation keeps it)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true env -u CDKD_TEST_PROFILE_TYPE_CHANGE node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DECLARED="$(jq -r '[.Resources[] | select(.Type == "AWS::AppConfig::Environment") | .Properties | has("Description")] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")"
+if [ "${DECLARED}" != "false" ]; then
+  echo "FAIL: #7538 premise: the removal template's environment declares Description ('${DECLARED}', expected 'false')" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true env -u CDKD_TEST_PROFILE_TYPE_CHANGE node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+LIVE_ENV_ID="$(aws appconfig list-environments --application-id "${APP_ID}" --region "${REGION}" --query "Items[?Name=='${STACK}-env'].Id | [0]" --output text)"
+if [ "${LIVE_ENV_ID}" != "${ENV_ID}" ]; then
+  echo "FAIL: #7538: the environment was replaced by the Description removal (${ENV_ID} -> ${LIVE_ENV_ID})" >&2
+  exit 1
+fi
+LIVE_DESC="$(env_description)"
+if [ "${LIVE_DESC}" != "desc A" ]; then
+  echo "FAIL: #7538: the environment's Description is '${LIVE_DESC}' after removing it from the template; CloudFormation keeps 'desc A'" >&2
+  exit 1
+fi
+DRIFT_JSON="$(mktemp)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --json >"${DRIFT_JSON}" 2>/dev/null || true
+env_count() { # usage: env_count <drifted|notSupported|clean>
+  jq --arg b "$1" '[.[][$b][]? | select(.type == "AWS::AppConfig::Environment")] | length' "${DRIFT_JSON}"
+}
+if [ "$(env_count drifted)" != "0" ] || [ "$(env_count notSupported)" != "0" ] || [ "$(env_count clean)" != "1" ]; then
+  echo "FAIL: #7538: expected the environment CLEAN after the removal; drifted=$(env_count drifted) unknown=$(env_count notSupported) clean=$(env_count clean)" >&2
+  jq '[.[] | {drifted, notSupported}]' "${DRIFT_JSON}" >&2
+  exit 1
+fi
+rm -f "${DRIFT_JSON}"
+echo "    Description 'desc A' kept, environment ${ENV_ID} unchanged and drift-clean"
 
 # --- Phase 3: change only the FlagsProfile's Type (go-to-k/cdkd#7083) ---
 # Premises first, so the arm cannot pass vacuously: the profile exists as
@@ -198,7 +246,7 @@ fi
 echo "==> Phase 3a: the FlagsProfile Type change WITHOUT --force-stateful-recreation (#7083)"
 P3A_LOG="$(mktemp)"
 set +e
-CDKD_TEST_UPDATE=true CDKD_TEST_PROFILE_TYPE_CHANGE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true CDKD_TEST_PROFILE_TYPE_CHANGE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${P3A_LOG}"
 P3A_RC=${PIPESTATUS[0]}
 set -e
@@ -232,7 +280,7 @@ echo "    refused without the flag; FlagsProfile ${OLD_FLAGS_ID} untouched"
 echo "==> Phase 3b: the same deploy WITH --force-stateful-recreation (#7083)"
 P3_LOG="$(mktemp)"
 set +e
-CDKD_TEST_UPDATE=true CDKD_TEST_PROFILE_TYPE_CHANGE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true CDKD_TEST_PROFILE_TYPE_CHANGE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force-stateful-recreation 2>&1 | tee "${P3_LOG}"
 P3_RC=${PIPESTATUS[0]}
 set -e
