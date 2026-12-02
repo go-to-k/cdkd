@@ -129,7 +129,7 @@ schema, so it still shows the Cloud Control route). A resource that goes
 through Cloud Control for another reason (another unwired property, a
 `provisionedBy: cc-api` record) leaves such a property out of what it sends
 Cloud Control, with the same warning, and its state record keeps the
-template's value, so the next deploy diffs clean (#7594).
+template's value, so the next deploy diffs clean.
 
 ## `--prefer-sdk-route` (deploy)
 
