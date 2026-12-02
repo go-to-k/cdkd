@@ -104,19 +104,19 @@
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
-            lambda-event-invoke-config-restore.ts:179; kms-restore.ts is
+            lambda-event-invoke-config-restore.ts:180; kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
             retention-restore.ts:37, cluster-rollback-restore.ts:54,
-            removal-restore.ts:87-91, lambda-event-invoke-config-restore.ts:181
+            removal-restore.ts:87-91, lambda-event-invoke-config-restore.ts:182
             -- a full Put, where a field the snapshot lacks is AWS's unset
-            default; onto a moved function the whole snapshot, :207 --,
+            default; onto a moved function the whole snapshot, :208 --,
             kms-restore.ts:33-35, where an absent key is the
             AWS-owned one); no usable snapshot: send nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
-            lambda-event-invoke-config-restore.ts:182 and :208, kms-restore.ts:38).
+            lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:187-200,

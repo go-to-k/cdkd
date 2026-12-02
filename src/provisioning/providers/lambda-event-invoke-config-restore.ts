@@ -151,7 +151,8 @@ function snapshotPutFields(
 function warnUnusable(replay: Replay, unusable: readonly ConfigKey[], stays: string): void {
   replay.warn(
     `Lambda EventInvokeConfig ${replay.physicalId}: cdkd recorded no usable pre-deploy reading ` +
-      `of ${unusable.join(', ')}, so it cannot write the restored configuration whole and ${stays}. ` +
+      `of ${unusable.length > 0 ? unusable.join(', ') : 'any of its fields'}, so it cannot write ` +
+      `the restored configuration whole and ${stays}. ` +
       `Declare the fields to set them.`
   );
 }

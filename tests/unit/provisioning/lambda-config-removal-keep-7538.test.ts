@@ -288,6 +288,14 @@ describe('EventInvokeConfig: a removed field keeps its live value (#7538)', () =
       expect(String(warn.mock.calls[0]?.[0])).toContain('the restored function keeps its live configuration');
     });
 
+    it('says so readably when the snapshot holds no field at all', async () => {
+      await provider().update('Cfg', 'my-fn|$LATEST', EIC, { FunctionName: 'my-fn' }, FULL, {
+        replayingState: true,
+        restoredObservedProperties: { FunctionName: 'my-fn', Qualifier: '$LATEST' },
+      }).catch(() => undefined);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('no usable pre-deploy reading of any of its fields,');
+    });
+
     it('restores nothing when the failed record did not declare the field either', async () => {
       await provider().update(
         'Cfg',
