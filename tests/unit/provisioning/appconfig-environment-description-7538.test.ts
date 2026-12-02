@@ -237,16 +237,34 @@ describe('AppConfigEnvironmentProvider.readCurrentState (go-to-k/cdkd#7538)', ()
   });
 });
 
-describe('AppConfigEnvironmentProvider.getDriftUnknownPaths', () => {
+describe('AppConfigEnvironmentProvider drift of a declared empty Monitors', () => {
   const provider = new AppConfigEnvironmentProvider();
-  it('declares the write-only DeletionProtectionCheck, and Monitors only when declared empty', () => {
-    expect(provider.getDriftUnknownPaths(TYPE, { Monitors: [] })).toEqual([
-      'DeletionProtectionCheck',
-      'Monitors',
-    ]);
-    expect(provider.getDriftUnknownPaths(TYPE, { Monitors: [{ AlarmArn: 'a' }] })).toEqual([
-      'DeletionProtectionCheck',
-    ]);
-    expect(provider.getDriftUnknownPaths(TYPE)).toEqual(['DeletionProtectionCheck']);
+  beforeEach(() => {
+    mockSend.mockReset();
+    mockStsSend.mockReset();
+    mockStsSend.mockResolvedValue({ Account: '111122223333' });
+  });
+  const answer = (monitors: unknown[] | undefined): void => {
+    mockSend.mockImplementation((cmd: unknown) =>
+      cmd instanceof ListTagsForResourceCommand
+        ? Promise.resolve({ Tags: {} })
+        : Promise.resolve({ ApplicationId: 'app123', Name: 'e1', Monitors: monitors })
+    );
+  };
+
+  it('reads back [] for a record declaring Monitors: [] when AWS reports none', async () => {
+    answer(undefined);
+    const read = await provider.readCurrentState(ID, 'Env', TYPE, { Monitors: [] });
+    expect(read).toMatchObject({ Monitors: [] });
+  });
+
+  it('still reads a monitor added out of band beside a declared []', async () => {
+    answer([{ AlarmArn: 'arn:alarm' }]);
+    const read = await provider.readCurrentState(ID, 'Env', TYPE, { Monitors: [] });
+    expect(read).toMatchObject({ Monitors: [{ AlarmArn: 'arn:alarm' }] });
+  });
+
+  it('declares only the write-only DeletionProtectionCheck unread', () => {
+    expect(provider.getDriftUnknownPaths()).toEqual(['DeletionProtectionCheck']);
   });
 });

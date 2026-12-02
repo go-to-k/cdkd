@@ -137,6 +137,7 @@ describe('Firehose S3 ↔ ExtendedS3 destination switch (go-to-k/cdkd#7538)', ()
           BucketARN: BUCKET,
           RoleARN: ROLE,
           ProcessingConfiguration: { Enabled: true },
+          DataFormatConversionConfiguration: { Enabled: false },
           S3BackupMode: 'Disabled',
         },
       }

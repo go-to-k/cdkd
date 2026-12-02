@@ -378,12 +378,14 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
    * `Description` and `Monitors` when the environment has none, so they are
    * emitted only when present; `Tags` always (a failed read throws rather than
    * reading as "no tags"). `DeletionProtectionCheck` is a parameter of
-   * `DeleteEnvironment`, stored nowhere, so it is never read back.
+   * `DeleteEnvironment`, stored nowhere, so it is never read back. An empty
+   * `Monitors` the record declares reads back as `[]`.
    */
   async readCurrentState(
     physicalId: string,
     logicalId: string,
-    resourceType: string
+    resourceType: string,
+    properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound> {
     this.assertType(resourceType, logicalId, physicalId);
     const { applicationId, environmentId } = this.splitId(physicalId, resourceType, logicalId);
@@ -407,6 +409,10 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
         ...(m.AlarmArn !== undefined && { AlarmArn: m.AlarmArn }),
         ...(m.AlarmRoleArn !== undefined && { AlarmRoleArn: m.AlarmRoleArn }),
       }));
+    } else if (Array.isArray(properties?.['Monitors'])) {
+      // AWS omits an empty list; a record declaring one reads back `[]`, so
+      // the declared `[]` matches and a monitor added out of band still drifts.
+      result['Monitors'] = [];
     }
     try {
       const tags = await this.getClient().send(
@@ -422,17 +428,9 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     return result;
   }
 
-  /**
-   * `DeletionProtectionCheck` is write-only: nothing reads it back. A declared
-   * empty `Monitors` reads back as no key (`GetEnvironment` omits an empty
-   * list), so on a record without an observed baseline it is not compared.
-   */
-  getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
-    const monitors = properties?.['Monitors'];
-    return [
-      'DeletionProtectionCheck',
-      ...(Array.isArray(monitors) && monitors.length === 0 ? ['Monitors'] : []),
-    ];
+  /** `DeletionProtectionCheck` is write-only: nothing reads it back. */
+  getDriftUnknownPaths(): string[] {
+    return ['DeletionProtectionCheck'];
   }
 
   /**

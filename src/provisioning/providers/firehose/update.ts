@@ -327,7 +327,15 @@ export async function applyUpdate(
       await this.applyS3DestinationUpdate(logicalId, physicalId, nextDest);
     }
     if (prevDestKey === 'ExtendedS3DestinationConfiguration') {
-      const kept = Object.keys(prevDest).filter((key) => !S3_SHAPE_MEMBERS.has(key));
+      // A block declared disabled (`{ Enabled: false }`) has no effect to keep.
+      const kept = Object.keys(prevDest).filter((key) => {
+        const value = prevDest[key];
+        const disabled =
+          typeof value === 'object' &&
+          value !== null &&
+          (value as Record<string, unknown>)['Enabled'] === false;
+        return !S3_SHAPE_MEMBERS.has(key) && !disabled;
+      });
       if (kept.length > 0) {
         this.logger.warn(
           safeMsg`${logicalId} (AWS::KinesisFirehose::DeliveryStream): the switch to S3DestinationConfiguration leaves ${kept.join(', ')} of the previous ExtendedS3DestinationConfiguration in effect, since the legacy shape cannot express them. Switch back to ExtendedS3DestinationConfiguration to change them, or replace the stream.`

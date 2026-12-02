@@ -121,6 +121,7 @@ const REVERT_OK = (type: string) =>
 export const REVERT_PLACEHOLDER_ALLOWED: Record<string, string> = {
   'AWS::ApiGateway::Method#MethodResponses': 'measured: a Method revert after an unrelated drift, with this member unset, succeeded (#7025, issuecomment-7189833531)',
   'AWS::ApiGatewayV2::Integration#RequestParameters': 'measured: an HTTP API integration revert after an unrelated drift, with no request parameters, succeeded (#7025, issuecomment-7189290072)',
+  'AWS::AppConfig::Environment#Monitors': 'measured: UpdateEnvironment with `Monitors: []` on an environment with no monitors succeeded and left none (us-east-1, #7538); read back only for a record declaring an empty list',
   'AWS::AppSync::ApiKey#Description': 'measured: an API key revert of its description to none succeeded (#7025, issuecomment-7189290072)',
   'AWS::AppSync::GraphQLApi#AdditionalAuthenticationProviders': 'measured: a GraphQL API revert after an unrelated drift, with no additional providers, succeeded after #7027 (#7025, issuecomment-7189290072)',
   'AWS::AutoScaling::AutoScalingGroup#AvailabilityZoneIds': 'measured: a AutoScalingGroup revert after an unrelated drift, with this member unset, succeeded (#7025, issuecomment-7189833531)',
