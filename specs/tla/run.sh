@@ -19,7 +19,8 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
 journal/P2 journal/P2d journal/P4 journal/P24x
 dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/D1 dag/D2 dag/L1 dag/L2
-traits/R"
+traits/R
+rollback-order/O3 rollback-order/O3n rollback-order/O4"
 
 # Configs that MUST report a violation of the NAMED invariant: a bug that is
 # open on main (issue number in README.md) or an assumption switched off on
@@ -29,7 +30,9 @@ traits/R"
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
 journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal
 dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource traits/R-prefix:P2
-journal/P1:NoUntrackedOrphan dag/S7:NoLostResource"
+rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
+rollback-order/F1:NoRefusal rollback-order/F2:NoRefusal rollback-order/F3:NoRefusal rollback-order/F4:NoRefusal rollback-order/F5:NoRefusal
+journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 
 module_for() {
   case "$1" in
@@ -37,6 +40,7 @@ module_for() {
     journal) echo CdkdJournal.tla ;;
     dag) echo MC.tla ;;
     traits) echo CdkdTraits.tla ;;
+    rollback-order) echo CdkdRollbackOrder.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }
