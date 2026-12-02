@@ -9309,6 +9309,240 @@ describe('cdkd import', () => {
     });
   });
 
+  // go-to-k/cdkd#7592: the #7580 / #7590 pre-flight over every nested child of
+  // a migration, before the ROOT's state write, so a refused child leaves
+  // nothing written (`nested-preflight.ts`).
+  describe('the property pre-flight over nested children (go-to-k/cdkd#7592)', () => {
+    const BOGUS = 'CdkdBogus7592';
+    const childArn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+    const grandArn = 'arn:aws:cloudformation:us-east-1:123:stack/Grand/uuid';
+    const param = (properties: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+      Type: 'AWS::SSM::Parameter',
+      Properties: { Type: 'String', Value: 'v', ...properties },
+      ...extra,
+    });
+    let dir: string;
+    let providerImport: ReturnType<typeof vi.fn>;
+    const savedStacks = (): unknown[] => mockSaveState.mock.calls.map((c) => (c as unknown[])[0]);
+
+    function setup(
+      child: Record<string, unknown>,
+      opts: { childSections?: Record<string, unknown>; grand?: Record<string, unknown> } = {}
+    ): void {
+      const childPath = join(dir, 'Child.nested.template.json');
+      writeFileSync(
+        childPath,
+        JSON.stringify({
+          Resources: {
+            ...child,
+            ...(opts.grand && {
+              Grand: {
+                Type: 'AWS::CloudFormation::Stack',
+                Properties: { TemplateURL: 'g' },
+                Metadata: { 'aws:asset:path': 'Grand.nested.template.json' },
+              },
+            }),
+          },
+          ...opts.childSections,
+        })
+      );
+      if (opts.grand) {
+        writeFileSync(join(dir, 'Grand.nested.template.json'), JSON.stringify({ Resources: opts.grand }));
+      }
+      const tmpl = template({
+        Root: param(),
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'x' } },
+      });
+      mockSynthesize.mockResolvedValue({
+        stacks: [{ ...stackInfo('P', tmpl), nestedTemplates: { Child: childPath } }],
+      });
+      const ids = (rows: Record<string, unknown>) =>
+        Object.keys(rows).map((id) => [id, `${id}-p`] as [string, string]);
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'P',
+        physicalId: 'P',
+        resources: new Map([['Root', 'Root-p'], ['Child', childArn]]),
+        nested: new Map([
+          [
+            'Child',
+            {
+              stackName: childArn,
+              physicalId: childArn,
+              resources: new Map([...ids(child), ...(opts.grand ? [['Grand', grandArn] as [string, string]] : [])]),
+              nested: new Map(
+                opts.grand
+                  ? [
+                      [
+                        'Grand',
+                        {
+                          stackName: grandArn,
+                          physicalId: grandArn,
+                          resources: new Map(ids(opts.grand)),
+                          nested: new Map(),
+                        },
+                      ],
+                    ]
+                  : []
+              ),
+            },
+          ],
+        ]),
+      });
+    }
+
+    const migrate = (...extra: string[]) =>
+      runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation', ...extra]);
+    // Every error line: a failed row's import logs one before a refusal.
+    async function refusal(): Promise<string> {
+      errorSpy.mockClear();
+      await expect(migrate()).rejects.toThrow();
+      return errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    }
+
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'cdkd-import-7592-'));
+      providerImport = vi.fn(async (input: { logicalId: string; knownPhysicalId?: string }) => ({
+        physicalId: input.knownPhysicalId ?? `${input.logicalId}-p`,
+        attributes: {},
+      }));
+      mockHasProvider.mockImplementation((t: string) => t !== 'AWS::CloudFormation::Stack');
+      mockGetProvider.mockImplementation(() => ({ import: providerImport }));
+      mockDescribeType.mockResolvedValue({
+        Schema: JSON.stringify({
+          properties: Object.fromEntries(['Type', 'Value', 'Name', 'Tags'].map((k) => [k, {}])),
+        }),
+      });
+    });
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('refuses a child key its type does not have before the dispatch reads AWS', async () => {
+      setup({ ChildParam: param({ [BOGUS]: 'x' }) });
+      const message = await refusal();
+      expect(message).toContain(`P~Child/ChildParam (AWS::SSM::Parameter): property ${BOGUS}`);
+      expect(message).toContain('so nothing was imported and cdkd state was not written. Neither');
+      expect(mockDescribeType).toHaveBeenCalledWith('AWS::SSM::Parameter');
+      expect(providerImport).not.toHaveBeenCalled();
+      expect(mockPrepareRetirement).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('refuses a missing required property in a grandchild before the dispatch', async () => {
+      setup({ ChildParam: param() }, { grand: { GrandParam: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String' } } } });
+      const message = await refusal();
+      expect(message).toContain(
+        'P~Child~Grand/GrandParam (AWS::SSM::Parameter): missing required property Value'
+      );
+      expect(message).toContain('so nothing was imported and cdkd state was not written.');
+      expect(providerImport).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it("checks a removed resource by the definition CloudFormation deployed (#7402)", async () => {
+      setup({ ChildParam: param() });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? { Resources: { ChildParam: param(), Removed: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String' } } } }
+          : { Resources: {} }
+      );
+      const tree = await mockGetCfnResourceTree();
+      tree.nested.get('Child')!.resources.set('Removed', 'Removed-p');
+      mockGetCfnResourceTree.mockResolvedValue(tree);
+      expect(await refusal()).toContain(
+        'P~Child/Removed (AWS::SSM::Parameter): missing required property Value'
+      );
+      expect(providerImport).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it("decides a child's Fn::If key with its own verdicts before the root writes", async () => {
+      const withCondition = (region: string) =>
+        setup(
+          { ChildParam: param({ [BOGUS]: { 'Fn::If': ['HasKey', 'x', { Ref: 'AWS::NoValue' }] } }) },
+          { childSections: { Conditions: { HasKey: { 'Fn::Equals': [{ Ref: 'AWS::Region' }, region] } } } }
+        );
+      withCondition('us-east-1');
+      const message = await refusal();
+      expect(message).toContain(`P~Child/ChildParam (AWS::SSM::Parameter): property ${BOGUS}`);
+      expect(message).toContain(
+        'so cdkd state was not written and the CloudFormation stack was not deleted. Neither'
+      );
+      // Undecided before the dispatch, so the root's resources WERE read.
+      expect(providerImport).toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+
+      // Control: the condition selecting AWS::NoValue imports root and child.
+      withCondition('eu-west-1');
+      await migrate();
+      expect(savedStacks()).toEqual(['P', 'P~Child']);
+    });
+
+    it('leaves to the deploy an Fn::If key whose condition reads a child parameter', async () => {
+      // The import binds Stage to its Default; the deploy to what the parent passes.
+      setup(
+        { ChildParam: param({ [BOGUS]: { 'Fn::If': ['HasKey', 'x', { Ref: 'AWS::NoValue' }] } }) },
+        {
+          childSections: {
+            Parameters: { Stage: { Type: 'String', Default: 'prod' } },
+            Conditions: { HasKey: { 'Fn::Equals': [{ Ref: 'Stage' }, 'prod'] } },
+          },
+        }
+      );
+      await migrate();
+      expect(savedStacks()).toEqual(['P', 'P~Child']);
+      expect(mockDescribeType).not.toHaveBeenCalled();
+    });
+
+    it("checks a child resource whose own Condition its verdicts decide true", async () => {
+      for (const [equal, refused] of [
+        [false, false],
+        [true, true],
+      ] as const) {
+        setup(
+          { ChildParam: param({ [BOGUS]: 'x' }, { Condition: 'Keep' }) },
+          { childSections: { Conditions: { Keep: { 'Fn::Equals': ['a', equal ? 'a' : 'b'] } } } }
+        );
+        mockSaveState.mockClear();
+        if (refused) {
+          expect(await refusal()).toContain(
+            'so cdkd state was not written and the CloudFormation stack was not deleted.'
+          );
+          expect(mockSaveState).not.toHaveBeenCalled();
+        } else {
+          await migrate();
+          expect(savedStacks()).toEqual(['P', 'P~Child']);
+        }
+      }
+    });
+
+    it('refuses, at the child, a row the dispatch moved back to its synthesized properties', async () => {
+      // CloudFormation's Param reads Removed, a resource the code removed;
+      // Removed's import fails, so Param records its synthesized properties
+      // (#7402), which carry the key: the one refusal after the root's write.
+      setup({ Param: param({ [BOGUS]: 'x' }) });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === childArn
+          ? { Resources: { Param: param({ Value: { Ref: 'Removed' } }), Removed: param() } }
+          : { Resources: {} }
+      );
+      const tree = await mockGetCfnResourceTree();
+      tree.nested.get('Child')!.resources.set('Removed', 'Removed-p');
+      mockGetCfnResourceTree.mockResolvedValue(tree);
+      providerImport.mockImplementation(async (input: { logicalId: string; knownPhysicalId?: string }) => {
+        if (input.logicalId === 'Removed') throw new Error('gone');
+        return { physicalId: input.knownPhysicalId ?? 'x', attributes: {} };
+      });
+      const message = await refusal();
+      expect(message).toContain(`P~Child/Param (AWS::SSM::Parameter): property ${BOGUS}`);
+      expect(message).toContain(
+        "so cdkd state for nested stack P~Child was not written (the parent's and earlier nested stacks' were)"
+      );
+      expect(savedStacks()).toEqual(['P']);
+      expect(mockReleaseLock.mock.calls.map((c) => (c as unknown[])[0])).toContain('P~Child');
+    });
+  });
+
   // Closes issue #328: pre-fix, `buildStackState` wrote the synth
   // template's Properties literal into `state.properties` verbatim —
   // intrinsics (Ref / Fn::GetAtt / Fn::Sub) and all — which broke

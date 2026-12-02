@@ -221,6 +221,51 @@ CHILD_PARAM_NAME=$(aws cloudformation describe-stack-resources \
   --output text)
 echo "[verify] step 6 ok: parent-param=${PARENT_PARAM_NAME} child-param=${CHILD_PARAM_NAME}"
 
+echo "[verify] step 6b: cdkd import refuses a nested child CloudFormation would refuse, writing nothing (go-to-k/cdkd#7592)"
+# The app adds ChildViolation to the CHILD under this context key, never
+# deployed. The import must refuse before the root's dispatch: no state for
+# the root or the child, and the CloudFormation stack untouched (no Retain
+# update). Pre-fix the child was never checked: the import exited 0, after
+# writing the root and retiring the stack.
+for violation in undeclared required; do
+  case "${violation}" in
+    undeclared) NEEDLE="${PARENT_STACK}~Child/ChildViolation (AWS::SSM::Parameter): property CdkdBogus7592" ;;
+    required) NEEDLE="${PARENT_STACK}~Child/ChildViolation (AWS::SSM::Parameter): missing required property Value" ;;
+  esac
+  REFUSE_LOG="$(mktemp)"
+  set +e
+  (cd "${TEST_DIR}" && ${CLI} import "${PARENT_STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --migrate-from-cloudformation \
+    -c "cdkdImportNestedViolation=${violation}" \
+    --yes) >"${REFUSE_LOG}" 2>&1
+  REFUSE_RC=$?
+  set -e
+  if [ "${REFUSE_RC}" -eq 0 ]; then
+    echo "[verify] FAIL: cdkd import accepted a nested child with the ${violation} violation"
+    cat "${REFUSE_LOG}"
+    rm -f "${REFUSE_LOG}"
+    exit 1
+  fi
+  if ! grep -qF "${NEEDLE}" "${REFUSE_LOG}" ||
+    ! grep -qF "so nothing was imported and cdkd state was not written" "${REFUSE_LOG}"; then
+    echo "[verify] FAIL: cdkd import failed, but not with the nested ${violation} refusal"
+    cat "${REFUSE_LOG}"
+    rm -f "${REFUSE_LOG}"
+    exit 1
+  fi
+  rm -f "${REFUSE_LOG}"
+  assert_gone "parent state written although the import refused (${violation})" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PARENT_STATE_KEY}" --region "${REGION}"
+  assert_gone "child state written although the import refused (${violation})" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" --region "${REGION}"
+  STATUS=$(aws cloudformation describe-stacks --stack-name "${PARENT_STACK}" --region "${REGION}" \
+    --query 'Stacks[0].StackStatus' --output text)
+  if [ "${STATUS}" != "CREATE_COMPLETE" ]; then
+    echo "[verify] FAIL: parent CFn stack is ${STATUS} after the refused import, expected CREATE_COMPLETE (untouched)"
+    exit 1
+  fi
+done
+echo "[verify] step 6b ok: both nested violations refused, no state written, CFn stack untouched"
+
 echo "[verify] step 7: cdkd import --migrate-from-cloudformation ${PARENT_STACK} --yes"
 (cd "${TEST_DIR}" && ${CLI} import "${PARENT_STACK}" \
   --state-bucket "${STATE_BUCKET}" \

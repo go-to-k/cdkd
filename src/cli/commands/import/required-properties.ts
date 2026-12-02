@@ -45,11 +45,14 @@ import { validateUndeclaredProperties } from '../../../provisioning/undeclared-p
  * Refuse, naming each resource, when one lacks a property its type requires
  * or declares one its type does not have. `conditions` is `undefined` on the
  * first pass (nothing evaluated yet) and the evaluated verdicts on the second.
+ * `stackShown` (display-safe) prefixes each logical id of a nested child
+ * (go-to-k/cdkd#7592); the root's are printed bare.
  */
 export async function refuseImportPropertyViolations(
   resources: Iterable<{ logicalId: string; resource: TemplateResource }>,
   conditions: Readonly<Record<string, boolean>> | undefined,
-  outcome: string
+  outcome: string,
+  stackShown?: string
 ): Promise<void> {
   const shown = [...resources]
     // A resource behind a `Condition` the conditions do not decide true may
@@ -62,7 +65,10 @@ export async function refuseImportPropertyViolations(
     .map(({ logicalId, resource }) => ({
       // Displayed only: a template id that is not a plain identifier is
       // described rather than printed (go-to-k/cdkd#4107).
-      logicalId: logicalIdShown(logicalId),
+      logicalId:
+        stackShown === undefined
+          ? logicalIdShown(logicalId)
+          : `${stackShown}/${logicalIdShown(logicalId)}`,
       resourceType: resource.Type,
       properties: resource.Properties,
     }));

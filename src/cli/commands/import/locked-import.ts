@@ -26,12 +26,13 @@ import {
   refuseLostReplacedRows,
   warnMigrationOrphans,
 } from './import-one.js';
-import {
-  importNestedStackChildrenRecursive,
-  readNestedDeployedTemplates,
-  synthesizeNestedStackArn,
-} from './nested.js';
+import { importNestedStackChildrenRecursive, synthesizeNestedStackArn } from './nested.js';
 import { importConditionVerdictsOf, NO_PARENT_FED_PARAMETERS } from './nested-noecho.js';
+import {
+  planNestedImportChecks,
+  refuseNestedImportPropertyViolations,
+  type NestedImportCheck,
+} from './nested-preflight.js';
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { writeRecordedMapping } from './overrides.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
@@ -369,6 +370,33 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     undefined,
     'nothing was imported and cdkd state was not written'
   );
+  // go-to-k/cdkd#7592: every nested child too, before the root writes
+  // (`nested-preflight.ts`); the child walk takes the templates read here.
+  let nestedChecks: NestedImportCheck[] = [];
+  if (
+    migrationCfnStackName !== undefined &&
+    migrationTree !== undefined &&
+    migrationTree.nested.size > 0
+  ) {
+    const planned = await planNestedImportChecks({
+      rootStackName: stackInfo.stackName,
+      rootNestedTemplates: stackInfo.nestedTemplates ?? nullPrototypeRecord<string>(),
+      tree: migrationTree,
+      rootSynthTemplate: stateTemplate,
+      rootDeployedTemplate: deployedTemplate,
+      rootInheritedNoEchoParameters: NO_PARENT_FED_PARAMETERS,
+      cfnClient: regionClients.cloudFormation,
+      consequence: 'cdkd state was not written and the CloudFormation stack was not changed.',
+    });
+    nestedChecks = planned.checks;
+    nestedPreRetainTemplates = planned.deployedTemplates;
+    await refuseNestedImportPropertyViolations(
+      nestedChecks,
+      1,
+      targetRegion,
+      'nothing was imported and cdkd state was not written'
+    );
+  }
   let rows = await settleRows(await collectRows());
 
   printSummary(rows);
@@ -511,16 +539,6 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     // Re-issued below when a re-dispatch changes the count; each nested
     // child warns for its own rows.
     warnMigrationOrphans(logger, resources.length, importedTemplateRows(rows));
-    // go-to-k/cdkd#7402: each nested child's template as CloudFormation holds
-    // it now, before this update rewrites its policies; read only once the
-    // operator confirmed, as the child walk read it before.
-    if (migrationTree !== undefined && migrationTree.nested.size > 0) {
-      nestedPreRetainTemplates = await readNestedDeployedTemplates(
-        regionClients.cloudFormation,
-        migrationTree,
-        'cdkd state was not written and the CloudFormation stack was not changed.'
-      );
-    }
     const preparation = await prepareCloudFormationStackRetirement({
       cfnStackName: migrationCfnStackName,
       cfnClient: regionClients.cloudFormation,
@@ -735,16 +753,19 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // go-to-k/cdkd#7580 / #7590: an `Fn::If` the resolution's conditions
   // decide, on the definitions this run records.
   const rebuiltIds = rebuiltLogicalIdsFrom(rows, recordTemplate);
+  const recordOutcome =
+    migrationCfnStackName !== undefined
+      ? 'cdkd state was not written and the CloudFormation stack was not deleted'
+      : 'cdkd state was not written';
   await refuseImportPropertyViolations(
     [...rebuiltIds].map((logicalId) => ({
       logicalId,
       resource: recordTemplate.Resources[logicalId]!,
     })),
     rootConditionVerdicts,
-    migrationCfnStackName !== undefined
-      ? 'cdkd state was not written and the CloudFormation stack was not deleted'
-      : 'cdkd state was not written'
+    recordOutcome
   );
+  await refuseNestedImportPropertyViolations(nestedChecks, 2, targetRegion, recordOutcome);
 
   // Populate observedProperties for the freshly-imported resources so
   // the very first `cdkd drift` run after import has a real baseline

@@ -881,7 +881,7 @@ export function deployedPropertiesBlocker(
 export function overlayDeployedProperties(
   synthTemplate: CloudFormationTemplate,
   deployedTemplate: CloudFormationTemplate,
-  logger: ConsoleLogger,
+  logger: Pick<ConsoleLogger, 'info' | 'warn'>,
   stackLabel: string,
   adoptedDeployedOnly: ReadonlySet<string> = new Set(),
   /** A nested child's parent-fed secret parameters (go-to-k/cdkd#7449). */

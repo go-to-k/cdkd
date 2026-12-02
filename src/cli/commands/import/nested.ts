@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import * as nodePath from 'node:path';
 import { withSharedDrainBudget } from '../../../deployment/drain-budget.js';
-import { getLogger } from '../../../utils/logger.js';
+import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   describeJsonParseFailure,
@@ -50,6 +50,7 @@ import {
   withMigratedNestedStackTags,
   readDeployedTemplate,
   withDeployedDefinitions,
+  type DeployedPropertiesOverlay,
 } from './deployed-properties.js';
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import {
@@ -67,7 +68,9 @@ import {
   withRemovedFromCodeNote,
   withSettledDependsOn,
   unmanagedTemplateRows,
+  type DeployedOnlyPlan,
 } from './deployed-only.js';
+import { refuseImportPropertyViolations } from './required-properties.js';
 import { registerStackRecords, type MigrationRecordIndex } from './deployed-only-cross-stack.js';
 import {
   importConditionVerdictsOf,
@@ -410,42 +413,31 @@ export async function importNestedStackChildrenRecursive(args: {
             `(the parent's and earlier nested stacks' were), and the CloudFormation stack ` +
             `was not deleted; the re-run needs --force.`
         ));
-      // go-to-k/cdkd#7402: this child's resources the code removed after the
-      // last `cdk deploy` are adopted with their deployed definitions, as the
-      // root's are. A child's walk runs after the root's confirmation, so its
-      // unadoptable ones are warned here, beside its partial-import warning.
-      // go-to-k/cdkd#7449: the child parameters the parent's row fills from a
-      // secret source, `NoEcho` parameters of the child's migration: `secret`
-      // for its overlay blocker and deployed-only id mask, `positioned` (the
-      // deploy's `inheritedNoEchoParameters` rule) for its positional arm.
-      const childParentFed = migrationNoEchoFedChildParameters({
-        parentSynthTemplate: args.parentSynthTemplate,
-        parentDeployedTemplate: args.parentDeployedTemplate,
-        parentInherited: args.parentInheritedNoEchoParameters,
-        parentConditions: args.parentConditions,
+      // A child's walk runs after the root's confirmation, so its unadoptable
+      // removed resources (go-to-k/cdkd#7402) are warned here, beside its
+      // partial-import warning.
+      const {
+        parentFed: childParentFed,
+        deployedOnly: childDeployedOnly,
+        overlay: childOverlay,
+      } = planNestedChildDefinitions({
         childLogicalId,
-        childTemplates: [childStateTemplate, childDeployedTemplate],
-      });
-      const childDeployedOnly = planDeployedOnlyResources(
+        childStackName,
         childStateTemplate,
         childDeployedTemplate,
-        childTreeNode.resources,
-        childParentFed.secret
-      );
+        childTreeNode,
+        parentSynthTemplate: args.parentSynthTemplate,
+        parentDeployedTemplate: args.parentDeployedTemplate,
+        parentInheritedNoEchoParameters: args.parentInheritedNoEchoParameters,
+        parentConditions: args.parentConditions,
+        logger,
+      });
       for (const { logicalId, physicalId } of childDeployedOnly.adoptable) {
         childOverrides.set(logicalId, physicalId);
       }
       const childDeployedOnlyIds = new Set(childDeployedOnly.adoptable.map((r) => r.logicalId));
       const childDeployedOnlyEntry = new Map(
         childDeployedOnly.adoptable.map((r) => [r.logicalId, r] as const)
-      );
-      const childOverlay = overlayDeployedProperties(
-        childStateTemplate,
-        childDeployedTemplate,
-        logger,
-        displaySafe(childStackName),
-        childDeployedOnlyIds,
-        childParentFed.secret
       );
       // go-to-k/cdkd#6887: this child's stack tags (the parent's plus its
       // row's literal own, never a value CloudFormation resolved), merged into
@@ -644,6 +636,27 @@ export async function importNestedStackChildrenRecursive(args: {
           childParentFed
         )
       );
+      const childRebuiltIds = rebuiltLogicalIdsFrom(rows, childRecordTemplate);
+      // The verdicts that do not depend on what the parent passes, as the
+      // grandchildren below get them.
+      const childConditions = verdictsIndependentOfParameters(
+        childStateTemplate,
+        importConditionVerdictsOf(childStackState)
+      );
+      // go-to-k/cdkd#7592: `nested-preflight.ts` checked the definitions this
+      // child planned before the root's write; a row the settle above moved
+      // back to its synthesized properties is checked only here.
+      await refuseImportPropertyViolations(
+        [...childRebuiltIds].map((logicalId) => ({
+          logicalId,
+          resource: childRecordTemplate.Resources[logicalId]!,
+        })),
+        childConditions,
+        safeMsg`cdkd state for nested stack ${displaySafe(childStackName)} was not written ` +
+          `(the parent's and earlier nested stacks' were), and the CloudFormation stack ` +
+          `was not deleted; the re-run needs --force`,
+        displaySafe(childStackName)
+      );
       await captureObservedForImportedResources(
         childStackState,
         providerRegistry,
@@ -654,7 +667,7 @@ export async function importNestedStackChildrenRecursive(args: {
         // in practice every row is rebuilt — passing the set anyway keeps the
         // two call sites the same shape, so a future change to the child walk
         // cannot quietly acquire the preserved-record hazard.
-        rebuiltLogicalIdsFrom(rows, childRecordTemplate)
+        childRebuiltIds
       );
 
       await recordImportOnRollbackJournal(
@@ -700,11 +713,7 @@ export async function importNestedStackChildrenRecursive(args: {
           parentDeployedTemplate: childDeployedTemplate,
           parentSynthTemplate: childStateTemplate,
           parentInheritedNoEchoParameters: childParentFed,
-          // Only the verdicts that do not depend on what the parent passes.
-          parentConditions: verdictsIndependentOfParameters(
-            childStateTemplate,
-            importConditionVerdictsOf(childStackState)
-          ),
+          parentConditions: childConditions,
           nestedPath: [...args.nestedPath, childLogicalId],
           replaced: args.replaced,
           stateBackend,
@@ -733,12 +742,65 @@ export async function importNestedStackChildrenRecursive(args: {
 }
 
 /**
+ * What a nested child's migration dispatches and records, before stack tags:
+ * the child parameters its parent's row fills from a secret source
+ * (go-to-k/cdkd#7449; `secret` for the overlay blocker and deployed-only id
+ * mask, `positioned` for the positional arm), the resources the code removed
+ * after the last `cdk deploy`, adopted with their deployed definitions
+ * (go-to-k/cdkd#7402), and the overlay of CloudFormation's deployed
+ * properties (go-to-k/cdkd#6840). Shared by the child walk and the
+ * pre-flight that checks every child before the root's write
+ * (`nested-preflight.ts`, go-to-k/cdkd#7592), so both read the same
+ * definitions. Only `parentFed.positioned` reads `parentConditions`.
+ */
+export function planNestedChildDefinitions(args: {
+  childLogicalId: string;
+  childStackName: string;
+  childStateTemplate: CloudFormationTemplate;
+  childDeployedTemplate: CloudFormationTemplate;
+  childTreeNode: CfnStackResourceTree;
+  parentSynthTemplate: CloudFormationTemplate;
+  parentDeployedTemplate: CloudFormationTemplate | undefined;
+  parentInheritedNoEchoParameters: ParentFedParameters;
+  parentConditions: Readonly<Record<string, boolean>> | undefined;
+  logger: Pick<ConsoleLogger, 'info' | 'warn'>;
+}): {
+  parentFed: ParentFedParameters;
+  deployedOnly: DeployedOnlyPlan;
+  overlay: DeployedPropertiesOverlay;
+} {
+  const parentFed = migrationNoEchoFedChildParameters({
+    parentSynthTemplate: args.parentSynthTemplate,
+    parentDeployedTemplate: args.parentDeployedTemplate,
+    parentInherited: args.parentInheritedNoEchoParameters,
+    parentConditions: args.parentConditions,
+    childLogicalId: args.childLogicalId,
+    childTemplates: [args.childStateTemplate, args.childDeployedTemplate],
+  });
+  const deployedOnly = planDeployedOnlyResources(
+    args.childStateTemplate,
+    args.childDeployedTemplate,
+    args.childTreeNode.resources,
+    parentFed.secret
+  );
+  const overlay = overlayDeployedProperties(
+    args.childStateTemplate,
+    args.childDeployedTemplate,
+    args.logger,
+    displaySafe(args.childStackName),
+    new Set(deployedOnly.adoptable.map((r) => r.logicalId)),
+    parentFed.secret
+  );
+  return { parentFed, deployedOnly, overlay };
+}
+
+/**
  * Read a nested child's template body from the synth cloud assembly's
  * sibling file (the path AssemblyReader populates from
  * `Metadata['aws:asset:path']`). Wraps the I/O + JSON parse failures with
  * an actionable error that names the offending child logical id.
  */
-function readNestedChildTemplate(
+export function readNestedChildTemplate(
   templatePath: string,
   childLogicalId: string
 ): CloudFormationTemplate {
