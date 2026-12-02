@@ -32,6 +32,11 @@
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
+#   1c/2/2c-2e. The phase-1 Description embeds a generated secret's
+#      `{{resolve:secretsmanager:...}}` reference; phase 2 removes it and AWS
+#      keeps the plaintext. No version of any object under the stack's state
+#      prefix ever holds it, and the Stage record names Description in
+#      `observedMaskedLeaves` (#7602).
 #   2b. Out-of-band ApiKeyRequired on the method and the stage's declared tag changed:
 #      drift reports both (#6696; the readbacks returned neither before).
 #   3. Destroy + assert the REST API, client certificate, and log group are
@@ -84,6 +89,11 @@ API_NAME="cdkd-stage-props-api"
 STAGE_NAME="live"
 LOG_GROUP_NAME="cdkd-stage-props-logs"
 CERT_DESCRIPTION="cdkd-stage-props-cert"
+DESC_SECRET_NAME="cdkd-stage-props-desc-secret" # #7602
+# go-to-k/cdkd#7602: the template resolves a secret into a Stage property, so
+# the state prefix's VERSIONS are swept (issue #2096).
+. ../s3-versions.sh
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 # A prefix: the unnamed stage's certificate is "${CERT_DESCRIPTION}-2" (#7538).
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
@@ -113,10 +123,15 @@ cleanup() {
   done
 
   aws logs delete-log-group --region "${REGION}" --log-group-name "${LOG_GROUP_NAME}" >/dev/null 2>&1
+  aws secretsmanager delete-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}" \
+    --force-delete-without-recovery >/dev/null 2>&1
 
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    # NONCURRENT only: this also runs before the run and from the failure
+    # traps, where a live state.json may be the only record of what stands.
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
   fi
   set -eu
 }
@@ -198,6 +213,43 @@ echo "    clientCertificateId delivered (${CERT_ID_LIVE})"
 stage_field() { # usage: stage_field <get-stage json> <field> -> the field as JSON, or ''
   printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s)[process.argv[1]];process.stdout.write(v===undefined?"":JSON.stringify(v))})' "$2"
 }
+
+# go-to-k/cdkd#7602: the generated secret the phase-1 Description embeds.
+DESC_SECRET_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=(JSON.parse(s).resources||{}).DescriptionSecret||{};process.stdout.write(r.physicalId||"")})')"
+[ -n "${DESC_SECRET_ID}" ] || { echo "FAIL: issue #7602 — no DescriptionSecret record in ${STATE_KEY}" >&2; exit 1; }
+DESC_SECRET="$(aws secretsmanager get-secret-value --region "${REGION}" --secret-id "${DESC_SECRET_ID}" \
+  --query SecretString --output text)"
+[ "${#DESC_SECRET}" -ge 20 ] || { echo "FAIL: issue #7602 — the generated secret is unreadable or short" >&2; exit 1; }
+DESC_P1="$(stage_field "${STAGE_JSON}" description)"
+if [ "${DESC_P1}" != "\"cdkd-7538-stage-description-${DESC_SECRET}\"" ]; then
+  echo "FAIL: issue #7602 — the stage description does not embed the resolved secret" >&2
+  exit 1
+fi
+echo "    description delivered with the resolved secret (issue #7602)"
+
+# go-to-k/cdkd#7602: no version of any object under the stack's state prefix
+# (state.json, lock, journals, deployment events) may hold the plaintext.
+assert_secret_never_persisted() { # usage: assert_secret_never_persisted <phase>
+  local versions key vid hits=0 count=0
+  versions="$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}/" \
+    --query 'Versions[].[Key,VersionId]' --output text)" || return 1 # set -e then fails the run
+  while IFS=$'\t' read -r key vid; do
+    [ -n "${key}" ] && [ "${key}" != "None" ] || continue
+    count=$((count + 1))
+    local args=(--bucket "${STATE_BUCKET}" --key "${key}")
+    # An unversioned bucket lists its one version as "null".
+    [ -n "${vid}" ] && [ "${vid}" != "null" ] && [ "${vid}" != "None" ] && args+=(--version-id "${vid}")
+    if aws s3api get-object "${args[@]}" /dev/stdout 2>/dev/null | grep -qF -- "${DESC_SECRET}"; then
+      echo "FAIL: issue #7602 — ${1}: ${key} (version ${vid}) holds the secret in plain text" >&2
+      hits=$((hits + 1))
+    fi
+  done <<<"${versions}"
+  [ "${count}" -gt 0 ] || { echo "FAIL: issue #7602 — ${1}: no object under cdkd/${STACK}/ to check" >&2; exit 1; }
+  [ "${hits}" -eq 0 ] || exit 1
+  echo "    ${1}: ${count} object version(s) under cdkd/${STACK}/ hold no plaintext (issue #7602)"
+}
+assert_secret_never_persisted "phase 1"
 if [ "$(stage_field "${STAGE_JSON}" tracingEnabled)" != "true" ] \
   || [ "$(stage_field "${STAGE_JSON}" description)" != '"cdkd-7538-stage-description"' ]; then
   echo "FAIL: tracingEnabled / description not delivered: $(stage_field "${STAGE_JSON}" tracingEnabled) / $(stage_field "${STAGE_JSON}" description)" >&2
@@ -276,11 +328,21 @@ fi
 echo "    clientCertificateId kept attached (issue #7538)"
 
 if [ "$(stage_field "${STAGE_JSON_P2}" tracingEnabled)" != "true" ] \
-  || [ "$(stage_field "${STAGE_JSON_P2}" description)" != '"cdkd-7538-stage-description"' ]; then
+  || [ "$(stage_field "${STAGE_JSON_P2}" description)" != "${DESC_P1}" ]; then
   echo "FAIL: issue #7538 — tracingEnabled / description reset by their removal: $(stage_field "${STAGE_JSON_P2}" tracingEnabled) / $(stage_field "${STAGE_JSON_P2}" description) (CloudFormation keeps both)" >&2
   exit 1
 fi
 echo "    tracingEnabled + description kept (issue #7538)"
+
+# go-to-k/cdkd#7602: AWS kept the secret-bearing description, and the readback
+# this deploy took holds it under a key the template no longer sets.
+assert_secret_never_persisted "phase 2"
+STAGE_MASKED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=(JSON.parse(s).resources||{}).Stage||{};process.stdout.write(JSON.stringify(r.observedMaskedLeaves||[]))})')"
+case "${STAGE_MASKED}" in
+  *'["Description"]'*) echo "    the kept description is a named masked position (issue #7602)" ;;
+  *) echo "FAIL: issue #7602 — the Stage record names no masked Description: ${STAGE_MASKED}" >&2; exit 1 ;;
+esac
 
 CANARY_PCT_P2="$(printf '%s' "${STAGE_JSON_P2}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(String((j.canarySettings&&j.canarySettings.percentTraffic)??""))})')"
 if [ "${CANARY_PCT_P2}" != "25" ]; then
@@ -408,6 +470,9 @@ case ",${STAGE_PATHS}," in
   *) echo "FAIL: no Tags drift on the stage (paths: '${STAGE_PATHS}'): ${DRIFT_OUT}" >&2; exit 1 ;;
 esac
 
+# go-to-k/cdkd#7602: every later deploy re-read the stage with the secret kept.
+assert_secret_never_persisted "phases 2c-2e"
+
 # --- Phase 3: destroy ---------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -435,5 +500,13 @@ echo "    REST API, client certificate, and log group all gone"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
+assert_gone "secret ${DESC_SECRET_NAME} still exists after destroy" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}"
+
+# --- Teardown + VERSION sweep, ON THE SUCCESS PATH (#2096, #7602) -------------
+echo "==> Final teardown + state-version sweep"
+cleanup
+trap - EXIT INT TERM
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "apigw-stage-props state teardown"
 
 echo "[verify] PASS — ApiGateway Stage backfilled props: create delivery, unnamed stage generated name (#7366), removals CloudFormation keeps (#7538) + per-key remove, drift read-back, and destroy all verified"

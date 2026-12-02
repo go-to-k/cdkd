@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
 
 /**
@@ -12,6 +13,7 @@ import type { Construct } from 'constructs';
  * covers: AWS::ApiGateway::Deployment
  * covers: AWS::ApiGateway::Stage
  * covers: AWS::ApiGateway::ClientCertificate
+ * covers: AWS::SecretsManager::Secret
  * covers: AWS::Logs::LogGroup
  * covers: AWS::ApiGateway::Account
  *
@@ -51,6 +53,12 @@ import type { Construct } from 'constructs';
  *   (its reference was removed, and kept, in phase 2). The certificate's
  *   delete is refused while the stage references it; cdkd detaches the stage
  *   and deletes again (go-to-k/cdkd#7538).
+ *
+ * go-to-k/cdkd#7602: the phase-1 Description embeds a
+ * `{{resolve:secretsmanager:...}}` reference to a generated secret. Phase 2
+ * removes it and AWS keeps the resolved text, so every later readback holds
+ * the plaintext under a key the template no longer sets; verify.sh asserts no
+ * version of `state.json` ever holds it.
  *
  * go-to-k/cdkd#7366: a second stage, `UnnamedStage`, declares no StageName.
  * CloudFormation generates one; cdkd refused the create before the fix.
@@ -126,6 +134,14 @@ export class ApigwStagePropsStack extends cdk.Stack {
       cloudWatchRoleArn: cloudWatchRole.roleArn,
     });
 
+    // go-to-k/cdkd#7602: a generated value nothing in the template spells.
+    const descriptionSecret = new secretsmanager.CfnSecret(this, 'DescriptionSecret', {
+      // Named so verify.sh's cleanup can find it after a failed run.
+      name: 'cdkd-stage-props-desc-secret',
+      generateSecretString: { passwordLength: 24, excludePunctuation: true },
+    });
+    descriptionSecret.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
     const stage = new apigateway.CfnStage(this, 'Stage', {
       restApiId: api.ref,
       stageName: 'live',
@@ -154,7 +170,10 @@ export class ApigwStagePropsStack extends cdk.Stack {
             },
             clientCertificateId: clientCert!.ref,
             tracingEnabled: true,
-            description: 'cdkd-7538-stage-description',
+            description: cdk.Fn.join('', [
+              'cdkd-7538-stage-description-',
+              cdk.SecretValue.secretsManager(descriptionSecret.ref).unsafeUnwrap(),
+            ]),
           }),
     });
     stage.addDependency(logGroup);
