@@ -179,7 +179,7 @@ dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-11-29T11:45:15Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-fix-forward-orphan	2026-11-29T11:35:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
-dynamodb-globaltable	2026-12-01T02:14:36Z	PASS	1719	verify.sh	rc ok, orph clean (#7464 pre-rebase sha)
+dynamodb-globaltable	2026-12-02T14:01:59Z	PASS	1730	verify.sh	rc ok, orph clean (#7609 sha 701e7e712)
 dynamodb-globaltable-implied-stream	2026-11-29T10:45:51Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-globaltable-replica-settings	2026-12-01T02:14:36Z	PASS	4081	verify.sh	rc ok, orph clean (#7464 pre-rebase sha)
 dynamodb-globaltable-unsettled-index-insights	2026-11-30T19:46:40Z	PASS	145	verify.sh	rc ok, orph clean
@@ -266,7 +266,7 @@ global-cluster-and-force-options	2026-12-02T00:24:14Z	PASS	1339	verify.sh	rc ok,
 globaltable-delete-protection-preflight	2026-11-29T10:23:58Z	PASS	531	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-11-29T12:47:17Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
-globaltable-stream-view-type	2026-11-29T10:29:23Z	PASS	633	verify.sh	rc ok, orph clean; #7208 full sweep
+globaltable-stream-view-type	2026-12-02T14:01:59Z	FAIL	151	verify.sh	phase 2 StreamArn jq assertion (verify.sh:156) selects exactly one GlobalTable but stack now has 2 (#7538 removal table) -> '' ; fixture bug, cleanup clean
 globaltable-template-baseline-drift	2026-11-29T12:43:12Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 glue-securityconfig-replace	2026-11-29T12:56:12Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 glue-update-hardening	2026-11-30T16:46:31Z	PASS	320	verify.sh	rc ok, orph clean; #7398 crawl driver
