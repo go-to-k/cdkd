@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 370;
+export const MAX_UNMEASURED = 336;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -475,23 +475,23 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::IAM::Group': {
-    ManagedPolicyArns: UNMEASURED,
+    ManagedPolicyArns: '#7538',
     Path: UNMEASURED,
-    Policies: UNMEASURED,
+    Policies: '#7538',
   },
   'AWS::IAM::InstanceProfile': {
     Roles: UNMEASURED,
   },
   'AWS::IAM::ManagedPolicy': {
-    Groups: UNMEASURED,
-    Roles: UNMEASURED,
+    Groups: '#7538',
+    Roles: '#7538',
     Tags: UNMEASURED,
-    Users: UNMEASURED,
+    Users: '#7538',
   },
   'AWS::IAM::Policy': {
-    Groups: UNMEASURED,
+    Groups: '#7538',
     Roles: UNMEASURED,
-    Users: UNMEASURED,
+    Users: '#7538',
   },
   'AWS::IAM::Role': {
     Description: '#5004',
@@ -501,25 +501,25 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::IAM::User': {
-    Groups: UNMEASURED,
-    LoginProfile: UNMEASURED,
-    ManagedPolicyArns: UNMEASURED,
+    Groups: '#7538',
+    LoginProfile: '#7538',
+    ManagedPolicyArns: '#7538',
     Path: UNMEASURED,
-    PermissionsBoundary: UNMEASURED,
-    Policies: UNMEASURED,
-    Tags: UNMEASURED,
+    PermissionsBoundary: '#7538',
+    Policies: '#7538',
+    Tags: '#7538',
   },
   'AWS::IAM::UserToGroupAddition': {
     GroupName: UNMEASURED,
-    Users: UNMEASURED,
+    Users: '#7538',
   },
   'AWS::KMS::Key': {
-    Description: UNMEASURED,
-    EnableKeyRotation: UNMEASURED,
-    Enabled: UNMEASURED,
-    KeyPolicy: UNMEASURED,
-    RotationPeriodInDays: UNMEASURED,
-    Tags: UNMEASURED,
+    Description: '#7538',
+    EnableKeyRotation: '#7538',
+    Enabled: '#7538',
+    KeyPolicy: '#7538',
+    RotationPeriodInDays: '#7538',
+    Tags: '#7538',
   },
   'AWS::Kinesis::Stream': {
     MaxRecordSizeInKiB: '#7538',
@@ -548,25 +548,25 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::Lambda::EventSourceMapping': {
     AmazonManagedKafkaEventSourceConfig: UNMEASURED,
-    BatchSize: UNMEASURED,
-    BisectBatchOnFunctionError: UNMEASURED,
-    DestinationConfig: UNMEASURED,
-    Enabled: UNMEASURED,
-    FilterCriteria: UNMEASURED,
-    FunctionResponseTypes: UNMEASURED,
+    BatchSize: '#7538',
+    BisectBatchOnFunctionError: '#7538',
+    DestinationConfig: '#7538',
+    Enabled: '#7538',
+    FilterCriteria: '#7538',
+    FunctionResponseTypes: '#7538',
     KmsKeyArn: UNMEASURED,
     LoggingConfig: UNMEASURED,
-    MaximumBatchingWindowInSeconds: UNMEASURED,
-    MaximumRecordAgeInSeconds: UNMEASURED,
-    MaximumRetryAttempts: UNMEASURED,
-    MetricsConfig: UNMEASURED,
-    ParallelizationFactor: UNMEASURED,
+    MaximumBatchingWindowInSeconds: '#7538',
+    MaximumRecordAgeInSeconds: '#7538',
+    MaximumRetryAttempts: '#7538',
+    MetricsConfig: '#7538',
+    ParallelizationFactor: '#7538',
     ProvisionedPollerConfig: UNMEASURED,
-    ScalingConfig: UNMEASURED,
+    ScalingConfig: '#7538',
     SelfManagedKafkaEventSourceConfig: UNMEASURED,
     SourceAccessConfigurations: UNMEASURED,
-    Tags: UNMEASURED,
-    TumblingWindowInSeconds: UNMEASURED,
+    Tags: '#7538',
+    TumblingWindowInSeconds: '#7538',
   },
   'AWS::Lambda::Function': {
     Architectures: '#7538',
