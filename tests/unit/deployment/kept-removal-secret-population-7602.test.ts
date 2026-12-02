@@ -268,6 +268,60 @@ describe('a secret at a removed key is never persisted from a readback (go-to-k/
       expect(out.observedMaskedLeaves).toEqual([['Description']]);
     });
 
+    it('a forward record holding RESOLVED values names the key its scrub proved secret', async () => {
+      // The automatic rollback's in-memory forward record spells no reference;
+      // the op's resolved bag rewrites the readback leaf into its reference.
+      const secrets = new Map([[PLAINTEXT, '{{resolve:secretsmanager:app/7602:SecretString:k}}']]);
+      const out = await withRefreshedObservedBaseline(restored, {
+        provider: {
+          readCurrentState: vi.fn(async () => ({ Fixture7602: 'kept-7602', Description: PLAINTEXT })),
+        } as unknown as ResourceProvider,
+        op: { logicalId: ID, resourceType: restored.resourceType },
+        desiredProps: { Fixture7602: 'kept-7602' },
+        restored,
+        stateResources: { [ID]: { ...restored, properties: { Fixture7602: 'kept-7602', Description: PLAINTEXT } } },
+        secrets,
+        noEcho: { substituted: [] },
+        mask: (text) => text,
+        logger: { debug: vi.fn() },
+        inScope: (fn) => fn(),
+        capture: undefined,
+        publicTokens: new Set(['us-east-1', 'Stack7602']),
+      });
+      expect(JSON.stringify(out)).not.toContain(PLAINTEXT);
+      expect(out.observedMaskedLeaves).toEqual([['Description']]);
+    });
+
+    it('a refresh that takes no readback (capture off) still names the key, and the next readback masks it', async () => {
+      const out = await withRefreshedObservedBaseline(restored, {
+        provider: { readCurrentState: vi.fn() } as unknown as ResourceProvider,
+        op: { logicalId: ID, resourceType: restored.resourceType },
+        desiredProps: { Fixture7602: 'kept-7602' },
+        restored,
+        stateResources: { [ID]: forward },
+        secrets: new Map(),
+        noEcho: { substituted: [] },
+        mask: (text) => text,
+        logger: { debug: vi.fn() },
+        inScope: (fn) => fn(),
+        capture: false,
+        publicTokens: new Set(['us-east-1', 'Stack7602']),
+      });
+      expect(out.observedProperties).toEqual(restored.observedProperties);
+      expect(out.observedMaskedLeaves).toEqual([['Description']]);
+      // The next deploy re-reads the resource; its prior is this record.
+      const next = persisted(
+        {
+          physicalId: restored.physicalId,
+          resourceType: restored.resourceType,
+          properties: { Fixture7602: 'kept-7602', Other: 'x' },
+          observedProperties: markSameGenerationBag({ Fixture7602: 'kept-7602', Other: 'x', Description: PLAINTEXT }),
+        },
+        out
+      );
+      expect(JSON.stringify(next)).not.toContain(PLAINTEXT);
+    });
+
     it("the restored record's own named position is carried", async () => {
       const named: ResourceState = { ...restored, observedMaskedLeaves: [['Description']] };
       const out = await withRefreshedObservedBaseline(named, {

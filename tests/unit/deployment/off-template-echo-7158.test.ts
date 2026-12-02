@@ -687,7 +687,7 @@ describe('a secret echoed under a key the template lacks (go-to-k/cdkd#7158, #71
     });
   });
 
-  it('keeps a recorded entry, masking a fresh readback there again, while the readback holds the key (go-to-k/cdkd#7602)', () => {
+  it('keeps a recorded entry, masking a readback there again, until the template sets the key (go-to-k/cdkd#7602)', () => {
     const kept = withOffTemplateEchoesMasked(
       { properties: {}, observedProperties: { Extra: '***' }, observedMaskedLeaves: [['Extra']] },
       {}
@@ -701,14 +701,23 @@ describe('a secret echoed under a key the template lacks (go-to-k/cdkd#7158, #71
     );
     expect(reread.observedProperties).toEqual({ Extra: '***' });
     expect(reread.observedMaskedLeaves).toEqual([['Extra']]);
-    const gone = withOffTemplateEchoesMasked(
+    // A bag that does not show the key (a skipped or failed capture) is no
+    // evidence AWS dropped the value.
+    const unshown = withOffTemplateEchoesMasked(
       { properties: {}, observedProperties: { Other: 'x' }, observedMaskedLeaves: [['Extra']] },
       {}
     );
-    expect(gone.observedMaskedLeaves).toBeUndefined();
+    expect(unshown.observedMaskedLeaves).toEqual([['Extra']]);
     // A save with no readback keeps the position for the next writer that has one.
     const noReadback = withOffTemplateEchoesMasked({ properties: {}, observedMaskedLeaves: [['Extra']] }, {});
     expect(noReadback.observedMaskedLeaves).toEqual([['Extra']]);
+    // Under a template list only a readback can pair the element: kept for the
+    // next writer to judge, never dropped by a positional guess.
+    const underList = withOffTemplateEchoesMasked(
+      { properties: { Items: [{ Name: 'b' }, { Name: 'a', Token: 'x' }] }, observedMaskedLeaves: [['Items', 1, 'Token']] },
+      {}
+    );
+    expect(underList.observedMaskedLeaves).toEqual([['Items', 1, 'Token']]);
   });
 
   it('drops a recorded entry once the template sets the key, and keeps one under a list masked whole', () => {

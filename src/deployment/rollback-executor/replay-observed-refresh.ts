@@ -106,10 +106,12 @@ export async function withRefreshedObservedBaseline(
   refresh: ObservedBaselineRefresh
 ): Promise<ResourceState> {
   const { provider, restored } = refresh;
-  if (refresh.capture === false) return record;
+  if (refresh.capture === false) return unread(record, refresh);
   if (record.observedBaselineRefused === true) return record;
-  if (record.observedProperties === undefined && refresh.recreated !== true) return record;
-  if (!provider.readCurrentState || !hasAddressablePhysicalId(record)) return record;
+  if (record.observedProperties === undefined && refresh.recreated !== true)
+    return unread(record, refresh);
+  if (!provider.readCurrentState || !hasAddressablePhysicalId(record))
+    return unread(record, refresh);
   const noEchoFields = restored as { noEchoLeaves?: unknown; noEchoAttributeNames?: unknown };
   if (
     // An EMPTY `noEchoLeaves` (go-to-k/cdkd#7194's marker) marks nothing.
@@ -119,7 +121,7 @@ export async function withRefreshedObservedBaseline(
     maskedLeafCoordinatesOf(restored.properties).length > 0 ||
     maskedLeafCoordinatesOf(record.observedProperties).length > 0
   ) {
-    return record;
+    return unread(record, refresh);
   }
   const readCurrentState = provider.readCurrentState.bind(provider);
   let observed: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined;
@@ -150,9 +152,9 @@ export async function withRefreshedObservedBaseline(
     refresh.logger.debug(
       safeMsg`Rollback: observedProperties refresh for ${refresh.mask(refresh.op.logicalId)} (${refresh.mask(refresh.op.resourceType)}) failed: ${asIsMessage(refresh.mask(describeAwsFailure(err).detail))}; ${refresh.recreated === true ? 'the re-created record has no drift baseline until a deploy captures one' : 'the restored record keeps its previous drift baseline'}.`
     );
-    return record;
+    return unread(record, refresh);
   }
-  if (observed === undefined || observed === RESOURCE_NOT_FOUND) return record;
+  if (observed === undefined || observed === RESOURCE_NOT_FOUND) return unread(record, refresh);
   const scrubbed = scrubResourceRecord(
     {
       properties: restored.properties,
@@ -165,12 +167,27 @@ export async function withRefreshedObservedBaseline(
     undefined,
     { observed: 'same-generation' }
   ).observedProperties;
-  if (scrubbed === undefined) return record;
+  if (scrubbed === undefined) return unread(record, refresh);
   // go-to-k/cdkd#7152: a secret reference's plaintext the readback echoed
   // under a key the template lacks, learned from the raw readback.
   return withOffTemplateEchoesMasked(
     { ...record, observedProperties: scrubbed },
     { properties: restored.properties, readback: observed },
+    refresh.publicTokens,
+    forwardGenerationsOf(record, refresh)
+  );
+}
+
+/**
+ * go-to-k/cdkd#7602: `record` when no readback is taken. The kept baseline
+ * does not show a key the reverted deploy set and AWS kept, so its position
+ * is named all the same, for the next writer that reads the resource back.
+ */
+function unread(record: ResourceState, refresh: ObservedBaselineRefresh): ResourceState {
+  if (refresh.recreated === true) return record;
+  return withOffTemplateEchoesMasked(
+    record,
+    {},
     refresh.publicTokens,
     forwardGenerationsOf(record, refresh)
   );

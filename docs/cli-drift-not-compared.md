@@ -156,7 +156,7 @@ them.
   `ssm-secure` / `secretsmanager` reference, in a property the template does
   not set, and state holds that copy only as `***`. This includes a property
   the template REMOVED while it held a secret, whose value AWS keeps: it stays
-  `***` until the template sets the property again or AWS stops returning it. CloudFormation does not
+  `***` until the template sets the property again. CloudFormation does not
   compare a property the template does not set either.
 
 In every case every other property of the resource is compared.

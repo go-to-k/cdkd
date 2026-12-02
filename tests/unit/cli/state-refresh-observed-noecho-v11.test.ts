@@ -363,7 +363,7 @@ describe('cdkd state refresh-observed on a v11 record with NoEcho coordinates', 
     expect(saved.observedMaskedLeaves).toEqual([['Echo'], ['Login']]);
   });
 
-  it('never learns the region or the stack name, and drops a stale observedMaskedLeaves with the echo gone (go-to-k/cdkd#7158)', async () => {
+  it('never learns the region or the stack name, and keeps a named position the readback no longer shows (go-to-k/cdkd#7158, #7602)', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     const record = makeResource({
       physicalId: 'db',
@@ -384,7 +384,8 @@ describe('cdkd state refresh-observed on a v11 record with NoEcho coordinates', 
     const saved = savedState.resources['Db']!;
     expect(saved.observedProperties!['Region']).toBe('us-east-1');
     expect(saved.observedProperties!['Name']).toBe('TestStack');
-    expect(saved.observedMaskedLeaves).toBeUndefined();
+    // go-to-k/cdkd#7602: a position lapses only when the template sets the key.
+    expect(saved.observedMaskedLeaves).toEqual([['Gone']]);
   });
 
   it('keeps a named position masked when nothing in the record can find its value again (go-to-k/cdkd#7602)', async () => {

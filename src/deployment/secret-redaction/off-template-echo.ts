@@ -462,9 +462,8 @@ export interface OffTemplateEchoInput {
  * The echoes are FOUND in the raw readback too, so one this write already
  * masked (a needle of the value scan) is named as well: a mask no field names
  * is phantom drift. A leaf the scan rewrote into its reference keeps it (drift
- * resolves it). A `previous` entry is kept, and masked again, while it stays
- * under a key the template lacks and the readback holds something there (or a
- * writer masked an ancestor whole) — go-to-k/cdkd#7602.
+ * resolves it). A `previous` entry is kept, and masked again wherever the bag
+ * shows it, while it stays under a key the template lacks — go-to-k/cdkd#7602.
  *
  * A `prior` generation's secret position (a reference, the mask, a
  * `noEchoLeaves` coordinate) under a key the template now lacks masks the
@@ -546,6 +545,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   // update sends nothing), and nothing else names it: masked WHOLE at the
   // removed key, and its plaintext learned for an echo elsewhere.
   const removedHits: (string | number)[][] = [];
+  const unread: NoEchoCoordinate[] = [];
   for (const prior of input.prior ?? []) {
     const priorProperties = prior.properties;
     if (!isPlainObject(priorProperties)) continue;
@@ -558,7 +558,13 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       const removal = removedKeyOf(coordinate, priorProperties, properties);
       if (removal === undefined) continue;
       const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
-      if (at === undefined) continue;
+      if (at === undefined) {
+        // The bag does not show the key (a baseline this write did not
+        // re-read, a capture that failed): the position alone is kept, for
+        // the next writer that reads the resource back.
+        unread.push(removal.removed);
+        continue;
+      }
       removedHits.push(at);
       const leaf = readbackValueAt(
         valueAtCoordinate(readback, at),
@@ -581,7 +587,10 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
       if (at === undefined) continue;
       const written = valueAtCoordinate(bag, at);
-      if (mentionsMask(written) || secretReferenceLeaves(written, isSecretReference).length > 0) {
+      if (
+        maskedStringLeaves(written, mentionsMask).length > 0 ||
+        secretReferenceLeaves(written, isSecretReference).length > 0
+      ) {
         removedHits.push(at);
       }
     }
@@ -621,14 +630,19 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   ];
   const holdsMaskAbove = (coordinate: NoEchoCoordinate): boolean =>
     coordinate.some((_, i) => isWhollyMask(valueAtCoordinate(masked, coordinate.slice(0, i + 1))));
-  const kept = previous.filter(
-    (coordinate) =>
-      isOffTemplate(masked, properties, coordinate, isSecretReference) &&
-      (valueAtCoordinate(masked, coordinate) !== undefined || holdsMaskAbove(coordinate))
+  // An entry the bag does not show is kept too, judged on `properties` alone:
+  // a bag this write did not re-read (a skipped or failed capture, a stale
+  // baseline) is no evidence AWS stopped holding the value.
+  const shown = (coordinate: NoEchoCoordinate): boolean =>
+    valueAtCoordinate(masked, coordinate) !== undefined || holdsMaskAbove(coordinate);
+  const kept = [...previous, ...unread].filter((coordinate) =>
+    shown(coordinate)
+      ? isOffTemplate(masked, properties, coordinate, isSecretReference)
+      : isOffTemplateByProperties(properties, coordinate)
   );
   const remasked = maskAtCoordinates(
     masked,
-    kept.filter((coordinate) => !holdsMaskAbove(coordinate))
+    kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
   );
   return { bag: remasked, leaves: canonicalCoordinates([...kept, ...hits]) };
 }
