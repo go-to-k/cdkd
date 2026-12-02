@@ -335,9 +335,9 @@ CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true nod
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 UNNAMED_JSON_P2D="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
   --stage-name "${UNNAMED_STAGE}")"
-UNNAMED_REFS_P2D="$(printf '%s' "${UNNAMED_JSON_P2D}" | jq -c '[.clientCertificateId, .canarySettings]')"
-if [ "${UNNAMED_REFS_P2D}" != "[null,null]" ]; then
-  echo "FAIL: issue #7538 — the unnamed stage still holds [clientCertificateId, canarySettings] = ${UNNAMED_REFS_P2D} after both referents left the stack" >&2
+UNNAMED_REFS_P2D="$(printf '%s' "${UNNAMED_JSON_P2D}" | jq -c '[(.clientCertificateId // "" | length), (.canarySettings == null)]')"
+if [ "${UNNAMED_REFS_P2D}" != "[0,true]" ]; then
+  echo "FAIL: issue #7538 — the unnamed stage still holds a certificate or canary ([certificate id length, no canary] = ${UNNAMED_REFS_P2D}) after both referents left the stack" >&2
   exit 1
 fi
 assert_gone "issue #7538 — certificate ${UNNAMED_CERT} still exists after its removal" \
