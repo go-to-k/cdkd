@@ -51,6 +51,7 @@
  * only because it predates this check with the same meaning.
  */
 import { hasOwnKey } from '../utils/own-keys.js';
+import { safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
 import { describeTypeWithThrottleRetry } from './describe-type.js';
 import { getPropertyCoverage } from './property-coverage.js';
@@ -175,12 +176,14 @@ export const liveRegistrySchemaProperties: LiveSchemaProperties = async (resourc
     const out = await describeTypeWithThrottleRetry(resourceType);
     const names = parseSchemaPropertyNames(out.Schema);
     if (names === undefined) {
-      getLogger().debug(`No readable registry schema for ${resourceType}; not refusing its keys`);
+      getLogger().debug(
+        safeMsg`No readable registry schema for ${resourceType}; not refusing its keys`
+      );
     }
     return names;
   } catch (error) {
     getLogger().debug(
-      `DescribeType ${resourceType} failed (${errorName(error)}); not refusing its keys`
+      safeMsg`DescribeType ${resourceType} failed (${errorName(error)}); not refusing its keys`
     );
     return undefined;
   }
