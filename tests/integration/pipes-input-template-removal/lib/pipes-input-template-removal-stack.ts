@@ -1,7 +1,9 @@
 import * as cdk from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kms from 'aws-cdk-lib/aws-kms';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
@@ -20,13 +22,27 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  * app does: the update then carries `Enrichment: ''` beside the
  * `EnrichmentParameters: { InputTemplate: '' }` clear.
  *
- * The pipe stays STOPPED: nothing here needs it to poll.
+ * go-to-k/cdkd#7538: the pipe also declares a customer managed
+ * `KmsKeyIdentifier` and an ERROR-level `LogConfiguration` to an in-stack log
+ * group. `CDKD_TEST_REMOVAL=true` removes both from the pipe while the key and
+ * the log group stay: CloudFormation keeps both live values, so cdkd must too.
+ * go-to-k/cdkd#7603, in two steps: `CDKD_TEST_DROP_KEY_PROP=true` removes only
+ * the pipe's `KmsKeyIdentifier` (the key is kept, as CloudFormation keeps it)
+ * and `CDKD_TEST_RUNNING=true` starts the pipe; `CDKD_TEST_REMOVE_KEY=true`
+ * then deletes the key resource while the pipe's template is unchanged. cdkd
+ * switches the pipe to the AWS owned key before the key's deletion, where
+ * CloudFormation keeps the reference and the pipe stops delivering.
+ *
+ * The pipe is STOPPED until `CDKD_TEST_RUNNING`.
  */
 export class PipesInputTemplateRemovalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const removal = process.env.CDKD_TEST_REMOVAL === 'true';
     const removeEnrichment = process.env.CDKD_TEST_REMOVE_ENRICHMENT === 'true';
+    const removeKey = process.env.CDKD_TEST_REMOVE_KEY === 'true';
+    const dropKeyProp = removeKey || process.env.CDKD_TEST_DROP_KEY_PROP === 'true';
+    const running = process.env.CDKD_TEST_RUNNING === 'true';
 
     const source = new sqs.Queue(this, 'Source', { removalPolicy: cdk.RemovalPolicy.DESTROY });
     const target = new sqs.Queue(this, 'Target', {
@@ -47,12 +63,34 @@ export class PipesInputTemplateRemovalStack extends cdk.Stack {
     target.grantSendMessages(role);
     enrichment.grantInvoke(role);
 
+    const key = removeKey
+      ? undefined
+      : new kms.Key(this, 'PipeKey', {
+          removalPolicy: cdk.RemovalPolicy.DESTROY,
+          pendingWindow: cdk.Duration.days(7),
+        });
+    key?.grantEncryptDecrypt(role);
+    const logGroup = new logs.LogGroup(this, 'PipeLogs', {
+      retention: logs.RetentionDays.ONE_DAY,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    logGroup.grantWrite(role);
+
     new pipes.CfnPipe(this, 'Pipe', {
       roleArn: role.roleArn,
       source: source.queueArn,
       target: target.queueArn,
-      desiredState: 'STOPPED',
+      desiredState: running ? 'RUNNING' : 'STOPPED',
       description: 'cdkd-6233-kept',
+      ...(removal || dropKeyProp || key === undefined ? {} : { kmsKeyIdentifier: key.keyId }),
+      ...(removal
+        ? {}
+        : {
+            logConfiguration: {
+              level: 'ERROR',
+              cloudwatchLogsLogDestination: { logGroupArn: logGroup.logGroupArn },
+            },
+          }),
       ...(removeEnrichment ? {} : { enrichment: enrichment.functionArn }),
       ...(removal || removeEnrichment
         ? {}

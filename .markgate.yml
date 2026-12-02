@@ -300,6 +300,8 @@ gates:
       - "src/provisioning/providers/lambda-event-invoke-config-provider.ts"
       - "src/provisioning/providers/lambda-event-invoke-config-restore.ts"
       - "src/provisioning/providers/lambda-eventsource/kms-restore.ts"
+      - "src/provisioning/providers/pipes/key-referent-detach.ts"
+      - "src/provisioning/providers/pipes/removal-restore.ts"
       - "src/provisioning/providers/s3-bucket/accelerate-restore.ts"
       - "src/provisioning/providers/s3-bucket/apply-diffs.ts"
       - "src/provisioning/providers/stepfunctions/removal-restore.ts"

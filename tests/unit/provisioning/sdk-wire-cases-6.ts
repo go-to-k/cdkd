@@ -554,6 +554,8 @@ const WAFV2_CASES: TypeCase[] = [
 // --- AWS::Pipes::Pipe ----------------------------------------------------------
 
 const PIPE = 'p';
+const PIPE_KEPT_ON_REMOVAL =
+  'a removed KmsKeyIdentifier / LogConfiguration keeps its live value, as CloudFormation does (go-to-k/cdkd#7538)';
 const PIPE_ARN = `arn:aws:pipes:us-east-1:${ACCOUNT}:pipe/${PIPE}`;
 const ROLE = `arn:aws:iam::${ACCOUNT}:role/pipe`;
 const QUEUE = `arn:aws:sqs:us-east-1:${ACCOUNT}:q`;
@@ -814,6 +816,10 @@ const PIPES_CASES: TypeCase[] = [
       {
         name: 'every top-level property, a Kinesis source',
         bag: PIPE_FULL,
+        expectedSilent: {
+          'update-remove:KmsKeyIdentifier': PIPE_KEPT_ON_REMOVAL,
+          'update-remove:LogConfiguration': PIPE_KEPT_ON_REMOVAL,
+        },
         variants: {
           'SourceParameters.KinesisStreamParameters.StartingPositionTimestamp':
             '2026-01-02T00:00:00Z',
