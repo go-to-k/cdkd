@@ -15,12 +15,18 @@ import type { Construct } from 'constructs';
  * CDKD_TEST_UPDATE=true changes the Interface endpoint in place: a second
  * subnet, private DNS on, a narrower policy and another tag value; and gives
  * the Gateway endpoint a policy.
+ *
+ * CDKD_TEST_REMOVAL=true (with CDKD_TEST_UPDATE) then drops `PrivateDnsEnabled`
+ * from the Interface endpoint and changes its tag to `removed`, the companion
+ * change proving the update ran: CloudFormation keeps the live private DNS
+ * setting on that removal (go-to-k/cdkd#7538), so it must stay on.
  */
 export class Ec2VpcEndpointStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
+    const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
       ipAddresses: ec2.IpAddresses.cidr('10.82.0.0/16'),
@@ -45,7 +51,7 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
       serviceName: `com.amazonaws.${this.region}.sts`,
       subnetIds: isUpdate ? subnets : [subnets[0]],
       securityGroupIds: [sg.securityGroupId],
-      privateDnsEnabled: isUpdate,
+      privateDnsEnabled: isRemoval ? undefined : isUpdate,
       policyDocument: {
         Version: '2012-10-17',
         Statement: [
@@ -57,7 +63,7 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
           },
         ],
       },
-      tags: [{ key: 'cdkd-integ', value: isUpdate ? 'updated' : 'base' }],
+      tags: [{ key: 'cdkd-integ', value: isRemoval ? 'removed' : isUpdate ? 'updated' : 'base' }],
     });
 
     const gatewayEndpoint = new ec2.CfnVPCEndpoint(this, 'S3Endpoint', {

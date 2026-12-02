@@ -27,6 +27,8 @@ const VPC_REQUIRED_THROWS = { 'create:VpcId': VPC_REQUIRED };
 // it, so update() refuses the change as a replacement before any call.
 const DNS_CREATE_ONLY_IN_BLOCK =
   'the previous bag lacks the whole DnsOptions block, so its create-only members change and update() refuses before any call';
+const KEPT_ON_REMOVAL =
+  'a removed PrivateDnsEnabled keeps its live value, as CloudFormation does (go-to-k/cdkd#7538)';
 const NO_RESET_VALUE =
   'a removed IpAddressType / DnsOptions member keeps its live value: the type documents no value to reset it to, and the update caller warns';
 
@@ -77,6 +79,7 @@ export const CASES_VPC_ENDPOINT: TypeCase[] = [
         expectedRemovalThrows: { ...TAG_THROWS(ALL, 1), ...VPC_REQUIRED_THROWS },
         expectedSilent: {
           'update-remove:IpAddressType': NO_RESET_VALUE,
+          'update-remove:PrivateDnsEnabled': KEPT_ON_REMOVAL,
           'update-vary:DnsOptions.DnsRecordIpType': DNS_CREATE_ONLY_IN_BLOCK,
           'update-vary:DnsOptions.PrivateDnsOnlyForInboundResolverEndpoint': DNS_CREATE_ONLY_IN_BLOCK,
         },

@@ -222,7 +222,10 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
           PolicyDocument: { Statement: [] },
           PrivateDnsEnabled: true,
         }),
-        interfaceProps({ PolicyDocument: '{"Statement":[{"Effect":"Allow"}]}' })
+        interfaceProps({
+          PolicyDocument: '{"Statement":[{"Effect":"Allow"}]}',
+          PrivateDnsEnabled: false,
+        })
       );
       const [modify] = sent(ModifyVpcEndpointCommand);
       expect(modify!.input).toEqual({
@@ -236,9 +239,13 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       expect(sent(DescribeVpcEndpointsCommand)).toHaveLength(1);
     });
 
-    it('resets a removed policy and turns off a removed private DNS (CloudFormation defaults)', async () => {
+    it('resets a removed policy and keeps a removed private DNS (CloudFormation behavior, #7538)', async () => {
       mockSend.mockImplementation((cmd: unknown) =>
-        Promise.resolve(cmd instanceof DescribeVpcEndpointsCommand ? described({ State: 'available' }) : {})
+        Promise.resolve(
+          cmd instanceof DescribeVpcEndpointsCommand
+            ? described({ State: 'available', PrivateDnsEnabled: true })
+            : {}
+        )
       );
       await provider().update(
         'Endpoint',
@@ -250,7 +257,122 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       expect(sent(ModifyVpcEndpointCommand)[0]!.input).toEqual({
         VpcEndpointId: ID,
         ResetPolicy: true,
-        PrivateDnsEnabled: false,
+      });
+    });
+
+    describe('PrivateDnsEnabled removal keeps the live value (#7538)', () => {
+      const answer = (live: boolean) =>
+        mockSend.mockImplementation((cmd: unknown) =>
+          Promise.resolve(
+            cmd instanceof DescribeVpcEndpointsCommand
+              ? described({ State: 'available', PrivateDnsEnabled: live })
+              : {}
+          )
+        );
+
+      it.each([true, false])('a template removal of %s sends no ModifyVpcEndpoint', async (had) => {
+        answer(had);
+        const p = provider();
+        const warn = vi.spyOn((p as unknown as { logger: { warn: () => void } }).logger, 'warn');
+        await p.update('Endpoint', ID, TYPE, interfaceProps(), interfaceProps({ PrivateDnsEnabled: had }));
+        expect(sent(ModifyVpcEndpointCommand)).toHaveLength(0);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('a template removal sends nothing even with an observed snapshot outside a rollback', async () => {
+        answer(true);
+        await provider().update(
+          'Endpoint',
+          ID,
+          TYPE,
+          interfaceProps(),
+          interfaceProps({ PrivateDnsEnabled: true }),
+          { restoredObservedProperties: { PrivateDnsEnabled: false } }
+        );
+        expect(sent(ModifyVpcEndpointCommand)).toHaveLength(0);
+      });
+
+      it.each([
+        [true, true, false],
+        [true, false, true],
+        [false, true, true],
+        [false, false, false],
+      ])(
+        're-declaring %s over a record without it, live %s, sends a change only when they differ (%s)',
+        async (want, live, sends) => {
+          answer(live);
+          await provider().update(
+            'Endpoint',
+            ID,
+            TYPE,
+            interfaceProps({ PrivateDnsEnabled: want }),
+            interfaceProps()
+          );
+          const modifies = sent(ModifyVpcEndpointCommand);
+          expect(modifies.map((m) => m.input.PrivateDnsEnabled)).toEqual(sends ? [want] : []);
+        }
+      );
+
+      it.each([
+        [false, true],
+        [true, false],
+      ])(
+        'a rollback revert puts back the observed pre-deploy %s over the failed deploy\'s %s',
+        async (observed, failed) => {
+          answer(failed);
+          await provider().update(
+            'Endpoint',
+            ID,
+            TYPE,
+            interfaceProps(),
+            interfaceProps({ PrivateDnsEnabled: failed }),
+            { replayingState: true, restoredObservedProperties: { PrivateDnsEnabled: observed } }
+          );
+          expect(sent(ModifyVpcEndpointCommand)[0]!.input).toEqual({
+            VpcEndpointId: ID,
+            PrivateDnsEnabled: observed,
+          });
+        }
+      );
+
+      it('a rollback revert sends nothing when the snapshot equals the failed deploy value', async () => {
+        answer(true);
+        await provider().update(
+          'Endpoint',
+          ID,
+          TYPE,
+          interfaceProps(),
+          interfaceProps({ PrivateDnsEnabled: true }),
+          { replayingState: true, restoredObservedProperties: { PrivateDnsEnabled: true } }
+        );
+        expect(sent(ModifyVpcEndpointCommand)).toHaveLength(0);
+      });
+
+      it('a rollback revert sends nothing when the failed deploy declared none', async () => {
+        answer(true);
+        await provider().update('Endpoint', ID, TYPE, interfaceProps(), interfaceProps(), {
+          replayingState: true,
+          restoredObservedProperties: { PrivateDnsEnabled: false },
+        });
+        expect(sent(ModifyVpcEndpointCommand)).toHaveLength(0);
+      });
+
+      it.each([
+        ['no snapshot', undefined],
+        ['a snapshot without the flag', {}],
+        ['a redacted reading', { PrivateDnsEnabled: '***' }],
+      ])('a rollback revert with %s keeps the live value and warns', async (_name, snapshot) => {
+        answer(true);
+        const p = provider();
+        const warn = vi.spyOn((p as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn');
+        await p.update('Endpoint', ID, TYPE, interfaceProps(), interfaceProps({ PrivateDnsEnabled: true }), {
+          replayingState: true,
+          restoredObservedProperties: snapshot,
+        });
+        expect(sent(ModifyVpcEndpointCommand)).toHaveLength(0);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(/declares no PrivateDnsEnabled .* Declare PrivateDnsEnabled to set it/)
+        );
       });
     });
 

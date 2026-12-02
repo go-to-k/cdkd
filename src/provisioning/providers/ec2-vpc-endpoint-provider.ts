@@ -52,6 +52,7 @@ import {
   vpcEndpointAttributes,
   type IdListRead,
 } from './ec2-vpc-endpoint/shape.js';
+import { restoredPrivateDns } from './ec2-vpc-endpoint/private-dns-restore.js';
 import type {
   CreateContext,
   ResourceCreateResult,
@@ -128,10 +129,10 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
   /**
    * Issue #1160: the create-only keys (a removal is a replacement), the id
    * lists (removed ids are removed), `PolicyDocument` (reset to the default
-   * full-access policy), `PrivateDnsEnabled` (back to CloudFormation's
-   * `false`) and `Tags`. `DnsOptions` and `IpAddressType` have no documented
-   * value to reset to, so a removal of either leaves the live value, which
-   * the update caller warns about.
+   * full-access policy), `PrivateDnsEnabled` (the live value kept, as
+   * CloudFormation does, go-to-k/cdkd#7538) and `Tags`. `DnsOptions` and
+   * `IpAddressType` have no documented value to reset to, so a removal of
+   * either leaves the live value, which the update caller warns about.
    */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
@@ -450,7 +451,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
 
     const modify: ModifyVpcEndpointCommandInput = { VpcEndpointId: physicalId };
     let modifying = false;
-    const type = properties['VpcEndpointType'];
 
     try {
       let live: VpcEndpoint | undefined;
@@ -504,15 +504,31 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
       const previousPrivateDns = readBoolean(previousProperties['PrivateDnsEnabled']);
       if (privateDns.kind === 'malformed') {
         unusable('PrivateDnsEnabled', 'is not a boolean');
+      } else if (privateDns.kind === 'usable') {
+        // An undeclared recorded side says nothing about the live flag: a
+        // template removal keeps it (go-to-k/cdkd#7538), so the live endpoint
+        // decides whether the declared value is a change.
+        const had =
+          previousPrivateDns.kind === 'usable'
+            ? previousPrivateDns.value
+            : (await liveRead())?.PrivateDnsEnabled;
+        if (privateDns.value !== had) {
+          modify.PrivateDnsEnabled = privateDns.value;
+          modifying = true;
+        }
       } else {
-        // Absent is CloudFormation's `false` on an Interface endpoint, what
-        // create() sent; another type takes no value.
-        const want = privateDns.kind === 'usable' ? privateDns.value : undefined;
-        const had = previousPrivateDns.kind === 'usable' ? previousPrivateDns.value : undefined;
-        const effective = (flag: boolean | undefined): boolean | undefined =>
-          flag ?? (type === 'Interface' ? false : undefined);
-        if (effective(want) !== undefined && effective(want) !== effective(had)) {
-          modify.PrivateDnsEnabled = effective(want);
+        // go-to-k/cdkd#7538: CloudFormation keeps the live flag on a removal;
+        // only a rollback revert puts back the pre-deploy reading.
+        const restored = restoredPrivateDns(
+          previousProperties,
+          context?.replayingState === true
+            ? { restoredObservedProperties: context.restoredObservedProperties }
+            : undefined,
+          (message) => this.logger.warn(message),
+          logicalId
+        );
+        if (restored !== undefined) {
+          modify.PrivateDnsEnabled = restored;
           modifying = true;
         }
       }
