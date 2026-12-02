@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  "src/provisioning/providers/appsync/create-update.ts#usable#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#7538: a hit REFUSES a recorded auth block as the copy a state-borne update would send (AppSync then refuses the call); it never unmasks or prints anything",
+  },
   "src/cli/commands/export/pre-delete-restore.ts#usableRecordedDocument#mentionsMask(recorded)": {
     count: 1,
     why: "go-to-k/cdkd#7435: a hit REFUSES the recorded policy document as a put-back copy (the export then stops before the delete); it never unmasks or prints anything",
