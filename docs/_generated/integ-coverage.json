@@ -11758,6 +11758,7 @@
         "full-stack-demo",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
+        "globaltable-stream-view-type",
         "held-key-rename",
         "iam-access-key",
         "iam-propagation-stress",
@@ -12014,6 +12015,9 @@
           "literal"
         ],
         "getstackoutput-crossregion": [
+          "l1"
+        ],
+        "globaltable-stream-view-type": [
           "l1"
         ],
         "held-key-rename": [

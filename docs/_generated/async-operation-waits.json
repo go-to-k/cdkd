@@ -1280,6 +1280,7 @@
         "src/provisioning/providers/dynamodb-globaltable/replica-ops.ts",
         "src/provisioning/providers/dynamodb-globaltable/replica-protection.ts",
         "src/provisioning/providers/dynamodb-globaltable/replica-settings.ts",
+        "src/provisioning/providers/dynamodb-globaltable/stream-removal.ts",
         "src/provisioning/providers/dynamodb-globaltable/update-indexes.ts",
         "src/provisioning/providers/dynamodb-globaltable/update-replicas.ts",
         "src/provisioning/providers/dynamodb-globaltable/update-table.ts",

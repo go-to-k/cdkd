@@ -2921,6 +2921,7 @@
         "export-imported-bucket-notification",
         "export-nested-stack",
         "globaltable-fix-forward-orphan",
+        "globaltable-stream-view-type",
         "glue-update-hardening",
         "iam-access-key",
         "iam-managed-policy",
