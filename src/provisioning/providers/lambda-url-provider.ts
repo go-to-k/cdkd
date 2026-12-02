@@ -337,16 +337,28 @@ export class LambdaUrlProvider implements ResourceProvider {
     // not read as the `'NONE'` default: that default flipped an `AWS_IAM`
     // function URL to PUBLIC, where CloudFormation refuses the template
     // (`AuthType` is schema-required) and so does the deploy pre-flight
-    // (`top-level-required.ts`) before this call. State-borne callers keep
-    // the behavior described below.
-    if (!stateBorneDesired && properties['AuthType'] === undefined) {
-      throw new ProvisioningError(
-        `Lambda URL ${logicalId} declares no AuthType, which AWS::Lambda::Url requires; ` +
-          `CloudFormation refuses the same template. Nothing was applied; declare ` +
-          `AuthType (AWS_IAM or NONE) in the template`,
-        resourceType,
-        logicalId,
-        physicalId
+    // (`top-level-required.ts`) before this call. A STATE-BORNE bag with no
+    // `AuthType` (a record the #1654 OMITTED arm dropped it from, or one an
+    // import wrote) cannot be refused (the revert would be stranded), so it
+    // takes the OMITTED arm below: `AuthType` is left out of the call and
+    // `UpdateFunctionUrlConfig`'s merge semantics keep the live auth type,
+    // where the `'NONE'` default silently made the URL public.
+    if (properties['AuthType'] === undefined) {
+      if (!stateBorneDesired) {
+        throw new ProvisioningError(
+          `Lambda URL ${logicalId} declares no AuthType, which AWS::Lambda::Url requires; ` +
+            `CloudFormation refuses the same template. Nothing was applied; declare ` +
+            `AuthType (AWS_IAM or NONE) in the template`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
+      authTypeUnusable = true;
+      log.warn(
+        `Lambda URL ${logicalId} is being reverted to a cdkd record that carries no ` +
+          `AuthType. The function URL's existing auth type is kept for this update ` +
+          `rather than reset to the default (NONE), which would make the URL public.`
       );
     }
     let requestedAuthType: FunctionUrlAuthType;

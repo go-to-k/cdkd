@@ -290,6 +290,35 @@ assert_eq "issue #7571 — LIVE AuthType after the refused deploy" "AWS_IAM" "$(
 echo "[verify] step 3c ok: refused pre-flight, URL still IAM-guarded"
 
 # ---------------------------------------------------------------------------
+echo "[verify] step 3d: an Fn::If selecting AWS::NoValue under a FALSE condition is the same absence (issue #7571)"
+# ---------------------------------------------------------------------------
+# Only the deploy's evaluated condition values tell this apart from a present
+# AuthType: a pre-flight that does not receive them lets it through.
+IF_LOG="$(mktemp)"
+set +e
+AUTHTYPE_ABSENT=if ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --verbose > "${IF_LOG}" 2>&1
+IF_RC=$?
+set -e
+sed 's/^/  /' "${IF_LOG}" || true
+IF_SHAPE="$(python3 -c '
+import json, sys
+t = json.load(open(sys.argv[1]))
+for r in t["Resources"].values():
+    if r["Type"] == "AWS::Lambda::Url":
+        print(sorted(r.get("Properties", {}).get("AuthType", {}).keys()))
+' "cdk.out/${STACK}.template.json")"
+assert_eq "issue #7571 — synthesized URL AuthType is an Fn::If" "['Fn::If']" "${IF_SHAPE}"
+if [ "${IF_RC}" -eq 0 ] || ! grep -q "missing required property AuthType" "${IF_LOG}"; then
+  echo "FAIL: issue #7571 — an Fn::If selecting AWS::NoValue was not refused pre-flight (rc=${IF_RC})" >&2
+  exit 1
+fi
+rm -f "${IF_LOG}"
+assert_eq "issue #7571 — state object untouched by the Fn::If deploy" "${STATE_ETAG_BEFORE}" \
+  "$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --query ETag --output text)"
+assert_eq "issue #7571 — LIVE AuthType after the Fn::If deploy" "AWS_IAM" "$(live_auth_type)"
+echo "[verify] step 3d ok: refused pre-flight, URL still IAM-guarded"
+
+# ---------------------------------------------------------------------------
 echo "[verify] step 3 (PHASE 2): a REVERT replaying a MALFORMED AuthType — the PREVIOUS value must be sent AND recorded"
 # ---------------------------------------------------------------------------
 stage_revert_with_journal_auth_type '["AWS_IAM"]'

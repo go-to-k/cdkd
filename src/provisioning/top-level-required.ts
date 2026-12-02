@@ -69,7 +69,9 @@ import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
  * Lambda EventSourceMapping, RDS DBProxy + DBProxyTargetGroup, Step Functions
  * StateMachine, WAFv2 WebACL. Some may still fail later at execution; that
  * was not measured (no change set was executed), so they stay unchecked. A
- * type added to the table later is not checked until it is measured.
+ * type added to the table later is not checked until it is measured, and a
+ * schema refresh that changes a measured type's list fails
+ * `top-level-required.test.ts` (`MEASURED_REQUIRED`) until it is re-measured.
  */
 export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Authorizer',

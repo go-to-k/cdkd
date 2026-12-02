@@ -21,6 +21,102 @@ import { TOP_LEVEL_REQUIRED } from '../../../src/provisioning/top-level-required
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 
 const URL = 'AWS::Lambda::Url';
+
+/**
+ * The top-level `required` list of every enforced type AS MEASURED (us-east-1,
+ * 2026-12-02): the gate is per TYPE, so a schema refresh that adds a property
+ * to one of these lists would refuse it unmeasured. Re-measure before
+ * updating a row.
+ */
+const MEASURED_REQUIRED: Record<string, readonly string[]> = {
+  'AWS::ApiGateway::Authorizer': ['Name',  'RestApiId',  'Type'],
+  'AWS::ApiGateway::Deployment': ['RestApiId'],
+  'AWS::ApiGateway::Resource': ['ParentId',  'PathPart',  'RestApiId'],
+  'AWS::ApiGateway::Stage': ['RestApiId'],
+  'AWS::ApiGatewayV2::Authorizer': ['ApiId',  'AuthorizerType',  'Name'],
+  'AWS::ApiGatewayV2::Integration': ['ApiId',  'IntegrationType'],
+  'AWS::ApiGatewayV2::Route': ['ApiId',  'RouteKey'],
+  'AWS::ApiGatewayV2::Stage': ['ApiId',  'StageName'],
+  'AWS::AppConfig::Environment': ['ApplicationId',  'Name'],
+  'AWS::AppSync::ApiKey': ['ApiId'],
+  'AWS::AppSync::DataSource': ['ApiId',  'Name',  'Type'],
+  'AWS::AppSync::GraphQLApi': ['AuthenticationType',  'Name'],
+  'AWS::AppSync::GraphQLSchema': ['ApiId'],
+  'AWS::AppSync::Resolver': ['ApiId',  'FieldName',  'TypeName'],
+  'AWS::AutoScaling::AutoScalingGroup': ['MaxSize',  'MinSize'],
+  'AWS::BedrockAgentCore::Evaluator': ['EvaluatorConfig',  'EvaluatorName',  'Level'],
+  'AWS::BedrockAgentCore::Runtime': ['AgentRuntimeArtifact',  'AgentRuntimeName',  'RoleArn'],
+  'AWS::CertificateManager::Certificate': ['DomainName'],
+  'AWS::CloudFront::CloudFrontOriginAccessIdentity': ['CloudFrontOriginAccessIdentityConfig'],
+  'AWS::CloudFront::Distribution': ['DistributionConfig'],
+  'AWS::CloudFront::OriginAccessControl': ['OriginAccessControlConfig'],
+  'AWS::CloudTrail::Trail': ['IsLogging',  'S3BucketName'],
+  'AWS::CodeBuild::Project': ['Artifacts',  'Environment',  'ServiceRole',  'Source'],
+  'AWS::CodeCommit::Repository': ['RepositoryName'],
+  'AWS::Connect::Instance': ['Attributes',  'IdentityManagementType'],
+  'AWS::DocDB::DBInstance': ['DBClusterIdentifier',  'DBInstanceClass'],
+  'AWS::DocDB::DBSubnetGroup': ['DBSubnetGroupDescription',  'SubnetIds'],
+  'AWS::DynamoDB::GlobalTable': ['Replicas'],
+  'AWS::DynamoDB::Table': ['KeySchema'],
+  'AWS::EC2::NetworkAcl': ['VpcId'],
+  'AWS::EC2::NetworkAclEntry': ['NetworkAclId',  'Protocol',  'RuleAction',  'RuleNumber'],
+  'AWS::EC2::Route': ['RouteTableId'],
+  'AWS::EC2::RouteTable': ['VpcId'],
+  'AWS::EC2::Subnet': ['VpcId'],
+  'AWS::EC2::SubnetNetworkAclAssociation': ['NetworkAclId',  'SubnetId'],
+  'AWS::EC2::SubnetRouteTableAssociation': ['RouteTableId',  'SubnetId'],
+  'AWS::EC2::VPCEndpoint': ['VpcId'],
+  'AWS::EC2::VPCGatewayAttachment': ['VpcId'],
+  'AWS::EC2::VPNGatewayRoutePropagation': ['RouteTableIds',  'VpnGatewayId'],
+  'AWS::EFS::MountTarget': ['FileSystemId',  'SecurityGroups',  'SubnetId'],
+  'AWS::ElastiCache::CacheCluster': ['CacheNodeType',  'Engine',  'NumCacheNodes'],
+  'AWS::ElastiCache::SubnetGroup': ['Description',  'SubnetIds'],
+  'AWS::Events::Archive': ['SourceArn'],
+  'AWS::Events::EventBus': ['Name'],
+  'AWS::Glue::Connection': ['CatalogId',  'ConnectionInput'],
+  'AWS::Glue::Crawler': ['Role',  'Targets'],
+  'AWS::Glue::Database': ['CatalogId',  'DatabaseInput'],
+  'AWS::Glue::Job': ['Command',  'Role'],
+  'AWS::Glue::SecurityConfiguration': ['EncryptionConfiguration',  'Name'],
+  'AWS::Glue::Table': ['CatalogId',  'DatabaseName'],
+  'AWS::Glue::Trigger': ['Actions',  'Type'],
+  'AWS::IAM::InstanceProfile': ['Roles'],
+  'AWS::IAM::ManagedPolicy': ['PolicyDocument'],
+  'AWS::IAM::Policy': ['PolicyDocument',  'PolicyName'],
+  'AWS::IAM::Role': ['AssumeRolePolicyDocument'],
+  'AWS::Kinesis::StreamConsumer': ['ConsumerName',  'StreamARN'],
+  'AWS::Lambda::EventInvokeConfig': ['FunctionName',  'Qualifier'],
+  'AWS::Lambda::Function': ['Code',  'Role'],
+  'AWS::Lambda::LayerVersion': ['Content'],
+  'AWS::Lambda::NetworkConnector': ['Configuration'],
+  'AWS::Lambda::Permission': ['Action',  'FunctionName',  'Principal'],
+  'AWS::Lambda::Url': ['AuthType',  'TargetFunctionArn'],
+  'AWS::Lambda::WebFunctionEndpoint': ['AuthType',  'EndpointName',  'EndpointType',  'FunctionName'],
+  'AWS::Lambda::WebFunctionRevision': ['BuildConfig',  'FunctionName',  'ServiceConfig'],
+  'AWS::Lightsail::Alarm': ['AlarmName',  'ComparisonOperator',  'EvaluationPeriods',  'MetricName',  'MonitoredResourceName',  'Threshold'],
+  'AWS::Logs::Delivery': ['DeliveryDestinationArn',  'DeliverySourceName'],
+  'AWS::Logs::DeliveryDestination': ['Name'],
+  'AWS::Logs::DeliverySource': ['Name'],
+  'AWS::Neptune::DBInstance': ['DBInstanceClass'],
+  'AWS::Neptune::DBSubnetGroup': ['DBSubnetGroupDescription',  'SubnetIds'],
+  'AWS::Pipes::Pipe': ['RoleArn',  'Source',  'Target'],
+  'AWS::RDS::DBProxyEndpoint': ['DBProxyEndpointName',  'DBProxyName',  'VpcSubnetIds'],
+  'AWS::RDS::DBSubnetGroup': ['DBSubnetGroupDescription',  'SubnetIds'],
+  'AWS::Route53::RecordSet': ['Name',  'Type'],
+  'AWS::S3::BucketPolicy': ['Bucket',  'PolicyDocument'],
+  'AWS::S3Express::DirectoryBucket': ['DataRedundancy',  'LocationName'],
+  'AWS::S3Tables::Namespace': ['Namespace',  'TableBucketARN'],
+  'AWS::S3Tables::Table': ['Namespace',  'OpenTableFormat',  'TableBucketARN',  'TableName'],
+  'AWS::S3Tables::TableBucket': ['TableBucketName'],
+  'AWS::SNS::Subscription': ['Protocol',  'TopicArn'],
+  'AWS::SNS::TopicPolicy': ['PolicyDocument',  'Topics'],
+  'AWS::SQS::QueuePolicy': ['PolicyDocument',  'Queues'],
+  'AWS::SSM::Parameter': ['Type',  'Value'],
+  'AWS::Scheduler::Schedule': ['FlexibleTimeWindow',  'ScheduleExpression',  'Target'],
+  'AWS::ServiceDiscovery::HttpNamespace': ['Name'],
+  'AWS::ServiceDiscovery::PrivateDnsNamespace': ['Name'],
+  'AWS::ServiceDiscovery::PublicDnsNamespace': ['Name'],
+};
 const FN = { 'Fn::GetAtt': ['Fn', 'Arn'] };
 const NO_VALUE = { Ref: 'AWS::NoValue' };
 
@@ -117,6 +213,15 @@ describe('findTopLevelRequiredViolation against the shipped table', () => {
     // Enforced by CloudFormation, exempted because fixtures deploy without five members.
     expect(CFN_ENFORCED_TOP_LEVEL_TYPES.has('AWS::Lambda::MicrovmImage')).toBe(false);
     expect(missing('AWS::CloudFormation::CustomResource', {})).toBeUndefined();
+  });
+
+  it('refuses only the properties that were measured: each enforced list equals its measured one', () => {
+    expect([...CFN_ENFORCED_TOP_LEVEL_TYPES].sort()).toEqual(Object.keys(MEASURED_REQUIRED).sort());
+    for (const type of CFN_ENFORCED_TOP_LEVEL_TYPES) {
+      expect(TOP_LEVEL_REQUIRED.get(type), `${type}: re-measure the changed list`).toEqual(
+        MEASURED_REQUIRED[type]
+      );
+    }
   });
 
   it('has a table entry for every enforced type (a rename or removal would silently disable it)', () => {

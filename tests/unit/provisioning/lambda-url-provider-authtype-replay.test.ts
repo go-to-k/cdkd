@@ -215,6 +215,38 @@ describe('LambdaUrlProvider malformed AuthType on the UPDATE path (issue #1551)'
     expect(input?.['FunctionName']).toBe(FN_ARN);
   });
 
+  for (const context of [{ replayingState: true }, { desiredFromAwsReadback: true }] as const) {
+    it(`never sends the NONE default for an ABSENT state-borne AuthType (${Object.keys(context)[0]}, #7571)`, async () => {
+      // A record with no AuthType (the OMITTED arm's drop, or an import):
+      // the revert keeps an auth type instead of turning the URL public.
+      await provider.update(
+        'MyUrl',
+        FN_ARN,
+        RESOURCE_TYPE,
+        { TargetFunctionArn: FN_ARN, InvokeMode: 'RESPONSE_STREAM' },
+        { TargetFunctionArn: FN_ARN, AuthType: 'AWS_IAM', InvokeMode: 'BUFFERED' },
+        context
+      );
+      expect(updateInput()?.['AuthType']).toBe('AWS_IAM');
+      expect(childLogger.warn).toHaveBeenCalledWith(expect.stringContaining('carries no AuthType'));
+    });
+
+    it(`OMITS an ABSENT state-borne AuthType when the previous side has none either (${Object.keys(context)[0]}, #7571)`, async () => {
+      const result = await provider.update(
+        'MyUrl',
+        FN_ARN,
+        RESOURCE_TYPE,
+        { TargetFunctionArn: FN_ARN, InvokeMode: 'RESPONSE_STREAM' },
+        { TargetFunctionArn: FN_ARN, InvokeMode: 'BUFFERED' },
+        context
+      );
+      const input = updateInput();
+      expect(input).toBeDefined();
+      expect(input && 'AuthType' in input).toBe(false);
+      expect(result.effectiveProperties && 'AuthType' in result.effectiveProperties).toBe(false);
+    });
+  }
+
   it('sends a VALID desired AuthType unchanged', async () => {
     await provider.update(
       'MyUrl',

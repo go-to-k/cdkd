@@ -36,6 +36,10 @@ import type { Construct } from 'constructs';
  *                       CloudFormation refuses such a template; cdkd used to
  *                       read the absence as the `NONE` default and turn the
  *                       IAM-guarded URL PUBLIC.
+ *   AUTHTYPE_ABSENT=if  The same absence reached through an `Fn::If` whose
+ *                       (always false) condition selects `AWS::NoValue`, which
+ *                       CloudFormation also refuses: proves the deploy's
+ *                       evaluated conditions reach the pre-flight.
  */
 export class LambdaUrlAuthTypeReplayStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -97,6 +101,14 @@ export class LambdaUrlAuthTypeReplayStack extends cdk.Stack {
       // A deletion override, applied after the L1 validator, is the escape
       // hatch that reaches a template with no `AuthType` at all.
       url.addPropertyDeletionOverride('AuthType');
+    } else if (process.env.AUTHTYPE_ABSENT === 'if') {
+      const never = new cdk.CfnCondition(this, 'NeverIam', {
+        expression: cdk.Fn.conditionEquals('a', 'b'),
+      });
+      url.addPropertyOverride(
+        'AuthType',
+        cdk.Fn.conditionIf(never.logicalId, 'AWS_IAM', cdk.Aws.NO_VALUE)
+      );
     }
 
     if (process.env.INJECT_FAIL === 'true') {
