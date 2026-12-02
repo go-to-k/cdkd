@@ -18,7 +18,7 @@ apigw-cloudwatch-role-redeploy	2026-11-29T10:44:20Z	PASS	267	verify.sh	rc ok, or
 apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-restapi-spec	2026-11-29T10:15:05Z	PASS	398	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-stage-api-replacement	2026-11-28T19:52:02Z	PASS	107	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-apigw-stage-props	2026-12-02T09:29:05Z	PASS	176	verify.sh	rc ok, orph clean; #7538 kept stage fields, canary kept, cert+canary referent removal detached
+apigw-stage-props	2026-12-02T13:26:52Z	PASS	410	verify.sh	rc ok, orph clean; #7602 kept-resolve mask, 0 surviving state versions
 apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -494,7 +494,7 @@ replacement-rename-onto-holder	2026-11-29T10:08:34Z	PASS	604	verify.sh	rc ok, or
 require-approval-broadening	2026-11-29T18:17:10Z	PASS	95	verify.sh	rc ok, destroy 0 errors, orph clean; #7312 regression run at 3c75f353e
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean
 retain-orphan-redeploy	2026-11-29T11:27:30Z	PASS	208	verify.sh	rc ok, orph clean; #7208 full sweep
-retain-orphan-secret	2026-11-30T18:50:34Z	PASS	120	verify.sh	rc ok, orph clean (#7441)
+retain-orphan-secret	2026-12-02T13:26:52Z	PASS	100	verify.sh	rc ok, orph clean; #7602 kept-resolve mask, 0 surviving state versions
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
 rollback-command	2026-12-02T02:44:27Z	PASS	872	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7558 @81c01060a)
