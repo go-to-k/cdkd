@@ -109,10 +109,11 @@ describe('AppSync GraphQLApi: the read-back empty LogConfig (#7027)', () => {
       LogConfig: { CloudWatchLogsRoleArn: 'arn:aws:iam::123456789012:role/r', FieldLogLevel: 'ALL' },
     };
     await new AppSyncProvider().update('Api', 'api-1', API, live, logged, REVERT);
-    expect(sentInput(appsyncSend, UpdateGraphqlApiCommand)['logConfig']).toEqual({
-      cloudWatchLogsRoleArn: 'arn:aws:iam::123456789012:role/r',
-      fieldLogLevel: 'NONE',
-    });
+    // `UpdateGraphqlApi` resets an omitted logConfig (measured, #7538): the
+    // call goes out without one, leaving the API with no log config.
+    const input = sentInput(appsyncSend, UpdateGraphqlApiCommand);
+    expect(input['name']).toBeDefined();
+    expect(input).not.toHaveProperty('logConfig');
   });
 
   it('a declared LogConfig is still sent', async () => {
