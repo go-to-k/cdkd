@@ -24,6 +24,7 @@
  * selective import is not written, so it is not this import's to refuse.
  */
 import type { TemplateResource } from '../../../types/resource.js';
+import { logicalIdShown } from '../../../provisioning/composite-id.js';
 import { validateTopLevelRequiredProperties } from '../../../provisioning/provider-registry/validate.js';
 
 /** Refuse, naming each resource, when one lacks a property its type requires. */
@@ -34,7 +35,9 @@ export function refuseImportMissingRequired(
 ): void {
   validateTopLevelRequiredProperties(
     [...resources].map(({ logicalId, resource }) => ({
-      logicalId,
+      // Displayed only: a template id that is not a plain identifier is
+      // described rather than printed (go-to-k/cdkd#4107).
+      logicalId: logicalIdShown(logicalId),
       resourceType: resource.Type,
       properties: resource.Properties,
     })),

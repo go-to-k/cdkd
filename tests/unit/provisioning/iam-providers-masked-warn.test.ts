@@ -1385,7 +1385,7 @@ describe('the wrapped AWS message on every IAM update() (issue #2177 review)', (
     ['AWS::IAM::UserToGroupAddition', () => new IAMUserGroupProvider(), 'AddUserToGroupCommand', 'm', { GroupName: 'g', Users: ['u2'] }, { GroupName: 'g', Users: ['u'] }],
     ['AWS::IAM::Policy', () => new IAMPolicyProvider(), 'PutRolePolicyCommand', 'p', { PolicyName: 'p', PolicyDocument: DOC, Roles: ['r'] }, { PolicyName: 'p', PolicyDocument: DOC, Roles: ['r'] }],
     ['AWS::IAM::ManagedPolicy', () => new IAMManagedPolicyProvider(), 'ListPolicyVersionsCommand', ARN, { ManagedPolicyName: 'mp', PolicyDocument: DOC }, { ManagedPolicyName: 'mp', PolicyDocument: { Version: '2008-10-17', Statement: [] } }],
-    ['AWS::IAM::InstanceProfile', () => new IAMInstanceProfileProvider(), 'GetInstanceProfileCommand', 'ip', { InstanceProfileName: 'ip' }, { InstanceProfileName: 'ip' }],
+    ['AWS::IAM::InstanceProfile', () => new IAMInstanceProfileProvider(), 'GetInstanceProfileCommand', 'ip', { InstanceProfileName: 'ip', Roles: [] }, { InstanceProfileName: 'ip', Roles: [] }],
     ['AWS::IAM::AccessKey', () => new IAMAccessKeyProvider(), 'UpdateAccessKeyCommand', 'AKIAX', { UserName: 'u' }, { UserName: 'u' }],
   ] as const)('%s update() masks the message it wraps', async (type, make, command, physicalId, desired, previous) => {
     answerIam({ [command]: new Error(`quoted ${SECRET} back`) });
@@ -1848,7 +1848,7 @@ describe('a masked failure still classifies as retryable (issue #4244)', () => {
     { site: 'ManagedPolicy create()', command: 'CreatePolicyCommand', run: (m) => new IAMManagedPolicyProvider().create('Res', 'AWS::IAM::ManagedPolicy', { ManagedPolicyName: 'mp', PolicyDocument: DOC }, { maskSecrets: m }) },
     { site: 'ManagedPolicy update()', command: 'ListPolicyVersionsCommand', run: (m) => new IAMManagedPolicyProvider().update('Res', ARN, 'AWS::IAM::ManagedPolicy', { ManagedPolicyName: 'mp', PolicyDocument: DOC }, { ManagedPolicyName: 'mp', PolicyDocument: { Version: '2008-10-17', Statement: [] } }, { maskSecrets: m }) },
     { site: 'InstanceProfile create()', command: 'CreateInstanceProfileCommand', run: (m) => new IAMInstanceProfileProvider().create('Res', 'AWS::IAM::InstanceProfile', { InstanceProfileName: 'ip' }, { maskSecrets: m }) },
-    { site: 'InstanceProfile update()', command: 'GetInstanceProfileCommand', run: (m) => new IAMInstanceProfileProvider().update('Res', 'ip', 'AWS::IAM::InstanceProfile', { InstanceProfileName: 'ip' }, { InstanceProfileName: 'ip' }, { maskSecrets: m }) },
+    { site: 'InstanceProfile update()', command: 'GetInstanceProfileCommand', run: (m) => new IAMInstanceProfileProvider().update('Res', 'ip', 'AWS::IAM::InstanceProfile', { InstanceProfileName: 'ip', Roles: [] }, { InstanceProfileName: 'ip', Roles: [] }, { maskSecrets: m }) },
     { site: 'AccessKey create()', command: 'CreateAccessKeyCommand', run: (m) => new IAMAccessKeyProvider().create('Res', 'AWS::IAM::AccessKey', { UserName: 'u' }, { maskSecrets: m }) },
     { site: 'AccessKey update()', command: 'UpdateAccessKeyCommand', run: (m) => new IAMAccessKeyProvider().update('Res', 'AKIAX', 'AWS::IAM::AccessKey', { UserName: 'u' }, { UserName: 'u' }, { maskSecrets: m }) },
   ];

@@ -2588,7 +2588,7 @@ describe('cdkd import', () => {
       },
       MyFn: {
         Type: 'AWS::Lambda::Function',
-        Properties: {},
+        Properties: { Code: { ZipFile: 'x' }, Role: 'arn:aws:iam::123456789012:role/r' },
         Metadata: { 'aws:cdk:path': 'S/MyFn' },
       },
       Untouched: {
@@ -2939,7 +2939,7 @@ describe('cdkd import', () => {
       },
       MyFn: {
         Type: 'AWS::Lambda::Function',
-        Properties: {},
+        Properties: { Code: { ZipFile: 'x' }, Role: 'arn:aws:iam::123456789012:role/r' },
         Metadata: { 'aws:cdk:path': 'S/MyFn' },
       },
     });
@@ -2990,7 +2990,7 @@ describe('cdkd import', () => {
       },
       MyFn: {
         Type: 'AWS::Lambda::Function',
-        Properties: {},
+        Properties: { Code: { ZipFile: 'x' }, Role: 'arn:aws:iam::123456789012:role/r' },
         Metadata: { 'aws:cdk:path': 'S/MyFn' },
       },
     });
@@ -3880,7 +3880,11 @@ describe('cdkd import', () => {
           tmpl: template({
             [value]: {
               Type: 'AWS::Lambda::Permission',
-              Properties: { FunctionName: { 'Fn::GetAtt': ['NotImportedFn', 'Arn'] } },
+              Properties: {
+                FunctionName: { 'Fn::GetAtt': ['NotImportedFn', 'Arn'] },
+                Action: 'lambda:InvokeFunction',
+                Principal: 's3.amazonaws.com',
+              },
               Metadata: { 'aws:cdk:path': 'S/Perm' },
             },
           }),
@@ -3890,7 +3894,11 @@ describe('cdkd import', () => {
           tmpl: template({
             Perm: {
               Type: value,
-              Properties: { FunctionName: { 'Fn::GetAtt': ['NotImportedFn', 'Arn'] } },
+              Properties: {
+                FunctionName: { 'Fn::GetAtt': ['NotImportedFn', 'Arn'] },
+                Action: 'lambda:InvokeFunction',
+                Principal: 's3.amazonaws.com',
+              },
               Metadata: { 'aws:cdk:path': 'S/Perm' },
             },
           }),
@@ -3903,7 +3911,11 @@ describe('cdkd import', () => {
             Resources: {
               Perm: {
                 Type: 'AWS::Lambda::Permission',
-                Properties: { FunctionName: { 'Fn::GetAtt': ['NotImportedFn', 'Arn'] } },
+                Properties: {
+                FunctionName: { 'Fn::GetAtt': ['NotImportedFn', 'Arn'] },
+                Action: 'lambda:InvokeFunction',
+                Principal: 's3.amazonaws.com',
+              },
                 Metadata: { 'aws:cdk:path': 'S/Perm' },
               },
             },
@@ -3919,7 +3931,11 @@ describe('cdkd import', () => {
           tmpl: template({
             Perm: {
               Type: 'AWS::Lambda::Permission',
-              Properties: { FunctionName: { 'Fn::GetAtt': [value, 'Arn'] } },
+              Properties: {
+                FunctionName: { 'Fn::GetAtt': [value, 'Arn'] },
+                Action: 'lambda:InvokeFunction',
+                Principal: 's3.amazonaws.com',
+              },
               Metadata: { 'aws:cdk:path': 'S/Perm' },
             },
           }),
@@ -4015,12 +4031,12 @@ describe('cdkd import', () => {
         },
         MyFn: {
           Type: 'AWS::Lambda::Function',
-          Properties: {},
+          Properties: { Code: { ZipFile: 'x' }, Role: 'arn:aws:iam::123456789012:role/r' },
           Metadata: { 'aws:cdk:path': 'S/MyFn' },
         },
         MyTable: {
           Type: 'AWS::DynamoDB::Table',
-          Properties: {},
+          Properties: { KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }] },
           Metadata: { 'aws:cdk:path': 'S/MyTable' },
         },
       });
@@ -4224,7 +4240,10 @@ describe('cdkd import', () => {
         },
         MyPolicy: {
           Type: 'AWS::SQS::QueuePolicy',
-          Properties: { Queues: [{ 'Fn::GetAtt': ['MyRepo', 'Arn'] }] },
+          Properties: {
+            Queues: [{ 'Fn::GetAtt': ['MyRepo', 'Arn'] }],
+            PolicyDocument: { Version: '2012-10-17', Statement: [] },
+          },
           Metadata: { 'aws:cdk:path': 'S/MyPolicy' },
         },
       });
@@ -4259,6 +4278,7 @@ describe('cdkd import', () => {
       // where the template asked for an ARN.
       expect(state.resources['MyPolicy']!.properties).toEqual({
         Queues: ['arn:aws:codecommit:us-east-1:123456789012:my-repo'],
+        PolicyDocument: { Version: '2012-10-17', Statement: [] },
       });
       // The imported producer itself carries the attribute map that made it
       // resolvable.
@@ -4526,7 +4546,7 @@ describe('cdkd import', () => {
         },
         MyFn: {
           Type: 'AWS::Lambda::Function',
-          Properties: {},
+          Properties: { Code: { ZipFile: 'x' }, Role: 'arn:aws:iam::123456789012:role/r' },
           Metadata: { 'aws:cdk:path': 'S/MyFn' },
         },
         UntouchedUnsupported: {
@@ -7260,7 +7280,10 @@ describe('cdkd import', () => {
               Properties: { TopicArn: { Ref: 'OldTopic' }, Protocol: 'email', Endpoint: 'a@example.com' },
             },
             OldTopic: { Type: 'AWS::SNS::Topic' },
-            OldSub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: { Ref: 'OldTopic' } } },
+            OldSub: {
+              Type: 'AWS::SNS::Subscription',
+              Properties: { TopicArn: { Ref: 'OldTopic' }, Protocol: 'email', Endpoint: 'b@example.com' },
+            },
           })
         );
 
@@ -9148,7 +9171,7 @@ describe('cdkd import', () => {
       const tmpl = template({
         MyFn: {
           Type: 'AWS::Lambda::Function',
-          Properties: {},
+          Properties: { Code: { ZipFile: 'x' }, Role: 'arn:aws:iam::123456789012:role/r' },
           Metadata: { 'aws:cdk:path': 'S/MyFn' },
         },
         MyPerm: {
@@ -9726,6 +9749,7 @@ describe('cdkd import', () => {
           Properties: {
             FunctionName: { 'Fn::GetAtt': ['NotImportedFn', 'Arn'] },
             Action: 'lambda:InvokeFunction',
+            Principal: 's3.amazonaws.com',
           },
           Metadata: { 'aws:cdk:path': 'S/MyPerm' },
         },

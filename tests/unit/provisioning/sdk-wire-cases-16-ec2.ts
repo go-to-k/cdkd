@@ -143,6 +143,11 @@ const ROUTE_REQUIRED: Throw = {
 
 const INGRESS_GROUP_REQUIRED = {
   'create:GroupId': required('GroupId', /GroupId is required for SecurityGroupIngress/, '6381-6387'),
+  // go-to-k/cdkd#7580: never the all-traffic `-1` default.
+  'create:IpProtocol': {
+    why: `create() refuses a missing IpProtocol before any call, rather than send -1 (all traffic) (ec2/sg-support.ts, refuseIngressWithoutProtocol)`,
+    says: /declares no IpProtocol/,
+  },
 };
 
 const ACL_ENTRY_REQUIRED: Record<string, Throw> = {

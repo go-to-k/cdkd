@@ -171,7 +171,7 @@ describe('AWS::EC2::SecurityGroupIngress IpProtocol (create)', () => {
         IpProtocol: null,
         CidrIp: '0.0.0.0/0',
       })
-    ).rejects.toThrow(/AWS::EC2::SecurityGroupIngress IpProtocol must be a non-empty string/);
+    ).rejects.toThrow(/declares an IpProtocol that is not a protocol name or number/);
     expect(mockSend).not.toHaveBeenCalled();
   });
 
@@ -238,93 +238,54 @@ describe('the CREATE guard on a REPLAY path (reviewer finding, issue #1513)', ()
   });
 });
 
-describe('SecurityGroupIngress UPDATE re-creates, so its guard must WARN', () => {
-  // Reviewer blocker: `updateSecurityGroupIngress` is delete-then-create, so the
-  // CREATE guard sits on the UPDATE path — and by the time it runs,
-  // RevokeSecurityGroupIngress has ALREADY committed. Throwing there would leave
-  // the rule deleted from AWS with the op failed and no template-side remedy
-  // (on a rollback replay the value comes from a STATE record).
-  it('warns and re-authorizes rather than stranding the revoked rule', async () => {
-    mockSend.mockResolvedValue({});
-    const provider = new EC2Provider();
+describe('SecurityGroupIngress: an unusable protocol refuses before any call, on every path', () => {
+  // `updateSecurityGroupIngress` is delete-then-create, so a refusal in the
+  // re-create used to strand the revoked rule, and the guard warned and sent
+  // `-1` instead: all protocols on every port, the group opened to all
+  // traffic from the rule's source. go-to-k/cdkd#7580 checks the protocol
+  // BEFORE the revoke, so the refusal changes nothing on AWS, and a replay
+  // create refuses too rather than authorizing all traffic.
+  const REFUSAL = /declares an IpProtocol that is not a protocol name or number/;
+  const commands = () => mockSend.mock.calls.map((c) => c[0].constructor.name as string);
 
-    const result = await provider.update(
-      'Ingress',
-      'sg-123|-1|-1|-1',
-      'AWS::EC2::SecurityGroupIngress',
-      { GroupId: 'sg-123', IpProtocol: null, CidrIp: '10.0.0.0/8' },
-      { GroupId: 'sg-123', IpProtocol: 'tcp', CidrIp: '0.0.0.0/0' }
-    );
-
-    expect(logWarn).toHaveBeenCalledWith(
-      expect.stringMatching(/AWS::EC2::SecurityGroupIngress IpProtocol must be a non-empty string/)
-    );
-    // Revoke THEN authorize — the rule must not be left deleted.
-    const commands = mockSend.mock.calls.map((c) => c[0].constructor.name);
-    expect(commands).toContain('RevokeSecurityGroupIngressCommand');
-    expect(commands).toContain('AuthorizeSecurityGroupIngressCommand');
-    expect(result.physicalId).toBe('sg-123|-1|-1|-1');
-  });
-
-  it('sends the WARNED default to AWS, not the raw junk (reviewer blocker)', async () => {
-    // The first fix warned but still sent `this.buildIpPermission(properties)`,
-    // which re-reads the raw bag with its own `?? '-1'` — and `??` only rescues
-    // null/undefined. So a blank / object / boolean protocol was warned about
-    // and then sent verbatim, failing AuthorizeSecurityGroupIngress and leaving
-    // the rule REVOKED: the blocker outcome, one level further along. The
-    // earlier test passed only because `null` is exactly the case `??` rescues.
-    for (const malformed of ['', '   ', {}, true]) {
+  it('an update refuses before the revoke, so the rule is not stranded', async () => {
+    for (const malformed of [null, '', '   ', {}, true]) {
       vi.clearAllMocks();
       mockSend.mockResolvedValue({});
-      const provider = new EC2Provider();
-
-      await provider.update(
-        'Ingress',
-        'sg-123|-1|-1|-1',
-        'AWS::EC2::SecurityGroupIngress',
-        { GroupId: 'sg-123', IpProtocol: malformed, CidrIp: '10.0.0.0/8' },
-        { GroupId: 'sg-123', IpProtocol: 'tcp', CidrIp: '0.0.0.0/0' }
-      );
-
-      expect(logWarn).toHaveBeenCalled();
-      const authorize = mockSend.mock.calls
-        .map((c) => c[0])
-        .find((c) => c.constructor.name === 'AuthorizeSecurityGroupIngressCommand');
-      expect(authorize, `no authorize sent for ${JSON.stringify(malformed)}`).toBeDefined();
-      expect(
-        (authorize.input.IpPermissions as Array<{ IpProtocol: unknown }>)[0]!.IpProtocol,
-        `raw ${JSON.stringify(malformed)} reached AWS`
-      ).toBe('-1');
+      await expect(
+        new EC2Provider().update(
+          'Ingress',
+          'sg-123|tcp|-1|-1',
+          'AWS::EC2::SecurityGroupIngress',
+          { GroupId: 'sg-123', IpProtocol: malformed, CidrIp: '10.0.0.0/8' },
+          { GroupId: 'sg-123', IpProtocol: 'tcp', CidrIp: '0.0.0.0/0' }
+        ),
+        JSON.stringify(malformed)
+      ).rejects.toThrow(REFUSAL);
+      expect(commands(), JSON.stringify(malformed)).toEqual([]);
     }
   });
 
-  it('WARNS on a replay CREATE of the rule, not just on update', async () => {
-    // `rollback-executor/replay-reverse-replacement.ts`'s reverse-replacement arm calls create() with a
-    // STATE record. The dispatch has to thread the downgrade too — the first
-    // fix threaded EIP and Instance but missed this case.
+  it('a replay CREATE refuses rather than authorizing all traffic', async () => {
     mockSend.mockResolvedValue({});
-    const provider = new EC2Provider();
-
-    const result = await provider.create(
-      'Ingress',
-      'AWS::EC2::SecurityGroupIngress',
-      { GroupId: 'sg-123', IpProtocol: null, CidrIp: '0.0.0.0/0' },
-      { replayingState: true }
-    );
-
-    expect(logWarn).toHaveBeenCalled();
-    expect(result.physicalId).toBe('sg-123|-1|-1|-1');
+    await expect(
+      new EC2Provider().create(
+        'Ingress',
+        'AWS::EC2::SecurityGroupIngress',
+        { GroupId: 'sg-123', IpProtocol: null, CidrIp: '0.0.0.0/0' },
+        { replayingState: true }
+      )
+    ).rejects.toThrow(REFUSAL);
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('keeps THROWING on the plain CREATE dispatch, where nothing was revoked', async () => {
-    const provider = new EC2Provider();
-
+  it('the plain CREATE dispatch refuses too', async () => {
     await expect(
-      provider.create('Ingress', 'AWS::EC2::SecurityGroupIngress', {
+      new EC2Provider().create('Ingress', 'AWS::EC2::SecurityGroupIngress', {
         GroupId: 'sg-123',
         IpProtocol: null,
       })
-    ).rejects.toThrow(/AWS::EC2::SecurityGroupIngress IpProtocol must be a non-empty string/);
+    ).rejects.toThrow(REFUSAL);
   });
 });
 
