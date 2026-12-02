@@ -217,10 +217,17 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
         STAGE,
         { ...STAGE_BASE },
         STAGE_FULL,
-        removing(
-          ['AWS::ApiGateway::ClientCertificate', 'cert-1', { Description: 'c' }],
-          ['AWS::ApiGateway::Deployment', 'dep-2', { RestApiId: 'api-1' }]
-        )
+        {
+          ...removing(
+            ['AWS::ApiGateway::ClientCertificate', 'cert-1', { Description: 'c' }],
+            ['AWS::ApiGateway::Deployment', 'dep-2', { RestApiId: 'api-1' }]
+          ),
+          // The record's observed side holds them too: detached once, not twice.
+          recordObservedProperties: {
+            ClientCertificateId: 'cert-1',
+            CanarySetting: { DeploymentId: 'dep-2', PercentTraffic: 10 },
+          },
+        }
       );
       expect(patches('UpdateStageCommand')).toEqual([
         [
