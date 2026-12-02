@@ -1248,6 +1248,26 @@ export const CASES_16_EC2: TypeCase[] = [
         expectedRemovalThrows: {
           ...TAG_THROWS(ALL, 2),
           'create:GroupDescription': required('GroupDescription', /GroupDescription is required/, '5805-5811'),
+          // go-to-k/cdkd#7580: a rule with no IpProtocol is refused before any
+          // call rather than authorized as -1 (all traffic).
+          ...Object.fromEntries(
+            (
+              [
+                ['SecurityGroupIngress', 5],
+                ['SecurityGroupEgress', 4],
+              ] as const
+            ).flatMap(([list, count]) =>
+              Array.from({ length: count }, (_, i) =>
+                ['create', 'update-remove'].map((d) => [
+                  `${d}:${list}.${i}.IpProtocol`,
+                  {
+                    why: 'an inline rule with no IpProtocol is refused before any call (ec2/sg-support.ts, refuseInlineRulesWithoutProtocol)',
+                    says: /rule with no usable IpProtocol/,
+                  },
+                ])
+              ).flat()
+            )
+          ),
         },
       },
     ],
