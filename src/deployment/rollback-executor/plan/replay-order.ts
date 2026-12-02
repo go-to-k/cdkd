@@ -72,8 +72,10 @@ const stringDeps = (deps: unknown): string[] =>
  * The base order is today's: reverse completion order with #4821's inline
  * policy reversals, then the CREATE deletes dependents-first. A standalone
  * inline policy stays a wall no other step-1 op crosses (#4821). Each edge is
- * added unless it would close a cycle (malformed records, or a wall): that
- * pair keeps the base order and is logged, and no op is ever dropped. Among
+ * added unless it would close a cycle (malformed records, or a wall), class
+ * by class and, within a class, those along the base order first: a dropped
+ * edge is logged, its pair keeps the base order unless another edge moves it,
+ * and no op is ever dropped. Among
  * the orders the edges allow, the one built from the END, taking the latest
  * base position each time: an op keeps its place unless a constraint moves
  * it, and an op another one needs is pulled AHEAD of it (a re-create runs
@@ -204,7 +206,7 @@ export function orderReplaySteps(
     return false;
   };
   const dropped: Array<{ first: string; then: string }> = [];
-  const edge = (a: number, b: number, report: boolean): void => {
+  const add = (a: number, b: number, report: boolean): void => {
     if (a === b || after[a]!.has(b)) return;
     // Edges along the base order alone cannot close a cycle.
     if ((!allForward || a > b) && reaches(b, a)) {
@@ -214,11 +216,24 @@ export function orderReplaySteps(
     if (a > b) allForward = false;
     after[a]!.add(b);
   };
+  // Each class of edges is added in one batch, the ones along the base order
+  // first: where two of a class close a cycle, the pair keeps the base order.
+  let batch: Array<[number, number, boolean]> = [];
+  const edge = (a: number, b: number, report: boolean): void => {
+    batch.push([a, b, report]);
+  };
+  const flush = (): void => {
+    for (const [a, b, report] of batch.filter(([x, y]) => x < y)) add(a, b, report);
+    for (const [a, b, report] of batch.filter(([x, y]) => x > y)) add(a, b, report);
+    batch = [];
+  };
 
   // 1. A split reversal re-creates its old copy before deleting its new one.
   nodes.forEach((node, at) => {
     if (node.part === 'recreate') edge(at, at + 1, false);
   });
+
+  flush();
 
   // 2. A standalone inline policy is a wall no step-1 op crosses (#4821).
   //    Linking each op to the nearest wall on either side is the same order
@@ -239,6 +254,8 @@ export function orderReplaySteps(
     }
   }
 
+  flush();
+
   // 3. A write after the step that restores each op its OLD record reaches,
   //    through records no op changed and through ops with no such step (a
   //    re-adopt, a skip): both keep their old record's dependencies.
@@ -258,6 +275,8 @@ export function orderReplaySteps(
       if (from !== undefined && from !== at) edge(from, at, true);
     }
   });
+
+  flush();
 
   // 4. A delete after the step that moves each op whose CURRENT record reaches
   //    the deleted copy off it, through records no op changed.
@@ -282,10 +301,12 @@ export function orderReplaySteps(
     }
   });
 
+  flush();
+
   // 5. A re-create of an old copy after the delete of a new copy holding its
-  //    old physical id (a chain of renames hands a name down). Last, and
-  //    unreported when dropped: the replay re-checks the holder before the
-  //    re-create and otherwise runs the reversal whole at its delete step.
+  //    old physical id (a chain of renames hands a name down). Last: when
+  //    dropped, the replay re-checks the holder before the re-create and
+  //    otherwise runs the reversal whole at its delete step.
   nodes.forEach((node, at) => {
     if (!node.write || node.op.changeType !== 'UPDATE') return;
     const oldId = node.op.previousState?.physicalId;
@@ -301,17 +322,19 @@ export function orderReplaySteps(
         held.physicalId === oldId ||
         (held.resourceType === oldType && samePhysicalId(oldType, held.physicalId, oldId))
       ) {
-        edge(from, at, false);
+        edge(from, at, true);
       }
     });
   });
+
+  flush();
 
   if (dropped.length > 0 && logger !== undefined) {
     const pairs = [
       ...new Set(dropped.map((d) => `${shownLogicalId(d.first)} before ${shownLogicalId(d.then)}`)),
     ];
     logger.warn(
-      safeMsg`  Rollback: cannot also order ${pairs.join(', ')}: the dependencies their records list form a cycle with the other ordering constraints, so those keep the order the deploy completed them in.`
+      safeMsg`  Rollback: cannot also order ${pairs.join(', ')}: together with the other ordering constraints (the dependencies their records list, or a standalone inline policy's place) they form a cycle, so those keep the order the deploy completed them in.`
     );
   }
 

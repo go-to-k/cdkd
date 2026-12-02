@@ -33,7 +33,7 @@
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts:141), which the replay
-                  may split into two steps (replay-completed.ts:353)
+                  may split into two steps (replay-completed.ts:358)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
@@ -389,8 +389,8 @@ PlanBefore7556 ==
   Exec(1, {}, <<>>, StepOne) \o [i \in 1..Len(cs) |-> Act("delete", cs[i])]
 
 \* ------------------------------------------- the one replay order (#7556)
-\* replay-order.ts:83 orderReplaySteps over plan.ts:94 replaySteps's base order;
-\* edges replay-order.ts:218 (1), :242 (3), :262 (4); RKahn replay-order.ts:318;
+\* replay-order.ts:85 orderReplaySteps over plan.ts:94 replaySteps's base order;
+\* edges replay-order.ts:231 (1), :259 (3), :281 (4); RKahn replay-order.ts:341;
 \* executed by replay-completed.ts:328.
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
@@ -425,12 +425,15 @@ UEdges(ns) ==
                   /\ ns[q[2]].r # ns[q[1]].r
                   /\ ns[q[1]].r \in Nearest(ns[q[2]].r, CurDepsF, SetOf(done))}}
   IN <<Intrinsic, T1, T2>>
-\* Each edge unless it closes a cycle, class by class, ascending.
-RECURSIVE AddEdges(_, _, _)
-AddEdges(G, S, n) ==
+\* Each edge unless it closes a cycle, class by class; within a class the
+\* edges along the base order first (replay-order.ts `flush`), each ascending.
+RECURSIVE AddEach(_, _, _)
+AddEach(G, S, n) ==
   IF S = {} THEN G
   ELSE LET e == CHOOSE e \in S : \A f \in S : e[1] < f[1] \/ (e[1] = f[1] /\ e[2] <= f[2])
-       IN AddEdges(IF Reaches(G, e[2], e[1], n) THEN G ELSE G \cup {e}, S \ {e}, n)
+       IN AddEach(IF Reaches(G, e[2], e[1], n) THEN G ELSE G \cup {e}, S \ {e}, n)
+AddEdges(G, S, n) ==
+  AddEach(AddEach(G, {e \in S : e[1] < e[2]}, n), {e \in S : e[1] > e[2]}, n)
 \* Built from the end: the latest base position among the nodes whose
 \* successors are all placed.
 RECURSIVE RKahn(_, _, _, _)

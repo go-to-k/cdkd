@@ -143,8 +143,8 @@ function harness(refuse: (call: string) => string | undefined) {
 describe('the five shapes the rollback-order model found (#7556)', () => {
   it('F1: a delete-first reversal whose new copy names a kept create-first one runs before the re-adopt', async () => {
     // B replaced create-first (old copy kept); C replaced delete-first, its
-    // new copy naming B's new copy. Completed B, C.
-    const ops = [keptOld('B', []), deleteFirst('C', [])];
+    // old and new copies naming B (#6423's move took C past B). Completed B, C.
+    const ops = [keptOld('B', []), deleteFirst('C', ['B'])];
     const state: Record<string, ResourceState> = {
       B: rec('B-new', { v: 'new' }),
       C: rec('C', { v: 'new' }, ['B']),
@@ -155,7 +155,26 @@ describe('the five shapes the rollback-order model found (#7556)', () => {
     );
     const result = await replayRollback(ops, state, 'S', h.ctx);
     expect(result.failures).toBe(0);
-    expect(h.calls.indexOf('delete C C')).toBeLessThan(h.calls.indexOf('delete B B-new'));
+    expect(h.calls).toEqual(['delete C C', 'create C', 'delete B B-new']);
+  });
+
+  it('F1 / F2: a create-first replacement whose old delete was deferred orders as a re-adopt', () => {
+    // The deploy deferred the old copy's delete (`oldResourceMaySurvive`): the
+    // replay reads the old copy and re-adopts it, deleting the new one.
+    const deferred = (id: string): CompletedOperation => ({
+      ...keptOld(id, []),
+      oldResourceRetained: false,
+      oldResourceMaySurvive: 'deferred',
+    });
+    const state: Record<string, ResourceState> = {
+      B: rec('B-new', { v: 'new' }),
+      C: rec('C', { v: 'new' }, ['B']),
+      Z: rec('Z', { v: 'new' }, ['B']),
+    };
+    const steps = (ops: CompletedOperation[]) =>
+      replaySteps(ops, state).map((st) => `${st.op.logicalId}:${st.part}`);
+    expect(steps([deferred('B'), deleteFirst('C', ['B'])])).toEqual(['C:all', 'B:all']);
+    expect(steps([deferred('B'), created('Z')])).toEqual(['Z:all', 'B:all']);
   });
 
   it("F2: a CREATE naming a create-first replacement's new copy is deleted before that copy", async () => {
@@ -183,7 +202,23 @@ describe('the five shapes the rollback-order model found (#7556)', () => {
     );
     const result = await replayRollback(ops, state, 'S', h.ctx);
     expect(result.failures).toBe(0);
-    expect(h.calls.indexOf('delete Z Z')).toBeLessThan(h.calls.indexOf('delete B B-new'));
+    expect(h.calls).toEqual(['create B', 'delete Z Z', 'delete B B-new']);
+  });
+
+  it("F2: a CREATE whose delete fails keeps the renamed reversal's new copy it names (recorded superseded)", async () => {
+    const ops = [goneOld('B', []), created('Z')];
+    const state: Record<string, ResourceState> = {
+      B: rec('B-new', { TopicName: 'B-new' }, [], TOPIC),
+      Z: rec('Z', { v: 'new' }, ['B']),
+    };
+    const h = harness((call) => (call === 'delete Z Z' ? 'DeletionProtection: Z' : undefined));
+    const superseded: string[] = [];
+    const result = await replayRollback(ops, state, 'S', h.ctx, {
+      onSuperseded: (entry) => superseded.push(entry.state.physicalId),
+    });
+    expect(result.failures).toBe(1);
+    expect(h.calls).not.toContain('delete B B-new');
+    expect(superseded).toEqual(['B-new']);
   });
 
   it("F3: three in-place reverts settle dependencies-first even when a current record names the last", async () => {
@@ -262,7 +297,7 @@ describe('the five shapes the rollback-order model found (#7556)', () => {
     expect(h.calls).toEqual(['update A', 'create R', 'delete R R-new']);
   });
 
-  it('keeps every op and warns when records form a cycle', async () => {
+  it('keeps every op in the base order and warns when records form a cycle', async () => {
     const ops = [inPlace('A', ['B']), inPlace('B', ['A'])];
     const state: Record<string, ResourceState> = {
       A: rec('A', { v: 'new' }, ['B']),
@@ -271,7 +306,8 @@ describe('the five shapes the rollback-order model found (#7556)', () => {
     const h = harness(() => undefined);
     const result = await replayRollback(ops, state, 'S', h.ctx);
     expect(result.failures).toBe(0);
-    expect([...h.calls].sort()).toEqual(['update A', 'update B']);
+    // Reverse completion order, as before #7556.
+    expect(h.calls).toEqual(['update B', 'update A']);
     expect(h.warns.some((w) => w.includes('form a cycle'))).toBe(true);
   });
 });
@@ -381,7 +417,16 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
           case 'inplace':
             return { ...inPlace(id, []), previousState: prev };
           case 'cfKeep':
-            return { ...keptOld(id, []), previousState: prev };
+            // Retained, or a deferred old delete (`oldResourceMaySurvive`):
+            // both re-adopt the old copy.
+            return rand() < 0.5
+              ? { ...keptOld(id, []), previousState: prev }
+              : {
+                  ...keptOld(id, []),
+                  previousState: prev,
+                  oldResourceRetained: false,
+                  oldResourceMaySurvive: 'deferred' as const,
+                };
           case 'cfGone':
             return { ...keptOld(id, []), previousState: prev, oldResourceRetained: false };
           default:
@@ -441,6 +486,72 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
         expect([...live[r]!], `${name(r)} after ${trace.join(', ')}`).toEqual(
           kind[r] === 'create' ? [] : ['old']
         );
+      }
+    });
+  }
+});
+
+// #4821's wall, which the model leaves out (its assumption A2): over random
+// graphs of in-place and replaced records, some of them standalone inline
+// policies, every standalone inline policy keeps its base-order place against
+// every other UPDATE step (a renamed reversal's early re-create excepted, as
+// #5064's hoist was), and every op runs exactly once.
+describe('generated: a standalone inline policy stays a wall (#4821, #7556)', () => {
+  const POLICY = 'AWS::IAM::RolePolicy';
+  function prng(seed: number): () => number {
+    let s = seed >>> 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 2 ** 32;
+    };
+  }
+  for (let seed = 1; seed <= 500; seed++) {
+    it(`seed ${seed}`, () => {
+      const rand = prng(seed + 4821);
+      const n = 3 + Math.floor(rand() * 10);
+      const ids = Array.from({ length: n }, (_, i) => `R${i}`);
+      const deps = new Map(ids.map((id, i) => [id, ids.slice(0, i).filter(() => rand() < 0.35)]));
+      const prevDeps = new Map(
+        ids.map((id, i) => [id, rand() < 0.2 ? ids.slice(0, i).filter(() => rand() < 0.35) : deps.get(id)!])
+      );
+      const kind = new Map(
+        ids.map((id) => {
+          const r = rand();
+          return [id, r < 0.3 ? 'none' : r < 0.75 ? 'inplace' : 'replace'] as const;
+        })
+      );
+      const type = new Map(ids.map((id) => [id, rand() < 0.15 ? POLICY : QUEUE]));
+      const resources: Record<string, ResourceState> = {};
+      for (const id of ids) {
+        const live = kind.get(id) === 'replace' ? `${id}-new` : id;
+        resources[id] = rec(live, { v: 'new' }, deps.get(id)!, type.get(id)!);
+      }
+      const completed: CompletedOperation[] = ids
+        .filter((id) => kind.get(id) !== 'none')
+        .map((id) => ({
+          logicalId: id,
+          changeType: 'UPDATE',
+          resourceType: type.get(id)!,
+          provisionedBy: 'sdk',
+          physicalId: kind.get(id) === 'replace' ? `${id}-new` : id,
+          previousState: rec(id, { v: 'old' }, prevDeps.get(id)!, type.get(id)!),
+          properties: { v: 'new' },
+          oldResourceRetained: false,
+        }));
+      const steps = replaySteps(completed, resources);
+      const once = steps.filter((s) => s.part !== 'delete-new').map((s) => s.op.logicalId);
+      expect([...once].sort()).toEqual(completed.map((o) => o.logicalId).sort());
+      const base = [...completed].reverse().map((o) => o.logicalId);
+      const at = (id: string) =>
+        steps.findIndex((s) => s.op.logicalId === id && s.part !== 'recreate');
+      for (const p of base.filter((id) => type.get(id) === POLICY)) {
+        for (const x of base) {
+          if (x === p) continue;
+          const want = base.indexOf(p) < base.indexOf(x);
+          expect(at(p) < at(x), `${p} vs ${x} in ${steps.map((s) => s.op.logicalId).join(',')}`).toBe(
+            want
+          );
+        }
       }
     });
   }

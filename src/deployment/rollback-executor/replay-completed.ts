@@ -199,7 +199,7 @@ export async function replayRollbackUnbound(
   // paying 100 GetSecretValue calls for one expression, where the module-global
   // cache used to dedupe them. The whole replay is one stack in one region
   // (`ctx.region`), which is exactly the scope the instance cache is meant to
-  // have, and both loops below are strictly sequential, so sharing adds no
+  // have, and the loop below is strictly sequential, so sharing adds no
   // concurrency exposure the failed-op sibling does not already carry.
   const resolver = new ReplayResolvers(ctx.region);
 
@@ -331,6 +331,8 @@ export async function replayRollbackUnbound(
       break;
     }
     if (op.changeType === 'CREATE') {
+      const failuresBefore = result.failures;
+      const skippedBefore = result.skipped;
       await replaySingle(
         op,
         stateResources,
@@ -348,6 +350,9 @@ export async function replayRollbackUnbound(
         undefined,
         movedIdCleanups
       );
+      // A created resource left in place still names the new copy it reads,
+      // which a later delete-new step then keeps (`usedByFailedRevert`).
+      if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
       continue;
     }
     if (part === 'recreate') {
