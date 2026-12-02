@@ -26,6 +26,7 @@ import {
   ORPHAN_LIST_PAGE_SIZE,
   listPatchOps,
 } from './shared.js';
+import { AUTHORIZER_KEPT_ON_REMOVAL, withKeptRemovals, type KeepMode } from './removal-restore.js';
 
 // ─── AWS::ApiGateway::Authorizer ────────────────────────────────────
 
@@ -188,7 +189,8 @@ export async function updateAuthorizer(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  log: MaskedLogSinks
+  log: MaskedLogSinks,
+  keep: KeepMode = { kind: 'template' }
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating API Gateway Authorizer ${logicalId}: ${physicalId}`);
 
@@ -254,8 +256,18 @@ export async function updateAuthorizer(
     { key: 'AuthorizerResultTtlInSeconds', path: '/authorizerResultTtlInSeconds' },
   ];
 
+  // A removed AuthType / AuthorizerCredentials / IdentitySource /
+  // IdentityValidationExpression / AuthorizerResultTtlInSeconds is kept, as
+  // CloudFormation keeps it (go-to-k/cdkd#7538; removal-restore.ts).
+  const desired = withKeptRemovals(
+    AUTHORIZER_KEPT_ON_REMOVAL,
+    properties,
+    previousProperties,
+    keep,
+    `${logicalId} (${resourceType})`
+  );
   for (const { key, path } of primitiveFields) {
-    const newVal = properties[key];
+    const newVal = desired[key];
     const prevVal = previousProperties[key];
     if (newVal !== prevVal) {
       // A REMOVED AuthorizerUri is left on the authorizer, as

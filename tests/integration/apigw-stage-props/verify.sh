@@ -11,11 +11,24 @@
 #      ClientCertificateId. Assert each reached AWS via get-stage, and
 #      `cdkd drift` reads back clean (exercises the new readCurrentState
 #      fields).
-#   2. UPDATE (CDKD_TEST_UPDATE=true): AccessLogSetting removed (whole-block
-#      `remove /accessLogSettings`), ClientCertificateId removed (scalar
-#      clear), CanarySetting kept with PercentTraffic 10 -> 25 and the
-#      StageVariableOverrides key dropped (per-key remove). Assert each
-#      removal/change reached AWS and drift is clean.
+#   2. UPDATE (CDKD_TEST_UPDATE=true): AccessLogSetting, ClientCertificateId,
+#      TracingEnabled and Description removed: CloudFormation keeps all four
+#      (#7538), so assert each is still live. Companion change: CanarySetting
+#      kept with PercentTraffic 10 -> 25 and the StageVariableOverrides key
+#      dropped (per-key remove). Drift is clean over the kept values.
+#   2c. REMOVAL (CDKD_TEST_REMOVAL=true too): CanarySetting removed as a
+#      whole, kept live as CloudFormation keeps it (#7538); the companion
+#      change moves the `flag` stage variable. Drift is clean.
+#   2d. REFERENT REMOVAL (CDKD_TEST_REFERENT_REMOVAL=true too): the unnamed
+#      stage drops ClientCertificateId with its certificate resource and
+#      CanarySetting with the canary's Deployment, in one deploy. cdkd detaches
+#      both before deleting them (#7538): the deploy succeeds, both referents
+#      are gone, the stage holds neither.
+#   2e. CERT REMOVAL (CDKD_TEST_CERT_REMOVAL=true too): the certificate the
+#      main stage kept since phase 2 leaves the stack. Its delete is refused
+#      while the stage references it; cdkd detaches the stage and deletes
+#      again (#7538): the deploy succeeds, the certificate is gone, the stage
+#      holds none.
 #   1b. A stage declaring no StageName (#7366) is created under a name
 #      generated from the stack name and logical id, through the SDK
 #      provider; phase 2 asserts the redeploy keeps that name.
@@ -71,6 +84,7 @@ API_NAME="cdkd-stage-props-api"
 STAGE_NAME="live"
 LOG_GROUP_NAME="cdkd-stage-props-logs"
 CERT_DESCRIPTION="cdkd-stage-props-cert"
+# A prefix: the unnamed stage's certificate is "${CERT_DESCRIPTION}-2" (#7538).
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -93,7 +107,7 @@ cleanup() {
   fi
 
   for cert_id in $(aws apigateway get-client-certificates --region "${REGION}" \
-    --query "items[?description=='${CERT_DESCRIPTION}'].clientCertificateId" --output text 2>/dev/null); do
+    --query "items[?starts_with(description, '${CERT_DESCRIPTION}')].clientCertificateId" --output text 2>/dev/null); do
     aws apigateway delete-client-certificate --region "${REGION}" \
       --client-certificate-id "${cert_id}" >/dev/null 2>&1
   done
@@ -131,7 +145,7 @@ cleanup
 
 # --- Phase 1: deploy with all backfilled Stage props ------------------------
 echo "==> Phase 1: deploy (AccessLogSetting + CanarySetting + ClientCertificateId)"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 API_ID="$(aws apigateway get-rest-apis --region "${REGION}" \
@@ -181,6 +195,16 @@ if [ -z "${CERT_ID_LIVE}" ]; then
 fi
 echo "    clientCertificateId delivered (${CERT_ID_LIVE})"
 
+stage_field() { # usage: stage_field <get-stage json> <field> -> the field as JSON, or ''
+  printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s)[process.argv[1]];process.stdout.write(v===undefined?"":JSON.stringify(v))})' "$2"
+}
+if [ "$(stage_field "${STAGE_JSON}" tracingEnabled)" != "true" ] \
+  || [ "$(stage_field "${STAGE_JSON}" description)" != '"cdkd-7538-stage-description"' ]; then
+  echo "FAIL: tracingEnabled / description not delivered: $(stage_field "${STAGE_JSON}" tracingEnabled) / $(stage_field "${STAGE_JSON}" description)" >&2
+  exit 1
+fi
+echo "    tracingEnabled + description delivered"
+
 # --- Phase 1b: a stage without StageName gets a generated name (#7366) --------
 # CloudFormation generates the name; cdkd refused the create before #7366
 # ("RestApiId, StageName, and DeploymentId are required"), so a pre-fix run
@@ -210,31 +234,53 @@ if [ "${UNNAMED_LIVE}" != "${UNNAMED_STAGE}" ]; then
 fi
 echo "    unnamed stage created as ${UNNAMED_STAGE} via the SDK provider (issue #7366)"
 
+# Issue #7538 baseline for phase 2d: the unnamed stage's own certificate and
+# canary deployment.
+UNNAMED_JSON="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name "${UNNAMED_STAGE}")"
+UNNAMED_CERT="$(printf '%s' "${UNNAMED_JSON}" | jq -r '.clientCertificateId // empty')"
+UNNAMED_CANARY_DEP="$(printf '%s' "${UNNAMED_JSON}" | jq -r '.canarySettings.deploymentId // empty')"
+if [ -z "${UNNAMED_CERT}" ] || [ -z "${UNNAMED_CANARY_DEP}" ]; then
+  echo "FAIL: issue #7538 baseline — the unnamed stage holds cert '${UNNAMED_CERT}' and canary deployment '${UNNAMED_CANARY_DEP}', expected both" >&2
+  exit 1
+fi
+echo "    unnamed stage holds its certificate ${UNNAMED_CERT} and canary deployment ${UNNAMED_CANARY_DEP}"
+
 echo "==> Phase 1: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after deploy"
 
-# --- Phase 2: removal semantics (#1160 class, live) --------------------------
-echo "==> Phase 2: re-deploy removing AccessLogSetting + ClientCertificateId, canary 10 -> 25, override key dropped"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+# --- Phase 2: removals CloudFormation keeps (#7538), live -------------------
+echo "==> Phase 2: re-deploy removing AccessLogSetting + ClientCertificateId + TracingEnabled + Description, canary 10 -> 25, override key dropped"
+env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 STAGE_JSON_P2="$(aws apigateway get-stage --region "${REGION}" \
   --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}")"
 
-ACCESS_P2="$(printf '%s' "${STAGE_JSON_P2}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.accessLogSettings?JSON.stringify(j.accessLogSettings):"")})')"
-if [ -n "${ACCESS_P2}" ]; then
-  echo "FAIL: accessLogSettings still present after removal: ${ACCESS_P2}" >&2
+# #7538: before the fix cdkd sent `remove /accessLogSettings`,
+# `replace /clientCertificateId ''`, `replace /tracingEnabled false` and
+# `replace /description ''` here; CloudFormation sends none of them.
+ACCESS_P2="$(stage_field "${STAGE_JSON_P2}" accessLogSettings)"
+if [ "${ACCESS_P2}" != "$(stage_field "${STAGE_JSON}" accessLogSettings)" ]; then
+  echo "FAIL: issue #7538 — accessLogSettings changed by its removal: '${ACCESS_P2}' (CloudFormation keeps it)" >&2
   exit 1
 fi
-echo "    accessLogSettings removed (whole-block remove delivered)"
+echo "    accessLogSettings kept (issue #7538)"
 
-CERT_P2="$(printf '%s' "${STAGE_JSON_P2}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.clientCertificateId||"")})')"
-if [ -n "${CERT_P2}" ]; then
-  echo "FAIL: clientCertificateId still attached after removal: ${CERT_P2}" >&2
+CERT_P2="$(stage_field "${STAGE_JSON_P2}" clientCertificateId)"
+if [ "${CERT_P2}" != "\"${CERT_ID_LIVE}\"" ]; then
+  echo "FAIL: issue #7538 — clientCertificateId '${CERT_P2}' after its removal, expected ${CERT_ID_LIVE} kept (CloudFormation keeps it)" >&2
   exit 1
 fi
-echo "    clientCertificateId detached (scalar clear delivered)"
+echo "    clientCertificateId kept attached (issue #7538)"
+
+if [ "$(stage_field "${STAGE_JSON_P2}" tracingEnabled)" != "true" ] \
+  || [ "$(stage_field "${STAGE_JSON_P2}" description)" != '"cdkd-7538-stage-description"' ]; then
+  echo "FAIL: issue #7538 — tracingEnabled / description reset by their removal: $(stage_field "${STAGE_JSON_P2}" tracingEnabled) / $(stage_field "${STAGE_JSON_P2}" description) (CloudFormation keeps both)" >&2
+  exit 1
+fi
+echo "    tracingEnabled + description kept (issue #7538)"
 
 CANARY_PCT_P2="$(printf '%s' "${STAGE_JSON_P2}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(String((j.canarySettings&&j.canarySettings.percentTraffic)??""))})')"
 if [ "${CANARY_PCT_P2}" != "25" ]; then
@@ -259,9 +305,71 @@ aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
   || { echo "FAIL: issue #7366 — the unnamed stage ${UNNAMED_STAGE} is gone after the redeploy" >&2; exit 1; }
 echo "    unnamed stage kept its generated name across the redeploy"
 
-echo "==> Phase 2: drift read-back (expect no drift)"
+echo "==> Phase 2: drift read-back (expect no drift over the kept values)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after update"
+
+# --- Phase 2c: the whole CanarySetting removed (#7538) -------------------------
+echo "==> Phase 2c: re-deploy removing CanarySetting, flag variable main -> removal"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+STAGE_JSON_P2C="$(aws apigateway get-stage --region "${REGION}" \
+  --rest-api-id "${API_ID}" --stage-name "${STAGE_NAME}")"
+FLAG_P2C="$(stage_field "${STAGE_JSON_P2C}" variables)"
+if [ "${FLAG_P2C}" != '{"flag":"removal"}' ]; then
+  echo "FAIL: the companion change did not land: variables '${FLAG_P2C}', expected flag=removal" >&2
+  exit 1
+fi
+CANARY_P2C="$(stage_field "${STAGE_JSON_P2C}" canarySettings)"
+if [ -z "${CANARY_P2C}" ] || [ "${CANARY_P2C}" != "$(stage_field "${STAGE_JSON_P2}" canarySettings)" ]; then
+  echo "FAIL: issue #7538 — canarySettings changed by its removal: '${CANARY_P2C}' (CloudFormation keeps it)" >&2
+  exit 1
+fi
+echo "    canarySettings kept (issue #7538), companion variable change applied"
+echo "==> Phase 2c: drift read-back (expect no drift)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    drift clean after the canary removal"
+
+# --- Phase 2d: reference and referent removed together (#7538) -----------------
+# Before the detach, the stage kept both references and the certificate's
+# delete failed the deploy ("Cannot delete client certificate ... is
+# referenced in stage"), the deployment's likewise ("Active stages with
+# canary settings pointing to this deployment must be moved or deleted").
+echo "==> Phase 2d: re-deploy removing the unnamed stage's certificate + canary deployment with their references"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+UNNAMED_JSON_P2D="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name "${UNNAMED_STAGE}")"
+UNNAMED_REFS_P2D="$(printf '%s' "${UNNAMED_JSON_P2D}" | jq -c '[(.clientCertificateId // "" | length), (.canarySettings == null)]')"
+if [ "${UNNAMED_REFS_P2D}" != "[0,true]" ]; then
+  echo "FAIL: issue #7538 — the unnamed stage still holds a certificate or canary ([certificate id length, no canary] = ${UNNAMED_REFS_P2D}) after both referents left the stack" >&2
+  exit 1
+fi
+assert_gone "issue #7538 — certificate ${UNNAMED_CERT} still exists after its removal" \
+  aws apigateway get-client-certificate --region "${REGION}" --client-certificate-id "${UNNAMED_CERT}"
+assert_gone "issue #7538 — canary deployment ${UNNAMED_CANARY_DEP} still exists after its removal" \
+  aws apigateway get-deployment --region "${REGION}" --rest-api-id "${API_ID}" --deployment-id "${UNNAMED_CANARY_DEP}"
+echo "    unnamed stage detached; its certificate and canary deployment deleted (issue #7538)"
+
+# --- Phase 2e: the kept certificate's resource removed later (#7538) ----------
+# The stage's template dropped ClientCertificateId in phase 2 and the stage
+# kept it (asserted there). Before the delete-side detach this deploy failed
+# in cleanup: "Cannot delete client certificate ... is referenced in stage".
+echo "==> Phase 2e: re-deploy removing the client certificate the main stage still holds"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true CDKD_TEST_CERT_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+MAIN_CERT_P2E="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
+  --stage-name "${STAGE_NAME}" | jq -r '.clientCertificateId // ""')"
+if [ -n "${MAIN_CERT_P2E}" ]; then
+  echo "FAIL: issue #7538 — stage ${STAGE_NAME} still holds certificate '${MAIN_CERT_P2E}' after the certificate left the stack" >&2
+  exit 1
+fi
+assert_gone "issue #7538 — certificate ${CERT_ID_LIVE} still exists after its removal" \
+  aws apigateway get-client-certificate --region "${REGION}" --client-certificate-id "${CERT_ID_LIVE}"
+echo "    stage ${STAGE_NAME} detached; its kept certificate deleted (issue #7538)"
+echo "==> Phase 2e: drift read-back (expect no drift)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    drift clean after the certificate removal"
 
 # --- Phase 2b: out-of-band change to fields the readback now returns (#6696) --
 # Before #6696 the Method readback never returned ApiKeyRequired and the Stage
@@ -311,7 +419,7 @@ if [ "${API_LEFT}" != "0" ]; then
   exit 1
 fi
 CERT_LEFT="$(aws apigateway get-client-certificates --region "${REGION}" \
-  --query "length(items[?description=='${CERT_DESCRIPTION}'])" --output text)"
+  --query "length(items[?starts_with(description, '${CERT_DESCRIPTION}')])" --output text)"
 if [ "${CERT_LEFT}" != "0" ]; then
   echo "FAIL: client certificate still present after destroy (count=${CERT_LEFT})" >&2
   exit 1
@@ -328,4 +436,4 @@ echo "    REST API, client certificate, and log group all gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — ApiGateway Stage backfilled props: create delivery, unnamed stage generated name (#7366), removal semantics (block remove + scalar clear + per-key remove), drift read-back, and destroy all verified"
+echo "[verify] PASS — ApiGateway Stage backfilled props: create delivery, unnamed stage generated name (#7366), removals CloudFormation keeps (#7538) + per-key remove, drift read-back, and destroy all verified"

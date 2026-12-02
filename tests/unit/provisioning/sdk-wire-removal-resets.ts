@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 235;
+export const MAX_UNMEASURED = 221;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -62,11 +62,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     CloudWatchRoleArn: '#7538',
   },
   'AWS::ApiGateway::Authorizer': {
-    AuthType: UNMEASURED,
-    AuthorizerCredentials: UNMEASURED,
-    AuthorizerResultTtlInSeconds: UNMEASURED,
-    IdentitySource: UNMEASURED,
-    IdentityValidationExpression: UNMEASURED,
     Name: '#7538',
     ProviderARNs: '#7538',
     Type: '#7538',
@@ -77,8 +72,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::ApiGateway::Method': {
     ApiKeyRequired: '#7538',
     AuthorizationScopes: '#7538',
-    AuthorizationType: UNMEASURED,
-    AuthorizerId: UNMEASURED,
+    AuthorizationType: '#7538',
+    AuthorizerId: '#7538',
     Integration: '#7538',
     MethodResponses: '#7538',
     OperationName: '#7538',
@@ -95,15 +90,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::ApiGateway::Stage': {
-    AccessLogSetting: UNMEASURED,
-    CacheClusterEnabled: UNMEASURED,
-    CanarySetting: UNMEASURED,
-    ClientCertificateId: UNMEASURED,
-    Description: UNMEASURED,
-    DocumentationVersion: UNMEASURED,
     MethodSettings: '#7538',
     Tags: '#7538',
-    TracingEnabled: UNMEASURED,
     Variables: '#7538',
   },
   'AWS::ApiGatewayV2::Api': {

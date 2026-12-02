@@ -447,7 +447,10 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
   none(
     'AWS::ApiGateway::Deployment',
     'DeleteDeploymentCommand',
-    perms('apigateway:GET, apigateway:DELETE')
+    perms('apigateway:GET, apigateway:DELETE'),
+    [
+      'on the refusal "Active stages with canary settings pointing to this deployment", detaches a stage of this stack that kept a removed canary on it and deletes once more, where CloudFormation leaves the deployment live (go-to-k/cdkd#7538)',
+    ]
   ),
   none('AWS::ApiGateway::Stage', 'DeleteStageCommand', perms('apigateway:DELETE')),
   none('AWS::ApiGateway::Method', 'DeleteMethodCommand', perms('apigateway:DELETE')),

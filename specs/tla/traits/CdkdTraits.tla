@@ -34,7 +34,7 @@
      replace  delete-first replacement of P, then C updated: old delete one
               call (delete-first.ts:149)                    DelFirstOldBudget
               re-create retried (delete-first.ts:289)       DelFirstNewBudget
-              C update (update-in-place.ts:426)                     UpdBudget
+              C update (update-in-place.ts:427)                     UpdBudget
 
    AWS traits (per run):
      prop   C's create/update fails transiently while P's principal propagates

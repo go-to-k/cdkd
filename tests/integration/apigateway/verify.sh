@@ -34,6 +34,11 @@
 # lists. The authorizer keeps
 # its id and its authorizerUri, as CloudFormation keeps them (A/B, us-east-1).
 #
+# Issue #7538: the CDKD_TEST_REMOVAL redeploy also removes a standalone TOKEN
+# authorizer's AuthType, AuthorizerCredentials, AuthorizerResultTtlInSeconds,
+# IdentitySource and IdentityValidationExpression (and renames it), and
+# asserts all five are kept, as CloudFormation keeps them (A/B, us-east-1).
+#
 # Then destroys and confirms a clean teardown that leaves the account's
 # CloudWatch role set, as CloudFormation's delete does (issue #7322).
 #
@@ -342,6 +347,22 @@ if [ -z "${AUTHORIZER_ID}" ] || [ "${AUTHORIZER_TYPE}" != "REQUEST" ]; then
   echo "FAIL: Authorizer cdkd-request-authorizer is id '${AUTHORIZER_ID}' type '${AUTHORIZER_TYPE}', expected a REQUEST authorizer" >&2
   exit 1
 fi
+# Issue #7538: the TOKEN authorizer whose five optional fields the
+# CDKD_TEST_REMOVAL redeploy removes. Its fields as
+# `<name>|<authType>|<credentials set>|<ttl>|<identitySource>|<validation>`.
+KEEP_AUTHORIZER_ID=$(echo "${AUTHORIZERS}" | jq -r '.items[] | select(.name == "cdkd-keep-authorizer") | .id // empty')
+keep_authorizer() {
+  aws apigateway get-authorizer --rest-api-id "${API_ID}" --authorizer-id "${KEEP_AUTHORIZER_ID}" \
+    --region "${REGION}" --output json \
+    | jq -r '"\(.name)|\(.authType)|\(.authorizerCredentials != null and .authorizerCredentials != "")|\(.authorizerResultTtlInSeconds)|\(.identitySource)|\(.identityValidationExpression)"'
+}
+KEEP_FIELDS="custom-7538|true|120|method.request.header.X-Cdkd-Token|^cdkd-.*$"
+if [ -z "${KEEP_AUTHORIZER_ID}" ] || [ "$(keep_authorizer)" != "cdkd-keep-authorizer|${KEEP_FIELDS}" ]; then
+  echo "FAIL: Authorizer cdkd-keep-authorizer (id '${KEEP_AUTHORIZER_ID}') is '$(keep_authorizer 2>&1)', expected 'cdkd-keep-authorizer|${KEEP_FIELDS}' (issue #7538 baseline)" >&2
+  exit 1
+fi
+echo "    OK: Authorizer cdkd-keep-authorizer carries its five optional fields (issue #7538 baseline)"
+
 # Ids of the API's deployments carrying the given description, one per line.
 deployments_described() { # usage: deployments_described <description>
   aws apigateway get-deployments --rest-api-id "${API_ID}" --region "${REGION}" \
@@ -476,6 +497,15 @@ if [ "${DESCRIBED_AFTER}" != "cdkd-5391-v2" ]; then
   exit 1
 fi
 echo "    OK: deployment ${DESCRIBED_DEPLOYMENT_ID} description updated in place to 'cdkd-5391-v2' (issue #5391)"
+
+# --- Phase 1b (issue #7538): the five removed authorizer fields are KEPT, as
+# CloudFormation keeps them; the rename proves the update ran.
+KEEP_AFTER=$(keep_authorizer)
+if [ "${KEEP_AFTER}" != "cdkd-keep-authorizer-renamed|${KEEP_FIELDS}" ]; then
+  echo "FAIL: Authorizer ${KEEP_AUTHORIZER_ID} is '${KEEP_AFTER}' after the removal redeploy, expected 'cdkd-keep-authorizer-renamed|${KEEP_FIELDS}' (renamed, the five removed fields kept as CloudFormation keeps them; issue #7538)" >&2
+  exit 1
+fi
+echo "    OK: Authorizer ${KEEP_AUTHORIZER_ID} renamed, its five removed fields kept (issue #7538)"
 
 # --- Phase 1b (issue #5408): TOKEN -> COGNITO_USER_POOLS on pool A, in place.
 # Pre-fix, cdkd sent `replace /providerARNs`, which API Gateway refuses, and

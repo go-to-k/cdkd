@@ -108,6 +108,12 @@ export interface StackRecordsView {
    */
   readonly retainedLeaving?: (logicalId: string) => boolean;
   /**
+   * go-to-k/cdkd#7538: the records this deploy DELETES as template removals
+   * (a retained one excluded), as they stood before it ran. Only a deploy has
+   * any.
+   */
+  readonly removing?: () => Iterable<readonly [string, ResourceState]>;
+  /**
    * go-to-k/cdkd#7395: point `logicalId`'s record at `physicalId` (and the
    * `attributes` spelling it), after a delete moved the AWS object that
    * surviving record holds to an id AWS minted (a rollback's
@@ -120,6 +126,13 @@ export interface StackRecordsView {
     physicalId: string,
     attributes: Readonly<Record<string, unknown>>
   ) => boolean;
+  /**
+   * go-to-k/cdkd#7538: drop `key` from `logicalId`'s recorded
+   * `observedProperties`, after a delete detached the value AWS held there (a
+   * stage's kept client certificate). `false` when the record is not in the
+   * bag. Only a view over a bag the caller saves has it.
+   */
+  readonly recordObservedDropped?: (logicalId: string, key: string) => boolean;
 }
 
 /** {@link StackRecordsView.recordMovedId} over `records`. */
@@ -134,6 +147,20 @@ function movedIdWriter(
       physicalId,
       attributes: { ...record.attributes, ...attributes },
     };
+    return true;
+  };
+}
+
+/** {@link StackRecordsView.recordObservedDropped} over `records`. */
+function observedDropper(
+  records: Record<string, ResourceState>
+): NonNullable<StackRecordsView['recordObservedDropped']> {
+  return (logicalId, key) => {
+    if (!Object.hasOwn(records, logicalId)) return false;
+    const record = records[logicalId]!;
+    if (record.observedProperties === undefined) return true;
+    const { [key]: _dropped, ...rest } = record.observedProperties;
+    records[logicalId] = { ...record, observedProperties: rest };
     return true;
   };
 }
@@ -253,11 +280,16 @@ export function deployStackRecordsView(
     // SAME bag, and must not inherit the deploy's matches (it re-reads).
     runKey: {},
     recordMovedId: movedIdWriter(records),
+    recordObservedDropped: observedDropper(records),
     live: settled,
     retainedLeaving: (lid) =>
       deleting.has(lid) &&
       Object.hasOwn(before, lid) &&
       shouldRetainResource(before[lid]!.deletionPolicy),
+    removing: () =>
+      Object.entries(before).filter(
+        ([lid, record]) => deleting.has(lid) && !shouldRetainResource(record.deletionPolicy)
+      ),
     survivors: () => [
       ...settled().filter(([lid]) => !deleting.has(lid)),
       ...Object.entries(before).filter(
@@ -308,6 +340,7 @@ export function replayStackRecordsView(
   return {
     runKey: records,
     recordMovedId: movedIdWriter(records),
+    recordObservedDropped: observedDropper(records),
     live: () => Object.entries(records),
     survivors: () => [
       ...Object.entries(records),

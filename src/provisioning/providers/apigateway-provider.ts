@@ -54,6 +54,7 @@ import {
   getDeploymentAttribute,
 } from './apigateway/resource-deployment.js';
 import { createStage, updateStage, deleteStage, getStageAttribute } from './apigateway/stage.js';
+import type { KeepMode } from './apigateway/removal-restore.js';
 import {
   createMethod,
   priorAttemptLeftMethod,
@@ -350,7 +351,8 @@ export class ApiGatewayProvider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
-    log: MaskedLogSinks
+    log: MaskedLogSinks,
+    keep?: KeepMode
   ): Promise<ResourceUpdateResult> {
     return updateAuthorizer.call(
       this,
@@ -359,7 +361,8 @@ export class ApiGatewayProvider implements ResourceProvider {
       resourceType,
       properties,
       previousProperties,
-      log
+      log,
+      keep
     );
   }
 
@@ -482,7 +485,8 @@ export class ApiGatewayProvider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
-    log: MaskedLogSinks
+    log: MaskedLogSinks,
+    keep?: KeepMode
   ): Promise<ResourceUpdateResult> {
     return updateStage.call(
       this,
@@ -491,7 +495,8 @@ export class ApiGatewayProvider implements ResourceProvider {
       resourceType,
       properties,
       previousProperties,
-      log
+      log,
+      keep
     );
   }
 

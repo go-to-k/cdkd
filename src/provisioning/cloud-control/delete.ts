@@ -53,6 +53,7 @@ import {
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { CloudControlOperationFailedError } from './shared.js';
+import { clientCertificateRefusal } from './apigw-stage-referent.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { getAccountInfo } from '../../deployment/intrinsic-function-resolver.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -601,6 +602,7 @@ export async function deleteThroughCloudControl(
   let ipamReleaseWaitStartedAt: number | undefined;
   let ipamReleased = false;
   let ipamRechecks = 0;
+  let stageDetached = false;
   for (let attempt = 1; ; attempt++) {
     try {
       // Issue #3455: an EBS volume is deleted with EC2 `DeleteVolume`, never
@@ -792,11 +794,30 @@ export async function deleteThroughCloudControl(
           continue;
         }
       }
+      // go-to-k/cdkd#7538: a stage of this stack still holding the
+      // certificate as a kept removal is detached, then the delete re-sent.
+      const stageRefusal =
+        resourceType === 'AWS::ApiGateway::ClientCertificate'
+          ? await clientCertificateRefusal(
+              error,
+              physicalId,
+              this.cloudControlClient,
+              stageDetached,
+              this.logger
+            )
+          : undefined;
+      if (stageRefusal === 'retry') {
+        stageDetached = true;
+        continue;
+      }
       // Issue #5225: what this arm kept must not be dropped one level up by
       // the engine's or the destroy runner's substring classifiers.
       try {
         this.handleError(error, 'DELETE', resourceType, logicalId, physicalId);
       } catch (wrapped) {
+        if (stageRefusal !== undefined && wrapped instanceof Error) {
+          wrapped.message += ` ${stageRefusal.remedy}`;
+        }
         throw markNotGoneOnNeedle(wrapped);
       }
     }

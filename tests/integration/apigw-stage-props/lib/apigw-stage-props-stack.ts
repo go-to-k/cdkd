@@ -22,18 +22,35 @@ import type { Construct } from 'constructs';
  * - Phase 1: AccessLogSetting (post-create UpdateStage patch delivery),
  *   CanarySetting (PercentTraffic + DeploymentId + StageVariableOverrides +
  *   UseStageCache), ClientCertificateId (post-create patch).
- * - Phase 2 (CDKD_TEST_UPDATE=true): AccessLogSetting REMOVED (whole-block
- *   `remove /accessLogSettings`), ClientCertificateId REMOVED (scalar clear
- *   `replace /clientCertificateId ''`), CanarySetting kept with
- *   PercentTraffic changed 10 -> 25 and the StageVariableOverrides key
- *   dropped (per-key `remove /canarySettings/stageVariableOverrides/flag`)
- *   — the #1160 absent-field-removal semantics, live.
+ * - Phase 1 also sets TracingEnabled and Description.
+ * - Phase 2 (CDKD_TEST_UPDATE=true): AccessLogSetting, ClientCertificateId,
+ *   TracingEnabled and Description REMOVED. CloudFormation keeps all four
+ *   (go-to-k/cdkd#7538, real A/B), so cdkd sends nothing for them. The
+ *   companion change: CanarySetting kept with PercentTraffic 10 -> 25 and
+ *   the StageVariableOverrides key dropped (per-key
+ *   `remove /canarySettings/stageVariableOverrides/flag`).
+ * - Phase 2c (CDKD_TEST_REMOVAL=true, with CDKD_TEST_UPDATE): CanarySetting
+ *   REMOVED as a whole, which CloudFormation keeps too (#7538); the
+ *   companion change moves the `flag` stage variable main -> removal.
  *
  * CacheClusterEnabled / CacheClusterSize are NOT exercised live: a stage
  * cache cluster takes ~20-30 minutes to provision and bills per hour; the
  * wire shape is pinned by unit tests (see the PR body's recorded decision).
  * DocumentationVersion needs a DocumentationPart/Version resource pair and
  * stays unit-only for the same fixture-scope reason.
+ *
+ * - Phase 2d (CDKD_TEST_REFERENT_REMOVAL=true, with the two above):
+ *   `UnnamedStage` drops its ClientCertificateId AND the certificate
+ *   resource, and its CanarySetting AND the canary's own Deployment, in ONE
+ *   deploy. API Gateway refuses to delete a certificate or deployment a stage
+ *   still references, so cdkd detaches both before the deletes
+ *   (go-to-k/cdkd#7538; CloudFormation leaves both live outside the stack).
+ *
+ * - Phase 2e (CDKD_TEST_CERT_REMOVAL=true, with all of the above): the
+ *   `ClientCert` resource leaves the stack while the stage still holds it
+ *   (its reference was removed, and kept, in phase 2). The certificate's
+ *   delete is refused while the stage references it; cdkd detaches the stage
+ *   and deletes again (go-to-k/cdkd#7538).
  *
  * go-to-k/cdkd#7366: a second stage, `UnnamedStage`, declares no StageName.
  * CloudFormation generates one; cdkd refused the create before the fix.
@@ -43,6 +60,9 @@ export class ApigwStagePropsStack extends cdk.Stack {
     super(scope, id, props);
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
+    const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
+    const referentsGone = isRemoval && process.env.CDKD_TEST_REFERENT_REMOVAL === 'true';
+    const certGone = referentsGone && process.env.CDKD_TEST_CERT_REMOVAL === 'true';
 
     const api = new apigateway.CfnRestApi(this, 'Api', {
       name: 'cdkd-stage-props-api',
@@ -66,7 +86,11 @@ export class ApigwStagePropsStack extends cdk.Stack {
     });
     deployment.addDependency(method);
 
-    const clientCert = new apigateway.CfnClientCertificate(this, 'ClientCert', {
+    // Phase 2e (go-to-k/cdkd#7538): the certificate the stage still holds,
+    // kept since phase 2 removed the reference, leaves the stack.
+    const clientCert = certGone
+      ? undefined
+      : new apigateway.CfnClientCertificate(this, 'ClientCert', {
       description: 'cdkd-stage-props-cert',
     });
 
@@ -106,17 +130,21 @@ export class ApigwStagePropsStack extends cdk.Stack {
       restApiId: api.ref,
       stageName: 'live',
       deploymentId: deployment.ref,
-      variables: { flag: 'main' },
+      variables: { flag: isRemoval ? 'removal' : 'main' },
       // go-to-k/cdkd#6696: a declared tag, so verify.sh can change it out of
       // band and expect Tags drift (an undeclared, empty-captured key is not
       // compared by design).
       tags: [{ key: 'cdkdIntegStage', value: 'original' }],
-      canarySetting: {
-        percentTraffic: isUpdate ? 25 : 10,
-        deploymentId: deployment.ref,
-        useStageCache: false,
-        ...(isUpdate ? {} : { stageVariableOverrides: { flag: 'canary' } }),
-      },
+      ...(isRemoval
+        ? {}
+        : {
+            canarySetting: {
+              percentTraffic: isUpdate ? 25 : 10,
+              deploymentId: deployment.ref,
+              useStageCache: false,
+              ...(isUpdate ? {} : { stageVariableOverrides: { flag: 'canary' } }),
+            },
+          }),
       ...(isUpdate
         ? {}
         : {
@@ -124,17 +152,41 @@ export class ApigwStagePropsStack extends cdk.Stack {
               destinationArn: accessLogArn,
               format: '{"requestId":"$context.requestId","status":"$context.status"}',
             },
-            clientCertificateId: clientCert.ref,
+            clientCertificateId: clientCert!.ref,
+            tracingEnabled: true,
+            description: 'cdkd-7538-stage-description',
           }),
     });
     stage.addDependency(logGroup);
     stage.addDependency(account);
+    // #7538: the removed ClientCertificateId stays attached, so the stage
+    // must go before the certificate on destroy (no Ref orders it any more).
+    if (clientCert) stage.addDependency(clientCert);
 
     // go-to-k/cdkd#7366: a stage WITHOUT a name, on the same deployment.
+    // go-to-k/cdkd#7538: the unnamed stage's own certificate and canary
+    // deployment, both removed WITH the stage's reference in phase 2d.
+    const unnamedCert = referentsGone
+      ? undefined
+      : new apigateway.CfnClientCertificate(this, 'UnnamedStageCert', {
+          description: 'cdkd-stage-props-cert-2',
+        });
+    let canaryDeployment: apigateway.CfnDeployment | undefined;
+    if (!referentsGone) {
+      canaryDeployment = new apigateway.CfnDeployment(this, 'CanaryDeployment', {
+        restApiId: api.ref,
+        description: 'cdkd-7538-canary',
+      });
+      canaryDeployment.addDependency(method);
+    }
     const unnamedStage = new apigateway.CfnStage(this, 'UnnamedStage', {
       restApiId: api.ref,
       deploymentId: deployment.ref,
       description: 'cdkd #7366: no stage name declared',
+      ...(unnamedCert && { clientCertificateId: unnamedCert.ref }),
+      ...(canaryDeployment && {
+        canarySetting: { percentTraffic: 5, deploymentId: canaryDeployment.ref },
+      }),
     });
 
     new cdk.CfnOutput(this, 'RestApiId', { value: api.ref });

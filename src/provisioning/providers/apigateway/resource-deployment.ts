@@ -10,6 +10,11 @@ import {
 } from '@aws-sdk/client-api-gateway';
 import type { CreateDeploymentCommandOutput } from '@aws-sdk/client-api-gateway';
 import { safeStringify } from '../../../utils/aws-failure-text.js';
+import {
+  detachStackStages,
+  stageReferenceRefusal,
+  stageReferenceRemedy,
+} from './stage-referent-detach.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { stringifyValue } from '../../../utils/stringify.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
@@ -487,13 +492,33 @@ export async function deleteDeployment(
     );
   }
 
-  try {
-    await this.apiGatewayClient.send(
-      new DeleteDeploymentCommand({
-        restApiId,
-        deploymentId: physicalId,
-      })
+  const send = () =>
+    this.apiGatewayClient.send(
+      new DeleteDeploymentCommand({ restApiId, deploymentId: physicalId })
     );
+  const referent = { kind: 'canary', id: physicalId, restApiId } as const;
+  let remedy: string | undefined;
+  try {
+    try {
+      await send();
+    } catch (error) {
+      // go-to-k/cdkd#7538: a stage of this stack still holding this deployment
+      // as a kept canary is detached, then the delete re-sent once.
+      const refusal = stageReferenceRefusal(error, 'canary');
+      if (refusal === undefined) throw error;
+      remedy = stageReferenceRemedy(referent, refusal);
+      // A failing detach leaves the original refusal to be reported.
+      const detached = await detachStackStages(this.apiGatewayClient, referent, this.logger).catch(
+        () => {
+          this.logger.warn(
+            `Could not detach the canary deployment's stage before deleting it; see the delete error.`
+          );
+          return 0;
+        }
+      );
+      if (detached === 0) throw error;
+      await send();
+    }
 
     this.logger.debug(`Successfully deleted API Gateway Deployment ${logicalId}`);
   } catch (error) {
@@ -510,7 +535,8 @@ export async function deleteDeployment(
       error,
       (text) =>
         new ProvisioningError(
-          `Failed to delete API Gateway Deployment ${logicalId}: ${text}`,
+          `Failed to delete API Gateway Deployment ${logicalId}: ${text}` +
+            (remedy !== undefined && stageReferenceRefusal(error, 'canary') ? ` ${remedy}` : ''),
           resourceType,
           logicalId,
           physicalId,

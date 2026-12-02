@@ -287,6 +287,7 @@ gates:
       - "src/deployment/rollback-executor/replay-revert.ts"
       - "src/deployment/unsettled-convergence.ts"
       - "src/provisioning/created-resource-sink.ts"
+      - "src/provisioning/providers/apigateway/removal-restore.ts"
       - "src/provisioning/providers/create-token-ledger.ts"
       - "src/provisioning/providers/ec2-vpc-endpoint-provider.ts"
       - "src/provisioning/providers/ec2-vpc-endpoint/private-dns-restore.ts"

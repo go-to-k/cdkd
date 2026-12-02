@@ -1,0 +1,218 @@
+/**
+ * go-to-k/cdkd#7538: a stage keeps a removed client certificate / canary as
+ * CloudFormation does; when a LATER deploy removes the certificate or the
+ * canary's deployment, the delete API Gateway refuses detaches the stack's
+ * holding stage and retries once. A stage outside the stack is never touched.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { BadRequestException, NotFoundException } from '@aws-sdk/client-api-gateway';
+
+const mockSend = vi.fn();
+const warn = vi.fn();
+let apiGatewayRegion = 'us-east-1';
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    apiGateway: { send: mockSend, config: { region: () => Promise.resolve(apiGatewayRegion) } },
+  }),
+}));
+
+vi.mock('@aws-sdk/client-api-gateway', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-api-gateway')>()),
+  APIGatewayClient: vi.fn(() => ({
+    send: (command: unknown) => mockSend(command),
+    config: { retryStrategy: () => Promise.resolve(undefined) },
+  })),
+}));
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const childLogger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: (...args: unknown[]) => warn(...args),
+    error: vi.fn(),
+    child: vi.fn(function (this: unknown) {
+      return this;
+    }),
+  };
+  return {
+    getLogger: () => ({ child: () => childLogger, debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  };
+});
+
+import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
+import {
+  stackStagesHolding,
+  stageReferenceRefusal,
+} from '../../../src/provisioning/providers/apigateway/stage-referent-detach.js';
+import { clientCertificateRefusal } from '../../../src/provisioning/cloud-control/apigw-stage-referent.js';
+import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
+import {
+  deployStackRecordsView,
+  withStackRecords,
+} from '../../../src/deployment/stack-records-scope.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const CERT_TEXT =
+  "Cannot delete client certificate. Certificate ID 'cert-1', is referenced in stage live. (Service: ApiGateway, Status Code: 400, Request ID: x) (SDK Attempt Count: 1)";
+const CANARY_TEXT =
+  'Active stages with canary settings pointing to this deployment must be moved or deleted';
+
+const stage = (
+  physicalId: string,
+  properties: Record<string, unknown>,
+  observed: Record<string, unknown>
+): ResourceState =>
+  ({
+    resourceType: 'AWS::ApiGateway::Stage',
+    physicalId,
+    properties: { RestApiId: 'api-1', DeploymentId: 'dep-1', ...properties },
+    observedProperties: { RestApiId: 'api-1', ...observed },
+  }) as ResourceState;
+
+const bag = (records: Record<string, ResourceState>) => ({
+  records,
+  view: deployStackRecordsView(records, { ...records }, new Set()),
+});
+
+const sentNames = () =>
+  mockSend.mock.calls.map(([c]) => (c as { constructor: { name: string } }).constructor.name);
+
+describe('stage referent detach (go-to-k/cdkd#7538)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiGatewayRegion = 'us-east-1';
+  });
+
+  it('reads the certificate refusal (naming the stage) and the canary refusal, nothing else', () => {
+    expect(stageReferenceRefusal(new Error(CERT_TEXT), 'certificate')).toEqual({ stageName: 'live' });
+    expect(stageReferenceRefusal(new Error(CANARY_TEXT), 'canary')).toEqual({});
+    expect(stageReferenceRefusal(new Error(CANARY_TEXT), 'certificate')).toBeUndefined();
+    expect(stageReferenceRefusal(new Error('Too Many Requests'), 'canary')).toBeUndefined();
+  });
+
+  it('holds only stages of this stack that keep the reference as an undeclared observed value', () => {
+    const { view } = bag({
+      Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }),
+      Declared: stage('s2', { ClientCertificateId: 'cert-1' }, { ClientCertificateId: 'cert-1' }),
+      Other: stage('s3', {}, { ClientCertificateId: 'cert-2' }),
+      Canary: stage('s4', {}, { CanarySetting: { DeploymentId: 'dep-2' } }),
+      OtherApi: {
+        ...stage('s5', {}, { CanarySetting: { DeploymentId: 'dep-2' } }),
+        properties: { RestApiId: 'api-2' },
+      } as ResourceState,
+    });
+    withStackRecords(view, () => {
+      expect(stackStagesHolding({ kind: 'certificate', id: 'cert-1' }).map((s) => s.logicalId)).toEqual(['Kept']);
+      expect(
+        stackStagesHolding({ kind: 'canary', id: 'dep-2', restApiId: 'api-1' }).map((s) => s.logicalId)
+      ).toEqual(['Canary']);
+    });
+    expect(stackStagesHolding({ kind: 'certificate', id: 'cert-1' })).toEqual([]);
+  });
+
+  describe('client certificate (Cloud Control delete)', () => {
+    const ccClient = { config: { region: () => Promise.resolve('us-east-1') } };
+    const refused = () =>
+      new CloudControlOperationFailedError(CERT_TEXT, 'AWS::ApiGateway::ClientCertificate', 'Cert', 'cert-1', 'InvalidRequest', 'DELETE');
+
+    it('detaches the holding stage, drops its observed value, and asks for a retry', async () => {
+      const { records, view } = bag({ Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }) });
+      mockSend.mockResolvedValueOnce({});
+      const outcome = await withStackRecords(view, () =>
+        clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn })
+      );
+      expect(outcome).toBe('retry');
+      expect(mockSend.mock.calls[0]?.[0]).toMatchObject({
+        input: {
+          restApiId: 'api-1',
+          stageName: 'live',
+          patchOperations: [{ op: 'replace', path: '/clientCertificateId', value: '' }],
+        },
+      });
+      expect(records['Kept']!.observedProperties).not.toHaveProperty('ClientCertificateId');
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('a stage already gone still allows the retry, its record left as it is', async () => {
+      const { records, view } = bag({ Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }) });
+      mockSend.mockRejectedValueOnce(new NotFoundException({ message: 'gone', $metadata: {} }));
+      expect(
+        await withStackRecords(view, () => clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn }))
+      ).toBe('retry');
+      expect(records['Kept']!.observedProperties).toHaveProperty('ClientCertificateId', 'cert-1');
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('a stage outside the stack, a second refusal, or a region mismatch keeps the refusal with the remedy', async () => {
+      const { view } = bag({ Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }) });
+      const outside = await withStackRecords(bag({}).view, () =>
+        clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn })
+      );
+      expect(outside).toEqual({ remedy: expect.stringContaining('stage live still references it') });
+      expect(
+        await withStackRecords(view, () => clientCertificateRefusal(refused(), 'cert-1', ccClient, true, { warn }))
+      ).toEqual({ remedy: expect.any(String) });
+      apiGatewayRegion = 'eu-west-1';
+      expect(
+        await withStackRecords(view, () => clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn }))
+      ).toEqual({ remedy: expect.any(String) });
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('a failing detach keeps the refusal, with the remedy', async () => {
+      const { view } = bag({ Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }) });
+      mockSend.mockRejectedValueOnce(new BadRequestException({ message: 'Too Many Requests', $metadata: {} }));
+      expect(
+        await withStackRecords(view, () => clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn }))
+      ).toEqual({ remedy: expect.any(String) });
+    });
+
+    it('ignores any other failure', async () => {
+      const other = new CloudControlOperationFailedError('Throttling', 'T', 'L', 'p', 'Throttling', 'DELETE');
+      expect(await clientCertificateRefusal(other, 'cert-1', ccClient, false, { warn })).toBeUndefined();
+      expect(await clientCertificateRefusal(new Error(CERT_TEXT), 'cert-1', ccClient, false, { warn })).toBeUndefined();
+    });
+  });
+
+  describe('canary deployment (SDK delete)', () => {
+    const refused = () => new BadRequestException({ message: CANARY_TEXT, $metadata: {} });
+
+    it('detaches the holding stage and deletes again', async () => {
+      const { records, view } = bag({
+        Canary: stage('live', {}, { CanarySetting: { DeploymentId: 'dep-2', PercentTraffic: 10 } }),
+      });
+      mockSend.mockRejectedValueOnce(refused()).mockResolvedValueOnce({}).mockResolvedValueOnce({});
+      await withStackRecords(view, () =>
+        new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' })
+      );
+      expect(sentNames()).toEqual(['DeleteDeploymentCommand', 'UpdateStageCommand', 'DeleteDeploymentCommand']);
+      expect(mockSend.mock.calls[1]?.[0]).toMatchObject({
+        input: { patchOperations: [{ op: 'remove', path: '/canarySettings' }] },
+      });
+      expect(records['Canary']!.observedProperties).not.toHaveProperty('CanarySetting');
+    });
+
+    it('a failing detach rethrows the original refusal with the remedy', async () => {
+      const { view } = bag({
+        Canary: stage('live', {}, { CanarySetting: { DeploymentId: 'dep-2' } }),
+      });
+      mockSend.mockRejectedValueOnce(refused()).mockRejectedValueOnce(new Error('throttled'));
+      await expect(
+        withStackRecords(view, () =>
+          new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' })
+        )
+      ).rejects.toThrow(/BadRequestException.*a stage with a canary still references it/);
+    });
+
+    it('with no holding stage of this stack, fails naming the remedy', async () => {
+      mockSend.mockRejectedValueOnce(refused());
+      await expect(
+        withStackRecords(bag({}).view, () =>
+          new ApiGatewayProvider().delete('CanaryDep', 'dep-2', 'AWS::ApiGateway::Deployment', { RestApiId: 'api-1' })
+        )
+      ).rejects.toThrow(/a stage with a canary still references it.*op=remove,path=\/canarySettings/);
+      expect(sentNames()).toEqual(['DeleteDeploymentCommand']);
+    });
+  });
+});
