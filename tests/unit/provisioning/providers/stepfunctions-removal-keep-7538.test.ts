@@ -87,6 +87,8 @@ const ROWS: Row[] = [
     unusable: [
       {},
       { Type: 'NOPE' },
+      { Type: 'NOPE', KmsKeyId: KEY },
+      { Type: 'CUSTOMER_MANAGED_KMS_KEY', KmsKeyId: '' },
       { Type: 'CUSTOMER_MANAGED_KMS_KEY' },
       { Type: 'CUSTOMER_MANAGED_KMS_KEY', KmsKeyId: '***' },
       'AWS_OWNED_KEY',
@@ -109,6 +111,9 @@ const ROWS: Row[] = [
     unusable: [
       {},
       { Level: 'LOUD' },
+      { Level: 'LOUD', Destinations: [{ CloudWatchLogsLogGroup: { LogGroupArn: LOG_ARN } }] },
+      { Level: 'ALL', Destinations: { CloudWatchLogsLogGroup: { LogGroupArn: LOG_ARN } } },
+      { Level: 'ALL', Destinations: [{ CloudWatchLogsLogGroup: { LogGroupArn: '' } }] },
       { Level: 'ALL' },
       { Level: 'ALL', Destinations: [{}] },
       { Level: 'OFF', IncludeExecutionData: 'yes' },
@@ -239,6 +244,46 @@ describe('Step Functions config removal keeps the live value (go-to-k/cdkd#7538)
     });
   });
 
+  it('an observed level with no IncludeExecutionData restores it as false', async () => {
+    const input = await run(
+      { ...BASE },
+      { ...BASE, LoggingConfiguration: { Level: 'OFF' } },
+      {
+        replayingState: true,
+        restoredObservedProperties: {
+          LoggingConfiguration: {
+            Level: 'ERROR',
+            Destinations: [{ CloudWatchLogsLogGroup: { LogGroupArn: LOG_ARN } }],
+          },
+        },
+      }
+    );
+    expect(input['loggingConfiguration']).toEqual({
+      level: 'ERROR',
+      includeExecutionData: false,
+      destinations: [{ cloudWatchLogsLogGroup: { logGroupArn: LOG_ARN } }],
+    });
+  });
+
+  it('a failed record holding only the readCurrentState placeholders declared nothing to put back', async () => {
+    const input = await run(
+      { ...BASE },
+      { ...BASE, EncryptionConfiguration: {}, LoggingConfiguration: {}, TracingConfiguration: {} },
+      {
+        replayingState: true,
+        restoredObservedProperties: {
+          EncryptionConfiguration: { Type: 'AWS_OWNED_KEY' },
+          LoggingConfiguration: { Level: 'OFF' },
+          TracingConfiguration: { Enabled: false },
+        },
+      }
+    );
+    expect(input['encryptionConfiguration']).toBeUndefined();
+    expect(input['loggingConfiguration']).toBeUndefined();
+    expect(input['tracingConfiguration']).toBeUndefined();
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
   it('an observed AWS-owned key restores AWS_OWNED_KEY', async () => {
     const input = await run(
       { ...BASE },
@@ -249,6 +294,66 @@ describe('Step Functions config removal keeps the live value (go-to-k/cdkd#7538)
       }
     );
     expect(input['encryptionConfiguration']).toEqual({ type: 'AWS_OWNED_KEY' });
+  });
+
+  describe('a restored value AWS refuses (its log group or key went with the restored deploy)', () => {
+    const refusal = (name: string): Error => Object.assign(new Error('refused'), { name });
+    const failedDeclared = {
+      ...BASE,
+      LoggingConfiguration: {
+        Level: 'ERROR',
+        Destinations: [{ CloudWatchLogsLogGroup: { LogGroupArn: LOG_ARN } }],
+      },
+    };
+    const snapshot: UpdateContext = {
+      replayingState: true,
+      restoredObservedProperties: {
+        LoggingConfiguration: {
+          Level: 'ALL',
+          Destinations: [{ CloudWatchLogsLogGroup: { LogGroupArn: `${LOG_ARN}gone` } }],
+        },
+      },
+    };
+
+    it('sends the revert once more without the restored config, and warns', async () => {
+      let calls = 0;
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof DescribeStateMachineCommand) return { name: 'sm', revisionId: 'r' };
+        if (cmd instanceof UpdateStateMachineCommand && calls++ === 0) {
+          throw refusal('InvalidLoggingConfiguration');
+        }
+        return {};
+      });
+      await provider.update('SM', ARN, TYPE, { ...BASE }, failedDeclared, snapshot);
+      const inputs = updateInputs();
+      expect(inputs).toHaveLength(2);
+      expect(inputs[0]!['loggingConfiguration']).toBeDefined();
+      expect(inputs[1]!['loggingConfiguration']).toBeUndefined();
+      expect(inputs[1]!['definition']).toBe(BASE.DefinitionString);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('AWS refused the pre-deploy LoggingConfiguration'));
+    });
+
+    it('a declared config is never dropped: the refusal stands', async () => {
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof UpdateStateMachineCommand) throw refusal('InvalidLoggingConfiguration');
+        return {};
+      });
+      await expect(
+        provider.update('SM', ARN, TYPE, { ...failedDeclared }, { ...BASE }, snapshot)
+      ).rejects.toThrow(/Failed to update/);
+      expect(updateInputs()).toHaveLength(1);
+    });
+
+    it('a refusal no restored value can cause stands on a revert', async () => {
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof UpdateStateMachineCommand) throw refusal('AccessDeniedException');
+        return {};
+      });
+      await expect(
+        provider.update('SM', ARN, TYPE, { ...BASE }, failedDeclared, snapshot)
+      ).rejects.toThrow(/Failed to update/);
+      expect(updateInputs()).toHaveLength(1);
+    });
   });
 
   it('the observed snapshot is never read off a revert: a plain deploy ignores it', async () => {

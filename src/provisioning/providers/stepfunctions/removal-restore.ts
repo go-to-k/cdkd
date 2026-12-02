@@ -151,3 +151,55 @@ function restorableTracing(observed: unknown): TracingConfiguration | undefined 
   const enabled = asRecord(observed)?.['Enabled'];
   return typeof enabled === 'boolean' ? { enabled } : undefined;
 }
+
+/** The refusals a restored value can draw when it names something gone or unusable. */
+const RESTORE_REFUSALS: ReadonlySet<string> = new Set([
+  'InvalidLoggingConfiguration',
+  'InvalidEncryptionConfiguration',
+  'KmsAccessDeniedException',
+  'KmsInvalidStateException',
+  'ValidationException',
+]);
+
+const SDK_KEYS: Record<
+  ConfigKey,
+  'encryptionConfiguration' | 'loggingConfiguration' | 'tracingConfiguration'
+> = {
+  EncryptionConfiguration: 'encryptionConfiguration',
+  LoggingConfiguration: 'loggingConfiguration',
+  TracingConfiguration: 'tracingConfiguration',
+};
+
+/**
+ * After AWS refused a revert's `UpdateStateMachine`: the same configs minus
+ * those restored from the snapshot (not declared by the desired bag), to send
+ * once more, or `undefined` to rethrow — not a revert, nothing restored, or a
+ * refusal a restored value cannot cause. A snapshot can name a log group or a
+ * key that the restored record's own deploy removed (the removal kept the
+ * config live, as CloudFormation does), so the revert keeps the live value
+ * for those, with the same warning as having no snapshot.
+ */
+export function withoutRestored<T extends Partial<Record<(typeof SDK_KEYS)[ConfigKey], unknown>>>(
+  sent: T,
+  properties: Readonly<Record<string, unknown>>,
+  error: unknown,
+  replay: { warn: (message: string) => void; stateMachineArn: string } | undefined
+): T | undefined {
+  if (replay === undefined) return undefined;
+  const name = error instanceof Error ? error.name : undefined;
+  if (name === undefined || !RESTORE_REFUSALS.has(name)) return undefined;
+  const restored = (Object.keys(SDK_KEYS) as ConfigKey[]).filter(
+    (key) => sent[SDK_KEYS[key]] !== undefined && MAPPERS[key](properties[key]) === undefined
+  );
+  if (restored.length === 0) return undefined;
+  const kept = { ...sent };
+  for (const key of restored) {
+    delete kept[SDK_KEYS[key]];
+    replay.warn(
+      `Step Functions state machine ${replay.stateMachineArn}: AWS refused the pre-deploy ${key} ` +
+        `cdkd recorded (${name}), so the live ${key} the failed deploy applied stays. ` +
+        `Declare ${key} to set it.`
+    );
+  }
+  return kept;
+}

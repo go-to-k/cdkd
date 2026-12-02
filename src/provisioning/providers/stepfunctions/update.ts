@@ -14,7 +14,7 @@ import { assertRegionMatch } from '../../region-check.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { stateMachineRevisionId } from './shared.js';
-import { configToSend } from './removal-restore.js';
+import { configToSend, withoutRestored } from './removal-restore.js';
 
 /**
  * Update a Step Functions state machine
@@ -87,16 +87,26 @@ export async function update(
       replay
     );
 
-    await this.getClient().send(
-      new UpdateStateMachineCommand({
-        stateMachineArn: physicalId,
-        definition: definitionString,
-        roleArn: properties['RoleArn'] as string | undefined,
-        loggingConfiguration,
-        tracingConfiguration,
-        encryptionConfiguration,
-      })
-    );
+    const configs = { encryptionConfiguration, loggingConfiguration, tracingConfiguration };
+    const send = (sent: Partial<typeof configs>): Promise<unknown> =>
+      this.getClient().send(
+        new UpdateStateMachineCommand({
+          stateMachineArn: physicalId,
+          definition: definitionString,
+          roleArn: properties['RoleArn'] as string | undefined,
+          ...sent,
+        })
+      );
+    try {
+      await send(configs);
+    } catch (error) {
+      // A restored snapshot can name what the restored record's own deploy
+      // removed (a log group, a key pending deletion): send the revert again
+      // without the restored configs, which then keep the live value.
+      const kept = withoutRestored(configs, properties, error, replay);
+      if (kept === undefined) throw error;
+      await send(kept);
+    }
 
     this.logger.debug(`Updated Step Functions state machine ${physicalId}`);
 
