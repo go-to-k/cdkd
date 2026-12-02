@@ -106,6 +106,19 @@ const APIGW_ACCOUNT_CASE: TypeCase = {
   ],
 };
 
+/**
+ * go-to-k/cdkd#7538: CloudFormation keeps these authorizer / stage properties
+ * when the template removes them (real CloudFormation A/B), so a removal-only
+ * update() sends nothing; only a rollback revert puts back the observed value.
+ */
+const apigwKeptOnRemoval = (keys: readonly string[]): Record<string, string> =>
+  Object.fromEntries(
+    keys.map((key) => [
+      `update-remove:${key}`,
+      `kept on removal: CloudFormation keeps the live value when the template removes it (real CloudFormation A/B, go-to-k/cdkd#7538), so a removal-only update() sends nothing; only a rollback revert puts back the observed value (${APIGW_SRC}/removal-restore.ts)`,
+    ])
+  );
+
 // --- AWS::ApiGateway::Authorizer ----------------------------------------------------
 
 const APIGW_AUTHORIZER_REQUIRED = apigwRequired(
@@ -149,6 +162,11 @@ const APIGW_AUTHORIZER_CASE: TypeCase = {
         AuthorizerResultTtlInSeconds: 300,
       },
       variants: { Type: 'TOKEN' },
+      expectedSilent: apigwKeptOnRemoval([
+        'AuthType',
+        'AuthorizerResultTtlInSeconds',
+        'IdentitySource',
+      ]),
       expectedRemovalThrows: APIGW_AUTHORIZER_REQUIRED,
     },
     {
@@ -167,6 +185,13 @@ const APIGW_AUTHORIZER_CASE: TypeCase = {
       variants: { Type: 'REQUEST' },
       expectedSilent: {
         'update-remove:AuthorizerUri': `left in place on removal: CloudFormation keeps the URI (real CloudFormation A/B in us-east-1, go-to-k/cdkd#5408), and API Gateway refuses an empty URI on a TOKEN / REQUEST authorizer (${APIGW_SRC}/authorizer.ts)`,
+        ...apigwKeptOnRemoval([
+          'AuthType',
+          'AuthorizerCredentials',
+          'AuthorizerResultTtlInSeconds',
+          'IdentitySource',
+          'IdentityValidationExpression',
+        ]),
       },
       expectedRemovalThrows: APIGW_AUTHORIZER_REQUIRED,
     },
@@ -195,6 +220,7 @@ const APIGW_AUTHORIZER_CASE: TypeCase = {
           DefaultAlgorithms: ['RS256'],
         },
       },
+      expectedSilent: apigwKeptOnRemoval(['IdentitySource']),
       expectedRemovalThrows: {
         ...APIGW_AUTHORIZER_REQUIRED,
         'update-remove:JwtConfiguration': {
@@ -350,7 +376,16 @@ const APIGW_STAGE_CASE: TypeCase = {
       variants: { CacheClusterSize: '1.6' },
       expectedSilent: {
         'update-remove:DeploymentId': `a stage always points at a deployment: create() refuses a stage without one (${APIGW_SRC}/stage.ts), and update() patches /deploymentId only to a declared value, so a removal leaves the live deployment (${APIGW_SRC}/stage.ts). CloudFormation is unmeasured for this removal`,
-        'update-remove:CacheClusterSize': `deliberately not cleared on removal: /cacheClusterSize takes only an enum value (no empty clear) and dropping CacheClusterEnabled tears the cluster down with its size (${APIGW_SRC}/stage.ts). CloudFormation is unmeasured for this removal`,
+        'update-remove:CacheClusterSize': `never cleared on removal: /cacheClusterSize takes only an enum value (no empty clear), and CloudFormation keeps it (real CloudFormation A/B, go-to-k/cdkd#7538; ${APIGW_SRC}/stage.ts)`,
+        ...apigwKeptOnRemoval([
+          'AccessLogSetting',
+          'CacheClusterEnabled',
+          'CanarySetting',
+          'ClientCertificateId',
+          'Description',
+          'DocumentationVersion',
+          'TracingEnabled',
+        ]),
       },
       expectedRemovalThrows: {
         ...apigwRequired(
