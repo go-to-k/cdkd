@@ -8730,7 +8730,8 @@
         "rds-dbinstance-backfill",
         "s3-directory-bucket",
         "s3-replication-and-filter",
-        "s3-vectors"
+        "s3-vectors",
+        "stepfunctions-removal-keep"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types": [
@@ -8810,6 +8811,9 @@
           "literal"
         ],
         "s3-vectors": [
+          "l2"
+        ],
+        "stepfunctions-removal-keep": [
           "l2"
         ]
       }
@@ -10065,6 +10069,7 @@
         "sdk-to-cc-autoroute",
         "secret-derived-immutable-names",
         "stepfunctions-logging",
+        "stepfunctions-removal-keep",
         "tags-propagation",
         "type-change-replacement",
         "wide-independent"
@@ -10242,6 +10247,9 @@
           "literal"
         ],
         "stepfunctions-logging": [
+          "l2"
+        ],
+        "stepfunctions-removal-keep": [
           "l2"
         ],
         "tags-propagation": [
@@ -11798,6 +11806,7 @@
         "sqs-esm-max-concurrency",
         "sqs-fifo-unnamed",
         "ssm-secure-dynamic-ref",
+        "stepfunctions-removal-keep",
         "tags-propagation",
         "update-deleted-outside",
         "wide-independent"
@@ -12232,6 +12241,9 @@
         ],
         "ssm-secure-dynamic-ref": [
           "l2"
+        ],
+        "stepfunctions-removal-keep": [
+          "l1"
         ],
         "tags-propagation": [
           "l2"
@@ -13314,6 +13326,7 @@
         "replacement-immutable-name",
         "stepfunctions",
         "stepfunctions-logging",
+        "stepfunctions-removal-keep",
         "stepfunctions-s3-definition",
         "stepfunctions-sync-managed-rule"
       ],
@@ -13337,6 +13350,10 @@
         ],
         "stepfunctions-logging": [
           "l2"
+        ],
+        "stepfunctions-removal-keep": [
+          "l2",
+          "literal"
         ],
         "stepfunctions-s3-definition": [
           "l1"

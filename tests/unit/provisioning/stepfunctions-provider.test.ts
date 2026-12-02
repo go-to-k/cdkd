@@ -322,11 +322,13 @@ describe('StepFunctionsProvider', () => {
     });
 
     // ---------------------------------------------------------------------
-    // Removal-clear (issue #978): removing a config from the template must
-    // send the explicit disable sentinel, otherwise the patch-style
-    // UpdateStateMachine keeps the old config.
+    // Removal keeps the live config (go-to-k/cdkd#7538, superseding #978's
+    // disable sentinel): UpdateStateMachine is patch-style and CloudFormation
+    // keeps all three configs when the template removes them, so the omitted
+    // field is the parity behavior. Rollback-revert restores live in
+    // stepfunctions-removal-keep-7538.test.ts.
     // ---------------------------------------------------------------------
-    describe('config removal clears the removed config', () => {
+    describe('config removal keeps the live config', () => {
       const arn = 'arn:aws:states:us-east-1:123456789012:stateMachine:my-state-machine';
       const definition =
         '{"StartAt":"Hello","States":{"Hello":{"Type":"Pass","End":true}}}';
@@ -362,15 +364,9 @@ describe('StepFunctionsProvider', () => {
         return updateCall.input as Record<string, unknown>;
       }
 
-      it('clears removed TracingConfiguration with { enabled: false }', async () => {
+      it('sends nothing for a removed TracingConfiguration, LoggingConfiguration or EncryptionConfiguration', async () => {
         const input = await runRemovalUpdate({
           TracingConfiguration: { Enabled: true },
-        });
-        expect(input['tracingConfiguration']).toEqual({ enabled: false });
-      });
-
-      it('clears removed LoggingConfiguration with an OFF disable shape', async () => {
-        const input = await runRemovalUpdate({
           LoggingConfiguration: {
             Level: 'ALL',
             IncludeExecutionData: true,
@@ -383,42 +379,20 @@ describe('StepFunctionsProvider', () => {
               },
             ],
           },
-        });
-        expect(input['loggingConfiguration']).toEqual({
-          level: 'OFF',
-          includeExecutionData: false,
-          destinations: [],
-        });
-      });
-
-      it('clears removed EncryptionConfiguration by resetting to AWS_OWNED_KEY', async () => {
-        const input = await runRemovalUpdate({
           EncryptionConfiguration: {
             Type: 'CUSTOMER_MANAGED_KMS_KEY',
             KmsKeyId: 'arn:aws:kms:us-east-1:123456789012:key/abc',
             KmsDataKeyReusePeriodSeconds: 300,
           },
         });
-        expect(input['encryptionConfiguration']).toEqual({ type: 'AWS_OWNED_KEY' });
+        expect(input['tracingConfiguration']).toBeUndefined();
+        expect(input['loggingConfiguration']).toBeUndefined();
+        expect(input['encryptionConfiguration']).toBeUndefined();
+        // The companion definition still reaches AWS in the same call.
+        expect(input['definition']).toBe(definition);
       });
 
-      it('clears all three configs when all are removed in one update', async () => {
-        const input = await runRemovalUpdate({
-          TracingConfiguration: { Enabled: true },
-          LoggingConfiguration: { Level: 'ERROR' },
-          EncryptionConfiguration: { Type: 'CUSTOMER_MANAGED_KMS_KEY', KmsKeyId: 'k' },
-        });
-        expect(input['tracingConfiguration']).toEqual({ enabled: false });
-        expect(input['loggingConfiguration']).toEqual({
-          level: 'OFF',
-          includeExecutionData: false,
-          destinations: [],
-        });
-        expect(input['encryptionConfiguration']).toEqual({ type: 'AWS_OWNED_KEY' });
-      });
-
-      it('does NOT emit a disable sentinel when the config was never configured before', async () => {
-        // previous side has no configs at all -> nothing to clear
+      it('sends nothing when the config was never configured before', async () => {
         const input = await runRemovalUpdate({});
         expect(input['tracingConfiguration']).toBeUndefined();
         expect(input['loggingConfiguration']).toBeUndefined();

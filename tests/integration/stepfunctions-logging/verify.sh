@@ -34,10 +34,9 @@
 # Both are absorbed and the deploy succeeds, which is the property under test.
 #
 # Also the integ coverage for SFN LoggingConfiguration + TracingConfiguration
-# removal-clear on UPDATE (issue #978): UpdateStateMachine is patch-style, so a
-# config removed from the template is silently kept unless cdkd sends the
-# explicit disable sentinel. Phase 2 removes BOTH logging and tracing and
-# asserts AWS actually cleared them.
+# removal on UPDATE (go-to-k/cdkd#7538, superseding #978's disable sentinel):
+# CloudFormation keeps both when the template removes them (measured A/B), so
+# Phase 2 removes BOTH beside a definition change and asserts both stay live.
 #
 # Phases:
 #   0. Deploy the LogGroup + execution Role ALONE, then sleep so the trust
@@ -46,8 +45,9 @@
 #      ENABLED. Assert AWS reports both, then start-sync-execution succeeds.
 #   1a. Assert cdkd RETRIED the log-destination rejection (needle + sentinel).
 #   2. Re-deploy with CDKD_TEST_UPDATE=true (logging + tracing REMOVED from the
-#      template). Assert AWS now reports logging level OFF and tracing disabled
-#      (the removal actually reached AWS, not just cdkd state).
+#      template, the Pass result changed). Assert the definition changed (the
+#      update ran) and AWS still reports logging level ALL with its log group
+#      and tracing enabled.
 #   3. Destroy + assert the state machine is gone and cdkd state is removed.
 #   4. Redeploy from scratch (role + policy + state machine together), so the
 #      assume-role window is the one still open.
@@ -380,33 +380,40 @@ if [ "${EXEC_STATUS}" != "SUCCEEDED" ]; then
   exit 1
 fi
 
-# --- Phase 2: remove logging + tracing (must reach AWS) ----------------
-echo "==> Phase 2: re-deploy with logging + tracing REMOVED (issue #978 removal-clear)"
+# --- Phase 2: remove logging + tracing (both must stay live) ------------
+echo "==> Phase 2: re-deploy with logging + tracing REMOVED (go-to-k/cdkd#7538 removal keep)"
 # CDKD_TEST_STAGE unset for the same reason Phase 1 unsets it: an ambiently
 # exported `role-only` would drop the state machine from this template, so the
-# removal-clear assertions below would probe a resource that had just been
-# DELETED. (Phase 0 is immune -- its early return precedes the update gate.)
+# assertions below would probe a resource that had just been DELETED. (Phase 0
+# is immune -- its early return precedes the update gate.)
 env -u CDKD_TEST_STAGE CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
+DEF_P2="$(aws stepfunctions describe-state-machine --state-machine-arn "${SM_ARN}" --region "${REGION}" \
+  --query definition --output text)"
+if ! grep -qF 'done-removed' <<<"${DEF_P2}"; then
+  echo "FAIL: Phase 2 premise: the companion definition change did not apply, so the update never ran" >&2
+  exit 1
+fi
+
 LEVEL_P2="$(logging_level "${SM_ARN}")"
 echo "    AWS logging level (Phase 2): ${LEVEL_P2}"
-if [ "${LEVEL_P2}" != "OFF" ]; then
-  echo "FAIL: expected logging level OFF after Phase 2 (removal silently dropped?), got '${LEVEL_P2}'" >&2
+if [ "${LEVEL_P2}" != "ALL" ]; then
+  echo "FAIL: expected logging level ALL kept after Phase 2 (CloudFormation keeps a removed LoggingConfiguration, #7538), got '${LEVEL_P2}'" >&2
   exit 1
 fi
 
 DEST_P2="$(logging_destinations_count "${SM_ARN}")"
 echo "    AWS logging destinations (Phase 2): ${DEST_P2}"
-if [ "${DEST_P2}" != "0" ]; then
-  echo "FAIL: expected 0 logging destinations after Phase 2, got '${DEST_P2}'" >&2
+if [ "${DEST_P2}" != "1" ]; then
+  echo "FAIL: expected the 1 logging destination kept after Phase 2 (#7538), got '${DEST_P2}'" >&2
   exit 1
 fi
 
 TRACING_P2="$(tracing_enabled "${SM_ARN}")"
 echo "    AWS tracing enabled (Phase 2): ${TRACING_P2}"
-if [ "${TRACING_P2}" != "False" ]; then
-  echo "FAIL: expected tracing enabled=False after Phase 2 (removal silently dropped?), got '${TRACING_P2}'" >&2
+if [ "${TRACING_P2}" != "True" ]; then
+  echo "FAIL: expected tracing enabled=True kept after Phase 2 (CloudFormation keeps a removed TracingConfiguration, #7538), got '${TRACING_P2}'" >&2
   exit 1
 fi
 
@@ -455,4 +462,4 @@ echo "==> Phase 5: destroy again"
 SM_ARN_P4="$(sm_arn)"
 destroy_and_assert_gone "${SM_ARN_P4}" "Phase 5"
 
-echo "[verify] PASS — SFN Express + Logging/Tracing: log-destination propagation retry (#2783), assume-role propagation retry (#2801), removal-clear update (#978), destroy: all phases passed"
+echo "[verify] PASS — SFN Express + Logging/Tracing: log-destination propagation retry (#2783), assume-role propagation retry (#2801), removal keep on update (#7538), destroy: all phases passed"
