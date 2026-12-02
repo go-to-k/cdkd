@@ -3690,6 +3690,11 @@
       ]
     },
     {
+      "name": "stepfunctions-removal-keep",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "stepfunctions-s3-definition",
       "annotated": false,
       "scenarios": []
@@ -5007,6 +5012,7 @@
     "stack-id-uuid",
     "stack-lock-renewal",
     "stage-assets",
+    "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",
     "stream-delete-redeploy",

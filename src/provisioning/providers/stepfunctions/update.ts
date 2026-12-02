@@ -13,15 +13,8 @@ import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { assertRegionMatch } from '../../region-check.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
-import {
-  stateMachineRevisionId,
-  mapEncryptionConfiguration,
-  mapLoggingConfiguration,
-  mapTracingConfiguration,
-  disabledEncryptionConfigurationOnRemoval,
-  disabledLoggingConfigurationOnRemoval,
-  disabledTracingConfigurationOnRemoval,
-} from './shared.js';
+import { stateMachineRevisionId } from './shared.js';
+import { configToSend, withoutRestored } from './removal-restore.js';
 
 /**
  * Update a Step Functions state machine
@@ -55,59 +48,65 @@ export async function update(
   try {
     const definitionString = await this.buildDefinitionString(properties);
 
-    // Translate every CFn-PascalCase nested object to the SDK's
-    // camelCase shape (see helpers below). All three mappers also fold
-    // the Class 2 empty-placeholder case to `undefined` so `cdkd drift
-    // --revert` round-trips through `update()` without AWS rejecting a
-    // structurally incomplete payload (`encryptionConfiguration` requires
-    // `type`; `loggingConfiguration` without `level` would silently
-    // disable logging).
+    // Translate every CFn-PascalCase nested object to the SDK's camelCase
+    // shape (`shared.ts`). Each mapper folds the Class 2 empty placeholder
+    // `readCurrentState` emits to `undefined`, so `cdkd drift --revert`
+    // round-trips through `update()` as a no-op instead of sending a
+    // structurally incomplete payload AWS rejects (`encryptionConfiguration`
+    // requires `type`) or one that disables logging.
     //
-    // BEFORE THIS FIX `properties['LoggingConfiguration']` (CFn PascalCase
-    // from cdkd state) was cast straight to the SDK camelCase type — the
-    // cast is a no-op at runtime, so AWS received the wrong shape and
-    // silently ignored Level / IncludeExecutionData / Destinations, which
-    // surfaced as `cdkd drift --revert` reporting `✓ reverted` while the
-    // very next `cdkd drift` re-detected the same drift.
-    //
-    // REMOVAL-CLEAR (issue #978): `UpdateStateMachine` is patch-style — a
-    // field omitted from the request keeps its current AWS value. So when a
-    // config that WAS present in `previousProperties` is absent from the new
-    // `properties`, mapping from `properties` alone yields `undefined`, the
-    // field is omitted, and AWS silently keeps the old config (the removal is
-    // never applied). For each of the three configs we detect the
-    // prev-present / new-absent transition and send an explicit disable
-    // sentinel instead of `undefined`, mirroring Lambda ESM's
-    // `clearOnUpdateRemoval` / SQS's `SQS_ATTRIBUTE_REMOVAL_RESET`.
-    const encryptionConfiguration =
-      mapEncryptionConfiguration(properties['EncryptionConfiguration']) ??
-      disabledEncryptionConfigurationOnRemoval(
-        previousProperties['EncryptionConfiguration'],
-        properties['EncryptionConfiguration']
-      );
-    const loggingConfiguration =
-      mapLoggingConfiguration(properties['LoggingConfiguration']) ??
-      disabledLoggingConfigurationOnRemoval(
-        previousProperties['LoggingConfiguration'],
-        properties['LoggingConfiguration']
-      );
-    const tracingConfiguration =
-      mapTracingConfiguration(properties['TracingConfiguration']) ??
-      disabledTracingConfigurationOnRemoval(
-        previousProperties['TracingConfiguration'],
-        properties['TracingConfiguration']
-      );
-
-    await this.getClient().send(
-      new UpdateStateMachineCommand({
-        stateMachineArn: physicalId,
-        definition: definitionString,
-        roleArn: properties['RoleArn'] as string | undefined,
-        loggingConfiguration,
-        tracingConfiguration,
-        encryptionConfiguration,
-      })
+    // A config the desired bag does NOT declare sends nothing (#7538):
+    // `UpdateStateMachine` is patch-style, and CloudFormation keeps all three
+    // live values when the template removes one (measured). Only a rollback
+    // revert of a failed deploy that declared one sends the value AWS held
+    // after the restored record's deploy (`removal-restore.ts`).
+    const replay =
+      context?.replayingState === true
+        ? {
+            restoredObservedProperties: context.restoredObservedProperties,
+            warn: (message: string): void => this.logger.warn(message),
+            stateMachineArn: physicalId,
+          }
+        : undefined;
+    const encryptionConfiguration = configToSend(
+      'EncryptionConfiguration',
+      properties,
+      previousProperties,
+      replay
     );
+    const loggingConfiguration = configToSend(
+      'LoggingConfiguration',
+      properties,
+      previousProperties,
+      replay
+    );
+    const tracingConfiguration = configToSend(
+      'TracingConfiguration',
+      properties,
+      previousProperties,
+      replay
+    );
+
+    const configs = { encryptionConfiguration, loggingConfiguration, tracingConfiguration };
+    const send = (sent: Partial<typeof configs>): Promise<unknown> =>
+      this.getClient().send(
+        new UpdateStateMachineCommand({
+          stateMachineArn: physicalId,
+          definition: definitionString,
+          roleArn: properties['RoleArn'] as string | undefined,
+          ...sent,
+        })
+      );
+    try {
+      await send(configs);
+    } catch (error) {
+      // A restored snapshot can name what the restored record's own deploy
+      // removed (a log group, a key pending deletion): send the revert again
+      // without the restored configs, which then keep the live value.
+      const kept = withoutRestored(configs, properties, error, replay);
+      if (kept === undefined) throw error;
+      await send(kept);
+    }
 
     this.logger.debug(`Updated Step Functions state machine ${physicalId}`);
 

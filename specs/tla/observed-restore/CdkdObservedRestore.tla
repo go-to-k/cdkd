@@ -32,6 +32,7 @@
      src/provisioning/providers/kinesis/retention-restore.ts
      src/provisioning/providers/kinesis/update.ts
      src/provisioning/providers/ecs/cluster-rollback-restore.ts
+     src/provisioning/providers/stepfunctions/removal-restore.ts
 
    ONE resource, ONE keep-on-removal property P.  Values Vals, AWS's default
    Default (Kinesis 24 h, acceleration off, no cluster setting).  The record
@@ -95,11 +96,16 @@
           - restored record declares P: send it (unless equal to the previous side);
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
-            (retention-restore.ts:36; S3 diffs two absents to no call);
+            (retention-restore.ts:36, stepfunctions/removal-restore.ts:86;
+            S3 diffs two absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
-            retention-restore.ts:37, cluster-rollback-restore.ts:54); no
-            usable snapshot: send nothing and warn (accelerate-restore.ts:31,
-            retention-restore.ts:54, cluster-rollback-restore.ts:58).
+            retention-restore.ts:37, cluster-rollback-restore.ts:54,
+            removal-restore.ts:87-91); no usable snapshot: send nothing and
+            warn (accelerate-restore.ts:31, retention-restore.ts:54,
+            cluster-rollback-restore.ts:58, removal-restore.ts:92).  AWS
+            refusing a restored value (a log group or key the restored
+            deploy removed) resends without it and warns
+            (removal-restore.ts:187-200): the same send-nothing-and-warn arm.
             BlindRollbackReset = TRUE: main before #7513, Default.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:97-104); P stays

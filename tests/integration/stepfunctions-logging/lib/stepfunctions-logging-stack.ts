@@ -51,10 +51,9 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 //   enabled, bound to the Role from stage 0. CDK's L2 attaches both the
 //   CloudWatch Logs and X-Ray statements to that role's default policy.
 // Phase 2 (CDKD_TEST_UPDATE=true): BOTH logging AND tracing are REMOVED from
-//   the template (the state-machine definition is unchanged). This is the
-//   issue #978 removal-clear probe: UpdateStateMachine is patch-style, so a
-//   removed config would be silently kept unless cdkd sends the explicit
-//   disable sentinel. Removing logs + tracing also naturally shrinks the
+//   the template, and the Pass result changes so the update runs. Both stay
+//   live, as CloudFormation keeps them (go-to-k/cdkd#7538, superseding #978's
+//   disable sentinel). Removing logs + tracing also naturally shrinks the
 //   role's default policy in the same deploy, so the fixture covers that too.
 export class StepfunctionsLoggingStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -87,7 +86,9 @@ export class StepfunctionsLoggingStack extends cdk.Stack {
       role,
       stateMachineType: sfn.StateMachineType.EXPRESS,
       definitionBody: sfn.DefinitionBody.fromChainable(
-        new sfn.Pass(this, 'PassIt', { result: sfn.Result.fromString('done') })
+        new sfn.Pass(this, 'PassIt', {
+          result: sfn.Result.fromString(removeConfigs ? 'done-removed' : 'done'),
+        })
       ),
       // Phase 1 configures logging + tracing; Phase 2 drops both.
       tracingEnabled: removeConfigs ? undefined : true,
