@@ -152,13 +152,18 @@ function restorableTracing(observed: unknown): TracingConfiguration | undefined 
   return typeof enabled === 'boolean' ? { enabled } : undefined;
 }
 
-/** The refusals a restored value can draw when it names something gone or unusable. */
+/**
+ * The refusals a restored value can draw when it names something gone or
+ * unusable. Not `ValidationException`: a definition or role refusal shares it,
+ * and dropping the restored configs would only repeat it under a wrong warning.
+ * A transient log-destination refusal (#2783) is not expected here: the
+ * rollback reverts the state machine before its role's policy.
+ */
 const RESTORE_REFUSALS: ReadonlySet<string> = new Set([
   'InvalidLoggingConfiguration',
   'InvalidEncryptionConfiguration',
   'KmsAccessDeniedException',
   'KmsInvalidStateException',
-  'ValidationException',
 ]);
 
 const SDK_KEYS: Record<

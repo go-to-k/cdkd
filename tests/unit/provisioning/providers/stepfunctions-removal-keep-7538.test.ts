@@ -333,6 +333,47 @@ describe('Step Functions config removal keeps the live value (go-to-k/cdkd#7538)
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('AWS refused the pre-deploy LoggingConfiguration'));
     });
 
+    it.each([
+      ['InvalidEncryptionConfiguration', 'EncryptionConfiguration', 'encryptionConfiguration'],
+      ['KmsAccessDeniedException', 'EncryptionConfiguration', 'encryptionConfiguration'],
+      ['KmsInvalidStateException', 'EncryptionConfiguration', 'encryptionConfiguration'],
+      ['InvalidLoggingConfiguration', 'LoggingConfiguration', 'loggingConfiguration'],
+    ] as const)('%s on a restored %s resends without it', async (name, key, sdk) => {
+      const row = ROWS.find((r) => r.key === key)!;
+      let calls = 0;
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof DescribeStateMachineCommand) return { name: 'sm', revisionId: 'r' };
+        if (cmd instanceof UpdateStateMachineCommand && calls++ === 0) throw refusal(name);
+        return {};
+      });
+      await provider.update(
+        'SM',
+        ARN,
+        TYPE,
+        { ...BASE },
+        { ...BASE, [key]: row.failed },
+        { replayingState: true, restoredObservedProperties: { [key]: row.observed } }
+      );
+      const inputs = updateInputs();
+      expect(inputs).toHaveLength(2);
+      expect(inputs[0]![sdk]).toEqual(row.restored);
+      expect(inputs[1]![sdk]).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`AWS refused the pre-deploy ${key} cdkd recorded (${name})`)
+      );
+    });
+
+    it('ValidationException is not a restore refusal: it stands', async () => {
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof UpdateStateMachineCommand) throw refusal('ValidationException');
+        return {};
+      });
+      await expect(
+        provider.update('SM', ARN, TYPE, { ...BASE }, failedDeclared, snapshot)
+      ).rejects.toThrow(/Failed to update/);
+      expect(updateInputs()).toHaveLength(1);
+    });
+
     it('a declared config is never dropped: the refusal stands', async () => {
       mockSend.mockImplementation(async (cmd: unknown) => {
         if (cmd instanceof UpdateStateMachineCommand) throw refusal('InvalidLoggingConfiguration');
