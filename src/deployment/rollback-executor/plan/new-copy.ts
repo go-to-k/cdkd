@@ -6,7 +6,7 @@
  * orphan's arm is planned to do), so the plan row of a
  * `recreate-failed-replaced-deleted` op names the arm the replay takes.
  */
-import { refusesFinalSnapshot } from '../../../provisioning/final-snapshot.js';
+import { plannedFinalSnapshotRefused } from '../../../provisioning/final-snapshot.js';
 import type { FailedOperation, FailedOpActionKind, FailedOpPlanItem } from '../types.js';
 import { isReplacementOrphan } from './failed-ops.js';
 
@@ -50,9 +50,9 @@ export function newCopyVerdict(
 
 /**
  * The plan's {@link newCopyVerdict} for `item`, read from the segment's failed
- * plan: an orphan planned for a delete settles unless that delete is a final
- * snapshot the replay refuses, which keeps it pending; any other planned arm
- * (`Retain`, a skip) leaves it. `none` for every op but a planned re-create.
+ * plan: an orphan planned for a delete the replay runs first settles, unless
+ * that delete is a final snapshot the replay refuses, which keeps it pending;
+ * any other planned arm (`Retain`, a skip) leaves it. `none` for every op but a planned re-create.
  */
 export function plannedNewCopy(
   item: FailedOpPlanItem,
@@ -64,14 +64,20 @@ export function plannedNewCopy(
   const refused = (p: FailedOpPlanItem | undefined): boolean =>
     p !== undefined &&
     p.action === 'delete-failed-create-with-final-snapshot' &&
-    !skipFinalSnapshot &&
-    refusesFinalSnapshot(p.op.resourceType, p.effectiveProvisionedBy);
+    plannedFinalSnapshotRefused(p.op.resourceType, p.effectiveProvisionedBy, skipFinalSnapshot);
+  const ops = plan.map((p) => p.op);
   return newCopyVerdict(
     item.op,
-    plan.map((p) => p.op),
+    ops,
+    // Settled only by a delete the newest-first replay runs before this op.
     (s) => {
       const p = planned.get(s);
-      return p !== undefined && deletesNewCopy(p.action) && !refused(p);
+      return (
+        p !== undefined &&
+        deletesNewCopy(p.action) &&
+        !refused(p) &&
+        ops.indexOf(s) > ops.indexOf(item.op)
+      );
     },
     (s) => refused(planned.get(s))
   );

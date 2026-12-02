@@ -128,6 +128,52 @@ describe('rollback plan row of a failed delete-first replacement (go-to-k/cdkd#7
     expect(failedActionLabel(items[0]!, true, items)).toMatch(/^ {2}- recreate Alb /);
   });
 
+  it('still says recreate when the new copy is a final-snapshot delete the replay takes', () => {
+    const RDS = 'AWS::RDS::DBInstance';
+    const update: FailedOperation = {
+      ...deleteFirstUpdate(),
+      resourceType: RDS,
+      physicalId: 'db-old',
+      previousState: { ...oldRecord(), resourceType: RDS, physicalId: 'db-old' },
+    };
+    const copy: FailedOperation = {
+      ...newCopy('Snapshot'),
+      resourceType: RDS,
+      physicalId: 'db-new',
+      replacedPhysicalId: 'db-old',
+      replacedResourceType: RDS,
+    };
+    const items = planFailedOps([update, copy], {
+      Alb: { ...oldRecord(), resourceType: RDS, physicalId: 'db-old' },
+    });
+    expect(items.map((i) => [i.action, i.effectiveProvisionedBy])).toEqual([
+      ['recreate-failed-replaced-deleted', 'sdk'],
+      ['delete-failed-create-with-final-snapshot', 'sdk'],
+    ]);
+    expect(plannedNewCopy(items[0]!, items, false)).toBe('none');
+    expect(failedActionLabel(items[0]!, false, items)).toMatch(/^ {2}- recreate Alb /);
+  });
+
+  it('says skip for a superseded new copy the replay leaves, as the replay does', () => {
+    const items = plan([deleteFirstUpdate(), { ...newCopy(), physicalIdRecoveredFromError: false }]);
+    expect(items[1]!.action).toBe('skip-failed-superseded');
+    expect(failedActionLabel(items[0]!, false, items)).toContain('not re-created: the new copy');
+    expect(replayVerdict(items)).toBe('left');
+  });
+
+  it('says not yet for a new copy journaled before its UPDATE, as the replay does', () => {
+    const items = plan([newCopy(), deleteFirstUpdate()]);
+    const update = items.find((i) => i.action === 'recreate-failed-replaced-deleted')!;
+    // Planned as a delete, but the newest-first replay meets the UPDATE first.
+    expect(plannedNewCopy(update, items, false)).toBe('pending');
+    expect(failedActionLabel(update, false, items)).toContain('not re-created yet');
+    const tracker = new NewCopyTracker(
+      items.map((i) => i.op),
+      new Set()
+    );
+    expect(tracker.of(update.op)).toBe('pending');
+  });
+
   it('masks the deleted old resource as the neighbouring rows do', () => {
     const items = plan([deleteFirstUpdate(), newCopy('Retain')]);
     const skip = failedActionLabel(items[0]!, false, items);
