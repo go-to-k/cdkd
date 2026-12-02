@@ -22,8 +22,10 @@
 #   2d. the GraphQLSchema's ApiId moved with its definition unchanged —
 #       REFUSED, as CloudFormation fails it (issue #5359; phase 2 also renames
 #       the API and switches a data source's Type, both IN PLACE)
-#   3. REMOVAL          — the properties with an AWS reset sentinel are dropped
-#                         from the template; each must be RESET on AWS, while
+#   2e. a primary OPENID_CONNECT API's OpenIDConnectConfig removed — REFUSED
+#       before any write, as AppSync and CloudFormation refuse it (issue #7538)
+#   3. REMOVAL          — the removable properties are dropped from the
+#                         template; each must be RESET on AWS, while
 #                         EnhancedMetricsConfig stays RETAINED (so a blanket
 #                         wipe cannot pass this phase)
 #   4. destroy          — API / user pool / state all gone
@@ -208,7 +210,8 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-API_ROW=$(echo "${STATE}" | jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::AppSync::GraphQLApi") | .value')
+# By logical id: the stack also holds the #7538 AuthGapApi, a second GraphQLApi.
+API_ROW=$(echo "${STATE}" | jq -r '.resources.GraphQLApi // empty')
 API_ID=$(echo "${API_ROW}" | jq -r '.physicalId')
 API_ROUTE=$(echo "${API_ROW}" | jq -r '.provisionedBy // "sdk"')
 if [ -z "${API_ID}" ] || [ "${API_ID}" = "null" ]; then
@@ -312,6 +315,9 @@ assert_eq "introspectionConfig" "DISABLED" "$(api_query 'graphqlApi.introspectio
 assert_eq "queryDepthLimit" "5" "$(api_query 'graphqlApi.queryDepthLimit')"
 assert_eq "resolverCountLimit" "100" "$(api_query 'graphqlApi.resolverCountLimit')"
 assert_eq "ownerContact" "cdkd-integ" "$(api_query 'graphqlApi.ownerContact')"
+# #7538: the baseline the removal phase resets.
+assert_eq "xrayEnabled" "True" "$(api_query 'graphqlApi.xrayEnabled')"
+assert_eq "logConfig.fieldLogLevel" "ERROR" "$(api_query 'graphqlApi.logConfig.fieldLogLevel')"
 assert_eq "enhancedMetricsConfig.resolverLevelMetricsBehavior" "PER_RESOLVER_METRICS" \
   "$(api_query 'graphqlApi.enhancedMetricsConfig.resolverLevelMetricsBehavior')"
 assert_eq "enhancedMetricsConfig.dataSourceLevelMetricsBehavior" "PER_DATA_SOURCE_METRICS" \
@@ -482,6 +488,7 @@ fi
 echo "    OK: GraphQLApiUrl output still resolves after an in-place update"
 
 assert_eq "updated introspectionConfig" "ENABLED" "$(api_query 'graphqlApi.introspectionConfig')"
+assert_eq "updated logConfig.fieldLogLevel" "ALL" "$(api_query 'graphqlApi.logConfig.fieldLogLevel')"
 
 # Issue #5359: renamed IN PLACE (the API id is unchanged: API_ID is read from
 # the baseline state and the query below addresses it), and the data source's
@@ -596,6 +603,44 @@ assert_eq "phase 2d: state keeps the schema on the API" "${API_ID}" \
 assert_eq "phase 2d: state keeps the schema's recorded ApiId" "${API_ID}" \
   "$(echo "${PHASE2D_STATE}" | jq -r '.resources.GraphQLSchema.properties.ApiId')"
 
+# --- Phase 2e: a primary auth config removed (issue #7538) ------------------
+# AuthGapApi's primary AuthenticationType is OPENID_CONNECT; the update
+# template drops its OpenIDConnectConfig beside an ownerContact change. AppSync
+# refuses that UpdateGraphqlApi ("OpenID Connect Config missing", measured) and
+# CloudFormation's deploy fails on it, so cdkd refuses it before any write.
+# Pre-fix cdkd warned "cannot clear", sent the call, and AWS refused it.
+echo "==> Phase 2e: removing a primary auth config must be REFUSED before any write"
+AUTH_GAP_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.AuthGapApi.physicalId')"
+if [ -z "${AUTH_GAP_ID}" ] || [ "${AUTH_GAP_ID}" = "null" ]; then
+  echo "FAIL [phase 2e]: no AuthGapApi row in state" >&2
+  exit 1
+fi
+assert_eq "phase 2e: AuthGapApi issuer before" "https://accounts.google.com" \
+  "$(aws appsync get-graphql-api --api-id "${AUTH_GAP_ID}" --region "${REGION}" \
+    --query 'graphqlApi.openIDConnectConfig.issuer' --output text)"
+set +e
+PHASE2E_OUT="$(CDKD_TEST_UPDATE=true CDKD_TEST_AUTH_GAP=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
+PHASE2E_RC=$?
+set -e
+printf '%s\n' "${PHASE2E_OUT}"
+PHASE2E_PLAIN="$(printf '%s' "${PHASE2E_OUT}" | sed 's/\x1b\[[0-9;]*m//g')"
+if [ "${PHASE2E_RC}" -eq 0 ]; then
+  echo "FAIL [phase 2e]: the deploy without the primary OpenIDConnectConfig exited 0" >&2
+  exit 1
+fi
+if ! grep -qF 'AuthenticationType OPENID_CONNECT requires OpenIDConnectConfig' <<<"${PHASE2E_PLAIN}"; then
+  echo "FAIL [phase 2e]: the deploy failed, but not with the #7538 refusal" >&2
+  exit 1
+fi
+echo "    [phase 2e] the removal was REFUSED (exit ${PHASE2E_RC})"
+AUTH_GAP_JSON="$(aws appsync get-graphql-api --api-id "${AUTH_GAP_ID}" --region "${REGION}" \
+  --query 'graphqlApi' --output json)"
+assert_eq "phase 2e: live issuer kept" "https://accounts.google.com" \
+  "$(echo "${AUTH_GAP_JSON}" | jq -r '.openIDConnectConfig.issuer')"
+assert_eq "phase 2e: the co-changed ownerContact was not written" "cdkd-integ-authgap" \
+  "$(echo "${AUTH_GAP_JSON}" | jq -r '.ownerContact')"
+
 # --- Phase 2c: the same value on the REPLAY path (issue #3781) --------------
 # A state record can carry such a value only if an older cdkd wrote it or it was
 # hand-edited, so the journal is doctored: fail an ordinary env-var change (a
@@ -663,10 +708,8 @@ assert_gone "rollback journal ${JOURNAL_KEY} still exists after the phase 2c rol
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 
 # --- Phase 3: REMOVAL -------------------------------------------------------
-# AppSync treats an OMITTED UpdateGraphqlApi member as "no change", so a
-# removal that merely leaves the member off the input silently keeps the old
-# value (the #1160 absent-field class). Each property below therefore has to
-# be reset to its documented AWS default.
+# Each property dropped from the template must read back at CloudFormation's
+# end state for its removal (`UpdateGraphqlApi` replaces every member, #7538).
 echo "==> Phase 3: REMOVAL (properties dropped from the template must be reset)"
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -678,6 +721,10 @@ assert_eq "reset queryDepthLimit" "0" "$(echo "${API_JSON}" | jq -r '.queryDepth
 assert_eq "reset resolverCountLimit" "0" "$(echo "${API_JSON}" | jq -r '.resolverCountLimit // 0')"
 assert_eq "reset ownerContact" "" "$(echo "${API_JSON}" | jq -r '.ownerContact // ""')"
 assert_eq "reset introspectionConfig" "ENABLED" "$(echo "${API_JSON}" | jq -r '.introspectionConfig')"
+# #7538: CloudFormation resets X-Ray to false and leaves NO log config; the
+# pre-fix removal left a `FieldLogLevel: NONE` block behind.
+assert_eq "reset xrayEnabled" "false" "$(echo "${API_JSON}" | jq -r '.xrayEnabled')"
+assert_eq "removed logConfig absent" "absent" "$(echo "${API_JSON}" | jq -r 'if has("logConfig") then "present" else "absent" end')"
 # Issue #5359: renamed back in place, and the data source switched back to
 # NONE, its HttpConfig dropped.
 assert_eq "API name renamed back (in place)" "${API_NAME}" "$(echo "${API_JSON}" | jq -r '.name')"
@@ -746,7 +793,7 @@ assert_eq "retained versioned DS versioned" "True" \
 # measured list) — but the plan builder resolves every OTHER resource's
 # identifier before it reports the blockers, and a resolution failure is
 # reported as a blocker of its own ("could not resolve resource identifier").
-# So the assertion is on the blocked list: exactly those two, and no
+# So the assertion is on the blocked list: exactly those three (with the #7538 AuthGapApi), and no
 # DataSource / Resolver / ApiKey line among them — the key's composite
 # `[ApiId, ApiKeyId]` resolution is what would have thrown before #3414.
 # `block migration` is the sentinel that proves the parse is live; if it ever
@@ -783,19 +830,19 @@ else
     printf '%s\n' "${EXPORT_OUT}" | sed 's/^/  /' >&2
     exit 1
   fi
-  for blocker in 'GraphQLSchema (AWS::AppSync::GraphQLSchema)' 'GraphQLApi (AWS::AppSync::GraphQLApi)'; do
+  for blocker in 'GraphQLSchema (AWS::AppSync::GraphQLSchema)' 'GraphQLApi (AWS::AppSync::GraphQLApi)' 'AuthGapApi (AWS::AppSync::GraphQLApi)'; do
     if ! grep -qF -- "- ${blocker}" <<<"${EXPORT_OUT}"; then
       echo "FAIL: the blocked list does not name ${blocker} (an expected blocker)" >&2
       printf '%s\n' "${EXPORT_OUT}" | sed 's/^/  /' >&2
       exit 1
     fi
   done
-  # "exactly those two" is a COUNT, not the absence of a few strings: the
-  # thrown message carries the number of blocked resources, so pin it at two
-  # — a third blocker with any wording the loop below does not know (a masked
+  # "exactly those three" (the #7538 AuthGapApi is the third) is a COUNT, not the absence of a few strings: the
+  # thrown message carries the number of blocked resources, so pin it at three
+  # — a fourth blocker with any wording the loop below does not know (a masked
   # id, a row missing from state) would otherwise pass silently.
-  if ! grep -q '2 resource(s) block migration' <<<"${EXPORT_OUT}"; then
-    echo "FAIL: unexpected blocker count (expected exactly GraphQLSchema + GraphQLApi):" >&2
+  if ! grep -q '3 resource(s) block migration' <<<"${EXPORT_OUT}"; then
+    echo "FAIL: unexpected blocker count (expected exactly GraphQLSchema + GraphQLApi + AuthGapApi):" >&2
     printf '%s\n' "${EXPORT_OUT}" | grep -E 'block migration|^\s+- ' | sed 's/^/  /' >&2
     exit 1
   fi
@@ -841,8 +888,9 @@ assert_gone "EventBus cdkd-appsync-example-bus still exists after destroy" \
   aws events describe-event-bus --name cdkd-appsync-example-bus --region "${REGION}"
 echo "    OK: EventBridge bus is gone"
 
-# Both names this fixture gives the API: the update phase renames it (#5359).
-for leftover_name in "${API_NAME}" "${API_NAME}-renamed"; do
+# Both names this fixture gives the API (the update phase renames it, #5359),
+# and the #7538 AuthGapApi.
+for leftover_name in "${API_NAME}" "${API_NAME}-renamed" "${API_NAME}-authgap"; do
   REMAINING_APIS="$(aws appsync list-graphql-apis --region "${REGION}" \
     --query "length(graphqlApis[?name=='${leftover_name}'])" --output text)"
   assert_eq "leftover '${leftover_name}' APIs" "0" "${REMAINING_APIS}"

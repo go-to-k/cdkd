@@ -25,7 +25,7 @@ apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, 
 app-autoscaling-recreate	2026-11-29T12:35:41Z	PASS	106	verify.sh	rc ok, orph clean; #7208 full sweep
 appconfig	2026-11-29T14:47:54Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 appconfig-environment-delete-protection	2026-11-29T12:49:57Z	PASS	88	verify.sh	rc ok, orph clean; #7208 full sweep
-appsync	2026-11-29T11:01:58Z	PASS	218	verify.sh	rc ok, orph clean; #7208 full sweep
+appsync	2026-12-02T12:08:37Z	PASS	256	verify.sh	rc ok, destroy 0 errors, orph clean
 appsync-schema-update-drift	2026-11-29T11:26:37Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-destroy-running-instances	2026-11-29T10:54:43Z	PASS	238	verify.sh	rc ok, orph clean; #7208 full sweep
 asg-rolling-signals	2026-11-29T09:30:07Z	PASS	1150	verify.sh	rc ok, orph clean; #7208 full sweep

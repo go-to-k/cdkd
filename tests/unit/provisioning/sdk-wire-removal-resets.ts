@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 170;
+export const MAX_UNMEASURED = 166;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -135,19 +135,18 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::AppSync::GraphQLApi': {
     AdditionalAuthenticationProviders: '#7538',
     AuthenticationType: '#7538',
-    EnhancedMetricsConfig: UNMEASURED,
+    EnhancedMetricsConfig: '#7538',
     EnvironmentVariables: '#7538',
     IntrospectionConfig: '#7538',
     LambdaAuthorizerConfig: UNMEASURED,
-    LogConfig: UNMEASURED,
+    LogConfig: '#7538',
     MergedApiExecutionRoleArn: UNMEASURED,
     OpenIDConnectConfig: UNMEASURED,
     OwnerContact: '#7538',
     QueryDepthLimit: '#7538',
     ResolverCountLimit: '#7538',
     Tags: '#7538',
-    UserPoolConfig: UNMEASURED,
-    XrayEnabled: UNMEASURED,
+    XrayEnabled: '#7538',
   },
   'AWS::AppSync::Resolver': {
     CachingConfig: '#7538',
