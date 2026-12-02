@@ -17,6 +17,10 @@
 #      Interface endpoint, a policy on the Gateway endpoint; both ids are
 #      unchanged. The parameter's GetAtt waited for the modified endpoint, so
 #      it names both network interfaces.
+#   3b. REMOVAL (CDKD_TEST_REMOVAL=true, go-to-k/cdkd#7538): the synthesized
+#      Interface endpoint declares no PrivateDnsEnabled; after the deploy its
+#      tag is `removed` (the update ran) and private DNS is still ON, as
+#      CloudFormation keeps it; drift still reports both endpoints CLEAN.
 #   4. Destroy: endpoints, VPC, parameter and state file are gone (the
 #      destroy waits for each endpoint to be gone before the VPC's subnets
 #      and security group, which its interfaces hold).
@@ -244,6 +248,42 @@ fi
 check_network_param "${IFACE_ID}" 2
 echo "    updated in place (update took ${UPDATE_SECS}s)"
 
+# --- Phase 3b: REMOVAL of PrivateDnsEnabled (go-to-k/cdkd#7538) -------------
+echo "==> Phase 3b: drop PrivateDnsEnabled, tag 'removed' (CloudFormation keeps private DNS on)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+TEMPLATE="cdk.out/${STACK}.template.json"
+DECLARED="$(jq -r '[.Resources[] | select(.Type == "AWS::EC2::VPCEndpoint" and .Properties.VpcEndpointType == "Interface") | .Properties | has("PrivateDnsEnabled")] | map(tostring) | join(",")' "${TEMPLATE}")"
+if [ "${DECLARED}" != "false" ]; then
+  echo "FAIL: the removal template's Interface endpoint declares PrivateDnsEnabled ('${DECLARED}', expected 'false')" >&2
+  exit 1
+fi
+T0="$(date +%s)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+REMOVAL_SECS=$(( $(date +%s) - T0 ))
+if [ "$(endpoint_ids)" != "${IFACE_ID} ${GW_ID}" ]; then
+  echo "FAIL: an endpoint was REPLACED by the removal (${IFACE_ID} ${GW_ID} -> $(endpoint_ids))" >&2
+  exit 1
+fi
+wait_available "${IFACE_ID}"
+if [ "$(endpoint_field "${IFACE_ID}" "Tags[?Key=='cdkd-integ'].Value | [0]")" != "removed" ]; then
+  echo "FAIL: Interface endpoint tag is not 'removed': the removal deploy did not update it" >&2
+  exit 1
+fi
+PRIVATE_DNS="$(endpoint_field "${IFACE_ID}" 'to_string(PrivateDnsEnabled)')"
+if [ "${PRIVATE_DNS}" != "true" ]; then
+  echo "FAIL: Interface endpoint PrivateDnsEnabled is '${PRIVATE_DNS}' after removing it from the template; CloudFormation keeps 'true' (go-to-k/cdkd#7538)" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --json >"${DRIFT_JSON}" 2>/dev/null || true
+if [ "$(vpce_count drifted)" != "0" ] || [ "$(vpce_count notSupported)" != "0" ] || [ "$(vpce_count clean)" != "2" ]; then
+  echo "FAIL: expected both endpoints CLEAN after the removal; drifted=$(vpce_count drifted) unknown=$(vpce_count notSupported) clean=$(vpce_count clean)" >&2
+  jq '[.[] | {drifted, notSupported}]' "${DRIFT_JSON}" >&2
+  exit 1
+fi
+echo "    private DNS kept on, both endpoints CLEAN (removal took ${REMOVAL_SECS}s)"
+
 # --- Phase 4: destroy --------------------------------------------------------
 echo "==> Phase 4: destroy"
 VPC_ID="$(endpoint_field "${IFACE_ID}" VpcId)"
@@ -292,4 +332,4 @@ assert_gone "state file ${STATE_KEY} still exists after the second destroy" \
 
 trap - EXIT INT TERM
 rm -f "${DRIFT_JSON}"
-echo "[verify] PASS — VPC endpoints deployed (${DEPLOY_SECS}s), drift-clean, updated in place under --no-wait (${UPDATE_SECS}s), destroyed (${DESTROY_SECS}s), re-deployed under --no-wait (${NOWAIT_SECS}s, endpoint ${NOWAIT_STATE} at return), destroyed (${DESTROY2_SECS}s)"
+echo "[verify] PASS — VPC endpoints deployed (${DEPLOY_SECS}s), drift-clean, updated in place under --no-wait (${UPDATE_SECS}s), PrivateDnsEnabled removal kept (${REMOVAL_SECS}s), destroyed (${DESTROY_SECS}s), re-deployed under --no-wait (${NOWAIT_SECS}s, endpoint ${NOWAIT_STATE} at return), destroyed (${DESTROY2_SECS}s)"

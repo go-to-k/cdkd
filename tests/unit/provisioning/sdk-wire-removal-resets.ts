@@ -360,7 +360,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::EC2::VPCEndpoint': {
     PolicyDocument: '#7538',
-    PrivateDnsEnabled: UNMEASURED,
     RouteTableIds: '#7538',
     SecurityGroupIds: '#7538',
     SubnetIds: '#7538',
