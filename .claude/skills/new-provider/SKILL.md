@@ -22,14 +22,14 @@ The user provides an AWS resource type like `AWS::SES::EmailIdentity`.
 
 2. **Check if provider already exists** in `src/provisioning/providers/` and `src/provisioning/register-providers.ts`.
 
-3. **Read an existing provider** as reference for the pattern. Use a simple one like `src/provisioning/providers/ssm-parameter-provider.ts` or `src/provisioning/providers/logs-log-group-provider.ts`.
+3. **Read an existing provider** as reference for the pattern. Use a simple one like `src/provisioning/providers/ssm-parameter-provider.ts` or `src/provisioning/providers/logs-loggroup-provider.ts`.
 
 4. **Read the AWS SDK docs or infer the API calls** needed:
    - CREATE: Which API creates this resource? What does it return (physical ID, attributes)?
    - UPDATE: Which API updates this resource?
    - DELETE: Which API deletes this resource?
    - getAttribute: Which attributes might be needed for `Fn::GetAtt`?
-   - **import**: Which API verifies a resource exists by physical id (`Get*` / `Describe*` / `Head*`), and which `List*` + `ListTags*` (or equivalent) lookup-by-tag pair lets you find a resource by its `aws:cdk:path` tag? See "Import method" under step 5 — most providers follow the same shape.
+   - **import**: Which API verifies a resource exists by physical id (`Get*` / `Describe*` / `Head*`)? See "Import method" under step 5 — most providers follow the same shape.
 
 5. **Create the provider file** at `src/provisioning/providers/{service}-{resource}-provider.ts`:
    - Import the AWS SDK client and commands
@@ -39,15 +39,14 @@ The user provides an AWS resource type like `AWS::SES::EmailIdentity`.
    - Return proper `physicalId` and `attributes` from create
 
    **Import method** — copy the shape from a similar provider rather than
-   writing it from scratch: `s3-bucket-provider.ts` for a tag-ARRAY service,
-   `lambda-function-provider.ts` for a tag-MAP one, `kms/read-state.ts` for a
-   service with no template name property. The shape is: resolve an explicit
-   physical id first (`resolveExplicitPhysicalId(input, '<NameField>')`, i.e.
-   the `--resource` override or `Properties.<NameField>`) and verify it with a
-   `Get` / `Head` / `Describe` call; otherwise, with `input.cdkPath` present,
-   walk the service's `List*` paginator, fetch tags per resource and match
-   `aws:cdk:path` through `matchesCdkPath` (`CDK_PATH_TAG` in
-   `../import-helpers.js`).
+   writing it from scratch (`s3-bucket/update-delete.ts` `importImpl`):
+   resolve an explicit physical id (`resolveExplicitPhysicalId(input,
+   '<NameField>')`, i.e. the `--resource` override or
+   `Properties.<NameField>`), verify it with a `Get` / `Head` / `Describe`
+   call, and otherwise return `null`. There is no `aws:cdk:path` tag walk:
+   AWS refuses `aws:`-prefixed tag writes, so no real resource carries that
+   tag (#1134, removed in #1139); auto mode takes ids from CloudFormation or
+   the template's name property.
 
    Notes:
    - Return `null` (not throw) when the resource is not found — caller
@@ -55,16 +54,8 @@ The user provides an AWS resource type like `AWS::SES::EmailIdentity`.
    - `attributes: {}` is fine; `Fn::GetAtt` reconstructs missing
      attributes at deploy time via `constructAttribute` (see
      `src/deployment/intrinsic-resolver/getatt.ts`).
-   - For services whose `ListTags` returns a `Record<string,string>`
-     map instead of a `Tag[]` array (Lambda, SQS), read the value at
-     key `CDK_PATH_TAG` directly instead of going through
-     `matchesCdkPath`.
    - For services with NO template-supplied name field (KMS Key,
-     CloudFront Distribution), skip step 1's name fallback — only
-     the explicit-override path and tag lookup apply.
-   - Some services don't support tagging or `ListTags` requires extra
-     IAM. If tag lookup is impractical, document that limitation in
-     the method's doc comment and rely on `--resource` overrides.
+     CloudFront Distribution), only the explicit-override path applies.
 
 6. **Register the provider**:
    - Re-export the class from `src/provisioning/provider-classes.ts` (`export { ServiceResourceProvider } from './providers/{service}-{resource}-provider.js';`) — never import it statically in `register-providers.ts` or anywhere else (#4521)
@@ -78,7 +69,6 @@ The user provides an AWS resource type like `AWS::SES::EmailIdentity`.
    - Test delete (verify API call)
    - Test delete idempotency (not-found treated as success)
    - Test import explicit-override path (knownPhysicalId verified, attrs returned)
-   - Test import tag-based lookup (List + ListTags + cdkPath match)
    - Test import not-found (returns `null`, does not throw)
 
 8. **Check if `@aws-sdk/client-{service}` is already in package.json**. If not, tell the user to run `pnpm add @aws-sdk/client-{service}`.

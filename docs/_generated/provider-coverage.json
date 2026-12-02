@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-01T22:59:44.444Z",
+  "generatedAt": "2026-12-02T01:17:15.430Z",
   "summary": {
-    "tier1Count": 151,
-    "tier2Count": 1699,
+    "tier1Count": 152,
+    "tier2Count": 1698,
     "tier3Count": 325,
     "totalCount": 2175
   },
@@ -89,6 +89,7 @@
     "AWS::Events::EventBus",
     "AWS::Events::Rule",
     "AWS::FSx::FileSystem",
+    "AWS::GameLift::GameServerGroup",
     "AWS::Glue::Connection",
     "AWS::Glue::Crawler",
     "AWS::Glue::Database",
@@ -925,7 +926,6 @@
     "AWS::GameLift::ContainerFleet",
     "AWS::GameLift::ContainerGroupDefinition",
     "AWS::GameLift::Fleet",
-    "AWS::GameLift::GameServerGroup",
     "AWS::GameLift::GameSessionQueue",
     "AWS::GameLift::Location",
     "AWS::GameLift::MatchmakingConfiguration",

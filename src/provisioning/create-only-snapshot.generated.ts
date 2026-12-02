@@ -339,6 +339,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     'AWS::FSx::FileSystem',
     [['BackupId'], ['FileSystemType'], ['KmsKeyId'], ['SecurityGroupIds'], ['SubnetIds']],
   ],
+  ['AWS::GameLift::GameServerGroup', []],
   ['AWS::Glue::Connection', [['CatalogId'], ['ConnectionInput', 'Name']]],
   ['AWS::Glue::Crawler', [['Name']]],
   ['AWS::Glue::Database', [['DatabaseName']]],

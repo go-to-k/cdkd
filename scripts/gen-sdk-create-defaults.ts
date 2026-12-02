@@ -297,6 +297,18 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
     { kind: 'derived', evidence: 'SourceDBClusterIdentifier: restore.sourceDBClusterIdentifier', note: 'the path runs only when SourceDBClusterIdentifier is set' },
   ],
   [
+    'AWS::GameLift::GameServerGroup CreateGameServerGroup.LaunchTemplate',
+    { kind: 'cfn-refuses', evidence: 'LaunchTemplate is required (CloudFormation refuses a group without one)', note: 'refused before any call; CloudFormation refuses the omission too: "Cannot invoke \"software.amazon.gamelift.gameservergroup.LaunchTemplate.getLaunchTemplateId()\" because \"launchTemplate\" is null" (HandlerErrorCode: InternalFailure; CloudFormation A/B 2026-12-02, us-east-1, #7549)' },
+  ],
+  [
+    'AWS::GameLift::GameServerGroup CreateGameServerGroup.MaxSize',
+    { kind: 'constant', evidence: 'const DEFAULT_MAX_SIZE = 1;', note: '1, what CloudFormation creates the group with when MaxSize is omitted: its Auto Scaling group read MaxSize 1 (CloudFormation A/B 2026-12-02, us-east-1, #7549)' },
+  ],
+  [
+    'AWS::GameLift::GameServerGroup CreateGameServerGroup.MinSize',
+    { kind: 'constant', evidence: 'const DEFAULT_MIN_SIZE = 0;', note: '0, what CloudFormation creates the group with when MinSize is omitted: its Auto Scaling group read MinSize 0 (CloudFormation A/B 2026-12-02, us-east-1, #7549)' },
+  ],
+  [
     'AWS::FSx::FileSystem CreateFileSystemFromBackup.BackupId',
     { kind: 'derived', evidence: 'BackupId: backupId', note: 'the path runs only when BackupId is set' },
   ],

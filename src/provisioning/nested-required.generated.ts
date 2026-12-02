@@ -884,6 +884,14 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
     ]),
   ],
   [
+    'AWS::GameLift::GameServerGroup',
+    new Map<string, readonly string[]>([
+      ['AutoScalingPolicy', ['TargetTrackingConfiguration']],
+      ['AutoScalingPolicy.TargetTrackingConfiguration', ['TargetValue']],
+      ['InstanceDefinitions', ['InstanceType']],
+    ]),
+  ],
+  [
     'AWS::Glue::Connection',
     new Map<string, readonly string[]>([
       ['ConnectionInput', ['ConnectionType']],

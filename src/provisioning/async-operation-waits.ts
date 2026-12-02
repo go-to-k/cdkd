@@ -361,6 +361,15 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
     ['FAILED'],
     'STORAGE_OPTIMIZATION is not waited for'
   ),
+  'gamelift:CreateGameServerGroup': waits(
+    ['waitForActive'],
+    ['ERROR', 'DELETE_SCHEDULED', 'DELETING'],
+    DEFERRED
+  ),
+  'gamelift:DeleteGameServerGroup': waits(['deleteThenWaitGone'], ['ERROR']),
+  'gamelift:UpdateGameServerGroup': byDesign(
+    'settled when AWS answers: the group stays ACTIVE and DescribeGameServerGroup read the new BalancingStrategy / GameServerProtectionPolicy right after the call (integ gamelift-game-server-group, #7549)'
+  ),
   'glue:CreateConnection': byDesign(
     'settled when AWS answers: GetConnection reads a JDBC or NETWORK connection with no Status on the first read (3 of 3 each); only managed connector types carry one (#7132)'
   ),

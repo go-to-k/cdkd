@@ -625,6 +625,7 @@ with no `--resource`, or with `--auto`.
 | ELB v2 | `AWS::ElasticLoadBalancingV2::LoadBalancer`, `AWS::ElasticLoadBalancingV2::TargetGroup` |
 | EMR | `AWS::EMR::Cluster` |
 | EventBridge, Pipes | `AWS::Events::EventBus`, `AWS::Events::Rule`, `AWS::Events::Archive` (by `ArchiveName`; an archive without one needs `--resource <id>=<archiveName>`, since archives carry no tags), `AWS::Pipes::Pipe` |
+| GameLift | `AWS::GameLift::GameServerGroup` (by `GameServerGroupName`, which is unique per account and region; otherwise `--resource <id>=<groupArn>`) |
 | Glue | `AWS::Glue::Database`, `AWS::Glue::Table`, `AWS::Glue::Job`, `AWS::Glue::Crawler`, `AWS::Glue::Connection`, `AWS::Glue::Trigger`, `AWS::Glue::Workflow`, `AWS::Glue::SecurityConfiguration` |
 | IAM | `AWS::IAM::Role`, `AWS::IAM::ManagedPolicy`, `AWS::IAM::InstanceProfile`, `AWS::IAM::User`, `AWS::IAM::Group` |
 | Kinesis, Firehose | `AWS::Kinesis::Stream`, `AWS::Kinesis::StreamConsumer`, `AWS::KinesisFirehose::DeliveryStream` |

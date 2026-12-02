@@ -394,10 +394,8 @@ export type ResourceDeleteResult =
  * Carries everything a provider needs to find an existing AWS resource that
  * corresponds to a logicalId in the user's CDK template:
  * - the logicalId itself (sometimes embedded in physical names),
- * - the resource's CDK path (`aws:cdk:path` tag) for tag-based lookup,
  * - the parent stack name and AWS region,
- * - the template properties (often contain explicit names like `BucketName`
- *   that bypass the tag lookup entirely).
+ * - the template properties (often contain explicit names like `BucketName`).
  */
 export interface ResourceImportInput {
   /** Logical ID from the CDK template (e.g., `MyBucket`). */
@@ -420,7 +418,7 @@ export interface ResourceImportInput {
    * `--resource-mapping`. When set, the provider should treat it as ground
    * truth: verify the resource exists and fetch attributes, but do NOT
    * search. When `undefined`, the provider performs its own lookup
-   * (tag-based, name-based, etc.).
+   * (name-based, etc.).
    */
   knownPhysicalId?: string;
 

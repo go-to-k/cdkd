@@ -296,54 +296,6 @@ export const bedrockAutomatedReasoningPolicyForceDelete: DirectDelete = {
   },
 };
 
-/** The `DeleteOption` values that depart from GameLift's default (`SAFE_DELETE`). */
-const GAME_SERVER_GROUP_DELETE_OPTIONS: ReadonlySet<string> = new Set(['RETAIN', 'FORCE_DELETE']);
-
-/**
- * `AWS::GameLift::GameServerGroup` `DeleteOption`: `RETAIN` keeps the group's
- * Auto Scaling group, `FORCE_DELETE` deletes it with game servers still
- * active; without it, `SAFE_DELETE` runs (go-to-k/cdkd#7547). The Cloud
- * Control identifier is the group ARN, which the delete accepts. The group
- * reads `DELETED` (or not found) once gone, and `ERROR` when the delete failed.
- */
-export const gameLiftGameServerGroupDeleteOption: DirectDelete = {
-  applies: (properties) => {
-    const value = properties?.['DeleteOption'];
-    return typeof value === 'string' && GAME_SERVER_GROUP_DELETE_OPTIONS.has(value);
-  },
-  run: async ({ region, physicalId, properties, logger }) => {
-    const option = properties?.['DeleteOption'] as 'RETAIN' | 'FORCE_DELETE';
-    const { GameLiftClient, DeleteGameServerGroupCommand, DescribeGameServerGroupCommand } =
-      await import('@aws-sdk/client-gamelift');
-    const client = new GameLiftClient({ ...ambientClientDefaults(), region });
-    try {
-      await deleteThenWaitGone({
-        what: `GameLift game server group ${physicalId}`,
-        resourceType: 'AWS::GameLift::GameServerGroup',
-        logger,
-        remove: () =>
-          client.send(
-            new DeleteGameServerGroupCommand({
-              GameServerGroupName: physicalId,
-              DeleteOption: option,
-            })
-          ),
-        status: () =>
-          statusOrGone(async () => {
-            const response = await client.send(
-              new DescribeGameServerGroupCommand({ GameServerGroupName: physicalId })
-            );
-            const status = response.GameServerGroup?.Status;
-            if (status === 'DELETED') return undefined;
-            return { status: status === 'ERROR' ? 'DELETE_FAILED' : status };
-          }, ['NotFoundException']),
-      });
-    } finally {
-      client.destroy();
-    }
-  },
-};
-
 /**
  * `AWS::WorkspacesInstances::VolumeAssociation` `DisassociateMode: FORCE`
  * (go-to-k/cdkd#7547): without it, `DisassociateVolume` runs with the service

@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 102,
-    "wrapped": 94,
+    "classifiedCount": 103,
+    "wrapped": 95,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -356,6 +356,14 @@
     {
       "file": "fsx-filesystem-provider.ts",
       "className": "FSxFileSystemProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "gamelift-game-server-group-provider.ts",
+      "className": "GameLiftGameServerGroupProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

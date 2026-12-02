@@ -1,11 +1,11 @@
 {
   "specVersion": "0.1.236",
   "summary": {
-    "sdkTypes": 133,
-    "sdkPairs": 392,
+    "sdkTypes": 134,
+    "sdkPairs": 394,
     "sdkMoving": 86,
-    "ccTypes": 1582,
-    "ccPairs": 5543,
+    "ccTypes": 1581,
+    "ccPairs": 5541,
     "ccByRule": {
       "no-in-place-update": 974,
       "creation-timestamp": 381,
@@ -21,7 +21,7 @@
       "operational-status": 624
     },
     "ccByHand": 95,
-    "ccBaseline": 1487
+    "ccBaseline": 1485
   },
   "sdk": [
     {
@@ -1341,6 +1341,18 @@
       "attribute": "RootVolumeId",
       "verdict": "never",
       "reason": "created with the file system"
+    },
+    {
+      "type": "AWS::GameLift::GameServerGroup",
+      "attribute": "AutoScalingGroupArn",
+      "verdict": "never",
+      "reason": "the Auto Scaling group GameLift builds at create; UpdateGameServerGroup keeps it (integ gamelift-game-server-group)"
+    },
+    {
+      "type": "AWS::GameLift::GameServerGroup",
+      "attribute": "GameServerGroupArn",
+      "verdict": "never",
+      "reason": "built from the name, which update() refuses to change"
     },
     {
       "type": "AWS::Glue::Connection",
@@ -6872,10 +6884,6 @@
     ],
     "AWS::GameLift::ContainerGroupDefinition": [
       "ContainerGroupDefinitionArn"
-    ],
-    "AWS::GameLift::GameServerGroup": [
-      "AutoScalingGroupArn",
-      "GameServerGroupArn"
     ],
     "AWS::GameLift::Script": [
       "Arn",

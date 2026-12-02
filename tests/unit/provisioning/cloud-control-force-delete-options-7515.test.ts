@@ -69,11 +69,6 @@ vi.mock('@aws-sdk/client-bedrock', () => ({
   DeleteAutomatedReasoningPolicyCommand: fakeCommand('DeleteAutomatedReasoningPolicyCommand'),
   GetAutomatedReasoningPolicyCommand: fakeCommand('GetAutomatedReasoningPolicyCommand'),
 }));
-vi.mock('@aws-sdk/client-gamelift', () => ({
-  GameLiftClient: fakeClient('gamelift'),
-  DeleteGameServerGroupCommand: fakeCommand('DeleteGameServerGroupCommand'),
-  DescribeGameServerGroupCommand: fakeCommand('DescribeGameServerGroupCommand'),
-}));
 vi.mock('@aws-sdk/client-workspaces-instances', () => ({
   WorkspacesInstancesClient: fakeClient('workspaces-instances'),
   DisassociateVolumeCommand: fakeCommand('DisassociateVolumeCommand'),
@@ -229,20 +224,6 @@ const CASES: Case[] = [
     },
   },
   {
-    type: 'AWS::GameLift::GameServerGroup',
-    service: 'gamelift',
-    physicalId: 'arn:aws:gamelift:us-east-1:123456789012:gameservergroup/g1',
-    deleteCmd: 'DeleteGameServerGroupCommand',
-    readCmd: 'DescribeGameServerGroupCommand',
-    gone: () => Promise.resolve({ GameServerGroup: { Status: 'DELETED' } }),
-    declared: [{ DeleteOption: 'RETAIN' }, { DeleteOption: 'FORCE_DELETE' }],
-    undeclared: [{}, { DeleteOption: 'SAFE_DELETE' }, { DeleteOption: 'retain' }],
-    expectedInput: {
-      GameServerGroupName: 'arn:aws:gamelift:us-east-1:123456789012:gameservergroup/g1',
-      DeleteOption: 'RETAIN',
-    },
-  },
-  {
     type: 'AWS::ImageBuilder::Image',
     service: 'imagebuilder',
     physicalId: 'arn:aws:imagebuilder:us-east-1:123456789012:image/r/1.0.0/1',
@@ -374,30 +355,6 @@ describe('CloudControlProvider.delete: force / skip-in-use delete options (#7515
       });
       const pending = provider
         .delete('Res', 'AGENT1', 'AWS::Bedrock::Agent', { SkipResourceInUseCheckOnDelete: true }, {
-          expectedRegion: 'us-east-1',
-        })
-        .then(
-          () => 'resolved',
-          (error: unknown) => error
-        );
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(await pending).toBeInstanceOf(ProvisioningError);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('a GameLift group reading ERROR after the accepted delete fails (record kept)', async () => {
-    vi.useFakeTimers();
-    try {
-      let reads = 0;
-      mockServiceSend.mockImplementation((cmd: { constructor: { name: string } }) => {
-        if (cmd.constructor.name !== 'DescribeGameServerGroupCommand') return Promise.resolve({});
-        reads++;
-        return Promise.resolve({ GameServerGroup: { Status: reads === 1 ? 'DELETING' : 'ERROR' } });
-      });
-      const pending = provider
-        .delete('Res', 'g1', 'AWS::GameLift::GameServerGroup', { DeleteOption: 'RETAIN' }, {
           expectedRegion: 'us-east-1',
         })
         .then(

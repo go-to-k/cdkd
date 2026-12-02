@@ -12,9 +12,9 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **151**
-- Handled properties classified: **1590**
-- Read on the update path: **1158**
+- SDK provider types: **152**
+- Handled properties classified: **1602**
+- Read on the update path: **1170**
 - Replacement: **411**
 - Allow-listed (does NOT block CI): **21**
 - Handled names outside the schema's writable properties (not classified): **13**
@@ -131,6 +131,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::Events::EventBus` | `EventBridgeBusProvider` | DeadLetterConfig, Description, KmsKeyIdentifier, LogConfig, Policy, Tags | Name |
 | `AWS::Events::Rule` | `EventBridgeRuleProvider` | Description, EventPattern, RoleArn, ScheduleExpression, State, Tags, Targets | EventBusName, Name |
 | `AWS::FSx::FileSystem` | `FSxFileSystemProvider` | FileSystemTypeVersion, LustreConfiguration, NetworkType, OntapConfiguration, OpenZFSConfiguration, StorageCapacity, StorageType, Tags, WindowsConfiguration | BackupId, FileSystemType, KmsKeyId, SecurityGroupIds, SubnetIds |
+| `AWS::GameLift::GameServerGroup` | `GameLiftGameServerGroupProvider` | AutoScalingPolicy, BalancingStrategy, DeleteOption, GameServerGroupName, GameServerProtectionPolicy, InstanceDefinitions, LaunchTemplate, MaxSize, MinSize, RoleArn, Tags, VpcSubnets |  |
 | `AWS::Glue::Connection` | `GlueConnectionProvider` | ConnectionInput, Tags | CatalogId |
 | `AWS::Glue::Crawler` | `GlueCrawlerProvider` | Classifiers, Configuration, CrawlerSecurityConfiguration, DatabaseName, Description, LakeFormationConfiguration, RecrawlPolicy, Role, Schedule, SchemaChangePolicy, TablePrefix, Tags, Targets | Name |
 | `AWS::Glue::Database` | `GlueProvider` | CatalogId, DatabaseInput | DatabaseName |

@@ -75,8 +75,8 @@ The resource types that take part are the ones in the
 (steady state), ACM certificates, RDS, DocumentDB and Neptune clusters and
 instances, ElastiCache cache clusters, NAT gateways, EC2 instances (also after
 an update's stop and start), load balancers (`active`), Lambda MicroVM images,
-Bedrock AgentCore runtimes, EventBridge archives, Connect instances and VPC
-endpoints, on create and, where the update skips the wait, on update. These waits stay
+Bedrock AgentCore runtimes, EventBridge archives, Connect instances, GameLift
+game server groups and VPC endpoints, on create and, where the update skips the wait, on update. These waits stay
 skipped:
 
 - an RDS, DocumentDB or Neptune update's waits for a changed setting to apply
@@ -242,6 +242,14 @@ after the deploy returns, and that does not fail the deploy. Its ID and ARN
 are available first. A `Fn::GetAtt` of `ServiceRole` still waits for
 `ACTIVE`, up to 10 minutes, because the role exists only then. Only an instance whose `ServiceRole` something references
 pays for that wait.
+
+### `AWS::GameLift::GameServerGroup`
+
+cdkd returns once GameLift accepts the group, while it is `NEW` or
+`ACTIVATING` and GameLift is still building its Auto Scaling group. A group
+that ends in `ERROR` does not fail the deploy. Its name and ARN are available
+first. A `Fn::GetAtt` of `AutoScalingGroupArn` still waits for `ACTIVE`
+(about 35 s), because the Auto Scaling group exists only then.
 
 ### Auto Scaling group instance refresh
 
@@ -580,6 +588,7 @@ aws route53 wait resource-record-sets-changed --id <change-id>
 | Lambda network connector | Until the connector is gone |
 | Amazon Connect instance | Until `DeleteInstance` is accepted: an instance refuses it for its first 20 s or so. The instance is gone from `DescribeInstance` at once, but its alias stays reserved for a few seconds more, so a create that reuses the alias waits for it to be released, up to 3 minutes |
 | ECS service | Until `INACTIVE` |
+| GameLift game server group | Until it is gone (about 90 s while GameLift removes its Auto Scaling group, unless `DeleteOption: RETAIN` keeps it) |
 | DynamoDB table, DynamoDB global table and its replicas | Until the table is gone, in every replica region |
 | RDS, DocumentDB and Neptune cluster or instance, ElastiCache cache cluster | Until it is gone |
 | VPC whose CIDR came from an IPAM pool | Until the pool releases the VPC's allocation (about 18 minutes) |

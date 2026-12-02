@@ -1,9 +1,9 @@
 {
   "issue": 7132,
-  "total": 173,
+  "total": 176,
   "counts": {
-    "no-wait-by-design": 53,
-    "waits": 120
+    "no-wait-by-design": 54,
+    "waits": 122
   },
   "rows": [
     {
@@ -2995,6 +2995,82 @@
           "FAILED"
         ],
         "note": "STORAGE_OPTIMIZATION is not waited for"
+      }
+    },
+    {
+      "key": "gamelift:CreateGameServerGroup",
+      "client": "gamelift",
+      "operation": "CreateGameServerGroup",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "GameServerGroup.Status: GameServerGroupStatus (ACTIVATING, DELETING)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/gamelift-game-server-group-provider.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/gamelift-game-server-group-provider.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "waitForActive"
+        ],
+        "failureStatuses": [
+          "ERROR",
+          "DELETE_SCHEDULED",
+          "DELETING"
+        ],
+        "note": "--no-wait defers it to deferReadiness (runs only if the deploy needs the resource)"
+      }
+    },
+    {
+      "key": "gamelift:DeleteGameServerGroup",
+      "client": "gamelift",
+      "operation": "DeleteGameServerGroup",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "GameServerGroup.Status: GameServerGroupStatus (ACTIVATING, DELETING)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/gamelift-game-server-group-provider.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/gamelift-game-server-group-provider.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "deleteThenWaitGone"
+        ],
+        "failureStatuses": [
+          "ERROR"
+        ]
+      }
+    },
+    {
+      "key": "gamelift:UpdateGameServerGroup",
+      "client": "gamelift",
+      "operation": "UpdateGameServerGroup",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "GameServerGroup.Status: GameServerGroupStatus (ACTIVATING, DELETING)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/gamelift-game-server-group-provider.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/gamelift-game-server-group-provider.ts"
+      ],
+      "classification": {
+        "verdict": "no-wait-by-design",
+        "reason": "settled when AWS answers: the group stays ACTIVE and DescribeGameServerGroup read the new BalancingStrategy / GameServerProtectionPolicy right after the call (integ gamelift-game-server-group, #7549)"
       }
     },
     {

@@ -385,6 +385,13 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
     "the create's alias release wait (aliasReleaseWaitMs in src/provisioning/providers/connect-instance-provider.ts, #6912)",
     `${API}connect/latest/APIReference/API_DeleteInstance.html (the alias stays reserved for seconds after the delete; measured in #6912)`
   ),
+  'AWS::GameLift::GameServerGroup': held(
+    `${API}gamelift/latest/apireference/API_DeleteGameServerGroup.html (DELETE_SCHEDULED, then DELETING while GameLift removes the Auto Scaling group; the name is held until the group is gone, about 90 s measured in #7549)`,
+    `${P}gamelift-game-server-group-provider.ts`,
+    'deleteThenWaitGone',
+    `${T}providers/gamelift-game-server-group-provider.test.ts`,
+    'delete waits until the group reads DELETED'
+  ),
   'AWS::EC2::SecurityGroup': released(
     `${API}AWSEC2/latest/APIReference/API_DeleteSecurityGroup.html (synchronous)`
   ),

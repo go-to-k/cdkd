@@ -16,12 +16,12 @@ Gap severity depends on the tier. A gap on an **SDK-backed** type (`sdk-fallback
 
 ## Summary
 
-- Classified types (cached schema): **151**
+- Classified types (cached schema): **152**
 - Fully enriched: **52**
 - No computed attribute (Ref == physicalId is correct): **18**
 - **Pure-CC latent gaps (unenriched-computed, blocks CI): 0**
-- SDK-fallback gaps (informational, #614 path only): **81**
-- Types with allow-listed (not-a-gap) attributes: **93**
+- SDK-fallback gaps (informational, #614 path only): **82**
+- Types with allow-listed (not-a-gap) attributes: **94**
 
 ## Pure-CC latent gaps
 
@@ -73,6 +73,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Events::EventBus` | `Arn` |
 | `AWS::Events::Rule` | `RuleName` |
 | `AWS::FSx::FileSystem` | `DNSName`, `LustreMountName`, `ResourceARN`, `RootVolumeId` |
+| `AWS::GameLift::GameServerGroup` | `AutoScalingGroupArn` |
 | `AWS::IAM::AccessKey` | `SecretAccessKey` |
 | `AWS::IAM::Group` | `Arn` |
 | `AWS::IAM::InstanceProfile` | `Arn` |
@@ -200,6 +201,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Events::EventBus` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::Events::Rule` | yes | sdk-fallback-gap | `Arn` (allow), `RuleName` (GAP) |
 | `AWS::FSx::FileSystem` | yes | sdk-fallback-gap | `DNSName` (GAP), `Id` (allow), `LustreMountName` (GAP), `ResourceARN` (GAP), `RootVolumeId` (GAP) |
+| `AWS::GameLift::GameServerGroup` | yes | sdk-fallback-gap | `AutoScalingGroupArn` (GAP), `GameServerGroupArn` (allow) |
 | `AWS::Glue::Connection` | yes | enriched | `Name` (allow) |
 | `AWS::Glue::Crawler` | yes | no-computed-attr | _(none)_ |
 | `AWS::Glue::Database` | yes | no-computed-attr | _(none)_ |

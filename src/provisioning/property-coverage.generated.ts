@@ -2107,6 +2107,30 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     },
   ],
   [
+    'AWS::GameLift::GameServerGroup',
+    {
+      handled: new Set<string>([
+        'AutoScalingPolicy',
+        'BalancingStrategy',
+        'DeleteOption',
+        'GameServerGroupName',
+        'GameServerProtectionPolicy',
+        'InstanceDefinitions',
+        'LaunchTemplate',
+        'MaxSize',
+        'MinSize',
+        'RoleArn',
+        'Tags',
+        'VpcSubnets',
+      ]),
+      sdkUnwired: new Map<string, string>(),
+      createOnlyDrops: new Set<string>(),
+      readOnly: new Set<string>(['AutoScalingGroupArn', 'GameServerGroupArn']),
+      primaryIdentifier: new Set<string>(['GameServerGroupArn']),
+      ccRouteUnavailable: true,
+    },
+  ],
+  [
     'AWS::Glue::Connection',
     {
       handled: new Set<string>(['CatalogId', 'ConnectionInput', 'Tags']),
