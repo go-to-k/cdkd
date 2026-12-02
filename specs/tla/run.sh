@@ -31,8 +31,8 @@ BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
 journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal
 dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource traits/R-prefix:P2
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
-rollback-order/F1:NoRefusal rollback-order/F2:NoRefusal rollback-order/F3:NoRefusal rollback-order/F4:NoRefusal rollback-order/F5:NoRefusal rollback-order/I3:NoRefusal
-journal/P1:NoUntrackedOrphan dag/S7:NoLostResource"
+rollback-order/F1:NoRefusal rollback-order/F2:NoRefusal rollback-order/F3:NoRefusal rollback-order/F4:NoRefusal rollback-order/F5:NoRefusal
+journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 
 module_for() {
   case "$1" in

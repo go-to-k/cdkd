@@ -25,7 +25,7 @@
    may depend only on lower-numbered ones, so every graph is acyclic.
      kind[r]   what the deploy does to r:
        "none"     unchanged
-       "inplace"  in-place UPDATE; reverted in place (classify.ts:354)
+       "inplace"  in-place UPDATE; reverted in place (classify.ts:500)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:115 'deferred'); reversed by
@@ -46,7 +46,7 @@
        "refOld" / "refNew"   the same, in one template only (a property change)
        "dep"     DependsOn in both: recorded, orders only
        "depOld" / "depNew"   DependsOn in one template only (diffs NO_CHANGE
-                 when nothing else changed: record-shape.ts:97)
+                 when nothing else changed: record-shape.ts:93)
      needs[r]  GRANT edges (the permission kind): r's OLD configuration is
                refused by AWS unless d is at its OLD configuration too (an
                event invoke config's destination needs the role policy's
@@ -88,7 +88,7 @@
    Restored (the stack ends in its pre-deploy state).
 
    FOUND (open on main; each is a `Skip` name, left out of the CI configs and
-   kept violating in its own config, F1.cfg .. F5.cfg, I3.cfg):
+   kept violating in its own config, F1.cfg .. F5.cfg):
      F1  plan.ts:205-209 excludes only renamed reversals from a delete-first
          op's dependencies, so #6423's move takes it past the create-first
          reversal (old copy deferred, plan.ts:120) its new copy names: the
@@ -103,9 +103,11 @@
          order for EVERY reach pair, any direction, through old and current
          records; deletes need only "a live dependent before the replacement
          whose new copy it names".  An unneeded pair closes a cycle that drops
-         a soft dependency: three in-place ops, C's old record -> B -> A, C's
-         current -> A, completed A, C, B: replayed C, A, B (C before B, its own
-         old dependency).  #7535's shape recurs when the layer names the policy.
+         a soft dependency: three in-place ops, C's old record -> B -> A
+         (C's old config needs A's grant), C's current -> A, completed A, C,
+         B: the hard pair C(current) -> A keeps C before A, the soft "C after
+         B" is dropped, and the replay is C, A, B, refused at C.  #7535's
+         shape recurs when the layer names the policy.
      F4  dependencies-first holds only between in-place reverts
          (in-place-order.ts:64-73) and from a delete-first op to its DIRECT old
          dependencies (plan.ts:205): a grant held by a delete-first op, one
@@ -114,9 +116,11 @@
      F5  a create-first replacement whose old copy is gone (not deferred) is
          re-created at its slot with no dependencies-first rule, and the hoist
          (replay-completed.ts:361) follows only direct references.
-     I3  (Implicit = TRUE) a grant only dag-builder's implicit edge orders
-         (dag-builder.ts:228) is in no record, so the rollback never orders it;
-         CloudFormation has no such edge either.
+   ASSUMPTION CONFIG (not a finding): I3.cfg, Implicit = TRUE.  A grant only
+   dag-builder's implicit edge orders (dag-builder.ts:228) is in no record,
+   so the rollback never orders it.  CloudFormation has no such edge in
+   either direction, so this is parity; the config shows the recorded-edge
+   assumption is load-bearing.
 
    Assumptions:
      A1  The failed op applied nothing (`markRefusedBeforeApplying`); its own
@@ -189,6 +193,8 @@ AllowedNeeds(k) ==
   IF kind[k] \notin Writes THEN {}
   ELSE (IF Implicit THEN {d \in Res : d < k} ELSE Closure(k, OldDepsF))
          \ (Created \cup RefOld(k))
+  \* (a Ref already checks a replaced d's old copy; for any other d a grant
+  \* beside the Ref only adds a check the Ref's existence check implies)
 RECURSIVE NeedsSpace(_)
 NeedsSpace(k) == IF k = 0 THEN {<<>>}
                  ELSE {Append(f, s) : f \in NeedsSpace(k - 1), s \in SUBSET AllowedNeeds(k)}
