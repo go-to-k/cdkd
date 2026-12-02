@@ -187,3 +187,43 @@ describe('ProviderRegistry wiring', () => {
     ).not.toThrow();
   });
 });
+
+describe('deploy-flow threading', () => {
+  it('validateAndBuildGraph hands this deploy\'s condition values to the property check', async () => {
+    const { validateAndBuildGraph } = await import(
+      '../../../src/deployment/deploy-engine/deploy-flow/validate.js'
+    );
+    const registry = new ProviderRegistry();
+    (registry as unknown as { logger: Record<string, unknown> }).logger = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      debug: vi.fn(),
+      error: vi.fn(),
+    };
+    vi.spyOn(registry, 'validateResourceTypes').mockImplementation(() => undefined);
+    const engine = {
+      providerRegistry: registry,
+      logger: { debug: vi.fn() },
+      dagBuilder: { buildGraph: vi.fn(), getExecutionLevels: vi.fn(() => []) },
+    };
+    const effectiveTemplate = {
+      Resources: {
+        Url: {
+          Type: URL,
+          Properties: {
+            TargetFunctionArn: FN,
+            AuthType: { 'Fn::If': ['Iam', 'AWS_IAM', NO_VALUE] },
+          },
+        },
+      },
+    };
+    const run = (conditions: Record<string, boolean>) =>
+      validateAndBuildGraph(engine as never, {
+        currentState: { resources: {} } as never,
+        effectiveTemplate: effectiveTemplate as never,
+        conditions,
+      });
+    expect(() => run({ Iam: false })).toThrow(/Url \(AWS::Lambda::Url\): missing required property AuthType/);
+    expect(() => run({ Iam: true })).not.toThrow();
+  });
+});

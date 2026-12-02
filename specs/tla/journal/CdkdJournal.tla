@@ -37,7 +37,7 @@
      FailSave      execute.ts:487-524  pre-rollback save of newResources
      FailJournal   execute/rollback-after-failure.ts:173-183 (--no-rollback) appends a segment
                    (s3-state-backend/rollback-journal.ts:54-72)
-     FinalSave     deploy-flow.ts:870  success save; deploy-flow.ts:848 stamps the segments read
+     FinalSave     deploy-flow.ts:871  success save; deploy-flow.ts:849 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
      Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:192
                    deleteRollbackJournalBestEffort -> rollback-journal.ts:415
@@ -176,7 +176,7 @@ FailJournal ==    \* rollback-after-failure.ts:176 -> rollback-journal.ts:54
   /\ UNCHANGED <<aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FinalSave ==      \* deploy-flow.ts:870; stamp: deploy-flow.ts:848
+FinalSave ==      \* deploy-flow.ts:871; stamp: deploy-flow.ts:849
   /\ pc = "run" /\ todo = {}
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "settle" /\ lastSuccess' = ep
   /\ sup' = IF StampSuperseded THEN atStart ELSE sup
