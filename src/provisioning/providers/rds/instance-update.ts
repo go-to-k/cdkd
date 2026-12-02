@@ -45,7 +45,10 @@ import {
   backupReplicationPlan,
 } from './instance-members.js';
 import { applyBackupReplication } from './calls.js';
-import { guardKeylessReplicationRestart } from './backup-replication-guard.js';
+import {
+  guardKeylessReplicationRestart,
+  withKeptBackupReplication,
+} from './backup-replication-guard.js';
 import {
   additionalStorageVolumeChanges,
   additionalStorageVolumesSettled,
@@ -915,7 +918,15 @@ export async function updateDBInstance(
         dbInstanceAttributes(described, { settled: !noWait }),
         unapplied
       ),
-      ...(effectiveProperties !== undefined && { effectiveProperties }),
+      // go-to-k/cdkd#7538: a replay that kept the live replication records it.
+      ...(replication.kept === true
+        ? {
+            effectiveProperties: withKeptBackupReplication(
+              effectiveProperties ?? properties,
+              previousProperties
+            ),
+          }
+        : effectiveProperties !== undefined && { effectiveProperties }),
     };
   } catch (error) {
     // go-to-k/cdkd#5640: the typed zone refusal reaches the deploy engine's

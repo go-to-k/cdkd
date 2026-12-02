@@ -755,15 +755,19 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
       expect(order.slice(0, order.indexOf('ModifyDBInstanceCommand@us-east-1'))).toEqual([]);
     });
 
-    it('does not refuse a first keyless start, which stops nothing (RDS decides it)', async () => {
+    it('does not refuse a first keyless start when nothing is listed to stop (RDS decides it)', async () => {
       arm({ encrypted: true });
       await update(KEYLESS, BASE);
       expect(replicationCalls()).toEqual([
         'StartDBInstanceAutomatedBackupsReplicationCommand@us-west-2',
       ]);
-      const order = calls();
-      expect(order).toContain('ModifyDBInstanceCommand@us-east-1');
-      expect(order.slice(0, order.indexOf('ModifyDBInstanceCommand@us-east-1'))).toEqual([]);
+    });
+
+    it('refuses a first keyless start while the instance lists a replication started outside the template', async () => {
+      // The record declares none, but the start would stop the listed one first.
+      arm({ replicatingTo: 'us-west-2', encrypted: true });
+      await expect(update({ ...KEYLESS, AllocatedStorage: '30' }, BASE)).rejects.toThrow(refusal);
+      expect(calls()).toEqual(['DescribeDBInstancesCommand@us-east-1']);
     });
 
     it('does not refuse removing the region, which only stops', async () => {
@@ -774,7 +778,7 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
       ]);
     });
 
-    it('goes ahead as before when the encryption read fails', async () => {
+    it('fails the update before any change when the encryption read fails', async () => {
       arm({ replicatingTo: 'us-west-2', encrypted: true });
       const armed = mockSend.getMockImplementation()!;
       mockSend.mockImplementationOnce((command: Command, region: string) =>
@@ -782,15 +786,25 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
           ? Promise.reject(awsError('Throttling', 'Rate exceeded'))
           : armed(command, region)
       );
-      await update(KEYLESS, REPLICATED);
-      expect(replicationCalls()).toHaveLength(2);
+      await expect(update(KEYLESS, REPLICATED)).rejects.toThrow(/Rate exceeded/);
+      expect(calls()).toEqual(['DescribeDBInstancesCommand@us-east-1']);
     });
 
     it('a rollback replay keeps the live replication and warns, applying the rest', async () => {
       arm({ replicatingTo: 'us-west-2', encrypted: true });
-      await update({ ...KEYLESS, AllocatedStorage: '30' }, REPLICATED, { replayingState: true });
+      const result = await update({ ...KEYLESS, AllocatedStorage: '30' }, REPLICATED, {
+        replayingState: true,
+      });
       expect(replicationCalls()).toEqual([]);
       expect(sent('ModifyDBInstanceCommand')).toHaveLength(1);
+      // The record names the replication the instance still runs, and the
+      // rest as restored.
+      expect(result.effectiveProperties).toMatchObject({
+        AllocatedStorage: '30',
+        AutomaticBackupReplicationRegion: 'us-west-2',
+        AutomaticBackupReplicationKmsKeyId: KMS,
+        AutomaticBackupReplicationRetentionPeriod: 3,
+      });
       expect(mockWarn).toHaveBeenCalledWith(
         expect.stringMatching(
           /L: the rollback leaves the automated backup replication as it is: restarting it to us-west-2 needs a KMS key/
@@ -800,9 +814,12 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
 
     it('a rollback replay on an unencrypted instance restarts it without warning', async () => {
       arm({ replicatingTo: 'us-west-2' });
-      await update(KEYLESS, REPLICATED, { replayingState: true });
+      const result = await update(KEYLESS, REPLICATED, { replayingState: true });
       expect(replicationCalls()).toHaveLength(2);
       expect(mockWarn).not.toHaveBeenCalled();
+      expect(result.effectiveProperties ?? {}).not.toHaveProperty(
+        'AutomaticBackupReplicationKmsKeyId'
+      );
     });
   });
 
