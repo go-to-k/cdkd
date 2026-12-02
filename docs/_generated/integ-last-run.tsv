@@ -594,7 +594,7 @@ state-destroy	2026-11-29T13:02:06Z	PASS	27	standard	rc ok, orph clean; #7208 ful
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions	2026-11-30T17:12:40Z	PASS	151	verify.sh	rc ok, orph clean; #7420 running-execution delete-wait arm @81163aee5
 stepfunctions-logging	2026-12-02T03:05:27Z	PASS	201	verify.sh	rc ok, orph clean; #7538 removal keep
-stepfunctions-removal-keep	2026-12-02T03:05:27Z	FAIL	80	verify.sh	phases 1-2r passed, destroy 0 errors 0 orphans; Phase 3 gone-probe hit KmsInvalidStateException (key pending deletion, machine DELETING)
+stepfunctions-removal-keep	2026-12-02T03:12:25Z	PASS	121	verify.sh	rc ok, destroy 0 errors 0 orphans (6 deleted); phases 1-3 incl. Phase 3 gone-probe passed
 stepfunctions-s3-definition	2026-11-29T12:56:59Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions-sync-managed-rule	2026-11-29T12:45:51Z	PASS	79	verify.sh	rc ok, orph clean; #7208 full sweep
 stream-delete-redeploy	2026-11-30T17:12:40Z	PASS	1042	verify.sh	rc ok, orph clean; #7420 consumer-gone arm @81163aee5 (prior run FAIL = Firehose encryption-disable AWS timeout, not reproduced)
