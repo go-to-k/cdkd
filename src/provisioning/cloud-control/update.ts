@@ -79,6 +79,7 @@ import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { switchLakeFormationOffServiceLinkedRole } from './lakeformation-role-switch.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
+import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 
 /**
  * Update a resource using Cloud Control API
@@ -162,13 +163,19 @@ export async function updateInIdLogScope(
     // Strip null/undefined values and stringify JSON properties before generating patch
     // `stripNullValues` builds a fresh object, so the #4275 loop below may
     // rewrite keys of it without touching the caller's bag.
+    // go-to-k/cdkd#7594: a key CloudFormation ignores on this type, which
+    // Cloud Control refuses, leaves BOTH sides, so no op names it (the
+    // #7099 check below never sees it either); the record keeps it.
+    const ignoredKeys = await cfnIgnoredKeysOf(resourceType, [properties, previousProperties]);
+    const ignoredWarning = cfnIgnoredKeysWarning(logicalId, resourceType, properties, ignoredKeys);
+    if (ignoredWarning !== undefined) idLog.warn(ignoredWarning);
     const cleanPreviousProperties = stringifyJsonProperties(
       resourceType,
-      stripNullValues(previousProperties) as Record<string, unknown>
+      withoutKeys(stripNullValues(previousProperties) as Record<string, unknown>, ignoredKeys)
     );
     const cleanProperties = stringifyJsonProperties(
       resourceType,
-      stripNullValues(properties) as Record<string, unknown>
+      withoutKeys(stripNullValues(properties) as Record<string, unknown>, ignoredKeys)
     );
 
     // go-to-k/cdkd#4275: state keeps a secret-derived leaf as its

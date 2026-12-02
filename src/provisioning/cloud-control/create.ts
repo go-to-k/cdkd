@@ -21,6 +21,7 @@ import {
   holdsSecretDerivedLeaf,
 } from './id-log.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
+import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 
 /**
  * Create a resource using Cloud Control API.
@@ -63,7 +64,15 @@ export async function createInIdLogScope(
 
   try {
     // Start resource creation
-    const cleanProperties = stripNullValues(properties) as Record<string, unknown>;
+    // go-to-k/cdkd#7594: a key CloudFormation ignores on this type, which
+    // Cloud Control refuses, is left out (see the helper); the record keeps it.
+    const ignoredKeys = await cfnIgnoredKeysOf(resourceType, [properties]);
+    const ignoredWarning = cfnIgnoredKeysWarning(logicalId, resourceType, properties, ignoredKeys);
+    if (ignoredWarning !== undefined) idLog.warn(ignoredWarning);
+    const cleanProperties = withoutKeys(
+      stripNullValues(properties) as Record<string, unknown>,
+      ignoredKeys
+    );
     const ccProperties = stringifyJsonProperties(resourceType, cleanProperties);
     const desiredState = JSON.stringify(ccProperties);
     // Log the top-level property KEYS only, never the values (GHSA fix, sibling

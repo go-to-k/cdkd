@@ -125,7 +125,11 @@ exceptions are `AWS::Logs::LogGroup` and `AWS::EC2::SecurityGroup`, where
 CloudFormation ignores such a property: once the live schema confirms it lacks
 the property, `cdkd deploy` keeps the resource on its SDK provider and warns
 that the property will not reach AWS (`cdkd diff` does not read the live
-schema, so it still shows the Cloud Control route).
+schema, so it still shows the Cloud Control route). A resource that goes
+through Cloud Control for another reason (another unwired property, a
+`provisionedBy: cc-api` record) leaves such a property out of what it sends
+Cloud Control, with the same warning, and its state record keeps the
+template's value, so the next deploy diffs clean.
 
 ## `--prefer-sdk-route` (deploy)
 

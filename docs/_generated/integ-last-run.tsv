@@ -607,7 +607,7 @@ template-rules	2026-11-30T17:51:19Z	PASS	85	verify.sh	#7438 6d8a2dff3 rc ok, orp
 termination-protection	2026-11-29T12:59:45Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 type-change-replacement	2026-11-29T11:22:24Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
-unrecognized-key-autoroute	2026-12-02T09:42:45Z	PASS	131	verify.sh	phase 6b ignored-key LogGroup deploys on SDK, warns, absent live; destroy 0 errors, orph clean; at a7de6f115 (#7595)
+unrecognized-key-autoroute	2026-12-02T11:38:49Z	PASS	200	verify.sh	rc ok, destroy 0 errors, orph clean; at fa7c4fba5 (#7600)
 update-deleted-outside	2026-11-29T12:30:15Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean; #7208 full sweep
 update-replace	2026-11-29T12:56:11Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
