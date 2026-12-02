@@ -45,6 +45,7 @@ import {
   backupReplicationPlan,
 } from './instance-members.js';
 import { applyBackupReplication } from './calls.js';
+import { guardKeylessReplicationRestart } from './backup-replication-guard.js';
 import {
   additionalStorageVolumeChanges,
   additionalStorageVolumesSettled,
@@ -120,14 +121,23 @@ export async function updateDBInstance(
   );
   // go-to-k/cdkd#5640: decided as CloudFormation decides it, refused before
   // any call when the template misuses it (a state-borne bag only warns).
-  const replication = backupReplicationPlan(
-    properties,
-    previousProperties,
+  // go-to-k/cdkd#7538: a keyless restart of an encrypted instance's
+  // replication is refused here too (a rollback replay keeps it and warns).
+  const replication = await guardKeylessReplicationRestart.call(
+    this,
+    backupReplicationPlan(
+      properties,
+      previousProperties,
+      resourceType,
+      logicalId,
+      physicalId,
+      context?.replayingState === true || context?.desiredFromAwsReadback === true,
+      (message) => this.logger.warn(message)
+    ),
     resourceType,
     logicalId,
     physicalId,
-    context?.replayingState === true || context?.desiredFromAwsReadback === true,
-    (message) => this.logger.warn(message)
+    context
   );
   // Outside the try: it throws only its own ProvisioningError, which names
   // the cause and must not be re-wrapped.
@@ -600,8 +610,8 @@ export async function updateDBInstance(
     // real A/Bs (#5004, #1160 comment 6401151077):
     //   * RESET: ManageMasterUserPassword (to false, `managedPasswordOnRemoval`).
     //     MaxAllocatedStorage (to the live allocated storage, which turns
-    //     autoscaling off) is reset per the handler source, not an A/B
-    //     (`instanceModifyBackfillMembers`, go-to-k/cdkd#2762).
+    //     autoscaling off; `instanceModifyBackfillMembers`, go-to-k/cdkd#2762)
+    //     is reset too, measured by the go-to-k/cdkd#7538 A/B.
     //   * KEPT (omitted = unchanged): DeletionProtection,
     //     EnableIAMDatabaseAuthentication, MonitoringInterval, EngineVersion,
     //     Port, PubliclyAccessible, AllocatedStorage, MonitoringRoleArn. The

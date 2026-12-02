@@ -402,7 +402,10 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
 
       it('a template update of an encrypted instance is not refused (the key is the template\'s to give)', async () => {
         arm({ replicatingTo: 'us-west-2', encrypted: true });
-        await update(next, prev);
+        await update(
+          { ...next, AutomaticBackupReplicationKmsKeyId: KMS },
+          { ...prev, AutomaticBackupReplicationKmsKeyId: KMS }
+        );
         expect(replicationCalls()).toHaveLength(2);
       });
     });
@@ -697,6 +700,97 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
       expect(order.indexOf('ModifyDBInstanceCommand@us-east-1')).toBeLessThan(
         order.indexOf('StartDBInstanceAutomatedBackupsReplicationCommand@us-west-2')
       );
+    });
+  });
+
+  // go-to-k/cdkd#7538: CloudFormation fails an update removing only the KMS
+  // key of an encrypted instance's replication (`Encrypted instances require
+  // a valid KMS key ID`) and rolls back with the replication unchanged; a
+  // stop followed by a refused keyless start would leave it stopped.
+  describe('a keyless restart of an encrypted instance (go-to-k/cdkd#7538)', () => {
+    const { AutomaticBackupReplicationKmsKeyId: _key, ...KEYLESS } = REPLICATED;
+    const refusal =
+      /L: this update restarts the automated backup replication to us-west-2 without an AutomaticBackupReplicationKmsKeyId.*CloudFormation fails the same template\)\. Nothing was changed\./;
+
+    it('is refused before any change when the template removes only the key', async () => {
+      arm({ replicatingTo: 'us-west-2', encrypted: true });
+      const error = await update({ ...KEYLESS, AllocatedStorage: '30' }, REPLICATED).catch(
+        (e: unknown) => e
+      );
+      expect(String((error as Error).message)).toMatch(refusal);
+      expect(isMarkedNonRetryable(error)).toBe(true);
+      // The one read that decided it, and nothing else.
+      expect(calls()).toEqual(['DescribeDBInstancesCommand@us-east-1']);
+    });
+
+    it('is refused when the template moves the region and drops the key', async () => {
+      arm({ replicatingTo: 'us-west-2', encrypted: true });
+      await expect(
+        update({ ...KEYLESS, AutomaticBackupReplicationRegion: 'eu-west-1' }, REPLICATED)
+      ).rejects.toThrow(/restarts the automated backup replication to eu-west-1 without/);
+      expect(replicationCalls()).toEqual([]);
+    });
+
+    it('goes ahead on an unencrypted instance, which needs no key', async () => {
+      arm({ replicatingTo: 'us-west-2' });
+      await update(KEYLESS, REPLICATED);
+      expect(replicationCalls()).toEqual([
+        'StopDBInstanceAutomatedBackupsReplicationCommand@us-west-2',
+        'StartDBInstanceAutomatedBackupsReplicationCommand@us-west-2',
+      ]);
+      expect(sent('StartDBInstanceAutomatedBackupsReplicationCommand')[0]).not.toHaveProperty(
+        'KmsKeyId'
+      );
+    });
+
+    it('reads nothing extra and refuses nothing when the restart keeps the key', async () => {
+      arm({ replicatingTo: 'us-west-2', encrypted: true });
+      const { AutomaticBackupReplicationRetentionPeriod: _r, ...noRetention } = REPLICATED;
+      await update(noRetention, REPLICATED);
+      expect(replicationCalls()).toHaveLength(2);
+      expect(sent('StartDBInstanceAutomatedBackupsReplicationCommand')[0]?.['KmsKeyId']).toBe(KMS);
+      const order = calls();
+      // No read precedes ModifyDBInstance: the guard made no call.
+      expect(order.slice(0, order.indexOf('ModifyDBInstanceCommand@us-east-1'))).toEqual([]);
+    });
+
+    it('does not refuse removing the region, which only stops', async () => {
+      arm({ replicatingTo: 'us-west-2', encrypted: true });
+      await update(BASE, REPLICATED);
+      expect(replicationCalls()).toEqual([
+        'StopDBInstanceAutomatedBackupsReplicationCommand@us-west-2',
+      ]);
+    });
+
+    it('goes ahead as before when the encryption read fails', async () => {
+      arm({ replicatingTo: 'us-west-2', encrypted: true });
+      const armed = mockSend.getMockImplementation()!;
+      mockSend.mockImplementationOnce((command: Command, region: string) =>
+        command.constructor.name === 'DescribeDBInstancesCommand'
+          ? Promise.reject(awsError('Throttling', 'Rate exceeded'))
+          : armed(command, region)
+      );
+      await update(KEYLESS, REPLICATED);
+      expect(replicationCalls()).toHaveLength(2);
+    });
+
+    it('a rollback replay keeps the live replication and warns, applying the rest', async () => {
+      arm({ replicatingTo: 'us-west-2', encrypted: true });
+      await update({ ...KEYLESS, AllocatedStorage: '30' }, REPLICATED, { replayingState: true });
+      expect(replicationCalls()).toEqual([]);
+      expect(sent('ModifyDBInstanceCommand')).toHaveLength(1);
+      expect(mockWarn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /L: the rollback leaves the automated backup replication as it is: restarting it to us-west-2 needs a KMS key/
+        )
+      );
+    });
+
+    it('a rollback replay on an unencrypted instance restarts it without warning', async () => {
+      arm({ replicatingTo: 'us-west-2' });
+      await update(KEYLESS, REPLICATED, { replayingState: true });
+      expect(replicationCalls()).toHaveLength(2);
+      expect(mockWarn).not.toHaveBeenCalled();
     });
   });
 
