@@ -5,8 +5,8 @@
     "triggers": 92,
     "replacement": 70,
     "conditional": 3,
-    "providerMarked": 11,
-    "exempt": 8,
+    "providerMarked": 9,
+    "exempt": 10,
     "gap": 0,
     "underived": 0,
     "disposed": 5
@@ -585,7 +585,9 @@
       "triggers": [
         {
           "property": "DeliveryPolicy",
-          "verdict": "provider-marked"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "the attribute plan sets it in place, and resets it when removed (RESET_VALUES)"
         },
         {
           "property": "Endpoint",
@@ -643,7 +645,9 @@
       "triggers": [
         {
           "property": "DeliveryPolicy",
-          "verdict": "provider-marked"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "the attribute plan sets it in place, and resets it when removed (RESET_VALUES)"
         },
         {
           "property": "Endpoint",

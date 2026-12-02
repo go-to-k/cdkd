@@ -30,10 +30,12 @@ reached main.
   the topic ends with exactly one subscription whose `SubscriptionArn`,
   recorded `attributes.Arn` and Output are **unchanged**.
 - **Phases 2a, 2d, 2b, 2r, 2c — further in-place edits and their limits.** A
-  scope-only edit (2a); a `RedrivePolicy` to a dead-letter queue (2d); the
-  filter, its scope and the `RedrivePolicy` dropped from the template, cleared
-  on the same subscription (2b — SNS clears a `RedrivePolicy` only with the
-  value omitted, issue [#6835](https://github.com/go-to-k/cdkd/issues/6835));
+  scope-only edit (2a); a `RedrivePolicy` to a dead-letter queue and a
+  `DeliveryPolicy` (2d); the filter, its scope and both policies dropped from
+  the template, cleared on the same subscription (2b — SNS clears a
+  `RedrivePolicy` or `DeliveryPolicy` only with the value omitted, issues
+  [#6835](https://github.com/go-to-k/cdkd/issues/6835) and
+  [#7538](https://github.com/go-to-k/cdkd/issues/7538));
   a re-create inside a deploy that then fails (2r, issue
   [#6731](https://github.com/go-to-k/cdkd/issues/6731)); and a policy plus
   scope change the provider makes by re-creating, which `cdkd diff` must report

@@ -102,6 +102,22 @@ export class SnsSubscriptionUpdateStack extends cdk.Stack {
       redrivePolicy: modes.includes('dlq')
         ? { deadLetterTargetArn: deadLetterQueue.queueArn }
         : undefined,
+      // go-to-k/cdkd#7538: dropping it (phase 2b) re-created the subscription;
+      // SNS clears it in place with the value omitted, as CloudFormation does.
+      // The literal was probed on a throwaway sqs subscription.
+      deliveryPolicy: modes.includes('delivery')
+        ? {
+            healthyRetryPolicy: {
+              minDelayTarget: 1,
+              maxDelayTarget: 20,
+              numRetries: 3,
+              numMinDelayRetries: 0,
+              numMaxDelayRetries: 0,
+              numNoDelayRetries: 0,
+              backoffFunction: 'linear',
+            },
+          }
+        : undefined,
     });
 
     // `fail-after` (go-to-k/cdkd#6731): a parameter AWS refuses (its value

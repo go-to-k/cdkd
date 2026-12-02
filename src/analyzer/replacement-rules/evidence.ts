@@ -106,7 +106,6 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   // refuses a Fargate or BEST_FIT environment either way (#7098).
   ['AWS::Batch::ComputeEnvironment#ComputeResources', conditional('cc-measured', 7083, 7098)],
   // --- provider-replacement planners
-  ['AWS::SNS::Subscription#DeliveryPolicy', conditional('cfn-measured', 6509)],
   ['AWS::SNS::Subscription#FilterPolicy', conditional('cfn-measured', 6509)],
   ['AWS::SNS::Subscription#FilterPolicyScope', conditional('cfn-measured', 6509)],
   ['AWS::SNS::Subscription#ReplayPolicy', conditional('cfn-measured', 6509)],

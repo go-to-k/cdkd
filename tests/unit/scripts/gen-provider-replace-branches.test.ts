@@ -324,7 +324,7 @@ describe('gen-provider-replace-branches: the provider-replacement mark table', (
   it('reads every planner and its property list from the real source', () => {
     const marks = parseProviderMarks(SOURCE);
     expect(marks.get('AWS::Route53::RecordSet')).toEqual(new Set(['Name']));
-    expect(marks.get('AWS::SNS::Subscription')?.size).toBeGreaterThanOrEqual(5);
+    expect(marks.get('AWS::SNS::Subscription')?.size).toBeGreaterThanOrEqual(4);
   });
 
   it('refuses a table it cannot read', () => {
