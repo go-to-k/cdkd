@@ -97,8 +97,8 @@ export async function planProfileRoleChanges(params: {
       );
     }
     params.warn(
-      `IAM instance profile ${logicalId} is being reverted to a cdkd record that carries ` +
-        `no Roles. The roles attached to the profile are kept for this update rather than ` +
+      `IAM instance profile ${logicalId} is being reverted to a desired state (a cdkd record ` +
+        `or a drift --revert readback) that carries no Roles. The roles attached to the profile are kept for this update rather than ` +
         `removed, which would take the credentials away from every instance using it.`
     );
     return { added: [], removed: [] };
