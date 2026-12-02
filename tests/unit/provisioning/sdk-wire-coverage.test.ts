@@ -605,7 +605,13 @@ const CASES: TypeCase[] = [
           RetentionDays: 7,
           KmsKeyIdentifier: 'alias/k',
         },
-        expectedSilent: { 'update-remove:RetentionDays': ARCHIVE_CFN_KEEPS_ON_REMOVAL },
+        // A removal alone sends nothing (go-to-k/cdkd#7538).
+        expectedSilent: {
+          'update-remove:Description': ARCHIVE_CFN_KEEPS_ON_REMOVAL,
+          'update-remove:EventPattern': ARCHIVE_CFN_KEEPS_ON_REMOVAL,
+          'update-remove:KmsKeyIdentifier': ARCHIVE_CFN_KEEPS_ON_REMOVAL,
+          'update-remove:RetentionDays': ARCHIVE_CFN_KEEPS_ON_REMOVAL,
+        },
         expectedRemovalThrows: { 'create:SourceArn': ARCHIVE_SOURCE_REQUIRED },
       },
     ],

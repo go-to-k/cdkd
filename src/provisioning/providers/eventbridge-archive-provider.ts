@@ -128,7 +128,11 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
    * completed UPDATE_COMPLETE with both still live, since the handler sends
    * UpdateArchive only the fields the template declares; removing every
    * mutable property failed with "At least one of EventPattern, RetentionDays
-   * or Description must be provided", as cdkd's UpdateArchive does).
+   * or Description must be provided"). `update()` sends nothing for a
+   * removal: only a declared value that differs is a change, so the update
+   * that removes the last of them completes with every value still live, the
+   * end state the other removals reach, where CloudFormation's handler
+   * refuses (go-to-k/cdkd#7538).
    *
    * Only the create-only keys are listed, whose removal is a replacement: the
    * update caller then names every other removed key as left at its AWS value.
@@ -473,14 +477,27 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
     }
 
     try {
-      const descChanged = properties['Description'] !== previousProperties['Description'];
+      // A property counts as changed only while the template still declares
+      // it: a removed one is left at its live value (see
+      // `removalHandledInUpdate`), so a removal alone is no change. Sending
+      // UpdateArchive for it anyway carried only the fields still declared,
+      // and with none of EventPattern / RetentionDays / Description left AWS
+      // refused the call (go-to-k/cdkd#7538). A rollback replay re-declares
+      // the removed value, which still counts as a change and is sent.
+      const declared = (value: unknown): boolean => value !== undefined && value !== null;
+      const descChanged =
+        declared(properties['Description']) &&
+        properties['Description'] !== previousProperties['Description'];
       const patternChanged =
+        archiveEventPattern(properties['EventPattern']) !== undefined &&
         eventPatternKey(properties['EventPattern']) !==
-        eventPatternKey(previousProperties['EventPattern']);
+          eventPatternKey(previousProperties['EventPattern']);
       const retentionChanged =
         retentionDays !== undefined &&
         retentionDays !== coerceCfnInteger(previousProperties['RetentionDays']);
-      const kmsChanged = properties['KmsKeyIdentifier'] !== previousProperties['KmsKeyIdentifier'];
+      const kmsChanged =
+        declared(properties['KmsKeyIdentifier']) &&
+        properties['KmsKeyIdentifier'] !== previousProperties['KmsKeyIdentifier'];
 
       if (!descChanged && !patternChanged && !retentionChanged && !kmsChanged) {
         // No `attributes`: the map REPLACES the record, and `{}` would erase

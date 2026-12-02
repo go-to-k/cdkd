@@ -455,8 +455,7 @@ describe('EventBridgeArchiveProvider', () => {
     });
 
     it('leaves a removed Description, RetentionDays and KmsKeyIdentifier live, as CloudFormation does', async () => {
-      mockSend.mockResolvedValueOnce({ State: 'ENABLED' });
-      await provider.update(
+      const result = await provider.update(
         'Arch',
         'arch',
         TYPE,
@@ -464,10 +463,66 @@ describe('EventBridgeArchiveProvider', () => {
         { ...PREV, RetentionDays: 5, KmsKeyIdentifier: 'alias/k' }
       );
       // Measured CFn A/B (go-to-k/cdkd#6578): the removed fields stay live.
-      expect(sentOf(UpdateArchiveCommand)[0]!.input).toEqual({
-        ArchiveName: 'arch',
-        EventPattern: '{"source":["a"]}',
+      // A removal alone is no change, so nothing is sent (go-to-k/cdkd#7538).
+      expect(mockSend).not.toHaveBeenCalled();
+      expect(result).toEqual({ physicalId: 'arch', wasReplaced: false });
+    });
+
+    describe('a removal-only update (go-to-k/cdkd#7538)', () => {
+      const FULL = { ...PREV, KmsKeyIdentifier: 'alias/k' };
+      const BARE = { ArchiveName: 'arch', SourceArn: BUS_ARN };
+
+      // UpdateArchive with only ArchiveName is refused by AWS: "At least one
+      // of EventPattern, RetentionDays or Description must be provided".
+      it.each([
+        ['every mutable property', BARE],
+        ['Description, EventPattern and RetentionDays (KmsKeyIdentifier kept)', { ...BARE, KmsKeyIdentifier: 'alias/k' }],
+        ['Description alone', { ...FULL, Description: undefined }],
+        ['EventPattern alone', { ...FULL, EventPattern: undefined }],
+        ['KmsKeyIdentifier alone', { ...FULL, KmsKeyIdentifier: undefined }],
+        ['EventPattern spelled as an empty string', { ...FULL, EventPattern: '' }],
+        ['Description spelled as null', { ...FULL, Description: null }],
+      ])('sends nothing when the update removes %s', async (_label, desired) => {
+        const result = await provider.update('Arch', 'arch', TYPE, desired, FULL);
+        expect(mockSend).not.toHaveBeenCalled();
+        expect(result).toEqual({ physicalId: 'arch', wasReplaced: false });
       });
+
+      it('sends only the declared fields when a removal rides with a real change', async () => {
+        mockSend.mockResolvedValueOnce({ ArchiveArn: ARN('arch'), State: 'ENABLED' });
+        await provider.update('Arch', 'arch', TYPE, { ...BARE, RetentionDays: 9 }, FULL);
+        expect(sentOf(UpdateArchiveCommand).map((c) => c.input)).toEqual([
+          { ArchiveName: 'arch', RetentionDays: 9 },
+        ]);
+      });
+
+      it('still sends a changed KmsKeyIdentifier with nothing else declared, inventing no value', async () => {
+        mockSend.mockResolvedValueOnce({ State: 'ENABLED' });
+        await provider.update('Arch', 'arch', TYPE, { ...BARE, KmsKeyIdentifier: 'alias/new' }, FULL);
+        expect(sentOf(UpdateArchiveCommand).map((c) => c.input)).toEqual([
+          { ArchiveName: 'arch', KmsKeyIdentifier: 'alias/new' },
+        ]);
+      });
+
+      it.each([
+        ['Description', { Description: 'old' }, { Description: 'old' }],
+        ['EventPattern', { EventPattern: { source: ['a'] } }, { EventPattern: '{"source":["a"]}' }],
+        ['KmsKeyIdentifier', { KmsKeyIdentifier: 'alias/k' }, { KmsKeyIdentifier: 'alias/k' }],
+      ])(
+        'a rollback replay re-declaring a removed %s still sends it',
+        async (_label, restored, wire) => {
+          mockSend.mockResolvedValueOnce({ State: 'ENABLED' });
+          // The forward deploy removed the key; the replay's desired side is
+          // the old record, its previous side the template without it.
+          const kept = { ...BARE, RetentionDays: 1 };
+          await provider.update('Arch', 'arch', TYPE, { ...kept, ...restored }, kept, {
+            replayingState: true,
+          });
+          expect(sentOf(UpdateArchiveCommand).map((c) => c.input)).toEqual([
+            { ArchiveName: 'arch', RetentionDays: 1, ...wire },
+          ]);
+        }
+      );
     });
 
     it('the update caller names a removed Description and the type in its warning', () => {
