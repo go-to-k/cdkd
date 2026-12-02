@@ -211,10 +211,16 @@ echo "    rolled back to the customer-managed key, logging ALL and tracing on"
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# SFN DeleteStateMachine is ASYNC: poll until gone.
+# SFN DeleteStateMachine is ASYNC: poll until gone. Poll the LISTING, not
+# DescribeStateMachine: destroy schedules the customer-managed key's deletion
+# while the machine is still DELETING, and a describe then fails with
+# KmsInvalidStateException ("pending deletion") instead of a not-found.
 SM_GONE=""
 for attempt in $(seq 1 15); do
-  if gone_probe aws stepfunctions describe-state-machine --state-machine-arn "${SM_ARN}" --region "${REGION}"; then
+  SM_LISTED="$(aws stepfunctions list-state-machines --region "${REGION}" \
+    --query "stateMachines[?stateMachineArn=='${SM_ARN}'].stateMachineArn" --output text)" \
+    || { echo "FAIL: list-state-machines failed while waiting for ${SM_ARN} to go" >&2; exit 1; }
+  if [ -z "${SM_LISTED}" ] || [ "${SM_LISTED}" = "None" ]; then
     SM_GONE="yes"
     break
   fi
