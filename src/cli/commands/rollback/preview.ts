@@ -5,7 +5,7 @@ import {
   nameTakenCreateNote,
 } from '../../../deployment/rollback-executor/plan/name-taken-create.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
-import { refusesFinalSnapshot } from '../../../provisioning/final-snapshot.js';
+import { plannedFinalSnapshotRefused } from '../../../provisioning/final-snapshot.js';
 import {
   nestedChildStackName,
   revertedNestedRowIds,
@@ -109,7 +109,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           })
         );
         for (const item of failedPlan) {
-          logger.info(failedActionLabel(item, options.skipFinalSnapshot === true));
+          logger.info(failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan));
           // A failed nested row's revert replays its child's journal too.
           if (revertedNestedRowIds([item.op]).length > 0) {
             for (const line of await previewNestedChildRevert(
@@ -246,9 +246,7 @@ export function planItemWillBeRefused(
   effectiveProvisionedBy: 'sdk' | 'cc-api' | undefined,
   skipFinalSnapshot: boolean
 ): boolean {
-  // Under the opt-out nothing is refused — every shape plain-deletes.
-  if (skipFinalSnapshot) return false;
-  return refusesFinalSnapshot(resourceType, effectiveProvisionedBy);
+  return plannedFinalSnapshotRefused(resourceType, effectiveProvisionedBy, skipFinalSnapshot);
 }
 
 /**

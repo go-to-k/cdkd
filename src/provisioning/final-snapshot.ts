@@ -175,6 +175,20 @@ export function refusesFinalSnapshot(
 }
 
 /**
+ * {@link refusesFinalSnapshot} for a rollback's planned `Snapshot` delete:
+ * under `--skip-final-snapshot` nothing is refused, every shape plain-deletes.
+ * One predicate for the `cdkd rollback` preview's state and its new-copy
+ * verdict (go-to-k/cdkd#7570).
+ */
+export function plannedFinalSnapshotRefused(
+  resourceType: string,
+  provisionedBy: 'sdk' | 'cc-api' | undefined,
+  skipFinalSnapshot: boolean
+): boolean {
+  return !skipFinalSnapshot && refusesFinalSnapshot(resourceType, provisionedBy);
+}
+
+/**
  * Is this one of the typed final-snapshot failures the destroy call sites
  * must RETHROW before applying their "not found = already deleted"
  * idempotency heuristics? (Those heuristics match message substrings; a raw

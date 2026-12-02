@@ -39,6 +39,7 @@ import {
   earlyDeletedOld,
 } from '../../../deployment/rollback-executor/early-deleted-old.js';
 import { recreatesDeletedOld } from '../../../deployment/rollback-executor/plan.js';
+import { plannedNewCopy } from '../../../deployment/rollback-executor/plan/new-copy.js';
 import {
   createRefusedForTakenName,
   nameTakenCreateNote,
@@ -467,8 +468,17 @@ export function failedOpsToReplay(
  * Takes `skipFinalSnapshot` for the same reason {@link actionLabel} does: the
  * classifier is pure, so without the flag the Snapshot label would promise a
  * final snapshot the run is about to skip (issue #1362).
+ *
+ * `plan` is the segment's whole failed plan (go-to-k/cdkd#7570): a re-create
+ * of an old resource the replacement deleted first is labelled from what its
+ * new copy's planned arm leaves (`plannedNewCopy`, the replay's own rule), so a
+ * kept copy reads as the skip the replay takes.
  */
-export function failedActionLabel(item: FailedOpPlanItem, skipFinalSnapshot: boolean): string {
+export function failedActionLabel(
+  item: FailedOpPlanItem,
+  skipFinalSnapshot: boolean,
+  plan: readonly FailedOpPlanItem[]
+): string {
   const { op, action } = item;
   switch (action) {
     case 'revert-failed-update':
@@ -502,15 +512,34 @@ export function failedActionLabel(item: FailedOpPlanItem, skipFinalSnapshot: boo
       // go-to-k/cdkd#4604: named (masked) like the skips around it.
       return (
         `  - skip     ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) ` +
-        `— failed replacement deleted the old resource ${displacedPhysicalIdShown(op, getLogger(), undefined, op.previousState?.resourceType ?? op.resourceType) ?? 'a physical id'} ` +
+        `— failed replacement deleted the old resource ${deletedOldShown(op)} ` +
         `before its create failed; nothing to revert, state still records it`
       );
     case 'recreate-failed-replaced-deleted':
-      // go-to-k/cdkd#6958: the old link the failed replacement deleted first.
-      return (
-        `  - recreate ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.previousState?.resourceType ?? op.resourceType)}) ` +
-        `[FAILED replacement deleted the old resource ${displacedPhysicalIdShown(op, getLogger(), undefined, op.previousState?.resourceType ?? op.resourceType) ?? 'a physical id'} before its create failed; re-created from its recorded properties]`
-      );
+      // go-to-k/cdkd#7570: the replay's `replayReplacedDeleted` arms, by the
+      // verdict it reads for the new copy the replacement left.
+      switch (plannedNewCopy(item, plan, skipFinalSnapshot)) {
+        case 'left':
+          return (
+            `  - skip     ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) ` +
+            `— failed replacement deleted the old resource ${deletedOldShown(op)} ` +
+            `before its create failed; not re-created: the new copy its replacement left is kept, ` +
+            `and may hold its name; state still records it`
+          );
+        case 'pending':
+          return (
+            `  - skip     ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) ` +
+            `— failed replacement deleted the old resource ${deletedOldShown(op)} ` +
+            `before its create failed; not re-created yet: the new copy its replacement left is ` +
+            `not deleted first, and may hold its name; kept for a re-run, which retries both`
+          );
+        case 'none':
+          // go-to-k/cdkd#6958: the old link the failed replacement deleted first.
+          return (
+            `  - recreate ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.previousState?.resourceType ?? op.resourceType)}) ` +
+            `[FAILED replacement deleted the old resource ${deletedOldShown(op)} before its create failed; re-created from its recorded properties]`
+          );
+      }
     case 'skip-failed-superseded':
       // go-to-k/cdkd#1710: named (masked) like the mismatch below.
       return (
@@ -535,6 +564,21 @@ export function failedActionLabel(item: FailedOpPlanItem, skipFinalSnapshot: boo
         `${safe(op.resourceType)}) — failed Type change is a replacement, no in-place revert exists`
       );
   }
+}
+
+/**
+ * The old resource a failed delete-first replacement deleted, masked as the
+ * replay's skip line names it, under the OLD record's type.
+ */
+function deletedOldShown(op: FailedOperation): string {
+  return (
+    displacedPhysicalIdShown(
+      op,
+      getLogger(),
+      undefined,
+      op.previousState?.resourceType ?? op.resourceType
+    ) ?? 'a physical id'
+  );
 }
 
 /**

@@ -149,6 +149,12 @@ SUMMARY_SENTINEL="each is recorded as a ROLLBACK_RESOURCE_SKIPPED event"
 SUMMARY_KEPT="The rollback journal keeps them."
 #   cli/commands/rollback/replay.ts (totalWarnings > 0 -> PartialFailureError, exit 2)
 RB_NEEDLE="skipped/unrecoverable operation(s) (see warnings above)"
+#   cli/commands/rollback/render.ts failedActionLabel, the
+#   `recreate-failed-replaced-deleted` row whose new copy is kept (#7570):
+#   the plan names the skip the replay takes, never a re-create
+PLAN_SKIP_NEEDLE="  - skip     ${LB_LOGICAL_ID} (${LB_TYPE}) — failed replacement deleted the old resource"
+PLAN_KEPT_NEEDLE="before its create failed; not re-created: the new copy its replacement left is kept, and may hold its name; state still records it"
+PLAN_RECREATE_NEEDLE="  - recreate ${LB_LOGICAL_ID} ("
 RB_SENTINEL="Rollback completed with"
 
 CLEANED_UP=0
@@ -433,6 +439,18 @@ fi
 expect_line "${P3_LOG}" "${SKIP_NEEDLE}" "${SKIP_SENTINEL}" "phase 3: the replayed skip warning"
 expect_line "${P3_LOG}" "${KEPT_NEEDLE}" "${SKIP_SENTINEL}" "phase 3: the replayed skip naming the kept new copy"
 expect_line "${P3_LOG}" "${RB_NEEDLE}" "${RB_SENTINEL}" "phase 3: the partial-rollback summary"
+# The plan row the --force run confirmed names that skip (#7570).
+expect_line "${P3_LOG}" "${PLAN_SKIP_NEEDLE}" "${PLAN_RECREATE_NEEDLE}" "phase 3: the plan row (says recreate, the replay skips)"
+if ! grep -F -- "${PLAN_SKIP_NEEDLE}" "${P3_LOG}" | grep -qF -- "${PLAN_KEPT_NEEDLE}"; then
+  echo "[verify] FAIL: phase 3: the plan's skip row of ${LB_LOGICAL_ID} does not say '${PLAN_KEPT_NEEDLE}'" >&2
+  grep -F -- "${PLAN_SKIP_NEEDLE}" "${P3_LOG}" | sed 's/^/  /' >&2
+  exit 1
+fi
+if grep -qF -- "${PLAN_RECREATE_NEEDLE}" "${P3_LOG}"; then
+  echo "[verify] FAIL: phase 3: the plan still promises a re-create of ${LB_LOGICAL_ID}:" >&2
+  grep -F -- "${PLAN_RECREATE_NEEDLE}" "${P3_LOG}" | sed 's/^/  /' >&2
+  exit 1
+fi
 P3_RUN_ID="$(newest_run_id rollback)"
 if ! P3_EVENTS="$(${CLI} events "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --run "${P3_RUN_ID}" --format json)"; then
   echo "[verify] FAIL: could not read run ${P3_RUN_ID}'s events" >&2
