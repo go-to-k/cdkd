@@ -156,7 +156,8 @@ export function readNameProperty(
 /**
  * Resolve the physical id when the template provides an explicit name OR the
  * caller passed `--resource`/`--resource-mapping`. Returns `undefined` when
- * neither shortcut applies — caller must then fall back to tag-based lookup.
+ * neither shortcut applies — caller then returns `null` (or runs its own
+ * name-based `List*` walk).
  *
  * Does NOT verify the resource exists: callers should follow up with a
  * service-specific `Head*`/`Get*`/`Describe*` to fail fast if the named

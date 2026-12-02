@@ -22,7 +22,7 @@ The user provides an AWS resource type like `AWS::SES::EmailIdentity`.
 
 2. **Check if provider already exists** in `src/provisioning/providers/` and `src/provisioning/register-providers.ts`.
 
-3. **Read an existing provider** as reference for the pattern. Use a simple one like `src/provisioning/providers/ssm-parameter-provider.ts` or `src/provisioning/providers/logs-log-group-provider.ts`.
+3. **Read an existing provider** as reference for the pattern. Use a simple one like `src/provisioning/providers/ssm-parameter-provider.ts` or `src/provisioning/providers/logs-loggroup-provider.ts`.
 
 4. **Read the AWS SDK docs or infer the API calls** needed:
    - CREATE: Which API creates this resource? What does it return (physical ID, attributes)?

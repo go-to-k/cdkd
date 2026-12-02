@@ -769,10 +769,11 @@ export interface ResourceProvider {
    *   1. If the template's `properties` carries an explicit name field
    *      (`BucketName`, `FunctionName`, `RoleName`, etc.), look up by name —
    *      it's exact and cheap.
-   *   2. Otherwise, walk the service's `List*` API and match against the
-   *      `aws:cdk:path` tag (every CDK-deployed resource carries one).
-   *   3. Last resort: stack-name prefix matching on physical names. Risky;
+   *   2. Last resort: stack-name prefix matching on physical names. Risky;
    *      providers may choose to skip rather than guess.
+   *
+   * There is no `aws:cdk:path` tag lookup: AWS refuses `aws:`-prefixed tag
+   * writes, so no real resource carries that tag (#1134).
    *
    * Return `null` if no matching resource is found — the caller treats this
    * as "skipped" (not an error). Throw on AWS errors so the caller can

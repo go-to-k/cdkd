@@ -418,7 +418,7 @@ export interface ResourceImportInput {
    * `--resource-mapping`. When set, the provider should treat it as ground
    * truth: verify the resource exists and fetch attributes, but do NOT
    * search. When `undefined`, the provider performs its own lookup
-   * (tag-based, name-based, etc.).
+   * (name-based, etc.).
    */
   knownPhysicalId?: string;
 
