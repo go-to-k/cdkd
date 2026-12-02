@@ -9,7 +9,7 @@ unlisted: true
 
 Run `vp run integ-coverage` to regenerate.
 
-**149 / 152 registered SDK Providers** have at least one integ fixture exercising them. 1 are explicitly allow-listed (registered without an integ, with a rationale comment on the register line). 2 are orphans — registered with neither an integ nor an allow-list rationale.
+**150 / 152 registered SDK Providers** have at least one integ fixture exercising them. 1 are explicitly allow-listed (registered without an integ, with a rationale comment on the register line). 1 are orphans — registered with neither an integ nor an allow-list rationale.
 
 ## How this is computed
 
@@ -21,14 +21,13 @@ For each fixture under `tests/integration/<name>/`, the script scans `lib/*.ts` 
 
 L2 detection is a hand-curated lower bound — a missed L2 wrapper produces a false-negative ("type appears uncovered"). When you add a fixture that uses an L2 the matrix does not see, extend `CDK_L2_TO_L1` in [scripts/build-integ-coverage-matrix.ts](https://github.com/go-to-k/cdkd/blob/main/scripts/build-integ-coverage-matrix.ts).
 
-## Orphan providers (2)
+## Orphan providers (1)
 
 These SDK Providers are registered but have NO integ fixture exercising them and NO `// allow-no-integ:` rationale. Each is a real-AWS verification gap — a refactor that breaks one will not surface in any existing integ run. Either back the type with a fixture (literal type id, `Cfn<Type>(` L1, or extend the L2 lookup table) or add a rationale comment on the register line.
 
 | Resource Type |
 |---|
 | `AWS::CloudFormation::WaitCondition` |
-| `AWS::GameLift::GameServerGroup` |
 
 ## Allow-listed providers (1)
 
@@ -38,7 +37,7 @@ Registered without an integ fixture, with an explicit `// allow-no-integ: <ratio
 |---|---|
 | `AWS::RDS::DBProxyTargetGroup` | see DBProxy above; rds-aurora's phase 2 also drives its UPDATE path (go-to-k/cdkd#3945). |
 
-## Covered providers (149)
+## Covered providers (150)
 
 | Resource Type | Integ Fixture(s) |
 |---|---|
@@ -122,6 +121,7 @@ Registered without an integ fixture, with an explicit `// allow-no-integ: <ratio
 | `AWS::Events::EventBus` | [`appsync`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appsync/) (l1)<br>[`cc-to-sdk-reroute-common-types-12`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-to-sdk-reroute-common-types-12/) (l2)<br>[`cc-to-sdk-reroute-common-types-4`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-to-sdk-reroute-common-types-4/) (l1,literal)<br>[`eventbridge`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/eventbridge/) (l2)<br>[`eventbridge-archive`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/eventbridge-archive/) (l2,literal)<br>[`eventbus-policy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/eventbus-policy/) (l1,l2,literal)<br>[`getatt-asg-arn-rule-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/getatt-asg-arn-rule-name/) (l2)<br>[`logs-delivery`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/logs-delivery/) (l2)<br>[`recreate-renamed-logs-delivery`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/recreate-renamed-logs-delivery/) (l2)<br>[`resource-policy-fresh-principal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/resource-policy-fresh-principal/) (l1)<br>[`sdk-ccapi-crossref`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/sdk-ccapi-crossref/) (l1) |
 | `AWS::Events::Rule` | [`drift-revert-arrays`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-arrays/) (l1)<br>[`ecs-schedule-targets`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-schedule-targets/) (l2,literal)<br>[`eventbridge`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/eventbridge/) (l2,literal)<br>[`eventbridge-api-destination`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/eventbridge-api-destination/) (l2)<br>[`eventbridge-input-transformer`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/eventbridge-input-transformer/) (l2,literal)<br>[`generated-name-lifecycle`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/generated-name-lifecycle/) (l2,literal)<br>[`getatt-asg-arn-rule-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/getatt-asg-arn-rule-name/) (l2,literal)<br>[`iam-propagation-stress`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/iam-propagation-stress/) (l2)<br>[`nested-stack-secret`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-stack-secret/) (l1,literal)<br>[`partial-create-handback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/partial-create-handback/) (l1,literal)<br>[`perf-cross-backend-check`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/perf-cross-backend-check/) (l2,literal)<br>[`rename-refactor`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rename-refactor/) (l2,literal)<br>[`replacement-fanout`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/replacement-fanout/) (l1)<br>[`replacement-immutable-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/replacement-immutable-name/) (l2,literal)<br>[`scheduled-task`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/scheduled-task/) (l2)<br>[`ssm-secure-dynamic-ref`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ssm-secure-dynamic-ref/) (l1) |
 | `AWS::FSx::FileSystem` | [`fsx-lustre`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fsx-lustre/) (literal)<br>[`fsx-ontap`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fsx-ontap/) (literal)<br>[`fsx-openzfs`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fsx-openzfs/) (literal)<br>[`fsx-windows`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fsx-windows/) (literal)<br>[`stack-copy-create-tokens`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/stack-copy-create-tokens/) (literal) |
+| `AWS::GameLift::GameServerGroup` | [`gamelift-game-server-group`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gamelift-game-server-group/) (l1) |
 | `AWS::Glue::Connection` | [`glue-update-hardening`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/glue-update-hardening/) (l1) |
 | `AWS::Glue::Crawler` | [`cc-to-sdk-reroute-common-types-4`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-to-sdk-reroute-common-types-4/) (l1,literal)<br>[`glue-update-hardening`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/glue-update-hardening/) (l1) |
 | `AWS::Glue::Database` | [`cc-to-sdk-reroute-common-types-3`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-to-sdk-reroute-common-types-3/) (l1,literal)<br>[`cc-to-sdk-reroute-common-types-4`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-to-sdk-reroute-common-types-4/) (l1)<br>[`data-analytics`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/data-analytics/) (l1,literal)<br>[`drift-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert/) (l1)<br>[`firehose-iceberg-destination`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-iceberg-destination/) (l1,literal)<br>[`glue-update-hardening`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/glue-update-hardening/) (l1)<br>[`import-auto-mode`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/import-auto-mode/) (l1,literal) |

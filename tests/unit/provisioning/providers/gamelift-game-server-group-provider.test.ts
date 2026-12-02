@@ -32,10 +32,34 @@ vi.mock('../../../../src/utils/logger.js', () => {
   };
 });
 
+const deferred = vi.hoisted(() => ({ waits: [] as Array<(signal: AbortSignal) => Promise<unknown>> }));
+vi.mock('../../../../src/provisioning/deferred-readiness.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../src/provisioning/deferred-readiness.js')>();
+  return {
+    ...actual,
+    deferReadiness: (_l: string, _t: string, _p: string, wait: (signal: AbortSignal) => Promise<unknown>) => {
+      deferred.waits.push(wait);
+    },
+  };
+});
+const sink = vi.hoisted(() => ({ retracted: [] as string[] }));
+vi.mock('../../../../src/provisioning/created-resource-sink.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../src/provisioning/created-resource-sink.js')>();
+  return {
+    ...actual,
+    retractCreatedResource: (_l: string, _t: string, id: string) => {
+      sink.retracted.push(id);
+    },
+  };
+});
+
 import { GameLiftGameServerGroupProvider } from '../../../../src/provisioning/providers/gamelift-game-server-group-provider.js';
 import { RESOURCE_NOT_FOUND } from '../../../../src/types/resource.js';
 import { createdBeforeFailure } from '../../../../src/provisioning/auxiliary-failure.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../../../src/utils/error-handler.js';
+import { isMarkedNonRetryable } from '../../../../src/deployment/retryable-errors.js';
+
+const IDENTITY = 'arn:aws:sts::123456789012:assumed-role/deployer/session';
 
 const TYPE = 'AWS::GameLift::GameServerGroup';
 const NAME = 'my-gsg';
@@ -101,6 +125,8 @@ describe('GameLiftGameServerGroupProvider', () => {
     };
     provider.groupWait = { pollIntervalMs: 0, timeoutMs: 60_000, sleep: () => Promise.resolve() };
     delete process.env['CDKD_NO_WAIT'];
+    deferred.waits.length = 0;
+    sink.retracted.length = 0;
   });
 
   afterEach(() => {
@@ -163,6 +189,13 @@ describe('GameLiftGameServerGroupProvider', () => {
 
       expect(result).toEqual({ physicalId: ARN, attributes: { GameServerGroupArn: ARN } });
       expect(sentOf(DescribeGameServerGroupCommand)).toHaveLength(0);
+      // The skipped ACTIVE wait is handed to the deploy, which runs it when a
+      // Fn::GetAtt of AutoScalingGroupArn needs it.
+      expect(deferred.waits).toHaveLength(1);
+      scriptStatuses(['ACTIVATING', 'ACTIVE']);
+      const group = (await deferred.waits[0]!(new AbortController().signal)) as { AutoScalingGroupArn?: string };
+      expect(group.AutoScalingGroupArn).toBe(ASG_ARN);
+      expect(sentOf(DescribeGameServerGroupCommand)).toHaveLength(2);
     });
 
     it('a group that enters ERROR fails the create and is deleted (FORCE_DELETE)', async () => {
@@ -179,7 +212,7 @@ describe('GameLiftGameServerGroupProvider', () => {
         if (cmd instanceof DescribeGameServerGroupCommand) {
           return deleted
             ? Promise.reject(notFound())
-            : Promise.resolve({ GameServerGroup: { GameServerGroupArn: ARN, Status: 'ERROR', StatusReason: 'x' } });
+            : Promise.resolve({ GameServerGroup: { GameServerGroupArn: ARN, Status: 'ERROR', StatusReason: IDENTITY } });
         }
         return Promise.resolve({});
       });
@@ -193,6 +226,9 @@ describe('GameLiftGameServerGroupProvider', () => {
 
       expect(error).toBeInstanceOf(ProvisioningError);
       expect((error as Error).message).toMatch(/entered ERROR while activating/);
+      // go-to-k/cdkd#2319: AWS's reason can quote the caller; it goes to debug only.
+      expect((error as Error).message).not.toContain(IDENTITY);
+      expect(sink.retracted).toEqual([ARN]);
       expect(createdBeforeFailure(error, 'Gsg', TYPE)).toBeUndefined();
       expect(sentOf(DeleteGameServerGroupCommand)[0]?.input).toEqual({
         GameServerGroupName: ARN,
@@ -231,7 +267,91 @@ describe('GameLiftGameServerGroupProvider', () => {
       expect(mockSend).not.toHaveBeenCalled();
     });
 
-    it('refuses a malformed InstanceDefinitions before any call', async () => {
+    it('keeps polling through a throttled status read', async () => {
+      let n = 0;
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof CreateGameServerGroupCommand) {
+          return Promise.resolve({ GameServerGroup: { GameServerGroupArn: ARN } });
+        }
+        if (n++ === 0) return Promise.reject(Object.assign(new Error('slow down'), { name: 'ThrottlingException' }));
+        return Promise.resolve({ GameServerGroup: { GameServerGroupArn: ARN, Status: 'ACTIVE', AutoScalingGroupArn: ASG_ARN } });
+      });
+      const result = await provider.create('Gsg', TYPE, baseProps());
+      expect(result.attributes).toMatchObject({ AutoScalingGroupArn: ASG_ARN });
+      expect(sentOf(DeleteGameServerGroupCommand)).toHaveLength(0);
+    });
+
+    it('a status read failing otherwise fails the create and deletes the group', async () => {
+      vi.useFakeTimers();
+      let deleted = false;
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof CreateGameServerGroupCommand) {
+          return Promise.resolve({ GameServerGroup: { GameServerGroupArn: ARN } });
+        }
+        if (cmd instanceof DeleteGameServerGroupCommand) {
+          deleted = true;
+          return Promise.resolve({});
+        }
+        return deleted
+          ? Promise.reject(notFound())
+          : Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }));
+      });
+      const pending = provider.create('Gsg', TYPE, baseProps()).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await pending).toBeInstanceOf(ProvisioningError);
+      expect(sentOf(DeleteGameServerGroupCommand)[0]?.input.DeleteOption).toBe('FORCE_DELETE');
+    });
+
+    it('an ACTIVE wait that runs out fails the create and deletes the group', async () => {
+      vi.useFakeTimers();
+      provider.groupWait = { pollIntervalMs: 0, timeoutMs: 0, sleep: () => Promise.resolve() };
+      let deleted = false;
+      mockSend.mockImplementation((cmd: unknown) => {
+        if (cmd instanceof CreateGameServerGroupCommand) {
+          return Promise.resolve({ GameServerGroup: { GameServerGroupArn: ARN } });
+        }
+        if (cmd instanceof DeleteGameServerGroupCommand) {
+          deleted = true;
+          return Promise.resolve({});
+        }
+        return deleted
+          ? Promise.reject(notFound())
+          : Promise.resolve({ GameServerGroup: { GameServerGroupArn: ARN, Status: 'ACTIVATING' } });
+      });
+      const pending = provider.create('Gsg', TYPE, baseProps()).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const error = await pending;
+      expect((error as Error).message).toMatch(/still ACTIVATING when its ACTIVE wait ran out/);
+      expect(createdBeforeFailure(error, 'Gsg', TYPE)).toBeUndefined();
+      expect(sentOf(DeleteGameServerGroupCommand)[0]?.input.DeleteOption).toBe('FORCE_DELETE');
+    });
+
+    it('a group deleted while activating fails the create', async () => {
+      vi.useFakeTimers();
+      scriptStatuses(['DELETING', 'NOT_FOUND']);
+      const pending = provider.create('Gsg', TYPE, baseProps()).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await pending as Error).message).toMatch(/entered DELETING while activating/);
+    });
+
+    it.each([
+      ['VpcSubnets', { VpcSubnets: [1] }, /VpcSubnets must be a list/],
+      ['LaunchTemplate', { LaunchTemplate: 'lt-1' }, /LaunchTemplate must be an object/],
+      ['LaunchTemplate.LaunchTemplateId', { LaunchTemplate: { LaunchTemplateId: 5 } }, /LaunchTemplateId must be/],
+      ['MinSize', { MinSize: 'many' }, /MinSize must be a number/],
+      ['WeightedCapacity', { InstanceDefinitions: [{ InstanceType: 'c5.large', WeightedCapacity: {} }] }, /WeightedCapacity/],
+      ['BalancingStrategy', { BalancingStrategy: 3 }, /BalancingStrategy must be a string/],
+      ['GameServerProtectionPolicy', { GameServerProtectionPolicy: true }, /GameServerProtectionPolicy must be a string/],
+      ['DeleteOption', { DeleteOption: 'Retain' }, /DeleteOption must be one of/],
+      ['EstimatedInstanceWarmup', { AutoScalingPolicy: { EstimatedInstanceWarmup: 'x', TargetTrackingConfiguration: { TargetValue: 1 } } }, /EstimatedInstanceWarmup must be a number/],
+    ])('refuses a malformed %s before any call, non-retryable', async (_name, extra, says) => {
+      const error = await provider.create('Gsg', TYPE, baseProps(extra)).catch((e: unknown) => e);
+      expect((error as Error).message).toMatch(says);
+      expect(isMarkedNonRetryable(error)).toBe(true);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('refuses a missing InstanceType, TargetValue or RoleArn before any call', async () => {
       await expect(
         provider.create('Gsg', TYPE, baseProps({ InstanceDefinitions: [{ WeightedCapacity: '1' }] }))
       ).rejects.toThrow(/InstanceType/);
@@ -317,6 +437,49 @@ describe('GameLiftGameServerGroupProvider', () => {
         provider.update('Gsg', ARN, TYPE, baseProps({ GameServerGroupName: 'other' }), baseProps())
       ).rejects.toBeInstanceOf(ResourceUpdateNotSupportedError);
       expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('re-sends an unsettled member and tags, and marks what it writes unsettled', async () => {
+      mockSend.mockResolvedValue({});
+      const marked: string[] = [];
+      const bag = baseProps({ BalancingStrategy: 'SPOT_ONLY', Tags: [{ Key: 'k', Value: 'v' }] });
+      await provider.update('Gsg', ARN, TYPE, bag, bag, {
+        unsettledProperties: new Set(['BalancingStrategy', 'Tags']),
+        markUnsettled: (key: string) => marked.push(key),
+      });
+      expect(sentOf(UpdateGameServerGroupCommand)[0]?.input.BalancingStrategy).toBe('SPOT_ONLY');
+      expect(sentOf(TagResourceCommand)[0]?.input.Tags).toEqual([{ Key: 'k', Value: 'v' }]);
+      expect(marked.sort()).toEqual(
+        ['BalancingStrategy', 'GameServerProtectionPolicy', 'InstanceDefinitions', 'RoleArn', 'Tags'].sort()
+      );
+    });
+
+    it('refuses an update that drops RoleArn while changing the group', async () => {
+      await expect(
+        provider.update('Gsg', ARN, TYPE, baseProps({ RoleArn: '', BalancingStrategy: 'SPOT_ONLY' }), baseProps())
+      ).rejects.toThrow(/RoleArn is required/);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown DeleteOption from a template, and only warns from a state record', async () => {
+      await expect(
+        provider.update('Gsg', ARN, TYPE, baseProps({ DeleteOption: 'Retain' }), baseProps())
+      ).rejects.toThrow(/DeleteOption must be one of/);
+      warn.mockReset();
+      await provider.update('Gsg', ARN, TYPE, baseProps({ DeleteOption: 'Retain' }), baseProps(), {
+        replayingState: true,
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/DeleteOption must be one of/));
+    });
+
+    it('a not-found update from a client in another region is refused as a region mismatch', async () => {
+      (provider as unknown as { client: unknown }).client = {
+        send: () => Promise.reject(notFound()),
+        config: { region: () => Promise.resolve('eu-west-1') },
+      };
+      await expect(
+        provider.update('Gsg', ARN, TYPE, baseProps({ BalancingStrategy: 'SPOT_ONLY' }), baseProps())
+      ).rejects.toThrow(/region eu-west-1 does not match stack state region us-east-1/);
     });
 
     it('a DeleteOption change alone sends nothing (the delete reads it)', async () => {
@@ -414,8 +577,26 @@ describe('GameLiftGameServerGroupProvider', () => {
     });
 
     it('refuses a record from another region before any call', async () => {
-      await expect(provider.delete('Gsg', ARN, TYPE, {}, { expectedRegion: 'eu-west-1' })).rejects.toThrow();
+      await expect(provider.delete('Gsg', ARN, TYPE, {}, { expectedRegion: 'eu-west-1' })).rejects.toThrow(
+        /does not match stack state region eu-west-1/
+      );
       expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('checks the ARN region when the record names none, and when it names the client region', async () => {
+      const other = ARN.replace('us-east-1', 'eu-west-1');
+      await expect(provider.delete('Gsg', other, TYPE, {})).rejects.toThrow(/region eu-west-1/);
+      await expect(provider.delete('Gsg', other, TYPE, {}, { expectedRegion: 'us-east-1' })).rejects.toThrow(
+        /region eu-west-1/
+      );
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('warns about an unknown recorded DeleteOption and deletes with the default', async () => {
+      warn.mockReset();
+      expect(await runDelete({ DeleteOption: 'Retain' }, ['NOT_FOUND'])).toBe('resolved');
+      expect('DeleteOption' in (sentOf(DeleteGameServerGroupCommand)[0]?.input ?? {})).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/SAFE_DELETE runs instead/));
     });
   });
 
@@ -458,6 +639,7 @@ describe('GameLiftGameServerGroupProvider', () => {
         GameServerProtectionPolicy: 'NO_PROTECTION',
         Tags: [{ Key: 'k', Value: 'v' }],
       });
+      expect(sentOf(ListTagsForResourceCommand)[0]?.input).toEqual({ ResourceARN: ARN });
     });
 
     it('readCurrentState answers not-found for a missing or DELETED group', async () => {
@@ -475,6 +657,10 @@ describe('GameLiftGameServerGroupProvider', () => {
         attributes: { GameServerGroupArn: ARN, AutoScalingGroupArn: ASG_ARN },
       });
       expect(sentOf(DescribeGameServerGroupCommand)[0]?.input).toEqual({ GameServerGroupName: NAME });
+
+      mockSend.mockReset();
+      scriptStatuses(['DELETING']);
+      expect(await provider.import(input)).toBeNull();
 
       mockSend.mockReset();
       mockSend.mockRejectedValue(notFound());

@@ -15,8 +15,8 @@ import type { Construct } from 'constructs';
  * the destroy must forward: GameLift then keeps the group's Auto Scaling
  * group, which its default SAFE_DELETE removes. CDKD_TEST_REMOVAL=true (on
  * top of the update) drops BalancingStrategy, GameServerProtectionPolicy and
- * Tags from the template: the enums reset to GameLift's defaults and the tag
- * is removed, as CloudFormation does.
+ * Tags from the template: the enums keep their live values and the tag is
+ * removed, as CloudFormation does (A/B on go-to-k/cdkd#7549).
  */
 export class GameLiftGameServerGroupStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

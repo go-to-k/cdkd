@@ -7356,6 +7356,17 @@
       }
     },
     {
+      "resourceType": "AWS::GameLift::GameServerGroup",
+      "integs": [
+        "gamelift-game-server-group"
+      ],
+      "signals": {
+        "gamelift-game-server-group": [
+          "l1"
+        ]
+      }
+    },
+    {
       "resourceType": "AWS::Glue::Connection",
       "integs": [
         "glue-update-hardening"
@@ -13362,8 +13373,7 @@
     }
   ],
   "orphans": [
-    "AWS::CloudFormation::WaitCondition",
-    "AWS::GameLift::GameServerGroup"
+    "AWS::CloudFormation::WaitCondition"
   ],
   "allowListed": [
     {

@@ -92,6 +92,16 @@ const UPDATED_IN_PLACE = [
   'GameServerProtectionPolicy',
 ] as const;
 
+/**
+ * Why a declared `DeleteOption` is unusable, or `undefined` when it is absent
+ * or one of the values `DeleteGameServerGroup` takes.
+ */
+function deleteOptionProblem(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string' && DELETE_OPTIONS.has(value)) return undefined;
+  return `DeleteOption must be one of ${[...DELETE_OPTIONS].join(', ')}`;
+}
+
 /** The region segment of a game server group ARN, or `undefined` for anything else. */
 function arnRegionOf(physicalId: string): string | undefined {
   if (!physicalId.startsWith('arn:')) return undefined;
@@ -384,6 +394,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       }
       input.GameServerProtectionPolicy = protection as GameServerProtectionPolicy;
     }
+    const deleteOptionRefusal = deleteOptionProblem(properties['DeleteOption']);
+    if (deleteOptionRefusal !== undefined) this.refuse(deleteOptionRefusal, logicalId);
     const tags = refuseMalformedDesiredTags(properties['Tags'], RESOURCE_TYPE, logicalId);
     if (tags.length > 0) input.Tags = tags.map((t) => ({ Key: t.Key, Value: t.Value }));
     return input;
@@ -481,7 +493,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     mask: MaskerFn
   ): Promise<ProvisioningError> {
     try {
-      await this.deleteGroup(arn, 'FORCE_DELETE');
+      await this.deleteGroup(arn, 'FORCE_DELETE', mask);
       retractCreatedResource(logicalId, resourceType, arn);
       return thrown;
     } catch (cleanupError) {
@@ -586,6 +598,19 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       'pre-update'
     );
     const mask = maskerOrIdentity(context?.maskSecrets);
+
+    // An unknown DeleteOption would make the delete fall back to SAFE_DELETE
+    // (removing an Auto Scaling group the template meant to keep): refused
+    // from a template, as the schema enum makes CloudFormation do; a state
+    // record (a rollback replay, a drift revert) only warns.
+    const deleteOptionRefusal = deleteOptionProblem(properties['DeleteOption']);
+    if (deleteOptionRefusal !== undefined) {
+      if (context?.replayingState === true || context?.desiredFromAwsReadback === true) {
+        this.logger.warn(safeMsg`${logicalId} (${resourceType}): ${deleteOptionRefusal}`);
+      } else {
+        this.refuse(deleteOptionRefusal, logicalId, physicalId);
+      }
+    }
 
     // GameLift has no rename: the name is part of the ARN every call takes.
     const name = properties['GameServerGroupName'];
@@ -704,7 +729,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
    */
   private async deleteGroup(
     arn: string,
-    option: GameServerGroupDeleteOption | undefined
+    option: GameServerGroupDeleteOption | undefined,
+    mask: MaskerFn
   ): Promise<void> {
     const status = (): Promise<string | undefined> =>
       statusOrGone(async () => {
@@ -716,7 +742,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
         return { status: status === 'ERROR' ? 'DELETE_FAILED' : status };
       }, ['NotFoundException']);
     await deleteThenWaitGone({
-      what: `GameLift game server group ${arn}`,
+      // The name in the ARN can come from a secret reference.
+      what: mask(`GameLift game server group ${arn}`),
       resourceType: RESOURCE_TYPE,
       logger: this.logger,
       remove: async () => {
@@ -758,24 +785,30 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void> {
-    this.logger.debug(safeMsg`Deleting GameLift game server group ${logicalId}: ${physicalId}`);
     const mask = maskerOrIdentity(context?.maskSecrets);
+    this.logger.debug(
+      mask(safeMsg`Deleting GameLift game server group ${logicalId}: ${physicalId}`)
+    );
     // A client in another region than the ARN or the record reads a live
     // group as not found, which the wait would take for gone.
-    assertRegionMatch(
-      await this.getClient().config.region(),
-      context?.expectedRegion ?? arnRegionOf(physicalId),
-      resourceType,
-      logicalId,
-      physicalId
-    );
+    const clientRegion = await this.getClient().config.region();
+    for (const expected of new Set([context?.expectedRegion, arnRegionOf(physicalId)])) {
+      if (expected === undefined || expected === '') continue;
+      assertRegionMatch(clientRegion, expected, resourceType, logicalId, physicalId);
+    }
     const declared = properties?.['DeleteOption'];
+    const problem = deleteOptionProblem(declared);
+    if (problem !== undefined) {
+      this.logger.warn(
+        safeMsg`${logicalId} (${resourceType}): the recorded ${problem}; GameLift's SAFE_DELETE runs instead.`
+      );
+    }
     const option =
-      typeof declared === 'string' && DELETE_OPTIONS.has(declared)
+      declared !== undefined && declared !== null && problem === undefined
         ? (declared as GameServerGroupDeleteOption)
         : undefined;
     try {
-      await this.deleteGroup(physicalId, option);
+      await this.deleteGroup(physicalId, option, mask);
     } catch (error) {
       if (isInterruptedWaitError(error)) throw error;
       const cause = error instanceof Error ? error : undefined;
@@ -867,7 +900,11 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       const group = (
         await this.getClient().send(new DescribeGameServerGroupCommand({ GameServerGroupName: id }))
       ).GameServerGroup;
-      return group?.Status === 'DELETED' ? undefined : group;
+      // A group being deleted is going away: nothing to adopt.
+      const status = group?.Status;
+      return status === 'DELETED' || status === 'DELETE_SCHEDULED' || status === 'DELETING'
+        ? undefined
+        : group;
     } catch (err) {
       if (err instanceof NotFoundException) return undefined;
       throw err;

@@ -132,6 +132,7 @@ const CDK_MODULE_TO_AWS_SERVICE: Record<string, string> = {
   elasticloadbalancingv2: 'ElasticLoadBalancingV2',
   elbv2_targets: 'ElasticLoadBalancingV2',
   elasticache: 'ElastiCache',
+  gamelift: 'GameLift',
   glue: 'Glue',
   kinesis: 'Kinesis',
   kinesisfirehose: 'KinesisFirehose',

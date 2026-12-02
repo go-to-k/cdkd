@@ -2,9 +2,9 @@
   "summary": {
     "types": 152,
     "properties": 1602,
-    "update": 1169,
+    "update": 1170,
     "replacement": 411,
-    "allowListed": 22,
+    "allowListed": 21,
     "gap": 0,
     "outsideSchema": 13
   },
@@ -4490,8 +4490,7 @@
         },
         {
           "property": "DeleteOption",
-          "status": "allow-listed",
-          "rationale": "delete-time input: DeleteGameServerGroup (#7549) reads it from the record the update rewrites"
+          "status": "update"
         },
         {
           "property": "GameServerGroupName",
