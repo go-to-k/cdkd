@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 77;
+export const MAX_UNMEASURED = 76;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -644,7 +644,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     AdditionalStorageVolumes: UNMEASURED,
     AssociatedRoles: '#7538',
     AutomaticBackupReplicationKmsKeyId: UNMEASURED,
-    AutomaticBackupReplicationRegion: UNMEASURED,
+    AutomaticBackupReplicationRegion: '#7538',
     AutomaticBackupReplicationRetentionPeriod: '#7538',
     EnableCloudwatchLogsExports: '#7538',
     ManageMasterUserPassword: '#7538',

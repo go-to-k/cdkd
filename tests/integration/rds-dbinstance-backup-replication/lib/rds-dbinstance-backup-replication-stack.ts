@@ -14,15 +14,18 @@ export const INSTANCE_ID = 'cdkd-rds-bkrepl-integ';
  * covers: AWS::RDS::DBInstance
  *
  * The destination region is `CDKD_TEST_BR_DEST` (verify.sh picks one other
- * than the stack's). The instance is NOT storage-encrypted: an encrypted
- * source needs a KMS key in the destination region, which a single-region
- * stack cannot own, so `AutomaticBackupReplicationKmsKeyId` is unit-tested
- * only.
+ * than the stack's). The instance is storage-encrypted, so every start needs
+ * a KMS key in the destination region, which a single-region stack cannot
+ * own: verify.sh passes the ARN of that region's AWS managed `aws/rds` key
+ * as `CDKD_TEST_BR_KMS`.
  *
  * Phases (`CDKD_TEST_BR`):
  *   (unset)    replication to the destination at create, retention 2.
  *   retention  retention 3: CloudFormation stops and starts it again.
- *   removed    both dropped: the replication is stopped.
+ *   keyless    go-to-k/cdkd#7538: retention 3 with the KMS key dropped:
+ *              CloudFormation fails the update and the replication stays,
+ *              so cdkd refuses it before stopping anything.
+ *   removed    all dropped: the replication is stopped.
  *
  * L1 (`CfnDBInstance`), so the template carries exactly these properties: an
  * L2 default still unwired would route the instance to Cloud Control.
@@ -33,6 +36,9 @@ export class RdsDbInstanceBackupReplicationStack extends cdk.Stack {
 
     const phase = process.env.CDKD_TEST_BR ?? '';
     const destination = process.env.CDKD_TEST_BR_DEST ?? 'us-west-2';
+    // Unset only in a synth outside verify.sh (a teardown's), which
+    // deploys nothing.
+    const replicaKey = process.env.CDKD_TEST_BR_KMS;
 
     const vpc = new ec2.Vpc(this, 'BackupReplicationVpc', {
       maxAzs: 2,
@@ -65,13 +71,15 @@ export class RdsDbInstanceBackupReplicationStack extends cdk.Stack {
       dbSubnetGroupName: subnetGroup.subnetGroupName,
       vpcSecurityGroups: [securityGroup.securityGroupId],
       publiclyAccessible: false,
-      storageEncrypted: false,
+      storageEncrypted: true,
       // A replication needs automated backups on the source.
       backupRetentionPeriod: 1,
       ...(phase !== 'removed' && {
         automaticBackupReplicationRegion: destination,
-        automaticBackupReplicationRetentionPeriod: phase === 'retention' ? 3 : 2,
+        automaticBackupReplicationRetentionPeriod: phase === '' ? 2 : 3,
       }),
+      ...(phase !== 'removed' &&
+        phase !== 'keyless' && { automaticBackupReplicationKmsKeyId: replicaKey }),
     });
     // The L1's absent DeletionPolicy is Snapshot, which would leave a final
     // snapshot behind every run.
