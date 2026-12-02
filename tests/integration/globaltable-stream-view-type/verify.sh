@@ -153,7 +153,8 @@ assert_esm_on "${ARN_2}" "Phase 2" || exit 1
 ESM_UUID="$(aws lambda list-event-source-mappings --function-name "${CONSUMER}" --region "${REGION}" \
   --query "EventSourceMappings[?State!='Deleting'].UUID" --output json | jq -r '.[0] // ""')"
 [ -n "${ESM_UUID}" ] || { echo "FAIL: Phase 2: no live event source mapping UUID" >&2; exit 1; }
-RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable") | .attributes.StreamArn] | if length == 1 then .[0] else "" end')"
+# By physical id: the stack carries a second GlobalTable (RemovalTable7538).
+RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg t "${TABLE}" '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $t) | .attributes.StreamArn] | if length == 1 then .[0] else "" end')"
 [ "${RECORDED}" = "${ARN_2}" ] || { echo "FAIL: Phase 2: state records StreamArn '${RECORDED}', expected '${ARN_2}'" >&2; exit 1; }
 echo "    OK: state records the new stream arn"
 DRIFT_RC=0
