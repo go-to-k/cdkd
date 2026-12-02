@@ -50,6 +50,7 @@ import type {
   RollbackExecutorContext,
 } from './types.js';
 import { isReplacementOrphan } from './plan.js';
+import { deletesNewCopy, newCopyVerdict, type NewCopyVerdict } from './plan/new-copy.js';
 import type { ReplayFailedOperationsOptions } from './replay-failed-checks.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../provisioning/lambda-pending-functions.js';
 
@@ -72,7 +73,7 @@ export interface ReplacedDeletedScope {
    * delete failed or was kept for a re-run. `left`: kept for good (`Retain`,
    * a warned skip).
    */
-  newCopy: 'none' | 'pending' | 'left';
+  newCopy: NewCopyVerdict;
   /** Keeps `op` in the journal for a re-run. */
   keepPending: () => void;
 }
@@ -80,8 +81,7 @@ export interface ReplacedDeletedScope {
 /**
  * go-to-k/cdkd#7340: the replacement orphans a failed-op replay deleted (or
  * found gone), read by the failed UPDATE that re-creates their old resource.
- * An orphan is journaled after its UPDATE, so the newest-first replay meets
- * it first; one not met yet counts as pending.
+ * The verdict itself is `newCopyVerdict`'s.
  */
 export class NewCopyTracker {
   private readonly cleared = new Set<FailedOperation>();
@@ -95,33 +95,22 @@ export class NewCopyTracker {
 
   /** After each op's arm: a replacement orphan its delete arm settled. */
   noteOutcome(op: FailedOperation, action: FailedOpActionKind, skipped: boolean): void {
-    if (
-      (action === 'delete-failed-create' ||
-        action === 'delete-failed-create-with-final-snapshot') &&
-      isReplacementOrphan(op) &&
-      !this.pending.has(op) &&
-      !skipped
-    ) {
+    if (deletesNewCopy(action) && isReplacementOrphan(op) && !this.pending.has(op) && !skipped) {
       this.cleared.add(op);
     }
   }
 
-  /** What became of the new copy `op`'s replacement left. */
-  of(op: FailedOperation): ReplacedDeletedScope['newCopy'] {
-    const copies = this.failedOps.filter(
-      (s) =>
-        s !== op &&
-        isReplacementOrphan(s) &&
-        s.logicalId === op.logicalId &&
-        s.replacedPhysicalId === op.physicalId &&
-        !this.cleared.has(s)
+  /**
+   * What became of the new copy `op`'s replacement left: the rule the
+   * `cdkd rollback` plan predicts with (`plannedNewCopy`, go-to-k/cdkd#7570).
+   */
+  of(op: FailedOperation): NewCopyVerdict {
+    return newCopyVerdict(
+      op,
+      this.failedOps,
+      (s) => this.cleared.has(s),
+      (s) => this.pending.has(s)
     );
-    if (copies.length === 0) return 'none';
-    return copies.some(
-      (s) => this.pending.has(s) || this.failedOps.indexOf(s) < this.failedOps.indexOf(op)
-    )
-      ? 'pending'
-      : 'left';
   }
 }
 

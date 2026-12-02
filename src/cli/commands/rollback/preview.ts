@@ -109,7 +109,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           })
         );
         for (const item of failedPlan) {
-          logger.info(failedActionLabel(item, options.skipFinalSnapshot === true));
+          logger.info(failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan));
           // A failed nested row's revert replays its child's journal too.
           if (revertedNestedRowIds([item.op]).length > 0) {
             for (const line of await previewNestedChildRevert(

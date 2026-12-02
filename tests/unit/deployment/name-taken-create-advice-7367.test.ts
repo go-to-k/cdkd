@@ -203,14 +203,14 @@ async function siteTexts(op: FailedOperation, state: Record<string, ResourceStat
     return {
       settle: unaddressableFailedCreateMessage(op),
       replayInfo: infos.join('\n'),
-      planLabel: failedActionLabel({ op, action: classifyFailedOp(op, state) } as never, false),
+      planLabel: failedActionLabel({ op, action: classifyFailedOp(op, state) } as never, false, []),
     };
   }
   return {
     settle: unaddressableFailedCreateMessage(op),
     replayWarn: warns.join('\n'),
     replayEvent: String(skip?.reason),
-    planLabel: failedActionLabel({ op, action: classifyFailedOp(op, state) } as never, false),
+    planLabel: failedActionLabel({ op, action: classifyFailedOp(op, state) } as never, false, []),
   };
 }
 
