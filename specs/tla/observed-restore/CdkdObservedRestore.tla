@@ -131,7 +131,7 @@
                                as it is or sets the value AWS held before the
                                failed attempt that left P unsettled.
 
-   FOUND (open on main, left out of the CI config by DeclareDefault = FALSE,
+   FOUND (#7563, open on main, left out of the CI config by DeclareDefault = FALSE,
    violating in K1.cfg): kinesis/update.ts:186-188 reads an ABSENT previous
    side as AWS's default 24, which a template removal no longer makes true
    (#7545 keeps the live retention).  Declare 48, remove it (48 kept, record
