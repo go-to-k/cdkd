@@ -292,7 +292,7 @@ import-attribute-readback-final	2026-11-29T11:13:50Z	PASS	233	verify.sh	rc ok, o
 import-attribute-readback-misc	2026-11-29T11:08:53Z	PASS	258	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-network	2026-11-29T10:50:28Z	PASS	302	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attributes	2026-11-29T13:01:36Z	PASS	48	verify.sh	rc ok, orph clean; #7208 full sweep
-import-auto-mode	2026-12-02T07:20:30Z	PASS	95	verify.sh	phase 4c required-property refusal, state ETag unchanged; destroy 0 errors, orph clean; at 96bb51e07 (#7580)
+import-auto-mode	2026-12-02T09:42:44Z	PASS	101	verify.sh	phase 4d undeclared-property import refusal, state ETag unchanged; destroy 0 errors, orph clean; at 12bd38e23 (#7593)
 import-deployed-parameter-secret	2026-11-29T10:47:35Z	PASS	358	verify.sh	rc ok, orph clean; #7208 full sweep
 import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
