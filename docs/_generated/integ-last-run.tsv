@@ -301,7 +301,7 @@ import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#
 import-migrate-pending-change	2026-11-30T17:30:45Z	PASS	135	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
 import-migrate-removed-resource	2026-12-01T04:48:23Z	PASS	241	verify.sh	#7449 PR #7454 at 7b5a21571; own state bucket; rc ok, orph clean
 import-migrate-vpc	2026-11-30T17:30:45Z	PASS	331	verify.sh	#7402 PR #7406 at d3a03409b; own state bucket; rc ok, orph clean
-import-nested-stack	2026-12-01T04:48:23Z	PASS	156	verify.sh	#7449 PR #7454 at 7b5a21571; own state bucket; rc ok, orph clean
+import-nested-stack	2026-12-02T11:11:18Z	PASS	175	verify.sh	#7592 PR #7598 at 1f0de5079; step 6b nested refusals ok; own state bucket; rc ok, orph clean
 import-noecho-parameter	2026-12-01T04:48:23Z	PASS	135	verify.sh	#7449 PR #7454 at 7b5a21571; own state bucket; rc ok, orph clean
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 import-retain-destroy	2026-11-29T12:30:19Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
