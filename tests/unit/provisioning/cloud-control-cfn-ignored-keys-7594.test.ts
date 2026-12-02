@@ -325,6 +325,13 @@ describe('cfnIgnoredKeysOf (go-to-k/cdkd#7594)', () => {
     expect(mockLiveSchema).not.toHaveBeenCalled();
   });
 
+  it('asks no more about a key the live schema already answered it HAS', async () => {
+    mockLiveSchema.mockResolvedValue(new Set([...LG_LIVE, BOGUS]));
+    expect([...(await cfnIgnoredKeysOf(LG, [{ [BOGUS]: 'v1' }]))]).toEqual([]);
+    expect([...(await cfnIgnoredKeysOf(LG, [{ [BOGUS]: 'v2' }]))]).toEqual([]);
+    expect(mockLiveSchema).toHaveBeenCalledTimes(1);
+  });
+
   it('reads the live schema once for several unconfirmed keys across both bags', async () => {
     const keys = await cfnIgnoredKeysOf(LG, [{ A1: 1 }, { B1: 2 }]);
     expect([...keys].sort()).toEqual(['A1', 'B1']);

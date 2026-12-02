@@ -2,8 +2,9 @@
  * The top-level keys this process CONFIRMED CloudFormation ignores (issue
  * [#7587](https://github.com/go-to-k/cdkd/issues/7587)): a key on a
  * `CFN_IGNORED_UNDECLARED_TYPES` type that neither the schema snapshot nor the
- * type's live registry schema lists. Written only by the deploy pre-flight
- * (`cfn-ignored-properties.ts`), read by the routing predicate
+ * type's live registry schema lists. Written by the deploy pre-flight
+ * (`cfn-ignored-properties.ts`) and the Cloud Control send path
+ * (`cloud-control/cfn-ignored-keys.ts`, #7594), read by the routing predicate
  * (`findRoutableUnrecognizedProperties`) and the SDK-route warn, so every
  * surface that describes or decides a route agrees.
  *
@@ -48,7 +49,33 @@ export function recordCfnIgnoredProperties(
   for (const property of properties) keys.add(property);
 }
 
+const present = new Map<string, Set<string>>();
+
+/**
+ * True when the live registry schema of `resourceType` in the current stack's
+ * region already answered that it HAS `property` (a key AWS published since
+ * the snapshot), so the Cloud Control path asks no more (#7594).
+ */
+export function isLiveSchemaProperty(resourceType: string, property: string): boolean {
+  return present.get(scopedKey(resourceType))?.has(property) === true;
+}
+
+/** Record keys the live registry schema confirmed the type HAS. */
+export function recordLiveSchemaProperties(
+  resourceType: string,
+  properties: Iterable<string>
+): void {
+  const key = scopedKey(resourceType);
+  let keys = present.get(key);
+  if (keys === undefined) {
+    keys = new Set();
+    present.set(key, keys);
+  }
+  for (const property of properties) keys.add(property);
+}
+
 /** Test seam: forget every confirmed key. */
 export function resetCfnIgnoredPropertiesForTest(): void {
   confirmed.clear();
+  present.clear();
 }

@@ -25,7 +25,12 @@
  */
 import { getPropertyCoverage, findUnrecognizedProperties } from '../property-coverage.js';
 import { CFN_IGNORED_UNDECLARED_TYPES } from '../undeclared-properties-measured.js';
-import { isCfnIgnoredProperty, recordCfnIgnoredProperties } from '../cfn-ignored-registry.js';
+import {
+  isCfnIgnoredProperty,
+  isLiveSchemaProperty,
+  recordCfnIgnoredProperties,
+  recordLiveSchemaProperties,
+} from '../cfn-ignored-registry.js';
 import {
   liveRegistrySchemaProperties,
   type LiveSchemaProperties,
@@ -50,13 +55,20 @@ export async function cfnIgnoredKeysOf(
       if (readOnly?.has(key) !== true) candidates.add(key);
     }
   }
-  const unconfirmed = [...candidates].filter((key) => !isCfnIgnoredProperty(resourceType, key));
+  // A key either answer already settled (this region) costs no second read.
+  const unconfirmed = [...candidates].filter(
+    (key) => !isCfnIgnoredProperty(resourceType, key) && !isLiveSchemaProperty(resourceType, key)
+  );
   if (unconfirmed.length > 0) {
     const live = await liveSchemaProperties(resourceType);
     if (live !== undefined) {
       recordCfnIgnoredProperties(
         resourceType,
         unconfirmed.filter((key) => !live.has(key))
+      );
+      recordLiveSchemaProperties(
+        resourceType,
+        unconfirmed.filter((key) => live.has(key))
       );
     }
   }
