@@ -102,12 +102,12 @@
               `restoredObservedProperties` = the restored record's snapshot
               (replay-revert.ts:680, replay-failed.ts:806):
           - restored record declares P: send it (unless equal to the previous
-            side; path-restore.ts:54-60);
+            side; path-restore.ts:54-56);
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
             lambda-event-invoke-config-restore.ts:180,
-            path-restore.ts:62; kms-restore.ts is
+            path-restore.ts:58; kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
@@ -116,11 +116,11 @@
             -- a full Put, where a field the snapshot lacks is AWS's unset
             default; onto a moved function the whole snapshot, :208 --,
             kms-restore.ts:33-35, where an absent key is the
-            AWS-owned one, path-restore.ts:63-71); no usable snapshot: send nothing and warn
+            AWS-owned one, path-restore.ts:59-67); no usable snapshot: send nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
             lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
-            path-restore.ts:72).
+            path-restore.ts:68).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:187-200,

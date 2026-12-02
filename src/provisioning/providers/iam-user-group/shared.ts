@@ -230,6 +230,23 @@ export function iamPathOf(value: unknown): string {
 }
 
 /**
+ * go-to-k/cdkd#7538: the path a DECLARED desired `Path` moves the principal
+ * to, or `undefined` when it moves nothing: the desired side declares none (a
+ * removal keeps the live path, as CloudFormation does), or both sides declare
+ * the same path. A recorded side WITHOUT one may follow a kept removal, so any
+ * declared path counts as a move against it. Shared by the update
+ * (`path-restore.ts`) and the diff's ARN-move test (`diff-calculator/shared.ts`).
+ */
+export function declaredIamPathMove(previous: unknown, desired: unknown): string | undefined {
+  if (desired == null) return undefined;
+  const next = iamPathOf(desired);
+  if (previous != null && typeof previous === typeof desired && iamPathOf(previous) === next) {
+    return undefined;
+  }
+  return next;
+}
+
+/**
  * `[template value, physical name derived from it]` for the types whose name
  * `generateResourceNameWithFallback` rewrites (issue #2177), with the SAME
  * options `createUser` / `createGroup` use (the constants above).

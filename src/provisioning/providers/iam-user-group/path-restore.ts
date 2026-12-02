@@ -1,5 +1,5 @@
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
-import { iamPathOf } from './shared.js';
+import { declaredIamPathMove } from './shared.js';
 
 /**
  * go-to-k/cdkd#7538: the `NewPath` an `AWS::IAM::User` / `AWS::IAM::Group`
@@ -52,11 +52,7 @@ export function pathToSend(
   label: string
 ): string | undefined {
   if (declares(properties)) {
-    const desired = iamPathOf(properties['Path']);
-    if (declares(previousProperties) && iamPathOf(previousProperties['Path']) === desired) {
-      return undefined;
-    }
-    return desired;
+    return declaredIamPathMove(previousProperties['Path'], properties['Path']);
   }
   // A template removal, or a failed record that declared none: AWS keeps it.
   if (replay === undefined || !declares(previousProperties)) return undefined;

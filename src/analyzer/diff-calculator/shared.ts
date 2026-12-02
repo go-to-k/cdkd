@@ -4,6 +4,7 @@ import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js'
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
 import { maskDeep, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
+import { declaredIamPathMove } from '../../provisioning/providers/iam-user-group/shared.js';
 
 /**
  * A type's CFn-schema create-only keys as the promotion passes read them
@@ -532,14 +533,10 @@ const ANNOTATION_TABLE_STATE_FLIPS = metadataTableStateFlips('AnnotationTableCon
 /**
  * go-to-k/cdkd#7538: a user's or group's ARN carries its path, but a REMOVED
  * `Path` keeps the live one (CloudFormation does, and so does cdkd), so only a
- * declared desired path moves it: one that differs from the recorded path, or
- * any against a record without one (that record may follow a kept removal).
- * An empty path is IAM's `/`, as `iam-user-group/shared.ts` `iamPathOf` reads it.
+ * declared desired path the update sends moves it — the provider's own rule.
  */
 function declaredIamPathMovesArn(oldValue: unknown, newValue: unknown): boolean {
-  if (newValue == null) return false;
-  if (oldValue == null || typeof oldValue !== 'string' || typeof newValue !== 'string') return true;
-  return (oldValue || '/') !== (newValue || '/');
+  return declaredIamPathMove(oldValue, newValue) !== undefined;
 }
 
 /**

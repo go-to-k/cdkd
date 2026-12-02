@@ -564,6 +564,16 @@ DRIFT_7538="${WORK_7538}/drift.json"
 DRIFT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_7538}" || DRIFT_RC=$?
 case "${DRIFT_RC}" in 0 | 1 | 2) ;; *) echo "FAIL: Phase 2c: cdkd drift exited ${DRIFT_RC}" >&2; exit 1 ;; esac
+# The drift output is printed on a failure below: refuse first if it holds the
+# login password (as user_drift does in Phase 1b).
+LOGIN_PW_2C=$(aws secretsmanager get-secret-value --secret-id "${LOGIN_SECRET_NAME}" \
+  --region "${REGION}" --query 'SecretString' --output text)
+[ -n "${LOGIN_PW_2C}" ] || { echo "FAIL: Phase 2c: could not read the login password to guard the drift output" >&2; exit 1; }
+if grep -qF -- "${LOGIN_PW_2C}" "${DRIFT_7538}"; then
+  echo "FAIL: Phase 2c: cdkd drift printed the login password (output withheld)" >&2
+  exit 1
+fi
+unset LOGIN_PW_2C
 STATE_2C=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
 for type in AWS::IAM::User AWS::IAM::Group; do
   ID_2C=$(printf '%s' "${STATE_2C}" | jq -r --arg t "${type}" '[.resources | to_entries[] | select(.value.resourceType == $t) | .key] | first // ""')
