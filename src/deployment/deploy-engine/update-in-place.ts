@@ -849,6 +849,10 @@ export async function updateInPlace(
   // go-to-k/cdkd#4656: what this deploy read of the OLD resource does not
   // describe a resource the fallback replaced.
   if (result.wasReplaced) engine.noEchoRun.noEchoExactEchoes.delete(logicalId);
+  // go-to-k/cdkd#7602: the same resource keeps a removed key's live value, so
+  // the save masks a position this record held as secret; a replacement is a
+  // new resource that never held it.
+  if (!result.wasReplaced) engine.secretsRun.priorRecords.set(logicalId, currentResource);
   stateResources[logicalId] = {
     physicalId: result.physicalId,
     ...(replacedAtGeneration === undefined

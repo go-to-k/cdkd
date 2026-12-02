@@ -687,19 +687,28 @@ describe('a secret echoed under a key the template lacks (go-to-k/cdkd#7158, #71
     });
   });
 
-  it('keeps a recorded entry while the leaf there still holds the mask, and drops it otherwise', () => {
+  it('keeps a recorded entry, masking a fresh readback there again, while the readback holds the key (go-to-k/cdkd#7602)', () => {
     const kept = withOffTemplateEchoesMasked(
       { properties: {}, observedProperties: { Extra: '***' }, observedMaskedLeaves: [['Extra']] },
       {}
     );
     expect(kept.observedMaskedLeaves).toEqual([['Extra']]);
-    const dropped = withOffTemplateEchoesMasked(
-      { properties: {}, observedProperties: { Extra: 'now-public' }, observedMaskedLeaves: [['Extra']] },
+    // No value is kept to prove the new leaf public, and the needle that
+    // found it may be gone: a kept removal's secret reads back exactly so.
+    const reread = withOffTemplateEchoesMasked(
+      { properties: {}, observedProperties: { Extra: 'kept-plaintext' }, observedMaskedLeaves: [['Extra']] },
       {}
     );
-    expect(dropped.observedMaskedLeaves).toBeUndefined();
+    expect(reread.observedProperties).toEqual({ Extra: '***' });
+    expect(reread.observedMaskedLeaves).toEqual([['Extra']]);
+    const gone = withOffTemplateEchoesMasked(
+      { properties: {}, observedProperties: { Other: 'x' }, observedMaskedLeaves: [['Extra']] },
+      {}
+    );
+    expect(gone.observedMaskedLeaves).toBeUndefined();
+    // A save with no readback keeps the position for the next writer that has one.
     const noReadback = withOffTemplateEchoesMasked({ properties: {}, observedMaskedLeaves: [['Extra']] }, {});
-    expect(noReadback.observedMaskedLeaves).toBeUndefined();
+    expect(noReadback.observedMaskedLeaves).toEqual([['Extra']]);
   });
 
   it('drops a recorded entry once the template sets the key, and keeps one under a list masked whole', () => {

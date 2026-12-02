@@ -244,6 +244,22 @@ function unionCrossStackReads<T>(
   return out;
 }
 
+/**
+ * go-to-k/cdkd#7602: the stored record an in-place update replaced, as the
+ * save's `prior`, while the record still describes that resource (same type
+ * and physical id; a rollback may have put the stored record itself back).
+ */
+function priorRecordOf(
+  prior: ResourceState | undefined,
+  record: ResourceState
+): readonly ResourceState[] {
+  if (prior === undefined || prior === record) return [];
+  if (prior.resourceType !== record.resourceType || prior.physicalId !== record.physicalId) {
+    return [];
+  }
+  return [prior];
+}
+
 export function redactStateForPersist(this: DeployEngine, state: StackState): StackState {
   const resources: Record<string, ResourceState> = {};
   // go-to-k/cdkd#6146: which `NoEcho` parameters each property reads, for the
@@ -330,7 +346,9 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
           properties: healed.properties,
           ...(healed.observedProperties !== undefined && { readback: healed.observedProperties }),
         },
-        publicTokens
+        publicTokens,
+        // go-to-k/cdkd#7602: a secret a key this update removed may still hold.
+        priorRecordOf(this.secretsRun.priorRecords.get(logicalId), record)
       ),
       // go-to-k/cdkd#7153: a custom resource attribute whose KEY holds a
       // secret is not persisted, unless the template's `Fn::GetAtt` spells it.

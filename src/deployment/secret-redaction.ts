@@ -240,6 +240,7 @@ export {
   type OffTemplateEchoRecord,
   type OffTemplateEchoInput,
 } from './secret-redaction/off-template-echo.js';
+export type { PriorSecretRecord } from './secret-redaction/removed-secret-keys.js';
 export {
   withSecretAttributeKeysDropped,
   templateGetAttNamesOf,

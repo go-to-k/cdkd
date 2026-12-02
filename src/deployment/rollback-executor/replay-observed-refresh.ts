@@ -9,13 +9,20 @@ import {
   maskedLeafCoordinatesOf,
   scrubResourceRecord,
   withOffTemplateEchoesMasked,
+  type PriorSecretRecord,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 
 /** What {@link withRefreshedObservedBaseline} reads from the revert it follows. */
 export interface ObservedBaselineRefresh {
   provider: ResourceProvider;
-  op: { readonly logicalId: string; readonly resourceType: string };
+  op: {
+    readonly logicalId: string;
+    readonly resourceType: string;
+    /** The journaled template bags of the reverted op (go-to-k/cdkd#7602). */
+    readonly properties?: Record<string, unknown> | undefined;
+    readonly attemptedProperties?: Record<string, unknown> | undefined;
+  };
   /** The RESOLVED bag the revert's `update()` sent: what AWS now holds. */
   desiredProps: Record<string, unknown> | undefined;
   /** The record being restored, as state holds it (its leaves REDACTED). */
@@ -164,8 +171,34 @@ export async function withRefreshedObservedBaseline(
   return withOffTemplateEchoesMasked(
     { ...record, observedProperties: scrubbed },
     { properties: restored.properties, readback: observed },
-    refresh.publicTokens
+    refresh.publicTokens,
+    forwardGenerationsOf(record, refresh)
   );
+}
+
+/**
+ * go-to-k/cdkd#7602: what the reverted deploy wrote for the same resource. A
+ * key the forward deploy set and the restored record lacks is sent nothing by
+ * a keep-on-removal revert, so AWS keeps it: a secret it held there is masked
+ * like a removed one. The forward record the replay still holds at this id
+ * (a completed update), the op's journaled template bags (a failed one's
+ * `attemptedProperties` too), and the restored record's own masked positions.
+ */
+function forwardGenerationsOf(
+  record: ResourceState,
+  refresh: ObservedBaselineRefresh
+): PriorSecretRecord[] {
+  if (refresh.recreated === true) return [];
+  const out: PriorSecretRecord[] = [refresh.restored];
+  const held = Object.hasOwn(refresh.stateResources, refresh.op.logicalId)
+    ? refresh.stateResources[refresh.op.logicalId]
+    : undefined;
+  if (held !== undefined && held.physicalId === record.physicalId) out.push(held);
+  if (refresh.op.properties !== undefined) out.push({ properties: refresh.op.properties });
+  if (refresh.op.attemptedProperties !== undefined) {
+    out.push({ properties: refresh.op.attemptedProperties });
+  }
+  return out;
 }
 
 /**

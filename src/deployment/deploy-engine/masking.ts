@@ -114,6 +114,14 @@ export class SecretsRunState {
    * previous value AWS holds). Reset per `deploy()`.
    */
   previousGenerationIds = new Set<string>();
+  /**
+   * go-to-k/cdkd#7602: the stored record an in-place update of the SAME
+   * resource replaced this deploy, keyed by logical id. The save reads which
+   * positions it held as secret: a key the new template removed may keep its
+   * value in AWS (`withOffTemplateEchoesMasked`'s `prior`), and the new record
+   * carries none of the old record's masked positions. Reset per `deploy()`.
+   */
+  priorRecords = new Map<string, ResourceState>();
 
   /**
    * The resource TYPE each logical id was resolved as during THIS deploy
