@@ -78,6 +78,8 @@
             update-in-place.ts:488, retention-restore.ts:40); no usable
             snapshot: send nothing and warn (retention-restore.ts:54).
             BlindUnsettledReset = TRUE: #7545's first design, Default.
+            (Unreached for the VPC endpoint's PrivateDnsEnabled: its
+            provider marks nothing unsettled.)
           A completed update REBUILDS the record with no snapshot
           (update-in-place.ts:850-908) and kicks off a capture
           (update-in-place.ts:950) that only the success path drains.  P stays
