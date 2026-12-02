@@ -30,6 +30,7 @@ import {
   isConnectTimeout,
   isResendableSocketFailure,
   narrowIngressIpProtocol,
+  refuseIngressWithoutProtocol,
   singleSecurityGroupRuleId,
   stackIngressRuleHolder,
 } from './sg-support.js';
@@ -38,13 +39,15 @@ import type { EC2Provider } from '../ec2-provider.js';
 // ─── AWS::EC2::SecurityGroupIngress ───────────────────────────────
 
 /**
- * @param onUnusableProtocol When supplied, a malformed `IpProtocol` WARNS and
- *   defaults instead of throwing. Passed by `updateSecurityGroupIngress`,
- *   which reaches this method as the re-create half of a delete-then-create
+ * @param onUnusableProtocol When supplied, a `|` in a composite-id segment
+ *   WARNS instead of throwing. Passed by `updateSecurityGroupIngress`, which
+ *   reaches this method as the re-create half of a delete-then-create
  *   replacement: by then `RevokeSecurityGroupIngress` has already committed,
  *   so a refusal would leave the rule deleted from AWS with the op failed —
  *   and on a rollback replay the value comes from a STATE record, which no
- *   template edit can fix. Absent (the plain CREATE dispatch) it throws.
+ *   template edit can fix. Absent (the plain CREATE dispatch) it throws. An
+ *   absent or malformed `IpProtocol` refuses either way (go-to-k/cdkd#7580,
+ *   `refuseIngressWithoutProtocol`), and the update refuses it before revoking.
  * @param replayingState A rollback replay, whose rule is one this stack
  *   recorded: an identical rule already on the group is adopted
  *   (go-to-k/cdkd#4355, {@link resolveDuplicateIngress}).
@@ -75,6 +78,8 @@ export async function createSecurityGroupIngress(
       logicalId
     );
   }
+  // go-to-k/cdkd#7580: never the all-traffic `-1` default, on any path.
+  refuseIngressWithoutProtocol(properties, logicalId, resourceType);
 
   // Guarded HERE rather than in `buildIpPermission` (which re-reads the same
   // bag on this path): that helper is also reached from
@@ -144,11 +149,9 @@ export async function createSecurityGroupIngress(
         GroupId: groupId,
         // Override the protocol with the GUARDED value. `buildIpPermission`
         // deliberately re-reads the raw bag (it is shared with the
-        // state-borne delete / revoke paths), and its own `?? '-1'` only
-        // rescues null/undefined — so without this override a warned-about
-        // `''` / `{}` / `true` would reach AWS verbatim, fail the call, and
-        // leave the rule revoked on the update path. That is the blocker this
-        // guard exists to prevent, one level further along.
+        // state-borne delete / revoke paths), so this is what stringifies a
+        // NUMBER protocol (issue #1513); an absent or malformed one was
+        // refused above (go-to-k/cdkd#7580).
         IpPermissions: [{ ...this.buildIpPermission(properties), IpProtocol: ipProtocol }],
       }
     );

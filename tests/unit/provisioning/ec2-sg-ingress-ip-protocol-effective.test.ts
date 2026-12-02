@@ -39,9 +39,9 @@ import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js
  * something other than what the template declared, and cdkd recorded the
  * DECLARED value — the identical shape #1591 fixed one method over.
  *
- * `createSecurityGroupIngress` warn-substitutes `-1` for a malformed
- * `IpProtocol` and SENDS that default, while `readSecurityGroupIngressCurrentState`
- * can only return what AWS holds. The difference was PERMANENT phantom drift:
+ * `createSecurityGroupIngress` warn-substituted `-1` for a malformed
+ * `IpProtocol` and SENT that default (refused since go-to-k/cdkd#7580), while
+ * `readSecurityGroupIngressCurrentState` can only return what AWS holds. The difference was PERMANENT phantom drift:
  * reported by every `cdkd drift`, and "repaired" by `drift --revert` into
  * another `update()` that revokes, re-authorizes and re-emits the same warning.
  *
@@ -87,111 +87,67 @@ describe('EC2Provider AWS::EC2::SecurityGroupIngress IpProtocol effectivePropert
     return authorize.input.IpPermissions[0].IpProtocol;
   };
 
-  describe('the update arm — the path the drift actually reached users on', () => {
-    // A malformed value can only survive to reach a rule that ALREADY exists:
-    // the template-path create refuses it outright (#1513), so `update()` (which
-    // revokes then re-creates under the warn callback) is the population that
-    // hit the drift.
-    it('records the substituted default, not the malformed declared value', async () => {
-      const result = await provider.update(
-        'Ingress',
-        PHYSICAL_ID,
-        RESOURCE_TYPE,
-        malformed(''),
-        { GroupId: GROUP_ID, IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' }
-      );
+  // go-to-k/cdkd#7580: a malformed `IpProtocol` used to be warn-substituted
+  // with `-1` on the update and replay paths, and SENT: all protocols on every
+  // port, opening the group to all traffic from the rule's source. It is now
+  // refused on every path before any call, so nothing is sent or recorded.
+  const REFUSAL = /declares an IpProtocol that is not a protocol name or number/;
+  const writes = () =>
+    mockSend.mock.calls
+      .map((c) => c[0]?.constructor?.name as string)
+      .filter((name) => /^(Authorize|Revoke|Modify|Update)/.test(name));
 
-      expect(result.effectiveProperties).toEqual({
-        GroupId: GROUP_ID,
-        IpProtocol: '-1',
-        FromPort: 443,
-        ToPort: 443,
-        CidrIp: '10.0.0.0/16',
-      });
-      expect(result.wasReplaced).toBe(true);
+  describe('the update arm refuses a malformed protocol before the revoke (#7580)', () => {
+    it.each([[''], [{}], [true], [null]])('refuses %j with no write', async (value) => {
+      await expect(
+        provider.update('Ingress', PHYSICAL_ID, RESOURCE_TYPE, malformed(value), {
+          GroupId: GROUP_ID,
+          IpProtocol: 'tcp',
+          FromPort: 443,
+          ToPort: 443,
+          CidrIp: '10.0.0.0/8',
+        })
+      ).rejects.toThrow(REFUSAL);
+      expect(writes()).toEqual([]);
     });
 
-    it('the RECORDED protocol is the one that reached AuthorizeSecurityGroupIngress', async () => {
-      // Without this the suite only pins the returned object's shape, so a
-      // change that sent one value and recorded another would leave every row
-      // above green while re-creating the original bug with a different value.
-      const result = await provider.update('Ingress', PHYSICAL_ID, RESOURCE_TYPE, malformed({}), {
-        GroupId: GROUP_ID,
-        IpProtocol: 'tcp',
-      });
-
-      expect(result.effectiveProperties?.['IpProtocol']).toBe(sentIpProtocol());
-      expect(sentIpProtocol()).toBe('-1');
-    });
-
-    it('the recorded bag matches what readCurrentState can return — the drift is gone', async () => {
-      // The invariant the whole change exists for, asserted against the shape
-      // `flattenIpPermissions` produces: AWS reports the protocol as the STRING
-      // it holds, never as the template's malformed value.
-      const result = await provider.update('Ingress', PHYSICAL_ID, RESOURCE_TYPE, malformed(true), {
-        GroupId: GROUP_ID,
-        IpProtocol: 'tcp',
-      });
-
-      expect(typeof result.effectiveProperties?.['IpProtocol']).toBe('string');
-      expect(result.effectiveProperties?.['IpProtocol']).toBe('-1');
-    });
-
-    it('still WARNS — recording the substitution does not replace announcing it', async () => {
-      await provider.update('Ingress', PHYSICAL_ID, RESOURCE_TYPE, malformed(''), {
-        GroupId: GROUP_ID,
-        IpProtocol: 'tcp',
-      });
-
-      expect(childLogger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('AWS::EC2::SecurityGroupIngress IpProtocol')
-      );
+    it('on a rollback replay too', async () => {
+      await expect(
+        provider.update(
+          'Ingress',
+          PHYSICAL_ID,
+          RESOURCE_TYPE,
+          malformed(''),
+          { GroupId: GROUP_ID, IpProtocol: 'tcp' },
+          { replayingState: true }
+        )
+      ).rejects.toThrow(REFUSAL);
+      expect(writes()).toEqual([]);
     });
 
     it('does not MUTATE the caller’s bag', async () => {
-      // The engine holds `resolvedProps` and records it for every resource that
-      // does NOT narrow; an in-place write would corrupt that. Frozen, so the
-      // write throws instead of silently succeeding.
       const desired = malformed('');
-      await provider.update('Ingress', PHYSICAL_ID, RESOURCE_TYPE, desired, {
-        GroupId: GROUP_ID,
-        IpProtocol: 'tcp',
-      });
-
+      await expect(
+        provider.update('Ingress', PHYSICAL_ID, RESOURCE_TYPE, desired, {
+          GroupId: GROUP_ID,
+          IpProtocol: 'tcp',
+        })
+      ).rejects.toThrow(REFUSAL);
       expect(desired['IpProtocol']).toBe('');
     });
   });
 
-  describe('the state-replay create arm', () => {
-    it('records the substituted default on a rollback replay', async () => {
-      const result = await provider.create('Ingress', RESOURCE_TYPE, malformed(null), {
-        replayingState: true,
-      });
-
-      expect(result.effectiveProperties?.['IpProtocol']).toBe('-1');
-      expect(sentIpProtocol()).toBe('-1');
+  describe('the create arm refuses a malformed protocol on every path (#7580)', () => {
+    it('a rollback replay create sends nothing', async () => {
+      await expect(
+        provider.create('Ingress', RESOURCE_TYPE, malformed(null), { replayingState: true })
+      ).rejects.toThrow(REFUSAL);
+      expect(mockSend).not.toHaveBeenCalled();
     });
 
-    it('the idempotent "already exists" arm records it too', async () => {
-      // That arm reports the rule as provisioned, so the engine writes state
-      // from it — the narrowing has to reach it or the phantom drift survives
-      // on exactly the re-run path.
-      mockSend.mockRejectedValue(new Error('the specified rule already exists'));
-
-      const result = await provider.create('Ingress', RESOURCE_TYPE, malformed(''), {
-        replayingState: true,
-      });
-
-      expect(result.physicalId).toBe(`${GROUP_ID}|-1|443|443`);
-      expect(result.effectiveProperties?.['IpProtocol']).toBe('-1');
-    });
-
-    it('a TEMPLATE-path create still REFUSES rather than substituting (#1513 unchanged)', async () => {
-      // The fence that keeps this change from reading as a relaxation:
-      // recording what was sent is the replay/update answer, NOT a new licence
-      // to accept a malformed value from a template the user can fix.
+    it('a TEMPLATE-path create refuses (#1513 unchanged)', async () => {
       await expect(provider.create('Ingress', RESOURCE_TYPE, malformed(''))).rejects.toThrow(
-        /AWS::EC2::SecurityGroupIngress IpProtocol/
+        REFUSAL
       );
       expect(mockSend).not.toHaveBeenCalled();
     });
@@ -244,17 +200,11 @@ describe('EC2Provider AWS::EC2::SecurityGroupIngress IpProtocol effectivePropert
       expect(childLogger.warn).not.toHaveBeenCalled();
     });
 
-    it('an ABSENT IpProtocol stays absent rather than gaining the default', async () => {
-      // The drift comparator only descends into keys PRESENT in cdkd state, so
-      // materializing `-1` here would START comparing a key the template never
-      // declared — manufacturing drift in the one case that does not have it.
-      const result = await provider.create('Ingress', RESOURCE_TYPE, {
-        GroupId: GROUP_ID,
-        CidrIp: '10.0.0.0/16',
-      });
-
-      expect(result.effectiveProperties).toBeUndefined();
-      expect(sentIpProtocol()).toBe('-1');
+    it('an ABSENT IpProtocol is refused rather than sent as the all-traffic default (#7580)', async () => {
+      await expect(
+        provider.create('Ingress', RESOURCE_TYPE, { GroupId: GROUP_ID, CidrIp: '10.0.0.0/16' })
+      ).rejects.toThrow(/declares no IpProtocol/);
+      expect(mockSend).not.toHaveBeenCalled();
     });
   });
 

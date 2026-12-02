@@ -7619,6 +7619,7 @@
         "iam-role-prefixed-name-update",
         "imagebuilder-infra-update",
         "import-attribute-readback-misc",
+        "import-auto-mode",
         "propagation-races-2",
         "remove-protection"
       ],
@@ -7667,6 +7668,9 @@
           "literal"
         ],
         "import-attribute-readback-misc": [
+          "l1"
+        ],
+        "import-auto-mode": [
           "l1"
         ],
         "propagation-races-2": [

@@ -142,6 +142,17 @@ export const CASES_3: TypeCase[] = [
       {
         name: 'every declared property',
         bag: { InstanceProfileName: 'ip', Path: '/p/', Roles: ['r1'] },
+        // go-to-k/cdkd#7580: an absent Roles is refused on the template path
+        // rather than read as "no roles" (which detached every role).
+        expectedRemovalThrows: Object.fromEntries(
+          ['update-add:Roles', 'update-remove:Roles'].map((label) => [
+            label,
+            {
+              why: 'a template-path update with no Roles refuses before any call (iam-instance-profile-roles.ts, planProfileRoleChanges)',
+              says: /declares no Roles, which AWS::IAM::InstanceProfile requires/,
+            },
+          ])
+        ),
       },
     ],
   },

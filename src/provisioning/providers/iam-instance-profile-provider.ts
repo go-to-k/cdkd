@@ -40,14 +40,8 @@ import {
 import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import { iamEntityLeftByThisCreate } from './iam-replay-adopt.js';
 import { verifyOwnIdentityBeforeUpdate } from './iam-policy/principal-identity.js';
-import { compareProfileRoleWrites } from './iam-instance-profile-roles.js';
-import {
-  diffPrincipalNames,
-  onlySecretDerived,
-  readPrincipalLists,
-  recordedPrincipalsRepair,
-  SECRET_DERIVED_READ_LIVE,
-} from '../iam-policy-targets.js';
+import { compareProfileRoleWrites, planProfileRoleChanges } from './iam-instance-profile-roles.js';
+import { readPrincipalLists } from '../iam-policy-targets.js';
 import type {
   CreateContext,
   UpdateContext,
@@ -431,59 +425,17 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     // go-to-k/cdkd#6609: a note an earlier update that threw left behind.
     clearOwnWriteRemovals(INSTANCE_PROFILE_TYPE, physicalId);
 
-    // BOTH sides before any call (go-to-k/cdkd#3906). A recorded string was
-    // walked by character: the real role was removed (`.includes` on a string
-    // is a substring test) and a one-letter role ADDED, swapping the
-    // credentials every instance using the profile receives. A rollback revert
-    // or `drift --revert` replays this with a recorded bag as the desired side.
-    const newPrincipals = readPrincipalLists({ Roles: properties['Roles'] });
-    let oldPrincipals = readPrincipalLists({ Roles: previousProperties['Roles'] });
-    // A recorded list cdkd redacted (a dynamic reference or its mask) cannot be
-    // repaired in state, so with a well-formed desired side the old side is
-    // read from IAM, where `delete()` reads it too (go-to-k/cdkd#3906).
-    if (!('malformed' in newPrincipals) && onlySecretDerived(oldPrincipals)) {
-      try {
-        const response = await this.iamClient.send(
-          new GetInstanceProfileCommand({ InstanceProfileName: physicalId })
-        );
-        const live = (response.InstanceProfile?.Roles ?? [])
-          .map((r) => r.RoleName)
-          .filter((n): n is string => !!n);
-        oldPrincipals = { lists: { Roles: live } };
-      } catch (error) {
-        throw new ProvisioningError(
-          `the recorded Roles of IAM instance profile ${logicalId} is secret-derived and the ` +
-            `profile's roles could not be read from IAM — no role was added or removed`,
-          resourceType,
-          logicalId,
-          physicalId,
-          error instanceof Error ? error : undefined
-        );
-      }
-    }
-    if ('malformed' in newPrincipals || 'malformed' in oldPrincipals) {
-      const which = [
-        ...('malformed' in newPrincipals ? ['desired Roles'] : []),
-        ...('malformed' in oldPrincipals ? ['recorded Roles'] : []),
-      ];
-      throw new ProvisioningError(
-        `${which.join(' / ')} of IAM instance profile ${logicalId} is not a list of IAM role ` +
-          `names — no role was added or removed` +
-          ('malformed' in oldPrincipals
-            ? `: ${recordedPrincipalsRepair(
-                oldPrincipals.malformed,
-                oldPrincipals.secretDerived,
-                'role names',
-                SECRET_DERIVED_READ_LIVE
-              )}`
-            : ''),
-        resourceType,
-        logicalId,
-        physicalId
-      );
-    }
-    // go-to-k/cdkd#6774: a role respelled only in case is neither removed nor added.
-    const roles = diffPrincipalNames(newPrincipals.lists.Roles, oldPrincipals.lists.Roles);
+    // go-to-k/cdkd#3906 / #7580: both sides read before any write.
+    const roles = await planProfileRoleChanges({
+      client: this.iamClient,
+      properties,
+      previousProperties,
+      context,
+      logicalId,
+      resourceType,
+      physicalId,
+      warn: (message) => log.warn(message),
+    });
 
     try {
       // go-to-k/cdkd#6722: the role writes below name the profile, so its

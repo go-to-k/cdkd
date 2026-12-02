@@ -32,6 +32,7 @@ import {
   SG_READBACK_NOT_FOUND_ATTEMPTS,
   SG_READBACK_RETRY_DELAY_MS,
   isDefaultEgressRule,
+  refuseInlineRulesWithoutProtocol,
   securityGroupReadbackDelays,
   stackIngressRuleHolder,
 } from './sg-support.js';
@@ -63,6 +64,8 @@ export async function createSecurityGroup(
       logicalId
     );
   }
+  // go-to-k/cdkd#7580: never the all-traffic `-1` default for an inline rule.
+  refuseInlineRulesWithoutProtocol(properties, undefined, sgRuleDiffKey, logicalId, resourceType);
 
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // delete the group this call created.
@@ -338,6 +341,15 @@ export async function updateSecurityGroup(
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   // go-to-k/cdkd#6609: a note an earlier update that threw left behind.
   clearOwnWriteRemovals(SECURITY_GROUP_TYPE, physicalId);
+  // go-to-k/cdkd#7580: before any write, a rule it would send with no protocol.
+  refuseInlineRulesWithoutProtocol(
+    properties,
+    previousProperties,
+    sgRuleDiffKey,
+    logicalId,
+    resourceType,
+    physicalId
+  );
   // go-to-k/cdkd#6641: before any write, a revert that would revoke a rule a
   // standalone rule record of the stack holds by id refuses.
   if (context?.desiredFromAwsReadback === true && (context.siblingSgRuleIds?.size ?? 0) > 0) {

@@ -1,9 +1,11 @@
 import { type IpPermission, type SecurityGroupRule } from '@aws-sdk/client-ec2';
-import { requireConfigString } from '../../config-shape.js';
+import { configStringRefusal, requireConfigString } from '../../config-shape.js';
+import { ProvisioningError } from '../../../utils/error-handler.js';
+import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
 import { canonicalizeIpProtocolValue } from '../../../utils/ip-protocol.js';
 import type { ResourceState } from '../../../types/state.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
-import { THROTTLING_ERROR_NAMES } from '../../../deployment/retryable-errors.js';
+import { markNonRetryable, THROTTLING_ERROR_NAMES } from '../../../deployment/retryable-errors.js';
 import {
   SG_RULE_ID_PATTERN,
   cfnIngressPortValue,
@@ -20,6 +22,124 @@ const SG_INGRESS_IP_PROTOCOL_DEFAULT = '-1';
 
 /** The refusal path both the create guard and the canonicalizer report under. */
 const SG_INGRESS_IP_PROTOCOL_PATH = 'AWS::EC2::SecurityGroupIngress IpProtocol';
+
+/**
+ * Refuse, before any call, an `AWS::EC2::SecurityGroupIngress` write whose
+ * `IpProtocol` is ABSENT or not a protocol name or number (go-to-k/cdkd#7580).
+ * Both used to be sent as the default `-1`: all protocols on every port, so a
+ * rule the record never described opened the group to all traffic from its
+ * source. CloudFormation requires `IpProtocol` (the deploy pre-flight refuses
+ * a template without it, `top-level-required.ts`); what still reaches here is
+ * a STATE-BORNE bag (a record `cdkd import` or an earlier binary wrote, replayed
+ * by a rollback) and a malformed template value on an update.
+ *
+ * Refused on EVERY path, a rollback replay included, against the replay rule's
+ * warn-and-default downgrade (`provider-replay-and-refusals.md`): the only
+ * default is all traffic, and a replay licenses no relaxed data-safety guard.
+ * A refusal changes nothing on AWS, so the rule stays as it is (absent, on a
+ * re-create) rather than opened. A NUMBER is accepted, as `narrowIngressIpProtocol`
+ * accepts it (an unquoted YAML `-1`, issue #1513).
+ */
+export function refuseIngressWithoutProtocol(
+  properties: Record<string, unknown>,
+  logicalId: string,
+  resourceType: string,
+  physicalId?: string
+): void {
+  const absent = properties['IpProtocol'] === undefined;
+  if (
+    !absent &&
+    configStringRefusal(properties, 'IpProtocol', SG_INGRESS_IP_PROTOCOL_DEFAULT, resourceType, {
+      coerceNumber: true,
+    }) === undefined
+  ) {
+    return;
+  }
+  throw markNonRetryable(
+    markRefusedBeforeApplying(
+      new ProvisioningError(
+        `SecurityGroupIngress ${logicalId} ` +
+          (absent
+            ? 'declares no IpProtocol'
+            : 'declares an IpProtocol that is not a protocol name or number') +
+          `, and cdkd does not send the default -1 (all protocols on every port), which ` +
+          `would open the security group to all traffic from the rule's source. Nothing ` +
+          `was authorized or revoked. AWS::EC2::SecurityGroupIngress requires IpProtocol ` +
+          `(CloudFormation refuses a template without it): declare it in the template and ` +
+          `re-deploy. A rollback restoring a cdkd record without one (written by ` +
+          `'cdkd import' or an earlier cdkd) refuses the same way.`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    )
+  );
+}
+
+/** True when a rule's `IpProtocol` is absent or not a protocol name or number. */
+function unusableIpProtocol(rule: Record<string, unknown>): boolean {
+  return (
+    rule['IpProtocol'] === undefined ||
+    configStringRefusal(rule, 'IpProtocol', SG_INGRESS_IP_PROTOCOL_DEFAULT, 'rule', {
+      coerceNumber: true,
+    }) !== undefined
+  );
+}
+
+/**
+ * The inline-rule twin of {@link refuseIngressWithoutProtocol}
+ * (go-to-k/cdkd#7580): an `AWS::EC2::SecurityGroup` `SecurityGroupIngress` /
+ * `SecurityGroupEgress` rule with no usable `IpProtocol` was authorized as
+ * `-1` (all traffic) by `buildIpPermission`. EC2 refuses such a permission in
+ * a VPC ("VPC security group rules must specify protocols explicitly",
+ * measured us-east-1, 2026-12-02) and CloudFormation forwards the rule to EC2,
+ * so CloudFormation fails the same template; cdkd refuses before any call.
+ * Only a rule this write would SEND is checked: one whose `keyOf` and
+ * description match a `previous` rule is left alone, as the diff sends
+ * nothing for it. Revokes and deletes are not checked: they open nothing.
+ */
+export function refuseInlineRulesWithoutProtocol(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown> | undefined,
+  keyOf: (rule: Record<string, unknown>, direction: 'ingress' | 'egress') => string,
+  logicalId: string,
+  resourceType: string,
+  physicalId?: string
+): void {
+  const rules = (bag: Record<string, unknown> | undefined, key: string) => {
+    const list = bag?.[key];
+    return Array.isArray(list)
+      ? list.filter(
+          (r): r is Record<string, unknown> =>
+            typeof r === 'object' && r !== null && !Array.isArray(r)
+        )
+      : [];
+  };
+  for (const [key, direction] of [
+    ['SecurityGroupIngress', 'ingress'],
+    ['SecurityGroupEgress', 'egress'],
+  ] as const) {
+    const ruleIdentity = (r: Record<string, unknown>): string =>
+      JSON.stringify([keyOf(r, direction), r['Description'] ?? null]);
+    const unchanged = new Set(rules(previousProperties, key).map(ruleIdentity));
+    const sent = rules(properties, key).filter((r) => !unchanged.has(ruleIdentity(r)));
+    if (!sent.some(unusableIpProtocol)) continue;
+    throw markNonRetryable(
+      markRefusedBeforeApplying(
+        new ProvisioningError(
+          `SecurityGroup ${logicalId} declares a ${key} rule with no usable IpProtocol, and ` +
+            `cdkd does not send the default -1 (all protocols on every port), which would ` +
+            `open the security group to all traffic. EC2 refuses such a rule in a VPC, so ` +
+            `CloudFormation fails the same template. Nothing was changed; declare IpProtocol ` +
+            `on every ${key} rule.`,
+          resourceType,
+          logicalId,
+          physicalId
+        )
+      )
+    );
+  }
+}
 
 /**
  * Bounded eventual-consistency retry for the `DescribeSecurityGroups`
@@ -72,9 +192,9 @@ export const SG_RULE_PAGE_SIZE = 1000;
  * and BOTH have to be recorded or they become permanent phantom drift, because
  * `readSecurityGroupIngressCurrentState` can only ever return what AWS holds:
  *
- * - a MALFORMED value (`''` / `{}` / `true` / an explicit `null`), which
- *   `requireConfigString` refuses on the template-path create and — under
- *   `onUnusable` — warn-substitutes the default on the replay-reachable paths;
+ * - a MALFORMED value (`''` / `{}` / `true` / an explicit `null`), which the
+ *   provisioning paths now refuse first ({@link refuseIngressWithoutProtocol},
+ *   go-to-k/cdkd#7580), so only the canonicalizer still reads it as the default;
  * - a finite NUMBER, the accepted-by-design shape from an unquoted YAML
  *   `IpProtocol: -1` (issue #1513), which is stringified before it is sent.
  *

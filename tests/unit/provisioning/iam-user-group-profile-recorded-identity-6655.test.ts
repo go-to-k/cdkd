@@ -192,7 +192,7 @@ const CASES: TypeCase[] = [
       'RemoveRoleFromInstanceProfileCommand',
       'DeleteInstanceProfileCommand',
     ],
-    createProperties: { InstanceProfileName: NAME },
+    createProperties: { InstanceProfileName: NAME, Roles: [] },
     createCommand: 'CreateInstanceProfileCommand',
     created: (id) => ({
       InstanceProfile: {

@@ -166,6 +166,10 @@ A **top-level** read takes two further decisions, both per site (issue
 // The real site wraps this call in `narrowIngressIpProtocol` so the DIFF can
 // resolve the protocol the same way — see the `effectiveProperties` section
 // above for why a coerced value has to be recorded as well as sent (#1633).
+// Its default `-1` is ALL traffic, so an absent or malformed value never
+// reaches this read on a write path: `refuseIngressWithoutProtocol` refuses it
+// on every create and update, a state replay included (#7580). A default that
+// relaxes a security guard is never a replay downgrade.
 const ipProtocol = requireConfigString(
   properties['IpProtocol'],
   '-1',

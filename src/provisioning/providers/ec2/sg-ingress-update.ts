@@ -29,6 +29,7 @@ import {
   descriptionKey,
   narrowIngressIpProtocol,
   recordedSgRuleId,
+  refuseIngressWithoutProtocol,
   securityGroupRuleMatchesCfnIngress,
   stackIngressRuleHolder,
   survivingRecordOfRuleId,
@@ -306,6 +307,9 @@ export async function updateSecurityGroupIngress(
       }),
     };
   }
+  // go-to-k/cdkd#7580: before the description update or the revoke below, so a
+  // desired side the all-traffic `-1` default would describe changes nothing.
+  refuseIngressWithoutProtocol(properties, logicalId, resourceType, physicalId);
 
   // go-to-k/cdkd#4492: when another surviving record of the stack holds this
   // record's OLD rule, revoking it would cut that record's access. A change
@@ -457,8 +461,9 @@ export async function updateSecurityGroupIngress(
       resourceType,
       properties,
       // The revoke above has already committed, and on a rollback replay
-      // `properties` is a STATE record — so warn and default rather than
-      // strand the rule deleted with no template-side remedy.
+      // `properties` is a STATE record — so a composite-id refusal warns
+      // rather than strand the rule deleted with no template-side remedy (the
+      // protocol was checked before the revoke, go-to-k/cdkd#7580).
       (message) => this.logger.warn(message),
       // Issue #2176 round 3: the re-create is what packs the composite id, so
       // the masker has to reach IT rather than being used in this frame.
