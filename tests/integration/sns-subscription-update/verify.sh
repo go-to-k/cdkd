@@ -477,7 +477,8 @@ echo "    OK: RedrivePolicy -> ${DLQ_ARN} and DeliveryPolicy (numRetries 3) on $
 # --- Phase 2b: attributes dropped from the template --------------------------
 echo "==> Phase 2b: remove FilterPolicy, its scope, RedrivePolicy and DeliveryPolicy from the template (reset in place)"
 # The removal arm's premise (#7538): the 2b template genuinely LACKS the key.
-SYNTH_2B="$(mktemp -d)"
+# Under WORKDIR, so `cleanup` removes it on any exit.
+SYNTH_2B="${WORKDIR}/synth-2b"
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" synth \
   --region "${REGION}" --output "${SYNTH_2B}" >/dev/null
 SYNTH_SUBS_2B=$(jq '[.Resources[] | select(.Type == "AWS::SNS::Subscription")] | length' \
@@ -488,7 +489,6 @@ if [ "${SYNTH_SUBS_2B}" != "1" ] || [ "${SYNTH_DELIVERY_2B}" != "false" ]; then
   echo "FAIL: phase 2b premise: the synthesized template has ${SYNTH_SUBS_2B} subscription(s), DeliveryPolicy present: ${SYNTH_DELIVERY_2B}" >&2
   exit 1
 fi
-rm -rf "${SYNTH_2B}"
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -666,7 +666,7 @@ SUB_ARN_2="${SUB_ARN_2C}"
 # not `NotFoundException`, so the in-place path's readback refuses, and cdkd
 # must fail the deploy without unsubscribing or subscribing anything.
 echo "==> Phase 3: corrupt the recorded physicalId so the readback is refused"
-# Checked at the first USE rather than only at creation: that is where a
+# Checked at a USE (phase 2b's synth is the first) rather than only at creation: that is where a
 # re-ordering of the pre-run cleanup bites, and without it the failure is a bare
 # `No such file or directory` from a redirect 200 lines from the cause.
 if [ ! -d "${WORKDIR:-/nonexistent}" ]; then
