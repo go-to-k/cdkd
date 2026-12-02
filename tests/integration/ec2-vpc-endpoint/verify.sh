@@ -290,10 +290,25 @@ VPC_ID="$(endpoint_field "${IFACE_ID}" VpcId)"
 T0="$(date +%s)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 DESTROY_SECS=$(( $(date +%s) - T0 ))
-assert_gone "Interface endpoint ${IFACE_ID} still exists after destroy" \
-  aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "${IFACE_ID}" --region "${REGION}"
-assert_gone "Gateway endpoint ${GW_ID} still exists after destroy" \
-  aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "${GW_ID}" --region "${REGION}"
+# A deleted endpoint stays describable for up to a minute, in state `deleted`
+# (it already let the VPC go): poll until NotFound, and accept `deleted`.
+assert_endpoint_gone() { # usage: assert_endpoint_gone <id> <label>
+  local attempt state
+  for attempt in $(seq 1 24); do
+    if gone_probe aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "$1" --region "${REGION}"; then
+      return 0
+    fi
+    state="$(aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "$1" --region "${REGION}" \
+      --query 'VpcEndpoints[0].State' --output text)" || return 1
+    case "${state}" in deleted | Deleted) return 0 ;; esac
+    echo "    $2 endpoint $1 is ${state} (attempt ${attempt}/24)"
+    sleep 5
+  done
+  echo "FAIL: $2 endpoint $1 still exists after destroy (state ${state})" >&2
+  exit 1
+}
+assert_endpoint_gone "${IFACE_ID}" Interface
+assert_endpoint_gone "${GW_ID}" Gateway
 assert_gone "VPC ${VPC_ID} still exists after destroy" \
   aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
 assert_gone "parameter ${PARAM_NAME} still exists after destroy" \
