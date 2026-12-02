@@ -2340,6 +2340,7 @@
       ],
       "files": [
         "src/provisioning/providers/ecs/service-delete.ts",
+        "src/provisioning/providers/ecs/service-referent-detach.ts",
         "src/provisioning/providers/ecs/service-update.ts"
       ],
       "units": [

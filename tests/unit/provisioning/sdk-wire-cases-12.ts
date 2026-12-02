@@ -1144,6 +1144,10 @@ const SERVICE_CASE: TypeCase = {
           'left in place on removal: CloudFormation KEEPS the live value (DISABLED stayed DISABLED, CFn A/B #5004/#1160), and UpdateService keeps an absent member (`updateService` in ecs/service-update.ts)',
         'update-remove:GatewayConnectors':
           'left in place on removal: a CloudFormation A/B (#5634) showed dropping it, alone or beside another change, starts no deployment and the live connector stays, and UpdateService keeps an absent member; a DECLARED `[]` is the clearing form, sent as a change',
+        'update-remove:LoadBalancers':
+          'kept attached on removal: a CloudFormation A/B (#7538) showed the target group stays on the service, and UpdateService keeps an absent member; only a referent this deploy deletes from the stack, a rollback revert or a declared `[]` sends a list (ecs/service-removal-keep.ts)',
+        'update-remove:ServiceRegistries':
+          'kept attached on removal: a CloudFormation A/B (#7538) showed the Cloud Map registry stays on the service, and UpdateService keeps an absent member; only a referent this deploy deletes from the stack, a rollback revert or a declared `[]` sends a list (ecs/service-removal-keep.ts)',
         'update-remove:DeploymentController':
           'absent means the default ECS controller, and sending nothing keeps the live one; a controller change is sent only when declared and changed (`updateService` in ecs/service-update.ts). The provider does not reset by design; CloudFormation is unmeasured for this removal',
       },

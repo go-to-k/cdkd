@@ -24,6 +24,7 @@ import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
+import { detachKeptServiceHolders } from '../ecs/service-removal-keep.js';
 import type {
   ResourceCreateResult,
   ResourceUpdateResult,
@@ -535,6 +536,15 @@ export async function deleteTargetGroup(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting TargetGroup ${logicalId}: ${physicalId}`);
+
+  // go-to-k/cdkd#7538: ELB deletes a target group an ECS service still holds,
+  // leaving the service pointing at nothing; a service of this stack that kept
+  // it as a removed reference is detached first (service-removal-keep.ts).
+  await detachKeptServiceHolders(
+    { kind: 'target-group', arn: physicalId },
+    this.getClient(),
+    this.logger
+  );
 
   try {
     await this.getClient().send(new DeleteTargetGroupCommand({ TargetGroupArn: physicalId }));

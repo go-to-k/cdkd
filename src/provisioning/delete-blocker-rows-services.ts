@@ -394,7 +394,10 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
   none(
     'AWS::ElasticLoadBalancingV2::TargetGroup',
     'DeleteTargetGroupCommand',
-    perms('elasticloadbalancing:DeleteTargetGroup')
+    perms('elasticloadbalancing:DeleteTargetGroup'),
+    [
+      'on the SDK route, first detaches an ECS service of this stack that kept the target group as a removed LoadBalancers entry (UpdateService), where CloudFormation deletes it under the service and leaves the service pointing at nothing (go-to-k/cdkd#7538)',
+    ]
   ),
   none(
     'AWS::ElasticLoadBalancingV2::Listener',
@@ -434,7 +437,10 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
   none(
     'AWS::ServiceDiscovery::Service',
     'DeleteServiceCommand',
-    perms('servicediscovery:DeleteService (no DeregisterInstance)')
+    perms('servicediscovery:DeleteService (no DeregisterInstance)'),
+    [
+      'on the SDK route, first detaches an ECS service of this stack that kept the Cloud Map service as a removed ServiceRegistries entry (UpdateService), then on the refusal "Service contains registered instances" waits for its tasks to deregister and deletes once more, where CloudFormation leaves the Cloud Map service live (go-to-k/cdkd#7538)',
+    ]
   ),
 
   // --- API Gateway, AppSync ---

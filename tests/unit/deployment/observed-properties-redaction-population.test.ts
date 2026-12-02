@@ -197,14 +197,17 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       "the record persists through the same engine choke point.",
   },
   'src/deployment/stack-records-scope.ts': {
-    sites: 1,
+    sites: 2,
     why:
       '`observedDropper` (`StackRecordsView.recordObservedDropped`, go-to-k/cdkd#7538) — a `:`-form ' +
       "WRITE of the record's own bag minus one key, after a delete detached the value AWS held " +
-      'there (a stage\'s kept client certificate): it adds no leaf. The deploy view persists ' +
+      "there (a stage's kept client certificate) — and its twin `observedEntriesDropper` " +
+      "(`recordObservedEntriesDropped`), the record's own bag with entries filtered out of one " +
+      "list (an ECS service's kept target group): neither adds a leaf. The deploy view persists " +
       'through the engine choke point; the replay view of a standalone `cdkd rollback` saves ' +
       'without a scrub, and is safe because the result is a subset of a bag already redacted ' +
-      'at load or per op. Drop-only is pinned in removed-referents-7538.test.ts.',
+      'at load or per op. Drop-only is pinned in removed-referents-7538.test.ts and ' +
+      'ecs-service-referent-detach-7538.test.ts.',
   },
   'src/cli/commands/drift/accept.ts': {
     sites: 1,
@@ -409,7 +412,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#7292's revision-reader copy of a stored bag added one: 27 across 20.
     // go-to-k/cdkd#7538's observed-key drop after a detach added one: 28 across 21.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(28);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(29);
     expect(Object.keys(EXPECTED)).toHaveLength(21);
   });
 

@@ -13286,6 +13286,7 @@
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-common-types-5",
         "drift-revert-vpc",
+        "ecs-bluegreen",
         "local-ecs-service-connect",
         "servicediscovery"
       ],
@@ -13300,6 +13301,9 @@
         "drift-revert-vpc": [
           "l2",
           "literal"
+        ],
+        "ecs-bluegreen": [
+          "l2"
         ],
         "local-ecs-service-connect": [
           "literal"

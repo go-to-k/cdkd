@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 136;
+export const MAX_UNMEASURED = 133;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -366,10 +366,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::ECS::Service': {
-    LoadBalancers: UNMEASURED,
     Monitoring: UNMEASURED,
     ServiceConnectConfiguration: '#5004',
-    ServiceRegistries: UNMEASURED,
     Tags: '#7538',
     VolumeConfigurations: '#7538',
     VpcLatticeConfigurations: UNMEASURED,
@@ -417,7 +415,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     IpAddressType: '#7538',
     Ipv4IpamPoolId: UNMEASURED,
     MinimumLoadBalancerCapacity: UNMEASURED,
-    SecurityGroups: UNMEASURED,
+    SecurityGroups: '#7538',
     SubnetMappings: '#7538',
     Subnets: '#7538',
     Tags: '#7538',
