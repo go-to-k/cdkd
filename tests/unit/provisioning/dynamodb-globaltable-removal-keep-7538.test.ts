@@ -389,9 +389,13 @@ describe('DynamoDBGlobalTableProvider removals (#7538)', () => {
       expect(updateInputs()).toEqual([]);
     });
 
-    it('a table that stays two-region keeps its stream', async () => {
+    it.each([
+      ['', {}],
+      [' (a declared MultiRegionConsistency, which implies no stream)', { MultiRegionConsistency: 'EVENTUAL' }],
+    ])('a table that stays two-region keeps its stream%s', async (_label, extra) => {
       const twoRegion = (bag: Rec): Rec => ({
         ...bag,
+        ...extra,
         Replicas: [{ Region: 'us-east-1' }, { Region: 'us-west-2' }],
       });
       live = liveStreamed({

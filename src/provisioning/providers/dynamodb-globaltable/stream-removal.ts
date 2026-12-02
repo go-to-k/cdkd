@@ -2,11 +2,7 @@ import { UpdateTableCommand, type TableDescription } from '@aws-sdk/client-dynam
 import { injectiveKey } from '../../../state/record-keys.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { markUnsettled } from './projection.js';
-import {
-  declaredCrossRegions,
-  replicationImpliedStreamSpecification,
-  STREAM_SPECIFICATION_KEY,
-} from './capacity.js';
+import { declaredCrossRegions, STREAM_SPECIFICATION_KEY } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
@@ -14,7 +10,8 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
  * declares disables the live stream, as CloudFormation does on a one-replica
  * table (CloudFormation A/B, us-east-1, 2026-12-02: the stream was disabled).
  *
- * A table that stays replicated keeps it. CloudFormation refuses that removal
+ * A table that keeps another region keeps it, whatever its
+ * `MultiRegionConsistency`. CloudFormation refuses that removal
  * ("You must specify StreamSpecification for a global table") and DynamoDB
  * refuses the disable ("Disabling Stream is not allowed for a Global Table
  * replica"), both measured on a two-region table the same day. cdkd cannot
@@ -48,7 +45,6 @@ export async function disableRemovedStream(
     scope;
   if (properties[STREAM_SPECIFICATION_KEY] != null) return false;
   if (previousProperties[STREAM_SPECIFICATION_KEY] == null) return false;
-  if (replicationImpliedStreamSpecification(properties) !== undefined) return false;
   if (declaredCrossRegions(properties, currentRegion).length > 0) return false;
   if (scope.live?.StreamSpecification?.StreamEnabled !== true) return false;
   markUnsettled(STREAM_SPECIFICATION_KEY);
