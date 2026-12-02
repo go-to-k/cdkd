@@ -142,8 +142,8 @@ export function isPlainImportJson(value: unknown): boolean {
 
 /**
  * Read an explicit name field from template properties. Returns `undefined`
- * when the property is missing or not a string — callers fall back to
- * tag-based lookup in that case.
+ * when the property is missing or not a string — callers then return `null`
+ * (or run their own name-based `List*` walk).
  */
 export function readNameProperty(
   input: ResourceImportInput,
