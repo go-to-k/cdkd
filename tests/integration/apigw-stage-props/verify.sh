@@ -125,6 +125,13 @@ cleanup() {
   aws logs delete-log-group --region "${REGION}" --log-group-name "${LOG_GROUP_NAME}" >/dev/null 2>&1
   aws secretsmanager delete-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}" \
     --force-delete-without-recovery >/dev/null 2>&1
+  # A forced delete completes asynchronously: wait until the name is free, or
+  # the next run's create of the same name is refused.
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    aws secretsmanager describe-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}" \
+      >/dev/null 2>&1 </dev/null || break
+    sleep 5
+  done
 
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -231,7 +238,8 @@ echo "    description delivered with the resolved secret (issue #7602)"
 # go-to-k/cdkd#7602: no version of any object under the stack's state prefix
 # (state.json, lock, journals, deployment events) may hold the plaintext.
 assert_secret_never_persisted() { # usage: assert_secret_never_persisted <phase>
-  local versions key vid hits=0 count=0
+  local versions key vid hits=0 count=0 body
+  body="$(mktemp)"
   versions="$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}/" \
     --query 'Versions[].[Key,VersionId]' --output text)" || return 1 # set -e then fails the run
   while IFS=$'\t' read -r key vid; do
@@ -240,19 +248,24 @@ assert_secret_never_persisted() { # usage: assert_secret_never_persisted <phase>
     local args=(--bucket "${STATE_BUCKET}" --key "${key}")
     # An unversioned bucket lists its one version as "null".
     [ -n "${vid}" ] && [ "${vid}" != "null" ] && [ "${vid}" != "None" ] && args+=(--version-id "${vid}")
-    if aws s3api get-object "${args[@]}" /dev/stdout 2>/dev/null | grep -qF -- "${DESC_SECRET}"; then
+    # To a file, its rc checked: a failed read is no "clean" version, and a
+    # pipe into `grep -q` can SIGPIPE the reader under pipefail.
+    aws s3api get-object "${args[@]}" "${body}" >/dev/null </dev/null \
+      || { echo "FAIL: issue #7602 — ${1}: could not read ${key} (version ${vid})" >&2; rm -f "${body}"; exit 1; }
+    if grep -qF -- "${DESC_SECRET}" "${body}"; then
       echo "FAIL: issue #7602 — ${1}: ${key} (version ${vid}) holds the secret in plain text" >&2
       hits=$((hits + 1))
     fi
   done <<<"${versions}"
+  rm -f "${body}"
   [ "${count}" -gt 0 ] || { echo "FAIL: issue #7602 — ${1}: no object under cdkd/${STACK}/ to check" >&2; exit 1; }
   [ "${hits}" -eq 0 ] || exit 1
   echo "    ${1}: ${count} object version(s) under cdkd/${STACK}/ hold no plaintext (issue #7602)"
 }
 assert_secret_never_persisted "phase 1"
-if [ "$(stage_field "${STAGE_JSON}" tracingEnabled)" != "true" ] \
-  || [ "$(stage_field "${STAGE_JSON}" description)" != '"cdkd-7538-stage-description"' ]; then
-  echo "FAIL: tracingEnabled / description not delivered: $(stage_field "${STAGE_JSON}" tracingEnabled) / $(stage_field "${STAGE_JSON}" description)" >&2
+# The description (it holds the secret, so it is never printed) is checked above.
+if [ "$(stage_field "${STAGE_JSON}" tracingEnabled)" != "true" ]; then
+  echo "FAIL: tracingEnabled not delivered: $(stage_field "${STAGE_JSON}" tracingEnabled)" >&2
   exit 1
 fi
 echo "    tracingEnabled + description delivered"
@@ -329,7 +342,8 @@ echo "    clientCertificateId kept attached (issue #7538)"
 
 if [ "$(stage_field "${STAGE_JSON_P2}" tracingEnabled)" != "true" ] \
   || [ "$(stage_field "${STAGE_JSON_P2}" description)" != "${DESC_P1}" ]; then
-  echo "FAIL: issue #7538 — tracingEnabled / description reset by their removal: $(stage_field "${STAGE_JSON_P2}" tracingEnabled) / $(stage_field "${STAGE_JSON_P2}" description) (CloudFormation keeps both)" >&2
+  # The description holds the secret (#7602): never printed.
+  echo "FAIL: issue #7538 — tracingEnabled / description reset by their removal: tracingEnabled $(stage_field "${STAGE_JSON_P2}" tracingEnabled) (CloudFormation keeps both)" >&2
   exit 1
 fi
 echo "    tracingEnabled + description kept (issue #7538)"

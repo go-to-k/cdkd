@@ -347,8 +347,17 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
           ...(healed.observedProperties !== undefined && { readback: healed.observedProperties }),
         },
         publicTokens,
-        // go-to-k/cdkd#7602: a secret a key this update removed may still hold.
-        priorRecordOf(this.secretsRun.priorRecords.get(logicalId), record)
+        // go-to-k/cdkd#7602: a secret a key this update removed may still hold;
+        // and, for a record a failure or the rollback left at the previous
+        // generation, a key THIS deploy's template set that the record lacks.
+        [
+          ...priorRecordOf(this.secretsRun.priorRecords.get(logicalId), record),
+          ...(previousGeneration &&
+          templateProps !== undefined &&
+          this.secretsRun.perResourceResolvedType.get(logicalId) === record.resourceType
+            ? [{ properties: templateProps }]
+            : []),
+        ]
       ),
       // go-to-k/cdkd#7153: a custom resource attribute whose KEY holds a
       // secret is not persisted, unless the template's `Fn::GetAtt` spells it.

@@ -469,9 +469,11 @@ export interface OffTemplateEchoInput {
  * A `prior` generation's secret position (a reference, the mask, a
  * `noEchoLeaves` coordinate) under a key the template now lacks masks the
  * readback WHOLE at that key: a keep-on-removal update leaves the value in AWS.
- * Known bound: a removed key inside a list element nothing pairs (no shared
- * identity field and a changed length) is not found, as `isOffTemplate` could
- * not keep it either; no keep fix on main removes one there.
+ * Known bound: a removed key inside an element of a list nothing pairs (no
+ * shared `Name` / `Key` identity field, `identity-keys.ts`, and a changed
+ * length or a reorder) is not found; a named entry under such a list is
+ * dropped by `isOffTemplate` the same way. No keep fix on main removes a key
+ * there (CloudFront `Origins[]` keeps only the `OriginSslProtocols` enum).
  */
 export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   bag: Record<string, unknown>;
@@ -569,20 +571,41 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       );
       learn(text === undefined ? leaf : plaintextFor(text, leaf));
     }
+    // A prior that holds RESOLVED values (the automatic rollback's in-memory
+    // forward record) spells no reference: there, a removed key whose leaf
+    // THIS write's value scan rewrote into a secret reference or the mask is
+    // the evidence the key held a secret.
+    for (const coordinate of maskedStringLeaves(priorProperties, () => true)) {
+      const removal = removedKeyOf(coordinate, priorProperties, properties);
+      if (removal === undefined) continue;
+      const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
+      if (at === undefined) continue;
+      const written = valueAtCoordinate(bag, at);
+      if (mentionsMask(written) || secretReferenceLeaves(written, isSecretReference).length > 0) {
+        removedHits.push(at);
+      }
+    }
   }
   const found =
     needles.size === 0 && exact.size === 0
       ? []
       : offTemplateEchoes(readback, properties, [...needles], exact, isSecretReference);
-  const hits = [...found, ...removedHits].filter((coordinate) => {
-    const leaf = valueAtCoordinate(bag, coordinate);
-    if (leaf === undefined) return false;
-    return !(
-      typeof leaf === 'string' &&
-      !mentionsMask(leaf) &&
-      dynamicReferenceTokens(leaf).length > 0
-    );
-  });
+  const hits = [
+    ...found.filter((coordinate) => {
+      const leaf = valueAtCoordinate(bag, coordinate);
+      if (leaf === undefined) return false;
+      return !(
+        typeof leaf === 'string' &&
+        !mentionsMask(leaf) &&
+        dynamicReferenceTokens(leaf).length > 0
+      );
+    }),
+    // A removed key is named even where this write's value scan rewrote the
+    // leaf into its reference (a pass that resolved it, as the automatic
+    // rollback's does): the next pass resolves nothing, and only the name
+    // keeps the position masked then. `maskWholeValue` keeps a whole token.
+    ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
+  ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // go-to-k/cdkd#7602: a recorded entry is KEPT, and its leaf masked again,
   // for as long as it stays under a key the template lacks (a template that

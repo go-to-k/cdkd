@@ -65,7 +65,6 @@ const KEEP_SET: ReadonlyArray<readonly [string, string]> = [
   ['AWS::ECS::Cluster', 'ServiceConnectDefaults'],
   ['AWS::ECS::Service', 'PlatformVersion'],
   ['AWS::EC2::Subnet', 'MapPublicIpOnLaunch'],
-  ['AWS::AppConfig::Environment', 'Description'],
 ];
 /** A key no provider declares: the warned "left at its live value" arm, and the Cloud Control route. */
 const UNDECLARED_KEY = 'UndeclaredKept7602';
@@ -87,9 +86,14 @@ async function removalPopulation(): Promise<Array<readonly [string, string]>> {
     for (const key of provider.removalDefaults?.get(type)?.keys() ?? []) add(type, key);
     add(type, UNDECLARED_KEY);
   }
+  registeredTypes = new Set(registry.getRegisteredTypes());
+  declaredCount = pairs.size;
   for (const [type, key] of KEEP_SET) add(type, key);
   return [...pairs.values()];
 }
+/** Read off the registry before the keep set is added (the floors below). */
+let registeredTypes = new Set<string>();
+let declaredCount = 0;
 
 const PLAINTEXT = 'kept-pl41ntext-7602';
 
@@ -126,12 +130,13 @@ function persisted(record: ResourceState, prior: ResourceState | undefined): Res
 
 describe('a secret at a removed key is never persisted from a readback (go-to-k/cdkd#7602)', () => {
   it('the population: every removal-aware key of every SDK provider, the keep set, and an undeclared key', async () => {
-    const pairs = await removalPopulation();
-    // Floors, not counts: a provider gaining a removal key only grows them.
-    expect(pairs.length).toBeGreaterThan(400);
-    for (const [type, key] of KEEP_SET) {
-      expect(pairs.some(([t, k]) => t === type && k === key)).toBe(true);
-    }
+    await removalPopulation();
+    // Floors, not counts, over what the REGISTRY declares (before the keep
+    // set and the undeclared key are added): a provider gaining a removal key
+    // only grows them; an empty registry reads 0.
+    expect(declaredCount - registeredTypes.size).toBeGreaterThan(300);
+    // Every keep fix names a type an SDK provider serves.
+    for (const [type] of KEEP_SET) expect(registeredTypes.has(type), type).toBe(true);
   }, 120_000);
 
   it('every (type, key) x form x writer: no plaintext, the position named', async () => {
@@ -248,6 +253,39 @@ describe('a secret at a removed key is never persisted from a readback (go-to-k/
 
     it("a failed forward update's journaled attemptedProperties name it", async () => {
       const out = await run({ [ID]: restored }, { attemptedProperties: forward.properties });
+      expect(JSON.stringify(out)).not.toContain(PLAINTEXT);
+    });
+
+    it("a completed forward's journaled template bag alone names it", async () => {
+      const out = await run({}, { properties: forward.properties });
+      expect(JSON.stringify(out)).not.toContain(PLAINTEXT);
+      expect(out.observedMaskedLeaves).toEqual([['Description']]);
+    });
+
+    it("a failed forward's attemptedProperties, journaled with the mask at the position, name it", async () => {
+      const out = await run({}, { attemptedProperties: { Fixture7602: 'kept-7602', Description: '***' } });
+      expect(JSON.stringify(out)).not.toContain(PLAINTEXT);
+      expect(out.observedMaskedLeaves).toEqual([['Description']]);
+    });
+
+    it("the restored record's own named position is carried", async () => {
+      const named: ResourceState = { ...restored, observedMaskedLeaves: [['Description']] };
+      const out = await withRefreshedObservedBaseline(named, {
+        provider: {
+          readCurrentState: vi.fn(async () => ({ Fixture7602: 'kept-7602', Description: PLAINTEXT })),
+        } as unknown as ResourceProvider,
+        op: { logicalId: ID, resourceType: restored.resourceType },
+        desiredProps: { Fixture7602: 'kept-7602' },
+        restored: named,
+        stateResources: {},
+        secrets: new Map(),
+        noEcho: { substituted: [] },
+        mask: (text) => text,
+        logger: { debug: vi.fn() },
+        inScope: (fn) => fn(),
+        capture: undefined,
+        publicTokens: new Set(['us-east-1', 'Stack7602']),
+      });
       expect(JSON.stringify(out)).not.toContain(PLAINTEXT);
     });
 

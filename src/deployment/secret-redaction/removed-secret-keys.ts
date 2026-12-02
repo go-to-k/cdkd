@@ -102,10 +102,12 @@ export function maskedStringLeaves(
 }
 
 /**
- * Is `coordinate` under a key `properties` lacks, judged on `properties`
- * alone (no readback to pair a list through): a list index is followed by
- * position. For a record saved WITHOUT a readback, whose recorded positions
- * are kept for the next writer that has one.
+ * May `coordinate` still be under a key `properties` lacks, judged on
+ * `properties` alone? For a record saved WITHOUT a readback, whose recorded
+ * positions are kept for the next writer that has one. Only a path the
+ * template declares through object keys alone is its own; anything this
+ * cannot judge (a list index, which only a readback pairs; a shape that
+ * differs) is KEPT, since that next writer re-judges it against the readback.
  */
 export function isOffTemplateByProperties(
   properties: unknown,
@@ -113,12 +115,7 @@ export function isOffTemplateByProperties(
 ): boolean {
   let source = properties;
   for (const segment of coordinate) {
-    if (typeof segment === 'number') {
-      if (!Array.isArray(source) || segment >= source.length) return false;
-      source = source[segment];
-      continue;
-    }
-    if (!isPlainObject(source)) return false;
+    if (typeof segment === 'number' || !isPlainObject(source)) return true;
     if (!Object.hasOwn(source, segment)) return true;
     source = source[segment];
   }

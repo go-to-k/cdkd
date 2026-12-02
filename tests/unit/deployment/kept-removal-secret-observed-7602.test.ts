@@ -331,7 +331,61 @@ describe('a value kept on template removal is never read back into state in plai
     for (const call of mockStateBackend.appendRollbackJournalSegment!.mock.calls) {
       expect(JSON.stringify(call[2])).not.toContain(SECRET);
     }
-    expect(savedState().resources['Sm']!.properties['Description']).toBeUndefined();
+    const rolledBack = structuredClone(savedState());
+    expect(rolledBack.resources['Sm']!.properties['Description']).toBeUndefined();
+    // That deploy resolved the reference, so its own value scan hid the
+    // plaintext; only the NAMED position keeps it masked on the next deploy,
+    // which resolves nothing (go-to-k/cdkd#7602 review B1).
+    expect(rolledBack.resources['Sm']!.observedMaskedLeaves).toEqual([['Description']]);
+    mockDagBuilder.getExecutionLevels!.mockReturnValue([['Sm']]);
+    mockDagBuilder.getDirectDependencies!.mockReturnValue([]);
+    const next = await deploy(rolledBack, { Name: 'sm-7602', Comment: 'after-rollback' });
+    expect(live['Description']).toBe(SECRET);
+    expect(JSON.stringify(next)).not.toContain(SECRET);
+    expect(next.resources['Sm']!.observedMaskedLeaves).toEqual([['Description']]);
+  });
+
+  it('a position recorded by one deploy survives a later removal-free deploy that took no readback', async () => {
+    const n = await deploy(null, { Name: 'sm-7602', Description: SECRET_EXPR });
+    const n1 = await deploy(n, { Name: 'sm-7602' });
+    expect(n1.resources['Sm']!.observedMaskedLeaves).toEqual([['Description']]);
+    mockProvider.readCurrentState!.mockRejectedValueOnce(new Error('Throttling'));
+    const n2 = await deploy(n1, { Name: 'sm-7602', Comment: 'unread' });
+    expect(n2.resources['Sm']!.observedMaskedLeaves).toEqual([['Description']]);
+    const n3 = await deploy(n2, { Name: 'sm-7602', Comment: 'read' });
+    expect(live['Description']).toBe(SECRET);
+    expect(JSON.stringify(n3)).not.toContain(SECRET);
+  });
+
+  it('a key removed inside a list element AWS returns reordered', async () => {
+    const n = await deploy(null, {
+      Rules: [
+        { Name: 'a', Token: SECRET_EXPR },
+        { Name: 'b', Token: 'public-b' },
+      ],
+    });
+    mockProvider.readCurrentState!.mockImplementation(() => {
+      const rules = (live['Rules'] as Array<Record<string, unknown>>).map((rule) => ({
+        ...rule,
+        // AWS kept the removed member and returns the list reordered.
+        ...(rule['Name'] === 'a' && { Token: SECRET }),
+      }));
+      return Promise.resolve({ ...structuredClone(live), Rules: rules.reverse() });
+    });
+    const n1 = await deploy(n, { Rules: [{ Name: 'a' }, { Name: 'b', Token: 'public-b' }] });
+    expect(JSON.stringify(n1)).not.toContain(SECRET);
+    expect(n1.resources['Sm']!.observedMaskedLeaves).toEqual([['Rules', 1, 'Token']]);
+  });
+
+  it('an in-place update that REPLACED the resource seeds nothing from the old record', async () => {
+    const n = await deploy(null, { Name: 'sm-7602', Description: SECRET_EXPR });
+    mockProvider.update!.mockImplementationOnce(() => {
+      live = { Name: 'sm-7602', Description: 'public-default' };
+      return Promise.resolve({ physicalId: 'sm-phys-2', wasReplaced: true });
+    });
+    const n1 = await deploy(n, { Name: 'sm-7602' });
+    expect(n1.resources['Sm']!.observedProperties?.['Description']).toBe('public-default');
+    expect(n1.resources['Sm']!.observedMaskedLeaves).toBeUndefined();
   });
 
   it('control: a deploy that never held a secret at the removed key keeps its readback as is', async () => {
