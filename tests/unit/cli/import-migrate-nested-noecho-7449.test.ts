@@ -296,6 +296,9 @@ describe("a nested child's condition verdicts handed to its own children (#7449)
           Through: { 'Fn::Not': [{ Condition: 'Direct' }] },
           Pseudo: { 'Fn::Equals': [{ Ref: 'AWS::Region' }, 'us-east-1'] },
           Literal: { 'Fn::Equals': ['a', 'b'] },
+          // Evaluated without the stack's name (go-to-k/cdkd#7592).
+          Named: { 'Fn::Equals': [{ Ref: 'AWS::StackName' }, 'x'] },
+          Identified: { 'Fn::Equals': [{ Ref: 'AWS::StackId' }, 'x'] },
         },
       }
     );
@@ -305,6 +308,8 @@ describe("a nested child's condition verdicts handed to its own children (#7449)
         Through: true,
         Pseudo: true,
         Literal: false,
+        Named: false,
+        Identified: false,
       })
     ).toEqual({ Pseudo: true, Literal: false });
     expect(verdictsIndependentOfParameters(template, undefined)).toBeUndefined();

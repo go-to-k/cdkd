@@ -9491,8 +9491,11 @@ describe('cdkd import', () => {
 
       // Control: the condition selecting AWS::NoValue imports root and child.
       withCondition('eu-west-1');
+      mockReadDeployedTemplate.mockClear();
       await migrate();
       expect(savedStacks()).toEqual(['P', 'P~Child']);
+      // The walk records from the template the plan read: one read per stack.
+      expect(mockReadDeployedTemplate.mock.calls.map((c) => c[1])).toEqual(['P', childArn]);
     });
 
     it('leaves to the deploy an Fn::If key whose condition reads a child parameter', async () => {
@@ -9509,6 +9512,72 @@ describe('cdkd import', () => {
       await migrate();
       expect(savedStacks()).toEqual(['P', 'P~Child']);
       expect(mockDescribeType).not.toHaveBeenCalled();
+    });
+
+    it('leaves to the deploy an Fn::If key whose condition reads the stack name', async () => {
+      // The import evaluates AWS::StackName without the stack's name.
+      setup(
+        { ChildParam: param({ [BOGUS]: { 'Fn::If': ['HasKey', 'x', { Ref: 'AWS::NoValue' }] } }) },
+        {
+          childSections: {
+            Conditions: { HasKey: { 'Fn::Equals': [{ Ref: 'AWS::StackName' }, 'UnknownStack'] } },
+          },
+        }
+      );
+      await migrate();
+      expect(savedStacks()).toEqual(['P', 'P~Child']);
+    });
+
+    it("checks a grandchild by the definitions the walk records, its parent's secret parameters included", async () => {
+      // Root feeds the child's S from a secret; the child feeds the
+      // grandchild's G from S, so G is secret too (#7449): the synthesized bag
+      // reads it where the deployed one holds a literal, so the synthesized
+      // bag, holding the key, is recorded. Refused before anything is written.
+      setup(
+        { ChildParam: param() },
+        {
+          childSections: { Parameters: { S: { Type: 'String' } } },
+          grand: { GrandParam: param({ [BOGUS]: 'x' }) },
+        }
+      );
+      const childPath = join(dir, 'Child.nested.template.json');
+      const child = JSON.parse(readFileSync(childPath, 'utf-8')) as CloudFormationTemplate;
+      (child.Resources['Grand']!.Properties as Record<string, unknown>)['Parameters'] = { G: { Ref: 'S' } };
+      writeFileSync(childPath, JSON.stringify(child));
+      writeFileSync(
+        join(dir, 'Grand.nested.template.json'),
+        JSON.stringify({
+          Parameters: { G: { Type: 'String' } },
+          Resources: { GrandParam: param({ Value: { Ref: 'G' }, [BOGUS]: 'x' }) },
+        })
+      );
+      mockSynthesize.mockResolvedValue({
+        stacks: [
+          {
+            ...stackInfo(
+              'P',
+              template({
+                Root: param(),
+                Child: {
+                  Type: 'AWS::CloudFormation::Stack',
+                  Properties: {
+                    TemplateURL: 'x',
+                    Parameters: { S: '{{resolve:secretsmanager:s:SecretString:k}}' },
+                  },
+                },
+              })
+            ),
+            nestedTemplates: { Child: childPath },
+          },
+        ],
+      });
+      mockReadDeployedTemplate.mockImplementation(async (...args: unknown[]) =>
+        args[1] === grandArn
+          ? { Parameters: { G: { Type: 'String' } }, Resources: { GrandParam: param({ Value: 'pasted' }) } }
+          : { Resources: {} }
+      );
+      expect(await refusal()).toContain(`P~Child~Grand/GrandParam (AWS::SSM::Parameter): property ${BOGUS}`);
+      expect(mockSaveState).not.toHaveBeenCalled();
     });
 
     it("checks a child resource whose own Condition its verdicts decide true", async () => {
