@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 95;
+export const MAX_UNMEASURED = 77;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -179,10 +179,10 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     TrafficSources: '#7538',
   },
   'AWS::BedrockAgentCore::Evaluator': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::BedrockAgentCore::Runtime': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Budgets::Budget': {
     ResourceTags: '#7538',
@@ -193,7 +193,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     ValidationMethod: UNMEASURED,
   },
   'AWS::CloudFormation::Stack': {
-    Parameters: UNMEASURED,
+    Parameters: '#7538',
   },
   'AWS::CloudFront::Distribution': {
     DistributionConfig: UNMEASURED,
@@ -234,7 +234,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     UserPoolTags: '#7538',
   },
   'AWS::Connect::Instance': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::DLM::LifecyclePolicy': {
     Tags: '#7538',
@@ -283,14 +283,14 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::EC2::Instance': {
-    IamInstanceProfile: UNMEASURED,
-    Monitoring: UNMEASURED,
-    SecurityGroupIds: UNMEASURED,
-    SourceDestCheck: UNMEASURED,
+    IamInstanceProfile: '#7538',
+    Monitoring: '#7538',
+    SecurityGroupIds: '#7538',
+    SourceDestCheck: '#7538',
     SsmAssociations: UNMEASURED,
-    Tags: UNMEASURED,
-    UserData: UNMEASURED,
-    Volumes: UNMEASURED,
+    Tags: '#7538',
+    UserData: '#7538',
+    Volumes: '#7538',
   },
   'AWS::EC2::InternetGateway': {
     Tags: '#7538',
@@ -391,7 +391,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::EMR::InstanceGroupConfig': {
-    AutoScalingPolicy: UNMEASURED,
+    AutoScalingPolicy: '#7538',
     InstanceCount: UNMEASURED,
   },
   'AWS::ElastiCache::CacheCluster': {
@@ -435,7 +435,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Targets: '#7538',
   },
   'AWS::FSx::FileSystem': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::GameLift::GameServerGroup': {
     Tags: '#7549',
@@ -467,7 +467,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::IAM::Policy': {
     Groups: '#7538',
-    Roles: UNMEASURED,
+    Roles: '#7538',
     Users: '#7538',
   },
   'AWS::IAM::Role': {
@@ -578,14 +578,14 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::Lambda::NetworkConnector': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Lambda::Url': {
     Cors: '#5004',
     InvokeMode: '#5004',
   },
   'AWS::Logs::Delivery': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Logs::DeliveryDestination': {
     DeliveryDestinationPolicy: '#7506',
@@ -593,7 +593,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::Logs::DeliverySource': {
     DeliverySourceConfiguration: UNMEASURED,
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Logs::LogGroup': {
     BearerTokenAuthenticationEnabled: '#7538',
@@ -645,7 +645,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     AssociatedRoles: '#7538',
     AutomaticBackupReplicationKmsKeyId: UNMEASURED,
     AutomaticBackupReplicationRegion: UNMEASURED,
-    AutomaticBackupReplicationRetentionPeriod: UNMEASURED,
+    AutomaticBackupReplicationRetentionPeriod: '#7538',
     EnableCloudwatchLogsExports: '#7538',
     ManageMasterUserPassword: '#7538',
     MasterUserSecret: '#7538',
