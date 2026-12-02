@@ -70,6 +70,13 @@ const KEPT_ON_REMOVAL = Object.fromEntries(
     'a removed member keeps the live value, as CloudFormation does (UpdateSecret merge semantics)',
   ])
 );
+// go-to-k/cdkd#7538: a removed Path keeps the live path, as CloudFormation
+// does (real CloudFormation A/B), so update() sends no UpdateUser /
+// UpdateGroup; only a rollback revert puts back the observed path.
+const PATH_KEPT_ON_REMOVAL = {
+  'update-remove:Path':
+    'kept on removal: CloudFormation keeps the live path when Path is removed (real CloudFormation A/B, go-to-k/cdkd#7538), so update() sends nothing; only a rollback revert puts back the observed path (iam-user-group/path-restore.ts)',
+};
 const VALUE_KEPT_ON_REMOVAL =
   'a removed value source keeps the live secret value (changedSecretValue sends a value only for a declared, changed source)';
 
@@ -105,6 +112,7 @@ export const CASES_IAM_SECRETS: TypeCase[] = [
         },
         expectedSilent: {
           ...INLINE_POLICY_DOCS_SILENT,
+          ...PATH_KEPT_ON_REMOVAL,
           // go-to-k/cdkd#6755: the password goes out only when BOTH sides
           // hold one and they differ. A side without one is a drift readback
           // (the password is write-only), so it says nothing about the live
@@ -140,7 +148,7 @@ export const CASES_IAM_SECRETS: TypeCase[] = [
             { PolicyName: 'p2', PolicyDocument: POLICY_DOCUMENT },
           ],
         },
-        expectedSilent: INLINE_POLICY_DOCS_SILENT,
+        expectedSilent: { ...INLINE_POLICY_DOCS_SILENT, ...PATH_KEPT_ON_REMOVAL },
       },
     ],
   },

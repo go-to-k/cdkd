@@ -808,7 +808,12 @@ export async function calculateDiff(
         desiredTemplate,
         rawGetAttRefs,
         syntheticCreateOnlyPaths,
-        freshParameters
+        freshParameters,
+        // go-to-k/cdkd#7575: a move test may read the upstream's recorded attributes.
+        (logicalId) =>
+          Object.hasOwn(currentState.resources, logicalId)
+            ? currentState.resources[logicalId]?.attributes
+            : undefined
       )
     );
     // A promoted reader the run's prefix naming renames is replaced too (go-to-k/cdkd#7316).

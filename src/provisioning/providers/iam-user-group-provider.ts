@@ -21,6 +21,7 @@ import type {
   ResourceIdentityVerdict,
 } from '../../types/resource.js';
 import { type UserOrGroupType } from './iam-user-group/shared.js';
+import type { PathReplay } from './iam-user-group/path-restore.js';
 import {
   wrapMaskedError,
   cleanupFailureText,
@@ -198,7 +199,8 @@ export class IAMUserGroupProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     log: MaskedLogSinks,
     claimed: InlinePolicyClaimed | undefined,
-    recordedAttributes?: Record<string, unknown>
+    recordedAttributes?: Record<string, unknown>,
+    replay?: PathReplay
   ): Promise<ResourceUpdateResult> {
     return updateUser.call(
       this,
@@ -209,7 +211,8 @@ export class IAMUserGroupProvider implements ResourceProvider {
       previousProperties,
       log,
       claimed,
-      recordedAttributes
+      recordedAttributes,
+      replay
     );
   }
 
@@ -324,7 +327,8 @@ export class IAMUserGroupProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     log: MaskedLogSinks,
     claimed: InlinePolicyClaimed | undefined,
-    recordedAttributes?: Record<string, unknown>
+    recordedAttributes?: Record<string, unknown>,
+    replay?: PathReplay
   ): Promise<ResourceUpdateResult> {
     return updateGroup.call(
       this,
@@ -335,7 +339,8 @@ export class IAMUserGroupProvider implements ResourceProvider {
       previousProperties,
       log,
       claimed,
-      recordedAttributes
+      recordedAttributes,
+      replay
     );
   }
 

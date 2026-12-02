@@ -2,8 +2,10 @@ import type { ResourceChange } from '../../types/state.js';
 import type { ReplacementSiblings } from '../replacement-rules.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
+import { mentionsMask } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { maskDeep, type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
+import { declaredIamPathMove } from '../../provisioning/providers/iam-user-group/shared.js';
 
 /**
  * A type's CFn-schema create-only keys as the promotion passes read them
@@ -352,7 +354,8 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
     AttachmentType: new Set(['InternetGatewayId', 'VpnGatewayId']),
   }),
   // UpdateUser / UpdateGroup move the principal to the new path, and the ARN
-  // carries it: a policy granting the old ARN would keep naming nothing.
+  // carries it: a policy granting the old ARN would keep naming nothing. A
+  // removed Path moves nothing (`IN_PLACE_UPDATE_ATTR_MOVE_TESTS`, #7538).
   'AWS::IAM::Group': Object.freeze({ Arn: new Set(['Path']) }),
   'AWS::IAM::User': Object.freeze({ Arn: new Set(['Path']) }),
   'AWS::IAM::ManagedPolicy': Object.freeze({
@@ -529,6 +532,58 @@ const INVENTORY_TABLE_STATE_FLIPS = metadataTableStateFlips('InventoryTableConfi
 const ANNOTATION_TABLE_STATE_FLIPS = metadataTableStateFlips('AnnotationTableConfiguration');
 
 /**
+ * go-to-k/cdkd#7538: a user's or group's ARN carries its path, but a REMOVED
+ * `Path` keeps the live one (CloudFormation does, and so does cdkd), so only a
+ * declared desired path the update sends moves it — the provider's own rule.
+ * A record without `Path` (a kept removal) says nothing about the live path,
+ * so the desired one is compared with the path in the RECORDED `Arn`
+ * (go-to-k/cdkd#7575): re-declaring the kept path moves nothing.
+ */
+function declaredIamPathMovesArn(
+  oldValue: unknown,
+  newValue: unknown,
+  recordedAttributes?: Readonly<Record<string, unknown>>
+): boolean {
+  const next = declaredIamPathMove(oldValue, newValue);
+  if (next === undefined) return false;
+  if (oldValue != null) return true;
+  const recordedPath = iamPathOfArn(recordedAttributes?.['Arn']);
+  return recordedPath === undefined || recordedPath !== next;
+}
+
+/**
+ * The path in an IAM user / group ARN (`arn:<p>:iam::<acct>:user/<path><name>`),
+ * or `undefined` for anything else (absent, wholly or partly masked, malformed). IAM names
+ * hold no `/`, so the path runs to the last one.
+ */
+export function iamPathOfArn(arn: unknown): string | undefined {
+  // A partly masked ARN can read as a shorter path: never trust one.
+  if (typeof arn !== 'string' || mentionsMask(arn)) return undefined;
+  const parts = arn.split(':');
+  if (parts.length < 6 || parts[0] !== 'arn' || parts[2] !== 'iam') return undefined;
+  const resource = parts.slice(5).join(':');
+  const slash = resource.indexOf('/');
+  if (slash < 0) return undefined;
+  const kind = resource.slice(0, slash);
+  if (kind !== 'user' && kind !== 'group') return undefined;
+  const rest = resource.slice(slash);
+  const last = rest.lastIndexOf('/');
+  if (last === rest.length - 1) return undefined;
+  return rest.slice(0, last + 1);
+}
+
+/**
+ * A move test: whether a property's change from `oldValue` (recorded) to
+ * `newValue` (desired) moves the attribute. `recordedAttributes` is the
+ * upstream record's `attributes`, when the caller has it.
+ */
+export type AttrMoveTest = (
+  oldValue: unknown,
+  newValue: unknown,
+  recordedAttributes?: Readonly<Record<string, unknown>>
+) => boolean;
+
+/**
  * Narrower tests for rows of {@link IN_PLACE_UPDATE_ATTRS_MOVED_BY}: per type
  * -> attribute -> property, whether that property's change from the recorded
  * to the desired value moves the attribute. A row with no test moves on any
@@ -536,18 +591,19 @@ const ANNOTATION_TABLE_STATE_FLIPS = metadataTableStateFlips('AnnotationTableCon
  * test keeps an export from being refused over an edit that leaves it alone.
  */
 export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
-  Record<
-    string,
-    Readonly<
-      Record<string, Readonly<Record<string, (oldValue: unknown, newValue: unknown) => boolean>>>
-    >
-  >
+  Record<string, Readonly<Record<string, Readonly<Record<string, AttrMoveTest>>>>>
 > = Object.freeze({
   'AWS::DynamoDB::Table': Object.freeze({
     StreamArn: Object.freeze({ StreamSpecification: streamSpecificationMovesStreamArn }),
   }),
   'AWS::DynamoDB::GlobalTable': Object.freeze({
     StreamArn: Object.freeze({ StreamSpecification: streamSpecificationMovesStreamArn }),
+  }),
+  'AWS::IAM::Group': Object.freeze({
+    Arn: Object.freeze({ Path: declaredIamPathMovesArn }),
+  }),
+  'AWS::IAM::User': Object.freeze({
+    Arn: Object.freeze({ Path: declaredIamPathMovesArn }),
   }),
   'AWS::IAM::ManagedPolicy': Object.freeze({
     AttachmentCount: Object.freeze({
@@ -585,14 +641,16 @@ export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
  * Whether `attr` of an in-place-updated `type` moves with one of `changed`
  * (top-level property names), per {@link IN_PLACE_UPDATE_ATTRS_MOVED_BY},
  * narrowed by {@link IN_PLACE_UPDATE_ATTR_MOVE_TESTS} when `valuesOf` hands
- * over a changed property's recorded and desired values.
+ * over a changed property's recorded and desired values; `recordedAttributes`
+ * (the upstream record's `attributes`) is handed to that test.
  * `Object.hasOwn` on every level: type, attribute and property are template text.
  */
 export function attributeMovedByChangedProperty(
   type: string,
   attr: string,
   changed: ReadonlySet<string>,
-  valuesOf?: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined
+  valuesOf?: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
+  recordedAttributes?: Readonly<Record<string, unknown>>
 ): boolean {
   if (!Object.hasOwn(IN_PLACE_UPDATE_ATTRS_MOVED_BY, type)) return false;
   const byAttr = IN_PLACE_UPDATE_ATTRS_MOVED_BY[type]!;
@@ -606,7 +664,11 @@ export function attributeMovedByChangedProperty(
     if (!changed.has(prop)) return false;
     const test = tests !== undefined && Object.hasOwn(tests, prop) ? tests[prop] : undefined;
     const values = test !== undefined ? valuesOf?.(prop) : undefined;
-    return test === undefined || values === undefined || test(values.oldValue, values.newValue);
+    return (
+      test === undefined ||
+      values === undefined ||
+      test(values.oldValue, values.newValue, recordedAttributes)
+    );
   });
 }
 

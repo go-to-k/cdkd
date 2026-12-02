@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 332;
+export const MAX_UNMEASURED = 330;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -476,7 +476,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::IAM::Group': {
     ManagedPolicyArns: '#7538',
-    Path: UNMEASURED,
     Policies: '#7538',
   },
   'AWS::IAM::InstanceProfile': {
@@ -504,7 +503,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Groups: '#7538',
     LoginProfile: '#7538',
     ManagedPolicyArns: '#7538',
-    Path: UNMEASURED,
     PermissionsBoundary: '#7538',
     Policies: '#7538',
     Tags: '#7538',

@@ -193,7 +193,8 @@ export class DiffCalculator {
     desiredTemplate: CloudFormationTemplate,
     rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
     syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-    freshParameters?: ReadonlySet<string>
+    freshParameters?: ReadonlySet<string>,
+    recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined
   ): boolean {
     return promoteInPlaceAttributeDependents.call(
       this,
@@ -201,7 +202,8 @@ export class DiffCalculator {
       desiredTemplate,
       rawGetAttRefs,
       syntheticCreateOnlyPaths,
-      freshParameters
+      freshParameters,
+      recordedAttributesOf
     );
   }
 

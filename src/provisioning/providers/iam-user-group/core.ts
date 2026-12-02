@@ -131,6 +131,11 @@ export async function update(
       ),
     ]
   );
+  // go-to-k/cdkd#7538: a rollback revert's restored snapshot, for a removed `Path`.
+  const replay =
+    context?.replayingState === true
+      ? { restoredObservedProperties: context.restoredObservedProperties }
+      : undefined;
   switch (resourceType) {
     case 'AWS::IAM::User':
       return this.updateUser(
@@ -141,7 +146,8 @@ export async function update(
         previousProperties,
         log,
         context?.inlinePolicyClaimed,
-        context?.recordedAttributes
+        context?.recordedAttributes,
+        replay
       );
     case 'AWS::IAM::Group':
       return this.updateGroup(
@@ -152,7 +158,8 @@ export async function update(
         previousProperties,
         log,
         context?.inlinePolicyClaimed,
-        context?.recordedAttributes
+        context?.recordedAttributes,
+        replay
       );
     case 'AWS::IAM::UserToGroupAddition':
       return this.updateUserToGroupAddition(

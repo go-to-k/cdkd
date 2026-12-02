@@ -39,7 +39,8 @@ import type {
   ResourceCreateResult,
   ResourceUpdateResult,
 } from '../../../types/resource.js';
-import { userOrGroupIdentityToken, GROUP_NAME_MAX_LENGTH, iamPathOf } from './shared.js';
+import { userOrGroupIdentityToken, GROUP_NAME_MAX_LENGTH } from './shared.js';
+import { pathToSend, type PathReplay } from './path-restore.js';
 import { definedAttributes } from '../../attribute-map.js';
 import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-identity.js';
 import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
@@ -243,7 +244,8 @@ export async function updateGroup(
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
   claimed: InlinePolicyClaimed | undefined,
-  recordedAttributes?: Record<string, unknown>
+  recordedAttributes?: Record<string, unknown>,
+  replay?: PathReplay
 ): Promise<ResourceUpdateResult> {
   const { value: v } = log;
   log.debug(`Updating IAM group ${logicalId}: ${v(physicalId)}`);
@@ -264,9 +266,16 @@ export async function updateGroup(
       read: () => this.iamClient.send(new GetGroupCommand({ GroupName: physicalId, MaxItems: 1 })),
       idOf: (response) => response.Group?.GroupId,
     });
-    // `Path` in place, as for a user (#3723).
-    const newPath = iamPathOf(properties['Path']);
-    const pathMoved = newPath !== iamPathOf(previousProperties['Path']);
+    // `Path` in place, as for a user (#3723); a removed one sends nothing
+    // (#7538, `path-restore.ts`).
+    const newPath = pathToSend(
+      properties,
+      previousProperties,
+      replay,
+      (message) => log.warn(message),
+      `IAM group ${v(physicalId)}`
+    );
+    const pathMoved = newPath !== undefined;
     if (pathMoved) {
       await this.iamClient.send(
         new UpdateGroupCommand({ GroupName: physicalId, NewPath: newPath })
