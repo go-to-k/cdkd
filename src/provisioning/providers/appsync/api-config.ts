@@ -409,6 +409,13 @@ const AUTH_TYPE_CONFIG: Readonly<Record<string, string>> = {
   AWS_LAMBDA: 'LambdaAuthorizerConfig',
 };
 
+/** The config block an `AuthenticationType` needs, or `undefined` when it needs none. */
+export function authConfigKeyFor(authType: unknown): string | undefined {
+  return typeof authType === 'string' && Object.hasOwn(AUTH_TYPE_CONFIG, authType)
+    ? AUTH_TYPE_CONFIG[authType]
+    : undefined;
+}
+
 /**
  * Where the desired bag names an `AuthenticationType` without the config block
  * it needs — the primary one, or an `AdditionalAuthenticationProviders` entry.
@@ -428,7 +435,7 @@ export function missingAuthConfigs(properties: Record<string, unknown>): {
 } {
   const gaps: string[] = [];
   const authType = properties['AuthenticationType'];
-  const required = typeof authType === 'string' ? AUTH_TYPE_CONFIG[authType] : undefined;
+  const required = authConfigKeyFor(authType);
   const primaryKey = required !== undefined && properties[required] == null ? required : undefined;
   if (primaryKey !== undefined) {
     gaps.push(`AuthenticationType ${String(authType)} requires ${primaryKey}`);
@@ -440,7 +447,7 @@ export function missingAuthConfigs(properties: Record<string, unknown>): {
       if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return;
       const cfn = entry as Record<string, unknown>;
       const type = cfn['AuthenticationType'];
-      const key = typeof type === 'string' ? AUTH_TYPE_CONFIG[type] : undefined;
+      const key = authConfigKeyFor(type);
       if (key !== undefined && cfn[key] == null) {
         additional = true;
         gaps.push(

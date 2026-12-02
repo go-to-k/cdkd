@@ -41,7 +41,10 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
     Promise.resolve({ partition: 'aws', region: 'us-east-1', accountId: '123456789012' }),
 }));
 
-import { UpdateGraphqlApiCommand } from '@aws-sdk/client-appsync';
+import {
+  GetGraphqlApiEnvironmentVariablesCommand,
+  UpdateGraphqlApiCommand,
+} from '@aws-sdk/client-appsync';
 import { AppSyncProvider } from '../../../src/provisioning/providers/appsync-provider.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
@@ -146,7 +149,46 @@ describe('AppSync GraphQLApi removals (#7538)', () => {
       });
       expect(sentInput()).not.toHaveProperty(sdkMember);
       expect(result.effectiveProperties).toBeUndefined();
-      expect(warned()).toContain(`no ${key} for its AuthenticationType and none is recorded`);
+      expect(warned()).toContain(
+        `no ${key} for its AuthenticationType and no usable one is recorded`
+      );
+    });
+
+    it('never sends a recorded block holding a *** mask (a NoEcho value)', async () => {
+      const masked = Object.fromEntries(Object.keys(block).map((k) => [k, '***']));
+      const result = await provider.update(
+        'L',
+        'api-1',
+        TYPE,
+        desired,
+        { ...previous, [key]: masked },
+        { replayingState: true }
+      );
+      expect(sentInput()).not.toHaveProperty(sdkMember);
+      expect(result.effectiveProperties).toBeUndefined();
+      expect(warned()).toContain('no usable one is recorded');
+    });
+
+    it('records the kept block beside a skipped environment-variable map', async () => {
+      // The skipped PUT records the map AWS still holds, read back live.
+      mockSend.mockImplementation(async (cmd: unknown) =>
+        cmd instanceof GetGraphqlApiEnvironmentVariablesCommand
+          ? { environmentVariables: { K: 'v' } }
+          : {}
+      );
+      const result = await provider.update(
+        'L',
+        'api-1',
+        TYPE,
+        { ...desired, EnvironmentVariables: 'not-a-map' },
+        { ...previous, EnvironmentVariables: { K: 'v' } },
+        { replayingState: true }
+      );
+      expect(result.effectiveProperties).toEqual({
+        ...desired,
+        [key]: block,
+        EnvironmentVariables: { K: 'v' },
+      });
     });
   });
 
@@ -179,15 +221,45 @@ describe('AppSync GraphQLApi removals (#7538)', () => {
       expect(mockSend).not.toHaveBeenCalled();
     });
 
-    it('keeps the recorded list on a state-borne update', async () => {
-      const result = await provider.update('L', 'api-1', TYPE, desired, previous, {
+    it('fills only the missing block from the recorded entry on a state-borne update', async () => {
+      // The desired list drops the recorded OIDC entry and adds AWS_IAM: both
+      // stay as desired; only the Lambda entry's block comes from the record.
+      const stateDesired = {
+        ...base,
+        AdditionalAuthenticationProviders: [
+          { AuthenticationType: 'AWS_IAM' },
+          { AuthenticationType: 'AWS_LAMBDA' },
+        ],
+      };
+      const result = await provider.update('L', 'api-1', TYPE, stateDesired, previous, {
         replayingState: true,
       });
-      expect(sentInput().additionalAuthenticationProviders?.[1]?.lambdaAuthorizerConfig).toEqual({
-        authorizerUri: FN,
+      const sent = sentInput().additionalAuthenticationProviders;
+      expect(sent?.map((p) => p.authenticationType)).toEqual(['AWS_IAM', 'AWS_LAMBDA']);
+      expect(sent?.[1]?.lambdaAuthorizerConfig).toEqual({ authorizerUri: FN });
+      expect(result.effectiveProperties).toEqual({
+        ...base,
+        AdditionalAuthenticationProviders: [
+          { AuthenticationType: 'AWS_IAM' },
+          { AuthenticationType: 'AWS_LAMBDA', LambdaAuthorizerConfig: { AuthorizerUri: FN } },
+        ],
       });
-      expect(result.effectiveProperties).toEqual(previous);
-      expect(warned()).toContain('keeping the recorded list');
+      expect(warned()).toContain(
+        'AdditionalAuthenticationProviders[1] has no LambdaAuthorizerConfig; keeping the recorded'
+      );
+    });
+
+    it('sends the entry as is when no recorded entry of its type is usable', async () => {
+      const result = await provider.update(
+        'L',
+        'api-1',
+        TYPE,
+        desired,
+        { ...base, AdditionalAuthenticationProviders: [null, { AuthenticationType: 'AWS_LAMBDA' }] },
+        { replayingState: true }
+      );
+      expect(result.effectiveProperties).toBeUndefined();
+      expect(warned()).toContain('no usable one is recorded');
     });
 
     it('accepts AWS_IAM / API_KEY entries, which need no block', async () => {

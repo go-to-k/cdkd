@@ -17,7 +17,8 @@ import type {
 } from '../../../types/resource.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { type ShapeGuardOptions, MUTABLE_GRAPHQL_API_CONFIG_PROPERTIES } from './shared.js';
-import { missingAuthConfigs } from './api-config.js';
+import { authConfigKeyFor, missingAuthConfigs } from './api-config.js';
+import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
 // ─── Dispatch ─────────────────────────────────────────────────────
@@ -525,10 +526,14 @@ export async function updateGraphQLApi(
 
 /**
  * A state-borne desired bag naming an `AuthenticationType` without its config
- * block (go-to-k/cdkd#7538): keep the RECORDED block, since `UpdateGraphqlApi`
- * resets what it omits and AppSync refuses the call without it. The unit is
- * the primary block, or the whole additional-provider list (the call replaces
- * the list). With nothing usable recorded, warn and send the bag as is.
+ * block (go-to-k/cdkd#7538): fill it from the RECORDED block, since
+ * `UpdateGraphqlApi` resets what it omits and AppSync refuses the call without
+ * it. Only the missing block is filled — the primary one, or an additional
+ * entry's from the recorded entry of the same `AuthenticationType` — so every
+ * other member of the desired bag, and every other entry of its list, is sent
+ * as desired. A recorded block that is not an object, or holds a `***` mask
+ * (a NoEcho value the previous side may still carry), is never sent: the bag
+ * then goes out as is and AppSync refuses it.
  */
 function keepRecordedAuthConfigs(
   properties: Record<string, unknown>,
@@ -538,38 +543,50 @@ function keepRecordedAuthConfigs(
 ): Record<string, unknown> {
   const kept: Record<string, unknown> = { ...properties };
   let keptAny = false;
-  const recorded = (value: unknown): boolean =>
-    value !== null && typeof value === 'object' && !Array.isArray(value);
+  const usable = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value) && !holdsMaskLeaf(value);
   if (missing.primaryKey !== undefined) {
     const key = missing.primaryKey;
-    if (recorded(previousProperties[key])) {
+    if (usable(previousProperties[key])) {
       kept[key] = structuredClone(previousProperties[key]);
       keptAny = true;
       warn(
         `the desired state has no ${key} for its AuthenticationType; keeping the recorded ${key}`
       );
     } else {
-      warn(`the desired state has no ${key} for its AuthenticationType and none is recorded`);
+      warn(
+        `the desired state has no ${key} for its AuthenticationType and no usable one is recorded`
+      );
     }
   }
-  if (missing.additional) {
-    const previousList = previousProperties['AdditionalAuthenticationProviders'];
-    if (
-      Array.isArray(previousList) &&
-      !missingAuthConfigs({ AdditionalAuthenticationProviders: previousList }).additional
-    ) {
-      kept['AdditionalAuthenticationProviders'] = structuredClone(previousList);
+  const desiredList: unknown = properties['AdditionalAuthenticationProviders'];
+  if (missing.additional && Array.isArray(desiredList)) {
+    const previousList: unknown = previousProperties['AdditionalAuthenticationProviders'];
+    const recordedEntries = (Array.isArray(previousList) ? previousList : []).filter(
+      (entry: unknown): entry is Record<string, unknown> =>
+        entry !== null && typeof entry === 'object' && !Array.isArray(entry)
+    );
+    const filled = desiredList.map((entry: unknown, index: number) => {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const cfn = entry as Record<string, unknown>;
+      const key = authConfigKeyFor(cfn['AuthenticationType']);
+      if (key === undefined || cfn[key] != null) return entry;
+      const source = recordedEntries.find(
+        (r) => r['AuthenticationType'] === cfn['AuthenticationType'] && usable(r[key])
+      );
+      if (source === undefined) {
+        warn(
+          `AdditionalAuthenticationProviders[${index}] has no ${key} and no usable one is recorded`
+        );
+        return entry;
+      }
       keptAny = true;
       warn(
-        'an AdditionalAuthenticationProviders entry has no config for its AuthenticationType; ' +
-          'keeping the recorded list'
+        `AdditionalAuthenticationProviders[${index}] has no ${key}; keeping the recorded ${key}`
       );
-    } else {
-      warn(
-        'an AdditionalAuthenticationProviders entry has no config for its AuthenticationType ' +
-          'and no complete list is recorded'
-      );
-    }
+      return { ...cfn, [key]: structuredClone(source[key]) };
+    });
+    kept['AdditionalAuthenticationProviders'] = filled;
   }
   return keptAny ? kept : properties;
 }
