@@ -35,6 +35,7 @@ import {
 } from './shared.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
 import { waitForMappingSettled } from './settle-wait.js';
+import { removedKmsKeyArn, type MappingReplay } from './kms-restore.js';
 
 /**
  * Update a Lambda Event Source Mapping
@@ -117,7 +118,13 @@ export async function update(
       properties,
       previousProperties,
       log,
-      restoring
+      restoring,
+      context?.replayingState === true
+        ? {
+            restoredObservedProperties: context.restoredObservedProperties,
+            warn: (message: string): void => log.warn(message),
+          }
+        : undefined
     );
   } catch (error) {
     // Pass through every cdkd-typed error untouched: ResourceUpdateNotSupportedError
@@ -200,7 +207,8 @@ export async function applyUpdate(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
-  restoring: boolean
+  restoring: boolean,
+  replay?: MappingReplay
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating event source mapping ${logicalId}: ${physicalId}`);
   // A removal warning names the template, except where the desired bag is a
@@ -289,7 +297,7 @@ export async function applyUpdate(
   // CFn `KmsKeyArn` → SDK `KMSKeyArn` casing flip mirrors create().
   // Use `!== undefined` so an explicit `''` / `null` reaches AWS as
   // the documented clear-sentinel (Lambda treats empty KMSKeyArn as
-  // "fall back to AWS-owned key").
+  // "fall back to AWS-owned key"). A removal is below.
   if (properties['KmsKeyArn'] !== undefined)
     updateParams.KMSKeyArn = properties['KmsKeyArn'] as string;
   if (properties['LoggingConfig'] !== undefined)
@@ -349,10 +357,13 @@ export async function applyUpdate(
   // (issue #6777, measured: EventCount cleared, `{ Metrics: [] }` read back).
   if (wasSet('MetricsConfig')) updateParams.MetricsConfig = { Metrics: [] };
 
-  // KMSKeyArn (CFn `KmsKeyArn`): the documented clear sentinel is an empty
-  // string — Lambda then falls back to the AWS-owned key. Mirrors the
-  // explicit-`''` passthrough above; here we also honor REMOVAL.
-  if (wasSet('KmsKeyArn')) updateParams.KMSKeyArn = '';
+  // KMSKeyArn (CFn `KmsKeyArn`): a removal keeps the live key, as
+  // CloudFormation keeps it (go-to-k/cdkd#7538, measured); only a rollback
+  // revert puts back the restored record's reading (`kms-restore.ts`).
+  if (wasSet('KmsKeyArn')) {
+    const kms = removedKmsKeyArn(replay, logicalId);
+    if (kms !== undefined) updateParams.KMSKeyArn = kms;
+  }
 
   // Numeric properties: restore the AWS default value on removal. The
   // documented defaults are: MaximumRetryAttempts = -1 (infinite),

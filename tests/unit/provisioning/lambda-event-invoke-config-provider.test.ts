@@ -164,7 +164,7 @@ describe('LambdaEventInvokeConfigProvider', () => {
       expect(names()).toEqual([
         'GetFunctionCommand',
         'GetFunctionCommand',
-        'PutFunctionEventInvokeConfigCommand',
+        'UpdateFunctionEventInvokeConfigCommand',
       ]);
       expect(result.physicalId).toBe('my-fn|$LATEST');
     });

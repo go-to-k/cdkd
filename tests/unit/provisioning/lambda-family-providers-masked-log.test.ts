@@ -784,6 +784,34 @@ describe('LambdaEventInvokeConfigProvider masked log sinks (issue #2177)', () =>
     expect((error as { cause?: unknown }).cause).toBe(raw);
   });
 
+  it('masks a short secret function in the rollback-restore warnings (#7538)', async () => {
+    // The restored Put is refused, then the merging Update runs: both the
+    // refusal warning and (with no snapshot) the no-reading warning quote the
+    // physical id.
+    const warned = (): string => warnSpy.mock.calls.map((args) => String(args[0])).join('\n');
+    const failed = { FunctionName: TINY, Qualifier: '$LATEST', MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 120 };
+    const restored = { FunctionName: TINY, Qualifier: '$LATEST', MaximumEventAgeInSeconds: 120 };
+    fakeLambda({
+      PutFunctionEventInvokeConfigCommand: () => {
+        throw awsAuthored('InvalidParameterValueException', `The destination ARN for ${fnArn(TINY)} is invalid.`);
+      },
+    });
+    await new LambdaEventInvokeConfigProvider().update('Eic', `${TINY}|$LATEST`, type, restored, failed, {
+      maskSecrets,
+      replayingState: true,
+      restoredObservedProperties: { ...failed, MaximumRetryAttempts: 2 },
+    });
+    await new LambdaEventInvokeConfigProvider().update('Eic', `${TINY}|$LATEST`, type, restored, failed, {
+      maskSecrets,
+      replayingState: true,
+    });
+    expect(warned()).toContain('AWS refused the pre-deploy configuration');
+    expect(warned()).toContain('no usable pre-deploy reading');
+    expect(warned()).not.toContain(`${TINY}|`);
+    expect(warned()).toContain('***|');
+    expect(transcript()).not.toContain(`function:${TINY}`);
+  });
+
   it('masks a rotated recorded qualifier on the update line', async () => {
     fakeLambda({});
     await new LambdaEventInvokeConfigProvider().update(
@@ -802,6 +830,11 @@ describe('LambdaEventInvokeConfigProvider masked log sinks (issue #2177)', () =>
   it('masks a short secret desired FunctionName AWS quotes back on an update failure', async () => {
     const raw = awsAuthored('ResourceNotFoundException', `Function not found: ${fnArn(TINY)}`);
     fakeLambda({
+      // go-to-k/cdkd#7538: an update writes through the merging Update, and
+      // its not-found falls back to Put, which a missing function refuses too.
+      UpdateFunctionEventInvokeConfigCommand: () => {
+        throw raw;
+      },
       PutFunctionEventInvokeConfigCommand: () => {
         throw raw;
       },
@@ -840,6 +873,11 @@ describe('LambdaEventInvokeConfigProvider masked log sinks (issue #2177)', () =>
   it('masks a short secret Qualifier AWS quotes back on an update failure (the desired, recorded and self pairs together)', async () => {
     const raw = awsAuthored('ResourceNotFoundException', `No such qualifier :${TINY}`);
     fakeLambda({
+      // go-to-k/cdkd#7538: an update writes through the merging Update, and
+      // its not-found falls back to Put, which a missing function refuses too.
+      UpdateFunctionEventInvokeConfigCommand: () => {
+        throw raw;
+      },
       PutFunctionEventInvokeConfigCommand: () => {
         throw raw;
       },
@@ -865,6 +903,11 @@ describe('LambdaEventInvokeConfigProvider masked log sinks (issue #2177)', () =>
   it('masks a rotated recorded function AWS quotes back by bare name', async () => {
     const raw = awsAuthored('ResourceNotFoundException', `Function not found: ${ROTATED}`);
     fakeLambda({
+      // go-to-k/cdkd#7538: an update writes through the merging Update, and
+      // its not-found falls back to Put, which a missing function refuses too.
+      UpdateFunctionEventInvokeConfigCommand: () => {
+        throw raw;
+      },
       PutFunctionEventInvokeConfigCommand: () => {
         throw raw;
       },
@@ -961,6 +1004,11 @@ describe('LambdaEventInvokeConfigProvider masked log sinks (issue #2177)', () =>
   it('masks the bare name of a QUALIFIED function reference (recorded on update, desired on create)', async () => {
     const raw = awsAuthored('ResourceNotFoundException', `Function not found: ${ROTATED}`);
     fakeLambda({
+      // go-to-k/cdkd#7538: an update writes through the merging Update, and
+      // its not-found falls back to Put, which a missing function refuses too.
+      UpdateFunctionEventInvokeConfigCommand: () => {
+        throw raw;
+      },
       PutFunctionEventInvokeConfigCommand: () => {
         throw raw;
       },
@@ -998,7 +1046,8 @@ describe('LambdaEventInvokeConfigProvider masked log sinks (issue #2177)', () =>
     const physicalId = `${ROTATED}|$LATEST`;
     const raw = awsAuthored('ResourceConflictException', `Conflict on ${ROTATED}`);
     fakeLambda({
-      PutFunctionEventInvokeConfigCommand: () => {
+      // go-to-k/cdkd#7538: an update writes through the merging Update.
+      UpdateFunctionEventInvokeConfigCommand: () => {
         throw raw;
       },
     });

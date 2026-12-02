@@ -30,6 +30,7 @@ import { withoutServerErrorRetries, type AmbiguousCreateWindow } from './ambiguo
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { create, reportPossibleMappingOrphans } from './lambda-eventsource/create.js';
 import { update, applyUpdate, applyTagDiff } from './lambda-eventsource/update.js';
+import type { MappingReplay } from './lambda-eventsource/kms-restore.js';
 import { deleteImpl } from './lambda-eventsource/delete.js';
 import {
   readCurrentState,
@@ -279,7 +280,8 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
     log: MaskedLogSinks,
-    restoring: boolean
+    restoring: boolean,
+    replay?: MappingReplay
   ): Promise<ResourceUpdateResult> {
     return applyUpdate.call(
       this,
@@ -289,7 +291,8 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
       properties,
       previousProperties,
       log,
-      restoring
+      restoring,
+      replay
     );
   }
 

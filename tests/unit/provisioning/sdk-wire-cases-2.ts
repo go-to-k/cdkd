@@ -181,13 +181,27 @@ export const CASES_2: TypeCase[] = [
             OnFailure: { Destination: QUEUE_ARN('failed') },
           },
         },
+        expectedSilent: Object.fromEntries(
+          ['DestinationConfig', 'MaximumEventAgeInSeconds', 'MaximumRetryAttempts'].map((p) => [
+            `update-remove:${p}`,
+            'kept on removal: CloudFormation keeps the live value when the template removes it (real CloudFormation A/B, go-to-k/cdkd#7538), so a removal-only update() sends nothing; only a rollback revert puts back the observed value (lambda-event-invoke-config-restore.ts)',
+          ])
+        ),
         expectedRemovalThrows: REQUIRED_THROWS(['create'], ['FunctionName']),
       },
       {
         name: 'falsy values',
         bag: { FunctionName: FUNCTION_ARN, Qualifier: '$LATEST', MaximumRetryAttempts: 0 },
         expectedSilent: { 'create:Qualifier': DECLARED_DEFAULT },
-        expectedRemovalThrows: REQUIRED_THROWS(['create'], ['FunctionName']),
+        expectedRemovalThrows: {
+          ...REQUIRED_THROWS(['create'], ['FunctionName']),
+          // go-to-k/cdkd#7538: AWS and CloudFormation refuse a config left with
+          // none of the three fields (measured), so update() refuses first.
+          'update-remove:MaximumRetryAttempts': {
+            why: 'a config with none of DestinationConfig / MaximumEventAgeInSeconds / MaximumRetryAttempts is refused before any call (AWS and CloudFormation refuse it too, #7538)',
+            says: /declares none of DestinationConfig, MaximumEventAgeInSeconds and MaximumRetryAttempts/,
+          },
+        },
       },
     ],
   },

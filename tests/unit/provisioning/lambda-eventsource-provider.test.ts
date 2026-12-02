@@ -624,7 +624,7 @@ describe('LambdaEventSourceMappingProvider', () => {
       expect(getUpdateInput()['MetricsConfig']).toEqual({ Metrics: [] });
     });
 
-    it("sends KMSKeyArn: '' when KmsKeyArn is removed", async () => {
+    it('sends no KMSKeyArn when KmsKeyArn is removed: CloudFormation keeps the key (#7538)', async () => {
       await provider.update(
         'L',
         UUID,
@@ -637,7 +637,7 @@ describe('LambdaEventSourceMappingProvider', () => {
         }
       );
 
-      expect(getUpdateInput()['KMSKeyArn']).toBe('');
+      expect('KMSKeyArn' in getUpdateInput()).toBe(false);
     });
 
     it('restores numeric defaults on removal (retry -1, recordAge -1, parallelization 1, tumbling 0)', async () => {

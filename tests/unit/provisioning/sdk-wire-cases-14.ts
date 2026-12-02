@@ -257,6 +257,7 @@ const ESM_CASE: TypeCase = {
         ...underWhole(SQS_BAG, 'ScalingConfig'),
         ...underWhole(SQS_BAG, 'ProvisionedPollerConfig'),
         'update-remove:ProvisionedPollerConfig': `kept on an SQS mapping: CloudFormation sends nothing for the removal and the poller config stays (CloudFormation A/B, #1160, lambda-eventsource/update.ts, applyUpdate)`,
+        'update-remove:KmsKeyArn': `kept on removal: CloudFormation keeps the live key when the template removes it (real CloudFormation A/B on an SQS mapping, go-to-k/cdkd#7538), so update() sends nothing; only a rollback revert puts back the observed value (lambda-eventsource/kms-restore.ts)`,
       },
       expectedRemovalThrows: { ...NO_FUNCTION_NAME, ...TAG_KEY_THROWS },
     },

@@ -8731,6 +8731,7 @@
         "s3-directory-bucket",
         "s3-replication-and-filter",
         "s3-vectors",
+        "sqs-esm-max-concurrency",
         "stepfunctions-removal-keep"
       ],
       "signals": {
@@ -8811,6 +8812,9 @@
           "literal"
         ],
         "s3-vectors": [
+          "l2"
+        ],
+        "sqs-esm-max-concurrency": [
           "l2"
         ],
         "stepfunctions-removal-keep": [
@@ -12027,6 +12031,7 @@
           "literal"
         ],
         "lambda-event-invoke-config-update": [
+          "l1",
           "l2"
         ],
         "lambda-url-authtype-replay": [
@@ -12232,6 +12237,7 @@
           "literal"
         ],
         "sqs-esm-max-concurrency": [
+          "l1",
           "l2"
         ],
         "sqs-fifo-unnamed": [
