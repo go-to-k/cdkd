@@ -23,7 +23,7 @@ apigw-stage-throttling	2026-11-29T11:30:07Z	PASS	152	verify.sh	rc ok, orph clean
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
 app-autoscaling-recreate	2026-11-29T12:35:41Z	PASS	106	verify.sh	rc ok, orph clean; #7208 full sweep
-appconfig	2026-11-29T14:47:54Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
+appconfig	2026-12-02T11:56:42Z	PASS	151	verify.sh	rc ok, Phase 2b Description kept same env id drift clean, orph clean
 appconfig-environment-delete-protection	2026-11-29T12:49:57Z	PASS	88	verify.sh	rc ok, orph clean; #7208 full sweep
 appsync	2026-12-02T12:08:37Z	PASS	256	verify.sh	rc ok, destroy 0 errors, orph clean
 appsync-schema-update-drift	2026-11-29T11:26:37Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -167,7 +167,7 @@ drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph cle
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-events-connection-basic	2026-11-29T11:24:24Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-revert-firehose	2026-11-29T10:39:27Z	PASS	273	verify.sh	rc ok, orph clean; #7208 full sweep
+drift-revert-firehose	2026-12-02T11:56:42Z	PASS	391	verify.sh	rc ok, Phase 9b S3<->ExtendedS3 in place drift clean, orph clean
 drift-revert-nested-write-only	2026-11-29T14:32:58Z	PASS	203	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-readback-placeholders	2026-11-29T10:53:38Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-vpc	2026-12-02T02:44:27Z	PASS	406	verify.sh	rc ok, orph clean, #7558 @81c01060a
