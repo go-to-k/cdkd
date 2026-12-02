@@ -1726,6 +1726,11 @@
       ]
     },
     {
+      "name": "gamelift-game-server-group",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "gc-custom-asset-names",
       "annotated": true,
       "scenarios": [
@@ -4793,6 +4798,7 @@
     "firehose-msk-source",
     "force-delete-options",
     "foreign-holder-creates",
+    "gamelift-game-server-group",
     "generated-name-security-group",
     "getatt-appsync-s3express-s3tables",
     "getatt-asg-arn-rule-name",

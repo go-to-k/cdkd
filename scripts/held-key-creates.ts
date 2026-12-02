@@ -233,6 +233,9 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
   'AWS::Events::EventBus': refuses(`CreateEventBus: ${NAME_TAKEN}`),
   'AWS::Events::Rule': named('PutRule overwrites the rule of that name'),
   'AWS::FSx::FileSystem': unique(`${MINTED} (the client token carries the logical id)`),
+  'AWS::GameLift::GameServerGroup': refuses(
+    `CreateGameServerGroup: ${NAME_TAKEN} (ConflictException)`
+  ),
   'AWS::Glue::Connection': refuses(`CreateConnection: ${NAME_TAKEN}`),
   'AWS::Glue::Crawler': refuses(`CreateCrawler: ${NAME_TAKEN}`),
   'AWS::Glue::Database': refuses(`CreateDatabase: ${NAME_TAKEN}`),

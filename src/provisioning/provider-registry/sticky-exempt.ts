@@ -143,6 +143,23 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
     },
   ],
   [
+    'AWS::GameLift::GameServerGroup',
+    {
+      // CC CREATE fails: the handler reads the group (not found) and answers
+      // `Resource Handler Internal Failure` without calling
+      // CreateGameServerGroup (CloudTrail, issue #7549), so a replacement of
+      // a record pinned to cc-api could never create the new group, and CC
+      // DELETE drops the write-only DeleteOption the SDK delete sends.
+      mode: 'cc-broken' as const,
+      physicalIdForm:
+        'both layers store the GameServerGroupArn: the schema primaryIdentifier is ' +
+        'GameServerGroupArn and GameLiftGameServerGroupProvider.create records the ' +
+        'CreateGameServerGroup GameServerGroupArn',
+      issue: 'https://github.com/go-to-k/cdkd/issues/7549',
+      integFixture: 'gamelift-game-server-group',
+    },
+  ],
+  [
     'AWS::SNS::Topic',
     {
       // The first 'sdk-coverage' member (issue #2719). CC manages topics

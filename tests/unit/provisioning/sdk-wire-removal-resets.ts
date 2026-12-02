@@ -461,6 +461,9 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::FSx::FileSystem': {
     Tags: UNMEASURED,
   },
+  'AWS::GameLift::GameServerGroup': {
+    Tags: '#7549',
+  },
   'AWS::Glue::Connection': {
     Tags: UNMEASURED,
   },

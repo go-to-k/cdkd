@@ -649,6 +649,7 @@ A type that neither route can read is reported as drift unknown.
 | `AWS::EMR` | `Cluster`, `InstanceFleetConfig`, `InstanceGroupConfig` |
 | `AWS::Events` | `Archive`, `EventBus`, `Rule` |
 | `AWS::FSx` | `FileSystem` |
+| `AWS::GameLift` | `GameServerGroup` |
 | `AWS::Glue` | `Connection`, `Crawler`, `Database`, `Job`, `SecurityConfiguration`, `Table`, `Trigger`, `Workflow` |
 | `AWS::IAM` | `AccessKey`, `Group`, `InstanceProfile`, `ManagedPolicy`, `Policy`, `Role`, `User`, `UserToGroupAddition` |
 | `AWS::Kinesis` | `Stream`, `StreamConsumer` |

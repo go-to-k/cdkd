@@ -12,7 +12,7 @@ Every SDK command a provider sends whose operation the SDK model marks as asynch
 (issue [#7132](https://github.com/go-to-k/cdkd/issues/7132)), with its hand classification
 from `src/provisioning/async-operation-waits.ts`.
 
-Total: 173 (no-wait-by-design 53, waits 120).
+Total: 176 (no-wait-by-design 54, waits 122).
 
 | Operation | Signal | Verdict | Detail | Providers |
 | --- | --- | --- | --- | --- |
@@ -114,6 +114,9 @@ Total: 173 (no-wait-by-design 53, waits 120).
 | fsx:DeleteFileSystem | Lifecycle: FileSystemLifecycle (CREATING, DELETING, UPDATING) | waits | `waitForFileSystemDeleted`; fails on FAILED; the failed-create cleanup delete does not wait | fsx-filesystem-provider.ts |
 | fsx:DisassociateFileSystemAliases | Aliases.Lifecycle: AliasLifecycle (CREATING, DELETING) | waits | `waitForAliases`; fails on DELETE_FAILED | fsx-filesystem-provider.ts |
 | fsx:UpdateFileSystem | FileSystem.Lifecycle: FileSystemLifecycle (CREATING, DELETING, UPDATING); FileSystem.AdministrativeActions.Status: Status (IN_PROGRESS, OPTIMIZING, PENDING, UPDATED_OPTIMIZING) | waits | `waitForUpdateActionComplete`; fails on FAILED; STORAGE_OPTIMIZATION is not waited for | fsx-filesystem-provider.ts |
+| gamelift:CreateGameServerGroup | GameServerGroup.Status: GameServerGroupStatus (ACTIVATING, DELETING) | waits | `waitForActive`; fails on ERROR, DELETE_SCHEDULED, DELETING; --no-wait defers it to deferReadiness (runs only if the deploy needs the resource) | gamelift-game-server-group-provider.ts |
+| gamelift:DeleteGameServerGroup | GameServerGroup.Status: GameServerGroupStatus (ACTIVATING, DELETING) | waits | `deleteThenWaitGone`; fails on ERROR | gamelift-game-server-group-provider.ts |
+| gamelift:UpdateGameServerGroup | GameServerGroup.Status: GameServerGroupStatus (ACTIVATING, DELETING) | no-wait-by-design | settled when AWS answers: the group stays ACTIVE and DescribeGameServerGroup read the new BalancingStrategy / GameServerProtectionPolicy right after the call (integ gamelift-game-server-group, #7549) | gamelift-game-server-group-provider.ts |
 | glue:CreateConnection | CreateConnectionStatus: ConnectionStatus (IN_PROGRESS) | no-wait-by-design | settled when AWS answers: GetConnection reads a JDBC or NETWORK connection with no Status on the first read (3 of 3 each); only managed connector types carry one (#7132) | glue-provider.ts |
 | glue:StartCrawlerSchedule | StartCrawlerSchedule | no-wait-by-design | sent by no create / update / delete (only the exported startSchedule()); settled when AWS answers: GetCrawler read SCHEDULED on the first read after the call (3 of 3) (#7132) | glue-provider.ts |
 | glue:StartTrigger | StartTrigger | no-wait-by-design | settled when AWS answers: GetTrigger read ACTIVATED on the first read after the call (3 of 3, ~0.2 s); CloudFormation completes an update with the trigger ACTIVATED (#7132) | glue-provider.ts |

@@ -249,6 +249,7 @@ fsx-ontap	2026-11-28T23:09:48Z	PASS	1444	verify.sh	us-west-2 lane C on perf/7208
 fsx-openzfs	2026-11-29T09:10:31Z	PASS	1421	verify.sh	rc ok, orph clean; #7208 full sweep
 fsx-windows	2026-11-29T15:01:50Z	PASS	4840	verify.sh	rc ok, orph clean; #7208 full sweep
 full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 full sweep
+gamelift-game-server-group	2026-12-02T01:51:03Z	PASS	216	verify.sh	rc ok, orph clean, #7549 @7183cc0d6
 gc-custom-asset-names	2026-11-29T14:14:33Z	PASS	276	verify.sh	rc ok, orph clean; #7208 full sweep
 generated-name-lifecycle	2026-11-29T10:51:22Z	PASS	857	verify.sh	us-west-2; rc 0, orph clean; at 0956d543a (#7275)
 generated-name-security-group	2026-11-29T12:48:48Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -317,7 +318,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-12-01T19:58:53Z	PASS	276	verify.sh	rc ok, phases 2c/2r/2d/2e pass, orph clean (#7538)
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-01T19:30:56Z	PASS	120	verify.sh	rc ok, orph clean, #7528 @5f4dcc7ea
+lambda	2026-12-02T01:51:03Z	PASS	140	verify.sh	rc ok, orph clean, #7549 @6c4042e98
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

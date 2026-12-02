@@ -50,6 +50,7 @@ const CFN_REFUSES = [
   'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.ExecutionRoleArn',
   'AWS::DLM::LifecyclePolicy CreateLifecyclePolicy.State',
   'AWS::ECS::TaskDefinition RegisterTaskDefinition.containerDefinitions',
+  'AWS::GameLift::GameServerGroup CreateGameServerGroup.LaunchTemplate',
   'AWS::Logs::DeliverySource PutDeliverySource.logType',
   'AWS::Logs::DeliverySource PutDeliverySource.resourceArn',
   'AWS::Neptune::DBInstance CreateDBInstance.DBClusterIdentifier',

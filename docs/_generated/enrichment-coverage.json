@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "classifiedCount": 151,
+    "classifiedCount": 152,
     "enriched": 52,
     "noComputedAttr": 18,
     "unenrichedGap": 0,
-    "sdkFallbackGap": 81,
-    "allowListedTypes": 93
+    "sdkFallbackGap": 82,
+    "allowListedTypes": 94
   },
   "types": [
     {
@@ -1990,6 +1990,30 @@
         "LustreMountName",
         "ResourceARN",
         "RootVolumeId"
+      ]
+    },
+    {
+      "resourceType": "AWS::GameLift::GameServerGroup",
+      "bucket": "sdk-fallback-gap",
+      "sdkBacked": true,
+      "readOnlyProperties": [
+        "AutoScalingGroupArn",
+        "GameServerGroupArn"
+      ],
+      "enrichedKeys": [],
+      "attributes": [
+        {
+          "name": "AutoScalingGroupArn",
+          "status": "gap"
+        },
+        {
+          "name": "GameServerGroupArn",
+          "status": "allow-listed",
+          "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
+        }
+      ],
+      "gaps": [
+        "AutoScalingGroupArn"
       ]
     },
     {

@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **102**
-- Wrapped: **94**
+- Provider classes with `update()`: **103**
+- Wrapped: **95**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -72,6 +72,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `EventBridgeRuleProvider` | `eventbridge-rule-provider.ts` | wrapped |
 | `FirehoseProvider` | `firehose-provider.ts` | wrapped |
 | `FSxFileSystemProvider` | `fsx-filesystem-provider.ts` | wrapped |
+| `GameLiftGameServerGroupProvider` | `gamelift-game-server-group-provider.ts` | wrapped |
 | `GlueConnectionProvider` | `glue-provider.ts` | wrapped |
 | `GlueCrawlerProvider` | `glue-provider.ts` | wrapped |
 | `GlueJobProvider` | `glue-provider.ts` | wrapped |

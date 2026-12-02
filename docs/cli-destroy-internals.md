@@ -185,9 +185,13 @@ CloudFormation does; a resource that does not keeps the Cloud Control delete.
 | `AWS::EKS::Addon` | `PreserveOnDelete` | The add-on's software is removed from the cluster |
 | `AWS::Bedrock::Agent` | `SkipResourceInUseCheckOnDelete` | An agent in use cannot be deleted |
 | `AWS::Bedrock::AutomatedReasoningPolicy` | `ForceDelete` | A policy with versions cannot be deleted |
-| `AWS::GameLift::GameServerGroup` | `DeleteOption` (`RETAIN` / `FORCE_DELETE`) | `SAFE_DELETE` runs and removes the Auto Scaling group |
 | `AWS::WorkspacesInstances::VolumeAssociation` | `DisassociateMode: FORCE` | The volume is disassociated without force |
 | `AWS::ImageBuilder::Image` | `DeletionSettings` (`ExecutionRole`) | The AMIs, snapshots and container images the build made stay |
+
+An `AWS::GameLift::GameServerGroup` is always deleted by cdkd's own GameLift
+call, which sends a declared `DeleteOption`: `RETAIN` keeps the group's Auto
+Scaling group and `FORCE_DELETE` deletes it with game servers still active.
+Without one, GameLift's `SAFE_DELETE` runs and removes the Auto Scaling group.
 
 An Aurora cluster in a global cluster whose record holds an unresolved
 `GlobalClusterIdentifier` and declares `DeleteAutomatedBackups: false` is

@@ -139,10 +139,6 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
       declared: [{ ForceDelete: true }, { ForceDelete: 'true' }],
       undeclared: [{ ForceDelete: false }],
     },
-    'AWS::GameLift::GameServerGroup DeleteOption': {
-      declared: [{ DeleteOption: 'RETAIN' }, { DeleteOption: 'FORCE_DELETE' }],
-      undeclared: [{ DeleteOption: 'SAFE_DELETE' }],
-    },
     'AWS::WorkspacesInstances::VolumeAssociation DisassociateMode': {
       declared: [{ DisassociateMode: 'FORCE' }],
       undeclared: [{ DisassociateMode: 'NO_FORCE' }],
