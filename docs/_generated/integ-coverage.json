@@ -7188,6 +7188,7 @@
           "literal"
         ],
         "eventbridge-archive": [
+          "l1",
           "literal"
         ]
       }
