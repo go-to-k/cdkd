@@ -812,6 +812,20 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
       );
     });
 
+    it('a rollback replay keeping a replication its forward record lacks records none', async () => {
+      arm({ replicatingTo: 'us-west-2', encrypted: true });
+      const result = await update(KEYLESS, BASE, { replayingState: true });
+      expect(replicationCalls()).toEqual([]);
+      expect(result.effectiveProperties).toBeDefined();
+      for (const key of [
+        'AutomaticBackupReplicationRegion',
+        'AutomaticBackupReplicationKmsKeyId',
+        'AutomaticBackupReplicationRetentionPeriod',
+      ]) {
+        expect(result.effectiveProperties).not.toHaveProperty(key);
+      }
+    });
+
     it('a rollback replay on an unencrypted instance restarts it without warning', async () => {
       arm({ replicatingTo: 'us-west-2' });
       const result = await update(KEYLESS, REPLICATED, { replayingState: true });
