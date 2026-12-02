@@ -218,6 +218,20 @@ describe('EventInvokeConfig: a removed field keeps its live value (#7538)', () =
       expect(warn).toHaveBeenCalledTimes(1);
     });
 
+    it('never sends a redacted destination from the snapshot', async () => {
+      const restored = without(FULL, 'DestinationConfig');
+      await provider().update('Cfg', 'my-fn|$LATEST', EIC, restored, FULL, {
+        replayingState: true,
+        restoredObservedProperties: {
+          ...FULL,
+          DestinationConfig: { OnFailure: { Destination: '{{resolve:ssm:/d}}' } },
+        },
+      });
+      expect(sent().some((c) => c.name === 'PutFunctionEventInvokeConfigCommand')).toBe(false);
+      expect(JSON.stringify(sent())).not.toContain('resolve:');
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
     it('names the unusable field, not the restored one, when another field blocks the whole write', async () => {
       await provider().update('Cfg', 'my-fn|$LATEST', EIC, without(restoredRecord, 'DestinationConfig'), FULL, {
         replayingState: true,
@@ -377,5 +391,7 @@ describe('EventSourceMapping: a removed KmsKeyArn keeps the live key (#7538)', (
   it('sends nothing on a drift revert, which is no rollback', async () => {
     await run({ desiredFromAwsReadback: true });
     expect('KMSKeyArn' in updateInput()).toBe(false);
+    // No rollback arm ran: it would warn here, with no snapshot to read.
+    expect(warn).not.toHaveBeenCalled();
   });
 });

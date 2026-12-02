@@ -1046,12 +1046,8 @@ describe('LambdaEventInvokeConfigProvider masked log sinks (issue #2177)', () =>
     const physicalId = `${ROTATED}|$LATEST`;
     const raw = awsAuthored('ResourceConflictException', `Conflict on ${ROTATED}`);
     fakeLambda({
-      // go-to-k/cdkd#7538: an update writes through the merging Update, and
-      // its not-found falls back to Put, which a missing function refuses too.
+      // go-to-k/cdkd#7538: an update writes through the merging Update.
       UpdateFunctionEventInvokeConfigCommand: () => {
-        throw raw;
-      },
-      PutFunctionEventInvokeConfigCommand: () => {
         throw raw;
       },
     });

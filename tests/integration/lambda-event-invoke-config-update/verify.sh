@@ -405,6 +405,13 @@ fi
 DEPLOY_2R_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${DEPLOY_2R_LOG}")"
 rm -f "${DEPLOY_2R_LOG}"
 DEPLOY_2R_LOG=""
+# The values first: a revert that restores nothing still fails here, naming
+# the field, before the write count below.
+MAXAGE_2R="$(eic_field 'MaximumEventAgeInSeconds')"
+RETRIES_2R="$(eic_field 'MaximumRetryAttempts')"
+[ "${MAXAGE_2R}" = "180" ] || { echo "FAIL: #7538 2r: MaxAge is '${MAXAGE_2R}' after the rollback, expected 180 put back" >&2; exit 1; }
+[ "${RETRIES_2R}" = "0" ] || { echo "FAIL: #7538 2r: Retries is '${RETRIES_2R}' after the rollback, expected 0" >&2; exit 1; }
+assert_dlq_kept 2r
 N_2R="$(grep -cF "Successfully updated Lambda EventInvokeConfig ${EIC_LOGICAL}" <<<"${DEPLOY_2R_PLAIN}" || true)"
 [ "${N_2R}" -ge 2 ] ||
   { printf '%s\n' "${DEPLOY_2R_PLAIN}" | tail -30 >&2; echo "FAIL: #7538 2r: expected the forward and the rollback write of the config, saw ${N_2R}" >&2; exit 1; }
@@ -417,11 +424,6 @@ if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed|recorded no 
   echo "FAIL: #7538 2r: the rollback failed or did not restore from the observed snapshot" >&2
   exit 1
 fi
-MAXAGE_2R="$(eic_field 'MaximumEventAgeInSeconds')"
-RETRIES_2R="$(eic_field 'MaximumRetryAttempts')"
-[ "${MAXAGE_2R}" = "180" ] || { echo "FAIL: #7538 2r: MaxAge is '${MAXAGE_2R}' after the rollback, expected 180 put back" >&2; exit 1; }
-[ "${RETRIES_2R}" = "0" ] || { echo "FAIL: #7538 2r: Retries is '${RETRIES_2R}' after the rollback, expected 0" >&2; exit 1; }
-assert_dlq_kept 2r
 echo "    OK: the rollback put back MaxAge 180 and the DLQ from the observed snapshot"
 
 # --- Phase 3: destroy --------------------------------------------------
