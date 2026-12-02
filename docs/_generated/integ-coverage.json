@@ -7701,7 +7701,8 @@
         "import-attributes",
         "import-auto-mode",
         "replaced-delete-failed-rollback",
-        "secret-derived-immutable-names"
+        "secret-derived-immutable-names",
+        "unrecognized-key-autoroute"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types": [
@@ -7761,6 +7762,10 @@
           "literal"
         ],
         "secret-derived-immutable-names": [
+          "l1",
+          "literal"
+        ],
+        "unrecognized-key-autoroute": [
           "l1",
           "literal"
         ]

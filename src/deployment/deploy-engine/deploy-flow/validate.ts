@@ -2,12 +2,13 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
 
 /**
  * Steps 3 to 4 of a deploy: type and property validation, then the dependency
  * graph (moved from `deploy-flow.ts`).
  */
-export function validateAndBuildGraph(
+export async function validateAndBuildGraph(
   engine: DeployEngine,
   {
     currentState,
@@ -16,10 +17,10 @@ export function validateAndBuildGraph(
     currentState: StackState;
     effectiveTemplate: CloudFormationTemplate;
   }
-): {
+): Promise<{
   dag: ReturnType<DeployEngine['dagBuilder']['buildGraph']>;
   executionLevels: string[][];
-} {
+}> {
   // 3. Validate resource types (before deployment starts)
   // Skip metadata resources as they don't actually deploy
   const resourceTypes = new Set(
@@ -65,6 +66,15 @@ export function validateAndBuildGraph(
   // before this step (the update paths read the same field): the top-level
   // `required` check decides an `Fn::If` that may select `AWS::NoValue` with
   // them (#7571).
+  //
+  // A property the type does not have is refused FIRST (#7573): the routing
+  // report below would otherwise announce a Cloud Control route for it. Its
+  // only AWS call (DescribeType) is made for a type with such a key.
+  await validateUndeclaredProperties(
+    resourcesForPropertyCheck,
+    engine.noEchoRun.noEchoConditions,
+    engine.providerRegistry.getAllowedUnsupportedProperties?.() ?? new Set()
+  );
   engine.providerRegistry.validateResourceProperties(
     resourcesForPropertyCheck,
     engine.noEchoRun.noEchoConditions

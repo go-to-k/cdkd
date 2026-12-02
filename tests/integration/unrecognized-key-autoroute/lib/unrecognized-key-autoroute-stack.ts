@@ -1,31 +1,35 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sns from 'aws-cdk-lib/aws-sns';
 
 /**
- * A top-level template key absent from cdkd's committed CFn schema snapshot
- * routes the resource through Cloud Control, which REJECTS a key the registry
- * schema does not know -- as CloudFormation does -- instead of the SDK route
- * dropping it while the deploy reports success (issue
- * [3713](https://github.com/go-to-k/cdkd/issues/3713)).
+ * A top-level template key the type does not have is REFUSED before anything
+ * is written, as CloudFormation refuses it at change-set creation (issue
+ * [7573](https://github.com/go-to-k/cdkd/issues/7573)). Before 7573 such a key
+ * routed the resource through Cloud Control, which rejected it mid-deploy
+ * (issue [3713](https://github.com/go-to-k/cdkd/issues/3713)); a key the SDK
+ * provider writes anyway (`AWS::IAM::ManagedPolicy` `Tags`) was applied.
  *
- * covers: AWS::SNS::Topic
+ * covers: AWS::SNS::Topic, AWS::IAM::ManagedPolicy
  *
  * WHY `AWS::SNS::Topic`. It has an SDK provider (a fresh deploy records
- * `provisionedBy: 'sdk'`), its Cloud Control route is available
- * (`ccRouteUnavailable: false`), its physical id is the TopicArn on BOTH
- * layers (so a Cloud Control UPDATE against an SDK-minted id is well formed),
- * it has a read-only attribute (`TopicArn`) for the exclusion arm, and it is
- * free and instant.
+ * `provisionedBy: 'sdk'`), CloudFormation was measured to refuse an undeclared
+ * key on it, it has a read-only attribute (`TopicArn`) that must stay
+ * accepted, and it is free and instant. `AWS::IAM::ManagedPolicy` `Tags` is
+ * the key an SDK provider WRITES although the type lacks it, which
+ * `--prefer-sdk-route` cannot exempt.
  *
  * `CdkdIntegUnknownKey` is a deliberate typo: no schema will ever carry it, so
  * the premise cannot rot the way a "not yet published" property would.
  *
  * Mode tokens in `CDKD_TEST_UPDATE` (comma-separated, cumulative -- every later
- * phase carries every earlier token, so nothing that exists is ever dropped):
+ * phase carries every earlier token, so nothing that exists is ever dropped;
+ * `mptags` is the exception: its policy is refused, never created):
  *   (none)   -- base: DisplayName v1, recognized properties only.
  *   typo     -- PLUS `CdkdIntegUnknownKey: v1` and DisplayName v2.
- *   display3 -- DisplayName v3; the key is unchanged. ZERO-REGRESSION arm.
+ *   mptags   -- PLUS a managed policy declaring `Tags` (never created).
+ *   display3 -- DisplayName v3; the key is unchanged.
  *   readonly -- PLUS a `TopicArn` override (the topic's own ARN) and
  *               DisplayName v4.
  *   fresh    -- PLUS a SECOND topic carrying the typo key from creation.
@@ -68,8 +72,20 @@ export class UnrecognizedKeyAutorouteStack extends cdk.Stack {
       );
     }
 
+    if (updateMode.includes('mptags')) {
+      // Never created: the pre-flight refuses `Tags`, which the type lacks.
+      const policy = new iam.CfnManagedPolicy(this, 'TaggedPolicy', {
+        managedPolicyName: `${this.stackName}-tagged`,
+        policyDocument: {
+          Version: '2012-10-17',
+          Statement: [{ Effect: 'Allow', Action: 'sns:GetTopicAttributes', Resource: topic.ref }],
+        },
+      });
+      policy.addPropertyOverride('Tags', [{ Key: 'cdkd-integ', Value: '7573' }]);
+    }
+
     if (updateMode.includes('fresh')) {
-      // Never created: its CREATE is routed via Cloud Control and rejected.
+      // Never created: the pre-flight refuses the typo key.
       const fresh = new sns.CfnTopic(this, 'FreshTopic', {
         topicName: `${this.stackName}-fresh`,
         displayName: 'cdkd-integ-fresh',

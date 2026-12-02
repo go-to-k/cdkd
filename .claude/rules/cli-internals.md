@@ -109,15 +109,15 @@ new unguarded copy cannot be written.
 - **`--allow-unsupported-types <types>`** (deploy + destroy) — cdkd rejects Tier
   3 (`ProvisioningType: NON_PROVISIONABLE`) types in a pre-flight, from the
   generated `src/provisioning/unsupported-types.generated.ts`. The flag is
-  comma-separated, repeatable and PER TYPE; listed types join `ProviderRegistry.allowedUnsupportedTypes` and are routed through
-  Cloud Control optimistically. It exists for a cached-Tier-3 type AWS has since
-  made provisionable. Destroy threads it through
-  `DestroyRunnerContext.allowUnsupportedTypes`, so a stack deployed with the flag
+  comma-separated, repeatable, PER TYPE; listed types join `ProviderRegistry.allowedUnsupportedTypes` and are routed through
+  Cloud Control optimistically (for a cached-Tier-3 type AWS has since made
+  provisionable). Destroy threads it through
+  `DestroyRunnerContext.allowUnsupportedTypes`, so a stack deployed with it
   stays destroyable.
 - **`--allow-unsupported-properties <entries>`** (deploy only) — the
   property-level analogue over the generated
   `src/provisioning/property-coverage.generated.ts`. An SDK-unwired property
-  ([#614](https://github.com/go-to-k/cdkd/issues/614)) REPORTS rather than rejects and auto-routes that resource through Cloud
+  (#614) REPORTS rather than rejects and auto-routes that resource through Cloud
   Control; each `<ResourceType>:<PropertyName>` token opts back INTO the drop,
   keeping it on the SDK route — and the property is then not written to
   the STATE record either, so removing the flag lets the auto-route deliver it
@@ -126,4 +126,5 @@ new unguarded copy cannot be written.
   is a no-op for a Tier 2 / Custom / unknown type. A property absent from the CFn
   schema snapshot routes like a drop unless read-only, on a type with no CC
   route, or held unchanged by the record
-  ([design](../../docs/design/3713-route-unrecognized-properties.md)).
+  ([design](../../docs/design/3713-route-unrecognized-properties.md)), unless
+  `undeclared-properties.ts` refuses it first (#7573).

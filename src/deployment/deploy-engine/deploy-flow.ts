@@ -553,7 +553,7 @@ export async function doDeployWithPrefetch(
       Object.keys(orphanPlan.adopted).length > 0 ||
       (currentState.orphans ?? []).length !== orphanCountBeforeAdoption;
 
-    const { dag, executionLevels } = validateAndBuildGraph(engine, {
+    const { dag, executionLevels } = await validateAndBuildGraph(engine, {
       currentState,
       effectiveTemplate,
     });

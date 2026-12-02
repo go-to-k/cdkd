@@ -8279,6 +8279,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
         'deduplicate what is printed',
     ],
     [
+      'src/provisioning/undeclared-properties.ts',
+      1,
+      '`${resourceType}:${key}` membership in the --prefer-sdk-route set, the ' +
+        'same lookup property-coverage.ts makes (go-to-k/cdkd#7573): it decides ' +
+        'whether a key is refused, never a key anything is stored or served under',
+    ],
+    [
       'src/provisioning/property-coverage.ts',
       4,
       '`${resourceType}:${property}` membership in the ' +
