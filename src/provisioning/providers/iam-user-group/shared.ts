@@ -240,7 +240,8 @@ export function iamPathOf(value: unknown): string {
 export function declaredIamPathMove(previous: unknown, desired: unknown): string | undefined {
   if (desired == null) return undefined;
   const next = iamPathOf(desired);
-  if (previous != null && typeof previous === typeof desired && iamPathOf(previous) === next) {
+  // An absent recorded side differs in type, so it always counts as a move.
+  if (typeof previous === typeof desired && iamPathOf(previous) === next) {
     return undefined;
   }
   return next;
