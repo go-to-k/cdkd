@@ -42,6 +42,8 @@
   STS/EC2/S3: on a token or caller-credential refusal run `aws cloudcontrol
   list-resources --type-name AWS::EC2::PlacementGroup --region us-east-1`
   first, and relay or fix on no cause (a lane's or yours) unprobed (#7132 run).
+  A lane brief that calls AWS carries that probe before EACH phase, and a stop
+  on "security token invalid" (#7538 run: an A/B lane burned phases first).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint
   at the reset time**, scheduled when the limit is ANNOUNCED.
 - **Qualify every published issue/PR reference as `owner/repo#N`** — a bare `#N`
