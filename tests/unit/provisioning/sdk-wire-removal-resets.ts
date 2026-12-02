@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 406;
+export const MAX_UNMEASURED = 373;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -443,20 +443,20 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Targets: UNMEASURED,
   },
   'AWS::Events::Archive': {
-    Description: UNMEASURED,
-    EventPattern: UNMEASURED,
-    KmsKeyIdentifier: UNMEASURED,
+    Description: '#7538',
+    EventPattern: '#7538',
+    KmsKeyIdentifier: '#7538',
   },
   'AWS::Events::EventBus': {
-    DeadLetterConfig: UNMEASURED,
-    Description: UNMEASURED,
-    KmsKeyIdentifier: UNMEASURED,
-    LogConfig: UNMEASURED,
-    Tags: UNMEASURED,
+    DeadLetterConfig: '#7538',
+    Description: '#7538',
+    KmsKeyIdentifier: '#7538',
+    LogConfig: '#7538',
+    Tags: '#7538',
   },
   'AWS::Events::Rule': {
-    Tags: UNMEASURED,
-    Targets: UNMEASURED,
+    Tags: '#7538',
+    Targets: '#7538',
   },
   'AWS::FSx::FileSystem': {
     Tags: UNMEASURED,
@@ -755,47 +755,47 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::SNS::Subscription': {
-    DeliveryPolicy: UNMEASURED,
-    FilterPolicy: UNMEASURED,
-    FilterPolicyScope: UNMEASURED,
-    RawMessageDelivery: UNMEASURED,
-    RedrivePolicy: UNMEASURED,
+    DeliveryPolicy: '#7538',
+    FilterPolicy: '#7538',
+    FilterPolicyScope: '#7538',
+    RawMessageDelivery: '#7538',
+    RedrivePolicy: '#7538',
     ReplayPolicy: UNMEASURED,
-    SubscriptionRoleArn: UNMEASURED,
+    SubscriptionRoleArn: '#7538',
   },
   'AWS::SNS::Topic': {
-    ArchivePolicy: UNMEASURED,
-    ContentBasedDeduplication: UNMEASURED,
+    ArchivePolicy: '#7538',
+    ContentBasedDeduplication: '#7538',
     DataProtectionPolicy: UNMEASURED,
-    DeliveryStatusLogging: UNMEASURED,
-    DisplayName: UNMEASURED,
-    FifoThroughputScope: UNMEASURED,
-    KmsMasterKeyId: UNMEASURED,
-    MaximumMessageSize: UNMEASURED,
-    SignatureVersion: UNMEASURED,
-    Subscription: UNMEASURED,
-    Tags: UNMEASURED,
-    TracingConfig: UNMEASURED,
+    DeliveryStatusLogging: '#7538',
+    DisplayName: '#7538',
+    FifoThroughputScope: '#7538',
+    KmsMasterKeyId: '#7538',
+    MaximumMessageSize: '#7538',
+    SignatureVersion: '#7538',
+    Subscription: '#7538',
+    Tags: '#7538',
+    TracingConfig: '#7538',
   },
   'AWS::SQS::Queue': {
     ContentBasedDeduplication: '#5004',
     DelaySeconds: '#5004',
-    KmsDataKeyReusePeriodSeconds: UNMEASURED,
+    KmsDataKeyReusePeriodSeconds: '#7538',
     KmsMasterKeyId: '#5004',
     MaximumMessageSize: '#5004',
     MessageRetentionPeriod: '#5004',
     ReceiveMessageWaitTimeSeconds: '#5004',
     RedriveAllowPolicy: '#5004',
     RedrivePolicy: '#5004',
-    Tags: UNMEASURED,
+    Tags: '#7538',
     VisibilityTimeout: '#5004',
   },
   'AWS::SSM::Parameter': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::SecretsManager::Secret': {
-    ReplicaRegions: UNMEASURED,
-    Tags: UNMEASURED,
+    ReplicaRegions: '#7538',
+    Tags: '#7538',
   },
   'AWS::ServiceDiscovery::HttpNamespace': {
     Description: '#1160',
@@ -818,7 +818,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::StepFunctions::StateMachine': {
     EncryptionConfiguration: UNMEASURED,
     LoggingConfiguration: UNMEASURED,
-    Tags: UNMEASURED,
+    Tags: '#7538',
     TracingConfiguration: UNMEASURED,
   },
   'AWS::WAFv2::WebACL': {
