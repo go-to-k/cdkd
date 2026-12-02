@@ -87,7 +87,7 @@
    Properties: NoRefusal (every replayed op succeeds in cdkd's order) and
    Restored (the stack ends in its pre-deploy state).
 
-   FOUND (open on main; each is a `Skip` name, left out of the CI configs and
+   FOUND (#7556, open on main; each is a `Skip` name, left out of the CI configs and
    kept violating in its own config, F1.cfg .. F5.cfg):
      F1  plan.ts:205-209 excludes only renamed reversals from a delete-first
          op's dependencies, so #6423's move takes it past the create-first
