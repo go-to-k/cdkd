@@ -294,6 +294,7 @@ gates:
       - "src/provisioning/providers/kinesis/update.ts"
       - "src/provisioning/providers/s3-bucket/accelerate-restore.ts"
       - "src/provisioning/providers/s3-bucket/apply-diffs.ts"
+      - "src/provisioning/providers/stepfunctions/removal-restore.ts"
       - "src/state/create-token-ledger.ts"
       - "src/state/lock-manager.ts"
       - "src/state/lock-manager/**"
