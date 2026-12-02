@@ -329,7 +329,7 @@ lambda-durable-replacement	2026-11-29T12:36:12Z	PASS	152	verify.sh	rc ok, orph c
 lambda-env-removal	2026-11-29T12:55:43Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-documentdb	2026-11-29T09:42:10Z	PASS	1011	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-esm-self-managed-kafka	2026-11-29T19:27:35Z	PASS	183	verify.sh	rc ok, orph clean, own state bucket, ESM none left
-lambda-event-invoke-config-update	2026-11-29T11:43:23Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
+lambda-event-invoke-config-update	2026-12-02T05:09:11Z	PASS	205	verify.sh	rc ok, orph clean
 lambda-fix-forward-orphan	2026-11-29T14:00:33Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-layer-version-update	2026-11-30T08:33:54Z	PASS	350	verify.sh	rc ok, orph clean; #7362 phase 1.6 revert refusal
 lambda-log-retention	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -579,7 +579,7 @@ sns-subscription-filter	2026-11-30T06:58:07Z	PASS	421	verify.sh	rc ok, orph clea
 sns-subscription-update	2026-12-02T02:51:49Z	PASS	181	verify.sh	rc ok, orph clean; DeliveryPolicy set/removed in place (#7538)
 sns-topic-attr-removal	2026-11-29T12:42:46Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 sqs-cloudwatch	2026-11-29T12:58:27Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
-sqs-esm-max-concurrency	2026-11-29T12:48:48Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
+sqs-esm-max-concurrency	2026-12-02T05:09:11Z	PASS	185	verify.sh	rc ok, orph clean; KMS keys PendingDeletion
 sqs-fifo-unnamed	2026-11-29T12:56:49Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 ssm-document-replace	2026-11-29T11:24:00Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 ssm-generated-name-grant	2026-11-29T14:35:17Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
