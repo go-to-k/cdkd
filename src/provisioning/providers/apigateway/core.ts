@@ -43,6 +43,7 @@ import {
 } from '../../../utils/apigateway-pacing.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { REST_API_ID_ADDRESSED_TYPES, stageSinks } from './shared.js';
+import { keepModeOf } from './removal-restore.js';
 
 /**
  * The client `CreateAuthorizer` and `CreateDeployment` go through: SDK
@@ -181,8 +182,9 @@ export async function create(
 
 /**
  * Update a resource. `context` is read for its masker (issue #2177; see
- * `create()`) and, on the Account arm, for `removedProperties` via
- * `withRemovalDefaults` (issue #1160).
+ * `create()`), on the Account arm for `removedProperties` via
+ * `withRemovalDefaults` (issue #1160), and on the Authorizer / Stage arms
+ * for the rollback revert's snapshot (`keepModeOf`, go-to-k/cdkd#7538).
  */
 export async function update(
   this: ApiGatewayProvider,
@@ -211,7 +213,8 @@ export async function update(
         resourceType,
         properties,
         previousProperties,
-        log
+        log,
+        keepModeOf(context, log.warn)
       );
     case 'AWS::ApiGateway::Resource':
       return this.updateResource(
@@ -232,7 +235,7 @@ export async function update(
         previousProperties,
         log
       );
-    case 'AWS::ApiGateway::Stage':
+    case 'AWS::ApiGateway::Stage': {
       // The recorded name is the physical id. Either side's `StageName`
       // being secret-derived makes it a needle. The desired side covers the
       // threaded callers (a rotated secret resolves to a NEW plaintext the
@@ -240,17 +243,20 @@ export async function update(
       // side is a backstop for a caller whose masker does not know the
       // desired name while state recorded the name as a `{{resolve:`
       // reference or `***`; it can only over-mask.
+      const sinks = stageSinks(this.logger, context, [
+        [properties['StageName'], physicalId],
+        [previousProperties['StageName'], physicalId],
+      ]);
       return this.updateStage(
         logicalId,
         physicalId,
         resourceType,
         properties,
         previousProperties,
-        stageSinks(this.logger, context, [
-          [properties['StageName'], physicalId],
-          [previousProperties['StageName'], physicalId],
-        ])
+        sinks,
+        keepModeOf(context, sinks.warn)
       );
+    }
     case 'AWS::ApiGateway::Method':
       return this.updateMethod(
         logicalId,

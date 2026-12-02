@@ -807,19 +807,30 @@ describe('ApiGatewayProvider read-update round-trip', () => {
     expect(patches).toContainEqual({ op: 'replace', path: '/authType', value: 'custom' });
   });
 
-  it('Authorizer update() AuthType removal (prev set, new absent) emits clear-patch via empty string', async () => {
-    // Existing primitiveFields loop: `newVal !== undefined ? stringifyValue(newVal) : ''`,
-    // so removal hits the empty-string branch — locking that load-bearing
-    // clear-patch semantic (drift --revert needs to push an empty string
-    // back to AWS to actually clear a console-side change).
-    mockSend.mockResolvedValueOnce({});
-
+  it('Authorizer update() AuthType removal from a template sends nothing (CloudFormation keeps it, #7538)', async () => {
     await provider.update(
       'AuthLogical',
       'auth-1',
       'AWS::ApiGateway::Authorizer',
       { RestApiId: 'api-1', Name: 'Auth', Type: 'REQUEST' /* AuthType removed */ },
       { RestApiId: 'api-1', Name: 'Auth', Type: 'REQUEST', AuthType: 'custom' }
+    );
+
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('Authorizer update() drift --revert of an absent AuthType still clears it via empty string', async () => {
+    // The readback bag's absent key is AWS holding none: `drift --revert`
+    // must push the empty string back to clear a console-side change.
+    mockSend.mockResolvedValueOnce({});
+
+    await provider.update(
+      'AuthLogical',
+      'auth-1',
+      'AWS::ApiGateway::Authorizer',
+      { RestApiId: 'api-1', Name: 'Auth', Type: 'REQUEST' },
+      { RestApiId: 'api-1', Name: 'Auth', Type: 'REQUEST', AuthType: 'custom' },
+      { desiredFromAwsReadback: true }
     );
 
     const call = mockSend.mock.calls[0]?.[0] as UpdateAuthorizerCommand;

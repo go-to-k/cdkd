@@ -1314,6 +1314,12 @@ describe('ApiGatewayProvider', () => {
 
     describe('SDK-unwired property backfill (issue #609)', () => {
       const base = { RestApiId: 'api-id', StageName: 'prod', DeploymentId: 'deploy-123' };
+      /** The patch operations of every UpdateStage sent so far. */
+      const updateStageCalls = (): unknown[] =>
+        mockSend.mock.calls
+          .map((call) => call[0])
+          .filter((command) => command.constructor.name === 'UpdateStageCommand')
+          .map((command) => command.input.patchOperations);
 
       it('creates a stage with all six properties: four ride CreateStage, AccessLogSetting + ClientCertificateId ride ONE merged post-create UpdateStage', async () => {
         mockSend.mockResolvedValueOnce({}); // CreateStage
@@ -1566,27 +1572,23 @@ describe('ApiGatewayProvider', () => {
         ]);
       });
 
-      it('removes the whole /accessLogSettings block when AccessLogSetting is dropped (#1160 clear-on-removal)', async () => {
+      it('keeps access logging when AccessLogSetting is dropped from the template, as CloudFormation does (#7538)', async () => {
+        const previous = {
+          ...base,
+          AccessLogSetting: { DestinationArn: 'arn:log', Format: '$context.requestId' },
+        };
+        await provider.update('MyStage', 'prod', resourceType, { ...base }, previous);
+        expect(updateStageCalls()).toEqual([]);
+
+        // A drift --revert's readback bag: absent means AWS holds none.
         mockSend.mockResolvedValueOnce({});
-
-        await provider.update(
-          'MyStage',
-          'prod',
-          resourceType,
-          { ...base },
-          {
-            ...base,
-            AccessLogSetting: { DestinationArn: 'arn:log', Format: '$context.requestId' },
-          }
-        );
-
-        const command = mockSend.mock.calls[0][0];
-        expect(command.input.patchOperations).toEqual([
-          { op: 'remove', path: '/accessLogSettings' },
-        ]);
+        await provider.update('MyStage', 'prod', resourceType, { ...base }, previous, {
+          desiredFromAwsReadback: true,
+        });
+        expect(updateStageCalls()).toEqual([[{ op: 'remove', path: '/accessLogSettings' }]]);
       });
 
-      it('patches /cacheClusterEnabled with string booleans in BOTH polarities, and removal patches the CFn default false', async () => {
+      it('patches /cacheClusterEnabled with string booleans in BOTH polarities, and removal keeps the cluster (#7538)', async () => {
         // add: absent -> true
         mockSend.mockResolvedValueOnce({});
         await provider.update('MyStage', 'prod', resourceType, {
@@ -1607,16 +1609,13 @@ describe('ApiGatewayProvider', () => {
           { op: 'replace', path: '/cacheClusterEnabled', value: 'false' },
         ]);
 
-        // removal: true -> absent patches 'false' (must NOT silently keep the
-        // live cache cluster)
-        mockSend.mockResolvedValueOnce({});
+        // removal: true -> absent keeps the live cache cluster, as
+        // CloudFormation does (#7538): no UpdateStage.
         await provider.update('MyStage', 'prod', resourceType, { ...base }, {
           ...base,
           CacheClusterEnabled: true,
         });
-        expect(mockSend.mock.calls[2][0].input.patchOperations).toEqual([
-          { op: 'replace', path: '/cacheClusterEnabled', value: 'false' },
-        ]);
+        expect(updateStageCalls()).toHaveLength(2);
       });
 
       it('clears a sub-field dropped while the AccessLogSetting block remains with an empty-string replace (not the string "undefined")', async () => {
@@ -1705,7 +1704,7 @@ describe('ApiGatewayProvider', () => {
         expect(mockSend).not.toHaveBeenCalled();
       });
 
-      it('patches /clientCertificateId on add/change and clears it with an empty-string replace on removal (#1160)', async () => {
+      it('patches /clientCertificateId on add/change, and keeps it attached on removal (#7538)', async () => {
         mockSend.mockResolvedValueOnce({});
         await provider.update('MyStage', 'prod', resourceType, {
           ...base,
@@ -1715,17 +1714,24 @@ describe('ApiGatewayProvider', () => {
           { op: 'replace', path: '/clientCertificateId', value: 'cert-456' },
         ]);
 
-        mockSend.mockResolvedValueOnce({});
         await provider.update('MyStage', 'prod', resourceType, { ...base }, {
           ...base,
           ClientCertificateId: 'cert-123',
         });
-        expect(mockSend.mock.calls[1][0].input.patchOperations).toEqual([
+        expect(updateStageCalls()).toHaveLength(1);
+
+        // An explicit '' still detaches it.
+        mockSend.mockResolvedValueOnce({});
+        await provider.update('MyStage', 'prod', resourceType, {
+          ...base,
+          ClientCertificateId: '',
+        }, { ...base, ClientCertificateId: 'cert-123' });
+        expect(updateStageCalls()[1]).toEqual([
           { op: 'replace', path: '/clientCertificateId', value: '' },
         ]);
       });
 
-      it('patches /documentationVersion on add/change and clears it with an empty-string replace on removal (#1160)', async () => {
+      it('patches /documentationVersion on add/change, and keeps it on removal (#7538)', async () => {
         mockSend.mockResolvedValueOnce({});
         await provider.update('MyStage', 'prod', resourceType, {
           ...base,
@@ -1735,14 +1741,11 @@ describe('ApiGatewayProvider', () => {
           { op: 'replace', path: '/documentationVersion', value: 'v2' },
         ]);
 
-        mockSend.mockResolvedValueOnce({});
         await provider.update('MyStage', 'prod', resourceType, { ...base }, {
           ...base,
           DocumentationVersion: 'v1',
         });
-        expect(mockSend.mock.calls[1][0].input.patchOperations).toEqual([
-          { op: 'replace', path: '/documentationVersion', value: '' },
-        ]);
+        expect(updateStageCalls()).toHaveLength(1);
       });
 
       it('adds CanarySetting on update via /canarySettings/* field ops, string-boolean TRUE polarity pinned', async () => {
@@ -1862,24 +1865,19 @@ describe('ApiGatewayProvider', () => {
         ]);
       });
 
-      it('removes the whole /canarySettings block when CanarySetting is dropped (#1160 clear-on-removal)', async () => {
+      it('keeps the canary when CanarySetting is dropped from the template, as CloudFormation does (#7538)', async () => {
+        const previous = {
+          ...base,
+          CanarySetting: { PercentTraffic: 25, DeploymentId: 'deploy-canary' },
+        };
+        await provider.update('MyStage', 'prod', resourceType, { ...base }, previous);
+        expect(updateStageCalls()).toEqual([]);
+
         mockSend.mockResolvedValueOnce({});
-
-        await provider.update(
-          'MyStage',
-          'prod',
-          resourceType,
-          { ...base },
-          {
-            ...base,
-            CanarySetting: { PercentTraffic: 25, DeploymentId: 'deploy-canary' },
-          }
-        );
-
-        const command = mockSend.mock.calls[0][0];
-        expect(command.input.patchOperations).toEqual([
-          { op: 'remove', path: '/canarySettings' },
-        ]);
+        await provider.update('MyStage', 'prod', resourceType, { ...base }, previous, {
+          desiredFromAwsReadback: true,
+        });
+        expect(updateStageCalls()).toEqual([[{ op: 'remove', path: '/canarySettings' }]]);
       });
 
       it('emits no UpdateStage call when all six backfilled properties are unchanged', async () => {

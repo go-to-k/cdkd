@@ -22,12 +22,16 @@ import type { Construct } from 'constructs';
  * - Phase 1: AccessLogSetting (post-create UpdateStage patch delivery),
  *   CanarySetting (PercentTraffic + DeploymentId + StageVariableOverrides +
  *   UseStageCache), ClientCertificateId (post-create patch).
- * - Phase 2 (CDKD_TEST_UPDATE=true): AccessLogSetting REMOVED (whole-block
- *   `remove /accessLogSettings`), ClientCertificateId REMOVED (scalar clear
- *   `replace /clientCertificateId ''`), CanarySetting kept with
- *   PercentTraffic changed 10 -> 25 and the StageVariableOverrides key
- *   dropped (per-key `remove /canarySettings/stageVariableOverrides/flag`)
- *   — the #1160 absent-field-removal semantics, live.
+ * - Phase 1 also sets TracingEnabled and Description.
+ * - Phase 2 (CDKD_TEST_UPDATE=true): AccessLogSetting, ClientCertificateId,
+ *   TracingEnabled and Description REMOVED. CloudFormation keeps all four
+ *   (go-to-k/cdkd#7538, real A/B), so cdkd sends nothing for them. The
+ *   companion change: CanarySetting kept with PercentTraffic 10 -> 25 and
+ *   the StageVariableOverrides key dropped (per-key
+ *   `remove /canarySettings/stageVariableOverrides/flag`).
+ * - Phase 2c (CDKD_TEST_REMOVAL=true, with CDKD_TEST_UPDATE): CanarySetting
+ *   REMOVED as a whole, which CloudFormation keeps too (#7538); the
+ *   companion change moves the `flag` stage variable main -> removal.
  *
  * CacheClusterEnabled / CacheClusterSize are NOT exercised live: a stage
  * cache cluster takes ~20-30 minutes to provision and bills per hour; the
@@ -43,6 +47,7 @@ export class ApigwStagePropsStack extends cdk.Stack {
     super(scope, id, props);
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
+    const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
 
     const api = new apigateway.CfnRestApi(this, 'Api', {
       name: 'cdkd-stage-props-api',
@@ -106,17 +111,21 @@ export class ApigwStagePropsStack extends cdk.Stack {
       restApiId: api.ref,
       stageName: 'live',
       deploymentId: deployment.ref,
-      variables: { flag: 'main' },
+      variables: { flag: isRemoval ? 'removal' : 'main' },
       // go-to-k/cdkd#6696: a declared tag, so verify.sh can change it out of
       // band and expect Tags drift (an undeclared, empty-captured key is not
       // compared by design).
       tags: [{ key: 'cdkdIntegStage', value: 'original' }],
-      canarySetting: {
-        percentTraffic: isUpdate ? 25 : 10,
-        deploymentId: deployment.ref,
-        useStageCache: false,
-        ...(isUpdate ? {} : { stageVariableOverrides: { flag: 'canary' } }),
-      },
+      ...(isRemoval
+        ? {}
+        : {
+            canarySetting: {
+              percentTraffic: isUpdate ? 25 : 10,
+              deploymentId: deployment.ref,
+              useStageCache: false,
+              ...(isUpdate ? {} : { stageVariableOverrides: { flag: 'canary' } }),
+            },
+          }),
       ...(isUpdate
         ? {}
         : {
@@ -125,10 +134,15 @@ export class ApigwStagePropsStack extends cdk.Stack {
               format: '{"requestId":"$context.requestId","status":"$context.status"}',
             },
             clientCertificateId: clientCert.ref,
+            tracingEnabled: true,
+            description: 'cdkd-7538-stage-description',
           }),
     });
     stage.addDependency(logGroup);
     stage.addDependency(account);
+    // #7538: the removed ClientCertificateId stays attached, so the stage
+    // must go before the certificate on destroy (no Ref orders it any more).
+    stage.addDependency(clientCert);
 
     // go-to-k/cdkd#7366: a stage WITHOUT a name, on the same deployment.
     const unnamedStage = new apigateway.CfnStage(this, 'UnnamedStage', {

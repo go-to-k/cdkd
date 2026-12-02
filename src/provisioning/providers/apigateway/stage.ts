@@ -14,6 +14,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
 import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { STAGE_KEPT_ON_REMOVAL, withKeptRemovals, type KeepMode } from './removal-restore.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import {
@@ -224,7 +225,8 @@ export async function updateStage(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  log: MaskedLogSinks
+  log: MaskedLogSinks,
+  keep: KeepMode = { kind: 'template' }
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating API Gateway Stage ${logicalId}: ${log.value(physicalId)}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
@@ -247,13 +249,28 @@ export async function updateStage(
   // variables key), so the patch op type covers both.
   const patchOperations: Array<{ op: 'replace' | 'remove'; path: string; value?: string }> = [];
 
+  // go-to-k/cdkd#7538: a removed AccessLogSetting, CacheClusterEnabled,
+  // CanarySetting, ClientCertificateId, Description, DocumentationVersion or
+  // TracingEnabled is kept, as CloudFormation keeps it (removal-restore.ts):
+  // `desired` holds the value to keep, so the diffs below send nothing for
+  // it. Their reset arms (`''`, `false`, `remove`) now run only for an
+  // explicit value, or for a rollback revert whose pre-deploy snapshot shows
+  // AWS held none.
+  const desired = withKeptRemovals(
+    STAGE_KEPT_ON_REMOVAL,
+    properties,
+    previousProperties,
+    keep,
+    `${logicalId} (${resourceType})`
+  );
+
   const deploymentId = properties['DeploymentId'] as string | undefined;
   const prevDeploymentId = previousProperties['DeploymentId'] as string | undefined;
   if (deploymentId && deploymentId !== prevDeploymentId) {
     patchOperations.push({ op: 'replace', path: '/deploymentId', value: deploymentId });
   }
 
-  const description = properties['Description'] as string | undefined;
+  const description = desired['Description'] as string | undefined;
   const prevDescription = previousProperties['Description'] as string | undefined;
   if (description !== prevDescription) {
     patchOperations.push({
@@ -265,7 +282,7 @@ export async function updateStage(
 
   // TracingEnabled — X-Ray. UpdateStage renders the boolean as a string
   // value ('true' / 'false') under the `/tracingEnabled` path.
-  const tracingEnabled = properties['TracingEnabled'] as boolean | undefined;
+  const tracingEnabled = desired['TracingEnabled'] as boolean | undefined;
   const prevTracingEnabled = previousProperties['TracingEnabled'] as boolean | undefined;
   if (tracingEnabled !== prevTracingEnabled) {
     patchOperations.push({
@@ -277,10 +294,10 @@ export async function updateStage(
 
   // CacheClusterEnabled — response cache cluster (#609 backfill). Boolean
   // renders as a string 'true' / 'false' patch value (the /tracingEnabled
-  // pattern). Removal semantics (#1160 class): the field dropped from the
-  // template patches 'false' — the CFn default — instead of silently
-  // keeping the live cache cluster running (and billing).
-  const cacheClusterEnabled = properties['CacheClusterEnabled'] as boolean | undefined;
+  // pattern). A template removal keeps the live cluster, as CloudFormation
+  // does (go-to-k/cdkd#7538, `desired` above); `false` is sent only when
+  // declared, or by a rollback revert to a stage that had none.
+  const cacheClusterEnabled = desired['CacheClusterEnabled'] as boolean | undefined;
   const prevCacheClusterEnabled = previousProperties['CacheClusterEnabled'] as boolean | undefined;
   if (cacheClusterEnabled !== prevCacheClusterEnabled) {
     patchOperations.push({
@@ -291,11 +308,9 @@ export async function updateStage(
   }
 
   // CacheClusterSize — only patched when PRESENT and changed (#609
-  // backfill). Removal semantics (#1160 class): deliberately NOT cleared
-  // on removal — the size is only meaningful while a cache cluster
-  // exists, `/cacheClusterSize` accepts only valid enum values (no empty
-  // clear), and dropping CacheClusterEnabled already tears the cluster
-  // down, taking the size with it. Stringified because an unquoted YAML
+  // backfill). Never cleared on removal, as CloudFormation keeps it
+  // (go-to-k/cdkd#7538): `/cacheClusterSize` accepts only valid enum
+  // values (no empty clear). Stringified because an unquoted YAML
   // template carries the NUMBER 0.5 for the CFn string enum '0.5'.
   const rawCacheClusterSize = properties['CacheClusterSize'] as string | number | undefined;
   const prevRawCacheClusterSize = previousProperties['CacheClusterSize'] as
@@ -314,13 +329,12 @@ export async function updateStage(
     });
   }
 
-  // ClientCertificateId — scalar (#609 backfill). Removal semantics
-  // (#1160 class): the field dropped from the template patches '' —
-  // UpdateStage supports `remove` only for map keys / whole nested
-  // blocks, and API Gateway treats an empty-string replace as detaching
-  // the certificate (the same scalar-clear pattern Account uses for
-  // /cloudwatchRoleArn) — instead of silently keeping the live value.
-  const clientCertificateId = properties['ClientCertificateId'] as string | undefined;
+  // ClientCertificateId — scalar (#609 backfill). A template removal keeps
+  // the certificate attached, as CloudFormation does (go-to-k/cdkd#7538).
+  // An explicit '' (or a rollback revert to a stage that had none) detaches
+  // it: UpdateStage supports `remove` only for map keys / whole nested
+  // blocks, and API Gateway reads an empty-string replace as a detach.
+  const clientCertificateId = desired['ClientCertificateId'] as string | undefined;
   const prevClientCertificateId = previousProperties['ClientCertificateId'] as string | undefined;
   if (clientCertificateId !== prevClientCertificateId) {
     patchOperations.push({
@@ -330,11 +344,9 @@ export async function updateStage(
     });
   }
 
-  // DocumentationVersion — scalar (#609 backfill). Removal semantics
-  // (#1160 class): the field dropped from the template patches '' (the
-  // same scalar-clear-on-removal approach as ClientCertificateId above)
-  // instead of silently keeping the live documentation version.
-  const documentationVersion = properties['DocumentationVersion'] as string | undefined;
+  // DocumentationVersion — scalar (#609 backfill). Kept on a template
+  // removal like ClientCertificateId above (go-to-k/cdkd#7538); '' clears.
+  const documentationVersion = desired['DocumentationVersion'] as string | undefined;
   const prevDocumentationVersion = previousProperties['DocumentationVersion'] as string | undefined;
   if (documentationVersion !== prevDocumentationVersion) {
     patchOperations.push({
@@ -345,12 +357,12 @@ export async function updateStage(
   }
 
   // AccessLogSetting — nested {DestinationArn, Format} block applied via
-  // field-level replace ops (#609 backfill). Removal semantics (#1160
-  // class): the WHOLE block dropped from the template emits
-  // `remove /accessLogSettings` — access logging is disabled, matching
-  // CFn's absent-block behavior — instead of silently keeping the live
-  // config. A sub-field dropped while the block remains is cleared with
-  // an empty-string replace (the scalar-clear pattern above).
+  // field-level replace ops (#609 backfill). The WHOLE block dropped from
+  // the template keeps access logging on, as CloudFormation does
+  // (go-to-k/cdkd#7538, `desired` above); `remove /accessLogSettings` runs
+  // only on a rollback revert to a stage that logged nothing. A sub-field
+  // dropped while the block remains is cleared with an empty-string replace
+  // (the scalar-clear pattern above).
   // #1471/#1493 class guard (DESIRED side only — the previous side comes
   // from cdkd state): a present-but-malformed block would index every
   // sub-field to undefined and emit CLEAR patches, silently disabling a
@@ -358,7 +370,7 @@ export async function updateStage(
   // SKIP the property (a rollback replays update() with a state record as
   // the desired bag, so a refusal would make the stage un-rollbackable;
   // emitting the remove op would be the very harm the guard exists for).
-  const rawAccessLog = properties['AccessLogSetting'];
+  const rawAccessLog = desired['AccessLogSetting'];
   const accessLogMalformed = rawAccessLog != null && !isPlainObjectBlock(rawAccessLog);
   if (accessLogMalformed) {
     log.warn(
@@ -397,16 +409,16 @@ export async function updateStage(
     }
   }
 
-  // CanarySetting — nested canary release block (#609 backfill). Removal
-  // semantics (#1160 class): the WHOLE block dropped from the template
-  // emits `remove /canarySettings` — the canary is torn down, matching
-  // CFn's absent-block behavior — instead of silently leaving a live
-  // canary diverting traffic. Sub-field changes patch the individual
+  // CanarySetting — nested canary release block (#609 backfill). The WHOLE
+  // block dropped from the template leaves the canary in place, as
+  // CloudFormation does (go-to-k/cdkd#7538); `remove /canarySettings` runs
+  // only on a rollback revert to a stage that had none. Sub-field changes
+  // patch the individual
   // /canarySettings/* paths; a scalar sub-field dropped while the block
   // remains reverts to its CFn/API default (0 / '' / false).
   // Same #1471/#1493 guard as AccessLogSetting above: warn and skip a
   // present-but-malformed desired block instead of emitting clear patches.
-  const rawCanary = properties['CanarySetting'];
+  const rawCanary = desired['CanarySetting'];
   const canaryMalformed = rawCanary != null && !isPlainObjectBlock(rawCanary);
   if (canaryMalformed) {
     log.warn(
