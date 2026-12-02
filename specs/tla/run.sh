@@ -37,7 +37,8 @@ journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 CI_CONFIGS="$CI_CONFIGS observed-restore/R"
 BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
 observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
-observed-restore/K1:DeclaredIsApplied observed-restore/L:UnsettledRetryNeverInvents"
+observed-restore/K1:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
+observed-restore/L:UnsettledRetryNeverInvents"
 
 module_for() {
   case "$1" in

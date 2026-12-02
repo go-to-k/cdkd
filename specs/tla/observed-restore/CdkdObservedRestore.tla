@@ -26,6 +26,7 @@
      src/deployment/rollback-executor/replay-revert.ts
      src/deployment/rollback-executor/replay-failed.ts
      src/deployment/rollback-executor/replay-observed-refresh.ts
+     src/cli/commands/rollback/replay.ts
      src/provisioning/providers/s3-bucket/accelerate-restore.ts
      src/provisioning/providers/s3-bucket/apply-diffs.ts
      src/provisioning/providers/kinesis/retention-restore.ts
@@ -105,8 +106,9 @@
           unsettled only if declared and not shown (replay-revert.ts:748).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
-              does not replay a failed op (replay-failed.ts:626), so it is
-              enabled only after failNoRb.
+              does not replay a failed op (rollback/replay.ts:727 passes the
+              failed ops only under --revert-failed), so it is enabled only
+              after failNoRb.
      Oob      an out-of-band change of the live value (drift).
 
    PROPERTIES (each a predicate on `ev`, the last step's evidence):
@@ -120,7 +122,8 @@
                                before the failed deploy -- or, when the
                                restored record neither declares P nor has a
                                usable snapshot, the code promises only to keep
-                               the live value and warn.
+                               the live value (as the revert started from) and
+                               warn.
      UnsettledRetryNeverInvents a step that converges an unsettled P (a retry
                                with P undeclared, or a rollback restoring an
                                unsettled record that omits P; a declared value
@@ -138,6 +141,16 @@
    SDK calls: desired 24 over a previous side without the key sends no
    retention call; desired 48 sends IncreaseStreamRetentionPeriod 48.  (S3
    diffs record vs template and sends.)
+
+   PARITY CONFIG (not a finding): K2.cfg checks RollbackRestoresPreDeployStrict
+   (no warned exemption).  Create at w, remove P under --no-rollback while a
+   later resource fails (the rebuilt record has no snapshot,
+   update-in-place.ts:850, and the failure save drains nothing,
+   rollback-after-failure.ts:355), then declare v and fail with the automatic
+   rollback: the restored record neither declares P nor has a snapshot, so the
+   revert warns and v stays, not w.  CloudFormation rolls an UPDATE_FAILED
+   stack's next failure back to the failed template, which omits P, and sends
+   nothing either, so v stays there too; cdkd adds the warning.
 
    ASSUMPTION CONFIG (not a finding): L.cfg, Lag = TRUE.  A readback taken
    right after a write may still show the old value.  Counterexample: an
@@ -163,7 +176,11 @@
          `--no-rollback` failure supersedes it (#7524's StampSuperseded).
      A4  An out-of-band change happens only between commands.
      A5  ECS's "a snapshot without the member = the unconfigured cluster"
-         (cluster-rollback-restore.ts:63) is a snapshot holding Default. *)
+         (cluster-rollback-restore.ts:63) is a snapshot holding Default.
+     A6  A readback always reports P and AWS is never mid-change at the next
+         deploy: the code also keeps a name unsettled when it is moving or the
+         read fails (unsettled-convergence.ts:300-307), and refuses the update
+         while it moves (unsettled-convergence.ts:121); neither writes P. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, Default, MaxDeploys, MaxOob, DeclareDefault, Lag,
@@ -367,7 +384,12 @@ DeclaredIsApplied ==
   (ev.k = "deploy" /\ ev.fwdDone /\ ev.t # None /\ ~ev.drift) => ev.mid = ev.t
 
 RollbackRestoresPreDeploy ==
-  (ev.rb /\ ~ev.prevUns /\ ~ev.drift) => (ev.after = ev.before \/ ev.rbWarned)
+  /\ (ev.rb /\ ~ev.prevUns /\ ~ev.drift) => (ev.after = ev.before \/ ev.rbWarned)
+  \* the warned exemption keeps the live value the revert started from
+  /\ (ev.rb /\ ev.rbWarned) => ev.after = ev.rbFrom
+\* K2.cfg: the same without the warned exemption (parity, model header).
+RollbackRestoresPreDeployStrict ==
+  (ev.rb /\ ~ev.prevUns /\ ~ev.drift) => ev.after = ev.before
 
 UnsettledRetryNeverInvents ==
   /\ (ev.k = "deploy" /\ ev.fwdDone /\ ev.t = None /\ ev.unsBefore /\ ~ev.drift)
