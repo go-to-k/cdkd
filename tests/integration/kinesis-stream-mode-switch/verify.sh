@@ -30,6 +30,13 @@
 #      neither; the rollback must converge to the seven metrics and the 48h its
 #      observed snapshot holds, where a blind removal disables IncomingBytes
 #      (go-to-k/cdkd#7506) and lowers the retention to 24h (go-to-k/cdkd#7538).
+#   2s. The first stream declares 24h and DesiredShardLevelMetrics [] over the
+#      record the kept removals left without either (live 48h, seven metrics):
+#      the stream must reach 24h with the seven metrics unchanged; a declared
+#      [OutgoingBytes] over that recorded [] is a plain diff (the seven stay);
+#      after a removal, [OutgoingBytes] over the record without the list must
+#      leave exactly OutgoingBytes (CloudFormation A/Bs, go-to-k/cdkd#7563),
+#      and a closing removal deploy restores 2d's starting record.
 #   2d. Raise the second stream's retention to 48h under a 2s per-type
 #      deadline, with --no-rollback: the deploy fails mid-update and the record must name
 #      RetentionPeriodHours unsettled; once ACTIVE at 48h, a redeploy of the
@@ -411,7 +418,8 @@ echo "    removal kept the 48h retention"
 # --- Phase 2r: a rollback keeps the observed metrics (go-to-k/cdkd#7506) ----
 # The restored record no longer names DesiredShardLevelMetrics, so only its
 # observed snapshot (the seven, read after Phase 2c) says what was on before
-# this failing deploy. Pre-fix, the rollback disabled IncomingBytes.
+# this failing deploy. Pre-fix, the rollback disabled IncomingBytes; now it
+# re-enables the six the forward update disabled.
 echo "==> Phase 2r: declare [IncomingBytes] beside a queue SQS refuses (expect a rollback)"
 DEPLOY_2R_LOG="$(mktemp)"
 if env -u CDKD_NO_WAIT -u CDKD_FULL_WAIT \
@@ -421,13 +429,17 @@ if env -u CDKD_NO_WAIT -u CDKD_FULL_WAIT \
   tail -30 "${DEPLOY_2R_LOG}" >&2
   exit 1
 fi
-# The forward update enabled IncomingBytes (cdkd's debug line in update()),
-# the deploy failed on the queue, and it rolled back.
-grep -qE "Enabling 1 shard-level metric\(s\) on ${STREAM_NAME}" "${DEPLOY_2R_LOG}" ||
-  { echo "FAIL: the forward update did not enable IncomingBytes. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
-# go-to-k/cdkd#7538: the forward update raised the retention to 72 (the
-# record it starts from declares none, so the log's "from" side reads 24).
-grep -qE "Updating retention period for ${STREAM_NAME}: from [0-9]+ to 72" "${DEPLOY_2R_LOG}" ||
+# The forward update converged the live seven to exactly [IncomingBytes]: the
+# record it starts from declares no list, so the declared one is synced
+# against the live metrics, as CloudFormation does (go-to-k/cdkd#7563), and
+# the six others are disabled (cdkd's debug line in update()). The deploy then
+# failed on the queue and rolled back.
+grep -qE "Disabling 6 shard-level metric\(s\) on ${STREAM_NAME}" "${DEPLOY_2R_LOG}" ||
+  { echo "FAIL: the forward update did not converge the metrics to [IncomingBytes] (go-to-k/cdkd#7563). Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
+# go-to-k/cdkd#7538: the forward update raised the retention to 72. The
+# record it starts from declares none, so the "from" side is the live 48h
+# (go-to-k/cdkd#7563; it read a guessed 24 before).
+grep -qE "Updating retention period for ${STREAM_NAME}: from 48 to 72" "${DEPLOY_2R_LOG}" ||
   { echo "FAIL: the forward update did not raise the retention to 72h. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
 grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${DEPLOY_2R_LOG}" >/dev/null ||
   { echo "FAIL: no failure line names DoomedQueue. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
@@ -438,8 +450,11 @@ grep -qiF "rollback completed" "${DEPLOY_2R_LOG}" ||
 if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" "${DEPLOY_2R_LOG}"; then
   echo "FAIL: the rollback reported failed operations. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1
 fi
-if grep -qE "Disabling [0-9]+ shard-level metric\(s\) on ${STREAM_NAME}" "${DEPLOY_2R_LOG}"; then
-  echo "FAIL: the rollback disabled a shard-level metric the observed snapshot holds (go-to-k/cdkd#7506)" >&2
+# The forward update's line above is the only disable: a rollback that
+# disabled IncomingBytes (go-to-k/cdkd#7506) adds a second.
+P2R_DISABLES="$(grep -cE "Disabling [0-9]+ shard-level metric\(s\) on ${STREAM_NAME}" "${DEPLOY_2R_LOG}" || true)"
+if [ "${P2R_DISABLES}" != "1" ]; then
+  echo "FAIL: ${P2R_DISABLES} disable lines; the rollback disabled a shard-level metric the observed snapshot holds (go-to-k/cdkd#7506)" >&2
   exit 1
 fi
 rm -f "${DEPLOY_2R_LOG}"
@@ -456,6 +471,73 @@ echo "    AWS RetentionPeriodHours on ${STREAM_NAME} (Phase 2r): ${RETENTION_2R}
 assert_eq "RetentionPeriodHours after the rollback (the observed 48h, go-to-k/cdkd#7538)" \
   "48" "${RETENTION_2R}"
 echo "    the rollback converged the retention to the observed 48h"
+
+# --- Phase 2s: re-declared values after the kept removals (go-to-k/cdkd#7563)
+# The record (restored by 2r) declares neither the retention nor the metrics,
+# while AWS holds 48h and the seven metrics. CloudFormation A/B (us-east-1):
+# a re-declared 24h is applied (DecreaseStreamRetentionPeriod), a declared
+# [] over the missing list is a no-op, a non-empty list over a missing one is
+# synced exactly, and one over a recorded [] is diffed against [] only (an
+# out-of-band metric stays).
+# Before the fix the missing record retention read as 24, so 24h sent nothing
+# (live stayed 48h, the record said 24), and [OutgoingBytes] only enabled
+# OutgoingBytes, leaving the other six on.
+record_has_of() { # usage: record_has_of <property> -- whether STREAM_NAME's record declares it
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | jq -r --arg name "${STREAM_NAME}" --arg key "$1" '[.resources[]
+        | select(.resourceType == "AWS::Kinesis::Stream" and .physicalId == $name)
+        | (.properties | has($key))] | map(tostring) | join(",")'
+}
+record_metrics_of() { # usage: record_metrics_of -- STREAM_NAME's recorded list, JSON
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | jq -c --arg name "${STREAM_NAME}" '[.resources[]
+        | select(.resourceType == "AWS::Kinesis::Stream" and .physicalId == $name)
+        | .properties.DesiredShardLevelMetrics]'
+}
+echo "==> Phase 2s: declare RetentionPeriodHours 24 and DesiredShardLevelMetrics [] on ${STREAM_NAME} over the record the removals left without them"
+assert_eq "${STREAM_NAME} record declares RetentionPeriodHours before Phase 2s (premise: the kept removal left none)" \
+  "false" "$(record_has_of RetentionPeriodHours)"
+assert_eq "${STREAM_NAME} record declares DesiredShardLevelMetrics before Phase 2s (premise: the kept removal left none)" \
+  "false" "$(record_has_of DesiredShardLevelMetrics)"
+assert_eq "retention on ${STREAM_NAME} before Phase 2s" "48" "$(retention_of "${STREAM_NAME}")"
+assert_eq "shard-level metrics on ${STREAM_NAME} before Phase 2s" \
+  "${ALL_METRICS_SORTED}" "$(shard_level_metrics)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REDECLARE=empty node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_eq "retention on ${STREAM_NAME} after re-declaring 24h (go-to-k/cdkd#7563: stayed 48h)" \
+  "24" "$(retention_of "${STREAM_NAME}")"
+# Premise of the [] arm: the template really declared an empty list.
+assert_eq "${STREAM_NAME} record's DesiredShardLevelMetrics after declaring [] (premise)" \
+  "[[]]" "$(record_metrics_of)"
+assert_eq "shard-level metrics on ${STREAM_NAME} after declaring [] over no record (no-op, CFn parity, go-to-k/cdkd#7563)" \
+  "${ALL_METRICS_SORTED}" "$(shard_level_metrics)"
+echo "    the re-declared 24h reached AWS; the declared [] changed no metric"
+
+echo "==> Phase 2s: declare [OutgoingBytes] over the recorded [] (a plain diff: the seven stay)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REDECLARE=outgoing node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_eq "shard-level metrics on ${STREAM_NAME} after declaring [OutgoingBytes] over the recorded [] (diffed against [] only, CFn A/B, go-to-k/cdkd#7563)" \
+  "${ALL_METRICS_SORTED}" "$(shard_level_metrics)"
+echo "    the recorded [] was diffed, not synced: the kept metrics stayed"
+
+echo "==> Phase 2s: remove the list, then declare [OutgoingBytes] over the record without it (synced exactly)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_eq "${STREAM_NAME} record declares DesiredShardLevelMetrics after the removal (premise)" \
+  "false" "$(record_has_of DesiredShardLevelMetrics)"
+assert_eq "shard-level metrics on ${STREAM_NAME} after the removal (kept)" \
+  "${ALL_METRICS_SORTED}" "$(shard_level_metrics)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REDECLARE=outgoing node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_eq "shard-level metrics on ${STREAM_NAME} after declaring [OutgoingBytes] over no record (exactly the declared set, CFn A/B, go-to-k/cdkd#7563)" \
+  "OutgoingBytes" "$(shard_level_metrics)"
+echo "    the declared [OutgoingBytes] replaced the kept metrics exactly"
+# Back to the removal template, so Phase 2d's deploys find the first stream
+# with no diff, as before this phase.
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_eq "shard-level metrics on ${STREAM_NAME} after Phase 2s's closing removal (kept)" \
+  "OutgoingBytes" "$(shard_level_metrics)"
 
 # --- Phase 2d: a retention change the deadline cut short (go-to-k/cdkd#5487)
 # IncreaseStreamRetentionPeriod puts the stream in UPDATING; a 2s per-type

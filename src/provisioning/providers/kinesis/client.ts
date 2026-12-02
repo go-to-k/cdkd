@@ -1,6 +1,7 @@
 import type { KinesisStreamProvider } from '../kinesis-provider.js';
 import {
   KinesisClient,
+  type MetricsName,
   type StreamDescriptionSummary,
   DescribeStreamSummaryCommand,
   ResourceNotFoundException,
@@ -16,6 +17,7 @@ import {
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
+import { expandShardLevelMetrics, isUsableMetricsList } from './shared.js';
 
 export function getClient(this: KinesisStreamProvider): KinesisClient {
   if (!this.client) {
@@ -206,4 +208,45 @@ export async function getOpenShardCount(
     new DescribeStreamSummaryCommand({ StreamName: streamName })
   );
   return Number(response.StreamDescriptionSummary?.OpenShardCount ?? 1);
+}
+
+/**
+ * Read the stream's live retention period in hours (go-to-k/cdkd#7563). Used
+ * when the template declares a retention and the record does not hold one (a
+ * kept removal, a record written before the property was declared): the
+ * missing previous side says nothing about what AWS holds. A response with no
+ * usable number throws: guessing the default would skip a declared change.
+ */
+export async function readLiveRetentionHours(
+  this: KinesisStreamProvider,
+  streamName: string
+): Promise<number> {
+  const response = await this.getClient().send(
+    new DescribeStreamSummaryCommand({ StreamName: streamName })
+  );
+  const hours = response.StreamDescriptionSummary?.RetentionPeriodHours;
+  if (typeof hours !== 'number' || !Number.isFinite(hours)) {
+    throw new Error(`DescribeStreamSummary returned no RetentionPeriodHours for ${streamName}`);
+  }
+  return hours;
+}
+
+/**
+ * Read the stream's live shard-level metrics, `ALL` expanded
+ * (go-to-k/cdkd#7563). The metrics twin of {@link readLiveRetentionHours}:
+ * a non-empty declared list over a record without one converges to exactly
+ * that set, as CloudFormation does, so the metrics to disable come from AWS.
+ */
+export async function readLiveShardLevelMetrics(
+  this: KinesisStreamProvider,
+  streamName: string
+): Promise<MetricsName[]> {
+  const response = await this.getClient().send(
+    new DescribeStreamSummaryCommand({ StreamName: streamName })
+  );
+  const live = (response.StreamDescriptionSummary?.EnhancedMonitoring ?? []).flatMap(
+    (entry) => entry.ShardLevelMetrics ?? []
+  );
+  const expanded = expandShardLevelMetrics(live);
+  return isUsableMetricsList(expanded) ? (expanded as MetricsName[]) : [];
 }

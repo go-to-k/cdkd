@@ -1,4 +1,8 @@
-import { KinesisClient, type StreamDescriptionSummary } from '@aws-sdk/client-kinesis';
+import {
+  KinesisClient,
+  type MetricsName,
+  type StreamDescriptionSummary,
+} from '@aws-sdk/client-kinesis';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
@@ -24,6 +28,8 @@ import {
   waitForStreamActive,
   resolveStreamArn,
   getOpenShardCount,
+  readLiveRetentionHours,
+  readLiveShardLevelMetrics,
 } from './kinesis/client.js';
 import { create } from './kinesis/create.js';
 import {
@@ -303,5 +309,13 @@ export class KinesisStreamProvider implements ResourceProvider {
 
   getOpenShardCount(streamName: string): Promise<number> {
     return getOpenShardCount.call(this, streamName);
+  }
+
+  readLiveRetentionHours(streamName: string): Promise<number> {
+    return readLiveRetentionHours.call(this, streamName);
+  }
+
+  readLiveShardLevelMetrics(streamName: string): Promise<MetricsName[]> {
+    return readLiveShardLevelMetrics.call(this, streamName);
   }
 }

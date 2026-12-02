@@ -69,6 +69,8 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['client', 'getClient', 'getClient', 0],
   ['client', 'getCreateClient', 'getCreateClient', 0],
   ['client', 'getOpenShardCount', 'getOpenShardCount', 1],
+  ['client', 'readLiveRetentionHours', 'readLiveRetentionHours', 1],
+  ['client', 'readLiveShardLevelMetrics', 'readLiveShardLevelMetrics', 1],
   ['client', 'readStreamArnIfExists', 'readStreamArnIfExists', 1],
   ['client', 'readStreamStatusForDelete', 'readStreamStatusForDelete', 1],
   ['client', 'resolveStreamArn', 'resolveStreamArn', 1],

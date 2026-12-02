@@ -60,6 +60,8 @@ function armStream(_physicalId: string, bag: Bag): void {
     StreamARN: STREAM_ARN,
     StreamStatus: 'ACTIVE',
     OpenShardCount: Number(bag['ShardCount'] ?? 1),
+    // AWS's default: a record without the retention reads it live (#7563).
+    RetentionPeriodHours: 24,
   };
   setOutputOverrides({
     DescribeStreamCommand: () => ({

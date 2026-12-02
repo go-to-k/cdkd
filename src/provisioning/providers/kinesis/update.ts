@@ -70,7 +70,8 @@ export async function update(
   // before any call — a non-numeric value would otherwise reach the retention
   // API mid-update. A state replay keeps the stream's retention instead of
   // refusing the restore. The PREVIOUS side comes from state: an unusable
-  // one reads as unknown (AWS's default), never refused (issue #1471's rule).
+  // one reads as unknown (the live value is read, go-to-k/cdkd#7563), never
+  // refused (issue #1471's rule).
   const desiredRetention = readRetentionHours(properties['RetentionPeriodHours'], mask);
   if (desiredRetention.kind === 'unusable' && context?.replayingState !== true) {
     throw new ProvisioningError(desiredRetention.reason, resourceType, logicalId, physicalId);
@@ -183,9 +184,34 @@ export async function update(
         : desiredRetention.kind === 'absent'
           ? absentRetentionTarget(context, previousRetention.kind === 'usable', warn, physicalId)
           : undefined;
+    // go-to-k/cdkd#7563: a record without a usable retention says nothing
+    // about what AWS holds (a kept removal leaves the live 48 behind), so a
+    // declared value is compared against the LIVE retention, never a guessed
+    // 24 — that guess skipped a re-declared 24 and left 48 live, where
+    // CloudFormation sends DecreaseStreamRetentionPeriod (A/B, us-east-1:
+    // 48 -> removed, 48 kept -> declared 24 -> 24). One read, only when the
+    // template declares a retention the record lacks.
+    //
+    // A rollback revert over such a record sends nothing: the failed deploy
+    // REMOVED the retention, which sent nothing, so AWS still holds what it
+    // held before that deploy. Converging to the restored record's value
+    // there could lower a retention raised out of band and delete records.
+    // An UNSETTLED key is cdkd's own unfinished change, so it still converges.
+    const recordedRetention =
+      previousRetention.kind === 'usable' ? previousRetention.hours : undefined;
+    const revertOverRemoval =
+      context?.replayingState === true &&
+      recordedRetention === undefined &&
+      context.unsettledProperties?.has('RetentionPeriodHours') !== true;
     const effectiveOldRetention =
-      previousRetention.kind === 'usable' ? (previousRetention.hours ?? 24) : 24;
-    if (effectiveNewRetention !== undefined && effectiveNewRetention !== effectiveOldRetention) {
+      effectiveNewRetention === undefined || revertOverRemoval
+        ? undefined
+        : (recordedRetention ?? (await this.readLiveRetentionHours(physicalId)));
+    if (
+      effectiveNewRetention !== undefined &&
+      effectiveOldRetention !== undefined &&
+      effectiveNewRetention !== effectiveOldRetention
+    ) {
       this.logger.debug(
         `Updating retention period for ${physicalId}: from ${effectiveOldRetention} to ${effectiveNewRetention}`
       );
@@ -355,7 +381,24 @@ export async function update(
     // cannot refuse — `rollback-executor` and `drift --revert` replay state
     // records through `update()`, where a throw has no template-side remedy).
     // A declared `[]` still disables every recorded metric; CloudFormation's
-    // handling of it is unmeasured.
+    // handling of it over a recorded list is unmeasured.
+    //
+    // go-to-k/cdkd#7563: two CloudFormation A/Bs (us-east-1) give its rule.
+    // A previous template that OMITS the list: a declared non-empty list is
+    // synced exactly to the live metrics ([IncomingBytes] -> removed, kept ->
+    // [OutgoingBytes] left exactly [OutgoingBytes]), and a declared `[]` is a
+    // no-op (IncomingBytes stayed). A previous template that DECLARES a list,
+    // `[]` included, is diffed against that list only ([] at create ->
+    // IncomingBytes enabled out of band -> [OutgoingBytes] left both, no
+    // DisableEnhancedMonitoring). So only a record WITHOUT the list reads the
+    // live metrics (one read, only for a non-empty declared list); an
+    // UNUSABLE recorded list reads live too, since cdkd cannot diff against
+    // it and the live metrics are the only truth. A rollback revert over a
+    // record without the list sends nothing: the failed deploy REMOVED it,
+    // which sent nothing, so AWS still holds what
+    // it held before that deploy (an out-of-band metric included). An
+    // UNSETTLED key keeps #5503's record-based previous side and its warning
+    // naming the live metrics it leaves on.
     const desiredRead = readShardLevelMetrics(properties['DesiredShardLevelMetrics'], mask);
     if (desiredRead.kind === 'unusable') {
       warn(
@@ -365,6 +408,9 @@ export async function update(
       );
     }
     const desiredMetrics = desiredRead.kind === 'usable' ? desiredRead.expanded : undefined;
+    // A restored DECLARED list, `[]` included, is a plain diff against the
+    // failed record, as CloudFormation rolls back to a template declaring it
+    // (#7563's A/B rule); only a restored ABSENT list reads the snapshot.
     const desiredSet: MetricsName[] | undefined =
       desiredRead.kind === 'usable'
         ? desiredRead.metrics
@@ -374,17 +420,32 @@ export async function update(
             previousMetricNames(previousProperties['DesiredShardLevelMetrics']).length > 0
           ? restoredShardLevelMetrics(context.restoredObservedProperties, warn, physicalId)
           : undefined;
-    if (desiredSet !== undefined) {
+    const unsettledMetrics = context?.unsettledProperties?.has('DesiredShardLevelMetrics') === true;
+    const recordLacksMetrics =
+      readShardLevelMetrics(previousProperties['DesiredShardLevelMetrics'], mask).kind !== 'usable';
+    const metricsRevertOverRemoval =
+      context?.replayingState === true &&
+      desiredRead.kind === 'usable' &&
+      recordLacksMetrics &&
+      !unsettledMetrics;
+    if (desiredSet !== undefined && !metricsRevertOverRemoval) {
       // The previous side comes from cdkd state, not the template, so it is
       // read leniently and never refused (the #1471 desired-side-only rule).
-      const previousSet = previousMetricNames(previousProperties['DesiredShardLevelMetrics']);
+      const recordedNames = previousMetricNames(previousProperties['DesiredShardLevelMetrics']);
+      const previousSet =
+        desiredSet.length > 0 &&
+        recordLacksMetrics &&
+        context?.replayingState !== true &&
+        !unsettledMetrics
+          ? await this.readLiveShardLevelMetrics(physicalId)
+          : recordedNames;
       const toDisable = previousSet.filter((m) => !desiredSet.includes(m));
       // go-to-k/cdkd#5503: converging an unsettled DesiredShardLevelMetrics
       // leaves every live metric that neither the record nor the template
       // names (`readUnsettled` keeps them off the previous side), as
       // CloudFormation does. Say so: one may be a metric the failed update
       // itself enabled.
-      if (context?.unsettledProperties?.has('DesiredShardLevelMetrics') === true) {
+      if (unsettledMetrics) {
         await this.warnUndeclaredLiveMetrics(
           physicalId,
           [...previousSet, ...desiredSet],

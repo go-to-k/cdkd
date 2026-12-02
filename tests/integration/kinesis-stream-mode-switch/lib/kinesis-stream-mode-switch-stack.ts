@@ -86,8 +86,21 @@ export class KinesisStreamModeSwitchStack extends cdk.Stack {
     // rolls back, which must converge to the observed 48h, not AWS's 24h.
     // The L2 always declares RetentionPeriodHours (24 when unset), so the
     // removal is a deletion override: without it the template declares 24.
+    // go-to-k/cdkd#7563: CDKD_TEST_REDECLARE=empty declares AWS's default 24h
+    // retention again over the record the kept removal left without it (live
+    // 48h), which must lower the stream to 24h, and declares
+    // `DesiredShardLevelMetrics: []`, a no-op there on CloudFormation (A/B).
+    // CDKD_TEST_REDECLARE=outgoing declares [OutgoingBytes]: over that
+    // recorded [] a plain diff (the kept seven stay), and over a record
+    // without the list an exact sync, as CloudFormation does (A/Bs). Both
+    // run under CDKD_TEST_REMOVAL's other removals.
+    const redeclare = process.env.CDKD_TEST_REDECLARE;
+    if (redeclare === 'empty') cfnStream.desiredShardLevelMetrics = [];
+    if (redeclare === 'outgoing') cfnStream.desiredShardLevelMetrics = ['OutgoingBytes'];
     if (metricsRollback) {
       cfnStream.retentionPeriodHours = 72;
+    } else if (redeclare === 'empty') {
+      cfnStream.retentionPeriodHours = 24;
     } else if (process.env.CDKD_TEST_REMOVAL === 'true') {
       cfnStream.addPropertyDeletionOverride('RetentionPeriodHours');
     } else if (toOnDemand) {

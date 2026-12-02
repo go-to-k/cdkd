@@ -35,10 +35,10 @@ rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal 
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
-CI_CONFIGS="$CI_CONFIGS observed-restore/R"
+CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1"
 BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
 observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
-observed-restore/K1:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
+observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
 observed-restore/L:UnsettledRetryNeverInvents"
 
 module_for() {
