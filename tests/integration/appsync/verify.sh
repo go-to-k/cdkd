@@ -210,7 +210,8 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-API_ROW=$(echo "${STATE}" | jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::AppSync::GraphQLApi") | .value')
+# By logical id: the stack also holds the #7538 AuthGapApi, a second GraphQLApi.
+API_ROW=$(echo "${STATE}" | jq -r '.resources.GraphQLApi // empty')
 API_ID=$(echo "${API_ROW}" | jq -r '.physicalId')
 API_ROUTE=$(echo "${API_ROW}" | jq -r '.provisionedBy // "sdk"')
 if [ -z "${API_ID}" ] || [ "${API_ID}" = "null" ]; then
@@ -792,7 +793,7 @@ assert_eq "retained versioned DS versioned" "True" \
 # measured list) — but the plan builder resolves every OTHER resource's
 # identifier before it reports the blockers, and a resolution failure is
 # reported as a blocker of its own ("could not resolve resource identifier").
-# So the assertion is on the blocked list: exactly those two, and no
+# So the assertion is on the blocked list: exactly those three (with the #7538 AuthGapApi), and no
 # DataSource / Resolver / ApiKey line among them — the key's composite
 # `[ApiId, ApiKeyId]` resolution is what would have thrown before #3414.
 # `block migration` is the sentinel that proves the parse is live; if it ever
@@ -829,19 +830,19 @@ else
     printf '%s\n' "${EXPORT_OUT}" | sed 's/^/  /' >&2
     exit 1
   fi
-  for blocker in 'GraphQLSchema (AWS::AppSync::GraphQLSchema)' 'GraphQLApi (AWS::AppSync::GraphQLApi)'; do
+  for blocker in 'GraphQLSchema (AWS::AppSync::GraphQLSchema)' 'GraphQLApi (AWS::AppSync::GraphQLApi)' 'AuthGapApi (AWS::AppSync::GraphQLApi)'; do
     if ! grep -qF -- "- ${blocker}" <<<"${EXPORT_OUT}"; then
       echo "FAIL: the blocked list does not name ${blocker} (an expected blocker)" >&2
       printf '%s\n' "${EXPORT_OUT}" | sed 's/^/  /' >&2
       exit 1
     fi
   done
-  # "exactly those two" is a COUNT, not the absence of a few strings: the
-  # thrown message carries the number of blocked resources, so pin it at two
-  # — a third blocker with any wording the loop below does not know (a masked
+  # "exactly those three" (the #7538 AuthGapApi is the third) is a COUNT, not the absence of a few strings: the
+  # thrown message carries the number of blocked resources, so pin it at three
+  # — a fourth blocker with any wording the loop below does not know (a masked
   # id, a row missing from state) would otherwise pass silently.
-  if ! grep -q '2 resource(s) block migration' <<<"${EXPORT_OUT}"; then
-    echo "FAIL: unexpected blocker count (expected exactly GraphQLSchema + GraphQLApi):" >&2
+  if ! grep -q '3 resource(s) block migration' <<<"${EXPORT_OUT}"; then
+    echo "FAIL: unexpected blocker count (expected exactly GraphQLSchema + GraphQLApi + AuthGapApi):" >&2
     printf '%s\n' "${EXPORT_OUT}" | grep -E 'block migration|^\s+- ' | sed 's/^/  /' >&2
     exit 1
   fi
