@@ -214,7 +214,7 @@ async function valueMayChange(
       readsUpdatedCustomResource = true;
       continue;
     }
-    const verdict = inPlaceUpdateMayMove(change, reads);
+    const verdict = inPlaceUpdateMayMove(change, reads, resources?.[logicalId]?.attributes);
     if (verdict === 'changed') return 'changed';
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
   }
@@ -372,7 +372,9 @@ export async function findChangedDeferredExports(
  */
 function inPlaceUpdateMayMove(
   change: ResourceChange,
-  reads: ReadonlySet<string>
+  reads: ReadonlySet<string>,
+  // go-to-k/cdkd#7575: the upstream record's attributes, for a move test.
+  recordedAttributes?: Readonly<Record<string, unknown>>
 ): 'changed' | 'after-update' | 'unchanged' {
   const type = change.resourceType;
   // A generated Cloud Control row, or an SDK type's operational status
@@ -402,8 +404,12 @@ function inPlaceUpdateMayMove(
     if (changed.has(attr)) return 'changed';
     if (derived?.has(attr) === true && !afterUpdate.includes(attr)) return 'changed';
     if (
-      attributeMovedByChangedProperty(type, attr, changed, (prop) =>
-        recordedAndDesiredOf(change, prop)
+      attributeMovedByChangedProperty(
+        type,
+        attr,
+        changed,
+        (prop) => recordedAndDesiredOf(change, prop),
+        recordedAttributes
       )
     ) {
       return 'changed';

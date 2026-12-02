@@ -80,7 +80,8 @@ export function promoteInPlaceAttributeDependents(
   desiredTemplate: CloudFormationTemplate,
   rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
   syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
-  freshParameters?: ReadonlySet<string>
+  freshParameters?: ReadonlySet<string>,
+  recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined
 ): boolean {
   // Per upstream UPDATE: the set of top-level property names that changed.
   const changedPropsByUpstream = new Map<string, Set<string>>();
@@ -158,8 +159,12 @@ export function promoteInPlaceAttributeDependents(
           upstreamType !== undefined &&
           changedProps &&
           [...attrs].some((attr) =>
-            attributeMovedByChangedProperty(upstreamType, attr, changedProps, (prop) =>
-              recordedAndDesiredOf(changes.get(upstreamId), prop)
+            attributeMovedByChangedProperty(
+              upstreamType,
+              attr,
+              changedProps,
+              (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop),
+              recordedAttributesOf?.(upstreamId)
             )
           )
         ) {
