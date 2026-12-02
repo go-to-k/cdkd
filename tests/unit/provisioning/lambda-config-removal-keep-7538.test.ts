@@ -203,7 +203,10 @@ describe('EventInvokeConfig: a removed field keeps its live value (#7538)', () =
         replayingState: true,
       });
       expect(mockSend).not.toHaveBeenCalled();
-      expect(String(warn.mock.calls[0]?.[0])).toContain('declares no MaximumRetryAttempts');
+      expect(String(warn.mock.calls[0]?.[0])).toContain(
+        'no usable pre-deploy reading of MaximumRetryAttempts,'
+      );
+      expect(String(warn.mock.calls[0]?.[0])).toContain('the live MaximumRetryAttempts');
     });
 
     it('keeps the live value and warns on a redacted snapshot field', async () => {
@@ -213,6 +216,62 @@ describe('EventInvokeConfig: a removed field keeps its live value (#7538)', () =
       });
       expect(sent().some((c) => c.name === 'PutFunctionEventInvokeConfigCommand')).toBe(false);
       expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('names the unusable field, not the restored one, when another field blocks the whole write', async () => {
+      await provider().update('Cfg', 'my-fn|$LATEST', EIC, without(restoredRecord, 'DestinationConfig'), FULL, {
+        replayingState: true,
+        restoredObservedProperties: { ...FULL, DestinationConfig: { OnFailure: { Destination: '***' } } },
+      });
+      expect(sent().some((c) => c.name === 'PutFunctionEventInvokeConfigCommand')).toBe(false);
+      const text = String(warn.mock.calls[0]?.[0]);
+      expect(text).toContain('no usable pre-deploy reading of DestinationConfig,');
+      expect(text).toContain('the live DestinationConfig, MaximumRetryAttempts the failed deploy applied stay');
+    });
+
+    it('writes the whole snapshot onto a moved function, keeping fields the record omits (#4118)', async () => {
+      // The forward update Put the config onto 'other-fn'; the revert goes
+      // back to 'my-fn', whose config kept MaximumRetryAttempts 2 and the DLQ
+      // from earlier removals the record does not name.
+      const restored = { FunctionName: 'my-fn', Qualifier: '$LATEST', MaximumEventAgeInSeconds: 120 };
+      const result = await provider().update(
+        'Cfg',
+        'other-fn|$LATEST',
+        EIC,
+        restored,
+        { ...restored, FunctionName: 'other-fn' },
+        {
+          replayingState: true,
+          restoredObservedProperties: { ...FULL, MaximumRetryAttempts: 2 },
+        }
+      );
+      expect(sent()).toEqual([
+        {
+          name: 'PutFunctionEventInvokeConfigCommand',
+          input: {
+            FunctionName: 'my-fn',
+            MaximumEventAgeInSeconds: 120,
+            MaximumRetryAttempts: 2,
+            DestinationConfig: { OnFailure: { Destination: DLQ } },
+          },
+        },
+      ]);
+      expect(result.physicalId).toBe('my-fn|$LATEST');
+    });
+
+    it('writes nothing onto a moved function with no snapshot, and warns', async () => {
+      const restored = { FunctionName: 'my-fn', Qualifier: '$LATEST', MaximumEventAgeInSeconds: 120 };
+      const result = await provider().update(
+        'Cfg',
+        'other-fn|$LATEST',
+        EIC,
+        restored,
+        { ...restored, FunctionName: 'other-fn' },
+        { replayingState: true }
+      );
+      expect(mockSend).not.toHaveBeenCalled();
+      expect(result.physicalId).toBe('my-fn|$LATEST');
+      expect(String(warn.mock.calls[0]?.[0])).toContain('the restored function keeps its live configuration');
     });
 
     it('restores nothing when the failed record did not declare the field either', async () => {

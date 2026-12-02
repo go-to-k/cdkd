@@ -784,6 +784,34 @@ describe('LambdaEventInvokeConfigProvider masked log sinks (issue #2177)', () =>
     expect((error as { cause?: unknown }).cause).toBe(raw);
   });
 
+  it('masks a short secret function in the rollback-restore warnings (#7538)', async () => {
+    // The restored Put is refused, then the merging Update runs: both the
+    // refusal warning and (with no snapshot) the no-reading warning quote the
+    // physical id.
+    const warned = (): string => warnSpy.mock.calls.map((args) => String(args[0])).join('\n');
+    const failed = { FunctionName: TINY, Qualifier: '$LATEST', MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 120 };
+    const restored = { FunctionName: TINY, Qualifier: '$LATEST', MaximumEventAgeInSeconds: 120 };
+    fakeLambda({
+      PutFunctionEventInvokeConfigCommand: () => {
+        throw awsAuthored('InvalidParameterValueException', `The destination ARN for ${fnArn(TINY)} is invalid.`);
+      },
+    });
+    await new LambdaEventInvokeConfigProvider().update('Eic', `${TINY}|$LATEST`, type, restored, failed, {
+      maskSecrets,
+      replayingState: true,
+      restoredObservedProperties: { ...failed, MaximumRetryAttempts: 2 },
+    });
+    await new LambdaEventInvokeConfigProvider().update('Eic', `${TINY}|$LATEST`, type, restored, failed, {
+      maskSecrets,
+      replayingState: true,
+    });
+    expect(warned()).toContain('AWS refused the pre-deploy configuration');
+    expect(warned()).toContain('no usable pre-deploy reading');
+    expect(warned()).not.toContain(`${TINY}|`);
+    expect(warned()).toContain('***|');
+    expect(transcript()).not.toContain(`function:${TINY}`);
+  });
+
   it('masks a rotated recorded qualifier on the update line', async () => {
     fakeLambda({});
     await new LambdaEventInvokeConfigProvider().update(

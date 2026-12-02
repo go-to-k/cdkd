@@ -65,8 +65,8 @@
             update-in-place.ts:322), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:575, kinesis/update.ts:181, retention-restore.ts:39,
-            lambda-event-invoke-config-provider.ts:512 -- with another
-            change, the merging Update omits P, :538 --, kms-restore.ts:26).
+            lambda-event-invoke-config-provider.ts:525 -- with another
+            change, the merging Update omits P, :555 --, kms-restore.ts:29).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts:11,
@@ -104,22 +104,23 @@
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
-            lambda-event-invoke-config-restore.ts:150; kms-restore.ts is
+            lambda-event-invoke-config-restore.ts:179; kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
             retention-restore.ts:37, cluster-rollback-restore.ts:54,
-            removal-restore.ts:87-91, lambda-event-invoke-config-restore.ts:160
+            removal-restore.ts:87-91, lambda-event-invoke-config-restore.ts:181
             -- a full Put, where a field the snapshot lacks is AWS's unset
-            default --, kms-restore.ts:30-32, where an absent key is the
+            default; onto a moved function the whole snapshot, :207 --,
+            kms-restore.ts:33-35, where an absent key is the
             AWS-owned one); no usable snapshot: send nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
-            lambda-event-invoke-config-restore.ts:162, kms-restore.ts:35).
+            lambda-event-invoke-config-restore.ts:182 and :208, kms-restore.ts:38).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:187-200,
-            lambda-event-invoke-config-provider.ts:523-538): the same
+            lambda-event-invoke-config-provider.ts:536-551): the same
             send-nothing-and-warn arm.
             BlindRollbackReset = TRUE: main before #7513, Default.
           The restored record's snapshot is re-read after the revert, only

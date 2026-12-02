@@ -47,6 +47,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import {
   declaredFields,
   hasFields,
+  movedRevertPutFields,
   restoredPutFields,
   updateFields,
   type ConfigFields,
@@ -486,9 +487,21 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
             physicalId,
           }
         : undefined;
+    // A revert onto a moved function writes the restored function's whole
+    // snapshot, or nothing when none is usable (its configuration is the one
+    // the failed deploy never touched).
+    const movedRevert =
+      moved && replay !== undefined ? movedRevertPutFields(properties, replay) : undefined;
+    if (moved && replay !== undefined && movedRevert === undefined) {
+      return {
+        physicalId: this.physicalIdAfterUpdate(logicalId, physicalId, properties, log.mask),
+        wasReplaced: false,
+        attributes: {},
+      };
+    }
     const restored = moved ? undefined : restoredPutFields(properties, previousProperties, replay);
     const merged = updateFields(properties, previousProperties);
-    const written = moved ? declaredFields(properties) : (restored ?? merged);
+    const written = moved ? (movedRevert ?? declaredFields(properties)) : (restored ?? merged);
     if (!hasFields(written)) {
       // AWS refuses it ("You must specify at least one of error handling or
       // destination setting", measured), and so does CloudFormation when a

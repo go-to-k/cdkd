@@ -121,34 +121,22 @@ function restorable(key: ConfigKey, observed: unknown): unknown {
     : null;
 }
 
+interface Replay {
+  restoredObservedProperties: Readonly<Record<string, unknown>> | undefined;
+  warn: (message: string) => void;
+  physicalId: string;
+}
+
 /**
- * On a rollback revert: the full Put input fields that put back what AWS held
- * after the restored record's deploy, or `undefined` to write through Update.
- *
- * `undefined` when this is no revert, when the failed record declared nothing
- * the restored one omits (the failed deploy left those fields as they were),
- * and — with a warning per field — when there is no snapshot or a field's
- * snapshot value is unusable.
+ * The declared fields plus, for each field the desired bag omits, the
+ * snapshot's value (a field the snapshot lacks stays unset), or the fields no
+ * usable reading covers: every one with no snapshot, else each redacted or
+ * malformed one.
  */
-export function restoredPutFields(
-  properties: Readonly<Record<string, unknown>>,
-  previousProperties: Readonly<Record<string, unknown>>,
-  replay:
-    | {
-        restoredObservedProperties: Readonly<Record<string, unknown>> | undefined;
-        warn: (message: string) => void;
-        physicalId: string;
-      }
-    | undefined
-): ConfigFields | undefined {
-  if (replay === undefined) return undefined;
-  const declared = declaredFields(properties);
-  const previous = declaredFields(previousProperties);
-  const toRestore = CONFIG_KEYS.filter(
-    (key) => declared[key] === undefined && previous[key] !== undefined
-  );
-  if (toRestore.length === 0) return undefined;
-  const snapshot = replay.restoredObservedProperties;
+function snapshotPutFields(
+  declared: ConfigFields,
+  snapshot: Readonly<Record<string, unknown>> | undefined
+): { fields: ConfigFields; unusable: ConfigKey[] } {
   const fields: ConfigFields = { ...declared };
   const unusable: ConfigKey[] = [];
   for (const key of CONFIG_KEYS) {
@@ -157,13 +145,66 @@ export function restoredPutFields(
     if (value === null) unusable.push(key);
     else if (value !== undefined) (fields as Record<string, unknown>)[key] = value;
   }
+  return { fields, unusable };
+}
+
+function warnUnusable(replay: Replay, unusable: readonly ConfigKey[], stays: string): void {
+  replay.warn(
+    `Lambda EventInvokeConfig ${replay.physicalId}: cdkd recorded no usable pre-deploy reading ` +
+      `of ${unusable.join(', ')}, so it cannot write the restored configuration whole and ${stays}. ` +
+      `Declare the fields to set them.`
+  );
+}
+
+/**
+ * On a rollback revert: the full Put input fields that put back what AWS held
+ * after the restored record's deploy, or `undefined` to write through Update.
+ *
+ * `undefined` when this is no revert, when the failed record declared nothing
+ * the restored one omits (the failed deploy left those fields as they were),
+ * and — with a warning — when there is no snapshot or a field's snapshot
+ * value is unusable.
+ */
+export function restoredPutFields(
+  properties: Readonly<Record<string, unknown>>,
+  previousProperties: Readonly<Record<string, unknown>>,
+  replay: Replay | undefined
+): ConfigFields | undefined {
+  if (replay === undefined) return undefined;
+  const declared = declaredFields(properties);
+  const previous = declaredFields(previousProperties);
+  const toRestore = CONFIG_KEYS.filter(
+    (key) => declared[key] === undefined && previous[key] !== undefined
+  );
+  if (toRestore.length === 0) return undefined;
+  const { fields, unusable } = snapshotPutFields(declared, replay.restoredObservedProperties);
   if (unusable.length === 0 && hasFields(fields)) return fields;
-  for (const key of toRestore) {
-    replay.warn(
-      `Lambda EventInvokeConfig ${replay.physicalId}: the restored template declares no ${key} ` +
-        `and cdkd recorded no usable pre-deploy reading of the configuration, so the live ${key} ` +
-        `the failed deploy applied stays. Declare ${key} to set it.`
-    );
-  }
+  warnUnusable(
+    replay,
+    unusable,
+    `the live ${toRestore.join(', ')} the failed deploy applied ${toRestore.length === 1 ? 'stays' : 'stay'}`
+  );
+  return undefined;
+}
+
+/**
+ * A rollback revert onto a MOVED function (the forward update Put the config
+ * onto a function replaced in the same deploy, go-to-k/cdkd#4118): the
+ * restored function's configuration is the one the failed deploy never
+ * touched, and it can hold fields earlier removals kept live, which the
+ * record does not name. So the write is the whole snapshot, or nothing (with
+ * a warning) when no usable snapshot covers it — never the record's declared
+ * fields alone, which would clear the kept ones.
+ */
+export function movedRevertPutFields(
+  properties: Readonly<Record<string, unknown>>,
+  replay: Replay
+): ConfigFields | undefined {
+  const { fields, unusable } = snapshotPutFields(
+    declaredFields(properties),
+    replay.restoredObservedProperties
+  );
+  if (unusable.length === 0 && hasFields(fields)) return fields;
+  warnUnusable(replay, unusable, 'the restored function keeps its live configuration');
   return undefined;
 }
