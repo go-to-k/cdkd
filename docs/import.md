@@ -142,7 +142,10 @@ cdkd import MyStack --migrate-from-cloudformation LegacyCfnStackName --yes
    and takes each resource's properties from it (see
    [Code you changed after the last `cdk deploy`](#code-you-changed-after-the-last-cdk-deploy)).
    It adopts each resource by its physical id, including one your code
-   removed after that deploy.
+   removed after that deploy. Before reading AWS, cdkd checks the resources
+   of the stack and of every nested stack: one missing a property its type
+   requires, or declaring one its type does not have, stops the run before
+   anything is written, as CloudFormation refuses such a template.
 3. cdkd updates the CloudFormation stack so that every resource has
    `DeletionPolicy: Retain` and `UpdateReplacePolicy: Retain`.
 4. When that update completed, cdkd reads the ids again. If a root resource's

@@ -1310,7 +1310,7 @@ describe('cdkd import', () => {
           Resources: {
             ChildPolicy: {
               Type: 'AWS::IAM::Policy',
-              Properties: { PolicyName: 'p', Description: 'synth' },
+              Properties: { PolicyName: 'p', PolicyDocument: {}, Description: 'synth' },
             },
           },
         })
@@ -1356,7 +1356,7 @@ describe('cdkd import', () => {
               Resources: {
                 ChildPolicy: {
                   Type: 'AWS::IAM::Policy',
-                  Properties: { PolicyName: 'p', Description: 'deployed' },
+                  Properties: { PolicyName: 'p', PolicyDocument: {}, Description: 'deployed' },
                 },
               },
             }
@@ -1391,7 +1391,7 @@ describe('cdkd import', () => {
       expect(childCall![0].knownPhysicalIdFromCloudFormation).toBe(true);
       expect(
         (childCall![0] as { cloudFormationDeployedProperties?: unknown }).cloudFormationDeployedProperties
-      ).toEqual({ PolicyName: 'p', Description: 'deployed' });
+      ).toEqual({ PolicyName: 'p', PolicyDocument: {}, Description: 'deployed' });
     } finally {
       rmSync(tmpdirPath, { recursive: true, force: true });
     }
@@ -1768,7 +1768,7 @@ describe('cdkd import', () => {
       const childTemplatePath = join(tmpdirPath, 'Child.nested.template.json');
       writeFileSync(
         childTemplatePath,
-        JSON.stringify({ Resources: { Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: 'arn:new' } } } })
+        JSON.stringify({ Resources: { Sub: { Type: 'AWS::SNS::Subscription', Properties: { Protocol: 'sqs', TopicArn: 'arn:new' } } } })
       );
       mockSynthesize.mockResolvedValue({
         stacks: [
@@ -1809,7 +1809,7 @@ describe('cdkd import', () => {
         args[1] === childArn
           ? {
               Resources: {
-                Sub: { Type: 'AWS::SNS::Subscription', Properties: { TopicArn: { Ref: 'OldTopic' } } },
+                Sub: { Type: 'AWS::SNS::Subscription', Properties: { Protocol: 'sqs', TopicArn: { Ref: 'OldTopic' } } },
                 OldTopic: { Type: 'AWS::SNS::Topic' },
               },
             }
@@ -1822,7 +1822,7 @@ describe('cdkd import', () => {
         mockSaveState.mock.calls as unknown as [string, string, { resources: Record<string, Record<string, unknown>> }][]
       ).find((c) => c[0] === 'P~Child')!;
       expect(Object.keys(child[2].resources)).toEqual(['Sub']);
-      expect(child[2].resources['Sub']).toMatchObject({ properties: { TopicArn: 'arn:new' }, dependencies: [] });
+      expect(child[2].resources['Sub']).toMatchObject({ properties: { Protocol: 'sqs', TopicArn: 'arn:new' }, dependencies: [] });
       expect(mockDeleteRetiredStack).toHaveBeenCalledWith('P', expect.anything(), 1);
     } finally {
       rmSync(tmpdirPath, { recursive: true, force: true });
@@ -1834,13 +1834,16 @@ describe('cdkd import', () => {
     const brokenArn = 'arn:aws:cloudformation:us-east-1:123:stack/Broken/uuid';
     function setupMove(dir: string, from: 'root' | 'child', brokenSecondChild = false): void {
       const childTemplatePath = join(dir, 'Child.nested.template.json');
-      // Never written: the walk stops reading it, after Child was saved.
+      // Its lock is held, so the walk stops there, after Child was saved (an
+      // unreadable template stops the run before any write, #7592).
       const brokenTemplatePath = join(dir, 'Broken.nested.template.json');
       const bucket = { Type: 'AWS::S3::Bucket', Properties: { BucketName: 'data' } };
       writeFileSync(
         childTemplatePath,
         JSON.stringify({ Resources: from === 'root' ? { NewBucket: bucket } : {} })
       );
+      writeFileSync(brokenTemplatePath, JSON.stringify({ Resources: {} }));
+      mockAcquireLock.mockImplementation((async (name: string) => name !== 'P~Broken') as never);
       mockSynthesize.mockResolvedValue({
         stacks: [
           {
@@ -2398,7 +2401,7 @@ describe('cdkd import', () => {
           Resources: {
             ChildPolicy: {
               Type: 'AWS::IAM::Policy',
-              Properties: { PolicyName: 'p', DataUrl: `s3://${cdkBucket}/k.zip` },
+              Properties: { PolicyName: 'p', PolicyDocument: {}, DataUrl: `s3://${cdkBucket}/k.zip` },
             },
           },
         })
@@ -2641,7 +2644,7 @@ describe('cdkd import', () => {
           Resources: {
             ChildPolicy: {
               Type: 'AWS::IAM::Policy',
-              Properties: { PolicyName: 'p', DataUrl: `s3://${cdkBucket}/k.zip` },
+              Properties: { PolicyName: 'p', PolicyDocument: {}, DataUrl: `s3://${cdkBucket}/k.zip` },
             },
           },
         })
@@ -9435,6 +9438,20 @@ describe('cdkd import', () => {
         'P~Child~Grand/GrandParam (AWS::SSM::Parameter): missing required property Value'
       );
       expect(message).toContain('so nothing was imported and cdkd state was not written.');
+      expect(providerImport).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it("stops before any write on a child template it cannot read", async () => {
+      setup({ ChildParam: param() });
+      const tmpl = template({
+        Root: param(),
+        Child: { Type: 'AWS::CloudFormation::Stack', Properties: { TemplateURL: 'x' } },
+      });
+      mockSynthesize.mockResolvedValue({
+        stacks: [{ ...stackInfo('P', tmpl), nestedTemplates: { Child: join(dir, 'missing.json') } }],
+      });
+      expect(await refusal()).toContain("Failed to read nested-stack template for 'Child'");
       expect(providerImport).not.toHaveBeenCalled();
       expect(mockSaveState).not.toHaveBeenCalled();
     });

@@ -21,7 +21,9 @@
  *   be evaluated leave every `Fn::If` PRESENT, as the deploy pre-flight does.
  *
  * Only the resources this run records are checked: an out-of-scope row of a
- * selective import is not written, so it is not this import's to refuse.
+ * selective import is not written, so it is not this import's to refuse. A
+ * migration's nested children are checked at the same two points, before the
+ * root's state write (`nested-preflight.ts`, go-to-k/cdkd#7592).
  *
  * The same two passes run the deploy pre-flight's undeclared-property rule
  * (`undeclared-properties.ts`, #7573; go-to-k/cdkd#7590): CloudFormation's
