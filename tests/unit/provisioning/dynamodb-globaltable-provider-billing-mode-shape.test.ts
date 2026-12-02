@@ -410,12 +410,11 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
     );
   });
 
-  it('an ABSENT desired value still flips to the PAY_PER_REQUEST default', async () => {
+  it('an ABSENT desired value keeps the live mode, as CloudFormation does (#7538)', async () => {
     activeTable();
 
-    // The suppression above is scoped to present-but-unusable ONLY. A genuinely
-    // absent property IS a template-declared flip and must keep working, or the
-    // fix would break the ordinary remove-the-property deploy.
+    // CloudFormation keeps a PROVISIONED table PROVISIONED when the property is
+    // removed (A/B on go-to-k/cdkd#7538), so no billing UpdateTable goes out.
     await provider.update('MyTable', TABLE_NAME, RESOURCE_TYPE, { ...baseProps }, {
       ...baseProps,
       BillingMode: 'PROVISIONED',
@@ -424,8 +423,7 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
     const billingUpdates = mockSend.mock.calls
       .filter((c) => c[0].constructor.name === 'UpdateTableCommand')
       .filter((c) => c[0].input.BillingMode !== undefined);
-    expect(billingUpdates).toHaveLength(1);
-    expect(billingUpdates[0][0].input.BillingMode).toBe('PAY_PER_REQUEST');
+    expect(billingUpdates).toHaveLength(0);
   });
 
   it('does not warn on a well-formed update', async () => {

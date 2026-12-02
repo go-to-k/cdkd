@@ -475,8 +475,11 @@ describe('DynamoDBGlobalTableProvider masked log sinks (issue #2177)', () => {
 
     it('the deregister line names a short secret table masked', async () => {
       fakeDynamo(TINY);
+      // A flip to on-demand tears the write target down (an emptied block on a
+      // table that stays PROVISIONED is refused, go-to-k/cdkd#7538).
       const desired = autoscaledProps(TINY);
-      desired['WriteProvisionedThroughputSettings'] = {};
+      desired['BillingMode'] = 'PAY_PER_REQUEST';
+      delete desired['WriteProvisionedThroughputSettings'];
       await provider.update('Gt', TINY, RESOURCE_TYPE, desired, autoscaledProps(TINY), {
         maskSecrets: createSecretMasker(bagOf(TINY)),
       });

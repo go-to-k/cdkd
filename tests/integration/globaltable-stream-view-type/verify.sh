@@ -13,7 +13,17 @@
 #   2c. back to MILLISECOND at once, default wait -> succeeds (DynamoDB
 #      refuses an update to a destination still UPDATING, so the update waits
 #      for ACTIVE before it sends) and reads ACTIVE MILLISECOND
-#   3. destroy                                 -> table, mapping, function,
+#   2d-2f (go-to-k/cdkd#7538, a second PROVISIONED table with a stream,
+#      CloudFormation A/B on the issue):
+#   2d. its WriteProvisionedThroughputSettings removed -> refused before any
+#      call, the write auto-scaling and the stream untouched
+#   2e. its BillingMode and stream removed (asserted ABSENT in the synthesized
+#      template first) -> still PROVISIONED with its capacity and write
+#      auto-scaling, the stream disabled
+#   2f. BillingMode PAY_PER_REQUEST beside a queue SQS refuses -> the rollback
+#      restores PROVISIONED (from the record's observed snapshot), its read
+#      capacity and its write auto-scaling
+#   3. destroy                                 -> tables, mapping, function,
 #      Kinesis stream and state gone
 
 set -euo pipefail
@@ -55,6 +65,7 @@ STACK="CdkdGlobalTableStreamViewType"
 TABLE="CdkdGlobalTableStreamViewType"
 CONSUMER="cdkd-gt-stream-view-type-consumer"
 KINESIS_STREAM="cdkd-gt-stream-view-type-7132"
+REMOVAL_TABLE="CdkdGlobalTableRemoval7538"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -65,6 +76,10 @@ cleanup() {
   set +eu
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws dynamodb delete-table --table-name "${REMOVAL_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
+    --resource-id "table/${REMOVAL_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
+    --region "${REGION}" >/dev/null 2>&1 || true
   aws lambda delete-function --function-name "${CONSUMER}" --region "${REGION}" >/dev/null 2>&1 || true
   aws kinesis delete-stream --stream-name "${KINESIS_STREAM}" --enforce-consumer-deletion --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -82,6 +97,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 aws dynamodb wait table-not-exists --table-name "${TABLE}" --region "${REGION}"
+aws dynamodb wait table-not-exists --table-name "${REMOVAL_TABLE}" --region "${REGION}"
 aws kinesis wait stream-not-exists --stream-name "${KINESIS_STREAM}" --region "${REGION}"
 
 view_type() {
@@ -137,7 +153,8 @@ assert_esm_on "${ARN_2}" "Phase 2" || exit 1
 ESM_UUID="$(aws lambda list-event-source-mappings --function-name "${CONSUMER}" --region "${REGION}" \
   --query "EventSourceMappings[?State!='Deleting'].UUID" --output json | jq -r '.[0] // ""')"
 [ -n "${ESM_UUID}" ] || { echo "FAIL: Phase 2: no live event source mapping UUID" >&2; exit 1; }
-RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable") | .attributes.StreamArn] | if length == 1 then .[0] else "" end')"
+# By physical id: the stack carries a second GlobalTable (RemovalTable7538).
+RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg t "${TABLE}" '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $t) | .attributes.StreamArn] | if length == 1 then .[0] else "" end')"
 [ "${RECORDED}" = "${ARN_2}" ] || { echo "FAIL: Phase 2: state records StreamArn '${RECORDED}', expected '${ARN_2}'" >&2; exit 1; }
 echo "    OK: state records the new stream arn"
 DRIFT_RC=0
@@ -184,10 +201,101 @@ P2C_AFTER="$(kinesis_destination)" || { echo "FAIL: Phase 2c: describe-kinesis-s
 [ "${P2C_AFTER}" = "ACTIVE|MILLISECOND" ] || { echo "FAIL: Phase 2c: right after the deploy returned the destination reads '${P2C_AFTER}', expected ACTIVE|MILLISECOND" >&2; exit 1; }
 echo "    OK: Phase 2c: the immediate second update succeeded and read ACTIVE|MILLISECOND"
 
+# --- Phases 2d-2f: the #7538 removals on RemovalTable7538 ---------------------
+# "<billing mode> <read> <write>": a PROVISIONED table reports no
+# BillingModeSummary (go-to-k/cdkd#7462), so an absent one reads PROVISIONED.
+removal_billing() {
+  local out
+  out="$(aws dynamodb describe-table --table-name "${REMOVAL_TABLE}" --region "${REGION}" \
+    --query '[Table.BillingModeSummary.BillingMode, Table.ProvisionedThroughput.ReadCapacityUnits]' \
+    --output text)" || return 1
+  printf '%s' "${out}" | awk '{ m = ($1 == "None" ? "PROVISIONED" : $1); print m, $2 }'
+}
+removal_stream_enabled() {
+  aws dynamodb describe-table --table-name "${REMOVAL_TABLE}" --region "${REGION}" \
+    --query 'Table.StreamSpecification.StreamEnabled' --output text
+}
+removal_write_target() { # -> "<min> <max>" of the table's write scalable target, or empty
+  aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+    --resource-ids "table/${REMOVAL_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
+    --region "${REGION}" --query 'ScalableTargets[0].[MinCapacity, MaxCapacity]' --output text
+}
+assert_removal_provisioned() { # usage: assert_removal_provisioned <phase>
+  local billing target
+  billing="$(removal_billing)" || { echo "FAIL: $1: describe-table ${REMOVAL_TABLE} failed" >&2; return 1; }
+  [ "${billing}" = "PROVISIONED 2" ] ||
+    { echo "FAIL: $1: ${REMOVAL_TABLE} reads '${billing}', expected 'PROVISIONED 2' (mode, read capacity)" >&2; return 1; }
+  target="$(removal_write_target)" || { echo "FAIL: $1: describe-scalable-targets failed" >&2; return 1; }
+  [ "$(printf '%s' "${target}" | tr -s '[:space:]' ' ')" = "1 5" ] ||
+    { echo "FAIL: $1: the write scalable target reads '${target}', expected '1 5'" >&2; return 1; }
+  echo "    OK: $1: ${REMOVAL_TABLE} is PROVISIONED, read 2, write auto-scaled 1-5"
+}
+assert_removal_provisioned "Phase 1" || exit 1
+[ "$(removal_stream_enabled)" = "True" ] ||
+  { echo "FAIL: Phase 1: ${REMOVAL_TABLE}'s stream is not enabled" >&2; exit 1; }
+
+echo "==> Phase 2d: remove ${REMOVAL_TABLE}'s WriteProvisionedThroughputSettings (expect a refusal, go-to-k/cdkd#7538)"
+if CDKD_TEST_UPDATE=viewtype,micro,back,refuse-write node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/deploy2d.log" 2>&1; then
+  echo "FAIL: Phase 2d: the deploy removing the write auto-scaling succeeded. Tail:" >&2
+  tail -30 "${LOG_DIR}/deploy2d.log" >&2
+  exit 1
+fi
+grep -qF "WriteProvisionedThroughputSettings cannot be removed from a table that stays PROVISIONED" "${LOG_DIR}/deploy2d.log" ||
+  { echo "FAIL: Phase 2d: the deploy failed without the removal refusal. Tail:" >&2; tail -30 "${LOG_DIR}/deploy2d.log" >&2; exit 1; }
+assert_removal_provisioned "Phase 2d" || exit 1
+[ "$(removal_stream_enabled)" = "True" ] ||
+  { echo "FAIL: Phase 2d: ${REMOVAL_TABLE}'s stream changed under a refused deploy" >&2; exit 1; }
+echo "    OK: Phase 2d: refused, as CloudFormation refuses it; nothing changed"
+
+echo "==> Phase 2e: synth the removal template and assert BillingMode and StreamSpecification are ABSENT"
+SYNTH_DIR="${LOG_DIR}/synth-removals"
+CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" synth --region "${REGION}" \
+  --output "${SYNTH_DIR}" >/dev/null
+REMOVAL_HAS="$(jq -c '[.Resources | to_entries[] | select(.key | startswith("RemovalTable7538")) | .value.Properties
+  | [has("BillingMode"), has("StreamSpecification"), has("WriteProvisionedThroughputSettings")]]' \
+  "${SYNTH_DIR}/${STACK}.template.json")"
+[ "${REMOVAL_HAS}" = "[[false,false,true]]" ] ||
+  { echo "FAIL: Phase 2e premise: the removal template reads ${REMOVAL_HAS} (BillingMode, StreamSpecification, WriteProvisionedThroughputSettings), expected [[false,false,true]]" >&2; exit 1; }
+echo "==> Phase 2e: deploy with ${REMOVAL_TABLE}'s BillingMode and stream removed (go-to-k/cdkd#7538)"
+CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_removal_provisioned "Phase 2e" || exit 1
+P2E_STREAM="$(removal_stream_enabled)"
+[ "${P2E_STREAM}" != "True" ] ||
+  { echo "FAIL: Phase 2e: ${REMOVAL_TABLE}'s stream is still enabled after its StreamSpecification was removed" >&2; exit 1; }
+echo "    OK: Phase 2e: the stream is disabled (StreamEnabled '${P2E_STREAM}'), as CloudFormation does"
+
+echo "==> Phase 2f: BillingMode PAY_PER_REQUEST beside a queue SQS refuses (expect a rollback)"
+if CDKD_TEST_UPDATE=viewtype,micro,back,removals,flip-fail node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${LOG_DIR}/deploy2f.log" 2>&1; then
+  echo "FAIL: Phase 2f: the deploy with the refused queue succeeded. Tail:" >&2
+  tail -30 "${LOG_DIR}/deploy2f.log" >&2
+  exit 1
+fi
+grep -iE "DoomedQueue7538.*(fail|error)|(fail|error).*DoomedQueue7538" "${LOG_DIR}/deploy2f.log" >/dev/null ||
+  { echo "FAIL: Phase 2f: no failure line names DoomedQueue7538. Tail:" >&2; tail -30 "${LOG_DIR}/deploy2f.log" >&2; exit 1; }
+grep -qiF "rollback completed" "${LOG_DIR}/deploy2f.log" ||
+  { echo "FAIL: Phase 2f: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${LOG_DIR}/deploy2f.log" >&2; exit 1; }
+if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" "${LOG_DIR}/deploy2f.log"; then
+  echo "FAIL: Phase 2f: the rollback reported failed operations. Tail:" >&2; tail -30 "${LOG_DIR}/deploy2f.log" >&2; exit 1
+fi
+if grep -qF "recorded no usable pre-deploy reading" "${LOG_DIR}/deploy2f.log"; then
+  echo "FAIL: Phase 2f: the rollback found no observed snapshot to restore from. Tail:" >&2; tail -30 "${LOG_DIR}/deploy2f.log" >&2; exit 1
+fi
+assert_removal_provisioned "Phase 2f" || exit 1
+echo "    OK: Phase 2f: the rollback restored PROVISIONED with its capacity and write auto-scaling"
+
 echo "==> Phase 3: destroy"
-CDKD_TEST_UPDATE=viewtype,micro,back node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${TABLE}" --region "${REGION}"
+aws dynamodb wait table-not-exists --table-name "${REMOVAL_TABLE}" --region "${REGION}"
 assert_gone "table ${TABLE} remains" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
+assert_gone "table ${REMOVAL_TABLE} remains" aws dynamodb describe-table --table-name "${REMOVAL_TABLE}" --region "${REGION}"
+TARGETS_LEFT="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+  --resource-ids "table/${REMOVAL_TABLE}" --region "${REGION}" --query 'length(ScalableTargets)' --output text)"
+[ "${TARGETS_LEFT}" = "0" ] ||
+  { echo "FAIL: ${REMOVAL_TABLE} still has ${TARGETS_LEFT} scalable target(s) after destroy" >&2; exit 1; }
 assert_gone "function ${CONSUMER} remains" aws lambda get-function --function-name "${CONSUMER}" --region "${REGION}"
 MAPPING_GONE=""
 for _ in $(seq 1 24); do
@@ -206,7 +314,7 @@ if ! gone_probe aws kinesis describe-stream-summary --stream-name "${KINESIS_STR
     --query 'StreamDescriptionSummary.StreamStatus' --output text 2>&1)" || KINESIS_STATUS="<describe failed: ${KINESIS_STATUS}>"
   [ "${KINESIS_STATUS}" = "DELETING" ] || { echo "FAIL: Kinesis stream ${KINESIS_STREAM} is '${KINESIS_STATUS}' after destroy, expected gone or DELETING" >&2; exit 1; }
 fi
-echo "    OK: table, mapping, function, Kinesis stream and state gone"
+echo "    OK: tables, scalable target, mapping, function, Kinesis stream and state gone"
 trap - EXIT INT TERM
 rm -rf "${LOG_DIR}"
 echo ""

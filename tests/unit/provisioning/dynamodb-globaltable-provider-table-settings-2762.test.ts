@@ -1115,9 +1115,11 @@ describe('update', () => {
         await expect(
           update(replicated(7, { WriteCapacityUnits: 3 }), replicated(7, scaling(3)))
         ).rejects.toThrow(/auto-scaled write side/);
+        // A removed block is refused before the describe, as CloudFormation
+        // refuses it on any PROVISIONED table (go-to-k/cdkd#7538).
         const { WriteProvisionedThroughputSettings: _w, ...absent } = replicated(7, {});
         await expect(update(absent, replicated(7, scaling(3)))).rejects.toThrow(
-          /auto-scaled write side/
+          /cannot be removed from a table that stays PROVISIONED/
         );
         expect(updates()).toEqual([]);
       });

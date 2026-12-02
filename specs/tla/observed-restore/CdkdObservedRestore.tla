@@ -45,6 +45,7 @@
      src/provisioning/providers/appconfig-environment-provider.ts
      src/provisioning/providers/pipes/removal-restore.ts
      src/provisioning/providers/pipes/key-referent-detach.ts
+     src/provisioning/providers/dynamodb-globaltable/billing-removal.ts
 
    ONE resource, ONE keep-on-removal property P.  Values Vals, AWS's default
    Default (Kinesis 24 h, acceleration off, no cluster setting, IAM path /).
@@ -137,7 +138,7 @@
             path-restore.ts:58, private-dns-restore.ts:42,
             appconfig-environment-restore.ts:47,
             apigateway/removal-restore.ts:190, pipes/removal-restore.ts:101,
-            service-removal-keep.ts:177;
+            service-removal-keep.ts:177, billing-removal.ts:88;
             kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
@@ -156,7 +157,8 @@
             arm runs; pipes/removal-restore.ts:102, :128, where the
             read-back's '' / {} placeholders restore none;
             service-removal-keep.ts:193-199, the same, where
-            readCurrentState emits `[]` for none); no usable snapshot: send
+            readCurrentState emits `[]` for none; billing-removal.ts:91-93,
+            a DynamoDB global table's BillingMode); no usable snapshot: send
             nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
@@ -164,7 +166,7 @@
             path-restore.ts:68, private-dns-restore.ts:47,
             appconfig-environment-restore.ts:56,
             apigateway/removal-restore.ts:208-213, pipes/removal-restore.ts:133,
-            service-removal-keep.ts:202-207).
+            service-removal-keep.ts:202-207, billing-removal.ts:94).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:187-200,

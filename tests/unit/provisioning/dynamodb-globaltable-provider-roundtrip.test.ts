@@ -602,8 +602,13 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
     });
 
     it('issues one combined UpdateTable for the flat fields, then TableClass and SSE each alone (DynamoDB refuses them combined)', async () => {
+      // An on-demand table: a bag without BillingMode keeps the live mode (#7538).
       mockSend.mockImplementation(async () => ({
-        Table: { TableStatus: 'ACTIVE', TableArn: TABLE_ARN },
+        Table: {
+          TableStatus: 'ACTIVE',
+          TableArn: TABLE_ARN,
+          BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+        },
       }));
 
       await provider.update(
@@ -1031,8 +1036,10 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
     });
 
     it('serializes Replica add via ReplicaUpdates: [{Create}] + waits for ACTIVE', async () => {
+      // The describes report an on-demand table: with no mode on either side the
+      // live one decides (#7538), and a PROVISIONED one needs write auto-scaling.
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for ARN
+      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable for ARN
       mockSend.mockResolvedValueOnce({}); // UpdateTable (replica Create)
       mockSend.mockResolvedValueOnce({
         Table: { Replicas: [{ RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' }] },
@@ -1172,7 +1179,10 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
 
     it('issues GSI Create with AttributeDefinitions overlay', async () => {
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for ARN
+      // An on-demand table: a bag without BillingMode keeps the live mode (#7538).
+      mockSend.mockResolvedValueOnce({
+        Table: { TableArn: TABLE_ARN, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } },
+      }); // DescribeTable for ARN
       mockSend.mockResolvedValueOnce({}); // UpdateTable (GSI Create)
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe
@@ -1386,7 +1396,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
 
     it('propagates Tags to cross-region replica via regional UntagResource + TagResource (Issue #389)', async () => {
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for local tag diff
+      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable for local tag diff
       mockSend.mockResolvedValueOnce({}); // Untag (regional)
       mockSend.mockResolvedValueOnce({}); // Tag (regional)
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe
@@ -1450,7 +1460,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       // `cdkd deploy` must propagate Tags the same way the create
       // path does.
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for tag diff
+      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable for tag diff
       mockSend.mockResolvedValueOnce({}); // UpdateTable: addReplica Create
       mockSend.mockResolvedValueOnce({
         Table: {
@@ -1504,7 +1514,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
 
     it('skips cross-region Tag propagation gracefully when local DescribeTable returns no TableArn', async () => {
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: {} }); // DescribeTable returns no ARN
+      mockSend.mockResolvedValueOnce({ Table: { BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable returns no ARN
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe
 
       await provider.update(
@@ -1541,7 +1551,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       // continues. The deploy must not abort and downstream replicas
       // must still process.
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for local tag diff
+      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } } }); // DescribeTable for local tag diff
       mockSend.mockRejectedValueOnce(new Error('AccessDenied: TagResource (eu-west-1)')); // regional Tag/Untag throws
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe
 

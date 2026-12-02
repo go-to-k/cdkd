@@ -291,6 +291,7 @@ gates:
       - "src/provisioning/providers/appconfig-environment-provider.ts"
       - "src/provisioning/providers/appconfig-environment-restore.ts"
       - "src/provisioning/providers/create-token-ledger.ts"
+      - "src/provisioning/providers/dynamodb-globaltable/billing-removal.ts"
       - "src/provisioning/providers/ec2-vpc-endpoint-provider.ts"
       - "src/provisioning/providers/ec2-vpc-endpoint/private-dns-restore.ts"
       - "src/provisioning/providers/ecs/cluster-rollback-restore.ts"
