@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 165;
+export const MAX_UNMEASURED = 138;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -197,7 +197,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::CloudFront::Distribution': {
     DistributionConfig: UNMEASURED,
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::CloudTrail::Trail': {
     AdvancedEventSelectors: '#7538',
@@ -253,15 +253,15 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::DynamoDB::GlobalTable': {
     BillingMode: UNMEASURED,
-    DeletionProtectionEnabled: UNMEASURED,
-    GlobalSecondaryIndexes: UNMEASURED,
-    ReadOnDemandThroughputSettings: UNMEASURED,
-    Replicas: UNMEASURED,
-    SSESpecification: UNMEASURED,
+    DeletionProtectionEnabled: '#7538',
+    GlobalSecondaryIndexes: '#7538',
+    ReadOnDemandThroughputSettings: '#7538',
+    Replicas: '#7538',
+    SSESpecification: '#7538',
     StreamSpecification: UNMEASURED,
-    TimeToLiveSpecification: UNMEASURED,
+    TimeToLiveSpecification: '#7538',
     VectorIndexes: UNMEASURED,
-    WriteOnDemandThroughputSettings: UNMEASURED,
+    WriteOnDemandThroughputSettings: '#7538',
     WriteProvisionedThroughputSettings: UNMEASURED,
   },
   'AWS::DynamoDB::Table': {
@@ -378,15 +378,15 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::EFS::AccessPoint': {
-    AccessPointTags: UNMEASURED,
+    AccessPointTags: '#7538',
   },
   'AWS::EFS::FileSystem': {
-    BackupPolicy: UNMEASURED,
-    BypassPolicyLockoutSafetyCheck: UNMEASURED,
-    FileSystemPolicy: UNMEASURED,
-    FileSystemProtection: UNMEASURED,
-    FileSystemTags: UNMEASURED,
-    LifecyclePolicies: UNMEASURED,
+    BackupPolicy: '#7538',
+    BypassPolicyLockoutSafetyCheck: '#7538',
+    FileSystemPolicy: '#7538',
+    FileSystemProtection: '#7538',
+    FileSystemTags: '#7538',
+    LifecyclePolicies: '#7538',
   },
   'AWS::EMR::Cluster': {
     AutoTerminationPolicy: '#7538',
@@ -707,23 +707,23 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     WebsiteConfiguration: '#7506',
   },
   'AWS::S3Express::DirectoryBucket': {
-    BucketEncryption: UNMEASURED,
-    InventoryConfigurations: UNMEASURED,
-    LifecycleConfiguration: UNMEASURED,
-    MetricsConfigurations: UNMEASURED,
-    Tags: UNMEASURED,
+    BucketEncryption: '#7538',
+    InventoryConfigurations: '#7538',
+    LifecycleConfiguration: '#7538',
+    MetricsConfigurations: '#7538',
+    Tags: '#7538',
   },
   'AWS::S3Tables::Table': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::S3Tables::TableBucket': {
-    LoggingConfiguration: UNMEASURED,
-    MetricsConfiguration: UNMEASURED,
-    ReplicationConfiguration: UNMEASURED,
-    Tags: UNMEASURED,
+    LoggingConfiguration: '#7538',
+    MetricsConfiguration: '#7538',
+    ReplicationConfiguration: '#7538',
+    Tags: '#7538',
   },
   'AWS::S3Vectors::VectorBucket': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::SNS::Subscription': {
     DeliveryPolicy: '#7538',
@@ -790,6 +790,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::WAFv2::WebACL': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
 };

@@ -153,10 +153,10 @@ export async function create(
  * `previous` to `desired`: what `desired` holds and `previous` does not hold
  * in the same form is Put, and what `previous` holds and `desired` no longer
  * does is Deleted. On create (`creating`) everything desired is Put and
- * nothing is Deleted. A Delete is a REMOVAL from the template. That this
- * matches CloudFormation's update is ASSUMED, not measured with a CFn A/B:
- * it is inferred from the CFn handler's update permissions, the
- * `s3express:Put*` ones the directory-bucket Delete calls require:
+ * nothing is Deleted. A Delete is a REMOVAL from the template, and it
+ * matches CloudFormation's update (measured with a CFn A/B, go-to-k/cdkd#7538
+ * batch 7: BucketEncryption back to AES256, the lifecycle, metrics and
+ * inventory configurations gone):
  *  - `DeleteBucketEncryption` returns the bucket to its default, SSE-S3;
  *  - `DeleteBucketLifecycle` removes every rule;
  *  - `DeleteBucketMetricsConfiguration` / `DeleteBucketInventoryConfiguration`

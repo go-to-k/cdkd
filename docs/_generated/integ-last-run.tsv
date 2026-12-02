@@ -521,7 +521,7 @@ s3-asset-deploy	2026-11-29T12:58:24Z	PASS	54	verify.sh	rc ok, orph clean; #7208 
 s3-autodelete-objects-disable	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 s3-bucket-policy-existing	2026-11-29T14:33:06Z	PASS	125	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-cloudfront	2026-11-28T19:52:02Z	PASS	357	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-s3-directory-bucket	2026-11-29T11:05:23Z	PASS	202	verify.sh	rc ok, orph clean; #7208 full sweep
+s3-directory-bucket	2026-12-02T12:39:28Z	PASS	225	verify.sh	rc ok, orph clean; #7606 comment-only provider change
 s3-event-notification	2026-11-30T15:39:40Z	PASS	471	verify.sh	rc ok, orph clean; #7400 Phase 2b (second consumer, same logical id) keeps the first's notification
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-lifecycle	2026-11-29T10:11:21Z	PASS	544	verify.sh	rc ok, orph clean; #7208 full sweep
