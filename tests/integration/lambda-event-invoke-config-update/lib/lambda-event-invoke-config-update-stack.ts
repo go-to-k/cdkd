@@ -5,6 +5,21 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as destinations from 'aws-cdk-lib/aws-lambda-destinations';
 
 /**
+ * go-to-k/cdkd#7538 phases (CDKD_TEST_REMOVAL), each over phase 2d's template:
+ * - `retry-dest`: MaximumRetryAttempts and DestinationConfig DELETED,
+ *   MaximumEventAgeInSeconds 180 (the companion change). CloudFormation keeps
+ *   both removed fields (measured A/B); pre-fix cdkd's full-replace Put cleared
+ *   them.
+ * - `age-dest`: MaximumEventAgeInSeconds and DestinationConfig DELETED,
+ *   MaximumRetryAttempts 0 (the companion change): the age is kept.
+ * - `rollback`: `age-dest` plus MaximumEventAgeInSeconds 600, beside a queue
+ *   SQS refuses (created after the config), so the deploy rolls back; the
+ *   rollback must put back age 180 and the DLQ, which the restored record
+ *   (`age-dest`) does not name — only its observed snapshot does.
+ */
+type RemovalPhase = 'retry-dest' | 'age-dest' | 'rollback';
+
+/**
  * Integ probe for the Lambda EventInvokeConfig UPDATE path.
  *
  * An async Lambda with an `onFailure` destination + `maxEventAge` +
@@ -90,6 +105,25 @@ exports.handler = async (event) => {
       });
       if (process.env.CDKD_TEST_FN_WIRE === 'true') {
         eic.addPropertyOverride('FunctionName', spell.getAttString('Fn'));
+      }
+    }
+
+    const removal = process.env.CDKD_TEST_REMOVAL as RemovalPhase | undefined;
+    if (removal === 'retry-dest') {
+      eic.addPropertyDeletionOverride('MaximumRetryAttempts');
+      eic.addPropertyDeletionOverride('DestinationConfig');
+      eic.addPropertyOverride('MaximumEventAgeInSeconds', 180);
+    } else if (removal === 'age-dest' || removal === 'rollback') {
+      eic.addPropertyDeletionOverride('DestinationConfig');
+      eic.addPropertyOverride('MaximumRetryAttempts', 0);
+      if (removal === 'rollback') {
+        eic.addPropertyOverride('MaximumEventAgeInSeconds', 600);
+        // Refused by SQS (the minimum retention is 60 s) after the config's
+        // update, so the deploy rolls that update back.
+        const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+        doomed.node.addDependency(eic);
+      } else {
+        eic.addPropertyDeletionOverride('MaximumEventAgeInSeconds');
       }
     }
 

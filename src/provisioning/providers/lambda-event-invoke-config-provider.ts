@@ -1,11 +1,11 @@
 import {
   LambdaClient,
   PutFunctionEventInvokeConfigCommand,
+  UpdateFunctionEventInvokeConfigCommand,
   DeleteFunctionEventInvokeConfigCommand,
   GetFunctionEventInvokeConfigCommand,
   GetFunctionCommand,
   ResourceNotFoundException,
-  type DestinationConfig,
 } from '@aws-sdk/client-lambda';
 import { getLogger } from '../../utils/logger.js';
 import {
@@ -44,6 +44,13 @@ import {
   type MaskerFn,
 } from '../masked-retry-logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import {
+  declaredFields,
+  hasFields,
+  restoredPutFields,
+  updateFields,
+  type ConfigFields,
+} from './lambda-event-invoke-config-restore.js';
 
 /** `value` when it is a string, else `undefined` (a derived-name pair's name side). */
 function stringOrUndefined(value: unknown): string | undefined {
@@ -57,9 +64,10 @@ function stringOrUndefined(value: unknown): string | undefined {
  * configuration CDK synthesizes whenever a Function sets `maxEventAge`,
  * `retryAttempts`, or `onFailure` / `onSuccess` destinations).
  *
- * WHY an SDK provider instead of the Cloud Control fallback:
- * `PutFunctionEventInvokeConfig` is a synchronous **full-replace** write —
- * exactly what CloudFormation uses for this type. The Cloud Control UPDATE
+ * WHY an SDK provider instead of the Cloud Control fallback: the Lambda
+ * API's own synchronous writes (`PutFunctionEventInvokeConfig` on create,
+ * the merging `UpdateFunctionEventInvokeConfig` on update, go-to-k/cdkd#7538)
+ * send only the members a template names. The Cloud Control UPDATE
  * path instead applies a JSON-patch read-modify-write, and Lambda's
  * EventInvokeConfig read handler returns an AWS-injected empty
  * `DestinationConfig.OnSuccess: {}` even when only `OnFailure` was configured.
@@ -67,8 +75,8 @@ function stringOrUndefined(value: unknown): string | undefined {
  * (`#/DestinationConfig/OnSuccess: required key [Destination] not found`), so a
  * common daily pattern — an async Lambda with `onFailure` whose `maxEventAge`
  * or `retryAttempts` is later changed — was undeployable via the CC route.
- * The full-replace SDK call sends exactly the template's DestinationConfig and
- * sidesteps the merge entirely.
+ * The SDK calls send exactly the template's DestinationConfig members and
+ * sidestep that model validation entirely.
  *
  * The physical id is the Cloud Control primaryIdentifier shape
  * `<FunctionName>|<Qualifier>` so import / migration stays consistent with the
@@ -268,32 +276,10 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
     };
   }
 
-  /**
-   * Build the SDK DestinationConfig from CFn properties.
-   *
-   * Only emit a sub-key (`OnSuccess` / `OnFailure`) when the template actually
-   * carries a `Destination` for it — never send an empty `{}`, which is the
-   * exact shape that fails the type's model validation.
-   */
-  private buildDestinationConfig(
-    raw: Record<string, unknown> | undefined
-  ): DestinationConfig | undefined {
-    if (!raw) return undefined;
-    const config: DestinationConfig = {};
-    const onSuccess = raw['OnSuccess'] as Record<string, unknown> | undefined;
-    if (onSuccess && typeof onSuccess['Destination'] === 'string') {
-      config.OnSuccess = { Destination: onSuccess['Destination'] };
-    }
-    const onFailure = raw['OnFailure'] as Record<string, unknown> | undefined;
-    if (onFailure && typeof onFailure['Destination'] === 'string') {
-      config.OnFailure = { Destination: onFailure['Destination'] };
-    }
-    return Object.keys(config).length > 0 ? config : undefined;
-  }
-
   private buildPutInput(
     properties: Record<string, unknown>,
-    log: MaskedLogSinks
+    log: MaskedLogSinks,
+    fields?: ConfigFields
   ): import('@aws-sdk/client-lambda').PutFunctionEventInvokeConfigCommandInput {
     const functionName = properties['FunctionName'] as string;
     // Shared by create() and update(), so this one WARNS: a rollback replays
@@ -323,17 +309,9 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
     // '$LATEST' is the API default; passing it is harmless but omit for clarity
     // when it is the unqualified target.
     if (qualifier !== '$LATEST') input.Qualifier = qualifier;
-    if (properties['MaximumEventAgeInSeconds'] !== undefined) {
-      input.MaximumEventAgeInSeconds = Number(properties['MaximumEventAgeInSeconds']);
-    }
-    if (properties['MaximumRetryAttempts'] !== undefined) {
-      input.MaximumRetryAttempts = Number(properties['MaximumRetryAttempts']);
-    }
-    const dest = this.buildDestinationConfig(
-      properties['DestinationConfig'] as Record<string, unknown> | undefined
-    );
-    if (dest) input.DestinationConfig = dest;
-    return input;
+    // Only a `DestinationConfig` member that names a `Destination` is sent:
+    // never an empty `{}`, the shape that fails the type's model validation.
+    return { ...input, ...(fields ?? declaredFields(properties)) };
   }
 
   async create(
@@ -420,8 +398,29 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
     }
   }
 
+  private async putConfig(
+    properties: Record<string, unknown>,
+    log: MaskedLogSinks,
+    fields: ConfigFields
+  ): Promise<void> {
+    await this.lambdaClient.send(
+      new PutFunctionEventInvokeConfigCommand(this.buildPutInput(properties, log, fields))
+    );
+  }
+
+  private async updateConfig(
+    properties: Record<string, unknown>,
+    log: MaskedLogSinks,
+    fields: ConfigFields
+  ): Promise<void> {
+    await this.lambdaClient.send(
+      new UpdateFunctionEventInvokeConfigCommand(this.buildPutInput(properties, log, fields))
+    );
+  }
+
   /**
-   * `context` is read for its masker only (issue #2177).
+   * `context` is read for its masker, `replayingState` and
+   * `restoredObservedProperties` (issues #2177, #7538).
    */
   async update(
     logicalId: string,
@@ -456,16 +455,11 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
     // Lambda URL / SNS / SQS provider pattern).
     const handled =
       this.handledProperties.get('AWS::Lambda::EventInvokeConfig') ?? new Set<string>();
-    let changed = false;
-    for (const key of handled) {
-      if (
+    const changedKeys = [...handled].filter(
+      (key) =>
         JSON.stringify(properties[key] ?? null) !== JSON.stringify(previousProperties[key] ?? null)
-      ) {
-        changed = true;
-        break;
-      }
-    }
-    if (!changed) {
+    );
+    if (changedKeys.length === 0) {
       return { physicalId, wasReplaced: false, attributes: {} };
     }
 
@@ -477,12 +471,82 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
       log
     );
 
-    try {
-      // Full-replace write (Put, not the CC patch) — this is the whole reason
-      // this type has an SDK provider. See the class doc comment.
-      await this.lambdaClient.send(
-        new PutFunctionEventInvokeConfigCommand(this.buildPutInput(properties, log))
+    // go-to-k/cdkd#7538: a field the desired bag omits keeps its live value,
+    // as CloudFormation keeps it, so the write is a merging Update; Put (a
+    // full replace) only onto a moved function or to put back a rollback's
+    // pre-deploy reading (`lambda-event-invoke-config-restore.ts`).
+    const next = properties['FunctionName'];
+    const moved =
+      typeof next === 'string' && !sameLambdaFunctionAddress(recorded.functionName, next);
+    const replay =
+      context?.replayingState === true
+        ? {
+            restoredObservedProperties: context.restoredObservedProperties,
+            warn: (message: string): void => log.warn(message),
+            physicalId,
+          }
+        : undefined;
+    const restored = moved ? undefined : restoredPutFields(properties, previousProperties, replay);
+    const merged = updateFields(properties, previousProperties);
+    const written = moved ? declaredFields(properties) : (restored ?? merged);
+    if (!hasFields(written)) {
+      // AWS refuses it ("You must specify at least one of error handling or
+      // destination setting", measured), and so does CloudFormation when a
+      // template removes all three.
+      throw markNonRetryable(
+        new ProvisioningError(
+          `Cannot update Lambda EventInvokeConfig ${logicalId}: it declares none of ` +
+            `DestinationConfig, MaximumEventAgeInSeconds and MaximumRetryAttempts, and AWS ` +
+            `requires at least one (CloudFormation refuses this update too). Declare one, or ` +
+            `remove the resource. Nothing was changed.`,
+          resourceType,
+          logicalId,
+          physicalId
+        )
       );
+    }
+
+    if (
+      !moved &&
+      restored === undefined &&
+      changedKeys.every((key) => properties[key] === undefined)
+    ) {
+      // Only removals: AWS keeps each removed field, so the Update would
+      // resend unchanged values. Send nothing.
+      log.debug(`Lambda EventInvokeConfig ${logicalId}: removed fields keep their live values`);
+      return { physicalId, wasReplaced: false, attributes: {} };
+    }
+
+    try {
+      if (moved) {
+        await this.putConfig(properties, log, written);
+      } else if (restored !== undefined) {
+        try {
+          await this.putConfig(properties, log, restored);
+        } catch (error) {
+          // The snapshot can name a destination the restored record's own
+          // deploy deleted (its removal kept the config live, as
+          // CloudFormation does): keep the live fields instead.
+          if (!(error instanceof Error && error.name === 'InvalidParameterValueException')) {
+            throw error;
+          }
+          log.warn(
+            `Lambda EventInvokeConfig ${physicalId}: AWS refused the pre-deploy configuration ` +
+              `cdkd recorded (${error.name}), so the live fields the failed deploy applied and ` +
+              `the restored template does not declare stay.`
+          );
+          await this.updateConfig(properties, log, merged);
+        }
+      } else {
+        try {
+          await this.updateConfig(properties, log, merged);
+        } catch (error) {
+          // No configuration to merge into (deleted out of band): nothing
+          // live to keep, so write the declared one whole, as before.
+          if (!(error instanceof ResourceNotFoundException)) throw error;
+          await this.putConfig(properties, log, declaredFields(properties));
+        }
+      }
       log.debug(`Successfully updated Lambda EventInvokeConfig ${logicalId}`);
     } catch (error) {
       const cause = error instanceof Error ? error : undefined;

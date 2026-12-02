@@ -33,6 +33,9 @@
      src/provisioning/providers/kinesis/update.ts
      src/provisioning/providers/ecs/cluster-rollback-restore.ts
      src/provisioning/providers/stepfunctions/removal-restore.ts
+     src/provisioning/providers/lambda-event-invoke-config-restore.ts
+     src/provisioning/providers/lambda-event-invoke-config-provider.ts
+     src/provisioning/providers/lambda-eventsource/kms-restore.ts
 
    ONE resource, ONE keep-on-removal property P.  Values Vals, AWS's default
    Default (Kinesis 24 h, acceleration off, no cluster setting).  The record
@@ -98,16 +101,24 @@
           - restored record declares P: send it (unless equal to the previous side);
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
-            (retention-restore.ts:36, stepfunctions/removal-restore.ts:86;
-            S3 diffs two absents to no call);
+            (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
+            lambda-event-invoke-config-restore.ts:150, kms-restore.ts:26 via
+            the caller's wasSet, lambda-eventsource/update.ts:363; S3 diffs
+            two absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
             retention-restore.ts:37, cluster-rollback-restore.ts:54,
-            removal-restore.ts:87-91); no usable snapshot: send nothing and
-            warn (accelerate-restore.ts:31, retention-restore.ts:54,
-            cluster-rollback-restore.ts:58, removal-restore.ts:92).  AWS
-            refusing a restored value (a log group or key the restored
-            deploy removed) resends without it and warns
-            (removal-restore.ts:187-200): the same send-nothing-and-warn arm.
+            removal-restore.ts:87-91, lambda-event-invoke-config-restore.ts:160
+            -- a full Put, where a field the snapshot lacks is AWS's unset
+            default --, kms-restore.ts:30-32, where an absent key is the
+            AWS-owned one); no usable snapshot: send nothing and warn
+            (accelerate-restore.ts:31, retention-restore.ts:54,
+            cluster-rollback-restore.ts:58, removal-restore.ts:92,
+            lambda-event-invoke-config-restore.ts:162, kms-restore.ts:35).
+            AWS refusing a restored value (a log group, key or destination
+            the restored deploy removed) resends without it and warns
+            (removal-restore.ts:187-200,
+            lambda-event-invoke-config-provider.ts:523-538): the same
+            send-nothing-and-warn arm.
             BlindRollbackReset = TRUE: main before #7513, Default.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:97-104); P stays

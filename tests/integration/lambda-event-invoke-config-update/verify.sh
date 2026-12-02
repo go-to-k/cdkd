@@ -22,6 +22,16 @@
 #      It must update in place and the config must survive (issue #4118).
 #   2c/2d. Feed FunctionName from a custom resource, then flip it name -> ARN:
 #      the propagated replacement ceiling must lower to in place (issue #4134).
+#   2e. CDKD_TEST_REMOVAL=retry-dest (go-to-k/cdkd#7538): MaximumRetryAttempts
+#      and DestinationConfig deleted (asserted absent in the synthesized
+#      template first), MaxAge 180. Assert MaxAge 180 (the update ran) and
+#      Retries 2 + the DLQ kept, as CloudFormation keeps them.
+#   2f. CDKD_TEST_REMOVAL=age-dest: MaxAge and DestinationConfig deleted,
+#      Retries 0. Assert Retries 0 and MaxAge 180 + the DLQ kept.
+#   2r. CDKD_TEST_REMOVAL=rollback: MaxAge 600 beside a queue SQS refuses, so
+#      the deploy rolls back. Assert both writes ran and MaxAge 180, Retries 0
+#      and the DLQ are back: the restored record names only Retries; the rest
+#      comes from its observed snapshot.
 #   3. Destroy + assert the function is gone and the cdkd state file is removed.
 #
 # Issue #4091 (EventInvokeConfig is a cc-broken sticky exemption): before
@@ -85,6 +95,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_P2_LOG=""
 DEPLOY_2B_LOG=""
 DEPLOY_2D_LOG=""
+DEPLOY_2R_LOG=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -92,6 +103,7 @@ cleanup() {
   [ -n "${DEPLOY_P2_LOG}" ] && rm -f "${DEPLOY_P2_LOG}"
   [ -n "${DEPLOY_2B_LOG}" ] && rm -f "${DEPLOY_2B_LOG}"
   [ -n "${DEPLOY_2D_LOG}" ] && rm -f "${DEPLOY_2D_LOG}"
+  [ -n "${DEPLOY_2R_LOG}" ] && rm -f "${DEPLOY_2R_LOG}"
   aws lambda delete-function --function-name cdkd-event-invoke-config-update-test-cr --region "${REGION}" >/dev/null 2>&1 || true
   aws logs delete-log-group --log-group-name /aws/lambda/cdkd-event-invoke-config-update-test-cr \
     --region "${REGION}" >/dev/null 2>&1 || true
@@ -332,6 +344,85 @@ MAXAGE_2D="$(eic_field 'MaximumEventAgeInSeconds')"
 RETRIES_2D="$(eic_field 'MaximumRetryAttempts')"
 [ "${MAXAGE_2D}" = "300" ] && [ "${RETRIES_2D}" = "2" ] || { echo "FAIL: #4134: the async-invoke config is MaxAge=${MAXAGE_2D} Retries=${RETRIES_2D} after the propagated move, expected 300 / 2" >&2; exit 1; }
 echo "    OK: the propagated same-function move updated the config in place and it survived (#4134)"
+
+# --- Phases 2e/2f/2r: removed fields stay live (go-to-k/cdkd#7538) ---------
+# Every phase keeps phase 2d's FunctionName wiring, so only the config's own
+# fields change.
+removal_env() { # usage: removal_env <phase> <command...>
+  local phase="$1"
+  shift
+  CDKD_TEST_UPDATE=true CDKD_TEST_FN_ARN=true CDKD_TEST_FN_VIA_CR=arn CDKD_TEST_FN_WIRE=true \
+    CDKD_TEST_REMOVAL="${phase}" "$@"
+}
+synth_eic_keys() { # usage: synth_eic_keys <phase>; prints the config's property keys, sorted
+  removal_env "$1" node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+  jq -r '[.Resources[] | select(.Type == "AWS::Lambda::EventInvokeConfig") | .Properties | keys[]] | sort | join(",")' \
+    "cdk.out/${STACK}.template.json"
+}
+assert_dlq_kept() { # usage: assert_dlq_kept <phase>
+  local onfail
+  onfail="$(eic_field 'DestinationConfig.OnFailure.Destination')"
+  case "${onfail}" in
+    *":${DLQ_NAME}") ;;
+    *) echo "FAIL: #7538 $1: expected OnFailure -> ${DLQ_NAME} kept, got '${onfail}'" >&2; exit 1 ;;
+  esac
+}
+
+echo "==> Phase 2e: delete MaximumRetryAttempts + DestinationConfig, MaxAge 180"
+KEYS_2E="$(synth_eic_keys retry-dest)"
+[ "${KEYS_2E}" = "FunctionName,MaximumEventAgeInSeconds,Qualifier" ] ||
+  { echo "FAIL: #7538 2e premise: the synthesized config declares '${KEYS_2E}'" >&2; exit 1; }
+removal_env retry-dest node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+MAXAGE_2E="$(eic_field 'MaximumEventAgeInSeconds')"
+RETRIES_2E="$(eic_field 'MaximumRetryAttempts')"
+[ "${MAXAGE_2E}" = "180" ] || { echo "FAIL: #7538 2e premise: MaxAge is '${MAXAGE_2E}', expected 180 (the update did not run)" >&2; exit 1; }
+[ "${RETRIES_2E}" = "2" ] || { echo "FAIL: #7538 2e: Retries is '${RETRIES_2E}' after its removal, expected 2 kept (CloudFormation keeps it)" >&2; exit 1; }
+assert_dlq_kept 2e
+echo "    OK: the removed Retries and DLQ stayed live"
+
+echo "==> Phase 2f: delete MaxAge + DestinationConfig, Retries 0"
+KEYS_2F="$(synth_eic_keys age-dest)"
+[ "${KEYS_2F}" = "FunctionName,MaximumRetryAttempts,Qualifier" ] ||
+  { echo "FAIL: #7538 2f premise: the synthesized config declares '${KEYS_2F}'" >&2; exit 1; }
+removal_env age-dest node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+MAXAGE_2F="$(eic_field 'MaximumEventAgeInSeconds')"
+RETRIES_2F="$(eic_field 'MaximumRetryAttempts')"
+[ "${RETRIES_2F}" = "0" ] || { echo "FAIL: #7538 2f premise: Retries is '${RETRIES_2F}', expected 0 (the update did not run)" >&2; exit 1; }
+[ "${MAXAGE_2F}" = "180" ] || { echo "FAIL: #7538 2f: MaxAge is '${MAXAGE_2F}' after its removal, expected 180 kept (CloudFormation keeps it)" >&2; exit 1; }
+assert_dlq_kept 2f
+echo "    OK: the removed MaxAge and DLQ stayed live"
+
+echo "==> Phase 2r: MaxAge 600 beside a queue SQS refuses (expect a rollback)"
+DEPLOY_2R_LOG="$(mktemp)"
+if removal_env rollback node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_2R_LOG}" 2>&1; then
+  tail -30 "${DEPLOY_2R_LOG}" >&2
+  echo "FAIL: #7538 2r: the deploy with the refused queue succeeded" >&2
+  exit 1
+fi
+DEPLOY_2R_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${DEPLOY_2R_LOG}")"
+rm -f "${DEPLOY_2R_LOG}"
+DEPLOY_2R_LOG=""
+N_2R="$(grep -cF "Successfully updated Lambda EventInvokeConfig ${EIC_LOGICAL}" <<<"${DEPLOY_2R_PLAIN}" || true)"
+[ "${N_2R}" -ge 2 ] ||
+  { printf '%s\n' "${DEPLOY_2R_PLAIN}" | tail -30 >&2; echo "FAIL: #7538 2r: expected the forward and the rollback write of the config, saw ${N_2R}" >&2; exit 1; }
+grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" <<<"${DEPLOY_2R_PLAIN}" >/dev/null ||
+  { printf '%s\n' "${DEPLOY_2R_PLAIN}" | tail -30 >&2; echo "FAIL: #7538 2r: no failure line names DoomedQueue" >&2; exit 1; }
+grep -qiF "rollback completed" <<<"${DEPLOY_2R_PLAIN}" ||
+  { printf '%s\n' "${DEPLOY_2R_PLAIN}" | tail -30 >&2; echo "FAIL: #7538 2r: the failed deploy did not report a completed rollback" >&2; exit 1; }
+if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed|recorded no usable pre-deploy reading|AWS refused the pre-deploy configuration" <<<"${DEPLOY_2R_PLAIN}"; then
+  printf '%s\n' "${DEPLOY_2R_PLAIN}" | tail -30 >&2
+  echo "FAIL: #7538 2r: the rollback failed or did not restore from the observed snapshot" >&2
+  exit 1
+fi
+MAXAGE_2R="$(eic_field 'MaximumEventAgeInSeconds')"
+RETRIES_2R="$(eic_field 'MaximumRetryAttempts')"
+[ "${MAXAGE_2R}" = "180" ] || { echo "FAIL: #7538 2r: MaxAge is '${MAXAGE_2R}' after the rollback, expected 180 put back" >&2; exit 1; }
+[ "${RETRIES_2R}" = "0" ] || { echo "FAIL: #7538 2r: Retries is '${RETRIES_2R}' after the rollback, expected 0" >&2; exit 1; }
+assert_dlq_kept 2r
+echo "    OK: the rollback put back MaxAge 180 and the DLQ from the observed snapshot"
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"

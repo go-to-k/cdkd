@@ -52,7 +52,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['create', create, 'create', 4],
   ['reportPossibleMappingOrphans', create, 'reportPossibleMappingOrphans', 5],
   ['update', update, 'update', 6],
-  ['applyUpdate', update, 'applyUpdate', 7],
+  ['applyUpdate', update, 'applyUpdate', 8],
   ['applyTagDiff', update, 'applyTagDiff', 6],
   ['delete', del, 'deleteImpl', 5],
   ['readCurrentState', readState, 'readCurrentState', 4],
