@@ -102,7 +102,10 @@
             retention-restore.ts:37, cluster-rollback-restore.ts:54,
             removal-restore.ts:87-91); no usable snapshot: send nothing and
             warn (accelerate-restore.ts:31, retention-restore.ts:54,
-            cluster-rollback-restore.ts:58, removal-restore.ts:92).
+            cluster-rollback-restore.ts:58, removal-restore.ts:92).  AWS
+            refusing a restored value (a log group or key the restored
+            deploy removed) resends without it and warns
+            (removal-restore.ts:187-200): the same send-nothing-and-warn arm.
             BlindRollbackReset = TRUE: main before #7513, Default.
           The restored record's snapshot is re-read after the revert, only
           when it has one (replay-observed-refresh.ts:97-104); P stays
