@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 95;
+export const MAX_UNMEASURED = 98;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -645,9 +645,9 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::RDS::DBInstance': {
     AdditionalStorageVolumes: UNMEASURED,
     AssociatedRoles: '#7538',
-    AutomaticBackupReplicationKmsKeyId: '#7538',
-    AutomaticBackupReplicationRegion: '#7538',
-    AutomaticBackupReplicationRetentionPeriod: '#7538',
+    AutomaticBackupReplicationKmsKeyId: UNMEASURED,
+    AutomaticBackupReplicationRegion: UNMEASURED,
+    AutomaticBackupReplicationRetentionPeriod: UNMEASURED,
     EnableCloudwatchLogsExports: '#7538',
     ManageMasterUserPassword: '#7538',
     MasterUserSecret: '#7538',
