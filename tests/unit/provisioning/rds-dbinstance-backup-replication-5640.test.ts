@@ -751,6 +751,18 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
       expect(sent('StartDBInstanceAutomatedBackupsReplicationCommand')[0]?.['KmsKeyId']).toBe(KMS);
       const order = calls();
       // No read precedes ModifyDBInstance: the guard made no call.
+      expect(order).toContain('ModifyDBInstanceCommand@us-east-1');
+      expect(order.slice(0, order.indexOf('ModifyDBInstanceCommand@us-east-1'))).toEqual([]);
+    });
+
+    it('does not refuse a first keyless start, which stops nothing (RDS decides it)', async () => {
+      arm({ encrypted: true });
+      await update(KEYLESS, BASE);
+      expect(replicationCalls()).toEqual([
+        'StartDBInstanceAutomatedBackupsReplicationCommand@us-west-2',
+      ]);
+      const order = calls();
+      expect(order).toContain('ModifyDBInstanceCommand@us-east-1');
       expect(order.slice(0, order.indexOf('ModifyDBInstanceCommand@us-east-1'))).toEqual([]);
     });
 
