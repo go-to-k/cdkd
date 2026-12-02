@@ -42,6 +42,7 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
 }));
 
 import {
+  GetGraphqlApiCommand,
   GetGraphqlApiEnvironmentVariablesCommand,
   UpdateGraphqlApiCommand,
 } from '@aws-sdk/client-appsync';
@@ -327,6 +328,100 @@ describe('AppSync GraphQLApi removals (#7538)', () => {
         base
       );
       expect(sentInput().additionalAuthenticationProviders).toHaveLength(2);
+    });
+  });
+
+  // go-to-k/cdkd#7538: `UpdateGraphqlApi` resets a member it is not sent, so a
+  // malformed block the shape guard leaves off would CLEAR the live one. The
+  // live block is read and sent instead.
+  describe('an unusable block is sent as it is live', () => {
+    const livePool = { userPoolId: 'us-east-1_live', awsRegion: 'us-east-1', defaultAction: 'DENY' };
+    const liveExtra = [
+      { authenticationType: 'OPENID_CONNECT', openIDConnectConfig: { issuer: 'https://live' } },
+    ];
+    const liveMetrics = {
+      resolverLevelMetricsBehavior: 'PER_RESOLVER_METRICS',
+      dataSourceLevelMetricsBehavior: 'PER_DATA_SOURCE_METRICS',
+      operationLevelMetricsConfig: 'ENABLED',
+    };
+    const armLive = (api: Record<string, unknown>) =>
+      mockSend.mockImplementation(async (cmd: unknown) =>
+        cmd instanceof GetGraphqlApiCommand ? { graphqlApi: { name: 'MyApi', ...api } } : {}
+      );
+    const pool = { Name: 'MyApi', AuthenticationType: 'AMAZON_COGNITO_USER_POOLS' };
+
+    it.each([['replayingState'], ['desiredFromAwsReadback']])(
+      'keeps and records the live UserPoolConfig on a %s update',
+      async (flag) => {
+        armLive({ authenticationType: 'AMAZON_COGNITO_USER_POOLS', userPoolConfig: livePool });
+        const desired = { ...pool, UserPoolConfig: 'not-an-object', OwnerContact: 'o' };
+        const result = await provider.update(
+          'L',
+          'api-1',
+          TYPE,
+          desired,
+          { ...pool, UserPoolConfig: { UserPoolId: 'us-east-1_old' } },
+          { [flag]: true }
+        );
+        expect(sentInput().userPoolConfig).toEqual(livePool);
+        expect(result.effectiveProperties).toEqual({
+          ...desired,
+          UserPoolConfig: { UserPoolId: 'us-east-1_live', AwsRegion: 'us-east-1', DefaultAction: 'DENY' },
+        });
+        expect(warned()).toContain('keeping the live value');
+      }
+    );
+
+    it('keeps the live additional-provider list when one entry is malformed', async () => {
+      armLive({ authenticationType: 'API_KEY', additionalAuthenticationProviders: liveExtra });
+      const result = await provider.update(
+        'L',
+        'api-1',
+        TYPE,
+        { ...base, AdditionalAuthenticationProviders: ['not-an-object'] },
+        { ...base, OwnerContact: 'o' },
+        { replayingState: true }
+      );
+      expect(sentInput().additionalAuthenticationProviders).toEqual(liveExtra);
+      expect(result.effectiveProperties).toEqual({
+        ...base,
+        AdditionalAuthenticationProviders: [
+          { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://live' } },
+        ],
+      });
+    });
+
+    it('sends and records nothing for a block the API does not hold live', async () => {
+      armLive({ authenticationType: 'API_KEY' });
+      const result = await provider.update(
+        'L',
+        'api-1',
+        TYPE,
+        { ...base, EnhancedMetricsConfig: 'not-an-object' },
+        { ...base, OwnerContact: 'o' },
+        { replayingState: true }
+      );
+      expect(sentInput()).not.toHaveProperty('enhancedMetricsConfig');
+      expect(result.effectiveProperties).toEqual(base);
+    });
+
+    it('keeps the live block for an UNCHANGED malformed one on a template-path update, recording nothing', async () => {
+      armLive({ authenticationType: 'API_KEY', enhancedMetricsConfig: liveMetrics });
+      const result = await provider.update(
+        'L',
+        'api-1',
+        TYPE,
+        { ...base, EnhancedMetricsConfig: 'not-an-object', QueryDepthLimit: 4 },
+        { ...base, EnhancedMetricsConfig: 'not-an-object', QueryDepthLimit: 3 }
+      );
+      expect(sentInput().enhancedMetricsConfig).toEqual(liveMetrics);
+      expect(sentInput().queryDepthLimit).toBe(4);
+      expect(result.effectiveProperties).toBeUndefined();
+    });
+
+    it('reads nothing live when every block is usable', async () => {
+      await provider.update('L', 'api-1', TYPE, { ...base, QueryDepthLimit: 4 }, base);
+      expect(mockSend.mock.calls.some((c) => c[0] instanceof GetGraphqlApiCommand)).toBe(false);
     });
   });
 });

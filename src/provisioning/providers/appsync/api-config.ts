@@ -312,9 +312,9 @@ export function toSdkEnhancedMetricsConfig(
  * limits `0`, no owner contact, no additional providers, no auth config),
  * which is also CloudFormation's end state for each removal. The sentinels
  * below spell those defaults out; an auth-config block or
- * `EnhancedMetricsConfig` is cleared by leaving it off. A removed
- * `MergedApiExecutionRoleArn` (a MERGED API's) is unmeasured, so it still
- * warns.
+ * `EnhancedMetricsConfig` is cleared by leaving it off. The one exception is
+ * `MergedApiExecutionRoleArn` (a MERGED API's): AppSync KEEPS it when the call
+ * leaves it off (measured, #7538), so a removal warns that it stays.
  */
 export function applyGraphQLApiConfig(
   this: AppSyncProvider,
@@ -396,10 +396,53 @@ export function applyGraphQLApiConfig(
   if (removed('MergedApiExecutionRoleArn')) {
     this.logger.warn(
       `AppSync GraphqlApi ${options?.logicalId ?? ''}: cannot clear MergedApiExecutionRoleArn ` +
-        'on update — AppSync has no reset sentinel for it. ' +
+        'on update — AppSync keeps the role when the update leaves it off. ' +
         'Destroy + redeploy the API to drop it.'
     );
   }
+}
+
+/**
+ * The config blocks a shape guard can refuse, with the `UpdateGraphqlApi`
+ * member each maps to. `UpdateGraphqlApi` resets a member it is not sent
+ * (go-to-k/cdkd#7538), so an update that leaves an unusable one off would
+ * CLEAR it; `updateGraphQLApi` sends the live block instead.
+ */
+export const GUARDED_API_CONFIG_BLOCKS = {
+  UserPoolConfig: 'userPoolConfig',
+  OpenIDConnectConfig: 'openIDConnectConfig',
+  LambdaAuthorizerConfig: 'lambdaAuthorizerConfig',
+  AdditionalAuthenticationProviders: 'additionalAuthenticationProviders',
+  EnhancedMetricsConfig: 'enhancedMetricsConfig',
+} as const;
+
+/**
+ * The guarded blocks of `properties` that are PRESENT but unusable: the ones
+ * `applyGraphQLApiConfig`'s converters warn about and leave off the call. It
+ * runs the same converters, collecting instead of warning.
+ */
+export function unusableApiConfigBlocks(
+  this: AppSyncProvider,
+  properties: Record<string, unknown>
+): Array<keyof typeof GUARDED_API_CONFIG_BLOCKS> {
+  const out: Array<keyof typeof GUARDED_API_CONFIG_BLOCKS> = [];
+  for (const key of Object.keys(GUARDED_API_CONFIG_BLOCKS) as Array<
+    keyof typeof GUARDED_API_CONFIG_BLOCKS
+  >) {
+    if (properties[key] == null) continue;
+    let refused = false;
+    const guard: ShapeGuardOptions = { onUnusable: () => (refused = true) };
+    if (key === 'UserPoolConfig') this.toSdkUserPoolConfig(properties[key], key, guard);
+    else if (key === 'OpenIDConnectConfig')
+      this.toSdkOpenIDConnectConfig(properties[key], key, guard);
+    else if (key === 'LambdaAuthorizerConfig') {
+      this.toSdkLambdaAuthorizerConfig(properties[key], key, guard);
+    } else if (key === 'AdditionalAuthenticationProviders') {
+      this.toSdkAdditionalAuthProviders(properties[key], guard);
+    } else this.toSdkEnhancedMetricsConfig(properties[key], guard);
+    if (refused) out.push(key);
+  }
+  return out;
 }
 
 /** The config block each `AuthenticationType` needs beside it; AppSync refuses one without it. */

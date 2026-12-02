@@ -2,6 +2,7 @@ import {
   GetGraphqlApiCommand,
   UpdateGraphqlApiCommand,
   type AuthenticationType,
+  type GraphqlApi,
   type UpdateGraphqlApiCommandInput,
 } from '@aws-sdk/client-appsync';
 import {
@@ -17,7 +18,13 @@ import type {
 } from '../../../types/resource.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { type ShapeGuardOptions, MUTABLE_GRAPHQL_API_CONFIG_PROPERTIES } from './shared.js';
-import { authConfigKeyFor, missingAuthConfigs } from './api-config.js';
+import {
+  authConfigKeyFor,
+  GUARDED_API_CONFIG_BLOCKS,
+  missingAuthConfigs,
+  unusableApiConfigBlocks,
+} from './api-config.js';
+import { graphqlApiConfigBlocksToCfn } from './read-state.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
@@ -461,13 +468,55 @@ export async function updateGraphQLApi(
       // warns rather than making the resource un-rollbackable. On a
       // template-path update a CHANGED malformed block never gets here
       // (`refuseChangedMalformedGraphQLApiBlocks` refused it above); what
-      // still warns there is an UNCHANGED one, which this call leaves alone.
+      // still warns there is an UNCHANGED one. Either way the block is sent
+      // as it is LIVE, below.
       shapeGuard: {
         logicalId,
-        onUnusable: (message: string) =>
-          this.logger.warn(`${message} (leaving it out of the update)`),
+        onUnusable: (message: string) => this.logger.warn(`${message} (keeping the live value)`),
       },
     });
+    // go-to-k/cdkd#7538: `UpdateGraphqlApi` resets a member it is not sent, so
+    // the unusable block the call above left off would be CLEARED. Send the
+    // live block instead (none live: nothing to clear). A state-borne update
+    // records it; a template-path one keeps recording the template's block, so
+    // the next deploy sees no change rather than refusing it as one.
+    const unusable = unusableApiConfigBlocks.call(this, sent);
+    if (unusable.length > 0) {
+      let live: GraphqlApi | undefined;
+      try {
+        live = (await this.getClient().send(new GetGraphqlApiCommand({ apiId: physicalId })))
+          .graphqlApi;
+      } catch (error) {
+        throw this.wrapUpdateError(
+          error,
+          resourceType,
+          logicalId,
+          physicalId,
+          'GraphqlApi',
+          maskerOrIdentity(context?.maskSecrets)
+        );
+      }
+      if (live === undefined) {
+        throw new ProvisioningError(
+          `Could not read AppSync GraphqlApi ${physicalId} to keep its live ${unusable.join(', ')}`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
+      const liveCfn = graphqlApiConfigBlocksToCfn.call(this, live);
+      const recorded: Record<string, unknown> = { ...sent };
+      for (const key of unusable) {
+        const member = GUARDED_API_CONFIG_BLOCKS[key];
+        if (live[member] !== undefined) {
+          (input as unknown as Record<string, unknown>)[member] = live[member];
+          recorded[key] = liveCfn[key];
+        } else {
+          delete recorded[key];
+        }
+      }
+      if (!templatePath) sent = recorded;
+    }
     try {
       await this.getClient().send(new UpdateGraphqlApiCommand(input));
     } catch (error) {

@@ -4,6 +4,7 @@ import {
   GetIntrospectionSchemaCommand,
   NotFoundException as AppSyncNotFoundException,
   type CognitoUserPoolConfig,
+  type GraphqlApi,
   type LambdaAuthorizerConfig,
   type OpenIDConnectConfig,
   type UserPoolConfig,
@@ -332,6 +333,52 @@ export async function readGraphQLApi(
   // Reverse map for the config members wired in issue #609. Each is
   // emitted ONLY when AWS returned it, so a property the template never
   // set stays absent from both sides of the drift comparison.
+  Object.assign(result, graphqlApiConfigBlocksToCfn.call(this, api));
+  if (api.apiType !== undefined) result['ApiType'] = api.apiType;
+  if (api.visibility !== undefined) result['Visibility'] = api.visibility;
+  if (api.introspectionConfig !== undefined) {
+    result['IntrospectionConfig'] = api.introspectionConfig;
+  }
+  if (api.queryDepthLimit !== undefined) result['QueryDepthLimit'] = api.queryDepthLimit;
+  if (api.resolverCountLimit !== undefined) result['ResolverCountLimit'] = api.resolverCountLimit;
+  if (api.ownerContact !== undefined) result['OwnerContact'] = api.ownerContact;
+  if (api.mergedApiExecutionRoleArn !== undefined) {
+    result['MergedApiExecutionRoleArn'] = api.mergedApiExecutionRoleArn;
+  }
+
+  // Environment variables live on their own read API. An API gone under the
+  // read (`NotFoundException`) leaves the key out; any other failure throws
+  // (go-to-k/cdkd#6759): dropping the key made this read asymmetric with the
+  // recorded baseline, a phantom "EnvironmentVariables removed" drift that
+  // `--revert` would then act on, so `cdkd drift` reports `readFailed` instead.
+  try {
+    const envResp = await this.getClient().send(
+      new GetGraphqlApiEnvironmentVariablesCommand({ apiId: physicalId })
+    );
+    if (envResp.environmentVariables !== undefined) {
+      result['EnvironmentVariables'] = envResp.environmentVariables;
+    }
+  } catch (err) {
+    if (!(err instanceof AppSyncNotFoundException)) throw err;
+    this.logger.debug(
+      `AppSync GraphqlApi ${physicalId} environment variables read answered NotFoundException: ${describeAwsFailure(err).detail}`
+    );
+  }
+
+  return result;
+}
+
+/**
+ * The five config blocks of a `GetGraphqlApi` answer whose CFn value the
+ * shape guards can refuse, in the CFn shape, each only when AWS returned it.
+ * Shared by the read-back and by `updateGraphQLApi`, which sends the LIVE
+ * block in place of an unusable desired one (go-to-k/cdkd#7538).
+ */
+export function graphqlApiConfigBlocksToCfn(
+  this: AppSyncProvider,
+  api: GraphqlApi
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
   if (api.userPoolConfig) {
     result['UserPoolConfig'] = this.userPoolConfigToCfn(api.userPoolConfig);
   }
@@ -381,37 +428,6 @@ export async function readGraphQLApi(
     }
     result['EnhancedMetricsConfig'] = metrics;
   }
-  if (api.apiType !== undefined) result['ApiType'] = api.apiType;
-  if (api.visibility !== undefined) result['Visibility'] = api.visibility;
-  if (api.introspectionConfig !== undefined) {
-    result['IntrospectionConfig'] = api.introspectionConfig;
-  }
-  if (api.queryDepthLimit !== undefined) result['QueryDepthLimit'] = api.queryDepthLimit;
-  if (api.resolverCountLimit !== undefined) result['ResolverCountLimit'] = api.resolverCountLimit;
-  if (api.ownerContact !== undefined) result['OwnerContact'] = api.ownerContact;
-  if (api.mergedApiExecutionRoleArn !== undefined) {
-    result['MergedApiExecutionRoleArn'] = api.mergedApiExecutionRoleArn;
-  }
-
-  // Environment variables live on their own read API. An API gone under the
-  // read (`NotFoundException`) leaves the key out; any other failure throws
-  // (go-to-k/cdkd#6759): dropping the key made this read asymmetric with the
-  // recorded baseline, a phantom "EnvironmentVariables removed" drift that
-  // `--revert` would then act on, so `cdkd drift` reports `readFailed` instead.
-  try {
-    const envResp = await this.getClient().send(
-      new GetGraphqlApiEnvironmentVariablesCommand({ apiId: physicalId })
-    );
-    if (envResp.environmentVariables !== undefined) {
-      result['EnvironmentVariables'] = envResp.environmentVariables;
-    }
-  } catch (err) {
-    if (!(err instanceof AppSyncNotFoundException)) throw err;
-    this.logger.debug(
-      `AppSync GraphqlApi ${physicalId} environment variables read answered NotFoundException: ${describeAwsFailure(err).detail}`
-    );
-  }
-
   return result;
 }
 
