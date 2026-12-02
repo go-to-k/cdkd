@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 329;
+export const MAX_UNMEASURED = 290;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -296,7 +296,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::EC2::EIP': {
     InstanceId: UNMEASURED,
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::EC2::Instance': {
     IamInstanceProfile: UNMEASURED,
@@ -309,65 +309,65 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Volumes: UNMEASURED,
   },
   'AWS::EC2::InternetGateway': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::EC2::NatGateway': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::EC2::NetworkAcl': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::EC2::NetworkAclEntry': {
-    CidrBlock: UNMEASURED,
-    Icmp: UNMEASURED,
-    Ipv6CidrBlock: UNMEASURED,
-    PortRange: UNMEASURED,
+    CidrBlock: '#7538',
+    Icmp: '#7538',
+    Ipv6CidrBlock: '#7538',
+    PortRange: '#7538',
   },
   'AWS::EC2::Route': {
     CarrierGatewayId: UNMEASURED,
     CoreNetworkArn: UNMEASURED,
-    EgressOnlyInternetGatewayId: UNMEASURED,
-    GatewayId: UNMEASURED,
+    EgressOnlyInternetGatewayId: '#7538',
+    GatewayId: '#7538',
     InstanceId: UNMEASURED,
     LocalGatewayId: UNMEASURED,
-    NatGatewayId: UNMEASURED,
-    NetworkInterfaceId: UNMEASURED,
+    NatGatewayId: '#7538',
+    NetworkInterfaceId: '#7538',
     OdbNetworkArn: UNMEASURED,
     TransitGatewayId: UNMEASURED,
     VpcEndpointId: UNMEASURED,
-    VpcPeeringConnectionId: UNMEASURED,
+    VpcPeeringConnectionId: '#7538',
   },
   'AWS::EC2::RouteTable': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::EC2::SecurityGroup': {
-    SecurityGroupEgress: UNMEASURED,
-    SecurityGroupIngress: UNMEASURED,
-    Tags: UNMEASURED,
+    SecurityGroupEgress: '#7538',
+    SecurityGroupIngress: '#7538',
+    Tags: '#7538',
   },
   'AWS::EC2::SecurityGroupIngress': {
-    Description: UNMEASURED,
+    Description: '#7538',
   },
   'AWS::EC2::Subnet': {
-    Ipv6CidrBlock: UNMEASURED,
-    Tags: UNMEASURED,
+    Ipv6CidrBlock: '#7538',
+    Tags: '#7538',
   },
   'AWS::EC2::VPC': {
-    EnableDnsHostnames: UNMEASURED,
-    EnableDnsSupport: UNMEASURED,
-    InstanceTenancy: UNMEASURED,
-    Tags: UNMEASURED,
+    EnableDnsHostnames: '#7538',
+    EnableDnsSupport: '#7538',
+    InstanceTenancy: '#7538',
+    Tags: '#7538',
   },
   'AWS::EC2::VPCEndpoint': {
-    PolicyDocument: UNMEASURED,
+    PolicyDocument: '#7538',
     PrivateDnsEnabled: UNMEASURED,
-    RouteTableIds: UNMEASURED,
-    SecurityGroupIds: UNMEASURED,
-    SubnetIds: UNMEASURED,
-    Tags: UNMEASURED,
+    RouteTableIds: '#7538',
+    SecurityGroupIds: '#7538',
+    SubnetIds: '#7538',
+    Tags: '#7538',
   },
   'AWS::EC2::VPNGatewayRoutePropagation': {
-    RouteTableIds: UNMEASURED,
+    RouteTableIds: '#7538',
   },
   'AWS::ECR::Repository': {
     ImageTagMutabilityExclusionFilters: UNMEASURED,
@@ -697,12 +697,12 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::Route53::HostedZone': {
-    HostedZoneFeatures: UNMEASURED,
+    HostedZoneFeatures: '#7538',
     HostedZoneTags: '#1160',
     QueryLoggingConfig: '#1160',
   },
   'AWS::Route53::RecordSet': {
-    SetIdentifier: UNMEASURED,
+    SetIdentifier: '#7538',
   },
   'AWS::S3::Bucket': {
     AbacStatus: '#7538',
@@ -788,21 +788,21 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::ServiceDiscovery::HttpNamespace': {
     Description: '#1160',
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::ServiceDiscovery::PrivateDnsNamespace': {
     Description: '#1160',
-    Properties: UNMEASURED,
-    Tags: UNMEASURED,
+    Properties: '#7538',
+    Tags: '#7538',
   },
   'AWS::ServiceDiscovery::PublicDnsNamespace': {
     Description: '#1160',
-    Properties: UNMEASURED,
-    Tags: UNMEASURED,
+    Properties: '#7538',
+    Tags: '#7538',
   },
   'AWS::ServiceDiscovery::Service': {
-    ServiceAttributes: UNMEASURED,
-    Tags: UNMEASURED,
+    ServiceAttributes: '#7538',
+    Tags: '#7538',
   },
   'AWS::StepFunctions::StateMachine': {
     Tags: '#7538',
