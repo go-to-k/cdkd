@@ -172,7 +172,9 @@ export function validateTopLevelRequiredProperties(
     resourceType: string;
     properties: Record<string, unknown> | undefined;
   }>,
-  conditions?: Readonly<Record<string, boolean>>
+  conditions?: Readonly<Record<string, boolean>>,
+  /** What the refusal left undone; `cdkd import` names its state write (#7580). */
+  outcome = 'nothing was deployed'
 ): void {
   const lines: string[] = [];
   for (const { logicalId, resourceType, properties } of resources) {
@@ -185,7 +187,7 @@ export function validateTopLevelRequiredProperties(
     `The following resources do not declare a property their type requires:\n` +
       lines.join('\n') +
       `\n\nCloudFormation refuses the same template ("Required property [...] not found"), ` +
-      `so nothing was deployed. Declare the missing properties in the template.`
+      `so ${outcome}. Declare the missing properties in the template.`
   );
 }
 
