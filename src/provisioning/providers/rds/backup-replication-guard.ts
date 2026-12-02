@@ -68,7 +68,24 @@ export async function guardKeylessReplicationRestart(
   const start = plan.start;
   if (start === undefined || start.kmsKeyId !== undefined) return plan;
   if (context?.desiredFromAwsReadback === true) return plan;
-  const instance = await this.describeDBInstance(physicalId);
+  let instance: Awaited<ReturnType<RDSProvider['describeDBInstance']>>;
+  try {
+    instance = await this.describeDBInstance(physicalId);
+  } catch (error) {
+    const cause = error instanceof Error ? error : undefined;
+    throw this.wrapCaughtError(
+      context?.maskSecrets,
+      error,
+      (text) =>
+        new ProvisioningError(
+          `Failed to update DBInstance ${logicalId}: could not read whether it is storage-encrypted before changing its automated backup replication; nothing was changed: ${text}`,
+          resourceType,
+          logicalId,
+          physicalId,
+          cause
+        )
+    );
+  }
   if (instance?.StorageEncrypted !== true) return plan;
   if (!plan.stop && liveBackupReplicationRegions(instance).length === 0) return plan;
   if (context?.replayingState === true) {
