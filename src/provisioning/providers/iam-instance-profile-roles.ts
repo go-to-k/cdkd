@@ -85,7 +85,9 @@ export async function planProfileRoleChanges(params: {
   warn: (message: string) => void;
 }): Promise<{ added: string[]; removed: string[] }> {
   const { properties, previousProperties, context, logicalId, resourceType, physicalId } = params;
-  if (properties['Roles'] === undefined) {
+  // `null` too: `readRecordedPrincipals` reads it as absent, and CloudFormation refuses a
+  // `null` template value outright.
+  if (properties['Roles'] === undefined || properties['Roles'] === null) {
     if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
       throw new ProvisioningError(
         `IAM instance profile ${logicalId} declares no Roles, which ` +

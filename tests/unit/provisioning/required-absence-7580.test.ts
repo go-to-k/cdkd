@@ -98,6 +98,16 @@ describe('AWS::IAM::InstanceProfile update with no desired Roles', () => {
     );
   });
 
+  it('reads Roles: null as absent: kept on a revert, refused on the template path', async () => {
+    await update({ InstanceProfileName: 'my-profile', Roles: null }, { replayingState: true });
+    expect(roleWrites()).toEqual([]);
+    iamSend.mockClear();
+    await expect(update({ InstanceProfileName: 'my-profile', Roles: null })).rejects.toThrow(
+      /declares no Roles/
+    );
+    expect(iamSend).not.toHaveBeenCalled();
+  });
+
   it('an explicit Roles: [] on a revert still removes the recorded role', async () => {
     await update({ InstanceProfileName: 'my-profile', Roles: [] }, { replayingState: true });
     expect(roleWrites()).toEqual(['RemoveRoleFromInstanceProfileCommand']);
