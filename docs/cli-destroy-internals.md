@@ -184,6 +184,15 @@ CloudFormation does; a resource that does not keeps the Cloud Control delete.
 | `AWS::AppConfig::ConfigurationProfile` | `DeletionProtectionCheck` (`BYPASS` / `APPLY`) | The account's deletion protection setting applies |
 | `AWS::EKS::Addon` | `PreserveOnDelete` | The add-on's software is removed from the cluster |
 | `AWS::Bedrock::Agent` | `SkipResourceInUseCheckOnDelete` | An agent in use cannot be deleted |
+| `AWS::Bedrock::AutomatedReasoningPolicy` | `ForceDelete` | A policy with versions cannot be deleted |
+| `AWS::GameLift::GameServerGroup` | `DeleteOption` (`RETAIN` / `FORCE_DELETE`) | `SAFE_DELETE` runs and removes the Auto Scaling group |
+| `AWS::WorkspacesInstances::VolumeAssociation` | `DisassociateMode: FORCE` | The volume is disassociated without force |
+| `AWS::ImageBuilder::Image` | `DeletionSettings` (`ExecutionRole`) | The AMIs, snapshots and container images the build made stay |
+
+An Aurora cluster in a global cluster whose record holds an unresolved
+`GlobalClusterIdentifier` and declares `DeleteAutomatedBackups: false` is
+detached and deleted through RDS after cdkd reads its global cluster, so its
+automated backups are kept.
 
 ## `--remove-protection`
 

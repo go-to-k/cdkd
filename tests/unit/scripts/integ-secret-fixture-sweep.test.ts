@@ -386,6 +386,9 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       // a dynamic reference into the replica's source; the fixture sweeps the
       // prefix.
       'final-snapshot-delete-parameters',
+      // go-to-k/cdkd#7547: a generated Aurora master password, resolved
+      // through a dynamic reference; the fixture sweeps the prefix.
+      'global-cluster-and-force-options',
       'iam-access-key',
       // Issue #5364: an AppSync API key, whose id is the credential and the
       // physical id the import records; the fixture sweeps the prefix.

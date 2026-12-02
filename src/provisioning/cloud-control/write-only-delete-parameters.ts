@@ -15,6 +15,10 @@ import {
   eksAddonPreserveOnDelete,
   kmsReplicaKeyPendingWindow,
   locationApiKeyForceDelete,
+  bedrockAutomatedReasoningPolicyForceDelete,
+  gameLiftGameServerGroupDeleteOption,
+  workspacesVolumeAssociationForceDisassociate,
+  imageBuilderImageDeletionSettings,
 } from './write-only-delete-parameters/force-deletes.js';
 
 /**
@@ -123,12 +127,9 @@ const notOnDelete = (type: string, path: string, note?: string): WriteOnlyDelete
 });
 
 const RDS_CLUSTER_NOTE =
-  'RDSProvider sends it (rds/shared.ts), and a Cloud Control record under a Delete policy is ' +
-  'deleted by that provider (#3993); one Cloud Control record still reaches DeleteResource and ' +
-  'drops it: a cluster recording a non-string GlobalClusterIdentifier (deletesThroughSdkProvider); ' +
-  'its handler takes a final cluster snapshot on that route, but a declared false is dropped, so ' +
-  "the automated backups (point-in-time history) are removed. Forwarding needs the handler's " +
-  'global-cluster detach, which cdkd cannot address for that record';
+  'RDSProvider sends it (rds/shared.ts); a Cloud Control record under a Delete policy is deleted ' +
+  'by that provider (#3993), and one recording a non-string GlobalClusterIdentifier while ' +
+  'declaring false reads its global cluster live and goes there too (#7547, rds-global-member.ts)';
 
 /** One row per (type, write-only path joined with `/`). */
 export interface WriteOnlyDeleteParameterRow {
@@ -167,7 +168,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
       note: 'KMSProvider sends it to ScheduleKeyDeletion (kms/delete.ts); the type has no SDK-unwired property and is STICKY_CC_MIGRATION_EXEMPT',
     },
   },
-  notForwarded('AWS::RDS::DBCluster', 'DeleteAutomatedBackups', RDS_CLUSTER_NOTE),
+  {
+    type: 'AWS::RDS::DBCluster',
+    path: 'DeleteAutomatedBackups',
+    verdict: { kind: 'sdk-provider', note: RDS_CLUSTER_NOTE },
+  },
   {
     // Every other DBInstance record reaching Cloud Control's delete is a
     // Delete-policy one RDSProvider takes (#3993), which sends the value.
@@ -201,7 +206,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     path: 'PendingWindowInDays',
     verdict: { kind: 'forwarded', forward: kmsReplicaKeyPendingWindow },
   },
-  notForwarded('AWS::WorkspacesInstances::VolumeAssociation', 'DisassociateMode'),
+  {
+    type: 'AWS::WorkspacesInstances::VolumeAssociation',
+    path: 'DisassociateMode',
+    verdict: { kind: 'forwarded', forward: workspacesVolumeAssociationForceDisassociate },
+  },
   {
     type: 'AWS::AppConfig::ConfigurationProfile',
     path: 'DeletionProtectionCheck',
@@ -212,7 +221,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     path: 'SkipResourceInUseCheckOnDelete',
     verdict: { kind: 'forwarded', forward: bedrockAgentSkipInUseCheck },
   },
-  notForwarded('AWS::Bedrock::AutomatedReasoningPolicy', 'ForceDelete'),
+  {
+    type: 'AWS::Bedrock::AutomatedReasoningPolicy',
+    path: 'ForceDelete',
+    verdict: { kind: 'forwarded', forward: bedrockAutomatedReasoningPolicyForceDelete },
+  },
   {
     type: 'AWS::CodeBuild::ReportGroup',
     path: 'DeleteReports',
@@ -224,12 +237,16 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     verdict: { kind: 'forwarded', forward: eksAddonPreserveOnDelete },
   },
   notForwarded('AWS::FMS::Policy', 'DeleteAllPolicyResources'),
-  notForwarded('AWS::GameLift::GameServerGroup', 'DeleteOption'),
-  notForwarded(
-    'AWS::ImageBuilder::Image',
-    'DeletionSettings',
-    'not an argument of DeleteImage: the handler reads it (an execution role) to delete the image resources, which Cloud Control DeleteResource never hands it'
-  ),
+  {
+    type: 'AWS::GameLift::GameServerGroup',
+    path: 'DeleteOption',
+    verdict: { kind: 'forwarded', forward: gameLiftGameServerGroupDeleteOption },
+  },
+  {
+    type: 'AWS::ImageBuilder::Image',
+    path: 'DeletionSettings',
+    verdict: { kind: 'forwarded', forward: imageBuilderImageDeletionSettings },
+  },
   {
     type: 'AWS::Location::APIKey',
     path: 'ForceDelete',

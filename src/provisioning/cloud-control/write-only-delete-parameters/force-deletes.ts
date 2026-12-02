@@ -1,7 +1,11 @@
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
-import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import {
+  isThrottlingError,
+  isTransientServerError,
+  markNonRetryable,
+} from '../../../deployment/retryable-errors.js';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
-import { deleteThenWaitGone, statusOrGone } from './direct-delete-wait.js';
+import { deleteThenWaitGone, isNamed, statusOrGone } from './direct-delete-wait.js';
 
 /**
  * go-to-k/cdkd#7515: the force / skip-in-use delete options Cloud Control
@@ -250,6 +254,246 @@ export const bedrockAgentSkipInUseCheck: DirectDelete = {
             const response = await client.send(new GetAgentCommand({ agentId: physicalId }));
             return { status: response.agent?.agentStatus };
           }, ['ResourceNotFoundException']),
+      });
+    } finally {
+      client.destroy();
+    }
+  },
+};
+
+/**
+ * `AWS::Bedrock::AutomatedReasoningPolicy` `ForceDelete`: without it, Bedrock
+ * refuses to delete a policy a guardrail still references (go-to-k/cdkd#7547).
+ * The Cloud Control identifier is the policy ARN.
+ */
+export const bedrockAutomatedReasoningPolicyForceDelete: DirectDelete = {
+  applies: (properties) => declaredTrue(properties?.['ForceDelete']),
+  run: async ({ region, physicalId, logger }) => {
+    const {
+      BedrockClient,
+      DeleteAutomatedReasoningPolicyCommand,
+      GetAutomatedReasoningPolicyCommand,
+    } = await import('@aws-sdk/client-bedrock');
+    const client = new BedrockClient({ ...ambientClientDefaults(), region });
+    try {
+      await deleteThenWaitGone({
+        what: `Bedrock automated reasoning policy ${physicalId}`,
+        resourceType: 'AWS::Bedrock::AutomatedReasoningPolicy',
+        logger,
+        remove: () =>
+          client.send(
+            new DeleteAutomatedReasoningPolicyCommand({ policyArn: physicalId, force: true })
+          ),
+        status: () =>
+          statusOrGone(async () => {
+            await client.send(new GetAutomatedReasoningPolicyCommand({ policyArn: physicalId }));
+            return { status: 'present' };
+          }, ['ResourceNotFoundException']),
+      });
+    } finally {
+      client.destroy();
+    }
+  },
+};
+
+/** The `DeleteOption` values that depart from GameLift's default (`SAFE_DELETE`). */
+const GAME_SERVER_GROUP_DELETE_OPTIONS: ReadonlySet<string> = new Set(['RETAIN', 'FORCE_DELETE']);
+
+/**
+ * `AWS::GameLift::GameServerGroup` `DeleteOption`: `RETAIN` keeps the group's
+ * Auto Scaling group, `FORCE_DELETE` deletes it with game servers still
+ * active; without it, `SAFE_DELETE` runs (go-to-k/cdkd#7547). The Cloud
+ * Control identifier is the group ARN, which the delete accepts. The group
+ * reads `DELETED` (or not found) once gone, and `ERROR` when the delete failed.
+ */
+export const gameLiftGameServerGroupDeleteOption: DirectDelete = {
+  applies: (properties) => {
+    const value = properties?.['DeleteOption'];
+    return typeof value === 'string' && GAME_SERVER_GROUP_DELETE_OPTIONS.has(value);
+  },
+  run: async ({ region, physicalId, properties, logger }) => {
+    const option = properties?.['DeleteOption'] as 'RETAIN' | 'FORCE_DELETE';
+    const { GameLiftClient, DeleteGameServerGroupCommand, DescribeGameServerGroupCommand } =
+      await import('@aws-sdk/client-gamelift');
+    const client = new GameLiftClient({ ...ambientClientDefaults(), region });
+    try {
+      await deleteThenWaitGone({
+        what: `GameLift game server group ${physicalId}`,
+        resourceType: 'AWS::GameLift::GameServerGroup',
+        logger,
+        remove: () =>
+          client.send(
+            new DeleteGameServerGroupCommand({
+              GameServerGroupName: physicalId,
+              DeleteOption: option,
+            })
+          ),
+        status: () =>
+          statusOrGone(async () => {
+            const response = await client.send(
+              new DescribeGameServerGroupCommand({ GameServerGroupName: physicalId })
+            );
+            const status = response.GameServerGroup?.Status;
+            if (status === 'DELETED') return undefined;
+            return { status: status === 'ERROR' ? 'DELETE_FAILED' : status };
+          }, ['NotFoundException']),
+      });
+    } finally {
+      client.destroy();
+    }
+  },
+};
+
+/**
+ * `AWS::WorkspacesInstances::VolumeAssociation` `DisassociateMode: FORCE`
+ * (go-to-k/cdkd#7547): without it, `DisassociateVolume` runs with the service
+ * default and a detach the instance resists can be refused. The Cloud Control
+ * identifier is `<WorkspaceInstanceId>|<VolumeId>|<Device>`. The association
+ * is gone once the volume no longer reads attached to the instance's EC2
+ * instance (the handler reads EC2 `DescribeVolumes` too).
+ */
+export const workspacesVolumeAssociationForceDisassociate: DirectDelete = {
+  applies: (properties) => properties?.['DisassociateMode'] === 'FORCE',
+  run: async ({ region, physicalId, logger }) => {
+    const parts = physicalId.split('|');
+    if (parts.length !== 3 || parts.some((part) => part === '')) {
+      throw markNonRetryable(
+        new Error(
+          `WorkSpaces volume association ${physicalId}: its recorded identifier is not the ` +
+            `three-part '<instance>|<volume>|<device>' Cloud Control id, so cdkd cannot send its ` +
+            `declared DisassociateMode. Repair the record, or detach the volume by hand and ` +
+            `drop its state record.`
+        )
+      );
+    }
+    const [WorkspaceInstanceId, VolumeId, Device] = parts as [string, string, string];
+    const { WorkspacesInstancesClient, DisassociateVolumeCommand, GetWorkspaceInstanceCommand } =
+      await import('@aws-sdk/client-workspaces-instances');
+    const { EC2Client, DescribeVolumesCommand } = await import('@aws-sdk/client-ec2');
+    const client = new WorkspacesInstancesClient({ ...ambientClientDefaults(), region });
+    const ec2 = new EC2Client({ ...ambientClientDefaults(), region });
+    try {
+      // An instance already gone holds no attachment: the volume read below
+      // then decides, matching any instance.
+      let ec2InstanceId: string | undefined;
+      try {
+        const instance = await client.send(
+          new GetWorkspaceInstanceCommand({ WorkspaceInstanceId })
+        );
+        ec2InstanceId = instance.EC2ManagedInstance?.InstanceId;
+      } catch (error) {
+        if (!isNamed(error, 'ResourceNotFoundException')) throw error;
+      }
+      await deleteThenWaitGone({
+        what: `WorkSpaces volume association ${physicalId}`,
+        resourceType: 'AWS::WorkspacesInstances::VolumeAssociation',
+        logger,
+        remove: () =>
+          client.send(
+            new DisassociateVolumeCommand({
+              WorkspaceInstanceId,
+              VolumeId,
+              Device,
+              DisassociateMode: 'FORCE',
+            })
+          ),
+        status: () =>
+          statusOrGone(async () => {
+            const response = await ec2.send(new DescribeVolumesCommand({ VolumeIds: [VolumeId] }));
+            const attachment = response.Volumes?.[0]?.Attachments?.find(
+              (a) => ec2InstanceId === undefined || a.InstanceId === ec2InstanceId
+            );
+            return attachment === undefined ? undefined : { status: attachment.State };
+          }, ['InvalidVolume.NotFound']),
+      });
+    } finally {
+      client.destroy();
+      ec2.destroy();
+    }
+  },
+};
+
+/** The recorded `DeletionSettings.ExecutionRole`, when the record declares one. */
+function deletionExecutionRole(
+  properties: Record<string, unknown> | undefined
+): string | undefined {
+  const settings = properties?.['DeletionSettings'];
+  if (settings === null || typeof settings !== 'object' || Array.isArray(settings))
+    return undefined;
+  const role = (settings as Record<string, unknown>)['ExecutionRole'];
+  return typeof role === 'string' && role.trim() !== '' ? role : undefined;
+}
+
+/**
+ * `AWS::ImageBuilder::Image` `DeletionSettings` (go-to-k/cdkd#7547): not an
+ * argument of `DeleteImage`; it names the execution role that deletes the
+ * image's underlying resources (AMIs, their snapshots, container images) with
+ * the image. `DeleteImage` alone removes only the Image Builder resource and
+ * leaves those behind. Image Builder's lifecycle call
+ * `StartResourceStateUpdate` to `DELETED` with that role and every resource
+ * kind included is what the property declares. The Cloud Control identifier
+ * is the image build version ARN.
+ *
+ * The update runs asynchronously: the image may still read `AVAILABLE` for a
+ * while, so that status is a wait, not the failure `deleteThenWaitGone` reads
+ * it as for the other types.
+ */
+export const imageBuilderImageDeletionSettings: DirectDelete = {
+  applies: (properties) => deletionExecutionRole(properties) !== undefined,
+  run: async ({ region, physicalId, properties, logger }) => {
+    const executionRole = deletionExecutionRole(properties)!;
+    const {
+      ImagebuilderClient,
+      StartResourceStateUpdateCommand,
+      GetImageCommand,
+      GetLifecycleExecutionCommand,
+    } = await import('@aws-sdk/client-imagebuilder');
+    const client = new ImagebuilderClient({ ...ambientClientDefaults(), region });
+    let executionId: string | undefined;
+    try {
+      await deleteThenWaitGone({
+        what: `Image Builder image ${physicalId}`,
+        resourceType: 'AWS::ImageBuilder::Image',
+        logger,
+        remove: async () => {
+          const response = await client.send(
+            new StartResourceStateUpdateCommand({
+              resourceArn: physicalId,
+              state: { status: 'DELETED' },
+              executionRole,
+              includeResources: { amis: true, snapshots: true, containers: true },
+            })
+          );
+          executionId = response.lifecycleExecutionId;
+        },
+        status: async () => {
+          // The lifecycle execution is what says the delete failed: a failed
+          // or cancelled one leaves the image AVAILABLE for good, which must
+          // fail the delete and keep the record, never time out as success.
+          if (executionId !== undefined) {
+            let state: string | undefined;
+            try {
+              const execution = await client.send(
+                new GetLifecycleExecutionCommand({ lifecycleExecutionId: executionId })
+              );
+              state = execution.lifecycleExecution?.state?.status;
+            } catch (error) {
+              // A throttle or 5xx re-polls; any other failure (a caller
+              // without imagebuilder:GetLifecycleExecution) leaves the image
+              // read below to decide, never a silent "done".
+              if (isThrottlingError(error) || isTransientServerError(error)) throw error;
+            }
+            if (state === 'FAILED' || state === 'CANCELLED') return 'DELETE_FAILED';
+          }
+          return statusOrGone(async () => {
+            const response = await client.send(
+              new GetImageCommand({ imageBuildVersionArn: physicalId })
+            );
+            const status = response.image?.state?.status;
+            if (status === 'DELETED') return undefined;
+            return { status: status === 'AVAILABLE' ? 'AVAILABLE_PENDING_DELETE' : status };
+          }, ['ResourceNotFoundException']);
+        },
       });
     } finally {
       client.destroy();

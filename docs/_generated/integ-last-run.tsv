@@ -261,6 +261,7 @@ getatt-iam-waf-s3vectors-evaluator	2026-11-29T12:33:45Z	PASS	208	verify.sh	rc ok
 getatt-rds-docdb-attributes	2026-11-29T15:19:09Z	PASS	1241	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 getatt-vpc-managed-policy	2026-11-29T15:53:17Z	PASS	83	verify.sh	rc ok, orph clean; #7208 full sweep
 getstackoutput-crossregion	2026-11-29T14:20:33Z	PASS	353	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
+global-cluster-and-force-options	2026-12-02T00:24:14Z	PASS	1339	verify.sh	rc ok, orph clean; backups retained, policy force-deleted, FORCE via CloudTrail, us-east-1
 globaltable-delete-protection-preflight	2026-11-29T10:23:58Z	PASS	531	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-11-29T12:47:17Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep

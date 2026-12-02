@@ -23,6 +23,8 @@ import {
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { isMarkedNotGone, markNotGone } from '../not-gone.js';
+import { deleteAutomatedBackupsInput } from '../providers/rds/shared.js';
+import { liveGlobalClusterOf } from './write-only-delete-parameters/rds-global-member.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
@@ -379,6 +381,35 @@ export async function deleteInIdLogScope(
         await delegate.delete(logicalId, physicalId, resourceType, properties, context),
         indeterminateGuard
       );
+    }
+    // go-to-k/cdkd#7547: a record declaring DeleteAutomatedBackups false
+    // reads its global cluster live, so RDSProvider can detach it by name and
+    // keep the automated backups the Cloud Control handler would remove.
+    // Every other record makes no extra call.
+    if (
+      resourceType === 'AWS::RDS::DBCluster' &&
+      deleteAutomatedBackupsInput(properties).DeleteAutomatedBackups === false
+    ) {
+      const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
+      const global = await liveGlobalClusterOf({
+        region: await directDeleteRegion(
+          this.cloudControlClient,
+          resourceType,
+          logicalId,
+          physicalId
+        ),
+        physicalId,
+        logicalId,
+        logger: this.logger,
+      });
+      if (global !== undefined) {
+        const { GlobalClusterIdentifier: _unreadable, ...rest } = properties ?? {};
+        const resolved = global === null ? rest : { ...rest, GlobalClusterIdentifier: global };
+        return withIndeterminateGuard(
+          await delegate.delete(logicalId, physicalId, resourceType, resolved, context),
+          indeterminateGuard
+        );
+      }
     }
     this.logger.warn(
       safeMsg`${logicalId} (${resourceType}) records a GlobalClusterIdentifier cdkd cannot detach it from, so it is deleted through ` +

@@ -83,6 +83,13 @@ const SLOW_CC_OPERATION_TIMEOUTS: Record<string, SlowOperationTimeouts> = {
     create: 60 * MINUTE_MS,
     delete: 60 * MINUTE_MS,
   },
+  // An Image Builder image's create is the whole build (launch, components,
+  // AMI snapshot): a one-component AL2023 build outlived the flat 15-minute
+  // poll cap (go-to-k/cdkd#7547, us-east-1).
+  'AWS::ImageBuilder::Image': {
+    create: 60 * MINUTE_MS,
+    delete: 60 * MINUTE_MS,
+  },
   'AWS::RDS::DBInstance': {
     create: 60 * MINUTE_MS,
     delete: 60 * MINUTE_MS,
