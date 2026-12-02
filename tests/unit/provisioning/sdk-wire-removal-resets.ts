@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 290;
+export const MAX_UNMEASURED = 270;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -59,7 +59,7 @@ export function unrecordedRemovalMessage(resourceType: string, keys: readonly st
 /** Resource type -> property -> the measurement of its removal. */
 export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::ApiGateway::Account': {
-    CloudWatchRoleArn: UNMEASURED,
+    CloudWatchRoleArn: '#7538',
   },
   'AWS::ApiGateway::Authorizer': {
     AuthType: UNMEASURED,
@@ -67,32 +67,32 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     AuthorizerResultTtlInSeconds: UNMEASURED,
     IdentitySource: UNMEASURED,
     IdentityValidationExpression: UNMEASURED,
-    Name: UNMEASURED,
-    ProviderARNs: UNMEASURED,
-    Type: UNMEASURED,
+    Name: '#7538',
+    ProviderARNs: '#7538',
+    Type: '#7538',
   },
   'AWS::ApiGateway::Deployment': {
-    Description: UNMEASURED,
+    Description: '#7538',
   },
   'AWS::ApiGateway::Method': {
-    ApiKeyRequired: UNMEASURED,
-    AuthorizationScopes: UNMEASURED,
+    ApiKeyRequired: '#7538',
+    AuthorizationScopes: '#7538',
     AuthorizationType: UNMEASURED,
     AuthorizerId: UNMEASURED,
-    Integration: UNMEASURED,
-    MethodResponses: UNMEASURED,
-    OperationName: UNMEASURED,
-    RequestModels: UNMEASURED,
-    RequestParameters: UNMEASURED,
-    RequestValidatorId: UNMEASURED,
+    Integration: '#7538',
+    MethodResponses: '#7538',
+    OperationName: '#7538',
+    RequestModels: '#7538',
+    RequestParameters: '#7538',
+    RequestValidatorId: '#7538',
   },
   'AWS::ApiGateway::RestApi': {
-    BinaryMediaTypes: UNMEASURED,
-    EndpointConfiguration: UNMEASURED,
+    BinaryMediaTypes: '#7538',
+    EndpointConfiguration: '#7538',
     FailOnWarnings: UNMEASURED,
     Mode: UNMEASURED,
     Parameters: UNMEASURED,
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::ApiGateway::Stage': {
     AccessLogSetting: UNMEASURED,
@@ -101,17 +101,17 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     ClientCertificateId: UNMEASURED,
     Description: UNMEASURED,
     DocumentationVersion: UNMEASURED,
-    MethodSettings: UNMEASURED,
-    Tags: UNMEASURED,
+    MethodSettings: '#7538',
+    Tags: '#7538',
     TracingEnabled: UNMEASURED,
-    Variables: UNMEASURED,
+    Variables: '#7538',
   },
   'AWS::ApiGatewayV2::Api': {
     CorsConfiguration: '#5004',
     Tags: '#7538',
   },
   'AWS::ApiGatewayV2::Authorizer': {
-    IdentitySource: UNMEASURED,
+    IdentitySource: '#7538',
   },
   'AWS::ApiGatewayV2::Route': {
     AuthorizationScopes: '#5004',
