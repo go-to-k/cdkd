@@ -17,6 +17,13 @@
 #      instance routes via the SDK provider; `cdkd drift` reports it clean.
 #   2. retention: 3: the same instance replicates to DEST_REGION with
 #      retention 3; `cdkd drift` reports it clean.
+#   2b. keyless (go-to-k/cdkd#7538): the template drops only
+#      AutomaticBackupReplicationKmsKeyId. The instance is storage-encrypted,
+#      so RDS refuses a keyless restart; CloudFormation fails the update with
+#      the replication unchanged. cdkd must refuse it before the stop: the
+#      deploy fails naming the key, and the instance still lists the SAME
+#      replication (same automated-backup ARN, retention 3). A pre-fix cdkd
+#      stops it first, and the refused restart leaves none.
 #   3. removed: the instance lists no replication; `cdkd drift` reports it
 #      clean.
 #   4. destroy: the instance and the state file are gone. The replicated
@@ -76,6 +83,10 @@ else
   DEST_REGION="us-west-2"
 fi
 export CDKD_TEST_BR_DEST="${DEST_REGION}"
+# The instance is storage-encrypted, so each start needs a KMS key in
+# DEST_REGION: that region's AWS managed RDS key (no key is created here).
+# Resolved after the cleanup helpers are defined (see "Pre-run cleanup").
+CDKD_TEST_BR_KMS=""
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # The stack file's INSTANCE_ID.
 INSTANCE_ID="cdkd-rds-bkrepl-integ"
@@ -221,6 +232,16 @@ echo "==> Pre-run cleanup"
 cleanup
 CLEANED_UP=0
 
+CDKD_TEST_BR_KMS="$(aws kms describe-key --key-id alias/aws/rds --region "${DEST_REGION}" \
+  --query 'KeyMetadata.Arn' --output text)" || CDKD_TEST_BR_KMS=""
+case "${CDKD_TEST_BR_KMS}" in
+  arn:aws*:kms:"${DEST_REGION}":*:key/?*) export CDKD_TEST_BR_KMS ;;
+  *)
+    echo "FAIL: could not resolve the aws/rds KMS key in ${DEST_REGION} ('${CDKD_TEST_BR_KMS}')" >&2
+    exit 1
+    ;;
+esac
+
 deploy_phase() { # usage: deploy_phase <CDKD_TEST_BR value, empty for the create>
   if [ -z "$1" ]; then
     env -u CDKD_TEST_BR node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -326,6 +347,32 @@ assert_sdk_route "phase 2"
 assert_same_instance "phase 2"
 assert_replicating 3 "phase 2: the replication restarted with the new retention"
 assert_drift_clean "phase 2"
+
+# --- Phase 2b: dropping only the KMS key is refused (go-to-k/cdkd#7538) --------
+echo "==> Phase 2b: drop only the replication's KMS key (refused, replication kept)"
+P2_ARN="$(replication_arn)"
+P2B_LOG="${TMPDIR:-/tmp}/cdkd-7538-bkrepl-keyless.$$.log"
+if deploy_phase keyless >"${P2B_LOG}" 2>&1; then
+  echo "FAIL (phase 2b): the deploy dropping only AutomaticBackupReplicationKmsKeyId of an encrypted instance succeeded; CloudFormation fails it (go-to-k/cdkd#7538)" >&2
+  tail -40 "${P2B_LOG}" >&2
+  rm -f "${P2B_LOG}"
+  exit 1
+fi
+if ! grep -qF 'without an AutomaticBackupReplicationKmsKeyId' "${P2B_LOG}"; then
+  echo "FAIL (phase 2b): the deploy failed, but not with cdkd's keyless-restart refusal (go-to-k/cdkd#7538):" >&2
+  tail -40 "${P2B_LOG}" >&2
+  rm -f "${P2B_LOG}"
+  exit 1
+fi
+rm -f "${P2B_LOG}"
+echo "    OK (phase 2b): the deploy was refused naming AutomaticBackupReplicationKmsKeyId"
+assert_same_instance "phase 2b"
+P2B_ARN="$(replication_arn)"
+if [ "${P2B_ARN}" != "${P2_ARN}" ]; then
+  echo "FAIL (phase 2b): the replication changed from '${P2_ARN}' to '${P2B_ARN}': the refused update stopped it (go-to-k/cdkd#7538)" >&2
+  exit 1
+fi
+assert_replicating 3 "phase 2b: the replication is unchanged"
 
 # --- Phase 3: removal stops it --------------------------------------------------
 echo "==> Phase 3: drop the replication"
