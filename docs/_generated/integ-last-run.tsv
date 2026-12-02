@@ -266,7 +266,7 @@ global-cluster-and-force-options	2026-12-02T00:24:14Z	PASS	1339	verify.sh	rc ok,
 globaltable-delete-protection-preflight	2026-11-29T10:23:58Z	PASS	531	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-11-29T12:47:17Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
-globaltable-stream-view-type	2026-12-02T14:01:59Z	FAIL	151	verify.sh	phase 2 StreamArn jq assertion (verify.sh:156) selects exactly one GlobalTable but stack now has 2 (#7538 removal table) -> '' ; fixture bug, cleanup clean
+globaltable-stream-view-type	2026-12-02T14:54:01Z	FAIL	556	verify.sh	phase 2e premise (verify.sh:258) jq reads [false,false,true] but fixture expects [[false,false,true]]; 2d refusal OK; fixture bug, cleanup clean
 globaltable-template-baseline-drift	2026-11-29T12:43:12Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 glue-securityconfig-replace	2026-11-29T12:56:12Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 glue-update-hardening	2026-11-30T16:46:31Z	PASS	320	verify.sh	rc ok, orph clean; #7398 crawl driver
