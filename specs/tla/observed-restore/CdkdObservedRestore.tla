@@ -64,7 +64,9 @@
             (settleUnsettledPrevious, unsettled-convergence.ts:121,
             update-in-place.ts:322), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
-            (apply-diffs.ts:575, kinesis/update.ts:181, retention-restore.ts:39).
+            (apply-diffs.ts:575, kinesis/update.ts:181, retention-restore.ts:39,
+            lambda-event-invoke-config-provider.ts:512 -- with another
+            change, the merging Update omits P, :538 --, kms-restore.ts:26).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts:11,
@@ -102,9 +104,9 @@
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
-            lambda-event-invoke-config-restore.ts:150, kms-restore.ts:26 via
-            the caller's wasSet, lambda-eventsource/update.ts:363; S3 diffs
-            two absents to no call);
+            lambda-event-invoke-config-restore.ts:150; kms-restore.ts is
+            reached only when the failed side declared P; S3 diffs two
+            absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
             retention-restore.ts:37, cluster-rollback-restore.ts:54,
             removal-restore.ts:87-91, lambda-event-invoke-config-restore.ts:160
