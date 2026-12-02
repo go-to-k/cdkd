@@ -120,7 +120,12 @@ A property the live schema has (AWS published it after cdkd's bundled copy)
 moves the resource to Cloud Control like a known one, and Cloud Control
 applies it. On a type cdkd does not check, an unknown property moves the
 resource too, and Cloud Control rejects a misspelled one with
-`Model validation failed (#: extraneous key [...] is not permitted)`.
+`Model validation failed (#: extraneous key [...] is not permitted)`. The
+exceptions are `AWS::Logs::LogGroup` and `AWS::EC2::SecurityGroup`, where
+CloudFormation ignores such a property: once the live schema confirms it lacks
+the property, `cdkd deploy` keeps the resource on its SDK provider and warns
+that the property will not reach AWS (`cdkd diff` does not read the live
+schema, so it still shows the Cloud Control route).
 
 ## `--prefer-sdk-route` (deploy)
 

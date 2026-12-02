@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sns from 'aws-cdk-lib/aws-sns';
 
 /**
@@ -11,7 +12,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
  * (issue [3713](https://github.com/go-to-k/cdkd/issues/3713)); a key the SDK
  * provider writes anyway (`AWS::IAM::ManagedPolicy` `Tags`) was applied.
  *
- * covers: AWS::SNS::Topic, AWS::IAM::ManagedPolicy
+ * covers: AWS::SNS::Topic, AWS::IAM::ManagedPolicy, AWS::Logs::LogGroup
  *
  * WHY `AWS::SNS::Topic`. It has an SDK provider (a fresh deploy records
  * `provisionedBy: 'sdk'`), CloudFormation was measured to refuse an undeclared
@@ -33,6 +34,9 @@ import * as sns from 'aws-cdk-lib/aws-sns';
  *   readonly -- PLUS a `TopicArn` override (the topic's own ARN) and
  *               DisplayName v4.
  *   fresh    -- PLUS a SECOND topic carrying the typo key from creation.
+ *   loggroup -- PLUS a log group carrying the typo key from creation: a type
+ *               CloudFormation IGNORES such a key on (issue 7587), so it
+ *               deploys on the SDK route with the key unsent.
  *
  * Every phase that must reach a provider changes DisplayName: routing is
  * decided while PROVISIONING, so a NO_CHANGE resource never routes at all.
@@ -91,6 +95,16 @@ export class UnrecognizedKeyAutorouteStack extends cdk.Stack {
         displayName: 'cdkd-integ-fresh',
       });
       fresh.addPropertyOverride('CdkdIntegUnknownKey', 'v1');
+    }
+
+    if (updateMode.includes('loggroup')) {
+      // Created: CloudFormation ignores the key on this type (measured,
+      // 7587), and Cloud Control would refuse it.
+      const group = new logs.CfnLogGroup(this, 'IgnoredKeyLogGroup', {
+        logGroupName: `${this.stackName}-lg`,
+        retentionInDays: 1,
+      });
+      group.addPropertyOverride('CdkdIntegUnknownKey', 'v1');
     }
 
     new cdk.CfnOutput(this, 'TopicArnOutput', { value: topic.ref });

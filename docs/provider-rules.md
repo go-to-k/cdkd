@@ -2986,7 +2986,7 @@ There is deliberately **no CI staleness check** on `main`. It would go red whene
 
 **Refused first, on most types.** Before routing, the deploy pre-flight (`src/provisioning/undeclared-properties.ts`, #7573) refuses an unrecognized property on the types CloudFormation was measured to refuse one on, once the type's live `DescribeType` schema confirms it lacks the property too. So on those types the rows below apply only to a property AWS published after the snapshot, a read-only one, and one `--prefer-sdk-route` names that the provider does not write.
 
-**What stays on the SDK route.** An unrecognized property does not route in four cases. The first three produce a deploy-time **warning** that names the property, says it will not reach AWS, and gives the reason; the fourth is silent:
+**What stays on the SDK route.** An unrecognized property does not route in five cases. All but the `--prefer-sdk-route` one produce a deploy-time **warning** that names the property, says it will not reach AWS, and gives the reason:
 
 | Case | Why it stays |
 | --- | --- |
@@ -2994,8 +2994,9 @@ There is deliberately **no CI staleness check** on `main`. It would go red whene
 | The type has no usable Cloud Control route | Its provider declares `disableCcApiFallback`, the type is `NON_PROVISIONABLE`, or its Cloud Control handler cannot manage it (a `'cc-broken'` sticky-CC exemption). |
 | The resource was deployed on the SDK route with the property, and its value is unchanged | cdkd keeps an existing resource on its route. Changing the value routes it. |
 | `--prefer-sdk-route <Type>:<Prop>` names it | You chose the drop; the warning is suppressed. |
+| The type is one CloudFormation ignores such a property on (`AWS::Logs::LogGroup`, `AWS::EC2::SecurityGroup`, measured) and its live `DescribeType` schema lacks the property too | Cloud Control would refuse it where CloudFormation deploys (#7587). The deploy pre-flight (`src/provisioning/cfn-ignored-properties.ts`) reads the live schema only for such a type carrying such a key; a property the live schema has still routes, and a failed read keeps today's route. A resource that routes for another reason still sends the key, which Cloud Control refuses. Standalone `cdkd diff` does not read the live schema, so it shows the Cloud Control route. |
 
-A misspelled property is refused by that pre-flight. On a type it does not check, a misspelled property on a new resource, or one newly added, is routed like any other and Cloud Control rejects it with `extraneous key [...] is not permitted`, as CloudFormation does on most types (not `AWS::Logs::LogGroup` / `AWS::EC2::SecurityGroup`, #7587).
+A misspelled property is refused by that pre-flight. On a type it does not check, a misspelled property on a new resource, or one newly added, is routed like any other and Cloud Control rejects it with `extraneous key [...] is not permitted`, as CloudFormation does on most types (on `AWS::Logs::LogGroup` / `AWS::EC2::SecurityGroup` it stays on the SDK route, row above, #7587).
 
 ### "Bogus" entries and the tolerance list
 

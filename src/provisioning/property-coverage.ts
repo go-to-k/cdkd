@@ -26,6 +26,7 @@ import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js'
 import { sameRegion } from '../utils/aws-partition.js';
 import { ambientRegion } from '../utils/stack-aws-scope.js';
 import { findSdkUnmodelledNestedProperties } from './sdk-unmodelled-nested-paths.js';
+import { isCfnIgnoredProperty } from './cfn-ignored-registry.js';
 
 export { PROPERTY_COVERAGE_BY_TYPE };
 export type { PropertyCoverage };
@@ -179,6 +180,9 @@ const CROSS_REGION_REPLICA_SOURCE_KEYS: Readonly<Record<string, string>> = {
  * - a READ-ONLY key — CloudFormation IGNORES one set in a template rather than
  *   rejecting it, so routing it would turn a working deploy into a failing one;
  * - a key in the `--prefer-sdk-route` allow set;
+ * - a key the deploy pre-flight confirmed CloudFormation IGNORES on this type
+ *   (`cfn-ignored-properties.ts`, #7587): Cloud Control would refuse it where
+ *   CloudFormation deploys;
  * - every key on a type Cloud Control cannot take over (`ccRouteUnavailable`,
  *   or `NON_PROVISIONABLE`) — `getProviderFor` would otherwise REFUSE a
  *   template it deploys today;
@@ -221,6 +225,7 @@ export function findRoutableUnrecognizedProperties(
     (property) =>
       !coverage.readOnly.has(property) &&
       !allowedKeys.has(`${resourceType}:${property}`) &&
+      !isCfnIgnoredProperty(resourceType, property) &&
       !(
         recordedProperties != null &&
         typeof recordedProperties === 'object' &&
