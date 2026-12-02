@@ -3,6 +3,7 @@ import { coerceCfnBoolean, configBooleanRefusal } from '../../config-shape.js';
 import { replicaSettingRefusals } from '../../dynamodb-replica-settings.js';
 import { asRecord } from './capacity.js';
 import { deepEqual } from './gsi-diff.js';
+import { staysProvisioned, writeSettingsRemovalRefusal } from './billing-removal.js';
 
 // ─── Pure-functional diff helpers (exported for testing) ───────────────
 
@@ -550,11 +551,12 @@ export function replicaSettingsRefusal(
   // PROVISIONED, with no replica declaring its own, is refused by CloudFormation
   // ("You must specify ReadCapacityUnits or ReadCapacityAutoScalingSettings for
   // each global table replica", update rolled back and the capacity kept,
-  // measured us-east-1, 2026-11-01), so it is no silent keep here.
+  // measured us-east-1, 2026-11-01), so it is no silent keep here. A removed
+  // `BillingMode` keeps the mode (go-to-k/cdkd#7538), so it stays PROVISIONED.
   if (
     previousProperties?.[TABLE_READ_PROVISIONED_KEY] != null &&
     properties[TABLE_READ_PROVISIONED_KEY] == null &&
-    properties['BillingMode'] === 'PROVISIONED' &&
+    staysProvisioned(properties, previousProperties) &&
     !(Array.isArray(properties['Replicas']) ? (properties['Replicas'] as unknown[]) : []).some(
       (entry) => asRecord(entry)?.[TABLE_READ_PROVISIONED_KEY] != null
     )
@@ -565,6 +567,9 @@ export function replicaSettingsRefusal(
       `set BillingMode to PAY_PER_REQUEST`
     );
   }
+  // go-to-k/cdkd#7538: the write side's twin, CloudFormation A/B us-east-1.
+  const writeRemoval = writeSettingsRemovalRefusal(properties, previousProperties);
+  if (writeRemoval !== undefined) return writeRemoval;
   const desired = Array.isArray(properties['Replicas'])
     ? (properties['Replicas'] as unknown[])
     : [];

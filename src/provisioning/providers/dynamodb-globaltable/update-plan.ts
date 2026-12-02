@@ -31,6 +31,12 @@ import {
   asRecord,
 } from './capacity.js';
 import { warmThroughputDiagnostic, type ThroughputDiagnostic } from './throughput.js';
+import {
+  billingModeForAbsentDesired,
+  declaresNoWriteSide,
+  keepLiveWriteAutoScaling,
+  staysProvisioned,
+} from './billing-removal.js';
 import { toSdkGlobalSecondaryIndexes } from './gsi.js';
 import {
   toSdkReplicaGlobalSecondaryIndexes,
@@ -118,7 +124,7 @@ export async function updatePhasePlan(
   // A region this update adds meets the same refusal from DynamoDB, mid-update.
   const addsRegionToLiteral =
     !statePath &&
-    properties['BillingMode'] === 'PROVISIONED' &&
+    staysProvisioned(properties, previousProperties) &&
     !writeSideScaled(properties) &&
     declaredRegions.some(
       (region) => !describeResp.Table?.Replicas?.some((r) => r.RegionName === region)
@@ -257,17 +263,15 @@ export async function updatePhasePlan(
   // flip. `readCurrentState` emits `BillingMode` only where AWS reports a
   // `BillingModeSummary`, so `cdkd drift` could not report it either.
   //
-  // Two deliberate narrowings keep that from becoming a re-pricing of its
+  // Two deliberate choices keep that from becoming a re-pricing of its
   // own, and each answers one of the questions issue #1733 raised:
   //
-  //  - the live read is consulted ONLY when the DESIRED side declares
-  //    `BillingMode` at all. A template that legitimately OMITS the
-  //    property means "GlobalTable's own default", and seeding AWS's mode
-  //    there would flip an imported PROVISIONED table to on-demand on its
-  //    next deploy — a live re-pricing nobody asked for, on the exact
-  //    population #1733 flagged as needing measurement. Where the property
-  //    is declared, the user IS stating a mode, and comparing it against
-  //    the table's real one is the whole point.
+  //  - a desired side that OMITS `BillingMode` keeps the live mode on BOTH
+  //    sides (go-to-k/cdkd#7538: CloudFormation keeps a PROVISIONED table
+  //    PROVISIONED when the property is removed), so it never flips, and
+  //    every capacity translation below runs under the mode AWS holds. Where
+  //    the property is declared, the user IS stating a mode, and comparing
+  //    it against the table's real one is the whole point.
   //  - a `BillingModeSummary` AWS does not report resolves to PROVISIONED,
   //    the SAME reading `liveBillingMode` below and the sibling
   //    `AWS::DynamoDB::Table` provider already take, rather than to this
@@ -325,12 +329,12 @@ export async function updatePhasePlan(
   const liveBillingMode = reportedBillingMode ?? 'PROVISIONED';
   const desiredDeclaresBillingMode = properties['BillingMode'] !== undefined;
   const seedAbsentFromLive = recordedOldBillingAbsent && desiredDeclaresBillingMode;
-  const oldBilling = recordedOldBillingUsable
-    ? (recordedOldBilling as string)
-    : recordedOldBillingAbsent
-      ? seedAbsentFromLive
-        ? liveBillingMode
-        : 'PAY_PER_REQUEST'
+  // go-to-k/cdkd#7538: a desired bag with no mode keeps the live one, as
+  // CloudFormation does on a removal, so both sides are the live mode (and a
+  // rollback revert may restore the pre-deploy one, `newBilling` below).
+  const oldBilling =
+    desiredDeclaresBillingMode && recordedOldBillingUsable
+      ? (recordedOldBilling as string)
       : liveBillingMode;
   if (!recordedOldBillingUsable && !recordedOldBillingAbsent) {
     warn(
@@ -380,9 +384,8 @@ export async function updatePhasePlan(
   // capacity setting. A malformed template would silently re-price and
   // de-autoscale a production table with only a `warn` to show for it.
   //
-  // An ABSENT value keeps defaulting to PAY_PER_REQUEST, because that IS a
-  // genuine template-declared flip. Only the present-but-unusable case
-  // suppresses it.
+  // An ABSENT value keeps the live mode (go-to-k/cdkd#7538, `oldBilling`
+  // above), except where a rollback revert restores the pre-deploy one.
   //
   // Reached with a malformed value only by the state-borne callers, or by
   // a template-path update whose value is UNCHANGED from the record: a
@@ -412,7 +415,35 @@ export async function updatePhasePlan(
       },
     }
   );
-  const newBilling = billingUnusable ? oldBilling : requestedBilling;
+  const newBilling = !desiredDeclaresBillingMode
+    ? billingModeForAbsentDesired(
+        previousProperties,
+        liveBillingMode,
+        context?.replayingState === true
+          ? {
+              restoredObservedProperties: context.restoredObservedProperties,
+              warn,
+              logicalId,
+            }
+          : undefined
+      )
+    : billingUnusable
+      ? oldBilling
+      : requestedBilling;
+  // go-to-k/cdkd#7538: the template path refuses this removal before any call
+  // (`writeSettingsRemovalRefusal`); a state-borne bag has no template to fix.
+  const keepLiveWriteScaling =
+    statePath &&
+    oldBilling === 'PROVISIONED' &&
+    newBilling === 'PROVISIONED' &&
+    writeSideScaled(previousProperties) &&
+    declaresNoWriteSide(properties) &&
+    keepLiveWriteAutoScaling(
+      context?.replayingState === true,
+      context?.restoredObservedProperties,
+      warn,
+      logicalId
+    );
   // The table-level on-demand ceiling is only a live, resettable setting
   // when the table is on-demand on BOTH sides of this deploy.
   //
@@ -876,6 +907,7 @@ export async function updatePhasePlan(
     oldBilling,
     billingUnusable,
     newBilling,
+    keepLiveWriteScaling,
     onDemandCeilingLive,
     desiredCeilings,
     tableCapacityChange,

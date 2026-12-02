@@ -3,6 +3,7 @@ import { Construct } from 'constructs';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { DynamoEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
 
 /**
@@ -25,6 +26,17 @@ import { DynamoEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
  *   `viewtype`  NEW_AND_OLD_IMAGES — a new stream arn
  *   `micro`     Kinesis precision MICROSECOND
  *   `back`      Kinesis precision MILLISECOND again
+ *
+ * go-to-k/cdkd#7538: a second, PROVISIONED table (`RemovalTable7538`, read
+ * fixed 2, write auto-scaled) with a NEW_IMAGE stream, and no consumer:
+ *   `refuse-write`  its WriteProvisionedThroughputSettings removed: refused
+ *                   before any call, as CloudFormation refuses it
+ *   `removals`      its BillingMode and its stream removed: the table stays
+ *                   PROVISIONED and the stream is disabled, as CloudFormation
+ *                   does
+ *   `flip-fail`     (with `removals`) BillingMode PAY_PER_REQUEST beside a
+ *                   queue SQS refuses: the rollback restores PROVISIONED from
+ *                   the record's observed snapshot
  */
 export class GlobalTableStreamViewTypeStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -50,6 +62,31 @@ export class GlobalTableStreamViewTypeStack extends cdk.Stack {
       'Replicas.0.KinesisStreamSpecification.ApproximateCreationDateTimePrecision',
       modes.has('micro') && !modes.has('back') ? 'MICROSECOND' : 'MILLISECOND'
     );
+
+    const removals = modes.has('removals');
+    const removalTable = new dynamodb.TableV2(this, 'RemovalTable7538', {
+      tableName: 'CdkdGlobalTableRemoval7538',
+      partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
+      billing: dynamodb.Billing.provisioned({
+        readCapacity: dynamodb.Capacity.fixed(2),
+        writeCapacity: dynamodb.Capacity.autoscaled({ maxCapacity: 5 }),
+      }),
+      ...(!removals && { dynamoStream: dynamodb.StreamViewType.NEW_IMAGE }),
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const removalCfn = removalTable.node.defaultChild as dynamodb.CfnGlobalTable;
+    if (removals) removalCfn.addPropertyDeletionOverride('BillingMode');
+    if (modes.has('refuse-write')) {
+      removalCfn.addPropertyDeletionOverride('WriteProvisionedThroughputSettings');
+    }
+    if (removals && modes.has('flip-fail')) {
+      removalCfn.addPropertyOverride('BillingMode', 'PAY_PER_REQUEST');
+      removalCfn.addPropertyDeletionOverride('WriteProvisionedThroughputSettings');
+      removalCfn.addPropertyDeletionOverride('Replicas.0.ReadProvisionedThroughputSettings');
+      // Below SQS's 60 s minimum: refused after the table's update completed.
+      const doomed = new sqs.CfnQueue(this, 'DoomedQueue7538', { messageRetentionPeriod: 10 });
+      doomed.addDependency(removalCfn);
+    }
 
     const consumer = new lambda.Function(this, 'Consumer', {
       functionName: 'cdkd-gt-stream-view-type-consumer',

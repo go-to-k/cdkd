@@ -52,6 +52,7 @@ import { updatePhasePlan } from './update-plan.js';
 import { updatePhaseTable } from './update-table.js';
 import { updatePhaseReplicas } from './update-replicas.js';
 import { updatePhaseIndexes } from './update-indexes.js';
+import { disableRemovedStream } from './stream-removal.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /**
@@ -570,6 +571,7 @@ export async function updateInScope(
       billingUnusable: p0.billingUnusable,
       recordedOldBilling: p0.recordedOldBilling,
       newBilling: p0.newBilling,
+      keepLiveWriteScaling: p0.keepLiveWriteScaling,
       describeResp: p0.describeResp,
       onDemandCeilingLive: p0.onDemandCeilingLive,
       desiredCeilings: p0.desiredCeilings,
@@ -615,7 +617,17 @@ export async function updateInScope(
       deferredSseFromTemplate: p1.deferredSseFromTemplate,
       keylessSseFromTemplate: p1.keylessSseFromTemplate,
     });
-    return await updatePhaseIndexes.call(this, {
+    const streamDisabled = await disableRemovedStream.call(this, {
+      properties,
+      previousProperties,
+      physicalId,
+      logicalId,
+      currentRegion,
+      live: p0.describeResp.Table,
+      maskSecrets,
+      debug,
+    });
+    const result = await updatePhaseIndexes.call(this, {
       previousProperties,
       currentRegion,
       oldBilling: p0.oldBilling,
@@ -645,6 +657,10 @@ export async function updateInScope(
       resourceType,
       effectiveProperties: p1.effectiveProperties,
     });
+    // A disabled stream's arn is still reported as the latest one.
+    return streamDisabled
+      ? { ...result, attributes: { ...result.attributes, StreamArn: undefined } }
+      : result;
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;

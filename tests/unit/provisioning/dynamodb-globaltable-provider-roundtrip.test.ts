@@ -602,8 +602,13 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
     });
 
     it('issues one combined UpdateTable for the flat fields, then TableClass and SSE each alone (DynamoDB refuses them combined)', async () => {
+      // An on-demand table: a bag without BillingMode keeps the live mode (#7538).
       mockSend.mockImplementation(async () => ({
-        Table: { TableStatus: 'ACTIVE', TableArn: TABLE_ARN },
+        Table: {
+          TableStatus: 'ACTIVE',
+          TableArn: TABLE_ARN,
+          BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+        },
       }));
 
       await provider.update(
@@ -1172,7 +1177,10 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
 
     it('issues GSI Create with AttributeDefinitions overlay', async () => {
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for ARN
+      // An on-demand table: a bag without BillingMode keeps the live mode (#7538).
+      mockSend.mockResolvedValueOnce({
+        Table: { TableArn: TABLE_ARN, BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' } },
+      }); // DescribeTable for ARN
       mockSend.mockResolvedValueOnce({}); // UpdateTable (GSI Create)
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe

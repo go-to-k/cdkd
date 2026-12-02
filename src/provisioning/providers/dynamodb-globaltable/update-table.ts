@@ -45,6 +45,7 @@ export async function updatePhaseTable(
       | 'billingUnusable'
       | 'recordedOldBilling'
       | 'newBilling'
+      | 'keepLiveWriteScaling'
       | 'describeResp'
       | 'onDemandCeilingLive'
       | 'desiredCeilings'
@@ -76,6 +77,7 @@ export async function updatePhaseTable(
     billingUnusable,
     recordedOldBilling,
     newBilling,
+    keepLiveWriteScaling,
     describeResp,
     onDemandCeilingLive,
     desiredCeilings,
@@ -650,7 +652,18 @@ export async function updatePhaseTable(
   // Ahead of step 4a': DynamoDB refuses `ReplicaUpdates` on a table with a
   // cross-region replica until its write side is auto-scaled (measured), and
   // declaring that with a read change is the way out of the refusal above.
-  if (literalWriteMoves) {
+  // go-to-k/cdkd#7538: a state-borne removal keeps the live write auto-scaling
+  // (`keepLiveWriteAutoScaling`), so step 6b must not deregister it either,
+  // and the record keeps describing it.
+  if (keepLiveWriteScaling) {
+    effectiveProperties = {
+      ...(effectiveProperties ?? properties),
+      [TABLE_WRITE_PROVISIONED_KEY]: {
+        ...(previousProperties[TABLE_WRITE_PROVISIONED_KEY] as Record<string, unknown>),
+      },
+    };
+  }
+  if (literalWriteMoves || keepLiveWriteScaling) {
     autoScalingApplied.add(
       autoScalingTargetKey({
         dimension: 'dynamodb:table:WriteCapacityUnits',
@@ -661,6 +674,7 @@ export async function updatePhaseTable(
   if (
     autoScalingMeaningful &&
     !literalWriteMoves &&
+    !keepLiveWriteScaling &&
     !deepEqual(writeAutoScalingOld, effectiveNewAutoScaling)
   ) {
     await this.applyAutoScalingDiff(
