@@ -38,7 +38,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 432;
+export const MAX_UNMEASURED = 406;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -106,7 +106,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::ApiGatewayV2::Api': {
     CorsConfiguration: '#5004',
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::ApiGatewayV2::Authorizer': {
     IdentitySource: UNMEASURED,
@@ -118,7 +118,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     AccessLogSettings: '#5004',
     AutoDeploy: '#5004',
     RouteSettings: '#5004',
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::AppConfig::Environment': {
     Description: UNMEASURED,
@@ -212,17 +212,17 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::CloudTrail::Trail': {
-    AdvancedEventSelectors: UNMEASURED,
+    AdvancedEventSelectors: '#7538',
     AggregationConfigurations: '#7506',
     EnableLogFileValidation: '#1160',
     EventSelectors: '#1563',
     IncludeGlobalServiceEvents: '#1160',
-    InsightSelectors: UNMEASURED,
+    InsightSelectors: '#7538',
     IsMultiRegionTrail: '#1160',
     KMSKeyId: '#1584',
     S3KeyPrefix: '#1160',
     SnsTopicName: '#1160',
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::CloudWatch::Alarm': {
     Tags: UNMEASURED,
@@ -368,17 +368,15 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     RouteTableIds: UNMEASURED,
   },
   'AWS::ECR::Repository': {
-    ImageScanningConfiguration: UNMEASURED,
-    ImageTagMutability: UNMEASURED,
     ImageTagMutabilityExclusionFilters: UNMEASURED,
     LifecyclePolicy: '#7506',
     RepositoryPolicyText: '#7506',
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::ECS::Cluster': {
-    CapacityProviders: UNMEASURED,
-    DefaultCapacityProviderStrategy: UNMEASURED,
-    Tags: UNMEASURED,
+    CapacityProviders: '#7538',
+    DefaultCapacityProviderStrategy: '#7538',
+    Tags: '#7538',
   },
   'AWS::ECS::Service': {
     LoadBalancers: UNMEASURED,
@@ -404,10 +402,10 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     LifecyclePolicies: UNMEASURED,
   },
   'AWS::EMR::Cluster': {
-    AutoTerminationPolicy: UNMEASURED,
+    AutoTerminationPolicy: '#7538',
     Instances: UNMEASURED,
-    ManagedScalingPolicy: UNMEASURED,
-    Tags: UNMEASURED,
+    ManagedScalingPolicy: '#7538',
+    Tags: '#7538',
   },
   'AWS::EMR::InstanceGroupConfig': {
     AutoScalingPolicy: UNMEASURED,
@@ -622,20 +620,20 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::Logs::DeliveryDestination': {
     DeliveryDestinationPolicy: '#7506',
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Logs::DeliverySource': {
     DeliverySourceConfiguration: UNMEASURED,
     Tags: UNMEASURED,
   },
   'AWS::Logs::LogGroup': {
-    BearerTokenAuthenticationEnabled: UNMEASURED,
+    BearerTokenAuthenticationEnabled: '#7538',
     DataProtectionPolicy: '#7506',
-    DeletionProtectionEnabled: UNMEASURED,
+    DeletionProtectionEnabled: '#7538',
     FieldIndexPolicies: '#7506',
     KmsKeyId: '#7506',
     RetentionInDays: '#7506',
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Neptune::DBCluster': {
     AssociatedRoles: UNMEASURED,
@@ -696,7 +694,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::RDS::DBProxyEndpoint': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::RDS::DBProxyTargetGroup': {
     ConnectionPoolConfigurationInfo: UNMEASURED,
@@ -716,22 +714,22 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     SetIdentifier: UNMEASURED,
   },
   'AWS::S3::Bucket': {
-    AbacStatus: UNMEASURED,
+    AbacStatus: '#7538',
     AnalyticsConfigurations: '#7506',
     BucketEncryption: '#7506',
     CorsConfiguration: '#7506',
-    DefaultStorageClass: UNMEASURED,
+    DefaultStorageClass: '#7538',
     IntelligentTieringConfigurations: '#7506',
     InventoryConfigurations: '#7506',
     LifecycleConfiguration: '#7506',
-    LoggingConfiguration: UNMEASURED,
-    MetadataConfiguration: UNMEASURED,
+    LoggingConfiguration: '#7538',
+    MetadataConfiguration: '#7538',
     MetricsConfigurations: '#7506',
-    NotificationConfiguration: UNMEASURED,
-    ObjectLockConfiguration: UNMEASURED,
+    NotificationConfiguration: '#7538',
+    ObjectLockConfiguration: '#7538',
     OwnershipControls: '#7506',
     ReplicationConfiguration: '#7506',
-    Tags: UNMEASURED,
+    Tags: '#7538',
     VersioningConfiguration: '#7506',
     WebsiteConfiguration: '#7506',
   },

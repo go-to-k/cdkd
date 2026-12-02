@@ -76,6 +76,7 @@ import { withResourcePolicyPrincipalRetry } from '../../deployment/retry.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { declaredMemberDocument, OWN_WRITE_REREAD_DELAYS_MS } from '../settle-after-own-write.js';
 import { readCurrentState } from './ecr/read-state.js';
+import { restoredScanningConfiguration, restoredTagMutability } from './ecr/removal-restore.js';
 
 /**
  * AWS ECR Repository Provider
@@ -387,6 +388,19 @@ export class ECRProvider implements ResourceProvider {
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
     try {
+      // go-to-k/cdkd#7538: a template that REMOVES ImageScanningConfiguration
+      // or ImageTagMutability sends nothing for it. CloudFormation keeps both
+      // live values (measured: ScanOnPush true and IMMUTABLE stayed), its
+      // update handler calling each setter only when the property is
+      // declared. Only a rollback revert (`replayingState`) reaches a removal
+      // arm, and it puts back what AWS held after the restored record's
+      // deploy, read from its `observedProperties` (`ecr/removal-restore.ts`):
+      // the record alone cannot say what the failed deploy overwrote.
+      // `cdkd drift --revert` never sees an absent side here: its desired bag
+      // overlays the baseline on the live readback, which always emits both.
+      const replaying = context?.replayingState === true;
+      const warn = (message: string): void => this.logger.warn(message);
+
       // Update ImageScanningConfiguration if changed. CFn properties are
       // PascalCase (`{ ScanOnPush }`); map to the SDK's camelCase
       // (`{ scanOnPush }`) — forwarding the CFn-cased object verbatim would
@@ -398,15 +412,21 @@ export class ECRProvider implements ResourceProvider {
         | Record<string, unknown>
         | undefined;
       if (JSON.stringify(newScanConfig) !== JSON.stringify(oldScanConfig)) {
-        await this.getClient().send(
-          new PutImageScanningConfigurationCommand({
-            repositoryName: physicalId,
-            imageScanningConfiguration: this.toSdkScanningConfig(newScanConfig) ?? {
-              scanOnPush: false,
-            },
-          })
-        );
-        this.logger.debug(`Updated image scanning configuration for ${physicalId}`);
+        const scanTarget =
+          newScanConfig != null
+            ? (this.toSdkScanningConfig(newScanConfig) ?? { scanOnPush: false })
+            : replaying
+              ? restoredScanningConfiguration(context?.restoredObservedProperties, warn, physicalId)
+              : undefined;
+        if (scanTarget !== undefined) {
+          await this.getClient().send(
+            new PutImageScanningConfigurationCommand({
+              repositoryName: physicalId,
+              imageScanningConfiguration: scanTarget,
+            })
+          );
+          this.logger.debug(`Updated image scanning configuration for ${physicalId}`);
+        }
       }
 
       // Update ImageTagMutability / ImageTagMutabilityExclusionFilters if
@@ -416,6 +436,14 @@ export class ECRProvider implements ResourceProvider {
       // changing) would otherwise never reach AWS. `imageTagMutability` is a
       // REQUIRED member of that request, so the filters-only case re-sends the
       // current mutability value alongside the new filters.
+      //
+      // An ABSENT ImageTagMutability sends no call at all, whatever the
+      // filters did (#7538): CloudFormation calls PutImageTagMutability only
+      // when ImageTagMutability is declared, and the filters reach AWS only
+      // through that call, so removing both keeps the live mode AND its
+      // filters. Sending a mode here instead would have to invent one:
+      // keeping `*_WITH_EXCLUSION` without filters is refused by AWS ("can't
+      // be null when imageTagMutability is IMMUTABLE_WITH_EXCLUSION").
       const newMutability = properties['ImageTagMutability'] as ImageTagMutability | undefined;
       const oldMutability = previousProperties['ImageTagMutability'] as
         | ImageTagMutability
@@ -426,25 +454,26 @@ export class ECRProvider implements ResourceProvider {
       const oldExclusionFilters = this.toSdkTagMutabilityExclusionFilters(
         previousProperties['ImageTagMutabilityExclusionFilters']
       );
-      if (
-        newMutability !== oldMutability ||
-        JSON.stringify(newExclusionFilters) !== JSON.stringify(oldExclusionFilters)
-      ) {
+      const mutabilityTarget =
+        newMutability != null
+          ? newMutability !== oldMutability ||
+            JSON.stringify(newExclusionFilters) !== JSON.stringify(oldExclusionFilters)
+            ? {
+                imageTagMutability: newMutability,
+                // Omitted when the template declares none: a declared
+                // non-exclusion mode needs none, and AWS refuses an
+                // exclusion mode without them, as it refuses CloudFormation.
+                ...(newExclusionFilters
+                  ? { imageTagMutabilityExclusionFilters: newExclusionFilters }
+                  : {}),
+              }
+            : undefined
+          : replaying && oldMutability != null
+            ? restoredTagMutability(context?.restoredObservedProperties, warn, physicalId)
+            : undefined;
+      if (mutabilityTarget !== undefined) {
         await this.getClient().send(
-          new PutImageTagMutabilityCommand({
-            repositoryName: physicalId,
-            imageTagMutability: newMutability ?? 'MUTABLE',
-            // Omitted on removal, on the expectation that
-            // PutImageTagMutability is a full-replace setter rather than a
-            // patch. NOT probed against real AWS, because the case is not
-            // reachable: CFn/CDK reject filters without a `*_WITH_EXCLUSION`
-            // mode and reject an exclusion mode without filters, so a removal
-            // always rides a mutability change to a non-exclusion mode, where
-            // any surviving filters are inert.
-            ...(newExclusionFilters
-              ? { imageTagMutabilityExclusionFilters: newExclusionFilters }
-              : {}),
-          })
+          new PutImageTagMutabilityCommand({ repositoryName: physicalId, ...mutabilityTarget })
         );
         this.logger.debug(`Updated image tag mutability for ${physicalId}`);
       }

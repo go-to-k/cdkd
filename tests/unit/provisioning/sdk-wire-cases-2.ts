@@ -234,18 +234,28 @@ export const CASES_2: TypeCase[] = [
         },
         // Not sent on create or update: the repository is the one cdkd created
         // in the caller's own registry, which is PutLifecyclePolicy's default.
-        expectedSilent: Object.fromEntries(
-          ['create', 'create-vary', 'update-vary'].map((d) => [
-            `${d}:LifecyclePolicy.RegistryId`,
-            "the only registry holding this repository is the caller's own, PutLifecyclePolicy's default",
-          ])
-        ),
+        expectedSilent: {
+          ...Object.fromEntries(
+            ['create', 'create-vary', 'update-vary'].map((d) => [
+              `${d}:LifecyclePolicy.RegistryId`,
+              "the only registry holding this repository is the caller's own, PutLifecyclePolicy's default",
+            ])
+          ),
+          'update-remove:ImageScanningConfiguration':
+            'kept on removal: CloudFormation keeps the live scan-on-push setting when ImageScanningConfiguration is removed (real CloudFormation A/B, go-to-k/cdkd#7538), so update() sends nothing; only a rollback revert puts back the observed value (ecr-provider.ts, ecr/removal-restore.ts)',
+          'update-remove:ImageTagMutability':
+            'kept on removal: CloudFormation keeps the live tag mutability when ImageTagMutability is removed (real CloudFormation A/B, go-to-k/cdkd#7538), so update() sends nothing; only a rollback revert puts back the observed mode and filters (ecr-provider.ts, ecr/removal-restore.ts)',
+        },
         expectedRemovalThrows: TAG_THROWS(['create', 'update-add', 'update-remove'], 2),
       },
       {
         name: 'falsy values',
         bag: { RepositoryName: 'r', ImageScanningConfiguration: { ScanOnPush: false } },
-        expectedSilent: { 'create:ImageScanningConfiguration.ScanOnPush': DECLARED_DEFAULT },
+        expectedSilent: {
+          'create:ImageScanningConfiguration.ScanOnPush': DECLARED_DEFAULT,
+          'update-remove:ImageScanningConfiguration':
+            'kept on removal: CloudFormation keeps the live scan-on-push setting when ImageScanningConfiguration is removed (real CloudFormation A/B, go-to-k/cdkd#7538), so update() sends nothing',
+        },
       },
     ],
   },
