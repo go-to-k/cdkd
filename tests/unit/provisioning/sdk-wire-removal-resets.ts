@@ -21,7 +21,9 @@
  *   `MAX_UNMEASURED` is their exact count, pinned in
  *   `sdk-wire-coverage.test.ts`, and only goes down. Measuring a row
  *   replaces its marker with the issue; a KEEP fix deletes the row. Either
- *   way, lower `MAX_UNMEASURED` by one.
+ *   way, lower `MAX_UNMEASURED` by one. Parallel PRs each lowering it
+ *   conflict on rebase: keep both sides' rows and set the count the test
+ *   reports.
  *
  * Bounds: only the template-update path is probed. A nested member's
  * removal, and the rollback revert arms (`replayingState`), are not. The
