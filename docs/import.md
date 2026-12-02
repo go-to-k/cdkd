@@ -142,10 +142,13 @@ cdkd import MyStack --migrate-from-cloudformation LegacyCfnStackName --yes
    and takes each resource's properties from it (see
    [Code you changed after the last `cdk deploy`](#code-you-changed-after-the-last-cdk-deploy)).
    It adopts each resource by its physical id, including one your code
-   removed after that deploy. Before reading AWS, cdkd checks the resources
-   of the stack and of every nested stack: one missing a property its type
-   requires, or declaring one its type does not have, stops the run before
-   anything is written, as CloudFormation refuses such a template.
+   removed after that deploy. cdkd checks the resources of the stack and of
+   every nested stack, before reading them in AWS and again before writing
+   state: one missing a property its type requires, or declaring one its type
+   does not have, stops the run before any state is written (with one
+   exception in step 5), as CloudFormation refuses such a template. A
+   condition that reads a nested stack's parameter, or the stack name, is
+   left to the next deploy, which decides it.
 3. cdkd updates the CloudFormation stack so that every resource has
    `DeletionPolicy: Retain` and `UpdateReplacePolicy: Retain`.
 4. When that update completed, cdkd reads the ids again. If a root resource's
@@ -155,7 +158,10 @@ cdkd import MyStack --migrate-from-cloudformation LegacyCfnStackName --yes
    warns with both counts.
 5. cdkd writes state: the root stack first, then each nested stack. A nested
    stack's replaced resource is adopted by its new id when that nested stack is
-   written; one it can no longer import stops the run there.
+   written; one it can no longer import stops the run there. So does a
+   nested stack resource whose properties fail the step 2 check only once
+   recorded from your code instead of the deployed template (a resource it
+   references, which your code removed, could not be imported).
 6. cdkd deletes the CloudFormation stack. Every resource is retained, so
    CloudFormation deletes none of them.
 
@@ -298,7 +304,7 @@ If the run stops before step 5, cdkd has written no state.
   the old physical id, which is retained and managed by neither tool.
 
 If the run stops during step 5 because a nested stack's replaced resource could
-not be imported, the root stack's state and every nested stack written before
+not be imported, or one of its resources failed the step 2 check, the root stack's state and every nested stack written before
 it are saved, the rest are not, and the CloudFormation stack is not deleted.
 Run the same command again with `--force`, which is needed because state now
 exists.
