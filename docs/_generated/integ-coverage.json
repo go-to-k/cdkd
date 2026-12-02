@@ -13075,6 +13075,7 @@
     {
       "resourceType": "AWS::SecretsManager::Secret",
       "integs": [
+        "apigw-stage-props",
         "cc-final-snapshot-handlers",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
@@ -13111,6 +13112,10 @@
         "servicediscovery"
       ],
       "signals": {
+        "apigw-stage-props": [
+          "l1",
+          "literal"
+        ],
         "cc-final-snapshot-handlers": [
           "l2"
         ],

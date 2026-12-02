@@ -517,6 +517,9 @@ export async function refreshObservedForStack(
               properties: resource.properties ?? {},
               noEchoLeaves: resource.noEchoLeaves,
               physicalId: resource.physicalId,
+              // go-to-k/cdkd#7602: a position the record names stays masked
+              // (a kept removal's secret: no needle here can find it again).
+              previous: resource.observedMaskedLeaves,
               publicTokens: new Set([region, stackName]),
               // go-to-k/cdkd#7160: a plain `ssm` token this pass proved public
               // teaches nothing while the readback holds the proven value.

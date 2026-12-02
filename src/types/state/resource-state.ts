@@ -348,9 +348,14 @@ export interface ResourceState {
    *
    * Written by every writer of a readback through `withOffTemplateEchoesMasked`
    * (the deploy persist, `cdkd state refresh-observed`, `cdkd import`,
-   * `cdkd state scrub`, the rollback's observed refresh); an entry is kept
-   * while the leaf there still holds the mask, and the field is omitted when
-   * empty. Read by `cdkd drift`, which reports a difference that is only the
+   * `cdkd state scrub`, the rollback's observed refresh); omitted when empty.
+   * go-to-k/cdkd#7602: an entry is also written for a key the template
+   * REMOVED where the previous record held a secret (AWS may keep the value),
+   * and an entry is KEPT, its leaf masked again on every readback, until the
+   * template sets the key again: no value is kept to show a later readback
+   * public, and a bag that does not show the key (a skipped or failed
+   * capture) is no evidence AWS dropped it. An entry may so name a position
+   * the bag lacks; a reader masks only what is there. Read by `cdkd drift`, which reports a difference that is only the
    * mask at such a coordinate as not compared (`maskedEcho`, exit 0: the value
    * is masked by design), and by `--accept` / `--revert`, which re-mask it in
    * the baselines they write. CloudFormation compares no property the template

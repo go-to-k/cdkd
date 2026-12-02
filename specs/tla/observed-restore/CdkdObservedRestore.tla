@@ -91,8 +91,8 @@
             AppConfig environment's Description: neither provider marks
             anything unsettled.)
           A completed update REBUILDS the record with no snapshot
-          (update-in-place.ts:852-910) and kicks off a capture
-          (update-in-place.ts:952) that only the success path drains.  P stays
+          (update-in-place.ts:854-912) and kicks off a capture
+          (update-in-place.ts:954) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
           not show it yet (update-in-place.ts:687, unsettled-convergence.ts:272;
           an undeclared name is proven, unsettled-convergence.ts:314).
@@ -154,7 +154,7 @@
             send-nothing-and-warn arm.
             BlindRollbackReset = TRUE: main before #7513, Default.
           The restored record's snapshot is re-read after the revert, only
-          when it has one (replay-observed-refresh.ts:97-104); P stays
+          when it has one (replay-observed-refresh.ts:104-111); P stays
           unsettled only if declared and not shown (replay-revert.ts:748).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
@@ -206,7 +206,7 @@
    PARITY CONFIG (not a finding): K2.cfg checks RollbackRestoresPreDeployStrict
    (no warned exemption).  Create at w, remove P under --no-rollback while a
    later resource fails (the rebuilt record has no snapshot,
-   update-in-place.ts:852, and the failure save drains nothing,
+   update-in-place.ts:854, and the failure save drains nothing,
    rollback-after-failure.ts:355), then declare v and fail with the automatic
    rollback: the restored record neither declares P nor has a snapshot, so the
    revert warns and v stays, not w.  CloudFormation rolls an UPDATE_FAILED
@@ -296,7 +296,7 @@ Revert(prev, failedDecl, u, cur) ==
       after == IF sent THEN x[1] ELSE cur
       uns == (u \/ prev.uns) /\ prev.decl # None /\ after # prev.decl
   IN <<after, x[2],
-       \* replay-observed-refresh.ts:104: re-read only a record that has a snapshot
+       \* replay-observed-refresh.ts:111: re-read only a record that has a snapshot
        Rec(prev.decl, IF prev.obs # None THEN after ELSE None, uns)>>
 
 \* A capture clears the out-of-band flag only when AWS holds what the record
@@ -348,7 +348,7 @@ Deploy(t, touched, out, applied, lagged) ==
           /\ lagged \in (IF Lag /\ sends THEN BOOLEAN ELSE {FALSE})
           /\ LET reading == IF lagged THEN L ELSE mid
                  stillUns == r.uns /\ t # None /\ reading # t
-                 built == Rec(t, None, stillUns)              \* update-in-place.ts:852
+                 built == Rec(t, None, stillUns)              \* update-in-place.ts:854
                  fwd == [base EXCEPT !.mid = mid, !.fwdDone = TRUE, !.fwdWarned = ft[2]]
              IN
              CASE out = "ok" ->

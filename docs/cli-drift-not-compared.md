@@ -154,7 +154,9 @@ them.
   [Redacted (`NoEcho`) baselines](cli-drift-secrets.md#redacted-noecho-baselines).
 - **`maskedEcho`**: AWS returned a `NoEcho` value, or the plaintext of an
   `ssm-secure` / `secretsmanager` reference, in a property the template does
-  not set, and state holds that copy only as `***`. CloudFormation does not
+  not set, and state holds that copy only as `***`. This includes a property
+  the template REMOVED while it held a secret, whose value AWS keeps: it stays
+  `***` until the template sets the property again. CloudFormation does not
   compare a property the template does not set either.
 
 In every case every other property of the resource is compared.

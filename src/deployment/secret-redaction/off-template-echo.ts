@@ -11,6 +11,12 @@ import {
 } from './noecho-leaves.js';
 import { mentionsMask, opensDynamicReferenceTo } from './recorded-secrecy.js';
 import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
+import {
+  isOffTemplateByProperties,
+  maskedStringLeaves,
+  removedKeyOf,
+  type PriorSecretRecord,
+} from './removed-secret-keys.js';
 
 /**
  * A secret echoed by a READBACK under a key the template lacks
@@ -61,10 +67,10 @@ export type SecretReferenceTest = (token: string) => boolean;
  * marker, a hand edit, and the import warn path `refresh-observed-stack.ts`
  * names as an inherited residual. There the cost is an over-mask in the safe
  * direction: a template-absent key, which CloudFormation never compares,
- * reported as `maskedEcho`, until a write of the resource (a create or an
- * update; an unchanged deploy keeps the record) resolves the token and the
- * entry lapses with the mask. Only `cdkd state refresh-observed` holds a
- * proof (`PublicSsmProver`) to lift it; every other writer has none. Nothing
+ * reported as `maskedEcho`; the entry is kept until the template sets the
+ * key (go-to-k/cdkd#7602: a recorded position never lapses on a changed
+ * leaf). Only `cdkd state refresh-observed` holds a proof
+ * (`PublicSsmProver`), which stops the token teaching a NEW position. Nothing
  * is sent from it (`--revert` sends AWS's own value at a masked position).
  * CloudFormation itself refuses the shape ("Non-secure ssm prefix was used
  * for secure parameter"); cdkd resolves it (#1901), so its plaintext reaches
@@ -273,6 +279,39 @@ function readbackValueAt(
 }
 
 /**
+ * The READBACK coordinate of `coordinate` of `properties` whose LAST segment
+ * is a key `properties` lacks (go-to-k/cdkd#7602): each list on the way is
+ * entered through {@link listPairing}, as {@link isOffTemplate} re-enters it.
+ * `undefined` where nothing pairs or the readback lacks the key.
+ */
+function readbackPathOf(
+  readback: unknown,
+  properties: unknown,
+  coordinate: NoEchoCoordinate,
+  isSecretReference: SecretReferenceTest
+): (string | number)[] | undefined {
+  const path: (string | number)[] = [];
+  let live = readback;
+  let recorded = properties;
+  for (const segment of coordinate) {
+    if (typeof segment === 'number') {
+      if (!Array.isArray(live) || !Array.isArray(recorded)) return undefined;
+      const index = listPairing(live, recorded, isSecretReference)?.(segment);
+      if (index === undefined) return undefined;
+      path.push(index);
+      live = live[index];
+      recorded = recorded[segment];
+      continue;
+    }
+    if (!isPlainObject(live) || !Object.hasOwn(live, segment)) return undefined;
+    path.push(segment);
+    live = live[segment];
+    recorded = isPlainObject(recorded) ? recorded[segment] : undefined;
+  }
+  return path;
+}
+
+/**
  * The coordinates of `observed`'s string leaves under a key `properties` lacks
  * that contain one of `needles` or equal one of `exact`. A list the template also holds is entered
  * only through {@link listPairing}; an unpaired element is a template
@@ -386,6 +425,13 @@ export interface OffTemplateEchoInput {
    * proof admits only an equal one.
    */
   readonly provenPublic?: ProvenPublicValue | undefined;
+  /**
+   * go-to-k/cdkd#7602: the previous generation(s) of the record (the stored
+   * record a deploy's in-place update replaced; a rollback's forward record).
+   * A position one held as secret under a key `properties` now lacks is
+   * masked whole and named, and its `observedMaskedLeaves` are carried.
+   */
+  readonly prior?: readonly PriorSecretRecord[] | undefined;
 }
 
 /**
@@ -416,8 +462,17 @@ export interface OffTemplateEchoInput {
  * The echoes are FOUND in the raw readback too, so one this write already
  * masked (a needle of the value scan) is named as well: a mask no field names
  * is phantom drift. A leaf the scan rewrote into its reference keeps it (drift
- * resolves it). A `previous` entry is kept while the leaf there, or an
- * ancestor (a list a writer masked whole), still holds the mask.
+ * resolves it). A `previous` entry is kept, and masked again wherever the bag
+ * shows it, while it stays under a key the template lacks — go-to-k/cdkd#7602.
+ *
+ * A `prior` generation's secret position (a reference, the mask, a
+ * `noEchoLeaves` coordinate) under a key the template now lacks masks the
+ * readback WHOLE at that key: a keep-on-removal update leaves the value in AWS.
+ * Known bound: a removed key inside an element of a list nothing pairs (no
+ * shared `Name` / `Key` identity field, `identity-keys.ts`, and a changed
+ * length or a reorder) is not found; a named entry under such a list is
+ * dropped by `isOffTemplate` the same way. No keep fix on main removes a key
+ * there (CloudFront `Origins[]` keeps only the `OriginSslProtocols` enum).
  */
 export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   bag: Record<string, unknown>;
@@ -485,37 +540,163 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       if (live !== provenPublic(tokens[0]!)) learn(live);
     }
   }
+  // go-to-k/cdkd#7602: a position a PRIOR generation held as secret, under a
+  // key this template removed. AWS may keep the value (a keep-on-removal
+  // update sends nothing), and nothing else names it: masked WHOLE at the
+  // removed key, and its plaintext learned for an echo elsewhere.
+  const removedHits: (string | number)[][] = [];
+  const unread: NoEchoCoordinate[] = [];
+  for (const prior of input.prior ?? []) {
+    const priorProperties = prior.properties;
+    if (!isPlainObject(priorProperties)) continue;
+    const positions: Array<{ coordinate: NoEchoCoordinate; text?: string }> = [
+      ...secretReferenceLeaves(priorProperties, isSecretReference),
+      ...maskedStringLeaves(priorProperties, mentionsMask).map((coordinate) => ({ coordinate })),
+      ...(noEchoLeavesOf(prior) ?? []).map((coordinate) => ({ coordinate })),
+    ];
+    for (const { coordinate, text } of positions) {
+      const removal = removedKeyOf(coordinate, priorProperties, properties);
+      if (removal === undefined) continue;
+      const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
+      if (at === undefined) {
+        // The bag does not show the key (a baseline this write did not
+        // re-read, a capture that failed): the position alone is kept, for
+        // the next writer that reads the resource back.
+        unread.push(removal.removed);
+        continue;
+      }
+      removedHits.push(at);
+      const leaf = readbackValueAt(
+        valueAtCoordinate(readback, at),
+        valueAtCoordinate(
+          priorProperties,
+          coordinate.slice(0, coordinate.length - removal.rest.length)
+        ),
+        removal.rest,
+        isSecretReference
+      );
+      learn(text === undefined ? leaf : plaintextFor(text, leaf));
+    }
+    // A prior that holds RESOLVED values (the automatic rollback's in-memory
+    // forward record) spells no reference: there, a removed key whose leaf
+    // THIS write's value scan rewrote into a secret reference or the mask is
+    // the evidence the key held a secret.
+    for (const coordinate of maskedStringLeaves(priorProperties, () => true)) {
+      // A top-level key the template still sets unchanged removed nothing:
+      // skipped before the list pairing below walks it (a large keyed list).
+      const top = coordinate[0];
+      if (
+        typeof top === 'string' &&
+        Object.hasOwn(properties, top) &&
+        JSON.stringify(properties[top]) === JSON.stringify(priorProperties[top])
+      ) {
+        continue;
+      }
+      const removal = removedKeyOf(coordinate, priorProperties, properties);
+      if (removal === undefined) continue;
+      const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
+      if (at === undefined) continue;
+      const written = valueAtCoordinate(bag, at);
+      if (
+        maskedStringLeaves(written, mentionsMask).length > 0 ||
+        secretReferenceLeaves(written, isSecretReference).length > 0
+      ) {
+        removedHits.push(at);
+      }
+    }
+  }
   const found =
     needles.size === 0 && exact.size === 0
       ? []
       : offTemplateEchoes(readback, properties, [...needles], exact, isSecretReference);
-  const hits = found.filter((coordinate) => {
-    const leaf = valueAtCoordinate(bag, coordinate);
-    if (leaf === undefined) return false;
-    return !(
-      typeof leaf === 'string' &&
-      !mentionsMask(leaf) &&
-      dynamicReferenceTokens(leaf).length > 0
-    );
-  });
+  const hits = [
+    ...found.filter((coordinate) => {
+      const leaf = valueAtCoordinate(bag, coordinate);
+      if (leaf === undefined) return false;
+      return !(
+        typeof leaf === 'string' &&
+        !mentionsMask(leaf) &&
+        dynamicReferenceTokens(leaf).length > 0
+      );
+    }),
+    // A removed key is named even where this write's value scan rewrote the
+    // leaf into its reference (a pass that resolved it, as the automatic
+    // rollback's does): the next pass resolves nothing, and only the name
+    // keeps the position masked then. `maskWholeValue` keeps a whole token.
+    ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
+  ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
-  // Kept while still under a key the template lacks (a template that now sets
-  // the key owns the position) and while the leaf, or an ancestor a writer
-  // masked whole, still holds the mask.
-  const kept = (observedMaskedLeavesOf({ observedMaskedLeaves: input.previous }) ?? []).filter(
-    (coordinate) =>
-      isOffTemplate(masked, properties, coordinate, isSecretReference) &&
-      coordinate.some((_, i) => isWhollyMask(valueAtCoordinate(masked, coordinate.slice(0, i + 1))))
+  // go-to-k/cdkd#7602: a recorded entry is KEPT, and its leaf masked again,
+  // for as long as it stays under a key the template lacks (a template that
+  // sets the key again owns the position) and the readback still holds
+  // something there, or a writer masked an ancestor whole. The record keeps no
+  // value to show that a fresh readback there no longer holds the secret, and
+  // the needle that found it may be gone (the reference removed from the
+  // template), so the entry never lapses on a changed leaf: an over-mask of a
+  // key CloudFormation never compares (drift reports it `maskedEcho`).
+  const previous = [
+    ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.previous }) ?? []),
+    ...(input.prior ?? []).flatMap((prior) => observedMaskedLeavesOf(prior) ?? []),
+  ];
+  const holdsMaskAbove = (coordinate: NoEchoCoordinate): boolean =>
+    coordinate.some((_, i) => isWhollyMask(valueAtCoordinate(masked, coordinate.slice(0, i + 1))));
+  // An entry the bag does not show is kept too, judged on `properties` alone:
+  // a bag this write did not re-read (a skipped or failed capture, a stale
+  // baseline) is no evidence AWS stopped holding the value.
+  const shown = (coordinate: NoEchoCoordinate): boolean =>
+    valueAtCoordinate(masked, coordinate) !== undefined || holdsMaskAbove(coordinate);
+  const kept = [...previous, ...unread].filter((coordinate) =>
+    shown(coordinate)
+      ? isOffTemplate(masked, properties, coordinate, isSecretReference)
+      : isOffTemplateByProperties(properties, coordinate)
   );
-  return { bag: masked, leaves: canonicalCoordinates([...kept, ...hits]) };
+  const remasked = maskAtCoordinates(
+    masked,
+    kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
+  );
+  return { bag: remasked, leaves: canonicalCoordinates([...kept, ...hits]) };
+}
+
+/**
+ * go-to-k/cdkd#7602: the `observedMaskedLeaves` of a record saved WITHOUT a
+ * readback. No leaf can be masked, but the positions a secret was recorded or
+ * removed at are kept, so the next writer that reads the resource back masks
+ * them: dropping them would leave that writer nothing to find a kept value by.
+ */
+function positionsWithoutReadback(
+  properties: Record<string, unknown>,
+  previous: unknown,
+  prior: readonly PriorSecretRecord[]
+): (string | number)[][] {
+  const isSecretReference = secretReferenceTest();
+  const out: NoEchoCoordinate[] = [
+    ...(observedMaskedLeavesOf({ observedMaskedLeaves: previous }) ?? []),
+    ...prior.flatMap((record) => observedMaskedLeavesOf(record) ?? []),
+  ].filter((coordinate) => isOffTemplateByProperties(properties, coordinate));
+  for (const record of prior) {
+    if (!isPlainObject(record.properties)) continue;
+    for (const coordinate of [
+      ...secretReferenceLeaves(record.properties, isSecretReference).map((leaf) => leaf.coordinate),
+      ...maskedStringLeaves(record.properties, mentionsMask),
+      ...(noEchoLeavesOf(record) ?? []),
+    ]) {
+      const removal = removedKeyOf(coordinate, record.properties, properties);
+      if (removal !== undefined) out.push(removal.removed);
+    }
+  }
+  return canonicalCoordinates(out);
 }
 
 /**
  * {@link maskOffTemplateEchoes} over a whole record about to be persisted:
  * `record` is the redacted one, `raw` the same record before this save's
  * redaction (its fresh readback and, on a write, the resolved `properties`).
- * Sets `observedMaskedLeaves`, omitted when empty and dropped with the
- * readback. Returns `record` by identity when nothing changed.
+ * Sets `observedMaskedLeaves`, omitted when empty. Returns `record` by
+ * identity when nothing changed.
+ *
+ * `prior` (go-to-k/cdkd#7602): the previous generation(s) of the record, for
+ * a writer that replaced it (`OffTemplateEchoInput.prior`). A record with no
+ * readback keeps its positions (`positionsWithoutReadback`).
  */
 export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
   record: R,
@@ -523,13 +704,22 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     readonly properties?: Record<string, unknown>;
     readonly readback?: Record<string, unknown>;
   },
-  publicTokens?: ReadonlySet<string>
+  publicTokens?: ReadonlySet<string>,
+  prior: readonly PriorSecretRecord[] = []
 ): R {
   const observed = record.observedProperties;
   if (observed === undefined) {
-    if (record.observedMaskedLeaves === undefined) return record;
+    const positions = positionsWithoutReadback(
+      record.properties ?? {},
+      record.observedMaskedLeaves,
+      prior
+    );
+    if (JSON.stringify(positions) === JSON.stringify(observedMaskedLeavesOf(record) ?? [])) {
+      if (positions.length > 0 || record.observedMaskedLeaves === undefined) return record;
+    }
     const next = { ...record };
-    delete next.observedMaskedLeaves;
+    if (positions.length > 0) next.observedMaskedLeaves = positions;
+    else delete next.observedMaskedLeaves;
     return next;
   }
   const { bag, leaves } = maskOffTemplateEchoes({
@@ -541,6 +731,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     physicalId: record.physicalId,
     previous: record.observedMaskedLeaves,
     publicTokens,
+    prior,
   });
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
   if (bag === observed && JSON.stringify(leaves) === previous) {
