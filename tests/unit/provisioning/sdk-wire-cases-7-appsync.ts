@@ -150,6 +150,26 @@ const GRAPHQL_API_CASE: TypeCase = {
           why: 'CreateGraphqlApi requires a name (`createGraphQLApi` in appsync/graphql-api.ts)',
           says: /Name is required for GraphQLApi/,
         },
+        // go-to-k/cdkd#7538: AppSync refuses an AuthenticationType without its
+        // config block (measured), as CloudFormation's deploy fails on it; a
+        // template-path update refuses it before any call
+        // (`updateGraphQLApi` in appsync/create-update.ts).
+        'update-remove:UserPoolConfig': {
+          why: 'the primary AMAZON_COGNITO_USER_POOLS needs UserPoolConfig (#7538)',
+          says: /AuthenticationType AMAZON_COGNITO_USER_POOLS requires UserPoolConfig/,
+        },
+        'update-remove:AdditionalAuthenticationProviders.0.OpenIDConnectConfig': {
+          why: 'an additional OPENID_CONNECT provider needs OpenIDConnectConfig (#7538)',
+          says: /AdditionalAuthenticationProviders\[0\] \(AuthenticationType OPENID_CONNECT\) requires OpenIDConnectConfig/,
+        },
+        'update-remove:AdditionalAuthenticationProviders.1.UserPoolConfig': {
+          why: 'an additional AMAZON_COGNITO_USER_POOLS provider needs UserPoolConfig (#7538)',
+          says: /AdditionalAuthenticationProviders\[1\] \(AuthenticationType AMAZON_COGNITO_USER_POOLS\) requires UserPoolConfig/,
+        },
+        'update-remove:AdditionalAuthenticationProviders.2.LambdaAuthorizerConfig': {
+          why: 'an additional AWS_LAMBDA provider needs LambdaAuthorizerConfig (#7538)',
+          says: /AdditionalAuthenticationProviders\[2\] \(AuthenticationType AWS_LAMBDA\) requires LambdaAuthorizerConfig/,
+        },
         ...TAG_THROWS(ALL_DIRECTIONS, 2),
       },
     },

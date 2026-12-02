@@ -38,7 +38,8 @@ member spelling is dropped by the serializer with a fully green deploy:
 | --- | --- | --- |
 | baseline | — | every config property reached AWS |
 | update | `CDKD_TEST_UPDATE=true` | every mutable property is re-sent on a change |
-| removal | `CDKD_TEST_REMOVAL=true` | the GraphQLApi properties with an AWS reset sentinel are actively RESET (AppSync treats an omitted `UpdateGraphqlApi` member as "no change"), while `EnhancedMetricsConfig` stays retained |
+| auth gap | `CDKD_TEST_UPDATE=true CDKD_TEST_AUTH_GAP=true` | a primary `OPENID_CONNECT` API losing its `OpenIDConnectConfig` is refused before any write, as AppSync and CloudFormation refuse it (#7538) |
+| removal | `CDKD_TEST_REMOVAL=true` | the removed GraphQLApi properties read back at CloudFormation's end state (`UpdateGraphqlApi` replaces every member; X-Ray `false`, no log config, #7538), while `EnhancedMetricsConfig` stays retained |
 
 The API also asserts `provisionedBy == sdk` (for the GraphQLApi row AND every
 Resolver / DataSource row), so a property slipping back out of

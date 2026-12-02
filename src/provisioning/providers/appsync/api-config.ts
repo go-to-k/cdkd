@@ -228,9 +228,9 @@ export function toSdkAdditionalAuthProviders(
   }
   // An entry-level or nested downgrade drops the WHOLE list, never one
   // member of one entry: `UpdateGraphqlApi` REPLACES the list, so sending the
-  // rest would rewrite the live providers the "(leaving the live value
-  // untouched)" warning promises to keep. Returning `undefined` omits the
-  // member, which AppSync treats as "no change" (and a replay-create
+  // rest would rewrite the live providers. Returning `undefined` omits the
+  // member, which `UpdateGraphqlApi` RESETS like any other (measured,
+  // go-to-k/cdkd#7538) — so a downgrade clears the live list (a replay-create
   // proceeds without the block, as its warning says).
   let dropped = false;
   const entryOptions: ShapeGuardOptions | undefined = options?.onUnusable
@@ -306,13 +306,15 @@ export function toSdkEnhancedMetricsConfig(
  * `updateGraphQLApi` refuses the change and the replacement rule in
  * `src/analyzer/replacement-rules.ts` routes it through CREATE+DELETE.
  *
- * `forUpdate` turns on the removal sentinels: on UPDATE a property the
- * user DELETED from the template must be actively reset, because
- * AppSync treats an omitted member as "no change" (the same semantic
- * `LogConfig`'s clearing branch documents below). Only the members AWS
- * gives a sentinel for can be reset that way — `MergedApiExecutionRoleArn`
- * and the three auth-config blocks have none, so their removal is
- * reported to the user instead of silently no-op'ing.
+ * `forUpdate` turns on the removal sentinels. `UpdateGraphqlApi` REPLACES
+ * every member: an omitted one is reset (measured, go-to-k/cdkd#7538: X-Ray
+ * off, no log or enhanced-metrics config, introspection `ENABLED`, both
+ * limits `0`, no owner contact, no additional providers, no auth config),
+ * which is also CloudFormation's end state for each removal. The sentinels
+ * below spell those defaults out; an auth-config block or
+ * `EnhancedMetricsConfig` is cleared by leaving it off. A removed
+ * `MergedApiExecutionRoleArn` (a MERGED API's) is unmeasured, so it still
+ * warns.
  */
 export function applyGraphQLApiConfig(
   this: AppSyncProvider,
@@ -391,21 +393,61 @@ export function applyGraphQLApiConfig(
     input.mergedApiExecutionRoleArn = properties['MergedApiExecutionRoleArn'] as string;
   }
 
-  if (forUpdate) {
-    for (const key of [
-      'MergedApiExecutionRoleArn',
-      'UserPoolConfig',
-      'OpenIDConnectConfig',
-      'LambdaAuthorizerConfig',
-      'EnhancedMetricsConfig',
-    ]) {
-      if (removed(key)) {
-        this.logger.warn(
-          `AppSync GraphqlApi ${options?.logicalId ?? ''}: cannot clear ${key} on update — ` +
-            'AppSync has no reset sentinel for it and treats an omitted member as "no change". ' +
-            'Destroy + redeploy the API to drop it.'
+  if (removed('MergedApiExecutionRoleArn')) {
+    this.logger.warn(
+      `AppSync GraphqlApi ${options?.logicalId ?? ''}: cannot clear MergedApiExecutionRoleArn ` +
+        'on update — AppSync has no reset sentinel for it. ' +
+        'Destroy + redeploy the API to drop it.'
+    );
+  }
+}
+
+/** The config block each `AuthenticationType` needs beside it; AppSync refuses one without it. */
+const AUTH_TYPE_CONFIG: Readonly<Record<string, string>> = {
+  AMAZON_COGNITO_USER_POOLS: 'UserPoolConfig',
+  OPENID_CONNECT: 'OpenIDConnectConfig',
+  AWS_LAMBDA: 'LambdaAuthorizerConfig',
+};
+
+/**
+ * Where the desired bag names an `AuthenticationType` without the config block
+ * it needs — the primary one, or an `AdditionalAuthenticationProviders` entry.
+ * AppSync refuses that `UpdateGraphqlApi` (measured, go-to-k/cdkd#7538:
+ * `OpenID Connect Config missing`, `Lambda Authorizer Config missing`,
+ * `User Pool Config is empty`, and `... is missing for additional
+ * authentication provider 1`), so CloudFormation's deploy fails on it too.
+ *
+ * `primaryKey` names the primary's missing block, `additional` says an entry
+ * lacks one, and `gaps` carries one sentence per gap. A malformed
+ * (non-object) entry or list is left to the shape guards.
+ */
+export function missingAuthConfigs(properties: Record<string, unknown>): {
+  primaryKey: string | undefined;
+  additional: boolean;
+  gaps: string[];
+} {
+  const gaps: string[] = [];
+  const authType = properties['AuthenticationType'];
+  const required = typeof authType === 'string' ? AUTH_TYPE_CONFIG[authType] : undefined;
+  const primaryKey = required !== undefined && properties[required] == null ? required : undefined;
+  if (primaryKey !== undefined) {
+    gaps.push(`AuthenticationType ${String(authType)} requires ${primaryKey}`);
+  }
+  let additional = false;
+  const providers: unknown = properties['AdditionalAuthenticationProviders'];
+  if (Array.isArray(providers)) {
+    providers.forEach((entry: unknown, index: number) => {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return;
+      const cfn = entry as Record<string, unknown>;
+      const type = cfn['AuthenticationType'];
+      const key = typeof type === 'string' ? AUTH_TYPE_CONFIG[type] : undefined;
+      if (key !== undefined && cfn[key] == null) {
+        additional = true;
+        gaps.push(
+          `AdditionalAuthenticationProviders[${index}] (AuthenticationType ${String(type)}) requires ${key}`
         );
       }
-    }
+    });
   }
+  return { primaryKey, additional, gaps };
 }

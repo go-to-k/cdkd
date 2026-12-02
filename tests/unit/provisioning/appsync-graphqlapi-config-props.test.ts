@@ -281,8 +281,24 @@ describe('AppSync GraphQLApi config properties (#609)', () => {
       });
     });
 
+    it('warns instead of silently no-op-ing when MergedApiExecutionRoleArn is removed', async () => {
+      mockSend.mockResolvedValueOnce({});
+
+      await provider.update('L', 'api-1', TYPE, base, {
+        ...base,
+        MergedApiExecutionRoleArn: 'arn:aws:iam::1:role/Merged',
+      });
+
+      const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(warned).toContain('cannot clear MergedApiExecutionRoleArn');
+      const cmd = mockSend.mock.calls[0]?.[0];
+      expect(cmd?.input?.mergedApiExecutionRoleArn).toBeUndefined();
+    });
+
+    // go-to-k/cdkd#7538, measured: `UpdateGraphqlApi` resets every member it
+    // omits, so leaving a removed block off IS the clear (CloudFormation's end
+    // state for EnhancedMetricsConfig), with no "cannot clear" warning.
     it.each([
-      ['MergedApiExecutionRoleArn', 'arn:aws:iam::1:role/Merged', 'mergedApiExecutionRoleArn'],
       [
         'UserPoolConfig',
         { UserPoolId: 'us-east-1_abc', AwsRegion: 'us-east-1', DefaultAction: 'ALLOW' },
@@ -299,7 +315,7 @@ describe('AppSync GraphQLApi config properties (#609)', () => {
         { ResolverLevelMetricsBehavior: 'PER_RESOLVER_METRICS' },
         'enhancedMetricsConfig',
       ],
-    ])('warns instead of silently no-op-ing when %s is removed (no AWS reset sentinel)', async (
+    ])('clears a removed %s by leaving it off the call, without a warning', async (
       property,
       value,
       sdkMember
@@ -308,11 +324,11 @@ describe('AppSync GraphQLApi config properties (#609)', () => {
 
       await provider.update('L', 'api-1', TYPE, base, { ...base, [property]: value });
 
-      const warned = warnSpy.mock.calls.map((c) => String(c[0])).join('\n');
-      expect(warned).toContain(`cannot clear ${property}`);
-      // ...and the input must not carry a half-built block for it.
+      expect(mockSend).toHaveBeenCalledTimes(1);
       const cmd = mockSend.mock.calls[0]?.[0];
+      expect(cmd).toBeInstanceOf(UpdateGraphqlApiCommand);
       expect(cmd?.input?.[sdkMember]).toBeUndefined();
+      expect(warnSpy).not.toHaveBeenCalled();
     });
 
     it('skips UpdateGraphqlApi entirely when no config member diffs', async () => {

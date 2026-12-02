@@ -180,12 +180,11 @@ describe('AppSyncProvider.update', () => {
       expect(mockSend).not.toHaveBeenCalled();
     });
 
-    it('clears LogConfig via FieldLogLevel: NONE when template removes the field (B1)', async () => {
+    it('clears LogConfig by omitting it when template removes the field (B1, #7538)', async () => {
       // B1: `cdkd drift --revert` clearing a console-added LogConfig.
-      // `properties.LogConfig === undefined` AND `previousProperties.LogConfig`
-      // is set — cdkd cannot omit logConfig on UpdateGraphqlApi (AWS treats
-      // an omitted field as "no change"), so the canonical disable is
-      // `FieldLogLevel: NONE` carrying the previous role ARN through.
+      // `UpdateGraphqlApi` resets an omitted member (measured, #7538), leaving
+      // NO log config — CloudFormation's end state; a `FieldLogLevel: NONE`
+      // block would keep one.
       mockSend.mockResolvedValueOnce({}); // UpdateGraphqlApi
 
       const newProps = {
@@ -206,10 +205,7 @@ describe('AppSyncProvider.update', () => {
       expect(mockSend).toHaveBeenCalledTimes(1);
       const cmd = mockSend.mock.calls[0]?.[0];
       expect(cmd).toBeInstanceOf(UpdateGraphqlApiCommand);
-      expect(cmd.input.logConfig).toEqual({
-        cloudWatchLogsRoleArn: 'arn:aws:iam::1:role/AppSyncLog',
-        fieldLogLevel: 'NONE',
-      });
+      expect(cmd.input).not.toHaveProperty('logConfig');
     });
 
     it('no-op when XrayEnabled is undefined on both sides (M1)', async () => {
