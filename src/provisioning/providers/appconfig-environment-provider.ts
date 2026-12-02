@@ -422,6 +422,11 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     return result;
   }
 
+  /** `DeletionProtectionCheck` is write-only: nothing reads it back. */
+  getDriftUnknownPaths(): string[] {
+    return ['DeletionProtectionCheck'];
+  }
+
   /**
    * Adopt an existing environment. AppConfig names are not unique identifiers
    * and `ApplicationId` is not recoverable from a name, so only an explicit

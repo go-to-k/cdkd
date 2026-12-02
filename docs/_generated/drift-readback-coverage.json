@@ -1,10 +1,10 @@
 {
   "summary": {
     "types": 152,
-    "noReadback": 2,
-    "properties": 1605,
-    "read": 1456,
-    "unknown": 125,
+    "noReadback": 1,
+    "properties": 1611,
+    "read": 1461,
+    "unknown": 126,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -618,8 +618,33 @@
       "resourceType": "AWS::AppConfig::Environment",
       "file": "src/provisioning/providers/appconfig-environment-provider.ts",
       "className": "AppConfigEnvironmentProvider",
-      "hasReadback": false,
-      "properties": [],
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "ApplicationId",
+          "status": "read"
+        },
+        {
+          "property": "DeletionProtectionCheck",
+          "status": "unknown"
+        },
+        {
+          "property": "Description",
+          "status": "read"
+        },
+        {
+          "property": "Monitors",
+          "status": "read"
+        },
+        {
+          "property": "Name",
+          "status": "read"
+        },
+        {
+          "property": "Tags",
+          "status": "read"
+        }
+      ],
       "unresolved": []
     },
     {

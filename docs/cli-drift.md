@@ -624,6 +624,7 @@ A type that neither route can read is reported as drift unknown.
 | --- | --- |
 | `AWS::ApiGateway` | `Account`, `Authorizer`, `Deployment`, `Method`, `Resource`, `RestApi`, `Stage` |
 | `AWS::ApiGatewayV2` | `Api`, `Authorizer`, `Integration`, `Route`, `Stage` |
+| `AWS::AppConfig` | `Environment` |
 | `AWS::AppSync` | `ApiKey`, `DataSource`, `GraphQLApi`, `GraphQLSchema`, `Resolver` |
 | `AWS::AutoScaling` | `AutoScalingGroup` |
 | `AWS::BedrockAgentCore` | `Browser`, `CodeInterpreter`, `Evaluator`, `Runtime` |
