@@ -529,7 +529,8 @@ export async function updateGraphQLApi(
  * block (go-to-k/cdkd#7538): fill it from the RECORDED block, since
  * `UpdateGraphqlApi` resets what it omits and AppSync refuses the call without
  * it. Only the missing block is filled — the primary one, or an additional
- * entry's from the recorded entry of the same `AuthenticationType` — so every
+ * entry's from the recorded entry of the same `AuthenticationType` (at the
+ * same index, else the only one of that type) — so every
  * other member of the desired bag, and every other entry of its list, is sent
  * as desired. A recorded block that is not an object, or holds a `***` mask
  * (a NoEcho value the previous side may still carry), is never sent: the bag
@@ -573,12 +574,24 @@ function keepRecordedAuthConfigs(
       const cfn = entry as Record<string, unknown>;
       const key = authConfigKeyFor(cfn['AuthenticationType']);
       if (key === undefined || cfn[key] != null) return entry;
-      const source = recordedEntries.find(
-        (r) => r['AuthenticationType'] === cfn['AuthenticationType'] && usable(r[key])
-      );
-      if (source === undefined) {
+      // The recorded entry at the same index when it has the same type, else
+      // the ONE recorded entry of that type: with two or more (two OIDC
+      // issuers), guessing could trust the issuer the revert drops.
+      const sameType = (r: Record<string, unknown> | undefined): boolean =>
+        r !== undefined && r['AuthenticationType'] === cfn['AuthenticationType'];
+      const atIndex = Array.isArray(previousList)
+        ? (previousList[index] as Record<string, unknown> | undefined)
+        : undefined;
+      const candidates = recordedEntries.filter(sameType);
+      const source =
+        atIndex !== null && typeof atIndex === 'object' && sameType(atIndex)
+          ? atIndex
+          : candidates.length === 1
+            ? candidates[0]
+            : undefined;
+      if (source === undefined || !usable(source[key])) {
         warn(
-          `AdditionalAuthenticationProviders[${index}] has no ${key} and no usable one is recorded`
+          `AdditionalAuthenticationProviders[${index}] has no ${key} and no single usable one is recorded`
         );
         return entry;
       }

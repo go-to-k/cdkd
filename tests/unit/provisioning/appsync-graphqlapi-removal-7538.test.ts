@@ -249,6 +249,58 @@ describe('AppSync GraphQLApi removals (#7538)', () => {
       );
     });
 
+    it('never guesses between two recorded entries of the same type', async () => {
+      const twoIssuers = [
+        { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://a' } },
+        { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://b' } },
+      ];
+      const result = await provider.update(
+        'L',
+        'api-1',
+        TYPE,
+        // Index 0 of the desired list is AWS_IAM, so neither recorded entry sits at its index.
+        {
+          ...base,
+          AdditionalAuthenticationProviders: [
+            { AuthenticationType: 'AWS_IAM' },
+            { AuthenticationType: 'API_KEY' },
+            { AuthenticationType: 'OPENID_CONNECT' },
+          ],
+        },
+        { ...base, AdditionalAuthenticationProviders: twoIssuers },
+        { replayingState: true }
+      );
+      expect(result.effectiveProperties).toBeUndefined();
+      expect(sentInput().additionalAuthenticationProviders?.[2]).not.toHaveProperty(
+        'openIDConnectConfig'
+      );
+      expect(warned()).toContain('no single usable one is recorded');
+    });
+
+    it('takes the recorded entry at the same index when two share its type', async () => {
+      const twoIssuers = [
+        { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://a' } },
+        { AuthenticationType: 'OPENID_CONNECT', OpenIDConnectConfig: { Issuer: 'https://b' } },
+      ];
+      await provider.update(
+        'L',
+        'api-1',
+        TYPE,
+        {
+          ...base,
+          AdditionalAuthenticationProviders: [
+            twoIssuers[0],
+            { AuthenticationType: 'OPENID_CONNECT' },
+          ],
+        },
+        { ...base, AdditionalAuthenticationProviders: twoIssuers },
+        { replayingState: true }
+      );
+      expect(sentInput().additionalAuthenticationProviders?.[1]?.openIDConnectConfig?.issuer).toBe(
+        'https://b'
+      );
+    });
+
     it('sends the entry as is when no recorded entry of its type is usable', async () => {
       const result = await provider.update(
         'L',
@@ -259,7 +311,7 @@ describe('AppSync GraphQLApi removals (#7538)', () => {
         { replayingState: true }
       );
       expect(result.effectiveProperties).toBeUndefined();
-      expect(warned()).toContain('no usable one is recorded');
+      expect(warned()).toContain('no single usable one is recorded');
     });
 
     it('accepts AWS_IAM / API_KEY entries, which need no block', async () => {
