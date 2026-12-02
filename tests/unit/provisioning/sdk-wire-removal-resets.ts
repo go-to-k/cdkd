@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 221;
+export const MAX_UNMEASURED = 170;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -112,8 +112,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::AppConfig::Environment': {
     Description: UNMEASURED,
-    Monitors: UNMEASURED,
-    Tags: UNMEASURED,
+    Monitors: '#7538',
+    Tags: '#7538',
   },
   'AWS::AppSync::ApiKey': {
     Description: '#7538',
@@ -167,18 +167,18 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::AutoScaling::AutoScalingGroup': {
     AvailabilityZoneDistribution: '#5004',
-    AvailabilityZoneImpairmentPolicy: UNMEASURED,
+    AvailabilityZoneImpairmentPolicy: '#7538',
     CapacityReservationSpecification: '#5004',
     InstanceMaintenancePolicy: '#5004',
-    LifecycleHookSpecificationList: UNMEASURED,
-    LoadBalancerNames: UNMEASURED,
+    LifecycleHookSpecificationList: '#7538',
+    LoadBalancerNames: '#7538',
     MaxInstanceLifetime: '#5004',
-    MetricsCollection: UNMEASURED,
-    NotificationConfigurations: UNMEASURED,
-    PlacementGroup: UNMEASURED,
-    Tags: UNMEASURED,
-    TargetGroupARNs: UNMEASURED,
-    TrafficSources: UNMEASURED,
+    MetricsCollection: '#7538',
+    NotificationConfigurations: '#7538',
+    PlacementGroup: '#7538',
+    Tags: '#7538',
+    TargetGroupARNs: '#7538',
+    TrafficSources: '#7538',
   },
   'AWS::BedrockAgentCore::Evaluator': {
     Tags: UNMEASURED,
@@ -187,7 +187,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::Budgets::Budget': {
-    ResourceTags: UNMEASURED,
+    ResourceTags: '#7538',
   },
   'AWS::CertificateManager::Certificate': {
     CertificateTransparencyLoggingPreference: UNMEASURED,
@@ -215,31 +215,31 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::CloudWatch::Alarm': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::CodeBuild::Project': {
     BuildBatchConfig: '#1160',
-    EncryptionKey: UNMEASURED,
-    ResourceAccessRole: UNMEASURED,
-    Tags: UNMEASURED,
-    Visibility: UNMEASURED,
+    EncryptionKey: '#7538',
+    ResourceAccessRole: '#7538',
+    Tags: '#7538',
+    Visibility: '#7538',
   },
   'AWS::CodeCommit::Repository': {
-    KmsKeyId: UNMEASURED,
-    RepositoryDescription: UNMEASURED,
-    Tags: UNMEASURED,
-    Triggers: UNMEASURED,
+    KmsKeyId: '#7538',
+    RepositoryDescription: '#7538',
+    Tags: '#7538',
+    Triggers: '#7538',
   },
   'AWS::Cognito::UserPool': {
-    DcrConfiguration: UNMEASURED,
-    MfaConfiguration: UNMEASURED,
-    UserPoolTags: UNMEASURED,
+    DcrConfiguration: '#7538',
+    MfaConfiguration: '#7538',
+    UserPoolTags: '#7538',
   },
   'AWS::Connect::Instance': {
     Tags: UNMEASURED,
   },
   'AWS::DLM::LifecyclePolicy': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::DocDB::DBCluster': {
     GlobalClusterIdentifier: UNMEASURED,
@@ -372,12 +372,12 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Monitoring: UNMEASURED,
     ServiceConnectConfiguration: '#5004',
     ServiceRegistries: UNMEASURED,
-    Tags: UNMEASURED,
-    VolumeConfigurations: UNMEASURED,
+    Tags: '#7538',
+    VolumeConfigurations: '#7538',
     VpcLatticeConfigurations: UNMEASURED,
   },
   'AWS::ECS::TaskDefinition': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::EFS::AccessPoint': {
     AccessPointTags: UNMEASURED,
@@ -410,24 +410,24 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::ElasticLoadBalancingV2::Listener': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::ElasticLoadBalancingV2::ListenerCertificate': {
     Certificates: UNMEASURED,
   },
   'AWS::ElasticLoadBalancingV2::LoadBalancer': {
-    IpAddressType: UNMEASURED,
+    IpAddressType: '#7538',
     Ipv4IpamPoolId: UNMEASURED,
     MinimumLoadBalancerCapacity: UNMEASURED,
     SecurityGroups: UNMEASURED,
-    SubnetMappings: UNMEASURED,
-    Subnets: UNMEASURED,
-    Tags: UNMEASURED,
+    SubnetMappings: '#7538',
+    Subnets: '#7538',
+    Tags: '#7538',
   },
   'AWS::ElasticLoadBalancingV2::TargetGroup': {
     HealthCheckPort: '#1160',
-    Tags: UNMEASURED,
-    Targets: UNMEASURED,
+    Tags: '#7538',
+    Targets: '#7538',
   },
   'AWS::Events::EventBus': {
     DeadLetterConfig: '#7538',
@@ -447,19 +447,19 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7549',
   },
   'AWS::Glue::Connection': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Glue::Crawler': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Glue::Job': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Glue::Trigger': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Glue::Workflow': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::IAM::Group': {
     ManagedPolicyArns: '#7538',
@@ -514,14 +514,14 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::KinesisFirehose::DeliveryStream': {
     AmazonOpenSearchServerlessDestinationConfiguration: UNMEASURED,
     AmazonopensearchserviceDestinationConfiguration: UNMEASURED,
-    DeliveryStreamEncryptionConfigurationInput: UNMEASURED,
+    DeliveryStreamEncryptionConfigurationInput: '#7538',
     ElasticsearchDestinationConfiguration: UNMEASURED,
     ExtendedS3DestinationConfiguration: UNMEASURED,
-    HttpEndpointDestinationConfiguration: UNMEASURED,
+    HttpEndpointDestinationConfiguration: '#7538',
     RedshiftDestinationConfiguration: UNMEASURED,
     S3DestinationConfiguration: UNMEASURED,
     SplunkDestinationConfiguration: UNMEASURED,
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Lambda::EventSourceMapping': {
     AmazonManagedKafkaEventSourceConfig: UNMEASURED,
@@ -624,16 +624,16 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::Pipes::Pipe': {
-    Description: UNMEASURED,
-    DesiredState: UNMEASURED,
-    Enrichment: UNMEASURED,
-    EnrichmentParameters: UNMEASURED,
+    Description: '#7538',
+    DesiredState: '#7538',
+    Enrichment: '#7538',
+    EnrichmentParameters: '#7538',
     KmsKeyIdentifier: UNMEASURED,
     LogConfiguration: UNMEASURED,
-    RoleArn: UNMEASURED,
-    Tags: UNMEASURED,
-    Target: UNMEASURED,
-    TargetParameters: UNMEASURED,
+    RoleArn: '#7538',
+    Tags: '#7538',
+    Target: '#7538',
+    TargetParameters: '#7538',
   },
   'AWS::RDS::DBCluster': {
     AssociatedRoles: UNMEASURED,
