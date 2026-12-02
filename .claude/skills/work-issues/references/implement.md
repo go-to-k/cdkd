@@ -224,7 +224,10 @@ A subagent's Bash bypasses the PreToolUse hooks.
   tree.
   Each runs `vp test run <its own suite>`, its files spelled out or inside
   `bash -c`: zsh passes an unquoted `$files` as ONE argument. Quote gotchas.md's
-  EMPTY-list bullet into the prompt.
+  EMPTY-list bullet into the prompt. Before EVERY push it also runs every
+  `tests/unit/scripts/*.test.ts` fence (over 20 files, so `rx -- vp test run
+  <files>`): `--changed` never selects a fence that READS files rather than
+  imports them (#7538).
 - **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**
   (a PR of THIS run, cdk-local work, an AWS probe still to run, ...): none of
   them is reason (a) (#7462).
@@ -241,7 +244,10 @@ A subagent's Bash bypasses the PreToolUse hooks.
   throwaway probe, not even as a CLEANUP workaround: if one seems needed, STOP
   and report (#6628: a lane registered a Notifications hub to unwedge a delete).
 - Never force-push over a commit you did not author: `git fetch`, inspect, and
-  STOP on work that is not yours.
+  STOP on work that is not yours. **Never a bare `git stash` / `pop`**: the
+  stack is shared by every worktree and session, so a `pop` applies a PEER's
+  entry (#7538); restore by a byte-exact `cp` copy (§5-e). gotchas.md's
+  labeled, path-scoped push is the one exception.
 - **A reviewer's mutation probe never touches the lane tree**.
   Commit the lane before dispatching any and name the sha in each prompt: it
   probes an extract in its own scratch dir (`.claude/agents/pr-code-reviewer.md`
@@ -249,6 +255,6 @@ A subagent's Bash bypasses the PreToolUse hooks.
   a reviewer's END `git status --porcelain` line stops it.
 - Give each agent a unique scratch dir IN ITS PROMPT, one per AGENT, the
   parent's reviewers too (`$SCRATCHPAD/lane<issue><slice>-<role>/`): same-named
-  files overwrite (#5268).
+  files overwrite (#5268), helper scripts too (#7538).
   A lane's OWN files take the issue number too (`pr<issue>-body.md`,
   `lane<issue>-suite.log`): sibling lanes share one session scratchpad.

@@ -144,8 +144,13 @@ update, or a backfill wiring a shape (#5204), has a CFn premise:
 Schema` (`required`, `createOnlyProperties`), else a throwaway change set
 (set `SkipFinalBackup` / `FinalBackup: false` where the type allows; delete its
 stack, then its leftovers — FSx final backups carry no tags, so sweep them by
-the persisted fs id before reporting zero resources, #5206),
-BEFORE design (#3769): measure a removal ALONE and BESIDE another change, from
+the persisted fs id before reporting zero resources, #5206; a cross-region RDS
+backup replication survives `DeleteAutomatedBackups: true`, so list
+`describe-db-instance-automated-backups` in the DESTINATION region, #7538),
+BEFORE design (#3769): measure a removal ALONE — ONE property at a time, in the
+shape of the case it will be cited for (read that type's `sdk-wire-cases-*.ts`
+row first: a sibling removed with it, or a config the PRIMARY type needs where
+the case drops an unused one, measures another case; #7538) — and BESIDE another change, from
 a set value ≠ the property's default (an equal one cannot tell KEEP from RESET),
 the consumer reading the verdict off the RAW readback (#7545 run), poll
 reads for minutes (lag reads as "CFn ignores it"), and measure an ORDER, never

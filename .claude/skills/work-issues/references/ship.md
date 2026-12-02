@@ -104,11 +104,15 @@ first; the lane then rebases and re-runs (#6782).
   (#4183), run the set as ONE parallel batch (building fixtures per
   `/run-integ` step 1), then set the marker, record, push and merge without
   starting other work between them (the Merge bullets below still apply).
+  Set the `tla-sync` marker (`/tla-sync`) in its OWN call before
+  `gh pr merge`: the gate judges before the command runs, so a marker set in
+  the same command is refused (#7538).
 
 ### Flatten, then rebase
 
 **FLATTEN BEFORE YOU REBASE — the default step, not a remedy.** Every integ lane adds
-a ledger row at the same place, so a per-commit rebase re-conflicts on each
+a ledger row at the same place (and a `specs/tla/*.tla` citation list, e.g.
+`CdkdObservedRestore.tla`'s, #7538), so a per-commit rebase re-conflicts on each
 commit; squash merges mean flattening loses nothing. Both rewrite a PUSHED branch,
 so FIRST push plainly until `git rev-list origin/<branch>..HEAD` is empty (a
 denied plain push is re-authorized, never routed round through the arm). Then,
@@ -199,6 +203,13 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
     esac; sleep 15
   done; echo "m=$m rc=$rc"; [ $rc = 0 ]
   ```
+
+  **A push can get NO `pull_request` CI run at all** — only the content
+  checks (about 7), so the PR sits `BLOCKED`. When
+  `gh api "repos/$R/actions/runs?head_sha=<sha>" -q '[.workflow_runs[].name]'`
+  still lacks `CI` a few minutes after the push (`<sha>` = the FULL
+  `git rev-parse HEAD`: a short one returns `[]`), push
+  `git commit --allow-empty -m 'chore: retrigger CI'` (#7613).
 
   **PUSH FIRST, then run the post-rebase suite while CI drains** — so its ledger
   test runs only after the push: re-run `vp install --frozen-lockfile &&
