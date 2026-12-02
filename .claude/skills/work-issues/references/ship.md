@@ -64,7 +64,9 @@ shell that ran the `&`), never step 5's SET loop (zsh leaves `set -- $p` unsplit
 the brief QUOTES this ban, #6438) under the budget the PARENT computed with that block, named per
 fixture in the brief (never the runner's own, #5657), take each
 verdict from that fixture's stdout file's `verify.sh rc=` line
-(#5519), wait on ONE command exiting with that PID and stop every
+(#5519), wait on ONE command exiting with that PID — hand back only after
+every wait it started (integ, rx, CI) exits, re-sent repeatedly in the #7506
+run — and stop every
 background Monitor before the final report (#5413), bans attribution
 lines in the ledger commit (#5104), sets no env var beyond `AWS_REGION`,
 `STATE_BUCKET` and what the fixture's `verify.sh` header documents, relaunches (stdout under a NEW name, `.run2.log`; never `rm` by glob)

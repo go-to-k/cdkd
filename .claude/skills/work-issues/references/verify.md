@@ -74,7 +74,9 @@ checks.
   `/pick-integ` picks the fixture(s).
 - **Non-deletion source change** → still live-test the fixed path end to end
   (deploy → the redeploy that reproduced it → destroy). A lane barred from
-  real-AWS RUNS still WRITES the arm; the parent runs it. "No fixture can reach
+  real-AWS RUNS still WRITES the arm; the parent runs it. A REMOVAL arm synths
+  its removal phase and `jq`s the key ABSENT first: an L2 re-emits its default
+  (`kinesis.Stream`'s `RetentionPeriodHours: 24`, #7545). "No fixture can reach
   it" needs `grep -rl '<type's last segment>' tests/integration/*/lib` empty
   first (an L2 need not spell the full type; a resource it creates
   IMPLICITLY needs a synthed template grepped) — an existing fixture takes the new arm
