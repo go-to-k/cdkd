@@ -352,7 +352,8 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
     AttachmentType: new Set(['InternetGatewayId', 'VpnGatewayId']),
   }),
   // UpdateUser / UpdateGroup move the principal to the new path, and the ARN
-  // carries it: a policy granting the old ARN would keep naming nothing.
+  // carries it: a policy granting the old ARN would keep naming nothing. A
+  // removed Path moves nothing (`IN_PLACE_UPDATE_ATTR_MOVE_TESTS`, #7538).
   'AWS::IAM::Group': Object.freeze({ Arn: new Set(['Path']) }),
   'AWS::IAM::User': Object.freeze({ Arn: new Set(['Path']) }),
   'AWS::IAM::ManagedPolicy': Object.freeze({
@@ -529,6 +530,19 @@ const INVENTORY_TABLE_STATE_FLIPS = metadataTableStateFlips('InventoryTableConfi
 const ANNOTATION_TABLE_STATE_FLIPS = metadataTableStateFlips('AnnotationTableConfiguration');
 
 /**
+ * go-to-k/cdkd#7538: a user's or group's ARN carries its path, but a REMOVED
+ * `Path` keeps the live one (CloudFormation does, and so does cdkd), so only a
+ * declared desired path moves it: one that differs from the recorded path, or
+ * any against a record without one (that record may follow a kept removal).
+ * An empty path is IAM's `/`, as `iam-user-group/shared.ts` `iamPathOf` reads it.
+ */
+function declaredIamPathMovesArn(oldValue: unknown, newValue: unknown): boolean {
+  if (newValue == null) return false;
+  if (oldValue == null || typeof oldValue !== 'string' || typeof newValue !== 'string') return true;
+  return (oldValue || '/') !== (newValue || '/');
+}
+
+/**
  * Narrower tests for rows of {@link IN_PLACE_UPDATE_ATTRS_MOVED_BY}: per type
  * -> attribute -> property, whether that property's change from the recorded
  * to the desired value moves the attribute. A row with no test moves on any
@@ -548,6 +562,12 @@ export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
   }),
   'AWS::DynamoDB::GlobalTable': Object.freeze({
     StreamArn: Object.freeze({ StreamSpecification: streamSpecificationMovesStreamArn }),
+  }),
+  'AWS::IAM::Group': Object.freeze({
+    Arn: Object.freeze({ Path: declaredIamPathMovesArn }),
+  }),
+  'AWS::IAM::User': Object.freeze({
+    Arn: Object.freeze({ Path: declaredIamPathMovesArn }),
   }),
   'AWS::IAM::ManagedPolicy': Object.freeze({
     AttachmentCount: Object.freeze({

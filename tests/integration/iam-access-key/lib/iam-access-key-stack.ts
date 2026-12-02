@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 /**
@@ -20,6 +21,15 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * provider omits attributes on update so the create-time secret is not wiped).
  * The same update moves the user and a group to another `Path`, which is
  * mutable in place (#3723: cdkd used to drop it on update).
+ *
+ * go-to-k/cdkd#7538: CDKD_TEST_REMOVAL=true (with CDKD_TEST_UPDATE) removes
+ * `Path` from the user and the group, beside a companion change on each (a
+ * tag on the user, a deny-only inline policy on the group) so both updates
+ * run. CloudFormation keeps the live path on that removal (real CloudFormation
+ * A/B), so both stay at `/cdkd-moved/`. CDKD_TEST_PATH_ROLLBACK=true on top
+ * declares `/cdkd-rollback/` beside a queue SQS refuses (created after both),
+ * so the deploy rolls back: the rollback must put `/cdkd-moved/` back from the
+ * restored record's observed snapshot, which the record itself does not name.
  *
  * The user also has a console login profile (go-to-k/cdkd#6755): verify.sh
  * flips its PasswordResetRequired out of band and expects drift.
@@ -72,8 +82,16 @@ export class IamAccessKeyStack extends cdk.Stack {
     super(scope, id, props);
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
+    const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
+    const pathRollback = isRemoval && process.env.CDKD_TEST_PATH_ROLLBACK === 'true';
 
-    const path = isUpdate ? '/cdkd-moved/' : undefined;
+    const path = pathRollback
+      ? '/cdkd-rollback/'
+      : isRemoval
+        ? undefined
+        : isUpdate
+          ? '/cdkd-moved/'
+          : undefined;
 
     // go-to-k/cdkd#6755: a console login profile, so drift reads its
     // PasswordResetRequired back. The password is a generated secret, read by
@@ -93,10 +111,30 @@ export class IamAccessKeyStack extends cdk.Stack {
     });
     user.node.addDependency(loginPassword);
 
-    new iam.Group(this, 'CiGroup', {
+    const group = new iam.Group(this, 'CiGroup', {
       groupName: 'cdkd-iam-access-key-group',
       path,
     });
+
+    if (isRemoval) {
+      // go-to-k/cdkd#7538: the companion changes that prove each update ran.
+      cdk.Tags.of(user).add('cdkd-7538', 'removal');
+      (group.node.defaultChild as iam.CfnGroup).addPropertyOverride('Policies', [
+        {
+          PolicyName: 'cdkd-7538-companion',
+          PolicyDocument: {
+            Version: '2012-10-17',
+            Statement: [{ Effect: 'Deny', Action: 's3:GetObject', Resource: '*' }],
+          },
+        },
+      ]);
+    }
+    if (pathRollback) {
+      // Created after both moves and refused by SQS (the minimum retention
+      // is 60 s), so the deploy rolls both moves back.
+      const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+      doomed.node.addDependency(user, group);
+    }
 
     const key = new iam.AccessKey(this, 'CiKey', {
       user,

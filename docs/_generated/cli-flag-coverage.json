@@ -2922,6 +2922,7 @@
         "export-nested-stack",
         "globaltable-fix-forward-orphan",
         "glue-update-hardening",
+        "iam-access-key",
         "iam-managed-policy",
         "iam-profile-policy-fix-forward-orphan",
         "iam-propagation-stress",

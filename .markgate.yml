@@ -289,6 +289,7 @@ gates:
       - "src/provisioning/created-resource-sink.ts"
       - "src/provisioning/providers/create-token-ledger.ts"
       - "src/provisioning/providers/ecs/cluster-rollback-restore.ts"
+      - "src/provisioning/providers/iam-user-group/path-restore.ts"
       - "src/provisioning/providers/kinesis/retention-restore.ts"
       - "src/provisioning/providers/kinesis/update.ts"
       - "src/provisioning/providers/lambda-event-invoke-config-provider.ts"

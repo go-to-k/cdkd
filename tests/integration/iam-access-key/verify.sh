@@ -26,6 +26,16 @@
 #     create-time attributes on update). The same update moves the user and a
 #     group from `/` to `/cdkd-moved/` (#3723): IAM must hold the new path and
 #     state the ARN read after the move.
+#   Phase 2c (go-to-k/cdkd#7538, CDKD_TEST_REMOVAL=true): `Path` removed from
+#     the user and the group (asserted ABSENT in the synthesized template
+#     first) beside a companion change on each; assert the companions landed,
+#     both stay at `/cdkd-moved/` with the same UserId / GroupId (as
+#     CloudFormation keeps them), and drift reports neither. Pre-fix cdkd
+#     moved both back to `/`.
+#   Phase 2d (CDKD_TEST_PATH_ROLLBACK=true): both declared at `/cdkd-rollback/`
+#     beside a queue SQS refuses, so the deploy rolls back; assert both are
+#     back at `/cdkd-moved/`, put back from the restored record's observed
+#     snapshot (the record names no Path). Pre-fix cdkd sent `/`.
 #   Phase 2b (issue #6750): add a user created out of band to the group, and
 #     assert `cdkd destroy` refuses the group naming that user (as
 #     CloudFormation's DeleteConflict does) and leaves the membership.
@@ -155,6 +165,8 @@ cleanup() {
   done
   aws iam delete-login-profile --user-name "${USER_NAME}" >/dev/null 2>&1
   aws iam delete-user --user-name "${USER_NAME}" >/dev/null 2>&1
+  # go-to-k/cdkd#7538: Phase 2c's inline policy refuses DeleteGroup.
+  aws iam delete-group-policy --group-name "${GROUP_NAME}" --policy-name cdkd-7538-companion >/dev/null 2>&1
   aws iam delete-group --group-name "${GROUP_NAME}" >/dev/null 2>&1
   aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
@@ -163,6 +175,7 @@ cleanup() {
   aws ssm delete-parameter --name "${NESTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
   rm -f "${CMD_OUT:-}" "${CMD_SHOWN:-}"
+  [ -n "${WORK_7538:-}" ] && rm -rf "${WORK_7538}"
   set -eu
 }
 
@@ -230,7 +243,7 @@ run_guarded() { # usage: run_guarded <label> <command...>; output printed only o
 
 # --- Phase 1: create -------------------------------------------------------
 echo "==> Phase 1: deploy (user + access key + secret holding SecretAccessKey)"
-run_guarded "Phase 1 deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX node "${LOCAL_DIST}" deploy "${STACK}" \
+run_guarded "Phase 1 deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX -u CDKD_TEST_REMOVAL -u CDKD_TEST_PATH_ROLLBACK node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -451,7 +464,7 @@ echo "    OK: flipped back by hand, the user compares clean again; the password 
 
 # --- Phase 2: update (Status flip — the only in-place-mutable property) ----
 echo "==> Phase 2: update (Status Active -> Inactive)"
-run_guarded "Phase 2 deploy" env CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+run_guarded "Phase 2 deploy" env -u CDKD_TEST_REMOVAL -u CDKD_TEST_PATH_ROLLBACK CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -504,6 +517,98 @@ for want in "user${MOVED_PATH}${USER_NAME}" "group${MOVED_PATH}${GROUP_NAME}"; d
   fi
 done
 echo "    OK: user and group moved to ${MOVED_PATH} in place, and state records their new ARNs"
+
+# --- Phase 2c: Path removed, both stay (go-to-k/cdkd#7538) -----------------
+# CloudFormation updates a user / group whose template drops Path in place and
+# keeps the live path (real CloudFormation A/B). Pre-fix cdkd sent NewPath "/".
+WORK_7538=$(mktemp -d)
+principal_paths() { # usage: principal_paths; prints "<user path> <group path>"
+  printf '%s %s\n' \
+    "$(aws iam get-user --user-name "${USER_NAME}" --query 'User.Path' --output text)" \
+    "$(aws iam get-group --group-name "${GROUP_NAME}" --query 'Group.Path' --output text)"
+}
+principal_ids() { # usage: principal_ids; prints "<UserId> <GroupId>"
+  printf '%s %s\n' \
+    "$(aws iam get-user --user-name "${USER_NAME}" --query 'User.UserId' --output text)" \
+    "$(aws iam get-group --group-name "${GROUP_NAME}" --query 'Group.GroupId' --output text)"
+}
+IDS_2=$(principal_ids)
+
+echo "==> Phase 2c: synth the removal template and assert Path is ABSENT"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" synth --region "${REGION}" \
+  --output "${WORK_7538}/synth" >/dev/null
+HAS_PATH=$(jq -c '[.Resources[] | select(.Type == "AWS::IAM::User" or .Type == "AWS::IAM::Group")
+  | .Properties | has("Path")]' "${WORK_7538}/synth/${STACK}.template.json")
+[ "${HAS_PATH}" = "[false,false]" ] ||
+  { echo "FAIL: Phase 2c premise: the removal template still declares Path (user, group: ${HAS_PATH})" >&2; exit 1; }
+
+echo "==> Phase 2c: re-deploy with Path removed from the user and the group"
+run_guarded "Phase 2c deploy" env -u CDKD_TEST_PATH_ROLLBACK CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+# The companions prove both updates ran.
+TAG_2C=$(aws iam list-user-tags --user-name "${USER_NAME}" --query "Tags[?Key=='cdkd-7538'].Value" --output text)
+[ "${TAG_2C}" = "removal" ] ||
+  { echo "FAIL: Phase 2c premise: the user's companion tag did not land (got '${TAG_2C}'), so its update never ran" >&2; exit 1; }
+POLICIES_2C=$(aws iam list-group-policies --group-name "${GROUP_NAME}" --query 'PolicyNames' --output text)
+grep -qxF cdkd-7538-companion <<<"$(tr '\t' '\n' <<<"${POLICIES_2C}")" ||
+  { echo "FAIL: Phase 2c premise: the group's companion policy did not land (got '${POLICIES_2C}'), so its update never ran" >&2; exit 1; }
+PATHS_2C=$(principal_paths)
+if [ "${PATHS_2C}" != "${MOVED_PATH} ${MOVED_PATH}" ]; then
+  echo "FAIL: Phase 2c: removing Path moved the principals (user, group: ${PATHS_2C}); CloudFormation keeps ${MOVED_PATH} (go-to-k/cdkd#7538)" >&2
+  exit 1
+fi
+[ "$(principal_ids)" = "${IDS_2}" ] ||
+  { echo "FAIL: Phase 2c: the user or group was replaced (ids ${IDS_2} -> $(principal_ids)), expected an in-place update" >&2; exit 1; }
+# No phantom drift: the record names no Path, and its snapshot holds the live one.
+DRIFT_7538="${WORK_7538}/drift.json"
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_7538}" || DRIFT_RC=$?
+case "${DRIFT_RC}" in 0 | 1 | 2) ;; *) echo "FAIL: Phase 2c: cdkd drift exited ${DRIFT_RC}" >&2; exit 1 ;; esac
+STATE_2C=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
+for type in AWS::IAM::User AWS::IAM::Group; do
+  ID_2C=$(printf '%s' "${STATE_2C}" | jq -r --arg t "${type}" '[.resources | to_entries[] | select(.value.resourceType == $t) | .key] | first // ""')
+  [ -n "${ID_2C}" ] || { echo "FAIL: Phase 2c: no ${type} in state" >&2; exit 1; }
+  BUCKET_2C=$(jq -r --arg id "${ID_2C}" '[.[0] | to_entries[] | select((.value | type) == "array") | .key as $b | .value[]? | objects | select(.logicalId == $id) | $b] | join(",")' "${DRIFT_7538}")
+  [ "${BUCKET_2C}" = "clean" ] ||
+    { echo "FAIL: Phase 2c: ${type} ${ID_2C} is '${BUCKET_2C}' in drift after the Path removal, expected clean:" >&2
+      jq --arg id "${ID_2C}" '.[0].drifted[]? | select(.logicalId == $id) | .changes' "${DRIFT_7538}" >&2; exit 1; }
+done
+echo "    OK: Path removed from the template, user and group stay at ${MOVED_PATH} in place, no drift"
+
+# --- Phase 2d: a rollback puts the observed Path back ------------------------
+echo "==> Phase 2d: deploy /cdkd-rollback/ beside a refused queue; the rollback must restore ${MOVED_PATH}"
+DEPLOY_2D_RC=0
+env CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_PATH_ROLLBACK=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose \
+  >"${CMD_OUT}" 2>&1 || DEPLOY_2D_RC=$?
+cp "${CMD_OUT}" "${WORK_7538}/deploy2d.log"
+print_if_keyless "Phase 2d deploy" "${CMD_OUT}"
+DEPLOY_2D_LOG="${WORK_7538}/deploy2d.log"
+[ "${DEPLOY_2D_RC}" -ne 0 ] ||
+  { echo "FAIL: Phase 2d: the deploy beside the refused DoomedQueue succeeded" >&2; exit 1; }
+grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${DEPLOY_2D_LOG}" >/dev/null ||
+  { echo "FAIL: Phase 2d: no failure line names DoomedQueue" >&2; exit 1; }
+grep -qiF "rollback completed" "${DEPLOY_2D_LOG}" ||
+  { echo "FAIL: Phase 2d: the failed deploy did not report a completed rollback" >&2; exit 1; }
+if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" "${DEPLOY_2D_LOG}"; then
+  echo "FAIL: Phase 2d: the rollback reported failed operations" >&2; exit 1
+fi
+# The premise: the forward deploy moved both before the queue failed.
+for principal in "user ${USER_NAME}" "group ${GROUP_NAME}"; do
+  grep -qF "Moved ${principal} to path /cdkd-rollback/" "${DEPLOY_2D_LOG}" ||
+    { echo "FAIL: Phase 2d premise: the forward deploy never moved ${principal} to /cdkd-rollback/" >&2; exit 1; }
+done
+if grep -qF "recorded no usable pre-deploy reading" "${DEPLOY_2D_LOG}"; then
+  echo "FAIL: Phase 2d: the rollback found no observed snapshot to restore Path from" >&2; exit 1
+fi
+PATHS_2D=$(principal_paths)
+if [ "${PATHS_2D}" != "${MOVED_PATH} ${MOVED_PATH}" ]; then
+  echo "FAIL: Phase 2d: after the rollback the principals are at (user, group) ${PATHS_2D}, expected ${MOVED_PATH} back (go-to-k/cdkd#7538)" >&2
+  exit 1
+fi
+[ "$(principal_ids)" = "${IDS_2}" ] ||
+  { echo "FAIL: Phase 2d: the user or group was replaced across the rollback" >&2; exit 1; }
+echo "    OK: the rollback put both back at ${MOVED_PATH} from the observed snapshot"
 
 # --- Phase 2b: an out-of-stack member refuses the destroy (#6750) ---------
 # CloudFormation's delete handler holds no iam:RemoveUserFromGroup, so

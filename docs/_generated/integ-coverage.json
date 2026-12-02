@@ -11737,6 +11737,7 @@
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
         "held-key-rename",
+        "iam-access-key",
         "iam-propagation-stress",
         "iam-role-policies-drift-clean",
         "import-migrate-custom-resource-stackid",
@@ -11994,6 +11995,9 @@
           "l1"
         ],
         "held-key-rename": [
+          "l1"
+        ],
+        "iam-access-key": [
           "l1"
         ],
         "iam-propagation-stress": [

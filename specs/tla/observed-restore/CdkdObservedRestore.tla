@@ -36,12 +36,13 @@
      src/provisioning/providers/lambda-event-invoke-config-restore.ts
      src/provisioning/providers/lambda-event-invoke-config-provider.ts
      src/provisioning/providers/lambda-eventsource/kms-restore.ts
+     src/provisioning/providers/iam-user-group/path-restore.ts
 
    ONE resource, ONE keep-on-removal property P.  Values Vals, AWS's default
-   Default (Kinesis 24 h, acceleration off, no cluster setting).  The record
-   is rec = [decl, obs, uns]: the template's declared value (None = the
-   template omits P), the `observedProperties` reading (None = no snapshot)
-   and whether P is in `unsettledProperties`.
+   Default (Kinesis 24 h, acceleration off, no cluster setting, IAM path /).
+   The record is rec = [decl, obs, uns]: the template's declared value (None
+   = the template omits P), the `observedProperties` reading (None = no
+   snapshot) and whether P is in `unsettledProperties`.
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:474) is drained on the
@@ -100,11 +101,13 @@
               failed record or the attempted bag (replay-failed.ts:711),
               `restoredObservedProperties` = the restored record's snapshot
               (replay-revert.ts:680, replay-failed.ts:806):
-          - restored record declares P: send it (unless equal to the previous side);
+          - restored record declares P: send it (unless equal to the previous
+            side; path-restore.ts:54-60);
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
             (retention-restore.ts:36, stepfunctions/removal-restore.ts:86,
-            lambda-event-invoke-config-restore.ts:180; kms-restore.ts is
+            lambda-event-invoke-config-restore.ts:180,
+            path-restore.ts:62; kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:25-30,
@@ -113,10 +116,11 @@
             -- a full Put, where a field the snapshot lacks is AWS's unset
             default; onto a moved function the whole snapshot, :208 --,
             kms-restore.ts:33-35, where an absent key is the
-            AWS-owned one); no usable snapshot: send nothing and warn
+            AWS-owned one, path-restore.ts:63-71); no usable snapshot: send nothing and warn
             (accelerate-restore.ts:31, retention-restore.ts:54,
             cluster-rollback-restore.ts:58, removal-restore.ts:92,
-            lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38).
+            lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
+            path-restore.ts:72).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (removal-restore.ts:187-200,

@@ -23,7 +23,8 @@ import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../t
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { diffPrincipalNames, SECRET_DERIVED_READ_LIVE } from '../../iam-policy-targets.js';
 import type { InlinePolicyClaimed, ResourceUpdateResult } from '../../../types/resource.js';
-import { readPrincipalSides, iamPathOf, userOrGroupIdentityToken } from './shared.js';
+import { readPrincipalSides, userOrGroupIdentityToken } from './shared.js';
+import { pathToSend, type PathReplay } from './path-restore.js';
 import { definedAttributes } from '../../attribute-map.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
@@ -51,7 +52,8 @@ export async function updateUser(
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
   claimed: InlinePolicyClaimed | undefined,
-  recordedAttributes?: Record<string, unknown>
+  recordedAttributes?: Record<string, unknown>,
+  replay?: PathReplay
 ): Promise<ResourceUpdateResult> {
   const { value: v } = log;
   log.debug(`Updating IAM user ${logicalId}: ${v(physicalId)}`);
@@ -133,10 +135,17 @@ export async function updateUser(
       warn: (message) => log.warn(message),
     });
 
-    // `Path` is mutable in place, as CloudFormation applies it (#3723); an
-    // absent one is IAM's default `/`, so a removed Path moves the user back.
-    const newPath = iamPathOf(properties['Path']);
-    const pathMoved = newPath !== iamPathOf(previousProperties['Path']);
+    // `Path` is mutable in place, as CloudFormation applies it (#3723). A
+    // removed Path sends nothing: CloudFormation keeps the live path (#7538,
+    // `path-restore.ts`), and only a rollback revert puts back the observed one.
+    const newPath = pathToSend(
+      properties,
+      previousProperties,
+      replay,
+      (message) => log.warn(message),
+      `IAM user ${v(physicalId)}`
+    );
+    const pathMoved = newPath !== undefined;
     if (pathMoved) {
       await this.iamClient.send(new UpdateUserCommand({ UserName: physicalId, NewPath: newPath }));
       log.debug(`Moved user ${v(physicalId)} to path ${v(newPath)}`);
