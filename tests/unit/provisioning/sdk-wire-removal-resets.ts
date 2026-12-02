@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 133;
+export const MAX_UNMEASURED = 95;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -241,15 +241,15 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::DocDB::DBCluster': {
     GlobalClusterIdentifier: UNMEASURED,
-    Port: UNMEASURED,
-    Tags: UNMEASURED,
+    Port: '#7538',
+    Tags: '#7538',
   },
   'AWS::DocDB::DBInstance': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::DocDB::DBSubnetGroup': {
-    DBSubnetGroupDescription: UNMEASURED,
-    Tags: UNMEASURED,
+    DBSubnetGroupDescription: '#7538',
+    Tags: '#7538',
   },
   'AWS::DynamoDB::GlobalTable': {
     BillingMode: UNMEASURED,
@@ -398,12 +398,12 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::ElastiCache::CacheCluster': {
     LogDeliveryConfigurations: '#5004',
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::ElastiCache::SubnetGroup': {
-    CacheSubnetGroupDescription: UNMEASURED,
-    Description: UNMEASURED,
-    Tags: UNMEASURED,
+    CacheSubnetGroupDescription: '#7538',
+    Description: '#7538',
+    Tags: '#7538',
   },
   'AWS::ElasticLoadBalancingV2::Listener': {
     Tags: '#7538',
@@ -607,17 +607,17 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::Neptune::DBCluster': {
-    AssociatedRoles: UNMEASURED,
-    EnableCloudwatchLogsExports: UNMEASURED,
-    Tags: UNMEASURED,
-    VpcSecurityGroupIds: UNMEASURED,
+    AssociatedRoles: '#7538',
+    EnableCloudwatchLogsExports: '#7538',
+    Tags: '#7538',
+    VpcSecurityGroupIds: '#7538',
   },
   'AWS::Neptune::DBInstance': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Neptune::DBSubnetGroup': {
-    DBSubnetGroupDescription: UNMEASURED,
-    Tags: UNMEASURED,
+    DBSubnetGroupDescription: '#7538',
+    Tags: '#7538',
   },
   'AWS::Pipes::Pipe': {
     Description: '#7538',
@@ -630,37 +630,37 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     TargetParameters: '#7538',
   },
   'AWS::RDS::DBCluster': {
-    AssociatedRoles: UNMEASURED,
+    AssociatedRoles: '#7538',
     BackupRetentionPeriod: '#5004',
-    EnableCloudwatchLogsExports: UNMEASURED,
-    EnableHttpEndpoint: UNMEASURED,
-    EnableLocalWriteForwarding: UNMEASURED,
+    EnableCloudwatchLogsExports: '#7538',
+    EnableHttpEndpoint: '#7538',
+    EnableLocalWriteForwarding: '#7538',
     GlobalClusterIdentifier: UNMEASURED,
-    ManageMasterUserPassword: UNMEASURED,
-    MasterUserSecret: UNMEASURED,
-    Port: UNMEASURED,
-    Tags: UNMEASURED,
-    VpcSecurityGroupIds: UNMEASURED,
+    ManageMasterUserPassword: '#7538',
+    MasterUserSecret: '#7538',
+    Port: '#7538',
+    Tags: '#7538',
+    VpcSecurityGroupIds: '#7538',
   },
   'AWS::RDS::DBInstance': {
     AdditionalStorageVolumes: UNMEASURED,
-    AssociatedRoles: UNMEASURED,
-    AutomaticBackupReplicationKmsKeyId: UNMEASURED,
-    AutomaticBackupReplicationRegion: UNMEASURED,
-    AutomaticBackupReplicationRetentionPeriod: UNMEASURED,
-    EnableCloudwatchLogsExports: UNMEASURED,
-    ManageMasterUserPassword: UNMEASURED,
-    MasterUserSecret: UNMEASURED,
-    MaxAllocatedStorage: UNMEASURED,
+    AssociatedRoles: '#7538',
+    AutomaticBackupReplicationKmsKeyId: '#7538',
+    AutomaticBackupReplicationRegion: '#7538',
+    AutomaticBackupReplicationRetentionPeriod: '#7538',
+    EnableCloudwatchLogsExports: '#7538',
+    ManageMasterUserPassword: '#7538',
+    MasterUserSecret: '#7538',
+    MaxAllocatedStorage: '#7538',
     ProcessorFeatures: UNMEASURED,
     SourceDBClusterIdentifier: UNMEASURED,
-    SourceDBInstanceIdentifier: UNMEASURED,
-    Tags: UNMEASURED,
+    SourceDBInstanceIdentifier: '#7538',
+    Tags: '#7538',
     UseDefaultProcessorFeatures: UNMEASURED,
-    VPCSecurityGroups: UNMEASURED,
+    VPCSecurityGroups: '#7538',
   },
   'AWS::RDS::DBProxy': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::RDS::DBProxyEndpoint': {
     Tags: '#7538',
@@ -672,7 +672,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
   },
   'AWS::RDS::DBSubnetGroup': {
-    Tags: UNMEASURED,
+    Tags: '#7538',
   },
   'AWS::Route53::HostedZone': {
     HostedZoneFeatures: '#7538',
