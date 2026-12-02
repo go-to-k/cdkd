@@ -12,10 +12,10 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **152** (without a readback, reported as `drift unknown`: **2**)
-- Handled properties classified: **1605**
-- Named on the readback path: **1456**
-- Declared unreadable by `getDriftUnknownPaths`: **125**
+- SDK provider types: **152** (without a readback, reported as `drift unknown`: **1**)
+- Handled properties classified: **1611**
+- Named on the readback path: **1461**
+- Declared unreadable by `getDriftUnknownPaths`: **126**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
@@ -53,7 +53,6 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 | Type | Provider |
 | --- | --- |
-| `AWS::AppConfig::Environment` | `AppConfigEnvironmentProvider` |
 | `AWS::CloudFormation::Stack` | `NestedStackProvider` |
 
 ## Full classification
@@ -72,6 +71,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::ApiGatewayV2::Integration` | `ApiGatewayV2Provider` | ApiId, ConnectionId, ConnectionType, ContentHandlingStrategy, CredentialsArn, Description, IntegrationMethod, IntegrationSubtype, IntegrationType, IntegrationUri, PassthroughBehavior, PayloadFormatVersion, RequestParameters, RequestTemplates, ResponseParameters, TemplateSelectionExpression, TimeoutInMillis, TlsConfig |  |
 | `AWS::ApiGatewayV2::Route` | `ApiGatewayV2Provider` | ApiId, ApiKeyRequired, AuthorizationScopes, AuthorizationType, AuthorizerId, ModelSelectionExpression, OperationName, RequestModels, RequestParameters, RouteKey, RouteResponseSelectionExpression, Target |  |
 | `AWS::ApiGatewayV2::Stage` | `ApiGatewayV2Provider` | AccessLogSettings, ApiId, AutoDeploy, ClientCertificateId, DefaultRouteSettings, DeploymentId, Description, RouteSettings, StageName, StageVariables, Tags |  |
+| `AWS::AppConfig::Environment` | `AppConfigEnvironmentProvider` | ApplicationId, Description, Monitors, Name, Tags | DeletionProtectionCheck |
 | `AWS::AppSync::ApiKey` | `AppSyncProvider` | ApiId, Description, Expires |  |
 | `AWS::AppSync::DataSource` | `AppSyncProvider` | ApiId, Description, DynamoDBConfig, ElasticsearchConfig, EventBridgeConfig, HttpConfig, LambdaConfig, MetricsConfig, Name, OpenSearchServiceConfig, RelationalDatabaseConfig, ServiceRoleArn, Type |  |
 | `AWS::AppSync::GraphQLApi` | `AppSyncProvider` | AdditionalAuthenticationProviders, ApiType, AuthenticationType, EnhancedMetricsConfig, EnvironmentVariables, IntrospectionConfig, LambdaAuthorizerConfig, LogConfig, MergedApiExecutionRoleArn, Name, OpenIDConnectConfig, OwnerContact, QueryDepthLimit, ResolverCountLimit, Tags, UserPoolConfig, Visibility, XrayEnabled |  |

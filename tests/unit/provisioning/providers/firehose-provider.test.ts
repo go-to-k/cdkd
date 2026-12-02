@@ -40,7 +40,6 @@ import { FirehoseProvider } from '../../../../src/provisioning/providers/firehos
 import { attributesAfterUpdate } from '../../../../src/deployment/recorded-identity-attributes.js';
 import {
   ProvisioningError,
-  ResourceUpdateNotSupportedError,
 } from '../../../../src/utils/error-handler.js';
 import { isWaitAbandonedError } from '../../../../src/provisioning/wait-abandoned.js';
 import { isMarkedNonRetryable } from '../../../../src/deployment/retryable-errors.js';
@@ -541,21 +540,24 @@ describe('FirehoseProvider', () => {
       expect(names).not.toContain('UpdateDestinationCommand');
     });
 
-    it('still refuses switching from the legacy S3 shape to ExtendedS3 before any call', async () => {
+    it('switches the legacy S3 shape to an equal ExtendedS3 block in place, sending no UpdateDestination (go-to-k/cdkd#7538)', async () => {
+      mockSend.mockResolvedValue(describeAnswer);
       const dest = {
         BucketARN: 'arn:aws:s3:::bucket',
         RoleARN: 'arn:aws:iam::111:role/firehose-role',
       };
-      await expect(
-        provider.update(
-          'MyDeliveryStream',
-          'test-stream',
-          'AWS::KinesisFirehose::DeliveryStream',
-          { ExtendedS3DestinationConfiguration: dest },
-          { S3DestinationConfiguration: dest }
-        )
-      ).rejects.toThrow(ResourceUpdateNotSupportedError);
-      expect(mockSend).not.toHaveBeenCalled();
+      const result = await provider.update(
+        'MyDeliveryStream',
+        'test-stream',
+        'AWS::KinesisFirehose::DeliveryStream',
+        { ExtendedS3DestinationConfiguration: dest },
+        { S3DestinationConfiguration: dest }
+      );
+      expect(result.wasReplaced).toBe(false);
+      const names = mockSend.mock.calls.map(
+        (c) => (c[0] as { constructor: { name: string } }).constructor.name
+      );
+      expect(names).not.toContain('UpdateDestinationCommand');
     });
   });
 

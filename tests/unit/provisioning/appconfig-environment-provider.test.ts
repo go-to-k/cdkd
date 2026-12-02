@@ -150,7 +150,7 @@ describe('AppConfigEnvironmentProvider', () => {
   });
 
   describe('update', () => {
-    it('updates in place and clears a removed Description and Monitors', async () => {
+    it('updates in place, clears removed Monitors and keeps a removed Description (go-to-k/cdkd#7538)', async () => {
       mockSend.mockResolvedValueOnce({});
       const result = await provider.update(
         'Env',
@@ -169,7 +169,6 @@ describe('AppConfigEnvironmentProvider', () => {
         ApplicationId: 'app123',
         EnvironmentId: 'env456',
         Name: 'prod2',
-        Description: '',
         Monitors: [],
       });
     });

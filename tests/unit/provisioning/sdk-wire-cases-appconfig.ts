@@ -66,6 +66,8 @@ export const CASES_APPCONFIG: TypeCase[] = [
           'update-remove:Monitors.0': MONITORS_WHOLE,
           'update-remove:Monitors.0.AlarmArn': MONITORS_WHOLE,
           'update-remove:Monitors.0.AlarmRoleArn': MONITORS_WHOLE,
+          'update-remove:Description':
+            'kept on removal: CloudFormation keeps the live Description (real CloudFormation A/B, go-to-k/cdkd#7538), so update() sends none; only a rollback revert restores the observed reading (appconfig-environment-restore.ts)',
           'update-remove:Name':
             'Name is required by the CloudFormation schema, so no deployable template removes it; update() sends it only when declared',
           'update-add:DeletionProtectionCheck': DELETE_ONLY,

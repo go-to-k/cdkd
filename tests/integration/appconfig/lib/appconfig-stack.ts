@@ -30,6 +30,9 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * (CloudFormation fails the same way). An SSM parameter holding its `Ref` is
  * the reader that must follow the new id.
  *
+ * REMOVAL (CDKD_TEST_REMOVAL=true, go-to-k/cdkd#7538): the environment drops
+ * its `Description`, which CloudFormation keeps live on removal.
+ *
  * covers: AWS::AppConfig::Application
  * covers: AWS::AppConfig::Environment
  * covers: AWS::AppConfig::ConfigurationProfile
@@ -50,6 +53,7 @@ export class AppConfigStack extends cdk.Stack {
     const environment = new appconfig.CfnEnvironment(this, 'Env', {
       applicationId: app.ref,
       name: `${id}-env`,
+      ...(process.env.CDKD_TEST_REMOVAL !== 'true' && { description: 'desc A' }),
     });
 
     const profile = new appconfig.CfnConfigurationProfile(this, 'Profile', {
