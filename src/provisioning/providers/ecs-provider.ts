@@ -86,6 +86,7 @@ import {
   settleService,
 } from './ecs/service-create.js';
 import { updateService } from './ecs/service-update.js';
+import type { ServiceRemovedReferents } from './ecs/service-removal-keep.js';
 import {
   deleteService,
   waitForServiceInactive,
@@ -508,7 +509,9 @@ export class ECSProvider implements ResourceProvider {
     /** The rollback executor's revert arms (`UpdateContext.replayingState`). */
     replayingState: boolean,
     /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
-    restoredObservedProperties?: Readonly<Record<string, unknown>>
+    restoredObservedProperties?: Readonly<Record<string, unknown>>,
+    /** go-to-k/cdkd#7538: the deploy's removed referents (`service-removal-keep.ts`). */
+    referents?: ServiceRemovedReferents
   ): Promise<ResourceUpdateResult> {
     return updateService.call(
       this,
@@ -520,7 +523,8 @@ export class ECSProvider implements ResourceProvider {
       log,
       desiredFromAwsReadback,
       replayingState,
-      restoredObservedProperties
+      restoredObservedProperties,
+      referents
     );
   }
 

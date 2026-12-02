@@ -180,6 +180,74 @@ if [ "${ADV_ROLE}" != "${INFRA_ROLE_ARN}" ]; then
 fi
 echo "    OK: all four AdvancedConfiguration members reached AWS (alternate TG + prod/test rules + role)"
 
+# --- go-to-k/cdkd#7538: a removed LoadBalancers / ServiceRegistries is kept ---
+# CloudFormation keeps both attached when a template removes them (real A/B);
+# cdkd sent `[]` and detached. Detaching stays only where the referent leaves
+# the stack: in the same deploy (the update sends the list without it) or a
+# later one (the target group / Cloud Map delete detaches the service first).
+KEEP_SVC="$(state_output KeepSvcName7538)"
+KEEP_TG="$(state_output KeepTgArn7538)"
+KEEP_SD="$(state_output KeepSdId7538)"
+DETACH_SVC="$(state_output DetachSvcName7538)"
+DETACH_TG="$(state_output DetachTgArn7538)"
+DETACH_SD="$(state_output DetachSdId7538)"
+svc_refs() { # $1 = service name -> "<target group arns> <registry ids>", '-' for none
+  local tgs sds
+  tgs="$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "$1" --region "${REGION}" \
+    --query 'services[0].loadBalancers[].targetGroupArn' --output text)" || return 1
+  sds="$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "$1" --region "${REGION}" \
+    --query 'services[0].serviceRegistries[].registryArn' --output text)" || return 1
+  printf '%s %s' "${tgs:--}" "$(printf '%s' "${sds:--}" | sed 's|.*/||')"
+}
+expect_refs() { # $1 = service name, $2 = expected svc_refs, $3 = failure text
+  local got
+  got="$(svc_refs "$1")" || { echo "FAIL: could not read service $1" >&2; exit 1; }
+  if [ "${got}" != "$2" ]; then
+    echo "FAIL: $3 (service $1 holds '${got}', expected '$2')" >&2
+    exit 1
+  fi
+}
+# Non-vacuity: phase 1 attached both services.
+expect_refs "${KEEP_SVC}" "${KEEP_TG} ${KEEP_SD}" "phase 1 KeepSvc7538 is not attached"
+expect_refs "${DETACH_SVC}" "${DETACH_TG} ${DETACH_SD}" "phase 1 DetachSvc7538 is not attached"
+
+echo "==> Phase 1b (#7538): drop KeepSvc's references (referents stay) and DetachSvc's with its referents"
+LOG_7538="$(mktemp)"
+CDKD_TEST_7538=keep node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG_7538}"
+# DetachSvc's detach must come from its own update (the referents leave in
+# this deploy), not from the target group / Cloud Map delete's later-deploy
+# fallback, which would hide a broken same-deploy path.
+if grep -qE 'DetachSvc7538[A-Za-z0-9]* \(AWS::ECS::Service\): detached' "${LOG_7538}"; then
+  echo "FAIL: #7538 DetachSvc7538 was detached by the referent's delete, not by its own update in the same deploy" >&2
+  exit 1
+fi
+rm -f "${LOG_7538}"
+expect_refs "${KEEP_SVC}" "${KEEP_TG} ${KEEP_SD}" \
+  "#7538 KeepSvc7538 lost a reference its template dropped while the referents stay (CloudFormation keeps both attached)"
+expect_refs "${DETACH_SVC}" "- -" \
+  "#7538 DetachSvc7538 still holds a reference after the same deploy removed its target group and Cloud Map service"
+assert_gone "#7538 DetachSvc's target group still exists" aws elbv2 describe-target-groups --target-group-arns "${DETACH_TG}" --region "${REGION}"
+assert_gone "#7538 DetachSvc's Cloud Map service still exists" aws servicediscovery get-service --id "${DETACH_SD}" --region "${REGION}"
+echo "    OK: removed references kept; references to referents leaving the stack detached"
+
+echo "==> Phase 1c (#7538): a later deploy removes KeepSvc's target group and Cloud Map service"
+LOG_7538="$(mktemp)"
+CDKD_TEST_7538=later node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG_7538}"
+# Positive control for phase 1b's negative grep: the same pattern must match
+# the delete-time detach this phase takes.
+if ! grep -qE 'KeepSvc7538[A-Za-z0-9]* \(AWS::ECS::Service\): detached' "${LOG_7538}"; then
+  echo "FAIL: #7538 phase 1c printed no delete-time detach line for KeepSvc7538 (the phase 1b grep would be vacuous)" >&2
+  exit 1
+fi
+rm -f "${LOG_7538}"
+expect_refs "${KEEP_SVC}" "- -" \
+  "#7538 KeepSvc7538 still points at the target group / Cloud Map service a later deploy removed"
+assert_gone "#7538 KeepSvc's target group still exists" aws elbv2 describe-target-groups --target-group-arns "${KEEP_TG}" --region "${REGION}"
+assert_gone "#7538 KeepSvc's Cloud Map service still exists" aws servicediscovery get-service --id "${KEEP_SD}" --region "${REGION}"
+echo "    OK: the later deploy detached the kept references before deleting their referents"
+
 # --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

@@ -359,7 +359,11 @@ export async function update(
         ]),
         context?.desiredFromAwsReadback === true,
         context?.replayingState === true,
-        context?.restoredObservedProperties
+        context?.restoredObservedProperties,
+        {
+          removedInThisDeploy: context?.removedInThisDeploy,
+          recordObservedProperties: context?.recordObservedProperties,
+        }
       );
     }
     default:

@@ -20,10 +20,19 @@ the #1473 silent-drop fix.
 
 - `desiredCount: 0` — no task ever launches; the run costs a few minutes of
   an idle internal ALB.
-- No UPDATE phase: the UpdateService forward of the same block is pinned by
-  unit tests (`ecs-provider.test.ts`, issue #1473); the create-side
-  real-AWS reach plus clean teardown is what a fixture uniquely adds
-  (decision recorded on issue #1480).
+- No UPDATE phase for the blue/green service: the UpdateService forward of
+  the same block is pinned by unit tests (`ecs-provider.test.ts`, issue
+  #1473); the create-side real-AWS reach plus clean teardown is what a
+  fixture uniquely adds (decision recorded on issue #1480).
+- go-to-k/cdkd#7538 phases (`CDKD_TEST_7538`): two rolling services attached
+  to their own target group and Cloud Map service. Phase 1b drops
+  `KeepSvc7538`'s `LoadBalancers` / `ServiceRegistries` (asserted still
+  attached, as CloudFormation keeps them) and `DetachSvc7538`'s together with
+  its target group and Cloud Map service (asserted detached and deleted).
+  Phase 1c removes `KeepSvc7538`'s target group and Cloud Map service in a
+  later deploy (asserted detached and deleted). With `desiredCount: 0` no
+  task registers in Cloud Map, so the delete's wait for registered tasks to
+  drain is covered by unit tests only.
 - The `LoadBalancers` block is injected via the L1 escape hatch because the
   ECS L2 does not model `AdvancedConfiguration`. The override's tokens still
   resolve to Ref/GetAtt in the synthesized template (cdkd's analyzer derives

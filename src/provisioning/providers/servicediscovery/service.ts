@@ -9,6 +9,7 @@ import {
   UpdateServiceAttributesCommand,
   DeleteServiceAttributesCommand,
   GetServiceCommand,
+  ListInstancesCommand,
   NamespaceNotFound,
   ServiceNotFound,
   type DnsConfig,
@@ -37,6 +38,7 @@ import type {
 import { definedAttributes } from '../../attribute-map.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
+import { detachKeptServiceHolders } from '../ecs/service-removal-keep.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import type { ServiceDiscoveryProvider } from '../servicediscovery-provider.js';
 import {
@@ -681,8 +683,24 @@ export async function deleteService(
   this.logger.debug(`Deleting service discovery service ${logicalId}: ${physicalId}`);
   const client = this.getClient();
 
+  // go-to-k/cdkd#7538: an ECS service of this stack that kept this registry as
+  // a removed reference is detached first (service-removal-keep.ts). Its tasks
+  // stay registered until the deployment the detach starts replaces them, so
+  // a refusal for registered instances then waits for them to drain.
+  const detached = await detachKeptServiceHolders(
+    { kind: 'registry', id: physicalId },
+    client,
+    this.logger
+  );
+
   try {
-    await client.send(new DeleteServiceCommand({ Id: physicalId }));
+    try {
+      await client.send(new DeleteServiceCommand({ Id: physicalId }));
+    } catch (error) {
+      if (detached === 0 || !isRegisteredInstancesRefusal(error)) throw error;
+      await waitForInstancesDrained(client, physicalId, logicalId, this.logger);
+      await client.send(new DeleteServiceCommand({ Id: physicalId }));
+    }
     this.logger.debug(`Successfully deleted service discovery service ${logicalId}`);
   } catch (error) {
     if (error instanceof ServiceNotFound) {
@@ -708,6 +726,56 @@ export async function deleteService(
       )
     );
     throw refused;
+  }
+}
+
+/**
+ * Cloud Map's refusal to delete a service with registered instances
+ * (measured us-east-1: `ResourceInUse: Service contains registered instances;
+ * delete the instances before deleting the service`).
+ */
+function isRegisteredInstancesRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === 'ResourceInUse' &&
+    /contains registered instances/i.test(error.message)
+  );
+}
+
+/** How long a detached registry's ECS tasks get to deregister: a rolling deployment's span. */
+export const INSTANCE_DRAIN_BUDGET_MS = 10 * 60 * 1000;
+export const INSTANCE_DRAIN_POLL_MS = 5000;
+
+/**
+ * Wait until `serviceId` holds no registered instance, after its ECS service
+ * was detached (go-to-k/cdkd#7538); past {@link INSTANCE_DRAIN_BUDGET_MS} the
+ * retried delete reports the refusal. Ctrl-C ends the wait.
+ */
+async function waitForInstancesDrained(
+  client: { send(command: ListInstancesCommand): Promise<{ Instances?: unknown[] }> },
+  serviceId: string,
+  logicalId: string,
+  logger: { info(message: string): void }
+): Promise<void> {
+  logger.info(
+    safeMsg`${logicalId} (AWS::ServiceDiscovery::Service): waiting for the detached ECS service's tasks to deregister before deleting it`
+  );
+  const watch = startInterruptWatch(`the deregistration of ${logicalId}'s instances`);
+  try {
+    const deadline = Date.now() + INSTANCE_DRAIN_BUDGET_MS;
+    for (;;) {
+      if (watch.isInterrupted()) throw watch.onInterrupted();
+      const { Instances } = await client.send(
+        new ListInstancesCommand({ ServiceId: serviceId, MaxResults: 1 })
+      );
+      if ((Instances ?? []).length === 0 || Date.now() >= deadline) return;
+      for (let waited = 0; waited < INSTANCE_DRAIN_POLL_MS; waited += 1000) {
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    }
+  } finally {
+    watch.dispose();
   }
 }
 

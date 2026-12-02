@@ -133,6 +133,18 @@ export interface StackRecordsView {
    * bag. Only a view over a bag the caller saves has it.
    */
   readonly recordObservedDropped?: (logicalId: string, key: string) => boolean;
+  /**
+   * go-to-k/cdkd#7538: drop the entries `detached` picks from the list under
+   * `key` of `logicalId`'s recorded `observedProperties`, after a delete
+   * detached them in AWS (an ECS service's kept target group, its other
+   * entries staying). `false` when the record is not in the bag. Only a view
+   * over a bag the caller saves has it.
+   */
+  readonly recordObservedEntriesDropped?: (
+    logicalId: string,
+    key: string,
+    detached: (entry: unknown) => boolean
+  ) => boolean;
 }
 
 /** {@link StackRecordsView.recordMovedId} over `records`. */
@@ -161,6 +173,24 @@ function observedDropper(
     if (record.observedProperties === undefined) return true;
     const { [key]: _dropped, ...rest } = record.observedProperties;
     records[logicalId] = { ...record, observedProperties: rest };
+    return true;
+  };
+}
+
+/** {@link StackRecordsView.recordObservedEntriesDropped} over `records`. */
+function observedEntriesDropper(
+  records: Record<string, ResourceState>
+): NonNullable<StackRecordsView['recordObservedEntriesDropped']> {
+  return (logicalId, key, detached) => {
+    if (!Object.hasOwn(records, logicalId)) return false;
+    const record = records[logicalId]!;
+    const list = record.observedProperties?.[key];
+    if (!Array.isArray(list)) return true;
+    const { [key]: _list, ...rest } = record.observedProperties!;
+    records[logicalId] = {
+      ...record,
+      observedProperties: { ...rest, [key]: list.filter((entry) => !detached(entry)) },
+    };
     return true;
   };
 }
@@ -281,6 +311,7 @@ export function deployStackRecordsView(
     runKey: {},
     recordMovedId: movedIdWriter(records),
     recordObservedDropped: observedDropper(records),
+    recordObservedEntriesDropped: observedEntriesDropper(records),
     live: settled,
     retainedLeaving: (lid) =>
       deleting.has(lid) &&
@@ -341,6 +372,7 @@ export function replayStackRecordsView(
     runKey: records,
     recordMovedId: movedIdWriter(records),
     recordObservedDropped: observedDropper(records),
+    recordObservedEntriesDropped: observedEntriesDropper(records),
     live: () => Object.entries(records),
     survivors: () => [
       ...Object.entries(records),

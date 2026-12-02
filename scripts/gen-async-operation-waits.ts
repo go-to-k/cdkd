@@ -586,6 +586,8 @@ export const SEND_SITE_EXEMPTIONS: Readonly<Record<string, string>> = {
   [`ecs:DeleteService ${P}ecs/service-create.ts createService`]: FAILED_CREATE,
   [`ecs:UpdateService ${P}ecs/service-delete.ts deleteService`]:
     'the scale-down before a delete does not wait; the delete waits for INACTIVE (the row note)',
+  [`ecs:UpdateService ${P}ecs/service-referent-detach.ts detachOne`]:
+    "a kept removal's detach before its target group or Cloud Map service delete does not wait for the rollout: ELB deletes the target group regardless, and the Cloud Map delete waits for the tasks to deregister (go-to-k/cdkd#7538)",
   [`fsx:DeleteFileSystem ${P}fsx-filesystem/create.ts create`]: FAILED_CREATE,
   [`neptune:ModifyDBCluster ${P}neptune/cluster-delete.ts deleteDBCluster`]: FLIP_SITE,
   [`neptune:ModifyDBCluster ${P}neptune/cluster-delete.ts deleteDBClusterOnce`]: FLIP_SITE,

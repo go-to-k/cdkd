@@ -21,6 +21,7 @@ import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { readConfigString } from '../../config-shape.js';
+import { withKeptServiceRemovals, type ServiceRemovedReferents } from './service-removal-keep.js';
 import {
   recordedServiceNames,
   requestedRolloutOf,
@@ -41,7 +42,9 @@ export async function updateService(
   /** The rollback executor's revert arms (`UpdateContext.replayingState`). */
   replayingState: boolean,
   /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
-  restoredObservedProperties?: Readonly<Record<string, unknown>>
+  restoredObservedProperties?: Readonly<Record<string, unknown>>,
+  /** go-to-k/cdkd#7538: the deploy's removed referents (`service-removal-keep.ts`). */
+  referents?: ServiceRemovedReferents
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating ECS service ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
@@ -143,15 +146,32 @@ export async function updateService(
 
   // Only send loadBalancers / serviceRegistries when they actually changed, so
   // a no-drift update stays mutation-free and doesn't trigger a spurious new
-  // deployment. Removal-from-template is sent as an empty list (the AWS-
-  // documented "clear" sentinel), not an omitted field (which AWS treats as
-  // "leave unchanged"). Both fields are gated on the ECS rolling controller.
+  // deployment. A template removal keeps both attached, as CloudFormation
+  // does (go-to-k/cdkd#7538): `kept` holds the list to keep, so nothing is
+  // sent. An empty list (the AWS-documented "clear" sentinel; an omitted
+  // field is "leave unchanged") goes out only for a declared `[]`, a
+  // rollback revert to a service that had none, or a detach from a referent
+  // this deploy deletes from the stack (service-removal-keep.ts). Both
+  // fields are gated on the ECS rolling controller.
+  const kept = withKeptServiceRemovals(
+    properties,
+    previousProperties,
+    {
+      replayingState,
+      desiredFromAwsReadback,
+      restoredObservedProperties,
+      ecsController: isEcsController,
+      ...referents,
+    },
+    logicalId,
+    (message) => log.warn(message)
+  );
   const loadBalancersChanged =
     JSON.stringify(previousProperties['LoadBalancers'] ?? null) !==
-    JSON.stringify(properties['LoadBalancers'] ?? null);
+    JSON.stringify(kept['LoadBalancers'] ?? null);
   const serviceRegistriesChanged =
     JSON.stringify(previousProperties['ServiceRegistries'] ?? null) !==
-    JSON.stringify(properties['ServiceRegistries'] ?? null);
+    JSON.stringify(kept['ServiceRegistries'] ?? null);
 
   // A LoadBalancers / ServiceRegistries change under a non-ECS controller
   // (CODE_DEPLOY blue/green or EXTERNAL) is applied by AWS via a new
@@ -176,13 +196,13 @@ export async function updateService(
   const loadBalancersInput =
     isEcsController && loadBalancersChanged
       ? (this.convertLoadBalancers(
-          properties['LoadBalancers'] as Array<Record<string, unknown>> | undefined
+          kept['LoadBalancers'] as Array<Record<string, unknown>> | undefined
         ) ?? [])
       : undefined;
   const serviceRegistriesInput =
     isEcsController && serviceRegistriesChanged
       ? (this.convertServiceRegistries(
-          properties['ServiceRegistries'] as Array<Record<string, unknown>> | undefined
+          kept['ServiceRegistries'] as Array<Record<string, unknown>> | undefined
         ) ?? [])
       : undefined;
 
@@ -191,9 +211,8 @@ export async function updateService(
   // CapacityProviderStrategy / PlacementConstraints / PlacementStrategies /
   // PlatformVersion / HealthCheckGracePeriodSeconds / EnableECSManagedTags /
   // PropagateTags / EnableExecuteCommand when they are removed from the
-  // template (real A/B), so those eight send NOTHING on removal. LoadBalancers
-  // / ServiceRegistries still clear via #975 (their change-detected
-  // empty-list sentinel above).
+  // template (real A/B), so those eight send NOTHING on removal, and so do
+  // LoadBalancers / ServiceRegistries (go-to-k/cdkd#7538, above).
   //
   // The array fields below are converted from CFn PascalCase to SDK camelCase
   // via their `convert*` helpers (issue #1165 — the same silent-drop class as

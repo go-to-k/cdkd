@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 
 /**
  * ECS Service blue/green `LoadBalancers[].AdvancedConfiguration` example
@@ -162,6 +163,8 @@ export class EcsBluegreenStack extends cdk.Stack {
     // does not silently depend on the override's token resolution.
     service.node.addDependency(prodRule, testRule, infraRole);
 
+    this.addRemovalKeep7538(vpc, cluster, taskDefinition, listener);
+
     new cdk.CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
     new cdk.CfnOutput(this, 'ServiceName', { value: service.serviceName });
     new cdk.CfnOutput(this, 'BlueTgArn', { value: blueTg.targetGroupArn });
@@ -171,5 +174,72 @@ export class EcsBluegreenStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'TestRuleArn', { value: testRule.listenerRuleArn });
     new cdk.CfnOutput(this, 'InfraRoleArn', { value: infraRole.roleArn });
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
+  }
+
+  /**
+   * go-to-k/cdkd#7538: two rolling (ECS controller) services, each attached to
+   * its own target group and Cloud Map service. `CDKD_TEST_7538` picks the
+   * phase:
+   *
+   * - '' : both attached.
+   * - 'keep': KeepSvc's template drops LoadBalancers + ServiceRegistries while
+   *   its target group / Cloud Map service stay (CloudFormation keeps both
+   *   attached, so cdkd must send nothing); DetachSvc drops them TOGETHER with
+   *   its target group, listener rule and Cloud Map service (cdkd detaches
+   *   before deleting the referents).
+   * - 'later': KeepSvc's target group, listener rule and Cloud Map service
+   *   go too, a deploy after the one that removed the references.
+   */
+  private addRemovalKeep7538(
+    vpc: ec2.IVpc,
+    cluster: ecs.ICluster,
+    taskDefinition: ecs.FargateTaskDefinition,
+    listener: elbv2.ApplicationListener
+  ): void {
+    const phase = process.env.CDKD_TEST_7538 ?? '';
+    const namespace = new servicediscovery.PrivateDnsNamespace(this, 'Ns7538', {
+      vpc,
+      name: 'cdkd-ecs-bluegreen-7538.local',
+    });
+    const arm = (name: 'Keep' | 'Detach', priority: number, referentsStay: boolean): void => {
+      const service = new ecs.FargateService(this, `${name}Svc7538`, {
+        cluster,
+        taskDefinition,
+        desiredCount: 0,
+        assignPublicIp: true,
+        vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+      });
+      new cdk.CfnOutput(this, `${name}SvcName7538`, { value: service.serviceName });
+      if (!referentsStay) return;
+      const tg = new elbv2.ApplicationTargetGroup(this, `${name}Tg7538`, {
+        vpc,
+        port: 80,
+        protocol: elbv2.ApplicationProtocol.HTTP,
+        targetType: elbv2.TargetType.IP,
+      });
+      const rule = new elbv2.ApplicationListenerRule(this, `${name}Rule7538`, {
+        listener,
+        priority,
+        conditions: [elbv2.ListenerCondition.pathPatterns([`/${name.toLowerCase()}7538/*`])],
+        action: elbv2.ListenerAction.forward([tg]),
+      });
+      const registry = namespace.createService(`${name}Sd7538`, {
+        name: `${name.toLowerCase()}7538`,
+        dnsRecordType: servicediscovery.DnsRecordType.A,
+      });
+      new cdk.CfnOutput(this, `${name}TgArn7538`, { value: tg.targetGroupArn });
+      new cdk.CfnOutput(this, `${name}SdId7538`, { value: registry.serviceId });
+      if (phase !== '') return;
+      // Injected through the L1 so a later phase can drop exactly these two
+      // keys and nothing else (an L2 attach also adds ingress rules).
+      const cfn = service.node.defaultChild as ecs.CfnService;
+      cfn.addPropertyOverride('LoadBalancers', [
+        { ContainerName: 'App', ContainerPort: 80, TargetGroupArn: tg.targetGroupArn },
+      ]);
+      cfn.addPropertyOverride('ServiceRegistries', [{ RegistryArn: registry.serviceArn }]);
+      service.node.addDependency(rule);
+    };
+    arm('Keep', 20, phase !== 'later');
+    arm('Detach', 21, phase === '');
   }
 }
