@@ -12,6 +12,13 @@ import * as events from 'aws-cdk-lib/aws-events';
  * pattern gains a second source — both in-place updatable per CFn; the
  * archive must keep its identity (CreationTime unchanged).
  *
+ * Phase 3 (CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true): a second, L1
+ * archive drops its Description and EventPattern, which leaves none of
+ * EventPattern / RetentionDays / Description declared. CloudFormation keeps a
+ * removed archive property live; cdkd used to send UpdateArchive with only
+ * the name, which AWS refuses (go-to-k/cdkd#7538). The deploy must succeed
+ * with both values still live.
+ *
  * Destroy exercises the archive-before-bus deletion ordering (the archive
  * references the bus via SourceArn).
  *
@@ -25,6 +32,7 @@ export class EventbridgeArchiveStack extends cdk.Stack {
     super(scope, id, props);
 
     const update = process.env.CDKD_TEST_UPDATE === 'true';
+    const removal = process.env.CDKD_TEST_REMOVAL === 'true';
 
     const bus = new events.EventBus(this, 'Bus', {
       eventBusName: 'cdkd-integ-archive-bus',
@@ -38,6 +46,18 @@ export class EventbridgeArchiveStack extends cdk.Stack {
         source: update ? ['integ.app', 'integ.worker'] : ['integ.app'],
       },
       description: 'cdkd integ archive',
+    });
+
+    // L1, so the removal phase declares nothing an L2 would re-emit.
+    new events.CfnArchive(this, 'RemovalArchive', {
+      sourceArn: bus.eventBusArn,
+      archiveName: 'cdkd-integ-archive-removal',
+      ...(removal
+        ? {}
+        : {
+            description: 'cdkd integ removal arm',
+            eventPattern: { source: ['integ.removal'] },
+          }),
     });
 
     new cdk.CfnOutput(this, 'BusName', { value: bus.eventBusName });

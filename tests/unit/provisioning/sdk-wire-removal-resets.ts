@@ -442,11 +442,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: UNMEASURED,
     Targets: UNMEASURED,
   },
-  'AWS::Events::Archive': {
-    Description: '#7538',
-    EventPattern: '#7538',
-    KmsKeyIdentifier: '#7538',
-  },
   'AWS::Events::EventBus': {
     DeadLetterConfig: '#7538',
     Description: '#7538',

@@ -11,7 +11,12 @@
 #      CreationTime.
 #   2. Re-deploy with CDKD_TEST_UPDATE=true; assert retention=7, two-source
 #      pattern, and CreationTime unchanged (in-place update).
-#   3. Destroy + assert archive + bus are gone and the cdkd state is removed.
+#   3. Re-deploy with CDKD_TEST_REMOVAL=true too: the L1 removal archive
+#      drops Description + EventPattern, leaving none of EventPattern /
+#      RetentionDays / Description declared (go-to-k/cdkd#7538). Assert the
+#      deploy succeeds, both values are still live (CloudFormation keeps a
+#      removed archive property), and the archive was not recreated.
+#   4. Destroy + assert archives + bus are gone and the cdkd state is removed.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -57,6 +62,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 BUS_NAME="cdkd-integ-archive-bus"
 ARCHIVE_NAME="cdkd-integ-archive"
+REMOVAL_ARCHIVE_NAME="cdkd-integ-archive-removal"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -70,6 +76,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   aws events delete-archive --archive-name "${ARCHIVE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws events delete-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws events delete-event-bus --name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -102,7 +109,7 @@ cleanup
 
 # --- Phase 1: deploy baseline (retention 3, single source) ---------------
 echo "==> Phase 1: deploy custom bus + archive"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 RETENTION_P1="$(aws events describe-archive --archive-name "${ARCHIVE_NAME}" --region "${REGION}" \
@@ -121,9 +128,25 @@ CREATED_P1="$(aws events describe-archive --archive-name "${ARCHIVE_NAME}" --reg
   --query 'CreationTime' --output text)"
 echo "    archive created (retention=3, CreationTime=${CREATED_P1})"
 
+REMOVAL_DESC_P1="$(aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" \
+  --query 'Description' --output text)"
+REMOVAL_PATTERN_P1="$(aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" \
+  --query 'EventPattern' --output text)"
+REMOVAL_CREATED_P1="$(aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" \
+  --query 'CreationTime' --output text)"
+if [ "${REMOVAL_DESC_P1}" != "cdkd integ removal arm" ]; then
+  echo "FAIL: removal archive Description not set after Phase 1, got '${REMOVAL_DESC_P1}'" >&2
+  exit 1
+fi
+if ! grep -q 'integ.removal' <<<"${REMOVAL_PATTERN_P1}"; then
+  echo "FAIL: removal archive event pattern missing integ.removal: ${REMOVAL_PATTERN_P1}" >&2
+  exit 1
+fi
+echo "    removal archive created (Description + EventPattern set)"
+
 # --- Phase 2: grow retention + pattern (in-place UPDATE) ------------------
 echo "==> Phase 2: re-deploy with retention 7 + second source"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 RETENTION_P2="$(aws events describe-archive --archive-name "${ARCHIVE_NAME}" --region "${REGION}" \
@@ -146,15 +169,41 @@ if [ "${CREATED_P1}" != "${CREATED_P2}" ]; then
 fi
 echo "    retention + pattern updated in place (CreationTime unchanged)"
 
-# --- Phase 3: destroy -----------------------------------------------------
-echo "==> Phase 3: destroy"
+# --- Phase 3: removal leaving none of the three declared (#7538) ----------
+echo "==> Phase 3: re-deploy with the removal archive's Description + EventPattern removed"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+
+REMOVAL_DESC_P3="$(aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" \
+  --query 'Description' --output text)"
+REMOVAL_PATTERN_P3="$(aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" \
+  --query 'EventPattern' --output text)"
+REMOVAL_CREATED_P3="$(aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" \
+  --query 'CreationTime' --output text)"
+if [ "${REMOVAL_DESC_P3}" != "${REMOVAL_DESC_P1}" ]; then
+  echo "FAIL: removed Description not kept live (CloudFormation keeps it): '${REMOVAL_DESC_P1}' -> '${REMOVAL_DESC_P3}'" >&2
+  exit 1
+fi
+if [ "${REMOVAL_PATTERN_P3}" != "${REMOVAL_PATTERN_P1}" ]; then
+  echo "FAIL: removed EventPattern not kept live (CloudFormation keeps it): '${REMOVAL_PATTERN_P1}' -> '${REMOVAL_PATTERN_P3}'" >&2
+  exit 1
+fi
+if [ "${REMOVAL_CREATED_P1}" != "${REMOVAL_CREATED_P3}" ]; then
+  echo "FAIL: removal archive was RECREATED (CreationTime ${REMOVAL_CREATED_P1} -> ${REMOVAL_CREATED_P3})" >&2
+  exit 1
+fi
+echo "    removal-only update succeeded; Description + EventPattern still live"
+
+# --- Phase 4: destroy -----------------------------------------------------
+echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "archive ${ARCHIVE_NAME} still exists after destroy" aws events describe-archive --archive-name "${ARCHIVE_NAME}" --region "${REGION}"
+assert_gone "archive ${REMOVAL_ARCHIVE_NAME} still exists after destroy" aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}"
 assert_gone "event bus ${BUS_NAME} still exists after destroy" aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}"
 echo "    archive + bus deleted"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — EventBridge Archive deploy/update/destroy, all 3 phases passed"
+echo "[verify] PASS — EventBridge Archive deploy/update/destroy, all 4 phases passed"

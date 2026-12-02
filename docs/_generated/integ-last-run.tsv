@@ -228,7 +228,7 @@ esm-replacement-rollback	2026-12-02T02:44:27Z	PASS	101	verify.sh	rc ok, orph cle
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 eventbridge	2026-11-29T11:42:25Z	PASS	107	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbridge-archive	2026-11-28T20:12:42Z	PASS	92	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
+eventbridge-archive	2026-12-02T02:44:35Z	PASS	70	verify.sh	PR #7566 sha f0aa83136; rc=0, phase 3 removal-only archive update ok, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-pipes	2026-11-29T11:14:45Z	PASS	183	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep

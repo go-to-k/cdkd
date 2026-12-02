@@ -34,6 +34,12 @@ dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
+# observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
+CI_CONFIGS="$CI_CONFIGS observed-restore/R"
+BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
+observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
+observed-restore/K1:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
+observed-restore/L:UnsettledRetryNeverInvents"
 
 module_for() {
   case "$1" in
@@ -42,6 +48,7 @@ module_for() {
     dag) echo MC.tla ;;
     traits) echo CdkdTraits.tla ;;
     rollback-order) echo CdkdRollbackOrder.tla ;;
+    observed-restore) echo CdkdObservedRestore.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

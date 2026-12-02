@@ -1,6 +1,6 @@
 # TLA+ models of cdkd
 
-Five models of the parts of cdkd where concurrency, crashes, interleavings or
+Six models of the parts of cdkd where concurrency, crashes, interleavings or
 an operation order decide correctness, checked with TLC. Each model's header carries its code
 map (every action cites the `file:line` it models), its "Cited files" list and
 its modelling assumptions; this page is the index.
@@ -12,6 +12,7 @@ its modelling assumptions; this page is the index.
 | `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 (fixed by #7530, modelled as `FlushReadsRecords`); #7528 (fixed by #7539, modelled as `FlushRechecks`); #7540 (fixed, modelled as `HaltOnFailure`) |
 | `traits/CdkdTraits.tla` | Create, automatic rollback, destroy and delete-first replacement of a producer / consumer pair under AWS timing traits (principal propagation, async delete, pending-after-create, in-use refusal), each path with its retry budget | #7532 (fixed by retrying every rollback replay delete, modelled as `RbDelBudget = 3`) |
 | `rollback-order/CdkdRollbackOrder.tla` | The order the rollback replays a failed deploy's completed ops (in-place reverts, create-first and delete-first reversals, the renamed-reversal hoist, CREATE deletes) over 3-4 resources with Ref / DependsOn / grant edges, against an AWS that refuses an op whose referent or grant is not in the state it needs | the class #6423 / #7377 / #7535 (fixed by #6448, #7387, #7537; modelled as `Fix6423`, `Fix7377`, `Fix7537`); its five further shapes F1-F5, #7556 (fixed by one replay order over every op kind, modelled as `Fix7556`) |
+| `observed-restore/CdkdObservedRestore.tla` | The `observedProperties` snapshot a keep-on-removal property's rollback revert and unsettled retry converge to: when it is written (success drain), kept (failed update), dropped (completed update under `--no-rollback`) and read (`restoredObservedProperties`, `currentRecordObservedProperties`), over every sequence of 5 deploys, `cdkd rollback` and out-of-band changes | #7507 / #7545's first design (fixed by #7513 / #7545; modelled as `BlindRollbackReset`, `BlindUnsettledReset`); open on main: K1, #7563 (see the model header) |
 
 ## Running
 
@@ -58,6 +59,11 @@ the model changed so that an invariant that held on main no longer does.
 | `rollback-order/F1` .. `F5` | O3's space with one of the shapes #7556 found let in (model header, "FOUND"), `Fix7556 = TRUE` | NoRefusal, Restored | holds (CI) — #7556 fixed |
 | `rollback-order/F1-prefix` .. `F5-prefix` | as F1 .. F5 with `Fix7556 = FALSE` (main before #7556) | NoRefusal | **violated: #7556**, pre-fix witnesses |
 | `rollback-order/I3` | `Implicit = TRUE`: a grant only dag-builder's implicit custom-resource policy edge orders | NoRefusal | violated: assumption config — the edge is in no record, so the rollback cannot order it; CloudFormation has no such edge either (parity, not a finding) |
+| `observed-restore/R` | 3 values, 5 deploys (template set v / set w / remove; success, failure + automatic rollback, `--no-rollback` + `cdkd rollback` or redeploy, deadline-unsettled with either), 2 out-of-band changes | RemovalKeepsLive, DeclaredIsApplied, RollbackRestoresPreDeploy, UnsettledRetryNeverInvents | holds (CI) |
+| `observed-restore/BlindRollbackReset`, `BlindUnsettledReset` | as R with the revert of a kept removal resetting to the default (main before #7513) / the unsettled retry sending the default (#7545's first design) | RollbackRestoresPreDeploy / UnsettledRetryNeverInvents | **violated: #7507, #7545's first design**, pre-fix witnesses |
+| `observed-restore/K1` | as R with `DeclareDefault = TRUE`: a template may declare AWS's default | DeclaredIsApplied | **violated: #7563**, open on main: Kinesis reads an absent previous retention as 24 after a kept removal (model header, "FOUND") |
+| `observed-restore/K2` | as R checking RollbackRestoresPreDeployStrict (no warned exemption) | RollbackRestoresPreDeployStrict | violated: parity config — a `--no-rollback` failure leaves a rebuilt record with no snapshot, so a later rollback warns and keeps the live value, as CloudFormation keeps it (model header, "PARITY CONFIG") |
+| `observed-restore/L` | `Lag = TRUE`: a readback right after a write may show the old value | UnsettledRetryNeverInvents | violated: assumption config — the snapshot is trusted as read-after-write |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to
