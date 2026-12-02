@@ -158,7 +158,8 @@ site which gave way and why.
 ## Tooling Policy
 
 The agent-tooling layer (hooks, gates, `.claude/rules/**`, `.claude/skills/**`,
-prose fences) once crowded out cdkd itself; these rules keep it small. State an exception in the PR body for the maintainer to decide.
+prose fences) once crowded out cdkd itself; these rules keep it small. State
+an exception in the PR body for the maintainer to decide.
 
 1. **Default answer: do not build it.** A new hook, gate, CI fence, rule
    paragraph, skill step or test-of-prose is added only on the **second**
