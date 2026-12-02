@@ -522,7 +522,11 @@ echo "==> Phase 6d: the same template again -- no changes"
 PLAIN6D=$(deploy_ok "phase 6d" env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup,cclg \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   --prefer-sdk-route "${PREFER_TOPIC}")
-grep -qF "No changes detected for stack ${STACK}" <<<"${PLAIN6D}" || {
+# Sentinel: the deploy summary line must be present, so a reworded no-change
+# message fails loudly instead of reading as "changes were planned".
+grep -qF "Stack: ${STACK}" <<<"${PLAIN6D}" || {
+  echo "FAIL (phase 6d): no deploy summary for ${STACK}; the output format changed" >&2; exit 1; }
+grep -qF "No changes detected. Stack is up to date." <<<"${PLAIN6D}" || {
   echo "FAIL (phase 6d): the unchanged redeploy planned changes; the record and the template disagree" >&2; exit 1; }
 echo "    OK: no changes"
 
