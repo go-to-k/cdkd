@@ -76,6 +76,76 @@ export function refuseIngressWithoutProtocol(
   );
 }
 
+/** True when a rule's `IpProtocol` is absent or not a protocol name or number. */
+function unusableIpProtocol(rule: Record<string, unknown>): boolean {
+  return (
+    rule['IpProtocol'] === undefined ||
+    configStringRefusal(rule, 'IpProtocol', SG_INGRESS_IP_PROTOCOL_DEFAULT, 'rule', {
+      coerceNumber: true,
+    }) !== undefined
+  );
+}
+
+/**
+ * The inline-rule twin of {@link refuseIngressWithoutProtocol}
+ * (go-to-k/cdkd#7580): an `AWS::EC2::SecurityGroup` `SecurityGroupIngress` /
+ * `SecurityGroupEgress` rule with no usable `IpProtocol` was authorized as
+ * `-1` (all traffic) by `buildIpPermission`. EC2 refuses such a permission in
+ * a VPC ("VPC security group rules must specify protocols explicitly",
+ * measured us-east-1, 2026-12-02) and CloudFormation forwards the rule to EC2,
+ * so CloudFormation fails the same template; cdkd refuses before any call.
+ * Only a rule this write would SEND is checked: one whose `keyOf` and
+ * description match a `previous` rule is left alone, as the diff sends
+ * nothing for it. Revokes and deletes are not checked: they open nothing.
+ */
+export function refuseInlineRulesWithoutProtocol(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown> | undefined,
+  keyOf: (rule: Record<string, unknown>, direction: 'ingress' | 'egress') => string,
+  logicalId: string,
+  resourceType: string,
+  physicalId?: string
+): void {
+  const rules = (bag: Record<string, unknown> | undefined, key: string) => {
+    const list = bag?.[key];
+    return Array.isArray(list)
+      ? list.filter(
+          (r): r is Record<string, unknown> =>
+            typeof r === 'object' && r !== null && !Array.isArray(r)
+        )
+      : [];
+  };
+  for (const [key, direction] of [
+    ['SecurityGroupIngress', 'ingress'],
+    ['SecurityGroupEgress', 'egress'],
+  ] as const) {
+    const unchanged = new Set(
+      rules(previousProperties, key).map(
+        (r) => `${keyOf(r, direction)}\u0000${JSON.stringify(r['Description'] ?? null)}`
+      )
+    );
+    const sent = rules(properties, key).filter(
+      (r) =>
+        !unchanged.has(`${keyOf(r, direction)}\u0000${JSON.stringify(r['Description'] ?? null)}`)
+    );
+    if (!sent.some(unusableIpProtocol)) continue;
+    throw markNonRetryable(
+      markRefusedBeforeApplying(
+        new ProvisioningError(
+          `SecurityGroup ${logicalId} declares a ${key} rule with no usable IpProtocol, and ` +
+            `cdkd does not send the default -1 (all protocols on every port), which would ` +
+            `open the security group to all traffic. EC2 refuses such a rule in a VPC, so ` +
+            `CloudFormation fails the same template. Nothing was changed; declare IpProtocol ` +
+            `on every ${key} rule.`,
+          resourceType,
+          logicalId,
+          physicalId
+        )
+      )
+    );
+  }
+}
+
 /**
  * Bounded eventual-consistency retry for the `DescribeSecurityGroups`
  * read-back (`readSecurityGroupVpcId`, issue #3097): an answer

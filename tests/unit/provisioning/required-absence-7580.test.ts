@@ -166,3 +166,59 @@ describe('AWS::EC2::SecurityGroupIngress with no IpProtocol', () => {
     expect(writes()).toEqual(['AuthorizeSecurityGroupIngressCommand']);
   });
 });
+
+describe('AWS::EC2::SecurityGroup inline rules with no IpProtocol', () => {
+  const TYPE = 'AWS::EC2::SecurityGroup';
+  const REFUSAL = /declares a SecurityGroup(Ingress|Egress) rule with no usable IpProtocol/;
+  const base = { GroupDescription: 'd', VpcId: 'vpc-1' };
+  const open = { FromPort: 22, ToPort: 22, CidrIp: '10.0.0.0/16' };
+
+  it.each([
+    ['ingress', { SecurityGroupIngress: [open] }],
+    ['egress', { SecurityGroupEgress: [open] }],
+    ['malformed ingress', { SecurityGroupIngress: [{ ...open, IpProtocol: '' }] }],
+  ])('a create with a %s rule refuses before any call', async (_label, rules) => {
+    await expect(
+      new EC2Provider().create('Sg', TYPE, { ...base, ...rules }, { replayingState: true })
+    ).rejects.toThrow(REFUSAL);
+    expect(ec2Send).not.toHaveBeenCalled();
+  });
+
+  it('an update adding such a rule refuses before any write, a revert too', async () => {
+    for (const context of [undefined, { replayingState: true }]) {
+      ec2Send.mockClear();
+      await expect(
+        new EC2Provider().update(
+          'Sg',
+          'sg-1',
+          TYPE,
+          { ...base, SecurityGroupIngress: [open] },
+          { ...base, SecurityGroupIngress: [] },
+          context
+        )
+      ).rejects.toThrow(REFUSAL);
+      expect(ec2Send).not.toHaveBeenCalled();
+    }
+  });
+
+  it('an update that sends nothing for an unchanged such rule does not refuse', async () => {
+    const result = await new EC2Provider().update(
+      'Sg',
+      'sg-1',
+      TYPE,
+      { ...base, SecurityGroupIngress: [open], Tags: [{ Key: 'k', Value: 'v2' }] },
+      { ...base, SecurityGroupIngress: [open], Tags: [{ Key: 'k', Value: 'v1' }] }
+    );
+    expect(result.physicalId).toBe('sg-1');
+    expect(names(ec2Send).filter((n) => /SecurityGroup(Ingress|Egress)/.test(n))).toEqual([]);
+  });
+
+  it('a declared protocol on every rule still creates', async () => {
+    ec2Send.mockResolvedValue({ GroupId: 'sg-1' });
+    await new EC2Provider().create('Sg', TYPE, {
+      ...base,
+      SecurityGroupIngress: [{ ...open, IpProtocol: 'tcp' }],
+    });
+    expect(names(ec2Send)).toContain('AuthorizeSecurityGroupIngressCommand');
+  });
+});
