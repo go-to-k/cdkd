@@ -78,13 +78,7 @@ export const PROVIDER_REPLACEMENT_PLANNERS: ReadonlyMap<string, ProviderReplacem
       {
         // A removed attribute SNS cannot reset, and a new FilterPolicy with a
         // FilterPolicyScope change (`attribute-plan.ts`).
-        properties: [
-          'DeliveryPolicy',
-          'FilterPolicy',
-          'FilterPolicyScope',
-          'ReplayPolicy',
-          'SubscriptionRoleArn',
-        ],
+        properties: ['FilterPolicy', 'FilterPolicyScope', 'ReplayPolicy', 'SubscriptionRoleArn'],
         plan: snsSubscriptionReplacement,
         // `replace()` unsubscribes before it subscribes again.
         oldDeleted: 'before-create',

@@ -114,7 +114,7 @@ describe('markProviderReplacements through DiffCalculator (#6509)', () => {
     expect(change.providerReplacement).toBe('FilterPolicy and FilterPolicyScope change together');
   });
 
-  it.each(['DeliveryPolicy', 'ReplayPolicy', 'SubscriptionRoleArn'])(
+  it.each(['ReplayPolicy', 'SubscriptionRoleArn'])(
     'marks the removal of %s, which SNS cannot reset',
     async (name) => {
       const value = name === 'SubscriptionRoleArn' ? 'arn:aws:iam::111111111111:role/r' : { x: 1 };
@@ -128,6 +128,8 @@ describe('markProviderReplacements through DiffCalculator (#6509)', () => {
     ['a scope change alone', { FilterPolicy: { kind: ['a'] } }, { FilterPolicy: { kind: ['a'] }, FilterPolicyScope: 'MessageBody' }],
     ['a policy and scope removed together', BODY_A, {}],
     ['a RawMessageDelivery toggle and a removed RedrivePolicy', { RawMessageDelivery: true, RedrivePolicy: { deadLetterTargetArn: 'x' } }, { RawMessageDelivery: false }],
+    // #7538: SNS clears a DeliveryPolicy in place, as CloudFormation's removal does.
+    ['a removed DeliveryPolicy', { DeliveryPolicy: { healthyRetryPolicy: { numRetries: 3 } } }, {}],
   ])('leaves %s as an in-place update', async (_label, recorded, desired) => {
     const change = await diff(recorded, desired);
     expect(change.changeType).toBe('UPDATE');
@@ -139,12 +141,12 @@ describe('markProviderReplacements through DiffCalculator (#6509)', () => {
     expect(change.providerReplacement).toBeUndefined();
   });
 
-  it('plans on resolved values: a DeliveryPolicy an Fn::If resolves away is a removal', async () => {
+  it('plans on resolved values: a ReplayPolicy an Fn::If resolves away is a removal', async () => {
     const change = await diff(
-      { DeliveryPolicy: { x: 1 } },
-      { DeliveryPolicy: { 'Fn::If': ['C', { x: 1 }, { Ref: 'AWS::NoValue' }] } }
+      { ReplayPolicy: { x: 1 } },
+      { ReplayPolicy: { 'Fn::If': ['C', { x: 1 }, { Ref: 'AWS::NoValue' }] } }
     );
-    expect(change.providerReplacement).toBe('DeliveryPolicy removed, which SNS cannot reset');
+    expect(change.providerReplacement).toBe('ReplayPolicy removed, which SNS cannot reset');
   });
 
   it('plans on resolved values: a policy behind a Ref that resolves unchanged is a scope-only edit', async () => {

@@ -340,9 +340,9 @@ describe('SNSSubscriptionProvider.update applies a mutable attribute edit in pla
       expect(result).toMatchObject({ physicalId: NEW_SUB_ARN, wasReplaced: true });
     });
 
-    it('an attribute dropped from the template that has no proven reset (DeliveryPolicy)', async () => {
+    it('an attribute dropped from the template that has no proven reset (ReplayPolicy)', async () => {
       route({
-        get: () => ({ Attributes: live({ DeliveryPolicy: '{"healthyRetryPolicy":{"numRetries":3}}' }) }),
+        get: () => ({ Attributes: live({ ReplayPolicy: '{"pointInTime":"2026-01-01T00:00:00Z"}' }) }),
       });
       await provider.update('Sub', SUB_ARN, TYPE, { ...BASE }, { ...BASE });
       expect(replaced()).toBe(true);
@@ -475,5 +475,100 @@ describe('SNSSubscriptionProvider.update applies a mutable attribute edit in pla
       ).rejects.toThrow();
       expect(sent().some((c) => c instanceof SubscribeCommand)).toBe(false);
     });
+  });
+});
+
+/**
+ * go-to-k/cdkd#7538: a `DeliveryPolicy` dropped from the template is cleared IN
+ * PLACE (`SetSubscriptionAttributes` with the value omitted), as
+ * CloudFormation's removal does. It used to unsubscribe and subscribe again: a
+ * new ARN, deliveries lost in the gap, an http(s) endpoint back to
+ * `PendingConfirmation`.
+ */
+describe('SNSSubscriptionProvider.update clears a removed DeliveryPolicy in place (go-to-k/cdkd#7538)', () => {
+  const POLICY = { healthyRetryPolicy: { numRetries: 3 } };
+  const HELD = JSON.stringify(POLICY);
+  let provider: SNSSubscriptionProvider;
+
+  beforeEach(() => {
+    mockSend.mockReset();
+    provider = new SNSSubscriptionProvider();
+  });
+
+  const deliveryCalls = (): SetSubscriptionAttributesCommand[] =>
+    sent().filter(
+      (c): c is SetSubscriptionAttributesCommand =>
+        c instanceof SetSubscriptionAttributesCommand && c.input.AttributeName === 'DeliveryPolicy'
+    );
+
+  it('sends DeliveryPolicy with no AttributeValue, and never unsubscribes', async () => {
+    route({ get: () => ({ Attributes: live({ DeliveryPolicy: HELD }) }) });
+    const result = await provider.update('Sub', SUB_ARN, TYPE, { ...BASE }, {
+      ...BASE,
+      DeliveryPolicy: POLICY,
+    });
+    const calls = deliveryCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.input).toEqual({ SubscriptionArn: SUB_ARN, AttributeName: 'DeliveryPolicy' });
+    // `undefined` is left off the wire by the SDK serializer, as for RedrivePolicy (#6835).
+    expect(calls[0]!.input.AttributeValue).toBeUndefined();
+    expect(replaced()).toBe(false);
+    expect(result).toEqual({ physicalId: SUB_ARN, wasReplaced: false, attributes: { Arn: SUB_ARN } });
+  });
+
+  it('sends nothing when AWS holds no DeliveryPolicy (or an empty one)', async () => {
+    for (const attributes of [live(), live({ DeliveryPolicy: '' })]) {
+      mockSend.mockReset();
+      route({ get: () => ({ Attributes: attributes }) });
+      await provider.update('Sub', SUB_ARN, TYPE, { ...BASE }, { ...BASE, DeliveryPolicy: POLICY });
+      expect(setCalls()).toEqual([]);
+      expect(replaced()).toBe(false);
+    }
+  });
+
+  it('a rollback replay of the removal sets the previous policy back in place', async () => {
+    // The forward deploy cleared it; the rollback hands the old record as desired.
+    route({ get: () => ({ Attributes: live() }) });
+    await provider.update(
+      'Sub',
+      SUB_ARN,
+      TYPE,
+      { ...BASE, DeliveryPolicy: POLICY },
+      { ...BASE },
+      { replayingState: true }
+    );
+    expect(setCalls()).toEqual([['DeliveryPolicy', HELD]]);
+    expect(replaced()).toBe(false);
+  });
+
+  it('a rollback replay of an added policy clears it in place', async () => {
+    route({ get: () => ({ Attributes: live({ DeliveryPolicy: HELD }) }) });
+    await provider.update(
+      'Sub',
+      SUB_ARN,
+      TYPE,
+      { ...BASE },
+      { ...BASE, DeliveryPolicy: POLICY },
+      { replayingState: true }
+    );
+    expect(setCalls()).toEqual([['DeliveryPolicy', undefined]]);
+    expect(replaced()).toBe(false);
+  });
+
+  it('a drift revert of a policy added out of band clears it instead of refusing', async () => {
+    route({ get: () => ({ Attributes: live({ DeliveryPolicy: HELD }) }) });
+    await provider.update('Sub', SUB_ARN, TYPE, { ...BASE }, { ...BASE }, { desiredFromAwsReadback: true });
+    expect(setCalls()).toEqual([['DeliveryPolicy', undefined]]);
+    expect(replaced()).toBe(false);
+  });
+
+  it('still sends a template DeliveryPolicy as JSON', async () => {
+    route({ get: () => ({ Attributes: live({ DeliveryPolicy: HELD }) }) });
+    const next = { healthyRetryPolicy: { numRetries: 5 } };
+    await provider.update('Sub', SUB_ARN, TYPE, { ...BASE, DeliveryPolicy: next }, {
+      ...BASE,
+      DeliveryPolicy: POLICY,
+    });
+    expect(setCalls()).toEqual([['DeliveryPolicy', JSON.stringify(next)]]);
   });
 });

@@ -110,8 +110,9 @@ deploy will treat that property.
   under the resource line rather than a property. The change looks like an
   update, but the deploy deletes the resource and creates it again. An SNS
   subscription is replaced this way when its `FilterPolicy` and
-  `FilterPolicyScope` change in one deploy, or when its `DeliveryPolicy`,
-  `ReplayPolicy` or `SubscriptionRoleArn` is removed. The subscription gets a
+  `FilterPolicyScope` change in one deploy, or when its `ReplayPolicy` or
+  `SubscriptionRoleArn` is removed (a removed `DeliveryPolicy` is cleared in
+  place). The subscription gets a
   new ARN, messages published in between are not delivered, and an email or
   HTTP(S) endpoint has to confirm the subscription again. A Route 53 record
   set is replaced this way when its `Name` changes: the old record is deleted

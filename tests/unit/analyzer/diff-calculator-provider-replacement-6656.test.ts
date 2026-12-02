@@ -129,7 +129,6 @@ describe('PROVIDER_REPLACEMENT_PLANNERS property lists (#6656)', () => {
   // change the diff marks; each must have a change the planner marks.
   const MARKING_CHANGES: Record<string, Record<string, [Record<string, unknown>, Record<string, unknown>]>> = {
     'AWS::SNS::Subscription': {
-      DeliveryPolicy: [{ DeliveryPolicy: { x: 1 } }, {}],
       FilterPolicy: [
         { FilterPolicy: { k: ['a'] }, FilterPolicyScope: 'MessageBody' },
         { FilterPolicy: { k: ['b'] } },

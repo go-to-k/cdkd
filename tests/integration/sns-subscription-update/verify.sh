@@ -13,13 +13,17 @@
 #     without #4853 is RED here (the ARN changes: it unsubscribed and
 #     subscribed again).
 #   Phase 2a (+body-scope): FilterPolicyScope MessageBody alone, in place.
-#   Phase 2d (+dlq): a RedrivePolicy to the always-present DLQ, in place.
-#   Phase 2b (+drop-filter, dlq gone): FilterPolicy, its scope and the
-#     RedrivePolicy removed from the template: the policy is cleared on the
+#   Phase 2d (+dlq,delivery): a RedrivePolicy to the always-present DLQ and a
+#     DeliveryPolicy, in place.
+#   Phase 2b (+drop-filter, dlq and delivery gone): FilterPolicy, its scope,
+#     the RedrivePolicy and the DeliveryPolicy removed from the template (the
+#     synthesized template is checked to lack the DeliveryPolicy key): the
+#     policy is cleared on the
 #     live subscription (cdkd sends no scope reset for a subscription left
 #     with no policy; SNS drops the scope with the policy on its own), and so
 #     is the RedrivePolicy, which SNS clears only with the value omitted
-#     (#6835), same ARN.
+#     (#6835), and the DeliveryPolicy, cleared the same way instead of
+#     re-creating the subscription (#7538), same ARN.
 #   Phase 2c (filter-c, drop-filter gone): a FilterPolicy on the message
 #     body added to the subscription 2b left with no policy and no scope (SNS
 #     drops the scope with the policy). `cdkd diff` must report the
@@ -260,6 +264,16 @@ filter_policy_of() { # usage: filter_policy_of <subscriptionArn>; compact JSON, 
     printf '%s' "${raw}" | jq -c . || return 1
   fi
 }
+delivery_retries_of() { # usage: delivery_retries_of <subscriptionArn>; healthyRetryPolicy.numRetries, or None
+  local raw
+  raw=$(aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "$1" \
+    --query 'Attributes.DeliveryPolicy' --output text) || return 1
+  if [ "${raw}" = "None" ] || [ -z "${raw}" ]; then
+    printf 'None\n'
+  else
+    printf '%s' "${raw}" | jq -r '.healthyRetryPolicy.numRetries' || return 1
+  fi
+}
 redrive_target_of() { # usage: redrive_target_of <subscriptionArn>; the DLQ ARN, or None
   local raw
   raw=$(aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "$1" \
@@ -435,8 +449,8 @@ echo "    OK: FilterPolicyScope MessageBody on ${SUB_ARN_1}, policy kept"
 # --- Phase 2d: a dead-letter queue added (#6835) -----------------------------
 # 2b then drops it with the filter; SNS clears a RedrivePolicy only with the
 # value omitted, and refused the empty string cdkd used to send there.
-echo "==> Phase 2d: RedrivePolicy -> ${DLQ_NAME} (in place)"
-CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,dlq node "${LOCAL_DIST}" deploy "${STACK}" \
+echo "==> Phase 2d: RedrivePolicy -> ${DLQ_NAME} and a DeliveryPolicy (in place)"
+CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,dlq,delivery node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -452,10 +466,29 @@ if [ "${REDRIVE_2D}" != "${DLQ_ARN}" ]; then
   echo "FAIL: phase 2d: RedrivePolicy targets '${REDRIVE_2D}', expected ${DLQ_ARN}" >&2
   exit 1
 fi
-echo "    OK: RedrivePolicy -> ${DLQ_ARN} on ${SUB_ARN_1}"
+# The baseline the 2b removal arm reads (#7538): the policy is live.
+DELIVERY_2D=$(delivery_retries_of "${SUB_ARN_1}")
+if [ "${DELIVERY_2D}" != "3" ]; then
+  echo "FAIL: phase 2d: DeliveryPolicy healthyRetryPolicy.numRetries is '${DELIVERY_2D}', expected 3" >&2
+  exit 1
+fi
+echo "    OK: RedrivePolicy -> ${DLQ_ARN} and DeliveryPolicy (numRetries 3) on ${SUB_ARN_1}"
 
 # --- Phase 2b: attributes dropped from the template --------------------------
-echo "==> Phase 2b: remove FilterPolicy and its scope from the template (reset in place)"
+echo "==> Phase 2b: remove FilterPolicy, its scope, RedrivePolicy and DeliveryPolicy from the template (reset in place)"
+# The removal arm's premise (#7538): the 2b template genuinely LACKS the key.
+# Under WORKDIR, so `cleanup` removes it on any exit.
+SYNTH_2B="${WORKDIR}/synth-2b"
+CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" synth \
+  --region "${REGION}" --output "${SYNTH_2B}" >/dev/null
+SYNTH_SUBS_2B=$(jq '[.Resources[] | select(.Type == "AWS::SNS::Subscription")] | length' \
+  "${SYNTH_2B}/${STACK}.template.json")
+SYNTH_DELIVERY_2B=$(jq '[.Resources[] | select(.Type == "AWS::SNS::Subscription") | .Properties | has("DeliveryPolicy")] | any' \
+  "${SYNTH_2B}/${STACK}.template.json")
+if [ "${SYNTH_SUBS_2B}" != "1" ] || [ "${SYNTH_DELIVERY_2B}" != "false" ]; then
+  echo "FAIL: phase 2b premise: the synthesized template has ${SYNTH_SUBS_2B} subscription(s), DeliveryPolicy present: ${SYNTH_DELIVERY_2B}" >&2
+  exit 1
+fi
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -464,6 +497,7 @@ CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST
 assert_exactly_one_subscription "phase 2b"
 if [ "$(sub_arn)" != "${SUB_ARN_1}" ]; then
   echo "FAIL: phase 2b: SubscriptionArn changed, expected ${SUB_ARN_1} kept" >&2
+  echo "    => a removed DeliveryPolicy re-created the subscription instead of clearing it (#7538)." >&2
   exit 1
 fi
 FILTER_2B=$(filter_policy_of "${SUB_ARN_1}")
@@ -480,7 +514,12 @@ if [ "$(raw_delivery_of "${SUB_ARN_1}")" != "true" ]; then
   echo "FAIL: phase 2b: RawMessageDelivery changed, expected the untouched 'true'" >&2
   exit 1
 fi
-echo "    OK: FilterPolicy and RedrivePolicy cleared on ${SUB_ARN_1}; RawMessageDelivery still true"
+DELIVERY_2B=$(delivery_retries_of "${SUB_ARN_1}")
+if [ "${DELIVERY_2B}" != "None" ]; then
+  echo "FAIL: phase 2b: DeliveryPolicy is still on ${SUB_ARN_1} (numRetries '${DELIVERY_2B}') after it left the template (#7538)" >&2
+  exit 1
+fi
+echo "    OK: FilterPolicy, RedrivePolicy and DeliveryPolicy cleared on ${SUB_ARN_1}; RawMessageDelivery still true"
 SUB_ARN_2="${SUB_ARN_1}"
 
 # --- Phase 2r: the same re-create in a deploy that then fails (#6731) --------
@@ -627,7 +666,7 @@ SUB_ARN_2="${SUB_ARN_2C}"
 # not `NotFoundException`, so the in-place path's readback refuses, and cdkd
 # must fail the deploy without unsubscribing or subscribing anything.
 echo "==> Phase 3: corrupt the recorded physicalId so the readback is refused"
-# Checked at the first USE rather than only at creation: that is where a
+# Checked at a USE (phase 2b's synth is the first) rather than only at creation: that is where a
 # re-ordering of the pre-run cleanup bites, and without it the failure is a bare
 # `No such file or directory` from a redirect 200 lines from the cause.
 if [ ! -d "${WORKDIR:-/nonexistent}" ]; then

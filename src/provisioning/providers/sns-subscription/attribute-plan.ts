@@ -30,10 +30,10 @@ export const MUTABLE_ATTRIBUTES = [
 
 /**
  * The value that clears an attribute dropped from the template, for the ones
- * where AWS documents one. An attribute missing here (`DeliveryPolicy`,
- * `ReplayPolicy`, `SubscriptionRoleArn`) is removed by re-creating the
- * subscription without it, as before go-to-k/cdkd#4853. `RedrivePolicy`'s `''`
- * is the plan's sentinel only: {@link wireAttributeValue} sends it as an
+ * where AWS documents one or a measurement found one. An attribute missing here (`ReplayPolicy`,
+ * `SubscriptionRoleArn`) is removed by re-creating the subscription without
+ * it, as before go-to-k/cdkd#4853. `RedrivePolicy`'s and `DeliveryPolicy`'s
+ * `''` are the plan's sentinel only: {@link wireAttributeValue} sends them as an
  * omitted value.
  */
 const RESET_VALUES = {
@@ -41,17 +41,23 @@ const RESET_VALUES = {
   FilterPolicy: '',
   FilterPolicyScope: 'MessageAttributes',
   RedrivePolicy: '',
+  DeliveryPolicy: '',
 } as const satisfies Partial<Record<MutableAttribute, string>>;
+
+/** The attributes {@link wireAttributeValue} clears by omitting the value. */
+const CLEARED_BY_OMISSION: ReadonlySet<string> = new Set(['RedrivePolicy', 'DeliveryPolicy']);
 
 /**
  * The `AttributeValue` that `SetSubscriptionAttributes` sends for a planned
  * call. SNS clears a `RedrivePolicy` only when the value is OMITTED: it refuses
  * `''` ("missing required value") and `'{}'` ("Missing deadLetterTargetArn
- * attribute"), measured on real AWS (go-to-k/cdkd#6835). `FilterPolicy: ''`
+ * attribute"), measured on real AWS (go-to-k/cdkd#6835). A `DeliveryPolicy`
+ * is cleared in place the same way, as CloudFormation's removal does
+ * (measured on an sqs subscription, go-to-k/cdkd#7538). `FilterPolicy: ''`
  * does clear, so it is sent as planned.
  */
 export function wireAttributeValue(name: string, value: string): string | undefined {
-  return name === 'RedrivePolicy' && value === RESET_VALUES.RedrivePolicy ? undefined : value;
+  return CLEARED_BY_OMISSION.has(name) && value === '' ? undefined : value;
 }
 
 type MutableAttribute = (typeof MUTABLE_ATTRIBUTES)[number];
@@ -59,7 +65,6 @@ type MutableAttribute = (typeof MUTABLE_ATTRIBUTES)[number];
 type UnresettableAttribute = Exclude<MutableAttribute, keyof typeof RESET_VALUES>;
 
 const UNRESETTABLE_REASONS: Readonly<Record<UnresettableAttribute, SubscriptionReplaceReason>> = {
-  DeliveryPolicy: 'DeliveryPolicy removed, which SNS cannot reset',
   ReplayPolicy: 'ReplayPolicy removed, which SNS cannot reset',
   SubscriptionRoleArn: 'SubscriptionRoleArn removed, which SNS cannot reset',
 };
@@ -120,7 +125,6 @@ function filterPolicyCleared(
 /** Why an attribute change re-creates the subscription; fixed wording, shown by `cdkd diff`. */
 export type SubscriptionReplaceReason =
   | 'FilterPolicy and FilterPolicyScope change together'
-  | 'DeliveryPolicy removed, which SNS cannot reset'
   | 'ReplayPolicy removed, which SNS cannot reset'
   | 'SubscriptionRoleArn removed, which SNS cannot reset';
 

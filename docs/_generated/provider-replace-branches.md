@@ -16,8 +16,8 @@ Every place an SDK provider's `update()` replaces the resource (a `wasReplaced` 
 - Triggers classified: **92**
 - Replacement in the diff: **70**
 - Conditional replacement in the diff: **3**
-- Marked as a provider replacement in the diff: **11**
-- Exempt (not a trigger, does NOT block CI): **8**
+- Marked as a provider replacement in the diff: **9**
+- Exempt (not a trigger, does NOT block CI): **10**
 - Sites with a recorded disposition: **5**
 - **Gaps (blocks CI): 0**
 - **Underived sites (blocks CI): 0**
@@ -43,8 +43,8 @@ Every place an SDK provider's `update()` replaces the resource (a `wasReplaced` 
 | `AWS::IAM::Role` | `src/provisioning/providers/iam-role/update.ts:update` | was-replaced | Path (conditional), RoleName (replacement: rule) |  |
 | `AWS::Lambda::Permission` | `src/provisioning/providers/lambda-permission-provider.ts:update` | own-create | Action (replacement: create-only), EventSourceToken (replacement: create-only), FunctionName (replacement: create-only), FunctionUrlAuthType (replacement: create-only), InvokedViaFunctionUrl (replacement: create-only), Principal (replacement: create-only), PrincipalOrgID (replacement: create-only), SourceAccount (replacement: create-only), SourceArn (replacement: create-only) | every-property: a permission has no update API, so every change removes and re-adds the statement; every property is create-only, so the diff replaces it through the engine first |
 | `AWS::Route53::RecordSet` | `src/provisioning/providers/route53/record-set.ts:updateRecordSet` | was-replaced | HostedZoneName (conditional), Name (provider-marked), SetIdentifier (exempt), Type (exempt) |  |
-| `AWS::SNS::Subscription` | `src/provisioning/providers/sns-subscription-provider.ts:replace` | own-create | DeliveryPolicy (provider-marked), Endpoint (replacement: create-only), FilterPolicy (provider-marked), FilterPolicyScope (provider-marked), Protocol (replacement: create-only), RawMessageDelivery (exempt), RedrivePolicy (exempt), ReplayPolicy (provider-marked), SubscriptionRoleArn (provider-marked), TopicArn (replacement: create-only) |  |
-| `AWS::SNS::Subscription` | `src/provisioning/providers/sns-subscription-provider.ts:replace` | was-replaced | DeliveryPolicy (provider-marked), Endpoint (replacement: create-only), FilterPolicy (provider-marked), FilterPolicyScope (provider-marked), Protocol (replacement: create-only), RawMessageDelivery (exempt), RedrivePolicy (exempt), ReplayPolicy (provider-marked), SubscriptionRoleArn (provider-marked), TopicArn (replacement: create-only) |  |
+| `AWS::SNS::Subscription` | `src/provisioning/providers/sns-subscription-provider.ts:replace` | own-create | DeliveryPolicy (exempt), Endpoint (replacement: create-only), FilterPolicy (provider-marked), FilterPolicyScope (provider-marked), Protocol (replacement: create-only), RawMessageDelivery (exempt), RedrivePolicy (exempt), ReplayPolicy (provider-marked), SubscriptionRoleArn (provider-marked), TopicArn (replacement: create-only) |  |
+| `AWS::SNS::Subscription` | `src/provisioning/providers/sns-subscription-provider.ts:replace` | was-replaced | DeliveryPolicy (exempt), Endpoint (replacement: create-only), FilterPolicy (provider-marked), FilterPolicyScope (provider-marked), Protocol (replacement: create-only), RawMessageDelivery (exempt), RedrivePolicy (exempt), ReplayPolicy (provider-marked), SubscriptionRoleArn (provider-marked), TopicArn (replacement: create-only) |  |
 
 ## Exempt reads
 
@@ -53,6 +53,7 @@ Every place an SDK provider's `update()` replaces the resource (a `wasReplaced` 
 | `AWS::EC2::SecurityGroupIngress` | `Description` | not-a-trigger | a description change updates the rule in place (#6514); revoke + authorize follows only when AWS no longer has the rule or the recorded description is redacted |
 | `AWS::Route53::RecordSet` | `SetIdentifier` | cfn-update | CloudFormation shows an update; the record is swapped in one atomic change batch, so the name never stops resolving |
 | `AWS::Route53::RecordSet` | `Type` | cfn-update | CloudFormation shows an update; the record is swapped in one atomic change batch, so the name never stops resolving |
+| `AWS::SNS::Subscription` | `DeliveryPolicy` | not-a-trigger | the attribute plan sets it in place, and resets it when removed (RESET_VALUES) |
 | `AWS::SNS::Subscription` | `RawMessageDelivery` | not-a-trigger | the attribute plan sets it in place, and resets it when removed (RESET_VALUES) |
 | `AWS::SNS::Subscription` | `RedrivePolicy` | not-a-trigger | the attribute plan sets it in place, and resets it when removed (RESET_VALUES) |
 
