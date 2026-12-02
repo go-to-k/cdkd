@@ -33,7 +33,10 @@ describe('removedReferentsContext (go-to-k/cdkd#7538)', () => {
     expect(removedInThisDeploy?.('AWS::ApiGateway::ClientCertificate', 'nope')).toBeUndefined();
   });
 
-  it('sets nothing without a deploy view', () => {
+  it('sets nothing without a deploy view, or when the deploy removes nothing', () => {
     expect(removedReferentsContext(undefined)).toEqual({});
+    expect(
+      removedReferentsContext(deployStackRecordsView({ ...before }, before, new Set(['Kept'])))
+    ).toEqual({});
   });
 });
