@@ -27,18 +27,24 @@ cdkd rollback MyStack               # roll back a partial stack later
 
 The rollback handles each resource according to what the failed deploy had
 done to it. It works through them in the reverse of the order the deploy
-used, except that a resource updated in place is restored after the
-in-place updates of what it depends on, also through resources the deploy did
-not change, as in CloudFormation's rollback: a Lambda event source mapping
-whose failure destination needs the function role's policy is restored after
-that policy. Another exception: when restoring a Secrets Manager secret makes AWS
-generate a new value (the deploy had changed its `GenerateSecretString`), the
-secret is restored before the resources that read it through a
-`{{resolve:secretsmanager:...}}` reference, and they get its new value, as in
-CloudFormation's rollback. That includes the resource whose own update failed,
-and a reader a `cdkd rollback` re-run restores after the secret already was. When another restored resource depends on such a
-reader and so keeps it first, cdkd warns and names `cdkd drift <stack>
---revert`, which restores the reader from the secret's current value.
+used, then deletes the resources the deploy created, except where one step
+needs another first, as in CloudFormation's rollback: a step that restores an
+old configuration (an in-place update, a re-created replacement) runs after
+whatever that configuration refers to is restored, also through resources the
+deploy did not change, and a step that deletes a resource (a replacement's new
+copy, a created resource) runs after whatever refers to it has moved off it. A
+Lambda event source mapping whose failure destination needs the function
+role's policy is restored after that policy; a created resource that refers
+to a replacement's new copy is deleted before that copy. When restoring a
+Secrets Manager secret makes AWS generate a new value (the deploy had changed
+its `GenerateSecretString`), the secret is restored before the resources that
+read it through a `{{resolve:secretsmanager:...}}` reference, and they get its
+new value. That includes the resource whose own update failed, and a reader a
+`cdkd rollback` re-run restores after the secret already was. Where the
+resources' recorded dependencies form a cycle, cdkd keeps the reverse
+completion order for that pair and warns; a reader left ahead of its secret
+that way gets a warning naming `cdkd drift <stack> --revert`, which restores
+the reader from the secret's current value.
 
 ```text diagram=guide-rollback-undo
                     A resource fails mid-deploy

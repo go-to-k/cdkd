@@ -4,14 +4,11 @@ import { type CompletedOperation, type RollbackPlanItem } from './types.js';
 import { effectiveProvisionedBy, rollbackRetainsNewResource } from './messages.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
-import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
+import { orderInlinePolicyReversals } from '../inline-policy-claims.js';
 import { nearestMemberDependencies, recordedDependencies } from '../deploy-engine/dependencies.js';
-import { orderAfterRegeneratedSecrets } from './regenerated-secrets.js';
-import { orderAfterRevisionReverts } from './revision-readers.js';
-import { orderInPlaceRevertsAfterDependencies } from './plan/in-place-order.js';
-import { opReach } from './plan/op-reach.js';
+import { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
 
-export { orderInPlaceRevertsAfterDependencies } from './plan/in-place-order.js';
+export { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
 
 export {
   resolveReplacementOldType,
@@ -48,35 +45,23 @@ export {
 } from './plan/delete-first.js';
 
 /**
- * Build the full ordered plan for a list of ops (one segment). Mirrors the
- * replay order: UPDATE/DELETE first (reverse completion order, an in-place
- * revert after the in-place reverts it depends on, #7377), then CREATE
- * deletions in dependency-aware order.
+ * Build the full ordered plan for a list of ops (one segment), in the order
+ * the replay runs them ({@link replaySteps}, go-to-k/cdkd#7556). A reversal
+ * the replay splits into a re-create and a later delete of its new copy is
+ * listed once, at its re-create.
  */
 export function planRollback(
   operations: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string> = new Set()
 ): RollbackPlanItem[] {
-  const { createOps, otherOps } = partitionOps(operations);
-  const ordered: CompletedOperation[] = [
-    ...orderAfterRevisionReverts(
-      orderAfterRegeneratedSecrets(
-        orderInPlaceRevertsAfterDependencies(
-          orderDeleteFirstAfterDependencies(
-            [...otherOps].reverse(),
-            stateResources,
-            orphanLogicalIds
-          ),
-          stateResources,
-          orphanLogicalIds
-        ),
-        stateResources
-      ),
-      stateResources
-    ),
-    ...sortRollbackCreates(createOps, stateResources),
-  ];
+  const listed = new Set<CompletedOperation>();
+  const ordered: CompletedOperation[] = [];
+  for (const step of replaySteps(operations, stateResources, orphanLogicalIds)) {
+    if (listed.has(step.op)) continue;
+    listed.add(step.op);
+    ordered.push(step.op);
+  }
   return ordered.map((op) => {
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
     return {
@@ -100,21 +85,71 @@ export function planRollback(
 }
 
 /**
+ * go-to-k/cdkd#7556: the steps the completed-op replay runs, in order
+ * ({@link orderReplaySteps}). The base order they keep wherever no
+ * dependency moves them: UPDATE / DELETE ops in reverse completion order
+ * with a standalone inline policy reversed after an IAM writer sharing its
+ * name (#4821), then the CREATE deletes dependents-first.
+ */
+export function replaySteps(
+  operations: readonly CompletedOperation[],
+  stateResources: Record<string, ResourceState>,
+  orphanLogicalIds: Set<string> = new Set(),
+  logger?: Pick<Logger, 'warn'>
+): ReplayStep[] {
+  const { createOps, otherOps } = partitionOps([...operations]);
+  const base = [
+    ...orderInlinePolicyReversals([...otherOps].reverse(), stateResources),
+    ...sortRollbackCreates(createOps, stateResources),
+  ];
+  // The reversals that delete the copy their record holds (a chain of renames
+  // hands a name down: the next one re-creates it once that delete ran).
+  const releasing = new Set<string>();
+  for (const op of otherOps) {
+    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
+    const current = Object.hasOwn(stateResources, op.logicalId)
+      ? stateResources[op.logicalId]
+      : undefined;
+    if (
+      (action === 'reverse-replacement' || action === 'reverse-replacement-readopt') &&
+      op.oldDeletedBeforeCreate !== true &&
+      typeof current?.physicalId === 'string' &&
+      current.physicalId !== op.previousState?.physicalId
+    ) {
+      releasing.add(op.logicalId);
+    }
+  }
+  return orderReplaySteps(
+    base,
+    stateResources,
+    orphanLogicalIds,
+    (op) => renamedReverseReplacement(op, stateResources, orphanLogicalIds, new Set(), releasing),
+    logger
+  );
+}
+
+/**
  * go-to-k/cdkd#5064: a reverse-replacement whose old resource comes back under
  * a DIFFERENT physical id than the new one holds (a generated name at the next
  * generation, or any other renamed replacement), re-created first and its new
- * copy deleted afterwards. The replay runs its re-create AHEAD of the ops that
- * revert to the old id, which reverse completion order puts first: reverted
- * before the old resource exists, they name one AWS does not have. A same-id
- * re-create (go-to-k/cdkd#5096), a delete-first reversal and one whose old
- * resource may survive keep their slot.
+ * copy deleted afterwards. The replay may run the two apart
+ * ({@link orderReplaySteps}): the re-create ahead of the ops that revert to the
+ * old id, the delete after the ops naming the new copy have moved off it. A
+ * same-id re-create (go-to-k/cdkd#5096), a delete-first reversal and one whose
+ * old resource may survive run as one step.
  */
 export function renamedReverseReplacement(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
   /** The new copies of reversals run ahead whose deferred delete is pending: holders too. */
-  pendingNewIds: ReadonlySet<string> = new Set()
+  pendingNewIds: ReadonlySet<string> = new Set(),
+  /**
+   * go-to-k/cdkd#7556: records whose reversal deletes the copy they hold: no
+   * holder for the plan, which deletes that copy before this re-create
+   * (`orderReplaySteps`); the replay re-asks without them before running it.
+   */
+  releasing: ReadonlySet<string> = new Set()
 ): boolean {
   if (op.changeType !== 'UPDATE') return false;
   if (op.oldDeletedBeforeCreate === true || op.oldResourceMaySurvive !== undefined) return false;
@@ -131,6 +166,7 @@ export function renamedReverseReplacement(
   const oldType = op.previousState?.resourceType ?? op.resourceType;
   for (const [logicalId, other] of Object.entries(stateResources)) {
     if (logicalId === op.logicalId || typeof other?.physicalId !== 'string') continue;
+    if (releasing.has(logicalId)) continue;
     if (
       other.physicalId === oldId ||
       (other.resourceType === oldType && samePhysicalId(oldType, other.physicalId, oldId))
@@ -160,79 +196,6 @@ export function revertReferences(
     for (const id of record.dependencies) if (typeof id === 'string') refs.add(id);
   }
   return refs;
-}
-
-/**
- * go-to-k/cdkd#6423: step 1 in reverse completion order, except that a
- * delete-first reversal (`oldDeletedBeforeCreate`: the forward deleted the old
- * resource and created the new one under its id) runs after the reverts of
- * the ops its old record depends on. Its re-create reads its dependencies as
- * AWS holds them then, and a dependency this deploy updated earlier (a
- * schedule's role, whose trust names the schedule's group) reverts later in
- * reverse completion order: re-created first, AWS refuses it against the
- * dependency's NEW configuration. The dependency order the forward needed is
- * the one the re-create needs.
- *
- * Each move goes to just after the last such dependency, with three limits:
- *  - a dependency the replay re-creates AHEAD of its slot anyway
- *    (`renamedReverseReplacement`, #5064) does not count: moving past its
- *    slot would run the slot that deletes its new copy while the moved op's
- *    new copy still uses it;
- *  - never past an op that depends on the moved one (also through records no
- *    op changed, #7377), nor past a standalone inline policy (#4821's
- *    writer-before-policy order): the op keeps its slot instead;
- *  - processed latest-first and repeated until nothing moves, so a chain of
- *    delete-first reversals settles (C, then B, then A); a cycle stops at the
- *    bound.
- */
-export function orderDeleteFirstAfterDependencies(
-  ops: readonly CompletedOperation[],
-  stateResources: Record<string, ResourceState>,
-  orphanLogicalIds: Set<string> = new Set()
-): CompletedOperation[] {
-  const out = [...ops];
-  // go-to-k/cdkd#7377: through records no op changed, not only direct.
-  const reach = opReach(ops, stateResources);
-  const renamed = new Set(
-    ops
-      .filter((op) => renamedReverseReplacement(op, stateResources, orphanLogicalIds))
-      .map((op) => op.logicalId)
-  );
-  for (let pass = 0; pass < out.length; pass++) {
-    let moved = false;
-    for (const op of [...out].reverse()) {
-      if (op.changeType !== 'UPDATE' || op.oldDeletedBeforeCreate !== true) continue;
-      const deps = new Set(
-        (Array.isArray(op.previousState?.dependencies) ? op.previousState.dependencies : []).filter(
-          (id): id is string => typeof id === 'string' && id !== op.logicalId && !renamed.has(id)
-        )
-      );
-      if (deps.size === 0) continue;
-      const from = out.indexOf(op);
-      let last = -1;
-      out.forEach((other, at) => {
-        if (other !== op && deps.has(other.logicalId)) last = at;
-      });
-      if (last <= from) continue;
-      const between = out.slice(from + 1, last + 1);
-      if (
-        between.some(
-          (other) =>
-            isStandaloneInlinePolicyType(other.resourceType) ||
-            reach(other.logicalId).has(op.logicalId)
-        )
-      ) {
-        continue;
-      }
-      out.splice(from, 1);
-      // `last` shifted down by one with the removal: inserting there places the
-      // op right after that dependency.
-      out.splice(last, 0, op);
-      moved = true;
-    }
-    if (!moved) break;
-  }
-  return out;
 }
 
 export function partitionOps(operations: CompletedOperation[]): {

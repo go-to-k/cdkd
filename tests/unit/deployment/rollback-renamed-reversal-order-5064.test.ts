@@ -501,7 +501,7 @@ const inPlaceOp = (logicalId: string, deps: string[]): CompletedOperation => ({
   previousState: record(`q-${logicalId}`, QUEUE, { V: 1 }, deps),
 });
 
-describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064)', () => {
+describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064, go-to-k/cdkd#7556)', () => {
   function plainModel() {
     const m = iamModel();
     (m.provider.create as ReturnType<typeof vi.fn>).mockImplementation(async (logicalId: string, _t: string, props: Record<string, unknown>) => {
@@ -515,8 +515,12 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     return m;
   }
 
-  it('a name handed down a chain of renames: the old id another record holds is not re-created early', async () => {
-    // B renamed y -> z, then A renamed x -> y, then C (naming B) updated.
+  it('a name handed down a chain of renames: re-created once the reversal holding it deleted it (#7556)', async () => {
+    // B renamed y -> z, then A renamed x -> y, then C (naming B) updated. C's
+    // old record names B's old copy `y`, which A's new copy holds until A's
+    // reversal deletes it: A first, then B's re-create, then C, then B's new
+    // copy, which C named until its revert. Before #7556 C reverted first,
+    // onto A's new copy.
     const m = plainModel();
     const state: Record<string, ResourceState> = {
       B: record('z', TOPIC, { TopicName: 'z' }, []),
@@ -525,7 +529,7 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     };
     const ops = [topicOp('B', 'y', 'z'), topicOp('A', 'x', 'y'), inPlaceOp('C', ['B'])];
     const result = await replayRollback(ops, state, 'App', m.ctx);
-    expect(m.calls).toEqual(['update C', 'create A', 'delete A y', 'create B', 'delete B z']);
+    expect(m.calls).toEqual(['create A', 'delete A y', 'create B', 'update C', 'delete B z']);
     expect(result.failures).toBe(0);
   });
 
@@ -544,19 +548,29 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
   });
 
   it('the deferred delete skips a new id a record took meanwhile', async () => {
-    // A runs ahead (C names it); B, at its slot before A's, re-creates `y`,
-    // the id A's pending new copy has.
+    // E names A in both records, so A is re-created ahead of E and its new
+    // copy `y` deleted after it. C's old record names B and its current one
+    // A, so B's re-create goes before C and A's delete after it: A's delete
+    // cannot also precede B's re-create of `y` (a cycle, #7556). B's early
+    // re-create waits (A's new copy is pending) and B reverses whole,
+    // re-creating `y`; A's deferred delete then finds a record holding it.
     const m = plainModel();
     const state: Record<string, ResourceState> = {
       A: record('y', TOPIC, { TopicName: 'y' }, []),
       B: record('z', TOPIC, { TopicName: 'z' }, []),
       C: record('q-C', QUEUE, { V: 2 }, ['A']),
+      E: record('q-E', QUEUE, { V: 2 }, ['A']),
     };
-    const ops = [topicOp('A', 'x', 'y'), topicOp('B', 'y', 'z'), inPlaceOp('C', ['A'])];
+    const ops = [
+      topicOp('A', 'x', 'y'),
+      topicOp('B', 'y', 'z'),
+      inPlaceOp('C', ['B']),
+      inPlaceOp('E', ['A']),
+    ];
     const events: Array<Record<string, unknown>> = [];
     const ctx = { ...m.ctx, recordEvent: (e: Record<string, unknown>) => events.push(e) } as RollbackExecutorContext;
     const result = await replayRollback(ops, state, 'App', ctx);
-    expect(m.calls).toEqual(['create A', 'update C', 'create B', 'delete B z']);
+    expect(m.calls).toEqual(['create A', 'update E', 'update C', 'create B', 'delete B z']);
     expect(
       events.some((e) => e['logicalId'] === 'A' && String(e['reason']).includes('now holds its physical id'))
     ).toBe(true);
@@ -565,7 +579,7 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     expect(result.warnings).toBe(1);
   });
 
-  it('an op it names reverting AFTER its slot does not keep it at its slot', async () => {
+  it('an op its old record names reverts first, wherever it completed (#7556)', async () => {
     const m = plainModel();
     const state: Record<string, ResourceState> = {
       Y: record('q-Y', QUEUE, { V: 2 }, []),
@@ -574,11 +588,13 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     };
     const ops = [inPlaceOp('Y', []), topicOp('R', 'r-old', 'r-new', ['Y']), inPlaceOp('X', ['R'])];
     await replayRollback(ops, state, 'App', m.ctx);
-    expect(m.calls).toEqual(['create R', 'update X', 'delete R r-new', 'update Y']);
+    // R's old record reads Y: Y reverts before R's re-create, X after it.
+    expect(m.calls).toEqual(['update Y', 'create R', 'update X', 'delete R r-new']);
   });
 
-  it("one whose old record names an op still to revert keeps its slot, after that op", async () => {
-    // R's old record names Y (in place), which reverts between X and R.
+  it('one whose old record names an op still to revert is re-created after it, before its dependent (#7556)', async () => {
+    // R's old record names Y (in place), which reverts between X and R. Before
+    // #7556 R kept its slot, and X reverted onto R's old copy before it existed.
     const m = plainModel();
     const state: Record<string, ResourceState> = {
       R: record('r-new', TOPIC, { TopicName: 'r-new' }, ['Y']),
@@ -587,10 +603,10 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     };
     const ops = [topicOp('R', 'r-old', 'r-new', ['Y']), inPlaceOp('Y', []), inPlaceOp('X', ['R'])];
     await replayRollback(ops, state, 'App', m.ctx);
-    expect(m.calls).toEqual(['update X', 'update Y', 'create R', 'delete R r-new']);
+    expect(m.calls).toEqual(['update Y', 'create R', 'update X', 'delete R r-new']);
   });
 
-  it('one whose old record reaches an op still to revert through an unchanged record keeps its slot (#7377)', async () => {
+  it('one whose old record reaches an op still to revert through an unchanged record is re-created after it (#7377, #7556)', async () => {
     // R's old record names U, unchanged, which depends on Y (in place); Y
     // reverts between X and R. Re-created ahead at X, R would read Y's NEW values.
     const m = plainModel();
@@ -602,7 +618,7 @@ describe('renamed reversals that stay at their slot (review of go-to-k/cdkd#5064
     };
     const ops = [topicOp('R', 'r-old', 'r-new', ['U']), inPlaceOp('Y', []), inPlaceOp('X', ['R'])];
     await replayRollback(ops, state, 'App', m.ctx);
-    expect(m.calls).toEqual(['update X', 'update Y', 'create R', 'delete R r-new']);
+    expect(m.calls).toEqual(['update Y', 'create R', 'update X', 'delete R r-new']);
   });
 });
 
