@@ -1,3 +1,4 @@
+import type { TableDescription } from '@aws-sdk/client-dynamodb';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 /**
@@ -8,6 +9,8 @@ import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
  * - `BillingMode` removed from a PROVISIONED table: the table stays
  *   PROVISIONED with its capacity. So a desired bag without a mode keeps the
  *   live one instead of reading as the create-path default (`PAY_PER_REQUEST`).
+ *   The same removal from an on-demand table was not measured; keeping the
+ *   live mode there sends nothing either.
  * - `WriteProvisionedThroughputSettings` removed while the table stays
  *   PROVISIONED: the update fails (`You must specify write AutoScale settings
  *   for the global table and each of its GSIs when BillingMode is
@@ -34,18 +37,31 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * Whether the table this update leaves is PROVISIONED by what the two bags
- * say: the desired bag declares it, or declares no mode while the recorded
- * one did (the mode is kept). Pure, so a pre-flight refusal can ask it before
- * any read.
+ * The mode `DescribeTable` reports, where no `BillingModeSummary` is a
+ * PROVISIONED table (go-to-k/cdkd#7462), as `update()` reads it.
+ */
+export function liveBillingModeOf(table: TableDescription | undefined): BillingMode {
+  return asBillingMode(table?.BillingModeSummary?.BillingMode) ?? 'PROVISIONED';
+}
+
+/**
+ * Whether the table this update leaves is PROVISIONED: the desired bag
+ * declares it, or declares no mode and the mode is kept — the recorded one,
+ * or, when the record has none either (a table imported or migrated from a
+ * template relying on CloudFormation's PROVISIONED default), `live`. Without
+ * `live` (a pre-flight before any read) that last case answers false; the
+ * caller asks again once it has read the table.
  */
 export function staysProvisioned(
   properties: Readonly<Record<string, unknown>>,
-  previousProperties: Readonly<Record<string, unknown>> | undefined
+  previousProperties: Readonly<Record<string, unknown>> | undefined,
+  live?: BillingMode
 ): boolean {
   const desired = properties['BillingMode'];
   if (desired !== undefined) return desired === 'PROVISIONED';
-  return previousProperties?.['BillingMode'] === 'PROVISIONED';
+  const recorded = previousProperties?.['BillingMode'];
+  if (recorded !== undefined) return recorded === 'PROVISIONED';
+  return live === 'PROVISIONED';
 }
 
 /**
@@ -107,7 +123,8 @@ export function declaresNoWriteSide(properties: Readonly<Record<string, unknown>
  */
 export function writeSettingsRemovalRefusal(
   properties: Readonly<Record<string, unknown>>,
-  previousProperties: Readonly<Record<string, unknown>> | undefined
+  previousProperties: Readonly<Record<string, unknown>> | undefined,
+  live?: BillingMode
 ): string | undefined {
   if (!declaresNoWriteSide(properties)) return undefined;
   if (
@@ -115,7 +132,7 @@ export function writeSettingsRemovalRefusal(
   ) {
     return undefined;
   }
-  if (!staysProvisioned(properties, previousProperties)) return undefined;
+  if (!staysProvisioned(properties, previousProperties, live)) return undefined;
   return (
     `${TABLE_WRITE_KEY} cannot be removed from a table that stays PROVISIONED, as ` +
     `CloudFormation refuses it ("You must specify write AutoScale settings for the global ` +

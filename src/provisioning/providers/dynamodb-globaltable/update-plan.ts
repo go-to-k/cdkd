@@ -21,6 +21,7 @@ import {
   tableClassToSend,
   toSdkTableSseSpecification,
   extractLocalTableClass,
+  capacityRemovalRefusal,
 } from './replica-shape.js';
 import {
   derivePerCallProvisionedThroughput,
@@ -35,6 +36,7 @@ import {
   billingModeForAbsentDesired,
   declaresNoWriteSide,
   keepLiveWriteAutoScaling,
+  liveBillingModeOf,
   staysProvisioned,
 } from './billing-removal.js';
 import { toSdkGlobalSecondaryIndexes } from './gsi.js';
@@ -121,10 +123,28 @@ export async function updatePhasePlan(
     staysReplicated &&
     literalWriteSideMoves(properties, previousProperties, currentRegion, describeResp.Table);
   const statePath = context?.replayingState === true || context?.desiredFromAwsReadback === true;
+  // go-to-k/cdkd#7538: the pre-flight's capacity-removal refusals, asked again
+  // with the live mode for a table whose record and template declare none
+  // (CloudFormation's default is PROVISIONED). Before the first write.
+  const liveModeForGuards = liveBillingModeOf(describeResp.Table);
+  const liveCapacityRemoval = statePath
+    ? undefined
+    : capacityRemovalRefusal(properties, previousProperties, liveModeForGuards);
+  if (liveCapacityRemoval !== undefined) {
+    throw new ProvisioningError(
+      maskSecrets(
+        `AWS::DynamoDB::GlobalTable ${logicalId}: ${liveCapacityRemoval}. Nothing was applied ` +
+          `to the table; fix the template value`
+      ),
+      resourceType,
+      logicalId,
+      physicalId
+    );
+  }
   // A region this update adds meets the same refusal from DynamoDB, mid-update.
   const addsRegionToLiteral =
     !statePath &&
-    staysProvisioned(properties, previousProperties) &&
+    staysProvisioned(properties, previousProperties, liveModeForGuards) &&
     !writeSideScaled(properties) &&
     declaredRegions.some(
       (region) => !describeResp.Table?.Replicas?.some((r) => r.RegionName === region)

@@ -249,6 +249,18 @@ describe('DynamoDBGlobalTableProvider removals (#7538)', () => {
         })),
       });
 
+    it('a table-level read block removed where record and template declare no mode is refused', async () => {
+      const previous = base({
+        Replicas: [{ Region: 'us-east-1', GlobalTableSettingsReplicationMode: 'ENABLED' }],
+        ReadProvisionedThroughputSettings: { ReadCapacityUnits: 7 },
+        WriteProvisionedThroughputSettings: { WriteCapacityUnits: 3 },
+      });
+      await expect(
+        update(without(previous, 'ReadProvisionedThroughputSettings'), previous)
+      ).rejects.toThrow(/cannot be removed from a PROVISIONED table with no replica declaring its own/);
+      expect(updateInputs()).toEqual([]);
+    });
+
     it('a region added to a literal write side is refused before any write', async () => {
       await expect(
         update(without(literal(3, ['us-east-1', 'us-west-2']), 'BillingMode'), literal(3, ['us-east-1']))
@@ -282,6 +294,29 @@ describe('DynamoDBGlobalTableProvider removals (#7538)', () => {
       );
       expect(mockSend).not.toHaveBeenCalled();
       expect(mockAutoScalingSend).not.toHaveBeenCalled();
+    });
+
+    it('a table whose record and template declare no mode reads the live one (PROVISIONED)', async () => {
+      // CloudFormation's default mode is PROVISIONED: an imported or migrated
+      // L1 table can carry none, and DynamoDB reports no summary for it.
+      const previous = without(provisioned(), 'BillingMode');
+      await expect(update(without(previous, 'WriteProvisionedThroughputSettings'), previous)).rejects.toThrow(
+        /T: WriteProvisionedThroughputSettings cannot be removed from a table that stays PROVISIONED.*Nothing was applied to the table/
+      );
+      expect(updateInputs()).toEqual([]);
+      expect(autoScalingCalls('DeregisterScalableTargetCommand')).toEqual([]);
+      expect(autoScalingCalls('DeleteScalingPolicyCommand')).toEqual([]);
+      expect(
+        mockSend.mock.calls.filter((c) => /TagResource/.test(c[0].constructor.name))
+      ).toEqual([]);
+    });
+
+    it('the same table, reported on-demand, is no removal', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      const previous = without(provisioned(), 'BillingMode');
+      await expect(
+        update(without(previous, 'WriteProvisionedThroughputSettings'), previous)
+      ).resolves.toBeDefined();
     });
 
     it('a flip to on-demand that drops it is no removal', async () => {
@@ -404,6 +439,19 @@ describe('DynamoDBGlobalTableProvider removals (#7538)', () => {
       await update(twoRegion(without(streamed(), 'StreamSpecification')), twoRegion(streamed()));
 
       expect(updateInputs().filter((i) => i['StreamSpecification'] !== undefined)).toEqual([]);
+    });
+
+    it('a live replica the update does not remove keeps the stream, with a warning', async () => {
+      // Added out of band: the record and the template are single-region.
+      live = liveStreamed({
+        Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }],
+      });
+      await update(without(streamed(), 'StreamSpecification'), streamed());
+
+      expect(updateInputs().filter((i) => i['StreamSpecification'] !== undefined)).toEqual([]);
+      expect(warned(/still has a replica in us-west-2 that this update does not remove/)).toBe(
+        true
+      );
     });
 
     it('a deploy dropping the other region with the stream disables it after the replica is gone', async () => {

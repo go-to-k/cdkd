@@ -39,6 +39,7 @@ export async function disableRemovedStream(
     live: TableDescription | undefined;
     maskSecrets: SecretMasker;
     debug: (message: string) => void;
+    warn: (message: string) => void;
   }
 ): Promise<boolean> {
   const { properties, previousProperties, physicalId, logicalId, currentRegion, maskSecrets } =
@@ -47,6 +48,27 @@ export async function disableRemovedStream(
   if (previousProperties[STREAM_SPECIFICATION_KEY] == null) return false;
   if (declaredCrossRegions(properties, currentRegion).length > 0) return false;
   if (scope.live?.StreamSpecification?.StreamEnabled !== true) return false;
+  // A live replica this update does not remove (added out of band, or one the
+  // record lags) keeps the table replicated, and DynamoDB refuses the disable.
+  const removedRegions = new Set(
+    declaredCrossRegions(previousProperties, currentRegion).filter(
+      (region) => !declaredCrossRegions(properties, currentRegion).includes(region)
+    )
+  );
+  const staying = (scope.live?.Replicas ?? [])
+    .map((replica) => replica.RegionName)
+    .filter(
+      (region): region is string =>
+        typeof region === 'string' && region !== currentRegion && !removedRegions.has(region)
+    );
+  if (staying.length > 0) {
+    scope.warn(
+      `AWS::DynamoDB::GlobalTable ${logicalId}: StreamSpecification was removed, but the table ` +
+        `still has a replica in ${staying.join(', ')} that this update does not remove, and ` +
+        `DynamoDB keeps a global table's stream; the stream is left enabled.`
+    );
+    return false;
+  }
   markUnsettled(STREAM_SPECIFICATION_KEY);
   await this.dynamoDBClient.send(
     new UpdateTableCommand({ TableName: physicalId, StreamSpecification: { StreamEnabled: false } })
@@ -59,6 +81,8 @@ export async function disableRemovedStream(
     maskSecrets
   );
   this.attributeCache.delete(injectiveKey(physicalId, 'StreamArn'));
-  scope.debug(`Disabled the DynamoDB stream of ${physicalId} (StreamSpecification removed)`);
+  scope.debug(
+    `Disabled the DynamoDB stream of ${maskSecrets(physicalId)} (StreamSpecification removed)`
+  );
   return true;
 }

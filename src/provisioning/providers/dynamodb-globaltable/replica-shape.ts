@@ -3,7 +3,11 @@ import { coerceCfnBoolean, configBooleanRefusal } from '../../config-shape.js';
 import { replicaSettingRefusals } from '../../dynamodb-replica-settings.js';
 import { asRecord } from './capacity.js';
 import { deepEqual } from './gsi-diff.js';
-import { staysProvisioned, writeSettingsRemovalRefusal } from './billing-removal.js';
+import {
+  staysProvisioned,
+  writeSettingsRemovalRefusal,
+  type BillingMode,
+} from './billing-removal.js';
 
 // ─── Pure-functional diff helpers (exported for testing) ───────────────
 
@@ -553,23 +557,8 @@ export function replicaSettingsRefusal(
   // each global table replica", update rolled back and the capacity kept,
   // measured us-east-1, 2026-11-01), so it is no silent keep here. A removed
   // `BillingMode` keeps the mode (go-to-k/cdkd#7538), so it stays PROVISIONED.
-  if (
-    previousProperties?.[TABLE_READ_PROVISIONED_KEY] != null &&
-    properties[TABLE_READ_PROVISIONED_KEY] == null &&
-    staysProvisioned(properties, previousProperties) &&
-    !(Array.isArray(properties['Replicas']) ? (properties['Replicas'] as unknown[]) : []).some(
-      (entry) => asRecord(entry)?.[TABLE_READ_PROVISIONED_KEY] != null
-    )
-  ) {
-    return (
-      `${TABLE_READ_PROVISIONED_KEY} cannot be removed from a PROVISIONED table with no replica ` +
-      `declaring its own, as CloudFormation refuses it; keep it, declare it on the replica, or ` +
-      `set BillingMode to PAY_PER_REQUEST`
-    );
-  }
-  // go-to-k/cdkd#7538: the write side's twin, CloudFormation A/B us-east-1.
-  const writeRemoval = writeSettingsRemovalRefusal(properties, previousProperties);
-  if (writeRemoval !== undefined) return writeRemoval;
+  const capacityRemoval = capacityRemovalRefusal(properties, previousProperties);
+  if (capacityRemoval !== undefined) return capacityRemoval;
   const desired = Array.isArray(properties['Replicas'])
     ? (properties['Replicas'] as unknown[])
     : [];
@@ -787,4 +776,34 @@ export function extractLocalTableClass(
   return typeof topLevel === 'string' && topLevel !== ''
     ? (topLevel as ReplicaTableClass)
     : undefined;
+}
+
+/**
+ * A capacity block removed from a table that stays PROVISIONED, which
+ * CloudFormation refuses: the table-level read block with no replica declaring
+ * its own (go-to-k/cdkd#2762, measured us-east-1, 2026-11-01), or the write
+ * auto-scaling (go-to-k/cdkd#7538). `live` is the mode `DescribeTable`
+ * reports, for a table whose record and template both declare none; the
+ * pre-flight passes none, and `update()` asks again once it has read the table.
+ */
+export function capacityRemovalRefusal(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown> | undefined,
+  live?: BillingMode
+): string | undefined {
+  if (
+    previousProperties?.[TABLE_READ_PROVISIONED_KEY] != null &&
+    properties[TABLE_READ_PROVISIONED_KEY] == null &&
+    staysProvisioned(properties, previousProperties, live) &&
+    !(Array.isArray(properties['Replicas']) ? (properties['Replicas'] as unknown[]) : []).some(
+      (entry) => asRecord(entry)?.[TABLE_READ_PROVISIONED_KEY] != null
+    )
+  ) {
+    return (
+      `${TABLE_READ_PROVISIONED_KEY} cannot be removed from a PROVISIONED table with no replica ` +
+      `declaring its own, as CloudFormation refuses it; keep it, declare it on the replica, or ` +
+      `set BillingMode to PAY_PER_REQUEST`
+    );
+  }
+  return writeSettingsRemovalRefusal(properties, previousProperties, live);
 }

@@ -17,7 +17,7 @@ import {
   type CapacitySource,
 } from './throughput.js';
 import { deepEqual } from './gsi-diff.js';
-import { staysProvisioned } from './billing-removal.js';
+import { liveBillingModeOf, staysProvisioned } from './billing-removal.js';
 
 /**
  * Derive the per-call `ProvisionedThroughput` shape required by
@@ -132,7 +132,10 @@ export function literalWriteSideMoves(
   region: string,
   live: TableDescription | undefined
 ): boolean {
-  if (!staysProvisioned(properties, previousProperties) || writeSideScaled(properties)) {
+  if (
+    !staysProvisioned(properties, previousProperties, liveBillingModeOf(live)) ||
+    writeSideScaled(properties)
+  ) {
     return false;
   }
   if (writeSideScaled(previousProperties)) return true;

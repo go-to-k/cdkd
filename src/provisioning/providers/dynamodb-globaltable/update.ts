@@ -626,6 +626,7 @@ export async function updateInScope(
       live: p0.describeResp.Table,
       maskSecrets,
       debug,
+      warn,
     });
     const result = await updatePhaseIndexes.call(this, {
       previousProperties,
