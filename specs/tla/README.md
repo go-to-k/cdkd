@@ -1,6 +1,6 @@
 # TLA+ models of cdkd
 
-Five models of the parts of cdkd where concurrency, crashes, interleavings or
+Six models of the parts of cdkd where concurrency, crashes, interleavings or
 an operation order decide correctness, checked with TLC. Each model's header carries its code
 map (every action cites the `file:line` it models), its "Cited files" list and
 its modelling assumptions; this page is the index.
@@ -12,6 +12,7 @@ its modelling assumptions; this page is the index.
 | `dag/CdkdDag.tla` (+ `MC.tla`) | The DAG executor, the per-resource save chain, SIGINT and the force-quit flush | #7525 (fixed by #7530, modelled as `FlushReadsRecords`); #7528 (fixed by #7539, modelled as `FlushRechecks`); #7540 (fixed, modelled as `HaltOnFailure`) |
 | `traits/CdkdTraits.tla` | Create, automatic rollback, destroy and delete-first replacement of a producer / consumer pair under AWS timing traits (principal propagation, async delete, pending-after-create, in-use refusal), each path with its retry budget | #7532 (fixed by retrying every rollback replay delete, modelled as `RbDelBudget = 3`) |
 | `rollback-order/CdkdRollbackOrder.tla` | The order the rollback replays a failed deploy's completed ops (in-place reverts, create-first and delete-first reversals, the renamed-reversal hoist, CREATE deletes) over 3-4 resources with Ref / DependsOn / grant edges, against an AWS that refuses an op whose referent or grant is not in the state it needs | the class #6423 / #7377 / #7535 (fixed by #6448, #7387, #7537; modelled as `Fix6423`, `Fix7377`, `Fix7537`); open on main: F1-F5, #7556 (see the model header) |
+| `observed-restore/CdkdObservedRestore.tla` | The `observedProperties` snapshot a keep-on-removal property's rollback revert and unsettled retry converge to: when it is written (success drain), kept (failed update), dropped (completed update under `--no-rollback`) and read (`restoredObservedProperties`, `currentRecordObservedProperties`), over every sequence of 5 deploys, `cdkd rollback` and out-of-band changes | #7507 / #7545's first design (fixed by #7513 / #7545; modelled as `BlindRollbackReset`, `BlindUnsettledReset`); open on main: K1 (see the model header) |
 
 ## Running
 
@@ -57,6 +58,10 @@ the model changed so that an invariant that held on main no longer does.
 | `rollback-order/O3-6423-prefix`, `O3-7377-prefix`, `O3-7537-prefix` | as O3 with that fix off (`Fix6423` / `Fix7377` / `Fix7537 = FALSE`, main before #6448 / #7387 / #7537) | NoRefusal | **violated: #6423, #7377, #7535**, pre-fix witnesses |
 | `rollback-order/F1` .. `F5` | as O3 with one open shape let in (model header, "FOUND") | NoRefusal | **violated: #7556**, open on main |
 | `rollback-order/I3` | `Implicit = TRUE`: a grant only dag-builder's implicit custom-resource policy edge orders | NoRefusal | violated: assumption config — the edge is in no record, so the rollback cannot order it; CloudFormation has no such edge either (parity, not a finding) |
+| `observed-restore/R` | 3 values, 5 deploys (template set v / set w / remove; success, failure + automatic rollback, `--no-rollback` + `cdkd rollback` or redeploy, deadline-unsettled with either), 2 out-of-band changes | RemovalKeepsLive, DeclaredIsApplied, RollbackRestoresPreDeploy, UnsettledRetryNeverInvents | holds (CI) |
+| `observed-restore/BlindRollbackReset`, `BlindUnsettledReset` | as R with the revert of a kept removal resetting to the default (main before #7513) / the unsettled retry sending the default (#7545's first design) | RollbackRestoresPreDeploy / UnsettledRetryNeverInvents | **violated: #7507, #7545's first design**, pre-fix witnesses |
+| `observed-restore/K1` | as R with `DeclareDefault = TRUE`: a template may declare AWS's default | DeclaredIsApplied | **violated**, open on main: Kinesis reads an absent previous retention as 24 after a kept removal (model header, "FOUND") |
+| `observed-restore/L` | `Lag = TRUE`: a readback right after a write may show the old value | UnsettledRetryNeverInvents | violated: assumption config — the snapshot is trusted as read-after-write |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to
