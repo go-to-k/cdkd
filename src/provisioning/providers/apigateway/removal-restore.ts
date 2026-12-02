@@ -45,6 +45,7 @@ export type KeepMode =
   | {
       readonly kind: 'template';
       readonly removedInThisDeploy?: UpdateContext['removedInThisDeploy'];
+      readonly recordObservedProperties?: UpdateContext['recordObservedProperties'];
     }
   | { readonly kind: 'readback' }
   | {
@@ -62,7 +63,11 @@ export function keepModeOf(
   }
   if (context?.desiredFromAwsReadback === true) return { kind: 'readback' };
   return context?.removedInThisDeploy !== undefined
-    ? { kind: 'template', removedInThisDeploy: context.removedInThisDeploy }
+    ? {
+        kind: 'template',
+        removedInThisDeploy: context.removedInThisDeploy,
+        recordObservedProperties: context.recordObservedProperties,
+      }
     : { kind: 'template' };
 }
 
@@ -133,6 +138,35 @@ export const STAGE_REFERENTS: Readonly<Record<string, ReferentCheck>> = {
     return deployment !== undefined && deployment['RestApiId'] === previous['RestApiId'];
   },
 };
+
+/**
+ * The detach a stage update sends for a reference its template removed in an
+ * EARLIER deploy (neither side declares it; the record's observed value holds
+ * it) whose referent this deploy deletes. The diffs never see such a key, and
+ * the referent's delete runs after every update, so detaching here keeps the
+ * update's own observed capture true (`stage-referent-detach.ts` covers a
+ * stage this deploy does not update).
+ */
+export function keptReferentDetachOps(
+  desired: Readonly<Record<string, unknown>>,
+  previousProperties: Readonly<Record<string, unknown>>,
+  mode: KeepMode
+): Array<{ op: 'replace' | 'remove'; path: string; value?: string }> {
+  if (mode.kind !== 'template') return [];
+  const { removedInThisDeploy: removed, recordObservedProperties: observed } = mode;
+  if (removed === undefined || observed === undefined) return [];
+  const ops: Array<{ op: 'replace' | 'remove'; path: string; value?: string }> = [];
+  for (const [key, referent] of Object.entries(STAGE_REFERENTS)) {
+    if (desired[key] !== undefined || previousProperties[key] !== undefined) continue;
+    if (!referent(observed[key], previousProperties, removed)) continue;
+    ops.push(
+      key === 'ClientCertificateId'
+        ? { op: 'replace', path: '/clientCertificateId', value: '' }
+        : { op: 'remove', path: '/canarySettings' }
+    );
+  }
+  return ops;
+}
 
 /**
  * The desired bag the update diffs against `previousProperties`: `properties`

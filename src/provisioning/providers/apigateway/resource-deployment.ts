@@ -507,8 +507,11 @@ export async function deleteDeployment(
       const refusal = stageReferenceRefusal(error, 'canary');
       if (refusal === undefined) throw error;
       remedy = stageReferenceRemedy(referent, refusal);
-      if ((await detachStackStages(this.apiGatewayClient, referent, this.logger)) === 0)
-        throw error;
+      // A failing detach leaves the original refusal to be reported.
+      const detached = await detachStackStages(this.apiGatewayClient, referent, this.logger).catch(
+        () => 0
+      );
+      if (detached === 0) throw error;
       await send();
     }
 

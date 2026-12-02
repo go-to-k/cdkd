@@ -17,6 +17,7 @@ import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import {
   STAGE_KEPT_ON_REMOVAL,
   STAGE_REFERENTS,
+  keptReferentDetachOps,
   withKeptRemovals,
   type KeepMode,
 } from './removal-restore.js';
@@ -270,6 +271,7 @@ export async function updateStage(
     `${logicalId} (${resourceType})`,
     STAGE_REFERENTS
   );
+  patchOperations.push(...keptReferentDetachOps(desired, previousProperties, keep));
 
   const deploymentId = properties['DeploymentId'] as string | undefined;
   const prevDeploymentId = previousProperties['DeploymentId'] as string | undefined;

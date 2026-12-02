@@ -421,6 +421,14 @@ export interface UpdateContext extends SecretMaskingContext {
     | undefined;
 
   /**
+   * go-to-k/cdkd#7538: with {@link removedInThisDeploy}, the updated record's
+   * own `observedProperties` before this update, so a reference the template
+   * removed in an EARLIER deploy (kept, recorded only there) is still detached
+   * when its referent goes now. Absent whenever `removedInThisDeploy` is.
+   */
+  recordObservedProperties?: Readonly<Record<string, unknown>> | undefined;
+
+  /**
    * go-to-k/cdkd#5112: the top-level properties this update CHANGES, decided
    * as CloudFormation decides it, template to template. The state record is
    * REDACTED (a dynamic reference stays its `{{resolve:...}}` token, a `NoEcho`

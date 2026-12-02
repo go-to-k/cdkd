@@ -82,7 +82,8 @@ export function stackStagesHolding(referent: StageReferent): HoldingStage[] {
 
 /**
  * Detach `referent` from every stage {@link stackStagesHolding} names and drop
- * the kept value from each record. A stage already gone counts as detached.
+ * the kept value from each record. A stage already gone counts toward the
+ * retry, its record left as it is.
  *
  * @returns how many stages it detached; 0 means retrying the delete is pointless.
  */
@@ -108,6 +109,9 @@ export async function detachStackStages(
       );
     } catch (error) {
       if (!(error instanceof NotFoundException)) throw error;
+      // Gone (a destroy deleting it beside the referent): the retry may now
+      // succeed, but nothing this call did shows the record's value moved.
+      continue;
     }
     getStackRecords()?.recordObservedDropped?.(stage.logicalId, key);
     log.warn(
@@ -131,8 +135,8 @@ export function stageReferenceRemedy(
       ? `clientCertificateId (aws apigateway update-stage --patch-operations op=replace,path=/clientCertificateId,value=)`
       : `canarySettings (aws apigateway update-stage --patch-operations op=remove,path=/canarySettings)`;
   return (
-    `${holder} still references it and is not a stage of this stack holding it as a removed ` +
-    `setting, so cdkd leaves it alone. Clear that stage's ${what}, or declare the ` +
-    `empty value in its template, then re-run.`
+    `${holder} still references it, and cdkd did not detach it (it detaches only a stage of ` +
+    `this stack whose template removed the setting). Clear that stage's ${what}, or declare ` +
+    `the empty value in its template, then re-run.`
   );
 }

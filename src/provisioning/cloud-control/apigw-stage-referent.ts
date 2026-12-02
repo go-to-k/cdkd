@@ -46,5 +46,13 @@ export async function clientCertificateRefusal(
   if (ccRegion === undefined || ccRegion === '' || ccRegion !== (await regionOf(apiGateway))) {
     return remedy;
   }
-  return (await detachStackStages(apiGateway, referent, log)) > 0 ? 'retry' : remedy;
+  try {
+    return (await detachStackStages(apiGateway, referent, log)) > 0 ? 'retry' : remedy;
+  } catch {
+    // The detach failing leaves the original refusal to be reported.
+    log.warn(
+      `Could not detach the client certificate's stage before deleting it; see the delete error.`
+    );
+    return remedy;
+  }
 }

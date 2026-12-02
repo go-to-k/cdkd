@@ -246,6 +246,41 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       expect(patches('UpdateStageCommand')).toEqual([]);
     });
 
+    it('an update in the deploy deleting a referent kept since an EARLIER deploy detaches it', async () => {
+      await provider.update(
+        'Stage',
+        'live',
+        STAGE,
+        { ...STAGE_BASE, DeploymentId: 'dep-9' },
+        { ...STAGE_BASE },
+        {
+          ...removing(
+            ['AWS::ApiGateway::ClientCertificate', 'cert-1', {}],
+            ['AWS::ApiGateway::Deployment', 'dep-2', { RestApiId: 'api-1' }]
+          ),
+          recordObservedProperties: {
+            ClientCertificateId: 'cert-1',
+            CanarySetting: { DeploymentId: 'dep-2', PercentTraffic: 10 },
+          },
+        }
+      );
+      expect(patches('UpdateStageCommand')).toEqual([
+        [
+          { op: 'replace', path: '/clientCertificateId', value: '' },
+          { op: 'remove', path: '/canarySettings' },
+          { op: 'replace', path: '/deploymentId', value: 'dep-9' },
+        ],
+      ]);
+    });
+
+    it('does not detach an earlier-kept reference whose referent stays', async () => {
+      await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE, DeploymentId: 'dep-9' }, { ...STAGE_BASE }, {
+        ...removing(['AWS::ApiGateway::ClientCertificate', 'cert-2', {}]),
+        recordObservedProperties: { ClientCertificateId: 'cert-1' },
+      });
+      expect(patches('UpdateStageCommand')).toEqual([[{ op: 'replace', path: '/deploymentId', value: 'dep-9' }]]);
+    });
+
     it('a rollback revert ignores the deploy-only removal set', async () => {
       await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, STAGE_FULL, {
         ...replay(STAGE_FULL),

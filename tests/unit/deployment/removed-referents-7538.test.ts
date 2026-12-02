@@ -18,7 +18,7 @@ describe('removedReferentsContext (go-to-k/cdkd#7538)', () => {
     Stays: record('AWS::ApiGateway::ClientCertificate', 'cert-3'),
   };
   const view = deployStackRecordsView({ ...before }, before, new Set(['Cert', 'Kept']));
-  const { removedInThisDeploy } = removedReferentsContext(view);
+  const { removedInThisDeploy } = removedReferentsContext(view, before.Stays);
 
   it('answers the deleted record properties', () => {
     expect(removedInThisDeploy?.('AWS::ApiGateway::ClientCertificate', 'cert-1')).toEqual({
@@ -33,10 +33,15 @@ describe('removedReferentsContext (go-to-k/cdkd#7538)', () => {
     expect(removedInThisDeploy?.('AWS::ApiGateway::ClientCertificate', 'nope')).toBeUndefined();
   });
 
+  it('hands over the updated record observed properties beside it', () => {
+    const stage = { ...record('AWS::ApiGateway::Stage', 'live'), observedProperties: { ClientCertificateId: 'cert-1' } } as ResourceState;
+    expect(removedReferentsContext(view, stage).recordObservedProperties).toEqual({ ClientCertificateId: 'cert-1' });
+  });
+
   it('sets nothing without a deploy view, or when the deploy removes nothing', () => {
-    expect(removedReferentsContext(undefined)).toEqual({});
+    expect(removedReferentsContext(undefined, before.Stays)).toEqual({});
     expect(
-      removedReferentsContext(deployStackRecordsView({ ...before }, before, new Set(['Kept'])))
+      removedReferentsContext(deployStackRecordsView({ ...before }, before, new Set(['Kept'])), before.Stays)
     ).toEqual({});
   });
 });
