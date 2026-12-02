@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-11-30",
+  "generatedAt": "2026-12-01",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -41,6 +41,12 @@
     "AWS::Amplify::Branch": ["Arn"],
     "AWS::Amplify::Domain": ["Arn"],
     "AWS::Amplify::Webhook": ["Arn"],
+    "AWS::AmplifyGen3::App": ["AppArn"],
+    "AWS::AmplifyGen3::DomainAssociation": ["DomainAssociationArn"],
+    "AWS::AmplifyGen3::Environment": ["EnvironmentArn"],
+    "AWS::AmplifyGen3::IntegrationConfiguration": ["IntegrationArn"],
+    "AWS::AmplifyGen3::IntegrationConnection": ["ConnectionId"],
+    "AWS::AmplifyGen3::NetworkConnector": ["NetworkConnectorArn"],
     "AWS::AmplifyUIBuilder::Component": ["AppId","EnvironmentName","Id"],
     "AWS::AmplifyUIBuilder::Form": ["AppId","EnvironmentName","Id"],
     "AWS::AmplifyUIBuilder::Theme": ["AppId","EnvironmentName","Id"],
@@ -140,6 +146,7 @@
     "AWS::ApplicationSignals::GroupingConfiguration": ["AccountId"],
     "AWS::ApplicationSignals::InstrumentationConfig": ["InstrumentationType","Service","Environment","SignalType","LocationHash"],
     "AWS::ApplicationSignals::ServiceLevelObjective": ["Arn"],
+    "AWS::Assurance::Environment": ["EnvironmentArn"],
     "AWS::Athena::CapacityReservation": ["Arn"],
     "AWS::Athena::DataCatalog": ["Name"],
     "AWS::Athena::NamedQuery": ["NamedQueryId"],
@@ -1428,6 +1435,7 @@
     "AWS::Redshift::SnapshotCopyGrant": ["Arn"],
     "AWS::Redshift::SnapshotSchedule": ["Arn"],
     "AWS::Redshift::UsageLimit": ["Arn"],
+    "AWS::RedshiftServerless::ExpressConfiguration": ["WorkgroupName"],
     "AWS::RedshiftServerless::Namespace": ["NamespaceName"],
     "AWS::RedshiftServerless::Snapshot": ["SnapshotName"],
     "AWS::RedshiftServerless::Workgroup": ["WorkgroupName"],
@@ -1528,6 +1536,7 @@
     "AWS::S3Outposts::BucketPolicy": ["Bucket"],
     "AWS::S3Outposts::Endpoint": ["Arn"],
     "AWS::S3Tables::Namespace": ["TableBucketARN","Namespace"],
+    "AWS::S3Tables::StorageLens": ["StorageLensArn"],
     "AWS::S3Tables::Table": ["TableARN"],
     "AWS::S3Tables::TableBucket": ["TableBucketARN"],
     "AWS::S3Tables::TableBucketPolicy": ["TableBucketARN"],
@@ -1840,5 +1849,5 @@
     "AWS::XRay::SamplingRule": ["RuleARN"],
     "AWS::XRay::TransactionSearchConfig": ["AccountId"]
   },
-  "absentFromBundle": ["AWS::BedrockAgentCore::Browser","AWS::BedrockAgentCore::CodeInterpreter"]
+  "absentFromBundle": ["AWS::BedrockAgentCore::Browser","AWS::BedrockAgentCore::CodeInterpreter","AWS::CloudExtensions::Profile","AWS::CloudExtensions::ProfileEntry"]
 }
