@@ -610,6 +610,16 @@ describe('cdkd import', () => {
       expect(mockSaveState).toHaveBeenCalledTimes(1);
     });
 
+    it('skips a resource whose Condition is false, as deploy does', async () => {
+      const tmpl: CloudFormationTemplate = {
+        ...template({ Profile: { ...profile({}).Resources['Profile']!, Condition: 'Never' } }),
+        Conditions: { Never: { 'Fn::Equals': ['a', 'b'] } },
+      };
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+      await runImport(['import', '--app', 'x', '--yes']);
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+    });
+
     it('checks only the rows a selective import records', async () => {
       const tmpl = template({
         ...profile({ Roles: ['r'] }).Resources,
