@@ -12,9 +12,12 @@ export function validateAndBuildGraph(
   {
     currentState,
     effectiveTemplate,
+    conditions,
   }: {
     currentState: StackState;
     effectiveTemplate: CloudFormationTemplate;
+    /** This deploy's evaluated condition values (the top-level `required` check's `Fn::If`). */
+    conditions?: Readonly<Record<string, boolean>>;
   }
 ): {
   dag: ReturnType<DeployEngine['dagBuilder']['buildGraph']>;
@@ -61,7 +64,7 @@ export function validateAndBuildGraph(
       // routing lines describe the route `getProviderFor` takes (#3713).
       previousProperties: currentState.resources[logicalId]?.properties,
     }));
-  engine.providerRegistry.validateResourceProperties(resourcesForPropertyCheck);
+  engine.providerRegistry.validateResourceProperties(resourcesForPropertyCheck, conditions);
   engine.logger.debug(`All resource properties validated`);
 
   // 4. Build dependency graph

@@ -556,6 +556,7 @@ export async function doDeployWithPrefetch(
     const { dag, executionLevels } = validateAndBuildGraph(engine, {
       currentState,
       effectiveTemplate,
+      conditions,
     });
 
     // Each row whose child holds such a name updates, so its child's engine

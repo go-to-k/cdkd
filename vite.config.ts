@@ -499,6 +499,10 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-nested-required.ts',
         cache: false,
       },
+      'gen:top-level-required': {
+        command: 'node --experimental-strip-types scripts/gen-top-level-required.ts',
+        cache: false,
+      },
       'gen:property-shape': {
         command: 'node --experimental-strip-types scripts/gen-property-shape.ts',
         cache: false,
@@ -843,6 +847,7 @@ export default defineConfig({
           'vp run gen:unsupported-types',
           'vp run gen:property-coverage',
           'vp run gen:nested-required',
+          'vp run gen:top-level-required',
           'vp run gen:property-shape',
           'vp run gen:unordered-paths',
           // The property-coverage codegen writes a raw multi-line shape while

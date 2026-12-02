@@ -275,15 +275,12 @@ describe('LambdaUrlProvider', () => {
       expect(updateCall?.[0].input.AuthType).toBe('AWS_IAM');
     });
 
-    it('still defaults to NONE when AuthType is ABSENT, as CloudFormation does', async () => {
-      mockSend.mockResolvedValueOnce({
-        FunctionUrl: 'https://abc.lambda-url.us-east-1.on.aws/',
-        FunctionArn: 'arn:aws:lambda:us-east-1:123456789012:function:my-fn',
-      });
+    it('REFUSES an ABSENT AuthType, as CloudFormation does (issue #7571)', async () => {
+      await expect(
+        provider.create('MyUrl', 'AWS::Lambda::Url', { TargetFunctionArn: 'my-fn' })
+      ).rejects.toThrow(/declares no AuthType.*CloudFormation refuses the same template/);
 
-      await provider.create('MyUrl', 'AWS::Lambda::Url', { TargetFunctionArn: 'my-fn' });
-
-      expect(mockSend.mock.calls[0][0].input.AuthType).toBe('NONE');
+      expect(mockSend).not.toHaveBeenCalled();
     });
   });
 });
