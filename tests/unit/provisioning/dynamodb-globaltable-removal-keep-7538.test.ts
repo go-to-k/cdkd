@@ -225,6 +225,49 @@ describe('DynamoDBGlobalTableProvider removals (#7538)', () => {
     });
   });
 
+  describe('a removed BillingMode keeps the PROVISIONED guards', () => {
+    it('a table-level read block removed with it is refused, as on a declared PROVISIONED table', async () => {
+      const previous = base({
+        BillingMode: 'PROVISIONED',
+        Replicas: [{ Region: 'us-east-1', GlobalTableSettingsReplicationMode: 'ENABLED' }],
+        ReadProvisionedThroughputSettings: { ReadCapacityUnits: 7 },
+        WriteProvisionedThroughputSettings: { WriteCapacityUnits: 3 },
+      });
+      await expect(
+        update(without(without(previous, 'BillingMode'), 'ReadProvisionedThroughputSettings'), previous)
+      ).rejects.toThrow(/cannot be removed from a PROVISIONED table with no replica declaring its own/);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    const literal = (write: number, regions: string[]): Rec =>
+      base({
+        BillingMode: 'PROVISIONED',
+        WriteProvisionedThroughputSettings: { WriteCapacityUnits: write },
+        Replicas: regions.map((Region) => ({
+          Region,
+          ReadProvisionedThroughputSettings: { ReadCapacityUnits: 2 },
+        })),
+      });
+
+    it('a region added to a literal write side is refused before any write', async () => {
+      await expect(
+        update(without(literal(3, ['us-east-1', 'us-west-2']), 'BillingMode'), literal(3, ['us-east-1']))
+      ).rejects.toThrow(/auto-scaled write side/);
+      expect(updateInputs()).toEqual([]);
+    });
+
+    it('a literal write change on a replicated table is refused before any write', async () => {
+      live = liveTable(undefined, { Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }] });
+      await expect(
+        update(
+          without(literal(4, ['us-east-1', 'us-west-2']), 'BillingMode'),
+          literal(3, ['us-east-1', 'us-west-2'])
+        )
+      ).rejects.toThrow(/auto-scaled write side/);
+      expect(updateInputs()).toEqual([]);
+    });
+  });
+
   describe('WriteProvisionedThroughputSettings', () => {
     it.each([
       ['the block removed', without(provisioned(), 'WriteProvisionedThroughputSettings')],
