@@ -9,6 +9,7 @@
  * uses, so no fragile log-level wiring is needed here.
  */
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test';
+import { CFN_ENFORCED_TOP_LEVEL_TYPES } from '../../../src/provisioning/top-level-required.js';
 import { existsSync } from 'node:fs';
 import {
   ProviderRegistry,
@@ -18,6 +19,8 @@ import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-co
 
 function pickSdkUnwiredFixture(): { resourceType: string; property: string } {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
+    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+    if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     // A sticky-exempt type leaves a cc-api record, which the sticky cases read.
     if (STICKY_CC_MIGRATION_EXEMPT.has(resourceType)) continue;
     const first = cov.sdkUnwired.entries().next();
@@ -39,6 +42,8 @@ function pickSdkUnwiredFixture(): { resourceType: string; property: string } {
  */
 function pickSdkUnwiredPair(): { resourceType: string; propA: string; propB: string } {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
+    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+    if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     if (cov.sdkUnwired.size >= 2) {
       const sorted = Array.from(cov.sdkUnwired.keys()).sort((x, y) => x.localeCompare(y));
       return { resourceType, propA: sorted[0]!, propB: sorted[1]! };
@@ -76,6 +81,8 @@ function makeRegistry() {
 /** A (type, property) that is SDK-unwired AND create-only. */
 function pickCreateOnlyDropFixture(): { resourceType: string; property: string } {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
+    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+    if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     const first = [...cov.createOnlyDrops].sort((a, b) => a.localeCompare(b))[0];
     if (first !== undefined) return { resourceType, property: first };
   }
@@ -85,6 +92,8 @@ function pickCreateOnlyDropFixture(): { resourceType: string; property: string }
 /** A (type, property) that is SDK-unwired and NOT create-only. */
 function pickPlainSdkUnwiredFixtureForWarn(): { resourceType: string; property: string } {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
+    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+    if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     for (const property of cov.sdkUnwired.keys()) {
       if (!cov.createOnlyDrops.has(property)) return { resourceType, property };
     }

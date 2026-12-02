@@ -25,6 +25,8 @@
  * changes, which is precisely the staleness class this issue is about.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { TOP_LEVEL_REQUIRED } from '../../../src/provisioning/top-level-required.generated.js';
+import { CFN_ENFORCED_TOP_LEVEL_TYPES } from '../../../src/provisioning/top-level-required.js';
 import {
   ProviderRegistry,
   STICKY_CC_MIGRATION_EXEMPT,
@@ -51,6 +53,8 @@ function pickRoutableFixture(): {
   sdkUnwiredProperty: string;
 } {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
+    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+    if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     // Routable only: an unrecognized key must be able to move the resource.
     if (cov.ccRouteUnavailable) continue;
     // Sticky-exempt types return to the SDK provider, which the sticky cases
@@ -171,6 +175,8 @@ describe('findUnrecognizedProperties (issue #2718)', () => {
 /** A routable Tier 1 type with a read-only property in its schema snapshot. */
 function pickReadOnlyFixture(): { resourceType: string; readOnlyProperty: string } {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
+    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+    if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     if (cov.ccRouteUnavailable) continue;
     const ro = [...cov.readOnly].find((p) => !cov.handled.has(p) && !cov.sdkUnwired.has(p));
     if (ro !== undefined) return { resourceType, readOnlyProperty: ro };
@@ -185,6 +191,8 @@ function pickReadOnlyFixture(): { resourceType: string; readOnlyProperty: string
  */
 function pickUnroutableType(): string {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
+    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+    if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     if (!cov.ccRouteUnavailable) continue;
     if (STICKY_CC_MIGRATION_EXEMPT.get(resourceType)?.mode === 'cc-broken') continue;
     // Its reason comes from the registry's NON_PROVISIONABLE arm, not the
@@ -397,7 +405,11 @@ describe('ProviderRegistry routes an unrecognized property via Cloud Control (is
         {
           logicalId: 'MyResource',
           resourceType: exemptType,
-          properties: { [UNKNOWN_PROP]: 1 },
+          // The required properties, so only the unknown key is under test (#7571).
+          properties: {
+            ...Object.fromEntries((TOP_LEVEL_REQUIRED.get(exemptType) ?? []).map((p) => [p, 'x'])),
+            [UNKNOWN_PROP]: 1,
+          },
           provisionedBy: 'cc-api',
         },
       ]);

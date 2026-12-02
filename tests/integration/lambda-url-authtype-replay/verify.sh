@@ -248,6 +248,77 @@ assert_eq "issue #3740 — LIVE AuthType after the refused deploy" "AWS_IAM" "$(
 echo "[verify] step 3a ok: refused, nothing changed"
 
 # ---------------------------------------------------------------------------
+echo "[verify] step 3c (PHASE 2b): an ABSENT AuthType is REFUSED pre-flight, before any write (issue #7571)"
+# ---------------------------------------------------------------------------
+# CloudFormation refuses this template at change-set creation (`Required
+# property [AuthType] not found`). Pre-fix cdkd read the absence as the `NONE`
+# default and flipped the IAM-guarded URL to PUBLIC with exit 0.
+STATE_ETAG_BEFORE="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --query ETag --output text)"
+ABSENT_LOG="$(mktemp)"
+set +e
+AUTHTYPE_ABSENT=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --verbose > "${ABSENT_LOG}" 2>&1
+ABSENT_RC=$?
+set -e
+sed 's/^/  /' "${ABSENT_LOG}" || true
+# Vacuity guard: the synthesized template really has no AuthType on the URL.
+ABSENT_KEYS="$(python3 -c '
+import json, sys
+t = json.load(open(sys.argv[1]))
+for r in t["Resources"].values():
+    if r["Type"] == "AWS::Lambda::Url":
+        print("present" if "AuthType" in r.get("Properties", {}) else "absent")
+' "cdk.out/${STACK}.template.json")"
+assert_eq "issue #7571 — synthesized URL AuthType key" "absent" "${ABSENT_KEYS}"
+if [ "${ABSENT_RC}" -eq 0 ]; then
+  echo "FAIL: issue #7571 — a template with no AuthType deployed (exit 0); CloudFormation refuses it" >&2
+  exit 1
+fi
+if ! grep -q "missing required property AuthType" "${ABSENT_LOG}" ||
+   ! grep -q "CloudFormation refuses the same template" "${ABSENT_LOG}"; then
+  echo "FAIL: issue #7571 — the deploy failed, but not with the pre-flight required-property refusal" >&2
+  exit 1
+fi
+if grep -q "Updating Lambda URL" "${ABSENT_LOG}"; then
+  echo "FAIL: issue #7571 — the refusal came after the provider was called, not pre-flight" >&2
+  exit 1
+fi
+rm -f "${ABSENT_LOG}"
+assert_eq "issue #7571 — state object untouched by the refused deploy" "${STATE_ETAG_BEFORE}" \
+  "$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --query ETag --output text)"
+assert_eq "issue #7571 — recorded AuthType after the refused deploy" "AWS_IAM" "$(recorded_auth_type)"
+assert_eq "issue #7571 — LIVE AuthType after the refused deploy" "AWS_IAM" "$(live_auth_type)"
+echo "[verify] step 3c ok: refused pre-flight, URL still IAM-guarded"
+
+# ---------------------------------------------------------------------------
+echo "[verify] step 3d: an Fn::If selecting AWS::NoValue under a FALSE condition is the same absence (issue #7571)"
+# ---------------------------------------------------------------------------
+# Only the deploy's evaluated condition values tell this apart from a present
+# AuthType: a pre-flight that does not receive them lets it through.
+IF_LOG="$(mktemp)"
+set +e
+AUTHTYPE_ABSENT=if ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --verbose > "${IF_LOG}" 2>&1
+IF_RC=$?
+set -e
+sed 's/^/  /' "${IF_LOG}" || true
+IF_SHAPE="$(python3 -c '
+import json, sys
+t = json.load(open(sys.argv[1]))
+for r in t["Resources"].values():
+    if r["Type"] == "AWS::Lambda::Url":
+        print(sorted(r.get("Properties", {}).get("AuthType", {}).keys()))
+' "cdk.out/${STACK}.template.json")"
+assert_eq "issue #7571 — synthesized URL AuthType is an Fn::If" "['Fn::If']" "${IF_SHAPE}"
+if [ "${IF_RC}" -eq 0 ] || ! grep -q "missing required property AuthType" "${IF_LOG}"; then
+  echo "FAIL: issue #7571 — an Fn::If selecting AWS::NoValue was not refused pre-flight (rc=${IF_RC})" >&2
+  exit 1
+fi
+rm -f "${IF_LOG}"
+assert_eq "issue #7571 — state object untouched by the Fn::If deploy" "${STATE_ETAG_BEFORE}" \
+  "$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --query ETag --output text)"
+assert_eq "issue #7571 — LIVE AuthType after the Fn::If deploy" "AWS_IAM" "$(live_auth_type)"
+echo "[verify] step 3d ok: refused pre-flight, URL still IAM-guarded"
+
+# ---------------------------------------------------------------------------
 echo "[verify] step 3 (PHASE 2): a REVERT replaying a MALFORMED AuthType — the PREVIOUS value must be sent AND recorded"
 # ---------------------------------------------------------------------------
 stage_revert_with_journal_auth_type '["AWS_IAM"]'

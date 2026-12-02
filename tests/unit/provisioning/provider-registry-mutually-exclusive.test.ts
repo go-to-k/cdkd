@@ -10,6 +10,7 @@
  * - The argument is an `Iterable`, and both passes see the same items.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { CFN_ENFORCED_TOP_LEVEL_TYPES } from '../../../src/provisioning/top-level-required.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.js';
 
@@ -89,6 +90,8 @@ describe('ProviderRegistry mutually-exclusive pre-flight', () => {
     // emptied the fixture would silently make this vacuous again.
     function sdkUnwiredResource(): { logicalId: string; resourceType: string; properties: Record<string, unknown> } {
       for (const [resourceType, coverage] of PROPERTY_COVERAGE_BY_TYPE) {
+        // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+        if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
         const first = coverage.sdkUnwired.entries().next();
         if (!first.done) {
           return { logicalId: 'DropCarrier', resourceType, properties: { [first.value[0]]: 'x' } };

@@ -318,7 +318,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-12-02T04:32:16Z	PASS	346	verify.sh	rc ok, phases 2c/2r/2s/2d/2e pass on rebased 12f5be9da (#7556 replay order), orph clean (#7563)
 kms-encryption	2026-11-28T20:12:42Z	PASS	187	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-02T02:44:27Z	PASS	145	verify.sh	rc ok, orph clean, #7558 @81c01060a
+lambda	2026-12-02T05:56:17Z	PASS	121	verify.sh	rc ok, orph clean, #7571 required-prop preflight
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -338,7 +338,7 @@ lambda-network-connector	2026-11-29T09:06:09Z	PASS	1240	verify.sh	rc ok, orph cl
 lambda-reserved-concurrency	2026-11-29T12:58:08Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-runtime-config	2026-11-29T12:37:13Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-snapstart	2026-11-29T11:32:22Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-url-authtype-replay	2026-11-29T19:41:47Z	PASS	161	verify.sh	rc ok, orph clean (#7336)
+lambda-url-authtype-replay	2026-12-02T05:27:28Z	PASS	201	verify.sh	rc ok, orph clean; 3c/3d refuse absent AuthType pre-flight (#7571)
 lambda-versioning	2026-11-29T12:54:06Z	PASS	57	standard	rc ok, orph clean; #7208 full sweep
 lambda-vpc-pending-consumers	2026-11-30T11:57:59Z	PASS	341	verify.sh	rc ok, orph clean
 lambda-vpc-update-while-pending	2026-11-29T10:36:27Z	PASS	441	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -400,12 +400,12 @@ logs-loggroup-fix-forward-orphan	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, o
 logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 sha ab2096ecc; 7/9 policy and 6/9 log group reads reordered, all clean; rc ok, orph clean (verify.sh asserts)
 lost-child-after-failed-deploy	2026-12-01T16:27:26Z	PASS	90	verify.sh	rc ok, orph clean (#7523, own bucket)
 macro-expansion	2026-11-29T12:54:32Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
-microservices	2026-12-02T02:44:27Z	PASS	95	standard	rc ok, orph clean, #7558 @81c01060a
+microservices	2026-12-02T05:56:17Z	PASS	50	standard	deploy+destroy 0 errors, orph clean, #7571 preflight
 migrate-from-cfn	2026-11-30T19:48:41Z	PASS	401	verify.sh	#7402 PR #7406 at 30f01e02d (merged base); own state bucket; rc ok, orph clean
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
-multi-resource	2026-12-02T02:44:27Z	PASS	145	standard	rc ok, orph clean, #7558 @81c01060a
+multi-resource	2026-12-02T05:56:17Z	PASS	81	standard	deploy+destroy 0 errors, orph clean, #7571 preflight
 multi-stack-deps	2026-12-02T02:44:27Z	PASS	121	standard	rc ok, orph clean, #7558 @81c01060a
 neptune-cluster-port	2026-11-29T11:32:12Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep

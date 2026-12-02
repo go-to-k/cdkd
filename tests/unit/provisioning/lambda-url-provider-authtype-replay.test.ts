@@ -141,18 +141,14 @@ describe('LambdaUrlProvider malformed AuthType on a state replay (issue #1544)',
     ).rejects.toThrow(/AWS::Lambda::Url AuthType must be a non-empty string/);
   });
 
-  it('still defaults an ABSENT AuthType to NONE on a plain create', async () => {
+  it('REFUSES an ABSENT AuthType on a plain create (issue #7571, was the NONE default)', async () => {
     createSucceeds();
 
-    await provider.create('MyUrl', RESOURCE_TYPE, { ...baseProps });
+    await expect(provider.create('MyUrl', RESOURCE_TYPE, { ...baseProps })).rejects.toThrow(
+      /declares no AuthType/
+    );
 
-    const createCall = mockSend.mock.calls.find(
-      (c) => c[0].constructor.name === 'CreateFunctionUrlConfigCommand'
-    );
-    expect(createCall?.[0].input.AuthType).toBe('NONE');
-    expect(childLogger.warn).not.toHaveBeenCalledWith(
-      expect.stringContaining('AWS::Lambda::Url AuthType')
-    );
+    expect(mockSend).not.toHaveBeenCalled();
   });
 });
 
@@ -219,6 +215,38 @@ describe('LambdaUrlProvider malformed AuthType on the UPDATE path (issue #1551)'
     expect(input?.['FunctionName']).toBe(FN_ARN);
   });
 
+  for (const context of [{ replayingState: true }, { desiredFromAwsReadback: true }] as const) {
+    it(`never sends the NONE default for an ABSENT state-borne AuthType (${Object.keys(context)[0]}, #7571)`, async () => {
+      // A record with no AuthType (the OMITTED arm's drop, or an import):
+      // the revert keeps an auth type instead of turning the URL public.
+      await provider.update(
+        'MyUrl',
+        FN_ARN,
+        RESOURCE_TYPE,
+        { TargetFunctionArn: FN_ARN, InvokeMode: 'RESPONSE_STREAM' },
+        { TargetFunctionArn: FN_ARN, AuthType: 'AWS_IAM', InvokeMode: 'BUFFERED' },
+        context
+      );
+      expect(updateInput()?.['AuthType']).toBe('AWS_IAM');
+      expect(childLogger.warn).toHaveBeenCalledWith(expect.stringContaining('carries no AuthType'));
+    });
+
+    it(`OMITS an ABSENT state-borne AuthType when the previous side has none either (${Object.keys(context)[0]}, #7571)`, async () => {
+      const result = await provider.update(
+        'MyUrl',
+        FN_ARN,
+        RESOURCE_TYPE,
+        { TargetFunctionArn: FN_ARN, InvokeMode: 'RESPONSE_STREAM' },
+        { TargetFunctionArn: FN_ARN, InvokeMode: 'BUFFERED' },
+        context
+      );
+      const input = updateInput();
+      expect(input).toBeDefined();
+      expect(input && 'AuthType' in input).toBe(false);
+      expect(result.effectiveProperties && 'AuthType' in result.effectiveProperties).toBe(false);
+    });
+  }
+
   it('sends a VALID desired AuthType unchanged', async () => {
     await provider.update(
       'MyUrl',
@@ -234,20 +262,19 @@ describe('LambdaUrlProvider malformed AuthType on the UPDATE path (issue #1551)'
     );
   });
 
-  it('still defaults an ABSENT desired AuthType to NONE (a genuine template removal)', async () => {
-    // Absence is not the guarded case: CFn resets a removed property to the
-    // type default, and `AuthType` defaults to NONE. Unchanged by #1551.
-    await provider.update(
-      'MyUrl',
-      FN_ARN,
-      RESOURCE_TYPE,
-      { TargetFunctionArn: FN_ARN, InvokeMode: 'RESPONSE_STREAM' },
-      { TargetFunctionArn: FN_ARN, AuthType: 'AWS_IAM', InvokeMode: 'BUFFERED' }
-    );
+  it('REFUSES an ABSENT desired AuthType on a template-path update (issue #7571)', async () => {
+    // CloudFormation refuses the template (`AuthType` is schema-required); the
+    // `'NONE'` default this update used to send made an AWS_IAM URL PUBLIC.
+    await expect(
+      provider.update(
+        'MyUrl',
+        FN_ARN,
+        RESOURCE_TYPE,
+        { TargetFunctionArn: FN_ARN, InvokeMode: 'RESPONSE_STREAM' },
+        { TargetFunctionArn: FN_ARN, AuthType: 'AWS_IAM', InvokeMode: 'BUFFERED' }
+      )
+    ).rejects.toThrow(/declares no AuthType.*Nothing was applied/);
 
-    expect(updateInput()?.['AuthType']).toBe('NONE');
-    expect(childLogger.warn).not.toHaveBeenCalledWith(
-      expect.stringContaining('AWS::Lambda::Url AuthType')
-    );
+    expect(updateInput()).toBeUndefined();
   });
 });

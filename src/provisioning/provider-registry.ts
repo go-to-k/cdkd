@@ -639,9 +639,10 @@ export class ProviderRegistry {
       properties: Record<string, unknown> | undefined;
       provisionedBy?: 'sdk' | 'cc-api' | undefined;
       previousProperties?: Record<string, unknown> | undefined;
-    }>
+    }>,
+    conditions?: Readonly<Record<string, boolean>>
   ): void {
-    return validateResourceProperties.call(this, resources);
+    return validateResourceProperties.call(this, resources, conditions);
   }
 
   validateMutuallyExclusiveProperties(

@@ -4,6 +4,10 @@ import {
   findMutuallyExclusiveViolations,
 } from '../mutually-exclusive-properties.js';
 import { buildNestedRequiredMessage, findNestedRequiredViolations } from '../nested-required.js';
+import {
+  buildTopLevelRequiredMessage,
+  findTopLevelRequiredViolation,
+} from '../top-level-required.js';
 import { validatePropertyShapes } from '../property-shape.js';
 import {
   buildSecureReferenceMessage,
@@ -79,7 +83,11 @@ export function validateResourceTypes(this: ProviderRegistry, resourceTypes: Set
  * [#4357](https://github.com/go-to-k/cdkd/issues/4357) puts the property
  * SHAPE check (`property-shape.ts`: a list where the schema wants an object,
  * or the reverse) FIRST, since a wrong-kind value would otherwise surface
- * through the nested `required` walk as an unrelated missing member.
+ * through the nested `required` walk as an unrelated missing member. Issue
+ * [#7571](https://github.com/go-to-k/cdkd/issues/7571) adds the TOP-LEVEL
+ * `required` check ({@link validateTopLevelRequiredProperties}) ahead of the
+ * nested one; `conditions` (this deploy's evaluated condition values) decide
+ * an `Fn::If` that may resolve to `AWS::NoValue` there.
  *
  * @see findAutoRouteHits for the pure-functional pre-deploy plan-builder
  *      that returns the same information without logging.
@@ -92,7 +100,8 @@ export function validateResourceProperties(
     properties: Record<string, unknown> | undefined;
     provisionedBy?: 'sdk' | 'cc-api' | undefined;
     previousProperties?: Record<string, unknown> | undefined;
-  }>
+  }>,
+  conditions?: Readonly<Record<string, boolean>>
 ): void {
   // Materialized because it is walked TWICE below and the caller's argument
   // is an Iterable — the deploy engine passes an array today, but a
@@ -100,6 +109,7 @@ export function validateResourceProperties(
   const materialized = [...resources];
   validatePropertyShapes(materialized);
   this.validateMutuallyExclusiveProperties(materialized);
+  validateTopLevelRequiredProperties(materialized, conditions);
   this.validateNestedRequiredProperties(materialized);
   this.validateCustomResourceSecureReferences(materialized);
   this.reportSdkUnwiredDecisions(materialized);
@@ -142,6 +152,40 @@ export function validateMutuallyExclusiveProperties(
       lines.join('\n') +
       `\n\nCloudFormation rejects these combinations too — edit the template to ` +
       `declare only one of each set.`
+  );
+}
+
+/**
+ * Reject a resource that lacks a top-level property its type's schema lists as
+ * `required`, for the types CloudFormation was measured to enforce that on
+ * (issue [#7571](https://github.com/go-to-k/cdkd/issues/7571); the rule, its
+ * `Fn::If` / `AWS::NoValue` handling and the measurement live in
+ * `top-level-required.ts`).
+ *
+ * Aggregated into ONE error with no `--allow-*` escape hatch, like
+ * {@link validateNestedRequiredProperties}: CloudFormation rejects the
+ * template too, and declaring the property is always possible.
+ */
+export function validateTopLevelRequiredProperties(
+  resources: Iterable<{
+    logicalId: string;
+    resourceType: string;
+    properties: Record<string, unknown> | undefined;
+  }>,
+  conditions?: Readonly<Record<string, boolean>>
+): void {
+  const lines: string[] = [];
+  for (const { logicalId, resourceType, properties } of resources) {
+    const violation = findTopLevelRequiredViolation(resourceType, properties, conditions);
+    if (violation) lines.push(buildTopLevelRequiredMessage(logicalId, violation));
+  }
+  if (lines.length === 0) return;
+
+  throw new Error(
+    `The following resources do not declare a property their type requires:\n` +
+      lines.join('\n') +
+      `\n\nCloudFormation refuses the same template ("Required property [...] not found"), ` +
+      `so nothing was deployed. Declare the missing properties in the template.`
   );
 }
 

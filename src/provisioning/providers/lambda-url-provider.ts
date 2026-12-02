@@ -158,10 +158,13 @@ export class LambdaUrlProvider implements ResourceProvider {
     // unrestorable. Template-path creates keep the refusal.
     //
     // An ABSENT `AuthType` is NOT a malformed value, so neither the refusal
-    // nor `replayWarn` fires for it — the read simply takes the `'NONE'`
-    // default. On a template-path create that is correct and silent: the user
-    // declared no auth type and CFn's own default is `NONE`. On a STATE REPLAY
-    // it is not, and issue #1654 is what made it reachable: `update()`'s
+    // nor `replayWarn` fires for it. On a template-path create it is REFUSED
+    // below (issue #7571): CloudFormation refuses the template (`AuthType` is
+    // schema-required, measured), the deploy pre-flight
+    // (`top-level-required.ts`) refuses it before this call, and the `'NONE'`
+    // default this read used to take made the function URL PUBLIC. On a STATE
+    // REPLAY the default is still taken, and issue #1654 is what made it
+    // reachable: `update()`'s
     // OMITTED arm now DROPS `AuthType` from the recorded bag when it cannot
     // vouch for the value, so a later reverse-replacement replay reads a
     // record with no `AuthType` and would silently recreate the function URL
@@ -170,6 +173,15 @@ export class LambdaUrlProvider implements ResourceProvider {
     // announcement is what keeps the drop honest, so warn before defaulting.
     // Deliberately NOT a refusal: refusing would make the URL unrestorable,
     // which is the whole reason this site downgrades at all.
+    if (context?.replayingState !== true && properties['AuthType'] === undefined) {
+      throw new ProvisioningError(
+        `Lambda URL ${logicalId} declares no AuthType, which AWS::Lambda::Url requires; ` +
+          `CloudFormation refuses the same template. Nothing was created; declare ` +
+          `AuthType (AWS_IAM or NONE) in the template`,
+        resourceType,
+        logicalId
+      );
+    }
     if (context?.replayingState === true && properties['AuthType'] === undefined) {
       log.warn(
         `Lambda URL ${logicalId} is being restored from a cdkd state record that ` +
@@ -321,6 +333,34 @@ export class LambdaUrlProvider implements ResourceProvider {
     let authTypeUnusable = false;
     const stateBorneDesired =
       context?.replayingState === true || context?.desiredFromAwsReadback === true;
+    // An ABSENT `AuthType` on a TEMPLATE-path update is refused (issue #7571),
+    // not read as the `'NONE'` default: that default flipped an `AWS_IAM`
+    // function URL to PUBLIC, where CloudFormation refuses the template
+    // (`AuthType` is schema-required) and so does the deploy pre-flight
+    // (`top-level-required.ts`) before this call. A STATE-BORNE bag with no
+    // `AuthType` (a record the #1654 OMITTED arm dropped it from, or one an
+    // import wrote) cannot be refused (the revert would be stranded), so it
+    // takes the OMITTED arm below: `AuthType` is left out of the call and
+    // `UpdateFunctionUrlConfig`'s merge semantics keep the live auth type,
+    // where the `'NONE'` default silently made the URL public.
+    if (properties['AuthType'] === undefined) {
+      if (!stateBorneDesired) {
+        throw new ProvisioningError(
+          `Lambda URL ${logicalId} declares no AuthType, which AWS::Lambda::Url requires; ` +
+            `CloudFormation refuses the same template. Nothing was applied; declare ` +
+            `AuthType (AWS_IAM or NONE) in the template`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
+      authTypeUnusable = true;
+      log.warn(
+        `Lambda URL ${logicalId} is being reverted to a cdkd record that carries no ` +
+          `AuthType. The function URL's existing auth type is kept for this update ` +
+          `rather than reset to the default (NONE), which would make the URL public.`
+      );
+    }
     let requestedAuthType: FunctionUrlAuthType;
     try {
       requestedAuthType = requireConfigString(

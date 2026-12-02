@@ -173,20 +173,21 @@ describe('LambdaUrlProvider AuthType effectiveProperties (issue #1654)', () => {
     expect(result.effectiveProperties).toBeUndefined();
   });
 
-  it('answers with NO effectiveProperties for an ABSENT desired AuthType', async () => {
-    // Absence is a genuine template removal, not the guarded case: CFn resets
-    // a removed property to the type default and cdkd sends 'NONE', which is
-    // exactly what the desired bag already implies.
-    const result = await provider.update(
-      'MyUrl',
-      FN_ARN,
-      RESOURCE_TYPE,
-      { TargetFunctionArn: FN_ARN, InvokeMode: 'RESPONSE_STREAM' },
-      { TargetFunctionArn: FN_ARN, AuthType: 'AWS_IAM', InvokeMode: 'BUFFERED' }
-    );
+  it('REFUSES an ABSENT desired AuthType on a template-path update (issue #7571)', async () => {
+    // CloudFormation refuses a template without `AuthType` (schema-required),
+    // and the `'NONE'` default this update used to send flipped an `AWS_IAM`
+    // function URL to PUBLIC.
+    await expect(
+      provider.update(
+        'MyUrl',
+        FN_ARN,
+        RESOURCE_TYPE,
+        { TargetFunctionArn: FN_ARN, InvokeMode: 'RESPONSE_STREAM' },
+        { TargetFunctionArn: FN_ARN, AuthType: 'AWS_IAM', InvokeMode: 'BUFFERED' }
+      )
+    ).rejects.toThrow(/MyUrl declares no AuthType.*CloudFormation refuses the same template/);
 
-    expect(updateInput()?.['AuthType']).toBe('NONE');
-    expect(result.effectiveProperties).toBeUndefined();
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   it('answers with NO effectiveProperties on the diff-based no-op path', async () => {
@@ -244,24 +245,23 @@ describe('LambdaUrlProvider absent AuthType on a state replay (issue #1654 revie
     expect(childLogger.warn).toHaveBeenCalledWith(expect.stringContaining('MyUrl'));
   });
 
-  it('does NOT warn on an ordinary template-path create with an absent AuthType', async () => {
-    // Absence in a TEMPLATE is a deliberate declaration: CFn's own default for
-    // `AuthType` is NONE. Warning here would fire on every correct deploy of
-    // every public function URL.
-    await provider.create('MyUrl', RESOURCE_TYPE, { TargetFunctionArn: FN_ARN });
+  it('REFUSES an ordinary template-path create with an absent AuthType (issue #7571)', async () => {
+    // CloudFormation refuses the template (`AuthType` is schema-required);
+    // the `'NONE'` default this create used to take made the URL PUBLIC.
+    await expect(
+      provider.create('MyUrl', RESOURCE_TYPE, { TargetFunctionArn: FN_ARN })
+    ).rejects.toThrow(/MyUrl declares no AuthType.*Nothing was created/);
 
-    expect(createInput()?.['AuthType']).toBe('NONE');
+    expect(mockSend).not.toHaveBeenCalled();
     expect(childLogger.warn).not.toHaveBeenCalled();
   });
 
-  it('does NOT warn when the context carries replayingState: false', async () => {
-    await provider.create(
-      'MyUrl',
-      RESOURCE_TYPE,
-      { TargetFunctionArn: FN_ARN },
-      { replayingState: false }
-    );
+  it('REFUSES when the context carries replayingState: false', async () => {
+    await expect(
+      provider.create('MyUrl', RESOURCE_TYPE, { TargetFunctionArn: FN_ARN }, { replayingState: false })
+    ).rejects.toThrow(/declares no AuthType/);
 
+    expect(mockSend).not.toHaveBeenCalled();
     expect(childLogger.warn).not.toHaveBeenCalled();
   });
 

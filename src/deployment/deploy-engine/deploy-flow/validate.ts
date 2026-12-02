@@ -61,7 +61,14 @@ export function validateAndBuildGraph(
       // routing lines describe the route `getProviderFor` takes (#3713).
       previousProperties: currentState.resources[logicalId]?.properties,
     }));
-  engine.providerRegistry.validateResourceProperties(resourcesForPropertyCheck);
+  // This deploy's evaluated condition values, recorded by `deploy-flow.ts`
+  // before this step (the update paths read the same field): the top-level
+  // `required` check decides an `Fn::If` that may select `AWS::NoValue` with
+  // them (#7571).
+  engine.providerRegistry.validateResourceProperties(
+    resourcesForPropertyCheck,
+    engine.noEchoRun.noEchoConditions
+  );
   engine.logger.debug(`All resource properties validated`);
 
   // 4. Build dependency graph
