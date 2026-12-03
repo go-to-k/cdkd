@@ -13,25 +13,27 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
 /**
- * `tests/integration/glue-update-hardening/verify.sh`'s issue #7398 crawl
- * driver, executed against a stub `aws`.
+ * `tests/integration/glue-update-hardening/verify.sh`'s Phase 3a crawl
+ * helpers (issues #7398, #7646), executed against a stub `aws`.
  *
- * The driver runs in a background subshell during a real destroy: it starts
- * the crawler once the destroy prints its lock line, re-starts it on READY
- * until the crawler's delete line appears, and must then leave the crawler
- * alone, since a restart after that line would re-start a crawl the provider
- * just stopped. It must also end on its own (stop file, parent gone, budget),
- * or a script killed without its cleanup leaves it re-starting the crawler
- * forever. Those are behaviours, so they are run rather than grepped: both
- * functions are extracted from the committed script, with a stub `aws` on
- * PATH. Nothing here talks to AWS.
+ * `crawl_start_until_running` is the RUNNING precondition: the script starts
+ * the crawl and launches the destroy only once a read said RUNNING, so the
+ * destroy's speed cannot decide whether the crawl runs at delete time. The
+ * driver then runs in a background subshell during the destroy: it re-starts
+ * the crawl on READY until the crawler's delete line appears, and must then
+ * leave the crawler alone, since a restart after that line would re-start a
+ * crawl the provider just stopped. It must also end on its own (stop file,
+ * parent gone, budget), or a script killed without its cleanup leaves it
+ * re-starting the crawler forever. Those are behaviours, so they are run
+ * rather than grepped: the functions are extracted from the committed script,
+ * with a stub `aws` on PATH. Nothing here talks to AWS.
  */
 
 const VERIFY_SH = join(
   import.meta.dirname,
   '../../../tests/integration/glue-update-hardening/verify.sh'
 );
-const HOOK = 'Acquiring lock for stack S';
+const PRE_AT = '12:00:00';
 const DELETE_LINE = 'Deleting Glue Crawler L: c';
 
 /** One column-0 function, by brace matching, so an edit elsewhere cannot shift it. */
@@ -89,6 +91,7 @@ function withSandbox<T>(fn: (dir: string, run: (body: string) => number | null) 
           `D=${JSON.stringify(dir)}\n` +
           `${extractFunction('crawl_keepalive_driver')}\n` +
           `${extractFunction('crawl_driver_should_end')}\n` +
+          `${extractFunction('crawl_start_until_running')}\n` +
           `${extractFunction('stop_crawl_driver')}\n` +
           body
       );
@@ -146,32 +149,126 @@ function awaitExit(dir: string, ms: number): boolean {
   return false;
 }
 
-describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
+const DRIVER = (preAt: string, budget = ''): string =>
+  `crawl_keepalive_driver "$D/log" ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" ${JSON.stringify(preAt)}${budget === '' ? '' : ` ${budget}`}`;
+const DELETE_ECHO = `echo ${JSON.stringify(`[GlueCrawlerProvider] ${DELETE_LINE}`)} >>"$D/log"`;
+
+describe('verify.sh crawl_start_until_running (issue #7646)', () => {
   it(
-    're-starts the crawl on READY after the hook, and not once the delete line is in the log',
+    'starts the crawl and returns only after a read says RUNNING',
     () =>
       withSandbox((dir, run) => {
         const rc = run(
-          `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" &\n` +
-            `P=$!; echo "$P" >"$D/pid"\n` +
-            // Before the hook: no start, whatever the state.
-            `sleep 1.5; [ ! -e "$D/calls" ] || { echo 'started before the hook' >&2; exit 3; }\n` +
-            `echo "x ${HOOK}..." >>"$D/log"\n` +
-            // The crawl ends on its own: the driver must start it again.
-            `sleep 3; echo READY >"$D/state"\n` +
-            `sleep 3; echo "[GlueCrawlerProvider] ${DELETE_LINE}" >>"$D/log"\n` +
-            // The provider's stop settles to READY: no restart may follow.
-            `echo READY >"$D/state"\n` +
-            `sleep 3; wait "$P"\n`
+          `AT="$(crawl_start_until_running "$D/ev" 3)"\n` + `echo "$AT" >"$D/at"\n`
         );
         expect(rc).toBe(0);
-        expect(startCalls(dir)).toBe(2);
-        expect(readFileSync(join(dir, 'state'), 'utf8').trim()).toBe('READY');
+        expect(startCalls(dir)).toBe(1);
+        const at = readFileSync(join(dir, 'at'), 'utf8').trim();
+        expect(at).toMatch(/^[0-9]{2}:[0-9]{2}:[0-9]{2}$/);
+        expect(events(dir)).toEqual([
+          expect.stringMatching(/^[0-9:]+ start-crawler pre-destroy$/),
+          `${at} RUNNING pre-destroy`,
+        ]);
+      }),
+    60_000
+  );
+
+  it(
+    'fails, with no RUNNING event, when no read says RUNNING',
+    () =>
+      withSandbox((dir, run) => {
+        // Every crawl ends at once: StartCrawler succeeds, each read is READY.
+        writeFileSync(join(dir, 'instant-crawl'), '');
+        const rc = run(
+          `if crawl_start_until_running "$D/ev" 2 >/dev/null; then exit 3; fi\n`
+        );
+        expect(rc).toBe(0);
         const ev = events(dir);
-        expect(ev.some((l) => / hook$/.test(l))).toBe(true);
-        expect(ev.some((l) => / delete-reached$/.test(l))).toBe(true);
-        expect(ev.filter((l) => / start-crawler$/.test(l))).toHaveLength(2);
-        expect(ev.at(-1)).toMatch(/^last-read [0-9:]+ (RUNNING|start-crawler)$/);
+        expect(ev.some((l) => / RUNNING pre-destroy$/.test(l))).toBe(false);
+        expect(ev.at(-1)).toMatch(/ never-running pre-destroy \(last read READY\)$/);
+      }),
+    60_000
+  );
+
+  it(
+    'fails at once when StartCrawler is refused',
+    () =>
+      withSandbox((dir, run) => {
+        // Already RUNNING: the stub refuses StartCrawler.
+        writeFileSync(join(dir, 'state'), 'RUNNING\n');
+        const rc = run(
+          `if crawl_start_until_running "$D/ev" 5 >/dev/null; then exit 3; fi\n`
+        );
+        expect(rc).toBe(0);
+        const ev = events(dir);
+        expect(ev).toHaveLength(1);
+        expect(ev[0]).toMatch(/ start-crawler refused pre-destroy: CrawlerRunningException$/);
+      }),
+    60_000
+  );
+});
+
+describe('verify.sh crawl_keepalive_driver (issues #7398, #7646)', () => {
+  // The class #7398 and #7646 share: whether the crawl runs at delete time
+  // must not depend on when the destroy's delete lands. Each case lands it at
+  // a different point of the driver's life, the crawl having been read
+  // RUNNING before the destroy; the last read before the delete must be
+  // RUNNING (or a StartCrawler that returned) in every one.
+  it.each([
+    {
+      name: 'before the driver makes any read (a destroy faster than one get-crawler)',
+      deleteFirst: true,
+      script: '',
+      starts: 0,
+    },
+    {
+      name: 'while the first crawl is still running',
+      deleteFirst: false,
+      script: `sleep 2.5; ${DELETE_ECHO}\n`,
+      starts: 0,
+    },
+    {
+      name: 'after the crawl ended and the driver re-started it (a destroy slower than a crawl)',
+      deleteFirst: false,
+      script: `sleep 1; echo READY >"$D/state"\nsleep 3.5; ${DELETE_ECHO}\n`,
+      starts: 1,
+    },
+  ])('a delete landing $name follows a RUNNING read', ({ deleteFirst, script, starts }) =>
+    withSandbox((dir, run) => {
+      writeFileSync(join(dir, 'state'), 'RUNNING\n');
+      if (deleteFirst) writeFileSync(join(dir, 'log'), `[GlueCrawlerProvider] ${DELETE_LINE}\n`);
+      const rc = run(
+        `${DRIVER(PRE_AT)} &\n` +
+          `P=$!; echo "$P" >"$D/pid"\n` +
+          script +
+          // The provider's stop settles to READY: no restart may follow.
+          `echo READY >"$D/state"\n` +
+          `sleep 2; wait "$P"\n`
+      );
+      expect(rc).toBe(0);
+      expect(startCalls(dir)).toBe(starts);
+      expect(readFileSync(join(dir, 'state'), 'utf8').trim()).toBe('READY');
+      const ev = events(dir);
+      expect(ev.some((l) => / delete-reached$/.test(l))).toBe(true);
+      expect(ev.at(-1)).toMatch(/^last-read [0-9:]+ (RUNNING|start-crawler)$/);
+    }),
+    60_000
+  );
+
+  it(
+    'with no pre-destroy RUNNING read, a delete before any read leaves last-read none',
+    () =>
+      withSandbox((dir, run) => {
+        // The precondition removed: nothing the driver read says RUNNING, so
+        // verify.sh's assertion must report the timing miss.
+        writeFileSync(join(dir, 'log'), `[GlueCrawlerProvider] ${DELETE_LINE}\n`);
+        const rc = run(`${DRIVER('')}\n`);
+        expect(rc).toBe(0);
+        expect(startCalls(dir)).toBe(0);
+        expect(events(dir)).toEqual([
+          expect.stringMatching(/ delete-reached$/),
+          'last-read none none',
+        ]);
       }),
     60_000
   );
@@ -180,11 +277,8 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
     'does not re-start a READY crawl it read after the delete line landed',
     () =>
       withSandbox((dir, run) => {
-        writeFileSync(join(dir, 'log'), `x ${HOOK}...\n`);
         writeFileSync(join(dir, 'delete-on-read'), '');
-        const rc = run(
-          `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" 10\n`
-        );
+        const rc = run(`${DRIVER('', '10')}\n`);
         expect(rc).toBe(0);
         expect(startCalls(dir)).toBe(0);
         const ev = events(dir);
@@ -196,17 +290,16 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
   );
 
   it(
-    "stop_crawl_driver lets an in-flight aws call finish, then reaps the driver",
+    'stop_crawl_driver lets an in-flight aws call finish, then reaps the driver',
     () =>
       withSandbox((dir, run) => {
-        // The hook is in the log and every read takes 2 s, so the stop lands
-        // mid-call: a plain kill would orphan that call's process.
-        writeFileSync(join(dir, 'log'), `x ${HOOK}...\n`);
+        // Every read takes 2 s, so the stop lands mid-call: a plain kill would
+        // orphan that call's process.
         writeFileSync(join(dir, 'state'), 'RUNNING\n');
         writeFileSync(join(dir, 'slow-read'), '');
         const rc = run(
           `CRAWL_STOP="$D/stop"\n` +
-            `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" &\n` +
+            `${DRIVER(PRE_AT)} &\n` +
             `CRAWL_DRIVER_PID=$!; echo "$CRAWL_DRIVER_PID" >"$D/pid"\n` +
             `sleep 1; stop_crawl_driver\n` +
             `if kill -0 "$CRAWL_DRIVER_PID" 2>/dev/null; then echo 'driver alive after stop' >&2; exit 3; fi\n`
@@ -221,11 +314,12 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
   );
 
   it(
-    'ends on the stop file without starting anything',
+    'ends on the stop file',
     () =>
       withSandbox((dir, run) => {
+        writeFileSync(join(dir, 'state'), 'RUNNING\n');
         const rc = run(
-          `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" &\n` +
+          `${DRIVER(PRE_AT)} &\n` +
             `P=$!; echo "$P" >"$D/pid"\nsleep 1; touch "$D/stop"; wait "$P"\n`
         );
         expect(rc).toBe(0);
@@ -236,25 +330,12 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
   );
 
   it(
-    'ends when its budget runs out, before and after the hook',
+    'ends when its budget runs out',
     () =>
       withSandbox((dir, run) => {
-        expect(
-          run(
-            `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" 2\n`
-          )
-        ).toBe(0);
+        writeFileSync(join(dir, 'state'), 'RUNNING\n');
+        expect(run(`${DRIVER(PRE_AT, '2')}\n`)).toBe(0);
         expect(events(dir).at(-1)).toMatch(/ budget-exhausted$/);
-        writeFileSync(join(dir, 'ev'), '');
-        writeFileSync(join(dir, 'log'), `x ${HOOK}...\n`);
-        expect(
-          run(
-            `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" 3\n`
-          )
-        ).toBe(0);
-        const ev = events(dir);
-        expect(ev.some((l) => / hook$/.test(l))).toBe(true);
-        expect(ev.at(-1)).toMatch(/ budget-exhausted$/);
       }),
     60_000
   );
@@ -264,16 +345,10 @@ describe('verify.sh crawl_keepalive_driver (issue #7398)', () => {
     () =>
       withSandbox((dir, run) => {
         // The harness exits at once, as a SIGKILLed verify.sh would, without
-        // touching the stop file; the hook is already in the log, so a driver
-        // that does not notice would start the crawler every second.
-        // Every crawl ends at once, so a driver that keeps going would start
-        // it on every iteration.
-        writeFileSync(join(dir, 'log'), `x ${HOOK}...\n`);
+        // touching the stop file. Every crawl ends at once, so a driver that
+        // keeps going would start it on every iteration.
         writeFileSync(join(dir, 'instant-crawl'), '');
-        const rc = run(
-          `crawl_keepalive_driver "$D/log" ${JSON.stringify(HOOK)} ${JSON.stringify(DELETE_LINE)} "$D/ev" "$D/stop" >/dev/null 2>&1 &\n` +
-            `echo $! >"$D/pid"\n`
-        );
+        const rc = run(`${DRIVER('')} >/dev/null 2>&1 &\n` + `echo $! >"$D/pid"\n`);
         expect(rc).toBe(0);
         expect(awaitExit(dir, 10_000)).toBe(true);
         // At most the one start a driver mid-iteration can still issue: it
