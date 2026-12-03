@@ -20,6 +20,10 @@ export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
       'refused after the region read, which a synchronous refuseCreate cannot make (go-to-k/cdkd#7632)',
     ])
   ),
+  'AWS::CloudWatch::Alarm anomaly band create:Metrics.0.MetricStat.Metric':
+    'a TypeError reading MetricStat.Metric, not a refusal: Metric is required by the CloudFormation schema inside MetricStat, so no template that validates omits it',
+  'AWS::CloudWatch::Alarm anomaly band replay:create:Metrics.0.MetricStat.Metric':
+    'the same TypeError on the state-replay pass: a record that validated carried MetricStat.Metric',
   'AWS::Scheduler::Schedule every declared property create:Target':
     'a TypeError reading Target.EcsParameters, not a refusal: Target is required by the CloudFormation schema, so no template that validates omits it',
   'AWS::Scheduler::Schedule every declared property replay:create:Target':
@@ -28,61 +32,13 @@ export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
 
 /**
  * Types whose `create()` refuses a template before its first AWS call while
- * the provider does not implement `refuseCreate` yet (go-to-k/cdkd#7627 wires
- * them in batches) -> the batch. A wired type must leave the list, and a
- * listed type must still refuse something before its first call.
+ * the provider does not implement `refuseCreate` -> why. Empty since
+ * go-to-k/cdkd#7627 wired every cased provider: a provider that starts
+ * refusing before its first call implements `refuseCreate`, it is not listed
+ * here. A listed type that implements it, or no longer refuses anything
+ * before its first call, fails.
  */
 export const REFUSE_CREATE_UNWIRED: Readonly<Record<string, string>> = {
-  'AWS::ApiGateway::Authorizer': 'batch 4',
-  'AWS::ApiGateway::Deployment': 'batch 4',
-  'AWS::ApiGateway::Method': 'batch 4',
-  'AWS::ApiGateway::Resource': 'batch 4',
-  'AWS::ApiGateway::RestApi': 'batch 4',
-  'AWS::ApiGateway::Stage': 'batch 4',
-  'AWS::ApiGatewayV2::Api': 'batch 4',
-  'AWS::ApiGatewayV2::Authorizer': 'batch 4',
-  'AWS::ApiGatewayV2::Integration': 'batch 4',
-  'AWS::ApiGatewayV2::Route': 'batch 4',
-  'AWS::ApiGatewayV2::Stage': 'batch 4',
-  'AWS::AppConfig::Environment': 'batch 4',
-  'AWS::AppSync::ApiKey': 'batch 4',
-  'AWS::AppSync::DataSource': 'batch 4',
-  'AWS::AppSync::GraphQLApi': 'batch 4',
-  'AWS::AppSync::GraphQLSchema': 'batch 4',
-  'AWS::AppSync::Resolver': 'batch 4',
-  'AWS::BedrockAgentCore::Evaluator': 'batch 4',
-  'AWS::BedrockAgentCore::Runtime': 'batch 4',
-  'AWS::Budgets::Budget': 'batch 4',
-  'AWS::CertificateManager::Certificate': 'batch 4',
-  'AWS::CloudFormation::Stack': 'batch 4',
-  'AWS::CloudFront::CloudFrontOriginAccessIdentity': 'batch 4',
-  'AWS::CloudFront::Distribution': 'batch 4',
-  'AWS::CloudFront::OriginAccessControl': 'batch 4',
-  'AWS::CloudTrail::Trail': 'batch 4',
-  'AWS::CloudWatch::Alarm': 'batch 4',
-  'AWS::CloudWatch::AnomalyDetector': 'batch 4',
-  'AWS::CodeBuild::Project': 'batch 4',
-  'AWS::CodeCommit::Repository': 'batch 4',
-  'AWS::Cognito::UserPool': 'batch 4',
-  'AWS::Connect::Instance': 'batch 4',
-  'AWS::EMR::Cluster': 'batch 4',
-  'AWS::EMR::InstanceFleetConfig': 'batch 4',
-  'AWS::EMR::InstanceGroupConfig': 'batch 4',
-  'AWS::Events::Archive': 'batch 4',
-  'AWS::Events::EventBus': 'batch 4',
-  'AWS::Events::Rule': 'batch 4',
-  'AWS::GameLift::GameServerGroup': 'batch 4',
-  'AWS::Lightsail::Alarm': 'batch 4',
-  'AWS::Pipes::Pipe': 'batch 4',
-  'AWS::Route53::HostedZone': 'batch 4',
-  'AWS::Route53::RecordSet': 'batch 4',
-  'AWS::Route53::RecordSetGroup': 'batch 4',
-  'AWS::ServiceDiscovery::HttpNamespace': 'batch 4',
-  'AWS::ServiceDiscovery::PrivateDnsNamespace': 'batch 4',
-  'AWS::ServiceDiscovery::PublicDnsNamespace': 'batch 4',
-  'AWS::ServiceDiscovery::Service': 'batch 4',
-  'AWS::StepFunctions::StateMachine': 'batch 4',
-  'AWS::WAFv2::WebACL': 'batch 4',
 };
 
 export const REFUSE_CREATE_EXEMPT_FILE = 'tests/unit/provisioning/sdk-wire-refuse-create-exempt.ts';

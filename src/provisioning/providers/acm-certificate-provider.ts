@@ -17,7 +17,7 @@ import type {
   ResourceNotFound,
 } from '../../types/resource.js';
 import { markRedactedCause, relayedNameCollision } from '../../deployment/retryable-errors.js';
-import { create, cleanupRequestedCertificate } from './acm-certificate/create.js';
+import { create, createPreflight, cleanupRequestedCertificate } from './acm-certificate/create.js';
 import { update, updateTags } from './acm-certificate/update.js';
 import { deleteImpl } from './acm-certificate/delete.js';
 import { readCurrentState, importImpl } from './acm-certificate/read-state.js';
@@ -168,6 +168,16 @@ export class ACMCertificateProvider implements ResourceProvider {
       ]),
     ],
   ]);
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
+  }
 
   create(
     logicalId: string,

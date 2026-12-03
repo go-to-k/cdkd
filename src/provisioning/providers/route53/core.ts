@@ -19,6 +19,11 @@ import type {
   UpdateContext,
 } from '../../../types/resource.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
+import {
+  hostedZoneCreatePreflight,
+  recordSetCreatePreflight,
+  recordSetGroupCreatePreflight,
+} from './create-preflight.js';
 
 /**
  * The failure wrap the create / update / delete catches build.
@@ -129,6 +134,52 @@ export function getClient(this: Route53Provider): Route53Client {
 }
 
 // ─── Dispatch ─────────────────────────────────────────────────────
+/**
+ * `create()`'s pre-flight per type, run before a destroy-then-create
+ * replacement's delete (go-to-k/cdkd#7627): the same call-free checks each
+ * type's create makes first. An unknown type is refused by `create()` itself.
+ */
+export function refuseCreate(
+  this: Route53Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  switch (resourceType) {
+    case 'AWS::Route53::HostedZone':
+      hostedZoneCreatePreflight.call(
+        this,
+        logicalId,
+        resourceType,
+        properties,
+        context?.maskSecrets,
+        context
+      );
+      return;
+    case 'AWS::Route53::RecordSet':
+      recordSetCreatePreflight.call(
+        this,
+        logicalId,
+        resourceType,
+        properties,
+        context?.replayingState === true
+      );
+      return;
+    case 'AWS::Route53::RecordSetGroup':
+      recordSetGroupCreatePreflight.call(
+        this,
+        logicalId,
+        resourceType,
+        properties,
+        context?.replayingState === true
+      );
+      return;
+    default:
+      return;
+  }
+}
+
 export async function create(
   this: Route53Provider,
   logicalId: string,

@@ -62,7 +62,39 @@ import { S3TablesProvider } from '../../../src/provisioning/providers/s3-tables-
 import { S3VectorsProvider } from '../../../src/provisioning/providers/s3-vectors-provider.js';
 import { SSMParameterProvider } from '../../../src/provisioning/providers/ssm-parameter-provider.js';
 import { SecretsManagerSecretProvider } from '../../../src/provisioning/providers/secretsmanager-secret-provider.js';
+import { ACMCertificateProvider } from '../../../src/provisioning/providers/acm-certificate-provider.js';
+import { AgentCoreEvaluatorProvider } from '../../../src/provisioning/providers/agentcore-evaluator-provider.js';
+import { AgentCoreRuntimeProvider } from '../../../src/provisioning/providers/agentcore-runtime-provider.js';
+import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
+import { ApiGatewayV2Provider } from '../../../src/provisioning/providers/apigatewayv2-provider.js';
+import { AppConfigEnvironmentProvider } from '../../../src/provisioning/providers/appconfig-environment-provider.js';
+import { AppSyncProvider } from '../../../src/provisioning/providers/appsync-provider.js';
+import { BudgetsBudgetProvider } from '../../../src/provisioning/providers/budgets-budget-provider.js';
+import { CloudFrontDistributionProvider } from '../../../src/provisioning/providers/cloudfront-distribution-provider.js';
+import { CloudFrontOACProvider } from '../../../src/provisioning/providers/cloudfront-oac-provider.js';
+import { CloudFrontOAIProvider } from '../../../src/provisioning/providers/cloudfront-oai-provider.js';
+import { CloudTrailProvider } from '../../../src/provisioning/providers/cloudtrail-provider.js';
+import { CloudWatchAlarmProvider } from '../../../src/provisioning/providers/cloudwatch-alarm-provider.js';
+import { CloudWatchAnomalyDetectorProvider } from '../../../src/provisioning/providers/cloudwatch-anomaly-detector-provider.js';
+import { CodeBuildProvider } from '../../../src/provisioning/providers/codebuild-provider.js';
+import { CodeCommitRepositoryProvider } from '../../../src/provisioning/providers/codecommit-repository-provider.js';
+import { CognitoUserPoolProvider } from '../../../src/provisioning/providers/cognito-provider.js';
+import { ConnectInstanceProvider } from '../../../src/provisioning/providers/connect-instance-provider.js';
+import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
+import { EMRInstanceFleetConfigProvider } from '../../../src/provisioning/providers/emr-instance-fleet-config-provider.js';
+import { EMRInstanceGroupConfigProvider } from '../../../src/provisioning/providers/emr-instance-group-config-provider.js';
+import { EventBridgeArchiveProvider } from '../../../src/provisioning/providers/eventbridge-archive-provider.js';
+import { EventBridgeBusProvider } from '../../../src/provisioning/providers/eventbridge-bus-provider.js';
+import { EventBridgeRuleProvider } from '../../../src/provisioning/providers/eventbridge-rule-provider.js';
+import { GameLiftGameServerGroupProvider } from '../../../src/provisioning/providers/gamelift-game-server-group-provider.js';
+import { LightsailAlarmProvider } from '../../../src/provisioning/providers/lightsail-alarm-provider.js';
+import { PipesPipeProvider } from '../../../src/provisioning/providers/pipes-provider.js';
+import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
+import { ServiceDiscoveryProvider } from '../../../src/provisioning/providers/servicediscovery-provider.js';
+import { StepFunctionsProvider } from '../../../src/provisioning/providers/stepfunctions-provider.js';
+import { WAFv2WebACLProvider } from '../../../src/provisioning/providers/wafv2-provider.js';
 import { SQSQueuePolicyProvider } from '../../../src/provisioning/providers/sqs-queue-policy-provider.js';
+import { CustomResourceProvider } from '../../../src/provisioning/providers/custom-resource-provider.js';
 
 /** A template the provider's `create()` refuses before its first AWS call. */
 export interface RefuseCreateCase {
@@ -74,7 +106,17 @@ export interface RefuseCreateCase {
   says: RegExp;
   physicalId?: string;
   recordProps?: Record<string, unknown>;
+  /**
+   * The resolved-secret bag the arm binds for the replacement (default: an
+   * empty Map). A refusal that reads it (a custom resource's
+   * `refuseResolvedSecret`) needs it carried through every arm.
+   */
+  secrets?: Map<string, string>;
 }
+
+/** A property that resolved to a secret's plaintext, and the bag naming it. */
+const CUSTOM_SECRET = 'p1aintext-secret-value';
+const CUSTOM_SECRETS = new Map<string, string>([[CUSTOM_SECRET, '{{resolve:ssm:/app/pw}}']]);
 
 /** A malformed `Tags` entry: a tag without a Key (go-to-k/cdkd#3994). */
 const BAD_TAGS = [{ Value: 'v' }];
@@ -827,5 +869,359 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     why: 'a GenerateSecretString with a key and no template (validated, never minted)',
     refused: { GenerateSecretString: { GenerateStringKey: 'password' } },
     says: /GenerateStringKey and .* must be declared together/,
+  },
+  {
+    resourceType: 'AWS::ApiGateway::Authorizer',
+    provider: () => new ApiGatewayProvider(),
+    why: 'no Type',
+    refused: { RestApiId: 'a', Name: 'n' },
+    says: /RestApiId, Name, and Type are required/,
+  },
+  {
+    resourceType: 'AWS::ApiGateway::Deployment',
+    provider: () => new ApiGatewayProvider(),
+    why: 'no RestApiId',
+    refused: {},
+    says: /RestApiId is required for API Gateway Deployment/,
+  },
+  {
+    resourceType: 'AWS::ApiGateway::Method',
+    provider: () => new ApiGatewayProvider(),
+    why: 'no HttpMethod',
+    refused: { RestApiId: 'a', ResourceId: 'r' },
+    says: /RestApiId, ResourceId, and HttpMethod are required/,
+  },
+  {
+    resourceType: 'AWS::ApiGateway::Resource',
+    provider: () => new ApiGatewayProvider(),
+    why: 'no PathPart',
+    refused: { RestApiId: 'a', ParentId: 'p' },
+    says: /RestApiId, ParentId, and PathPart are required/,
+  },
+  {
+    resourceType: 'AWS::ApiGateway::RestApi',
+    provider: () => new ApiGatewayProvider(),
+    why: 'no Name',
+    refused: {},
+    says: /Name is required for API Gateway RestApi/,
+  },
+  {
+    resourceType: 'AWS::ApiGateway::Stage',
+    provider: () => new ApiGatewayProvider(),
+    why: 'no DeploymentId',
+    refused: { RestApiId: 'a' },
+    says: /RestApiId and DeploymentId are required/,
+  },
+  {
+    resourceType: 'AWS::ApiGatewayV2::Api',
+    provider: () => new ApiGatewayV2Provider(),
+    why: 'no Name',
+    refused: { ProtocolType: 'HTTP' },
+    says: /Name and ProtocolType are required/,
+  },
+  {
+    resourceType: 'AWS::ApiGatewayV2::Authorizer',
+    provider: () => new ApiGatewayV2Provider(),
+    why: 'no ApiId',
+    refused: { AuthorizerType: 'JWT' },
+    says: /ApiId and AuthorizerType are required/,
+  },
+  {
+    resourceType: 'AWS::ApiGatewayV2::Integration',
+    provider: () => new ApiGatewayV2Provider(),
+    why: 'no ApiId',
+    refused: { IntegrationType: 'HTTP_PROXY' },
+    says: /ApiId and IntegrationType are required/,
+  },
+  {
+    resourceType: 'AWS::ApiGatewayV2::Route',
+    provider: () => new ApiGatewayV2Provider(),
+    why: 'no ApiId',
+    refused: { RouteKey: 'GET /' },
+    says: /ApiId and RouteKey are required/,
+  },
+  {
+    resourceType: 'AWS::ApiGatewayV2::Stage',
+    provider: () => new ApiGatewayV2Provider(),
+    why: 'no ApiId',
+    refused: { StageName: 's' },
+    says: /ApiId and StageName are required/,
+  },
+  {
+    resourceType: 'AWS::AppSync::ApiKey',
+    provider: () => new AppSyncProvider(),
+    why: 'no ApiId',
+    refused: {},
+    says: /ApiId is required for ApiKey/,
+  },
+  {
+    resourceType: 'AWS::AppSync::DataSource',
+    provider: () => new AppSyncProvider(),
+    why: 'no Type',
+    refused: { ApiId: 'a', Name: 'n' },
+    says: /ApiId, Name, and Type are required for DataSource/,
+  },
+  {
+    resourceType: 'AWS::AppSync::GraphQLApi',
+    provider: () => new AppSyncProvider(),
+    why: 'no Name',
+    refused: { AuthenticationType: 'API_KEY' },
+    says: /Name is required for GraphQLApi/,
+  },
+  {
+    resourceType: 'AWS::AppSync::GraphQLSchema',
+    provider: () => new AppSyncProvider(),
+    why: 'no ApiId',
+    refused: { Definition: 'type Query { a: String }' },
+    says: /ApiId is required for GraphQLSchema/,
+  },
+  {
+    resourceType: 'AWS::AppSync::Resolver',
+    provider: () => new AppSyncProvider(),
+    why: 'no FieldName',
+    refused: { ApiId: 'a', TypeName: 'Query' },
+    says: /ApiId, TypeName, and FieldName are required/,
+  },
+  {
+    resourceType: 'AWS::Events::Archive',
+    provider: () => new EventBridgeArchiveProvider(),
+    why: 'no SourceArn',
+    refused: {},
+    says: /SourceArn is required for EventBridge archive/,
+  },
+  {
+    resourceType: 'AWS::Events::EventBus',
+    provider: () => new EventBridgeBusProvider(),
+    why: 'no Name',
+    refused: {},
+    says: /Name is required for EventBus/,
+  },
+  {
+    resourceType: 'AWS::Events::Rule',
+    provider: () => new EventBridgeRuleProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::Pipes::Pipe',
+    provider: () => new PipesPipeProvider(),
+    why: 'a Tags that is no map',
+    refused: { RoleArn: 'arn:aws:iam::123456789012:role/r', Source: 's', Target: 't', Tags: 'x' },
+    says: /is not a map of tag keys to scalar values/,
+  },
+  {
+    resourceType: 'AWS::StepFunctions::StateMachine',
+    provider: () => new StepFunctionsProvider(),
+    why: 'no RoleArn',
+    refused: { DefinitionString: '{}' },
+    says: /RoleArn is required for Step Functions state machine/,
+  },
+  {
+    resourceType: 'AWS::CloudFront::Distribution',
+    provider: () => new CloudFrontDistributionProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::CloudFront::OriginAccessControl',
+    provider: () => new CloudFrontOACProvider(),
+    why: 'an empty config',
+    refused: { OriginAccessControlConfig: {} },
+    says: /OriginAccessControlConfig is missing required field/,
+  },
+  {
+    resourceType: 'AWS::CloudFront::CloudFrontOriginAccessIdentity',
+    provider: () => new CloudFrontOAIProvider(),
+    why: 'a config that is no object',
+    refused: { CloudFrontOriginAccessIdentityConfig: 'x' },
+    says: /CloudFrontOriginAccessIdentityConfig must be an object/,
+  },
+  {
+    resourceType: 'AWS::Route53::HostedZone',
+    provider: () => new Route53Provider(),
+    why: 'no Name',
+    refused: {},
+    says: /Name is required for hosted zone/,
+  },
+  {
+    resourceType: 'AWS::Route53::RecordSet',
+    provider: () => new Route53Provider(),
+    why: 'no zone',
+    refused: { Name: 'a.example.com.', Type: 'A', TTL: '60', ResourceRecords: ['192.0.2.1'] },
+    says: /Either HostedZoneId or HostedZoneName is required for record set/,
+  },
+  {
+    resourceType: 'AWS::Route53::RecordSetGroup',
+    provider: () => new Route53Provider(),
+    why: 'a RecordSets that is no list',
+    refused: { HostedZoneId: 'Z1', RecordSets: 'x' },
+    says: /RecordSets is not a list/,
+  },
+  {
+    resourceType: 'AWS::ServiceDiscovery::HttpNamespace',
+    provider: () => new ServiceDiscoveryProvider(),
+    why: 'no Name',
+    refused: {},
+    says: /Name is required for HttpNamespace/,
+  },
+  {
+    resourceType: 'AWS::ServiceDiscovery::PrivateDnsNamespace',
+    provider: () => new ServiceDiscoveryProvider(),
+    why: 'no Vpc',
+    refused: { Name: 'x.local' },
+    says: /Vpc is required for PrivateDnsNamespace/,
+  },
+  {
+    resourceType: 'AWS::ServiceDiscovery::PublicDnsNamespace',
+    provider: () => new ServiceDiscoveryProvider(),
+    why: 'no Name',
+    refused: {},
+    says: /Name is required for PublicDnsNamespace/,
+  },
+  {
+    resourceType: 'AWS::ServiceDiscovery::Service',
+    provider: () => new ServiceDiscoveryProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::CertificateManager::Certificate',
+    provider: () => new ACMCertificateProvider(),
+    why: 'no DomainName',
+    refused: {},
+    says: /DomainName is required for ACM certificate/,
+  },
+  {
+    resourceType: 'AWS::Cognito::UserPool',
+    provider: () => new CognitoUserPoolProvider(),
+    why: 'a MfaConfiguration that is no string',
+    refused: { MfaConfiguration: {} },
+    says: /MfaConfiguration must be a non-empty string/,
+  },
+  {
+    resourceType: 'AWS::CloudTrail::Trail',
+    provider: () => new CloudTrailProvider(),
+    why: 'no S3BucketName',
+    refused: {},
+    says: /S3BucketName is required for CloudTrail Trail/,
+  },
+  {
+    resourceType: 'AWS::CloudWatch::Alarm',
+    provider: () => new CloudWatchAlarmProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::CloudWatch::AnomalyDetector',
+    provider: () => new CloudWatchAnomalyDetectorProvider(),
+    why: 'no metric descriptor',
+    refused: {},
+    says: /needs a metric descriptor/,
+  },
+  {
+    resourceType: 'AWS::WAFv2::WebACL',
+    provider: () => new WAFv2WebACLProvider(),
+    why: 'a Scope that is no string',
+    refused: { Scope: {} },
+    says: /Scope must be a non-empty string/,
+  },
+  {
+    resourceType: 'AWS::EMR::Cluster',
+    provider: () => new EMRClusterProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::EMR::InstanceFleetConfig',
+    provider: () => new EMRInstanceFleetConfigProvider(),
+    why: 'no ClusterId',
+    refused: {},
+    says: /is missing ClusterId/,
+  },
+  {
+    resourceType: 'AWS::EMR::InstanceGroupConfig',
+    provider: () => new EMRInstanceGroupConfigProvider(),
+    why: 'no JobFlowId',
+    refused: {},
+    says: /is missing JobFlowId/,
+  },
+  {
+    resourceType: 'AWS::GameLift::GameServerGroup',
+    provider: () => new GameLiftGameServerGroupProvider(),
+    why: 'no GameServerGroupName',
+    refused: {},
+    says: /GameServerGroupName is required/,
+  },
+  {
+    resourceType: 'AWS::Lightsail::Alarm',
+    provider: () => new LightsailAlarmProvider(),
+    why: 'a NotificationEnabled that is no boolean',
+    refused: { NotificationEnabled: 'maybe' },
+    says: /NotificationEnabled must be true or false/,
+  },
+  {
+    resourceType: 'AWS::Budgets::Budget',
+    provider: () => new BudgetsBudgetProvider(),
+    why: 'no Budget',
+    refused: {},
+    says: /The Budget property is required for/,
+  },
+  {
+    resourceType: 'AWS::Connect::Instance',
+    provider: () => new ConnectInstanceProvider(),
+    why: 'no IdentityManagementType',
+    refused: {},
+    says: /IdentityManagementType is required for Connect instance/,
+  },
+  {
+    resourceType: 'AWS::AppConfig::Environment',
+    provider: () => new AppConfigEnvironmentProvider(),
+    why: 'no ApplicationId',
+    refused: {},
+    says: /ApplicationId and Name are required/,
+  },
+  {
+    resourceType: 'AWS::CodeBuild::Project',
+    provider: () => new CodeBuildProvider(),
+    why: 'a Triggers that is no object',
+    refused: { Triggers: 'x' },
+    says: /Triggers must be an object/,
+  },
+  {
+    resourceType: 'AWS::CodeCommit::Repository',
+    provider: () => new CodeCommitRepositoryProvider(),
+    why: 'malformed Tags',
+    refused: { RepositoryName: 'r', Tags: BAD_TAGS },
+    says: /is not a list of tags with a string Key/,
+  },
+  {
+    resourceType: 'AWS::BedrockAgentCore::Evaluator',
+    provider: () => new AgentCoreEvaluatorProvider(),
+    why: 'no EvaluatorName',
+    refused: {},
+    says: /EvaluatorName is required for/,
+  },
+  {
+    resourceType: 'AWS::BedrockAgentCore::Runtime',
+    provider: () => new AgentCoreRuntimeProvider(),
+    why: 'no AgentRuntimeName',
+    refused: {},
+    says: /AgentRuntimeName is required for/,
+  },
+  {
+    resourceType: 'Custom::Probe',
+    provider: () => new CustomResourceProvider(),
+    why: 'a property resolved to a secret',
+    refused: {
+      ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:Probe-Handler',
+      Password: CUSTOM_SECRET,
+    },
+    says: /Custom resource Res: Password resolved to the value of a secret/,
+    secrets: CUSTOM_SECRETS,
   },
 ];

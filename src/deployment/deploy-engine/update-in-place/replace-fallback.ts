@@ -372,7 +372,11 @@ export async function replaceFallbackFor(
     });
     // go-to-k/cdkd#7619: the replacement create's own pre-flight, before the
     // snapshot and delete below, so a template it refuses keeps the old one.
-    refuseCreateBeforeDelete(replProvider, logicalId, resourceType, replProps, createContext);
+    // In the create's own secret scope: a pre-flight that reads the resolved
+    // bag (a custom resource's resolved-secret refusal) must see it here too.
+    withCurrentResourceSecrets(updateSecrets, () =>
+      refuseCreateBeforeDelete(replProvider, logicalId, resourceType, replProps, createContext)
+    );
     // `UpdateReplacePolicy: Snapshot` (issue #1354): snapshot the
     // old resource before the fallback replacement's delete. The
     // TEMPLATE is authoritative here — unlike a destroy, an update

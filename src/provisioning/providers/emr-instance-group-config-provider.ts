@@ -49,6 +49,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { removeScalingPolicyForDelete } from './emr-instance-group-config/remove-scaling-policy.js';
 import { readCurrentState as readGroupState } from './emr-instance-group-config/read-state.js';
 import { findGroupForPoll } from './emr-instance-group-config/find-group.js';
+import { createPreflight } from './emr-instance-group-config/create-preflight.js';
 import {
   scalingPolicyWaitBudget,
   waitForAutoScalingPolicySettled,
@@ -306,28 +307,23 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
 
   // ─── CREATE ────────────────────────────────────────────────────────
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): string {
+    return createPreflight(logicalId, resourceType, properties, context);
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
-    if (resourceType !== 'AWS::EMR::InstanceGroupConfig') {
-      throw new ProvisioningError(
-        `Unsupported resource type: ${resourceType}`,
-        resourceType,
-        logicalId
-      );
-    }
-
-    const jobFlowId = properties['JobFlowId'] as string | undefined;
-    if (!jobFlowId) {
-      throw new ProvisioningError(
-        `EMR InstanceGroupConfig ${logicalId} is missing JobFlowId (the parent cluster id)`,
-        resourceType,
-        logicalId
-      );
-    }
+    const jobFlowId = createPreflight(logicalId, resourceType, properties, context);
 
     this.logger.debug(`Adding EMR instance group ${logicalId} to cluster ${jobFlowId}`);
 

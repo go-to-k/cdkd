@@ -8,8 +8,36 @@ import type {
   UpdateContext,
 } from '../../../types/resource.js';
 import type { ServiceDiscoveryProvider } from '../servicediscovery-provider.js';
+import { namespaceCreatePreflight } from './namespace.js';
+import { serviceCreatePreflight } from './service.js';
 
 // ─── Dispatch ─────────────────────────────────────────────────────
+
+/**
+ * `create()`'s pre-flight per type, run before a destroy-then-create
+ * replacement's delete (go-to-k/cdkd#7627): the same call-free checks each
+ * type's create makes first. An unknown type is refused by `create()` itself.
+ */
+export function refuseCreate(
+  this: ServiceDiscoveryProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): void {
+  switch (resourceType) {
+    case 'AWS::ServiceDiscovery::PrivateDnsNamespace':
+    case 'AWS::ServiceDiscovery::HttpNamespace':
+    case 'AWS::ServiceDiscovery::PublicDnsNamespace':
+      namespaceCreatePreflight(logicalId, resourceType, properties);
+      return;
+    case 'AWS::ServiceDiscovery::Service':
+      serviceCreatePreflight(logicalId, resourceType, properties);
+      return;
+    default:
+      return;
+  }
+}
 
 /**
  * `context` is read for ONE thing today: `maskSecrets` (issue #2050). The

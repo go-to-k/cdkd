@@ -34,7 +34,12 @@ import {
   type VisibilityRead,
 } from './codebuild/shared.js';
 import { mapSource, mapArtifacts, mapProperties } from './codebuild/map-properties.js';
-import { create, createWebhook, createWebhookOnNewProject } from './codebuild/create.js';
+import {
+  create,
+  createPreflight,
+  createWebhook,
+  createWebhookOnNewProject,
+} from './codebuild/create.js';
 import { reconcileWebhook, applyVisibility, update } from './codebuild/update.js';
 import { deleteImpl } from './codebuild/delete.js';
 import { readCurrentState, importImpl } from './codebuild/read-state.js';
@@ -155,6 +160,16 @@ export class CodeBuildProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   createWebhook(

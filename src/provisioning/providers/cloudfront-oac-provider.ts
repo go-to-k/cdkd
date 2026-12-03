@@ -138,6 +138,29 @@ export class CloudFrontOACProvider implements ResourceProvider {
     return this.createClient;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): OriginAccessControlConfig {
+    return this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * Every check `create()` makes on the bag before any AWS call (the required
+   * config fields), returning the SDK config it sends. Makes no call.
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): OriginAccessControlConfig {
+    return this.toSdkConfig(properties['OriginAccessControlConfig'], logicalId, resourceType);
+  }
+
   /**
    * Create a CloudFront Origin Access Control.
    *
@@ -151,19 +174,12 @@ export class CloudFrontOACProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating CloudFront Origin Access Control ${logicalId}`);
+    const config = this.createPreflight(logicalId, resourceType, properties, context);
 
     try {
       const response = await (
         await this.getCreateClient()
-      ).send(
-        new CreateOriginAccessControlCommand({
-          OriginAccessControlConfig: this.toSdkConfig(
-            properties['OriginAccessControlConfig'],
-            logicalId,
-            resourceType
-          ),
-        })
-      );
+      ).send(new CreateOriginAccessControlCommand({ OriginAccessControlConfig: config }));
 
       const oacId = response.OriginAccessControl?.Id;
       if (!oacId) {

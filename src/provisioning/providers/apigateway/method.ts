@@ -39,6 +39,96 @@ import {
 // ─── AWS::ApiGateway::Method ──────────────────────────────────────
 
 /**
+ * `createMethod()`'s pre-flight: every check it makes on the bag before any
+ * AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old method
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createMethodPreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks,
+  context?: CreateContext
+) {
+  const restApiId = properties['RestApiId'] as string;
+  const resourceId = properties['ResourceId'] as string;
+  const httpMethod = properties['HttpMethod'] as string;
+  // The highest-value site of issue #1513: the default is NO AUTHORIZATION,
+  // so a null / mis-nested value used to silently publish a PUBLIC method.
+  const authorizationType = requireConfigString(
+    properties['AuthorizationType'],
+    'NONE',
+    'AWS::ApiGateway::Method AuthorizationType',
+    replayWarn(log, context)
+  );
+  const authorizerId = properties['AuthorizerId'] as string | undefined;
+  const apiKeyRequired = properties['ApiKeyRequired'] as boolean | undefined;
+  const operationName = properties['OperationName'] as string | undefined;
+  const methodRequestParameters = properties['RequestParameters'] as
+    | Record<string, boolean>
+    | undefined;
+  const requestModels = properties['RequestModels'] as Record<string, string> | undefined;
+  const requestValidatorId = properties['RequestValidatorId'] as string | undefined;
+  // Deduplicated: PutMethod stores a repeated scope twice, but the update
+  // path diffs scopes as a SET (see `updateMethod`), which is exact only
+  // while AWS holds no duplicate (go-to-k/cdkd#5408).
+  const declaredScopes = properties['AuthorizationScopes'] as string[] | undefined;
+  const authorizationScopes = declaredScopes ? [...new Set(declaredScopes)] : undefined;
+
+  if (!restApiId || !resourceId || !httpMethod) {
+    throw new ProvisioningError(
+      `RestApiId, ResourceId, and HttpMethod are required for API Gateway Method ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+
+  // Refuse a `|` in any segment BEFORE `PutMethod` runs (issue #1672).
+  // `RestApiId` / `ResourceId` are AWS-generated and `HttpMethod` is a verb
+  // from a closed set, so no segment is realistically pipe-capable — this is
+  // uniform defense-in-depth. Computed here so the refusal cannot orphan a
+  // method AWS has already put (this method's own inner failure path already
+  // has to `DeleteMethod` for exactly that reason).
+  const physicalId = packCompositeId(
+    resourceType,
+    logicalId,
+    [
+      { name: 'restApiId', value: restApiId },
+      { name: 'resourceId', value: resourceId },
+      { name: 'httpMethod', value: httpMethod },
+    ],
+    // A reverse-replacement rollback creates from a STATE record, so the
+    // refusal downgrades to a warning — the same `context` this method
+    // already consults for its `AuthorizationType` guard.
+    {
+      // Issue #2176: the refusal QUOTES the offending segment value, on the
+      // thrown arm (durable) and the warn arm (terminal) alike, so the masker
+      // goes through unconditionally -- it is absent on the paths that have no
+      // context, where it degrades to identity.
+      maskSecrets: log.mask,
+      ...(context?.replayingState === true && {
+        onRefusal: (message: string) => log.warn(message),
+      }),
+    }
+  );
+  return {
+    restApiId,
+    resourceId,
+    httpMethod,
+    authorizationType,
+    authorizerId,
+    apiKeyRequired,
+    operationName,
+    methodRequestParameters,
+    requestModels,
+    requestValidatorId,
+    authorizationScopes,
+    physicalId,
+  };
+}
+
+/**
  * Create an API Gateway Method
  *
  * Creates a method on a resource and optionally sets up the integration
@@ -101,67 +191,20 @@ export async function createMethod(
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating API Gateway Method ${logicalId}`);
 
-  const restApiId = properties['RestApiId'] as string;
-  const resourceId = properties['ResourceId'] as string;
-  const httpMethod = properties['HttpMethod'] as string;
-  // The highest-value site of issue #1513: the default is NO AUTHORIZATION,
-  // so a null / mis-nested value used to silently publish a PUBLIC method.
-  const authorizationType = requireConfigString(
-    properties['AuthorizationType'],
-    'NONE',
-    'AWS::ApiGateway::Method AuthorizationType',
-    replayWarn(log, context)
-  );
-  const authorizerId = properties['AuthorizerId'] as string | undefined;
-  const apiKeyRequired = properties['ApiKeyRequired'] as boolean | undefined;
-  const operationName = properties['OperationName'] as string | undefined;
-  const methodRequestParameters = properties['RequestParameters'] as
-    | Record<string, boolean>
-    | undefined;
-  const requestModels = properties['RequestModels'] as Record<string, string> | undefined;
-  const requestValidatorId = properties['RequestValidatorId'] as string | undefined;
-  // Deduplicated: PutMethod stores a repeated scope twice, but the update
-  // path diffs scopes as a SET (see `updateMethod`), which is exact only
-  // while AWS holds no duplicate (go-to-k/cdkd#5408).
-  const declaredScopes = properties['AuthorizationScopes'] as string[] | undefined;
-  const authorizationScopes = declaredScopes ? [...new Set(declaredScopes)] : undefined;
-
-  if (!restApiId || !resourceId || !httpMethod) {
-    throw new ProvisioningError(
-      `RestApiId, ResourceId, and HttpMethod are required for API Gateway Method ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
-
-  // Refuse a `|` in any segment BEFORE `PutMethod` runs (issue #1672).
-  // `RestApiId` / `ResourceId` are AWS-generated and `HttpMethod` is a verb
-  // from a closed set, so no segment is realistically pipe-capable — this is
-  // uniform defense-in-depth. Computed here so the refusal cannot orphan a
-  // method AWS has already put (this method's own inner failure path already
-  // has to `DeleteMethod` for exactly that reason).
-  const physicalId = packCompositeId(
-    resourceType,
-    logicalId,
-    [
-      { name: 'restApiId', value: restApiId },
-      { name: 'resourceId', value: resourceId },
-      { name: 'httpMethod', value: httpMethod },
-    ],
-    // A reverse-replacement rollback creates from a STATE record, so the
-    // refusal downgrades to a warning — the same `context` this method
-    // already consults for its `AuthorizationType` guard.
-    {
-      // Issue #2176: the refusal QUOTES the offending segment value, on the
-      // thrown arm (durable) and the warn arm (terminal) alike, so the masker
-      // goes through unconditionally -- it is absent on the paths that have no
-      // context, where it degrades to identity.
-      maskSecrets: log.mask,
-      ...(context?.replayingState === true && {
-        onRefusal: (message: string) => log.warn(message),
-      }),
-    }
-  );
+  const {
+    restApiId,
+    resourceId,
+    httpMethod,
+    authorizationType,
+    authorizerId,
+    apiKeyRequired,
+    operationName,
+    methodRequestParameters,
+    requestModels,
+    requestValidatorId,
+    authorizationScopes,
+    physicalId,
+  } = createMethodPreflight(logicalId, resourceType, properties, log, context);
   // Issue #2177: the three ids are bag values (resolved `Ref`s and the
   // verb), each masked RAW before it joins a line, so a secret shorter than
   // the masker's substring floor is caught too.

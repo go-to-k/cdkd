@@ -50,13 +50,7 @@ import {
 } from '../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import { isInterruptedWaitError } from '../interrupt-watch.js';
-import {
-  planTagDiff,
-  refuseMalformedDesiredTags,
-  tagMapAsList,
-  tagPlanWarning,
-  type CfnTagEntry,
-} from '../tag-list.js';
+import { planTagDiff, tagMapAsList, tagPlanWarning, type CfnTagEntry } from '../tag-list.js';
 import type {
   CreateContext,
   ResourceProvider,
@@ -67,7 +61,13 @@ import type {
   ResourceImportResult,
   ResourceNotFound,
 } from '../../types/resource.js';
-import { CFN_MAP_KEYS, SDK_MAP_KEYS, isUserTagKey } from './agentcore-runtime/shared.js';
+import {
+  CFN_MAP_KEYS,
+  SDK_MAP_KEYS,
+  desiredRuntimeTags,
+  isUserTagKey,
+} from './agentcore-runtime/shared.js';
+import { createPreflight } from './agentcore-runtime/create-preflight.js';
 import { readCurrentState, importImpl } from './agentcore-runtime/read-state.js';
 import {
   keptIdempotentRuntimeNote,
@@ -78,46 +78,6 @@ import {
   type RuntimeWaitDeps,
 } from './agentcore-runtime/wait.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
-
-/** The accepted shape of the Runtime's top-level `Tags`, named by a refusal. */
-const RUNTIME_TAGS_WHAT =
-  'a map of tag keys to scalar values or a list of tags with a non-empty string Key and a scalar Value';
-
-/**
- * Refuse a malformed desired top-level `Tags` before any call
- * (go-to-k/cdkd#3994). `AWS::BedrockAgentCore::Runtime.Tags` is a key -> value
- * MAP (what CDK synthesizes); a hand-written `{Key, Value}[]` list is read
- * too. A reserved `aws:` key is refused as well: AWS rejects setting one, so
- * dropping it would deploy a template CloudFormation refuses.
- */
-function desiredRuntimeTags(
-  raw: unknown,
-  resourceType: string,
-  logicalId: string,
-  physicalId?: string
-): CfnTagEntry[] {
-  const tags = refuseMalformedDesiredTags(
-    tagMapAsList(raw),
-    resourceType,
-    logicalId,
-    physicalId,
-    'Tags',
-    RUNTIME_TAGS_WHAT
-  );
-  if (!tags.every((t) => isUserTagKey(t.Key))) {
-    throw markNonRetryable(
-      new ProvisioningError(
-        `${physicalId !== undefined ? 'desired ' : ''}Tags of ${resourceType} ${logicalId} ` +
-          `holds a reserved aws: key, which AWS does not let a user set — the resource was not ` +
-          `${physicalId !== undefined ? 'updated' : 'created'}`,
-        resourceType,
-        logicalId,
-        physicalId
-      )
-    );
-  }
-  return tags;
-}
 
 /**
  * Backoff between attempts of a post-create tag call (go-to-k/cdkd#2762); its
@@ -354,6 +314,16 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
     this.client = awsClients.bedrockAgentCoreControl;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
+  }
+
   /**
    * Create a BedrockAgentCore Runtime
    */
@@ -364,23 +334,13 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating BedrockAgentCore Runtime ${logicalId}`);
-
-    const agentRuntimeName = properties['AgentRuntimeName'] as string;
-    if (!agentRuntimeName) {
-      throw new ProvisioningError(
-        `AgentRuntimeName is required for ${logicalId}`,
-        resourceType,
-        logicalId
-      );
-    }
-
-    const roleArn = properties['RoleArn'] as string;
-    if (!roleArn) {
-      throw new ProvisioningError(`RoleArn is required for ${logicalId}`, resourceType, logicalId);
-    }
-
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-    const desiredTags = desiredRuntimeTags(properties['Tags'], resourceType, logicalId);
+    const { agentRuntimeName, roleArn, desiredTags } = createPreflight.call(
+      this,
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
     // The runtime id once CreateAgentRuntime has RETURNED: from then on a
     // failure leaves a runtime no state record holds.
     let createdRuntimeId: string | undefined;

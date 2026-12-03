@@ -42,6 +42,7 @@ import { recreateDestroyThenCreate } from '../../../src/deployment/deploy-engine
 import { replaceDeleteFirstAndRecreate } from '../../../src/deployment/deploy-engine/replacement/delete-first.js';
 import { replaceFallbackFor } from '../../../src/deployment/deploy-engine/update-in-place/replace-fallback.js';
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
+import { getCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -82,9 +83,18 @@ const ARMS: Record<
     resourceType: string;
     record: ResourceState;
     props: Record<string, unknown>;
+    /** The resolved-secret bag the arm binds for the replacement. */
+    secrets?: Map<string, string>;
   }) => Promise<unknown>
 > = {
-  '--recreate-via-sdk-provider': ({ provider, oldDeleteProvider, resourceType, record, props }) =>
+  '--recreate-via-sdk-provider': ({
+    provider,
+    oldDeleteProvider,
+    resourceType,
+    record,
+    props,
+    secrets = new Map(),
+  }) =>
     recreateDestroyThenCreate(engineFor(provider).engine as never, {
       currentResource: record,
       equalIdIsSameResource: true,
@@ -100,10 +110,17 @@ const ARMS: Record<
       resourceType,
       stackName: 'MyStack',
       updateReplacePolicy: undefined,
-      updateSecrets: new Map(),
+      updateSecrets: secrets,
       recreateViaCcApi: false,
     } as never),
-  'the delete-first arm': ({ provider, oldDeleteProvider, resourceType, record, props }) =>
+  'the delete-first arm': ({
+    provider,
+    oldDeleteProvider,
+    resourceType,
+    record,
+    props,
+    secrets = new Map(),
+  }) =>
     replaceDeleteFirstAndRecreate(
       { retainedOldOnReplacement: new Set() } as never,
       engineFor(provider).deps as never,
@@ -114,11 +131,17 @@ const ARMS: Record<
       oldDeleteProvider,
       provider,
       props,
-      new Map(),
+      secrets,
       undefined,
       'sdk'
     ),
-  'the update-not-supported fallback': ({ provider, resourceType, record, props }) => {
+  'the update-not-supported fallback': ({
+    provider,
+    resourceType,
+    record,
+    props,
+    secrets = new Map(),
+  }) => {
     const { engine } = engineFor(provider);
     return replaceFallbackFor(engine as never, {
       currentProps: record.properties,
@@ -134,7 +157,7 @@ const ARMS: Record<
       updateError: new Error('update not supported'),
       updateProvider: provider,
       updateReplacePolicy: undefined,
-      updateSecrets: new Map(),
+      updateSecrets: secrets,
     } as never);
   },
 };
@@ -165,15 +188,23 @@ describe('a destroy-then-create replacement refuses the create before the delete
       properties: c.recordProps ?? {},
       attributes: {},
     } as unknown as ResourceState;
-    await expect(
-      ARMS[c.arm]!({
-        provider,
-        oldDeleteProvider,
-        resourceType: c.resourceType,
-        record,
-        props: structuredClone(c.refused),
-      })
-    ).rejects.toThrow(c.says);
+    const error = await ARMS[c.arm]!({
+      provider,
+      oldDeleteProvider,
+      resourceType: c.resourceType,
+      record,
+      props: structuredClone(c.refused),
+      ...(c.secrets !== undefined && { secrets: c.secrets }),
+    }).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(c.says);
+    // A refusal over a resolved secret names paths only, never the value.
+    for (const value of c.secrets?.keys() ?? []) {
+      expect((error as Error).message).not.toContain(value);
+    }
     expect(oldDelete).not.toHaveBeenCalled();
     expect(deleteSpy).not.toHaveBeenCalled();
   });
@@ -181,7 +212,12 @@ describe('a destroy-then-create replacement refuses the create before the delete
   // The control: with a pre-flight that passes, each arm does reach the
   // delete, so a case above passing is the refusal's doing.
   it.each(Object.keys(ARMS))('%s: a template the pre-flight accepts reaches the delete', async (arm) => {
-    const refuseCreate = vi.fn();
+    // It runs in the create's resolved-secret scope (a custom resource's
+    // resolved-secret refusal reads that bag).
+    const scopes: unknown[] = [];
+    const refuseCreate = vi.fn(() => {
+      scopes.push(getCurrentResourceSecrets());
+    });
     const provider = {
       refuseCreate,
       create: vi.fn().mockRejectedValue(new Error('stop after the delete')),
@@ -194,14 +230,19 @@ describe('a destroy-then-create replacement refuses the create before the delete
       properties: {},
       attributes: {},
     } as unknown as ResourceState;
+    // A marker bag per arm: the pre-flight must see THIS arm's bag, not a
+    // fresh Map the arm built in its place.
+    const secrets = new Map<string, string>([[`marker-${arm}`, 'ref']]);
     await ARMS[arm]!({
       provider,
       oldDeleteProvider: provider,
       resourceType: 'AWS::SQS::Queue',
       record,
       props: {},
+      secrets,
     }).catch(() => undefined);
     expect(refuseCreate).toHaveBeenCalledTimes(1);
+    expect(scopes[0]).toBe(secrets);
     expect(oldDelete).toHaveBeenCalled();
   });
 

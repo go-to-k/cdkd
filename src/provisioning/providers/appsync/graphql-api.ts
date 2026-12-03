@@ -2,16 +2,12 @@ import {
   CreateGraphqlApiCommand,
   ListGraphqlApisCommand,
   DeleteGraphqlApiCommand,
-  type AuthenticationType,
-  type GraphQLApiType,
-  type GraphQLApiVisibility,
   type CreateGraphqlApiCommandInput,
   type CreateGraphqlApiCommandOutput,
 } from '@aws-sdk/client-appsync';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { definedAttributes } from '../../attribute-map.js';
@@ -30,8 +26,8 @@ import {
   graphqlApisCreatedByThisProcess,
   MAX_GRAPHQL_API_LIST_PAGES,
   MAX_REPORTED_ORPHAN_APIS,
-  type ShapeGuardOptions,
 } from './shared.js';
+import { graphqlApiCreatePreflight, wrapAppSyncCreateError } from './create-preflight.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
 // ─── AWS::AppSync::GraphQLApi ──────────────────────────────────────
@@ -44,19 +40,15 @@ export async function createGraphQLApi(
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating GraphQL API ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-
-  const name = properties['Name'] as string;
-  if (!name) {
-    throw new ProvisioningError(
-      `Name is required for GraphQLApi ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
-
-  const authenticationType = properties['AuthenticationType'] as AuthenticationType | undefined;
+  // The checks before the first call, and the input it sends: shared with
+  // `refuseCreate` (go-to-k/cdkd#7627).
+  const { input } = graphqlApiCreatePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   // Atomicity: `EnvironmentVariables` rides a SEPARATE API that can only run
   // after CreateGraphqlApi succeeds, so a failure there would throw before
@@ -66,56 +58,7 @@ export async function createGraphQLApi(
   // rollback pattern.
   let createdApiId: string | undefined;
 
-  // A rollback replay hands `create()` a cdkd STATE record, which the user
-  // cannot edit — so every pre-flight refusal below downgrades to a warning
-  // there (.claude/rules/providers.md). An ordinary template-path create
-  // keeps the refusal.
-  const shapeGuard: ShapeGuardOptions = {
-    logicalId,
-    ...(context?.replayingState === true
-      ? {
-          onUnusable: (message: string) =>
-            this.logger.warn(`${message} (state replay — proceeding without it)`),
-        }
-      : {}),
-  };
-
   try {
-    const input: CreateGraphqlApiCommandInput = {
-      name,
-      authenticationType: authenticationType ?? 'API_KEY',
-    };
-
-    if (properties['XrayEnabled'] !== undefined) {
-      input.xrayEnabled = properties['XrayEnabled'] as boolean;
-    }
-
-    if (properties['LogConfig']) {
-      const logConfig = properties['LogConfig'] as Record<string, unknown>;
-      input.logConfig = {
-        cloudWatchLogsRoleArn: logConfig['CloudWatchLogsRoleArn'] as string,
-        fieldLogLevel: logConfig['FieldLogLevel'] as 'NONE' | 'ERROR' | 'ALL',
-        excludeVerboseContent: logConfig['ExcludeVerboseContent'] as boolean | undefined,
-      };
-    }
-
-    // Tags
-    if (properties['Tags']) {
-      input.tags = Object.fromEntries(desiredTags.map((t) => [t.Key, t.Value]));
-    }
-
-    this.applyGraphQLApiConfig(input, properties, { logicalId, shapeGuard });
-
-    // Create-only members — no `UpdateGraphqlApi` counterpart exists,
-    // which is why both are replacement properties in
-    // `src/analyzer/replacement-rules.ts`.
-    if (properties['ApiType'] !== undefined) {
-      input.apiType = properties['ApiType'] as GraphQLApiType;
-    }
-    if (properties['Visibility'] !== undefined) {
-      input.visibility = properties['Visibility'] as GraphQLApiVisibility;
-    }
-
     // Issue #2080: after an earlier ambiguous attempt, name the API it may
     // have made before a second CreateGraphqlApi is sent. Detection only.
     const orphanWindow = createGraphqlApiLatch.take(logicalId);
@@ -223,18 +166,13 @@ export async function createGraphQLApi(
         );
       }
     }
-    const cause = error instanceof Error ? error : undefined;
-    const thrown = this.wrapCaughtError(
-      maskerOrIdentity(context?.maskSecrets),
+    const thrown = wrapAppSyncCreateError(
+      this,
+      context,
       error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create GraphQL API ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        )
+      'GraphQL API',
+      logicalId,
+      resourceType
     );
     // go-to-k/cdkd#4583: the rollback delete failed, so this API has no state
     // record; name it for the failed-CREATE journal.

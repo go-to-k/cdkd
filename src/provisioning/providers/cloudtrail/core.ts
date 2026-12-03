@@ -18,7 +18,7 @@ import {
 } from '../../../deployment/retryable-errors.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import { replayWarn, requireConfigArray } from '../../config-shape.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import {
@@ -71,14 +71,24 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-export async function create(
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the values the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old trail
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
   this: CloudTrailProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating CloudTrail Trail ${logicalId}`);
+): {
+  desiredTags: CfnTagEntry[];
+  s3BucketName: string;
+  advancedEventSelectors: Array<Record<string, unknown>> | undefined;
+  aggregationConfigurations: Array<Record<string, unknown>> | undefined;
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -90,6 +100,39 @@ export async function create(
       logicalId
     );
   }
+
+  // Issue #2762: a present-but-non-array value is refused before any call
+  // (a warning that leaves it unapplied on a state replay, which the template
+  // cannot fix).
+  const advancedEventSelectors =
+    properties['AdvancedEventSelectors'] == null
+      ? undefined
+      : requireConfigArray(
+          properties['AdvancedEventSelectors'],
+          'AWS::CloudTrail::Trail AdvancedEventSelectors',
+          replayWarn(this.logger, context)
+        );
+  const aggregationConfigurations =
+    properties['AggregationConfigurations'] == null
+      ? undefined
+      : requireConfigArray(
+          properties['AggregationConfigurations'],
+          'AWS::CloudTrail::Trail AggregationConfigurations',
+          replayWarn(this.logger, context)
+        );
+  return { desiredTags, s3BucketName, advancedEventSelectors, aggregationConfigurations };
+}
+
+export async function create(
+  this: CloudTrailProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating CloudTrail Trail ${logicalId}`);
+  const { desiredTags, s3BucketName, advancedEventSelectors, aggregationConfigurations } =
+    createPreflight.call(this, logicalId, resourceType, properties, context);
 
   const trailName = properties['TrailName'] as string | undefined;
   const s3KeyPrefix = emptyToUndefined(properties['S3KeyPrefix']);
@@ -118,25 +161,6 @@ export async function create(
   const recursiveLogging = trailBoolean(properties['RecursiveLogging']);
   const eventSelectors = properties['EventSelectors'] as EventSelector[] | undefined;
   const insightSelectors = properties['InsightSelectors'] as InsightSelector[] | undefined;
-  // Issue #2762: a present-but-non-array value is refused before any call
-  // (a warning that leaves it unapplied on a state replay, which the template
-  // cannot fix).
-  const advancedEventSelectors =
-    properties['AdvancedEventSelectors'] == null
-      ? undefined
-      : requireConfigArray(
-          properties['AdvancedEventSelectors'],
-          'AWS::CloudTrail::Trail AdvancedEventSelectors',
-          replayWarn(this.logger, context)
-        );
-  const aggregationConfigurations =
-    properties['AggregationConfigurations'] == null
-      ? undefined
-      : requireConfigArray(
-          properties['AggregationConfigurations'],
-          'AWS::CloudTrail::Trail AggregationConfigurations',
-          replayWarn(this.logger, context)
-        );
   // A replay that skipped one of them records the trail without it, since
   // the call never went out.
   const skippedOnReplay = [

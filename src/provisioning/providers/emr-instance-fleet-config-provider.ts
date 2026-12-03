@@ -24,7 +24,11 @@ import {
   addInstanceFleetLatch,
   fleetsCreatedByThisProcess,
 } from './emr-instance-fleet-config/shared.js';
-import { create, toInstanceFleetConfig } from './emr-instance-fleet-config/create.js';
+import {
+  create,
+  createPreflight,
+  toInstanceFleetConfig,
+} from './emr-instance-fleet-config/create.js';
 import { update } from './emr-instance-fleet-config/update.js';
 import { deleteImpl } from './emr-instance-fleet-config/delete.js';
 import { readCurrentState } from './emr-instance-fleet-config/read-state.js';
@@ -251,6 +255,16 @@ export class EMRInstanceFleetConfigProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): string {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   toInstanceFleetConfig(properties: Record<string, unknown>): InstanceFleetConfig {

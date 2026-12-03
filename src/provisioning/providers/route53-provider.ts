@@ -27,6 +27,7 @@ import {
   warnFailureText,
   getClient,
   create,
+  refuseCreate,
   update,
   deleteImpl,
   getAttribute,
@@ -176,6 +177,16 @@ export class Route53Provider implements ResourceProvider {
 
   getClient(): Route53Client {
     return getClient.call(this);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return refuseCreate.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

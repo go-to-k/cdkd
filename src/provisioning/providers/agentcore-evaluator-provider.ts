@@ -217,16 +217,23 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     this.client = awsClients.bedrockAgentCoreControl;
   }
 
-  /**
-   * Create a BedrockAgentCore Evaluator
-   */
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    this.logger.debug(`Creating BedrockAgentCore Evaluator ${logicalId}`);
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /** Every check `create()` makes on the bag before its first AWS call. */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; evaluatorName: string } {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -248,6 +255,25 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     if (properties['Level'] === undefined) {
       throw new ProvisioningError(`Level is required for ${logicalId}`, resourceType, logicalId);
     }
+    return { desiredTags, evaluatorName };
+  }
+
+  /**
+   * Create a BedrockAgentCore Evaluator
+   */
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    this.logger.debug(`Creating BedrockAgentCore Evaluator ${logicalId}`);
+    const { desiredTags, evaluatorName } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

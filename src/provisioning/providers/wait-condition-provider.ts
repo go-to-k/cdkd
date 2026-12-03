@@ -88,9 +88,32 @@ export class WaitConditionProvider implements ResourceProvider {
     if (properties['Handle'] === undefined || properties['Handle'] === null) {
       return { physicalId, attributes: { Data: '{}' } };
     }
-    const spec = this.readSpec(logicalId, properties);
+    const spec = this.createPreflight(logicalId, properties)!;
     const data = await this.waitForSignals(logicalId, spec);
     return { physicalId, attributes: { Data: JSON.stringify(data) } };
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    _resourceType: string,
+    properties: Record<string, unknown>
+  ): void {
+    this.createPreflight(logicalId, properties);
+  }
+
+  /**
+   * Every refusal `create()` makes before its first S3 read: the spec and the
+   * handle's kind. The CreationPolicy form (no Handle) waits on nothing here.
+   */
+  private createPreflight(
+    logicalId: string,
+    properties: Record<string, unknown>
+  ): WaitSpec | undefined {
+    if (properties['Handle'] === undefined || properties['Handle'] === null) return undefined;
+    const spec = this.readSpec(logicalId, properties);
+    this.signalKeyOf(logicalId, spec);
+    return spec;
   }
 
   /**
@@ -199,7 +222,8 @@ export class WaitConditionProvider implements ResourceProvider {
     return { handle, count, timeoutSeconds };
   }
 
-  private async waitForSignals(logicalId: string, spec: WaitSpec): Promise<Record<string, string>> {
+  /** The handle's signal key in the state bucket, refusing a handle cdkd cannot read. */
+  private signalKeyOf(logicalId: string, spec: WaitSpec): string {
     const verdict = classifyHandleUrl(spec.handle, this.signals.requireBucket());
     if (verdict.kind === 'legacy') {
       this.refuse(
@@ -217,6 +241,11 @@ export class WaitConditionProvider implements ResourceProvider {
           `Give the WaitConditionHandle a new logical id so cdkd issues one.`
       );
     }
+    return verdict.key;
+  }
+
+  private async waitForSignals(logicalId: string, spec: WaitSpec): Promise<Record<string, string>> {
+    const key = this.signalKeyOf(logicalId, spec);
 
     // A `--resource-timeout <TYPE>=<d>` below `Timeout` ends the row first; the
     // engine only abandons the call, so the poll stops there too.
@@ -236,7 +265,7 @@ export class WaitConditionProvider implements ResourceProvider {
         if (watch.isInterrupted()) throw watch.onInterrupted();
         let signals: WaitConditionSignal[] | undefined;
         try {
-          signals = await this.signals.readSignals(verdict.key, seen, maxVersions);
+          signals = await this.signals.readSignals(key, seen, maxVersions);
         } catch (error) {
           const name = error instanceof Error ? error.name : 'unknown error';
           if (!isTransientReadFailure(error)) {

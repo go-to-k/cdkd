@@ -91,6 +91,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
 /** [class method, companion module, companion function, declared parameter count] */
 const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['create', 'create-update', 'create', 4],
+  ['refuseCreate', 'create-update', 'createPreflight', 4],
   ['update', 'create-update', 'update', 6],
   ['revertFromChildJournal', 'create-update', 'revertFromChildJournal', 3],
   ['delete', 'delete', 'deleteImpl', 5],

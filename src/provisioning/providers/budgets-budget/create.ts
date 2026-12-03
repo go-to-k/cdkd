@@ -1,28 +1,32 @@
-import { CreateBudgetCommand } from '@aws-sdk/client-budgets';
+import { CreateBudgetCommand, type Budget } from '@aws-sdk/client-budgets';
 import type { BudgetsBudgetProvider } from '../budgets-budget-provider.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generatedNameFor } from '../../resource-name.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
-import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 
 /**
- * Create a budget via `CreateBudget` (a single call carries the budget,
- * its notifications with subscribers, and resource tags — no post-create
- * wiring to clean up on partial failure).
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old budget
+ * (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: BudgetsBudgetProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
+): {
+  mask: MaskerFn;
+  name: string;
+  lists: ReturnType<BudgetsBudgetProvider['readDesiredLists']>;
+  budget: Budget;
+} {
   // Issue #2178: `toSdkDate` quotes the offending `TimePeriod` value back at
   // the user, and `properties` arrives RESOLVED. Absent means unmasked, the
   // back-compatible default the SecretMaskingContext contract mandates.
   const mask = maskerOrIdentity(context?.maskSecrets);
-
-  this.logger.debug(`Creating budget ${logicalId}`);
 
   const rawBudget = (properties['Budget'] ?? {}) as Record<string, unknown>;
   const rawName = rawBudget['BudgetName'];
@@ -50,6 +54,40 @@ export async function create(
     undefined
   );
 
+  // The `Budget` mapping refuses a missing / malformed Budget and an
+  // unreadable `TimePeriod` before any call. A non-cdkd throw is wrapped the
+  // way `create()`'s catch wraps it.
+  let budget: Budget;
+  try {
+    budget = this.toSdkBudget(properties['Budget'], name, logicalId, resourceType, mask);
+  } catch (error) {
+    if (error instanceof ProvisioningError) throw error;
+    throw this.wrapBudgetError(mask, error, 'create', logicalId, resourceType, undefined);
+  }
+  return { mask, name, lists, budget };
+}
+
+/**
+ * Create a budget via `CreateBudget` (a single call carries the budget,
+ * its notifications with subscribers, and resource tags — no post-create
+ * wiring to clean up on partial failure).
+ */
+export async function create(
+  this: BudgetsBudgetProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating budget ${logicalId}`);
+  const { mask, name, lists, budget } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
+
   try {
     const accountId = await this.resolveAccountId();
     const notifications = this.toSdkNotificationsWithSubscribers(
@@ -63,7 +101,7 @@ export async function create(
     await this.getCreateClient().send(
       new CreateBudgetCommand({
         AccountId: accountId,
-        Budget: this.toSdkBudget(properties['Budget'], name, logicalId, resourceType, mask),
+        Budget: budget,
         ...(notifications.length > 0 && { NotificationsWithSubscribers: notifications }),
         ...(resourceTags.length > 0 && { ResourceTags: resourceTags }),
       })

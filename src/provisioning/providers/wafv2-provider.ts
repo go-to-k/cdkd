@@ -22,7 +22,7 @@ import type {
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import { withoutServerErrorRetries } from './ambiguous-create.js';
-import { create } from './wafv2/create.js';
+import { create, createPreflight } from './wafv2/create.js';
 import { update, applyTagDiff } from './wafv2/update.js';
 import { deleteImpl } from './wafv2/delete.js';
 import { readCurrentState, importImpl } from './wafv2/read-state.js';
@@ -101,6 +101,16 @@ export class WAFv2WebACLProvider implements ResourceProvider {
   getCreateClient(): WAFV2Client {
     this.getClient();
     return this.createClient as WAFV2Client;
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

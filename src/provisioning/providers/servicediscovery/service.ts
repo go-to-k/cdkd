@@ -53,6 +53,21 @@ import {
 
 // ─── AWS::ServiceDiscovery::Service ───────────────────────────────
 
+/**
+ * `createService`'s pre-flight: every check it makes on the bag before any
+ * AWS call, returning the tags it sends. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old service
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function serviceCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): Tag[] {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  return refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+}
+
 export async function createService(
   this: ServiceDiscoveryProvider,
   logicalId: string,
@@ -61,8 +76,7 @@ export async function createService(
   maskSecrets?: SecretMasker
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating service discovery service ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const tags = serviceCreatePreflight(logicalId, resourceType, properties);
   const client = this.getClient();
 
   // go-to-k/cdkd#5348: the name is optional, as in CloudFormation, which

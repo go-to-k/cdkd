@@ -12,20 +12,25 @@ import { deferReadiness } from '../../deferred-readiness.js';
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import { isPlainImportValue, VALUE_NOT_SHOWN } from '../../import-helpers.js';
 import { logicalIdShown } from '../../composite-id.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import { acquireIdempotencyToken, type IdempotencyToken } from '../idempotency-token.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { dnsValidationZones } from './shared.js';
 
-export async function create(
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the values it sends. It makes no call, so a destroy-then-create
+ * replacement runs it BEFORE deleting the old certificate (`refuseCreate`,
+ * go-to-k/cdkd#7627).
+ */
+export function createPreflight(
   this: ACMCertificateProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Requesting ACM certificate ${logicalId}`);
+  _context?: CreateContext
+): { tags: CfnTagEntry[]; domainName: string } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -37,6 +42,24 @@ export async function create(
       logicalId
     );
   }
+  return { tags, domainName };
+}
+
+export async function create(
+  this: ACMCertificateProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Requesting ACM certificate ${logicalId}`);
+  const { tags, domainName } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   const input: Record<string, unknown> = { DomainName: domainName };
   if (properties['ValidationMethod']) {

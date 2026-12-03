@@ -722,7 +722,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::Route53::HostedZone CreateHostedZone.Name',
-    { kind: 'cfn-refuses', evidence: 'Name is required for hosted zone', note: 'refused before any call; CloudFormation refuses it too (InvalidInputException, Invalid XML): "The content of element \'CreateHostedZoneRequest\' is not complete. One of \'{...:Name, ...:VPC, ...}\' is expected" (CloudFormation A/B 2026-11-30, us-east-1)' },
+    { kind: 'cfn-refuses', evidence: 'hostedZoneCreatePreflight.call(', note: 'refused before any call by the call-free pre-flight ("Name is required for hosted zone", `route53/create-preflight.ts`, go-to-k/cdkd#7627); CloudFormation refuses it too (InvalidInputException, Invalid XML): "The content of element \'CreateHostedZoneRequest\' is not complete. One of \'{...:Name, ...:VPC, ...}\' is expected" (CloudFormation A/B 2026-11-30, us-east-1)' },
   ],
   [
     'AWS::Route53::RecordSet ChangeResourceRecordSets.ChangeBatch',

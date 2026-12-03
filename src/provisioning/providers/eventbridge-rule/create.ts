@@ -24,6 +24,23 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 
 /**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it
+ * BEFORE deleting the old rule (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
+  this: EventBridgeRuleProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags> } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  return { desiredTags };
+}
+
+/**
  * Create an EventBridge rule
  */
 export async function create(
@@ -37,8 +54,7 @@ export async function create(
   // print it, so they go through the caller's masker (go-to-k/cdkd#4403).
   const mask = maskerOrIdentity(context?.maskSecrets);
   this.logger.debug(`Creating EventBridge rule ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { desiredTags } = createPreflight.call(this, logicalId, resourceType, properties, context);
 
   const ruleName =
     (properties['Name'] as string | undefined) ||

@@ -338,7 +338,10 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     return n;
   }
 
-  /** The `CreateGameServerGroup` request for a template bag; refuses a malformed one. */
+  /**
+   * The `CreateGameServerGroup` request for a template bag; refuses a
+   * malformed one. `create()`'s pre-flight: it makes no call.
+   */
   private createInput(
     properties: Record<string, unknown>,
     logicalId: string
@@ -399,6 +402,16 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     const tags = refuseMalformedDesiredTags(properties['Tags'], RESOURCE_TYPE, logicalId);
     if (tags.length > 0) input.Tags = tags.map((t) => ({ Key: t.Key, Value: t.Value }));
     return input;
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    _resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): void {
+    this.createInput(properties, logicalId);
   }
 
   async create(

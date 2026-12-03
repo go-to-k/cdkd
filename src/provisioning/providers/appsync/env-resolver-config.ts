@@ -397,39 +397,131 @@ export async function fetchS3LocationBody(
 }
 
 /**
- * Resolve an inline-or-S3 property pair to the inline SDK value.
+ * The Resolver's three inline-or-S3 pairs, in the order they are mapped.
+ * CFn's behavior for the *S3Location variants is to fetch the S3 object and
+ * pass its BODY as the inline member — there is no SDK member for the URL
+ * itself. The bag reads stay DIRECT here so each `properties['X']` read
+ * stays visible (and greppable).
+ */
+function resolverTemplatePairs(properties: Record<string, unknown>): ReadonlyArray<{
+  inline: unknown;
+  s3Location: unknown;
+  inlineKey: string;
+  s3Key: string;
+  member: 'requestMappingTemplate' | 'responseMappingTemplate' | 'code';
+}> {
+  return [
+    {
+      inline: properties['RequestMappingTemplate'],
+      s3Location: properties['RequestMappingTemplateS3Location'],
+      inlineKey: 'RequestMappingTemplate',
+      s3Key: 'RequestMappingTemplateS3Location',
+      member: 'requestMappingTemplate',
+    },
+    {
+      inline: properties['ResponseMappingTemplate'],
+      s3Location: properties['ResponseMappingTemplateS3Location'],
+      inlineKey: 'ResponseMappingTemplate',
+      s3Key: 'ResponseMappingTemplateS3Location',
+      member: 'responseMappingTemplate',
+    },
+    {
+      inline: properties['Code'],
+      s3Location: properties['CodeS3Location'],
+      inlineKey: 'Code',
+      s3Key: 'CodeS3Location',
+      member: 'code',
+    },
+  ];
+}
+
+/**
+ * The synchronous part of `applyResolverConfig`, from template pair `from`
+ * on: maps every member up to the next pair whose `*S3Location` is fetched,
+ * checks that pair's URL and returns its index, or returns -1 once the whole
+ * bag is mapped. `applyResolverConfig` fetches at each returned index and
+ * resumes after it; the Resolver create pre-flight calls it once on a
+ * scratch input, so every check `create()` makes before its first AWS call
+ * is this one function, never a copy (go-to-k/cdkd#7627).
  *
- * Precedence: the INLINE property wins when both are present, matching
+ * Pair precedence: the INLINE property wins when both are present, matching
  * the repo's established S3Location precedent (StepFunctions
  * `DefinitionString` over `DefinitionS3Location`, AppSync GraphQLSchema
  * `Definition` over `DefinitionS3Location`) — CFn treats the pair as
- * alternatives and CDK's bindings only ever emit one, so both-present is
- * a hand-authored template; it is honored inline-first with a loud
- * warning rather than refused.
+ * alternatives and CDK's bindings only ever emit one, so both-present is a
+ * hand-authored template; it is honored inline-first with a loud warning
+ * (through `warn`, which the pre-flight silences so `create()` warns once)
+ * rather than refused.
  */
-export async function resolveInlineOrS3Template(
+export function mapResolverConfigUntilFetch(
   this: AppSyncProvider,
-  inline: unknown,
-  s3Location: unknown,
-  inlineKey: string,
-  s3Key: string,
+  input: CreateResolverCommandInput | UpdateResolverCommandInput,
   resourceType: string,
   logicalId: string,
-  mask: MaskerFn = maskerOrIdentity(undefined)
-): Promise<string | undefined> {
-  if (inline !== undefined) {
-    if (s3Location !== undefined) {
-      this.logger.warn(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown> | undefined,
+  forUpdate: boolean,
+  from = 0,
+  warn: (message: string) => void = (message) => this.logger.warn(message)
+): number {
+  if (from === 0) {
+    const effectiveKind =
+      (properties['Kind'] as 'UNIT' | 'PIPELINE' | undefined) ??
+      (previousProperties?.['Kind'] as 'UNIT' | 'PIPELINE' | undefined) ??
+      'UNIT';
+
+    if ((!forUpdate || effectiveKind === 'UNIT') && properties['DataSourceName'] !== undefined) {
+      input.dataSourceName = properties['DataSourceName'] as string;
+    }
+    if (properties['Kind'] !== undefined) {
+      input.kind = properties['Kind'] as 'UNIT' | 'PIPELINE';
+    }
+    if (
+      (!forUpdate || effectiveKind === 'PIPELINE') &&
+      properties['PipelineConfig'] !== undefined
+    ) {
+      const pipelineConfig = properties['PipelineConfig'] as Record<string, unknown>;
+      input.pipelineConfig = {
+        functions: pipelineConfig['Functions'] as string[] | undefined,
+      };
+    }
+    if (properties['Runtime'] !== undefined) {
+      const runtime = properties['Runtime'] as Record<string, unknown>;
+      input.runtime = {
+        name: runtime['Name'] as 'APPSYNC_JS',
+        runtimeVersion: runtime['RuntimeVersion'] as string,
+      };
+    }
+  }
+
+  const pairs = resolverTemplatePairs(properties);
+  for (let i = from; i < pairs.length; i++) {
+    const { inline, s3Location, inlineKey, s3Key, member } = pairs[i]!;
+    if (inline === undefined && s3Location !== undefined) {
+      this.parseS3LocationUrl(s3Location, resourceType, logicalId, s3Key);
+      return i;
+    }
+    if (inline !== undefined && s3Location !== undefined) {
+      warn(
         `${resourceType} ${logicalId}: both ${inlineKey} and ${s3Key} are set — ` +
           `using the inline ${inlineKey} and ignoring ${s3Key} (CFn treats them as alternatives)`
       );
     }
-    return inline as string;
+    if (inline !== undefined) input[member] = inline as string;
   }
-  if (s3Location !== undefined) {
-    return this.fetchS3LocationBody(s3Location, resourceType, logicalId, s3Key, mask);
+
+  const caching = this.toSdkCachingConfig(properties['CachingConfig'], logicalId);
+  if (caching) input.cachingConfig = caching;
+  const sync = this.toSdkSyncConfig(properties['SyncConfig'], logicalId);
+  if (sync) input.syncConfig = sync;
+  if (properties['MaxBatchSize'] !== undefined) {
+    input.maxBatchSize = properties['MaxBatchSize'] as number;
   }
-  return undefined;
+  if (properties['MetricsConfig'] !== undefined) {
+    // Scalar enum (ENABLED / DISABLED), not a block.
+    input.metricsConfig = properties['MetricsConfig'] as ResolverLevelMetricsConfig;
+  }
+  return -1;
 }
 
 /**
@@ -473,76 +565,34 @@ export async function applyResolverConfig(
   forUpdate = false,
   mask: MaskerFn = maskerOrIdentity(undefined)
 ): Promise<void> {
-  const effectiveKind =
-    (properties['Kind'] as 'UNIT' | 'PIPELINE' | undefined) ??
-    (previousProperties?.['Kind'] as 'UNIT' | 'PIPELINE' | undefined) ??
-    'UNIT';
-
-  if ((!forUpdate || effectiveKind === 'UNIT') && properties['DataSourceName'] !== undefined) {
-    input.dataSourceName = properties['DataSourceName'] as string;
-  }
-  if (properties['Kind'] !== undefined) {
-    input.kind = properties['Kind'] as 'UNIT' | 'PIPELINE';
-  }
-  if ((!forUpdate || effectiveKind === 'PIPELINE') && properties['PipelineConfig'] !== undefined) {
-    const pipelineConfig = properties['PipelineConfig'] as Record<string, unknown>;
-    input.pipelineConfig = {
-      functions: pipelineConfig['Functions'] as string[] | undefined,
-    };
-  }
-  if (properties['Runtime'] !== undefined) {
-    const runtime = properties['Runtime'] as Record<string, unknown>;
-    input.runtime = {
-      name: runtime['Name'] as 'APPSYNC_JS',
-      runtimeVersion: runtime['RuntimeVersion'] as string,
-    };
-  }
-
-  // The three inline-or-S3 pairs. CFn's behavior for the *S3Location
-  // variants is to fetch the S3 object and pass its BODY as the inline
-  // member — there is no SDK member for the URL itself. The bag reads stay
-  // DIRECT at this call site (the helper takes values, not keys) so each
-  // `properties['X']` read stays visible (and greppable) here.
-  const requestTemplate = await this.resolveInlineOrS3Template(
-    properties['RequestMappingTemplate'],
-    properties['RequestMappingTemplateS3Location'],
-    'RequestMappingTemplate',
-    'RequestMappingTemplateS3Location',
+  const pairs = resolverTemplatePairs(properties);
+  let next = mapResolverConfigUntilFetch.call(
+    this,
+    input,
     resourceType,
     logicalId,
-    mask
+    properties,
+    previousProperties,
+    forUpdate
   );
-  if (requestTemplate !== undefined) input.requestMappingTemplate = requestTemplate;
-  const responseTemplate = await this.resolveInlineOrS3Template(
-    properties['ResponseMappingTemplate'],
-    properties['ResponseMappingTemplateS3Location'],
-    'ResponseMappingTemplate',
-    'ResponseMappingTemplateS3Location',
-    resourceType,
-    logicalId,
-    mask
-  );
-  if (responseTemplate !== undefined) input.responseMappingTemplate = responseTemplate;
-  const code = await this.resolveInlineOrS3Template(
-    properties['Code'],
-    properties['CodeS3Location'],
-    'Code',
-    'CodeS3Location',
-    resourceType,
-    logicalId,
-    mask
-  );
-  if (code !== undefined) input.code = code;
-
-  const caching = this.toSdkCachingConfig(properties['CachingConfig'], logicalId);
-  if (caching) input.cachingConfig = caching;
-  const sync = this.toSdkSyncConfig(properties['SyncConfig'], logicalId);
-  if (sync) input.syncConfig = sync;
-  if (properties['MaxBatchSize'] !== undefined) {
-    input.maxBatchSize = properties['MaxBatchSize'] as number;
-  }
-  if (properties['MetricsConfig'] !== undefined) {
-    // Scalar enum (ENABLED / DISABLED), not a block.
-    input.metricsConfig = properties['MetricsConfig'] as ResolverLevelMetricsConfig;
+  while (next >= 0) {
+    const { s3Location, s3Key, member } = pairs[next]!;
+    input[member] = await this.fetchS3LocationBody(
+      s3Location,
+      resourceType,
+      logicalId,
+      s3Key,
+      mask
+    );
+    next = mapResolverConfigUntilFetch.call(
+      this,
+      input,
+      resourceType,
+      logicalId,
+      properties,
+      previousProperties,
+      forUpdate,
+      next + 1
+    );
   }
 }

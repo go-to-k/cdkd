@@ -22,7 +22,12 @@ import { generatedNameFor } from '../resource-name.js';
 import { chunks, withApiLimit } from '../name-lookup.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { normalizeAwsTagsToCfn, resolveExplicitPhysicalId } from '../import-helpers.js';
-import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../tag-list.js';
+import {
+  planTagDiff,
+  tagPlanWarning,
+  refuseMalformedDesiredTags,
+  type CfnTagEntry,
+} from '../tag-list.js';
 import type {
   CreateContext,
   ResourceProvider,
@@ -180,6 +185,27 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
     this.cloudWatchClient = awsClients.cloudWatch;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): CfnTagEntry[] {
+    return this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /** Every check `create()` makes on the bag before any AWS call; makes no call. */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): CfnTagEntry[] {
+    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+    return refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  }
+
   /**
    * Create a CloudWatch alarm
    */
@@ -190,8 +216,7 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating CloudWatch alarm ${logicalId}`);
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-    const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    const desiredTags = this.createPreflight(logicalId, resourceType, properties, context);
 
     const alarmName =
       (properties['AlarmName'] as string | undefined) ||

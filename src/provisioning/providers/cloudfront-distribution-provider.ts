@@ -18,6 +18,7 @@ import type { CfnTagEntry } from '../tag-list.js';
 import {
   wrapCaughtError,
   create,
+  createPreflight,
   orphanSearchHint,
   update,
 } from './cloudfront-distribution/core.js';
@@ -77,6 +78,16 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
   constructor() {
     const awsClients = getAwsClients();
     this.cloudFrontClient = awsClients.cloudFront;
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): CfnTagEntry[] {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

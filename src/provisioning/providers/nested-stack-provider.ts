@@ -17,7 +17,12 @@ import {
   deriveChildStackName,
   synthesizeArn,
 } from './nested-stack/shared.js';
-import { create, update, revertFromChildJournal } from './nested-stack/create-update.js';
+import {
+  create,
+  createPreflight,
+  update,
+  revertFromChildJournal,
+} from './nested-stack/create-update.js';
 import { deleteImpl } from './nested-stack/delete.js';
 import { runChildDeploy } from './nested-stack/child-deploy.js';
 import {
@@ -169,6 +174,16 @@ export class NestedStackProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   update(

@@ -39,6 +39,7 @@ import {
   maskedApiKeyId,
   withApiKeyMasked,
 } from './shared.js';
+import { apiKeyCreatePreflight } from './create-preflight.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
 // ─── AWS::AppSync::ApiKey ──────────────────────────────────────────
@@ -52,14 +53,9 @@ export async function createApiKey(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating ApiKey ${logicalId}`);
 
-  const apiId = properties['ApiId'] as string;
-  if (!apiId) {
-    throw new ProvisioningError(
-      `ApiId is required for ApiKey ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
+  // The check before the first call: shared with `refuseCreate`
+  // (go-to-k/cdkd#7627).
+  const { apiId } = apiKeyCreatePreflight(logicalId, resourceType, properties, context);
 
   let apiKeyId: string;
   try {

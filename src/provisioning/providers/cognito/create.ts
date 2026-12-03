@@ -155,17 +155,19 @@ export function toSdkUserPoolPolicies(
 }
 
 /**
- * Create a Cognito User Pool
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call (the `MfaConfiguration` shape guard and the MFA combination check),
+ * and the values the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old pool
+ * (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: CognitoUserPoolProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating Cognito User Pool ${logicalId}`);
-
+): { poolName: string; mfaConfiguration: string } {
   const poolName =
     (properties['UserPoolName'] as string | undefined) ||
     generatedNameFor('AWS::Cognito::UserPool', logicalId);
@@ -185,8 +187,8 @@ export async function create(
   // treat as absent, unchanged from before) and refuses everything else.
   //
   // Wrapped the way `DynamoDBGlobalTableProvider`'s `BillingMode` guard is:
-  // the read sits OUTSIDE `create()`'s try, so an unwrapped throw would
-  // escape untyped into the deploy engine's retry loop. It stays outside so
+  // the read sits OUTSIDE `create()`'s try (in this pre-flight), so an
+  // unwrapped throw would escape untyped into the deploy engine's retry loop. It stays outside so
   // the refusal cannot be mis-reported as an AWS creation failure, and so it
   // runs before `CreateUserPool` — nothing to roll back.
   let mfaConfiguration: string;
@@ -195,7 +197,6 @@ export async function create(
       properties['MfaConfiguration'],
       replayWarn(this.logger, context)
     );
-    this.warnOnBlankMfaConfiguration(properties['MfaConfiguration']);
   } catch (error) {
     throw new ProvisioningError(
       describeAwsFailure(error).detail,
@@ -206,19 +207,45 @@ export async function create(
     );
   }
 
-  // The pre-flight (issues #1975 / #1977). It sits OUTSIDE the try below so a
-  // refusal cannot be re-wrapped as an AWS creation failure, and BEFORE
-  // `CreateUserPool` -- the create path's first AWS call of any kind -- so
-  // nothing is applied when it refuses. On CREATE the partial apply is
+  // The MFA combination pre-flight (issues #1975 / #1977). It sits OUTSIDE
+  // `create()`'s try so a refusal cannot be re-wrapped as an AWS creation
+  // failure, and BEFORE `CreateUserPool` -- the create path's first AWS call
+  // of any kind -- so nothing is applied when it refuses. On CREATE the partial apply is
   // already caught by the `createdUserPoolId` rollback, so what this buys
   // here is the cdkd-worded message and the saved round trip; the UPDATE
-  // twin below is where it is load-bearing.
+  // twin is where it is load-bearing.
   this.assertMfaCombinationApplicable(
     logicalId,
     resourceType,
     poolName,
     properties,
     mfaConfiguration
+  );
+  return { poolName, mfaConfiguration };
+}
+
+/**
+ * Create a Cognito User Pool
+ */
+export async function create(
+  this: CognitoUserPoolProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating Cognito User Pool ${logicalId}`);
+
+  // A pure warning, so it stays here rather than in the pre-flight; before it,
+  // so a combination refusal still prints it as before (it warns only on a
+  // blank string, which the shape guard accepts).
+  this.warnOnBlankMfaConfiguration(properties['MfaConfiguration']);
+  const { poolName, mfaConfiguration } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
   );
 
   // Tracks whether CreateUserPool succeeded this call, so the catch can roll

@@ -44,6 +44,11 @@ import {
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { REST_API_ID_ADDRESSED_TYPES, stageSinks } from './shared.js';
 import { keepModeOf } from './removal-restore.js';
+import { createAuthorizerPreflight } from './authorizer.js';
+import { createDeploymentPreflight, createResourcePreflight } from './resource-deployment.js';
+import { createStagePreflight } from './stage.js';
+import { createMethodPreflight } from './method.js';
+import { createRestApiPreflight } from './rest-api.js';
 
 /**
  * The client `CreateAuthorizer` and `CreateDeployment` go through: SDK
@@ -177,6 +182,46 @@ export async function create(
         resourceType,
         logicalId
       );
+  }
+}
+
+/**
+ * `create()`'s pre-flight, run before a destroy-then-create replacement's
+ * delete (go-to-k/cdkd#7627): each type's own pre-flight, the one its create
+ * runs; `AWS::ApiGateway::Account` refuses nothing before its call.
+ */
+export function refuseCreate(
+  this: ApiGatewayProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  switch (resourceType) {
+    case 'AWS::ApiGateway::Authorizer':
+      createAuthorizerPreflight(logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::ApiGateway::Resource':
+      createResourcePreflight(logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::ApiGateway::Deployment':
+      createDeploymentPreflight(logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::ApiGateway::Stage':
+      createStagePreflight(logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::ApiGateway::Method':
+      createMethodPreflight(
+        logicalId,
+        resourceType,
+        properties,
+        createMaskedLogSinks(this.logger, context?.maskSecrets),
+        context
+      );
+      return;
+    case 'AWS::ApiGateway::RestApi':
+      createRestApiPreflight(logicalId, resourceType, properties, context);
+      return;
   }
 }
 

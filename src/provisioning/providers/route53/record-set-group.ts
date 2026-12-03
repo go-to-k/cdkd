@@ -35,7 +35,6 @@ import {
   bareHostedZoneId,
   zoneReferenceChanged,
   recordedZoneForSwitch,
-  refuseCfnUnresolvableZoneName,
   withTemplateAliasConflicts,
 } from './shared.js';
 import {
@@ -57,6 +56,12 @@ import {
   isRecordNotFoundRefusal,
   groupSubject,
 } from './record-set-group-shape.js';
+import {
+  desiredGroup,
+  listedRecords,
+  recordSetGroupCreatePreflight,
+  refuseCfnGroupZoneShape,
+} from './create-preflight.js';
 
 // ─── AWS::Route53::RecordSetGroup ──────────────────────────────────
 //
@@ -73,107 +78,6 @@ import {
 // same shape (`generateResourceName`), and an imported group keeps
 // CloudFormation's own name (go-to-k/cdkd#6530). Neither segment can carry `|`.
 
-/** The usable entries of `RecordSets` (none when it is not a list). */
-function listedRecords(properties: Record<string, unknown>): Record<string, unknown>[] {
-  const parsed = groupRecordSets(properties);
-  return 'refusal' in parsed ? [] : parsed.records;
-}
-
-/**
- * The group shapes CloudFormation refuses (go-to-k/cdkd#6540, measured):
- * - a zone key on a `RecordSets` entry ("Encountered unsupported property
- *   HostedZoneName" / "... HostedZoneId");
- * - a group naming neither or both of `HostedZoneId` / `HostedZoneName`
- *   ("Exactly one of HostedZoneId and HostedZoneName must be specified");
- * - an empty or absent `RecordSets` ("Property RecordSets cannot be empty.");
- * - a group `HostedZoneName` other than the zone's exact spelling.
- * Template paths only; a state record warns.
- */
-function refuseCfnGroupZoneShape(
-  provider: Route53Provider,
-  properties: Record<string, unknown>,
-  records: Record<string, unknown>[],
-  logicalId: string,
-  resourceType: string,
-  physicalId: string | undefined,
-  stateBorne: boolean
-): void {
-  const refuse = (message: string) => {
-    if (stateBorne) provider.logger.warn(safeMsg`${message}. Proceeding for this state replay.`);
-    else throw groupRefusalError(message, logicalId, physicalId);
-  };
-  const index = records.findIndex(
-    (record) => record['HostedZoneName'] !== undefined || record['HostedZoneId'] !== undefined
-  );
-  if (index >= 0) {
-    refuse(
-      `Record set group ${logicalId}: RecordSets[${index}] declares a hosted zone, which ` +
-        `CloudFormation refuses as an unsupported property of a group's record; name the zone ` +
-        `on the group`
-    );
-  }
-  const zoneKeys = ['HostedZoneId', 'HostedZoneName'].filter((k) => properties[k] !== undefined);
-  if (zoneKeys.length !== 1) {
-    refuse(
-      `Record set group ${logicalId}: exactly one of HostedZoneId and HostedZoneName must be ` +
-        `specified (the group names ${zoneKeys.length === 0 ? 'neither' : 'both'})`
-    );
-  }
-  // Only an absent or empty list is "empty"; a malformed one keeps
-  // `desiredGroup`'s own message.
-  const listed = properties['RecordSets'];
-  if (listed === undefined || listed === null || (Array.isArray(listed) && listed.length === 0)) {
-    refuse(`Record set group ${logicalId}: RecordSets cannot be empty`);
-  }
-  refuseCfnUnresolvableZoneName(
-    provider,
-    properties['HostedZoneName'],
-    'Record set group',
-    logicalId,
-    resourceType,
-    physicalId,
-    stateBorne
-  );
-}
-
-/**
- * The group's records and zone properties from a DESIRED bag, refusing a
- * malformed list or a record cdkd cannot identify before any AWS call.
- */
-function desiredGroup(
-  properties: Record<string, unknown>,
-  logicalId: string,
-  physicalId: string | undefined
-): { records: Record<string, unknown>[]; zone: Record<string, unknown> } {
-  const parsed = groupRecordSets(properties);
-  if ('refusal' in parsed) {
-    throw groupRefusalError(
-      `Record set group ${logicalId}: ${parsed.refusal}`,
-      logicalId,
-      physicalId
-    );
-  }
-  for (const [index, record] of parsed.records.entries()) {
-    if (recordSetKey(record) === undefined) {
-      throw groupRefusalError(
-        `Record set group ${logicalId}: RecordSets[${index}] needs a plain string Name and Type ` +
-          `(and SetIdentifier, when set) to be written`,
-        logicalId,
-        physicalId
-      );
-    }
-  }
-  const zone = groupZoneProperties(properties, parsed.records);
-  if ('refusal' in zone) {
-    throw groupRefusalError(
-      `Record set group ${logicalId}: ${zone.refusal}`,
-      logicalId,
-      physicalId
-    );
-  }
-  return { records: parsed.records, zone: zone.zone };
-}
-
 export async function createRecordSetGroup(
   this: Route53Provider,
   logicalId: string,
@@ -184,17 +88,13 @@ export async function createRecordSetGroup(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(safeMsg`Creating Route 53 record set group ${logicalId}`);
 
-  // CloudFormation's own refusals first, then cdkd's shape checks.
-  refuseCfnGroupZoneShape(
+  const { records, zone } = recordSetGroupCreatePreflight.call(
     this,
-    properties,
-    listedRecords(properties),
     logicalId,
     resourceType,
-    undefined,
+    properties,
     replayingState
   );
-  const { records, zone } = desiredGroup(properties, logicalId, undefined);
   // Unambiguous, as CloudFormation: a split-horizon name is refused (#6540),
   // on a replay too (the stated exception: the alternative is guessing the
   // zone the records are written into).

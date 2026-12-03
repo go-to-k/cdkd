@@ -30,6 +30,21 @@ import {
   toSdkTargetParameters,
 } from './shared.js';
 
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it BEFORE
+ * deleting the old pipe (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
+  this: PipesPipeProvider,
+  logicalId: string,
+  _resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { tags: Record<string, string> } {
+  return { tags: desiredTagMap(properties['Tags'], logicalId) };
+}
+
 export async function create(
   this: PipesPipeProvider,
   logicalId: string,
@@ -42,7 +57,7 @@ export async function create(
   // stack-prefixed output keeps to that charset and `maxLength` caps it.
   const name =
     (properties['Name'] as string | undefined) ?? generatedNameFor('AWS::Pipes::Pipe', logicalId);
-  const tags = desiredTagMap(properties['Tags'], logicalId);
+  const { tags } = createPreflight.call(this, logicalId, resourceType, properties, context);
   this.logger.debug(mask(`Creating Pipe ${logicalId}: ${name}`));
 
   // go-to-k/cdkd#4606: the token a failed settle's mark carries, from

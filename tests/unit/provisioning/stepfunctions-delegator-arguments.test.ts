@@ -73,6 +73,8 @@ const KEPT_ON_CLASS = new Set([
   'getClient',
   'getS3Client',
   'create',
+  'refuseCreate',
+  'createPreflight',
   'wrapCaughtError',
   'delete',
   'canonicalizeDriftProperties',

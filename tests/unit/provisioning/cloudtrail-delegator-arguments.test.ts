@@ -78,6 +78,7 @@ const KEPT_ON_CLASS = new Set([
 /** [companion module, class method, moved function, parameter count]. */
 const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['core', 'create', 'create', 4],
+  ['core', 'refuseCreate', 'createPreflight', 4],
   ['core', 'wrapCaughtError', 'wrapCaughtError', 3],
   ['delete', 'delete', 'deleteImpl', 5],
   ['read-state', 'import', 'importImpl', 1],

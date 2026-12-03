@@ -22,13 +22,24 @@ import {
 } from '../../../utils/display-safe.js';
 import { recordWithPendingChildDeletes } from './shared.js';
 
-export async function create(
+/**
+ * `create()`'s pre-flight: every check it makes before it reads a file or
+ * deploys anything, and the reads the create then uses. It makes no call and
+ * reads no file, so a destroy-then-create replacement runs it BEFORE deleting
+ * the old child stack (`refuseCreate`, go-to-k/cdkd#7627). The template-tree
+ * check and the child template read stay in `create()`: both read files.
+ */
+export function createPreflight(
   this: NestedStackProvider,
   logicalId: string,
-  resourceType: string,
+  _resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
+  _context?: CreateContext
+): {
+  ctx: NestedStackProviderContext;
+  childTemplatePath: string;
+  childParameters: Record<string, string>;
+} {
   const ctx = this.requireContext();
   this.requireDeployContext(ctx, 'create');
 
@@ -45,6 +56,29 @@ export async function create(
       )
     );
   }
+  // `extractParameters` runs here, before create()'s file-reading tree check,
+  // on purpose: it is call-free and file-free, so `refuseCreate` mirrors it.
+  // `refuseMalformedNestedTemplateTree` / `readChildTemplate` stay in create()
+  // because they read files (the CLI's nested-template-preflight checks the
+  // tree up front).
+  const childParameters = this.extractParameters(properties);
+  return { ctx, childTemplatePath, childParameters };
+}
+
+export async function create(
+  this: NestedStackProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const { ctx, childTemplatePath, childParameters } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
   this.refuseMalformedNestedTemplateTree(ctx, logicalId, childTemplatePath);
 
   const { template: childTemplate, grandchildTemplates } = this.readChildTemplate(
@@ -53,7 +87,6 @@ export async function create(
   );
   const childStackName = this.deriveChildStackName(ctx.parentStackName, logicalId);
   const childRegion = ctx.parentRegion;
-  const childParameters = this.extractParameters(properties);
 
   const resourceCount = Object.keys(childTemplate.Resources ?? {}).length;
   this.logger.info(

@@ -633,8 +633,12 @@ throw the same message from `refuseCreate`, and `refuseCreate` must throw
 nothing else, once with the replacement's context and once with
 `replayingState` (the rollback reversal's), so `refuseCreate` passes its
 `context` on. Every arm calls it through `refuseCreateBeforeDelete`
-(`src/provisioning/refuse-create.ts`), which mutes its log lines: `create()`
-prints them. The fence sees AWS calls only, and its probes reach a value of
+(`src/provisioning/refuse-create.ts`), which mutes its log lines (`create()`
+prints them), inside the create's resolved-secret scope
+(`withCurrentResourceSecrets`), so a pre-flight that reads the bag (a custom
+resource's resolved-secret refusal) sees it. Every SDK provider implements it;
+the custom-resource provider, which the harness does not case, has its own
+parity test. The fence sees AWS calls only, and its probes reach a value of
 the right kind outside its range only when a bag carries one, so keep the
 pre-flight free of any other side effect (no cache, token or
 `reportCreatedResource`) and give a range refusal a driver case.

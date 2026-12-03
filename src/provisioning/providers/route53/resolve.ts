@@ -13,6 +13,7 @@ import {
   normalizeRecordName,
   zoneNameShown,
 } from './shared.js';
+import { templateHostedZoneId } from './create-preflight.js';
 
 // ─── RecordSet Helpers ────────────────────────────────────────────
 
@@ -54,12 +55,14 @@ export async function resolveHostedZoneId(
     remedy:
       "set HostedZoneId explicitly, or pass the '<zoneId>|<name>|<type>' composite via --resource",
   };
-  // Guard the TYPE, not just presence: an unresolved intrinsic
-  // (`Fn::ImportValue` / `Fn::GetAtt` / a Parameter `Ref`) is an OBJECT and
-  // therefore truthy, so an unguarded read stringifies it to
-  // `[object Object]` and sends that to AWS as a zone id.
-  const hostedZoneId = properties['HostedZoneId'];
-  if (typeof hostedZoneId === 'string' && hostedZoneId) return hostedZoneId;
+  const hostedZoneId = templateHostedZoneId(
+    properties,
+    logicalId,
+    resourceType,
+    physicalId,
+    subject.noun
+  );
+  if (hostedZoneId !== undefined) return hostedZoneId;
 
   // Declared out here because the terminal throw below is outside the
   // branch: a lookup that FAILED must surface its cause rather than the
@@ -222,29 +225,28 @@ export async function resolveHostedZoneId(
     }
   }
 
-  // Three ways to land here, and they are NOT the same failure. The middle
-  // arm exists because reaching this line with a name in hand is possible
-  // (the listing was INCONCLUSIVE — a truncated page that never showed a
-  // later name, or a template spelling carrying a backslash escape we will
-  // not position against AWS's ordering), and reporting that as "specify a
-  // zone" names neither the cause nor a remedy for a user who did specify
-  // one.
+  // Two ways to land here, and they are NOT the same failure; both hold a
+  // non-empty HostedZoneName (`templateHostedZoneId` above already threw
+  // "Either HostedZoneId or HostedZoneName is required" for neither). The
+  // second exists because the listing can be INCONCLUSIVE — a truncated page
+  // that never showed a later name, or a template spelling carrying a
+  // backslash escape we will not position against AWS's ordering — and
+  // reporting that as "specify a zone" names neither the cause nor a remedy
+  // for a user who did specify one.
   // The first arm reaches a THROWN message that `extractDeploymentEventError`
   // persists, so it shows `lookupErrorShown` (AWS's class, not its text, for
   // an AWS-authored failure; go-to-k/cdkd#2319) and is stamped below. Its
-  // truthiness stays keyed on `lookupErrorMessage`. The middle arm ends in
+  // truthiness stays keyed on `lookupErrorMessage`. The second arm ends in
   // `subject.remedy`, a `--resource` fragment, so it shows the logical id
   // and the zone name only when plain (go-to-k/cdkd#4226).
   const unresolved = new ProvisioningError(
     lookupErrorMessage
       ? `Could not resolve HostedZoneName "${String(hostedZoneName)}" for ${subject.noun} ` +
           `${logicalId}: ${lookupErrorShown}`
-      : typeof hostedZoneName === 'string' && hostedZoneName
-        ? `Could not determine whether HostedZoneName ${zoneNameShown(hostedZoneName)} exists for ` +
-          `${subject.noun} ${logicalIdShown(logicalId)} — the hosted-zone listing ended before the name ` +
-          `could be resolved either way, so cdkd will not assume it is absent. ` +
-          `${subject.remedy}.`
-        : `Either HostedZoneId or HostedZoneName is required for ${subject.noun} ${logicalId}`,
+      : `Could not determine whether HostedZoneName ${zoneNameShown(String(hostedZoneName))} ` +
+          `exists for ${subject.noun} ${logicalIdShown(logicalId)} — the hosted-zone listing ended ` +
+          `before the name could be resolved either way, so cdkd will not assume it is absent. ` +
+          `${subject.remedy}.`,
     resourceType,
     logicalId,
     physicalId,

@@ -14,7 +14,11 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { stringifyValue } from '../../../utils/stringify.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
-import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
+import type {
+  CreateContext,
+  ResourceCreateResult,
+  ResourceUpdateResult,
+} from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { injectiveKey } from '../../../state/record-keys.js';
@@ -31,6 +35,31 @@ import { AUTHORIZER_KEPT_ON_REMOVAL, withKeptRemovals, type KeepMode } from './r
 // ─── AWS::ApiGateway::Authorizer ────────────────────────────────────
 
 /**
+ * `createAuthorizer()`'s pre-flight: every check it makes on the bag before
+ * any AWS call. It makes no call, so a destroy-then-create replacement runs
+ * it BEFORE deleting the old authorizer (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createAuthorizerPreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { restApiId: string; name: string; type: string } {
+  const restApiId = properties['RestApiId'] as string;
+  const name = properties['Name'] as string;
+  const type = properties['Type'] as string;
+
+  if (!restApiId || !name || !type) {
+    throw new ProvisioningError(
+      `RestApiId, Name, and Type are required for API Gateway Authorizer ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { restApiId, name, type };
+}
+
+/**
  * Create an API Gateway Authorizer
  *
  * Physical ID is the authorizer ID (not composite), so that Ref resolves
@@ -45,17 +74,7 @@ export async function createAuthorizer(
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating API Gateway Authorizer ${logicalId}`);
 
-  const restApiId = properties['RestApiId'] as string;
-  const name = properties['Name'] as string;
-  const type = properties['Type'] as string;
-
-  if (!restApiId || !name || !type) {
-    throw new ProvisioningError(
-      `RestApiId, Name, and Type are required for API Gateway Authorizer ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
+  const { restApiId, name, type } = createAuthorizerPreflight(logicalId, resourceType, properties);
 
   try {
     const providerArns = properties['ProviderARNs'] as string[] | undefined;

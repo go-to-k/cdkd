@@ -85,6 +85,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['convert', 'unwrapQuantityAtPath', 'unwrapQuantityAtPath', 2],
   ['convert', 'wrapWithQuantity', 'wrapWithQuantity', 1],
   ['core', 'create', 'create', 4],
+  ['core', 'refuseCreate', 'createPreflight', 4],
   ['core', 'orphanSearchHint', 'orphanSearchHint', 2],
   ['core', 'update', 'update', 6],
   ['core', 'wrapCaughtError', 'wrapCaughtError', 3],

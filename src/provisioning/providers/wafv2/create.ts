@@ -21,7 +21,7 @@ import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { replayWarn, requireConfigString } from '../../config-shape.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generatedNameFor } from '../../resource-name.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import {
   customResponseBodiesForWire,
@@ -31,16 +31,18 @@ import {
 } from './shared.js';
 
 /**
- * Create a WAFv2 WebACL
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the values the create then sends. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old WebACL
+ * (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: WAFv2WebACLProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating WAFv2 WebACL ${logicalId}`);
+): { desiredTags: CfnTagEntry[]; name: string; scope: Scope } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -56,6 +58,27 @@ export async function create(
     'AWS::WAFv2::WebACL Scope',
     replayWarn(this.logger, context)
   ) as Scope;
+  return { desiredTags, name, scope };
+}
+
+/**
+ * Create a WAFv2 WebACL
+ */
+export async function create(
+  this: WAFv2WebACLProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating WAFv2 WebACL ${logicalId}`);
+  const { desiredTags, name, scope } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   try {
     // Build tags

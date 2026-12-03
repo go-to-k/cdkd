@@ -24,17 +24,18 @@ import {
 } from './shared.js';
 
 /**
- * Create a CodeCommit Repository
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old repository
+ * (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating CodeCommit Repository ${logicalId}`);
-
+  _context?: CreateContext
+): { repositoryName: string; lists: ReturnType<CodeCommitRepositoryProvider['readDesiredLists']> } {
   // `RepositoryName` is required by the CFn schema, but generate a
   // defensive default for hand-written templates that omit it.
   // CodeCommit allows [A-Za-z0-9._-]{1,100}.
@@ -49,6 +50,28 @@ export async function create(
     resourceType,
     { Triggers: properties['Triggers'], Tags: properties['Tags'] },
     undefined
+  );
+  return { repositoryName, lists };
+}
+
+/**
+ * Create a CodeCommit Repository
+ */
+export async function create(
+  this: CodeCommitRepositoryProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating CodeCommit Repository ${logicalId}`);
+
+  const { repositoryName, lists } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
   );
 
   // go-to-k/cdkd#4583: the created repository's name while it is left live

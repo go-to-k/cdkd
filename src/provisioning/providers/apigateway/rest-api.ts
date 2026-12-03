@@ -31,6 +31,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type {
+  CreateContext,
   ResourceCreateResult,
   ResourceImportInput,
   ResourceImportResult,
@@ -430,6 +431,32 @@ async function restApiArn(this: ApiGatewayProvider, restApiId: string): Promise<
 }
 
 /**
+ * `createRestApi()`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * BEFORE deleting the old REST API (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createRestApiPreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+) {
+  const name = typeof properties['Name'] === 'string' ? properties['Name'] : undefined;
+  const cloneFrom =
+    typeof properties['CloneFrom'] === 'string' ? properties['CloneFrom'] : undefined;
+  const hasBody = declaresBody(properties);
+  if (!name && (!hasBody || cloneFrom)) {
+    throw new ProvisioningError(
+      `Name is required for API Gateway RestApi ${logicalId} unless Body or BodyS3Location defines the API`,
+      resourceType,
+      logicalId
+    );
+  }
+  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  return { name, cloneFrom, tags };
+}
+
+/**
  * Create an API Gateway REST API.
  *
  * Without a body (or with `CloneFrom`) one `CreateRestApi` carries every
@@ -454,18 +481,7 @@ export async function createRestApi(
   log: MaskedLogSinks
 ): Promise<ResourceCreateResult> {
   log.debug(safeMsg`Creating API Gateway RestApi ${logicalId}`);
-  const name = typeof properties['Name'] === 'string' ? properties['Name'] : undefined;
-  const cloneFrom =
-    typeof properties['CloneFrom'] === 'string' ? properties['CloneFrom'] : undefined;
-  const hasBody = declaresBody(properties);
-  if (!name && (!hasBody || cloneFrom)) {
-    throw new ProvisioningError(
-      `Name is required for API Gateway RestApi ${logicalId} unless Body or BodyS3Location defines the API`,
-      resourceType,
-      logicalId
-    );
-  }
-  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { name, cloneFrom, tags } = createRestApiPreflight(logicalId, resourceType, properties);
 
   let restApiId: string | undefined;
   try {

@@ -34,6 +34,43 @@ import {
   markNotGoneOnNotFoundClass,
 } from './shared.js';
 
+/**
+ * The three namespace creates' pre-flight: every check they make on the bag
+ * before any AWS call (Tags, Name, and a private namespace's Vpc), and the
+ * values they send. It makes no call, so a destroy-then-create replacement
+ * runs it BEFORE deleting the old namespace (`refuseCreate`,
+ * go-to-k/cdkd#7627).
+ */
+export function namespaceCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): { tags: Tag[]; name: string; vpc: string } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  // The bare type name the messages quote (`PrivateDnsNamespace`, ...).
+  const kind = resourceType.slice(resourceType.lastIndexOf(':') + 1);
+
+  const name = properties['Name'] as string;
+  const vpc = properties['Vpc'] as string;
+
+  if (!name) {
+    throw new ProvisioningError(
+      `Name is required for ${kind} ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+  if (resourceType === 'AWS::ServiceDiscovery::PrivateDnsNamespace' && !vpc) {
+    throw new ProvisioningError(
+      `Vpc is required for ${kind} ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { tags, name, vpc };
+}
+
 // ─── AWS::ServiceDiscovery::PrivateDnsNamespace ───────────────────
 
 export async function createNamespace(
@@ -44,28 +81,10 @@ export async function createNamespace(
   maskSecrets?: SecretMasker
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating private DNS namespace ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { tags, name, vpc } = namespaceCreatePreflight(logicalId, resourceType, properties);
   const client = this.getClient();
 
-  const name = properties['Name'] as string;
-  const vpc = properties['Vpc'] as string;
   const description = properties['Description'] as string | undefined;
-
-  if (!name) {
-    throw new ProvisioningError(
-      `Name is required for PrivateDnsNamespace ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
-  if (!vpc) {
-    throw new ProvisioningError(
-      `Vpc is required for PrivateDnsNamespace ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
 
   // CFn `Properties.DnsProperties.SOA.TTL` is mutable. Pass it through to
   // CreatePrivateDnsNamespace so a templated TTL is actually applied
@@ -338,20 +357,10 @@ export async function createHttpNamespace(
   maskSecrets?: SecretMasker
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating HTTP namespace ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { tags, name } = namespaceCreatePreflight(logicalId, resourceType, properties);
   const client = this.getClient();
 
-  const name = properties['Name'] as string;
   const description = properties['Description'] as string | undefined;
-
-  if (!name) {
-    throw new ProvisioningError(
-      `Name is required for HttpNamespace ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
 
   // go-to-k/cdkd#4583: set once the create operation has SUCCEEDED; a failure
   // after it (the ARN lookup) leaves this namespace with no state record.
@@ -502,20 +511,10 @@ export async function createPublicDnsNamespace(
   maskSecrets?: SecretMasker
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating public DNS namespace ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { tags, name } = namespaceCreatePreflight(logicalId, resourceType, properties);
   const client = this.getClient();
 
-  const name = properties['Name'] as string;
   const description = properties['Description'] as string | undefined;
-
-  if (!name) {
-    throw new ProvisioningError(
-      `Name is required for PublicDnsNamespace ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
 
   // Same mutable nested field as PrivateDnsNamespace:
   // `Properties.DnsProperties.SOA.TTL` — pass it through so a templated

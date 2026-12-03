@@ -33,7 +33,7 @@ import {
   pollOperation,
   buildNamespaceArn,
 } from './servicediscovery/core.js';
-import { create, update, deleteImpl } from './servicediscovery/dispatch.js';
+import { create, refuseCreate, update, deleteImpl } from './servicediscovery/dispatch.js';
 import {
   createNamespace,
   updateNamespace,
@@ -182,6 +182,16 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
     build: (maskedText: string) => ProvisioningError
   ): ProvisioningError {
     return wrapCaughtError.call(this, mask, error, build);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return refuseCreate.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

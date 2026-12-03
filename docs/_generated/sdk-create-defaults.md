@@ -140,7 +140,7 @@ can say what CloudFormation sends).
 | AWS::RDS::DBInstance | `RestoreDBInstanceToPointInTime.TargetDBInstanceIdentifier` | (none) | derived | the create's generated name when the template names none |
 | AWS::RDS::DBSubnetGroup | `CreateDBSubnetGroup.DBSubnetGroupName` | DBSubnetGroupName | derived | a generated physical name when the template names none |
 | AWS::Route53::HostedZone | `CreateHostedZone.CallerReference` | (none) | derived | an idempotency token |
-| AWS::Route53::HostedZone | `CreateHostedZone.Name` | Name | cfn-refuses | refused before any call; CloudFormation refuses it too (InvalidInputException, Invalid XML): "The content of element 'CreateHostedZoneRequest' is not complete. One of '{...:Name, ...:VPC, ...}' is expected" (CloudFormation A/B 2026-11-30, us-east-1) |
+| AWS::Route53::HostedZone | `CreateHostedZone.Name` | Name | cfn-refuses | refused before any call by the call-free pre-flight ("Name is required for hosted zone", `route53/create-preflight.ts`, go-to-k/cdkd#7627); CloudFormation refuses it too (InvalidInputException, Invalid XML): "The content of element 'CreateHostedZoneRequest' is not complete. One of '{...:Name, ...:VPC, ...}' is expected" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::Route53::RecordSet | `ChangeResourceRecordSets.ChangeBatch` | (none) | derived | built from the CFn-required Name and Type |
 | AWS::Route53::RecordSet | `ChangeResourceRecordSets.HostedZoneId` | HostedZoneId | cfn-required | CFn requires HostedZoneId or HostedZoneName |
 | AWS::Route53::RecordSetGroup | `ChangeResourceRecordSets.ChangeBatch` | (none) | derived | built from each RecordSets entry |

@@ -49,6 +49,7 @@ import {
 } from './emr-cluster/core.js';
 import {
   create,
+  createPreflight,
   toJobFlowInstancesConfig,
   toInstanceGroupConfig,
   toInstanceFleetConfig,
@@ -272,6 +273,16 @@ export class EMRClusterProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   toJobFlowInstancesConfig(

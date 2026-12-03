@@ -258,9 +258,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
   }
 
   /**
-   * The `Attributes` booleans the template declares. Refuses, non-retryable,
-   * a block that is not an object, an unknown member, a member that is not a
-   * boolean, and (on create) a missing `InboundCalls` / `OutboundCalls`.
+   * The `Attributes` booleans the template declares. Refuses, non-retryable, a non-object block,
+   * an unknown or non-boolean member, and (on create) a missing InboundCalls / OutboundCalls.
    */
   private desiredAttributes(
     properties: Record<string, unknown>,
@@ -294,13 +293,21 @@ export class ConnectInstanceProvider implements ResourceProvider {
     return read.values;
   }
 
-  async create(
+  /** `create()`'s pre-flight (`createPreflight`), run before a replacement's delete (#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    const mask = maskerOrIdentity(context?.maskSecrets);
+    _context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties);
+  }
+
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>
+  ) {
     const identityType = properties['IdentityManagementType'];
     if (typeof identityType !== 'string' || identityType === '') {
       throw markNonRetryable(
@@ -325,10 +332,20 @@ export class ConnectInstanceProvider implements ResourceProvider {
       input.DirectoryId = properties['DirectoryId'];
     }
     if (tags.length > 0) input.Tags = Object.fromEntries(tags.map((t) => [t.Key, t.Value]));
+    return { input, alias, attributes };
+  }
 
-    // Memoised per logical id for the deploy, so the engine's own retry of a
-    // create whose response was lost resends the SAME token and is handed the
-    // same instance back, instead of minting a second one.
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const mask = maskerOrIdentity(context?.maskSecrets);
+    const { input, alias, attributes } = this.createPreflight(logicalId, resourceType, properties);
+
+    // Memoised per logical id, so the engine's retry of a create whose response
+    // was lost resends the SAME token and gets the same instance back.
     const createToken = acquireIdempotencyToken({ scope: 'CreateInstance', logicalId });
     input.ClientToken = createToken.value;
 
