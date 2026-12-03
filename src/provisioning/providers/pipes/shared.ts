@@ -102,21 +102,29 @@ export const PIPE_CLEANUP_MAX_WAIT_MS = 60_000;
 export const PIPE_ROLE_PROPAGATION_RECREATES = 2;
 
 /**
- * The start of the `StateReason` Pipes reports when a pipe's create-time check
- * finds its role unable to call a source or target action (go-to-k/cdkd#7652),
- * measured as "Input parameter is invalid from the request due to : The
- * provided customer role does not have permissions to call ReceiveMessage on
- * SQS" (and `DeleteMessage` on SQS). Right after the role's policy is written,
- * that is IAM propagation, not a missing grant.
+ * The phrases in the `StateReason` Pipes reports when its create-time check
+ * finds the pipe's role unable to use its source (go-to-k/cdkd#7652). Each was
+ * measured against a role lacking the grant (us-east-1):
+ * - SQS: "Input parameter is invalid from the request due to : The provided
+ *   customer role does not have permissions to call ReceiveMessage on SQS"
+ *   (`DeleteMessage` too).
+ * - Kinesis and DynamoDB streams: "... Cannot access stream <arn>. Please
+ *   ensure the customer role can perform actions on source stream".
+ * Other sources (MQ, MSK, self-managed Kafka) and enrichment / target checks
+ * were not measured, so their wording is not matched and fails as before.
+ * Right after the role's policy is written, any of these is IAM propagation,
+ * not a missing grant.
  */
-export const PIPE_ROLE_PERMISSION_REASON =
-  'The provided customer role does not have permissions to call';
+export const PIPE_ROLE_PERMISSION_REASONS: readonly string[] = [
+  'The provided customer role does not have permissions to call',
+  'Please ensure the customer role can perform actions on source stream',
+];
 
 const rolePermissionCreateFailures = new WeakSet<object>();
 
-/** Whether a pipe's `StateReason` is {@link PIPE_ROLE_PERMISSION_REASON}'s. */
+/** Whether a pipe's `StateReason` carries one of {@link PIPE_ROLE_PERMISSION_REASONS}. */
 export function isRolePermissionReason(reason: string | undefined): boolean {
-  return reason?.includes(PIPE_ROLE_PERMISSION_REASON) === true;
+  return reason !== undefined && PIPE_ROLE_PERMISSION_REASONS.some((p) => reason.includes(p));
 }
 
 /** Mark the settle's `CREATE_FAILED` error for {@link isRolePermissionCreateFailure}. */
@@ -126,7 +134,7 @@ export function markRolePermissionCreateFailure(error: Error): void {
 
 /**
  * Whether `error` is `waitForSettled`'s `CREATE_FAILED` failure whose
- * `StateReason` is {@link PIPE_ROLE_PERMISSION_REASON}: the one settle failure
+ * `StateReason` is a {@link PIPE_ROLE_PERMISSION_REASONS} one: the one settle failure
  * `create()` answers by deleting and re-creating the pipe.
  */
 export function isRolePermissionCreateFailure(error: unknown): boolean {

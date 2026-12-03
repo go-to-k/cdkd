@@ -164,7 +164,14 @@ export async function create(
         // CreatePipe (the pipe is gone and retracted, so nothing is left).
         const watch = startInterruptWatch(`Pipe ${logicalId} re-create`);
         try {
-          if (watch.isInterrupted()) throw watch.onInterrupted();
+          if (watch.isInterrupted()) {
+            // Keep what ended the attempt: the failure, its note on the deleted
+            // pipe, and AWS's reason on its cause chain.
+            const interrupted = watch.onInterrupted();
+            interrupted.message += ` before re-creating the pipe, after: ${thrown.message}`;
+            interrupted.cause = thrown;
+            throw interrupted;
+          }
         } finally {
           watch.dispose();
         }

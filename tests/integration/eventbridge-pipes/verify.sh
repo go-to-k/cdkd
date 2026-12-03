@@ -52,6 +52,22 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 # The late-grant phase's stack (go-to-k/cdkd#7652).
 LSTACK="CdkdEventbridgePipesLateGrant"
 LSTATE_KEY="cdkd/${LSTACK}/${REGION}/state.json"
+LPIPE="${LSTACK}-pipe"
+LROLE="${LSTACK}-pipe-role"
+LGRANT="cdkd-7652-late-grant"
+
+# The late-grant role carries an inline policy cdkd never wrote: remove it
+# (and, after a failed run, the role itself) so nothing outlives the fixture.
+cleanup_late_role() {
+  local pol
+  aws iam delete-role-policy --role-name "${LROLE}" --policy-name "${LGRANT}" >/dev/null 2>&1 || true
+  if pol=$(aws iam list-role-policies --role-name "${LROLE}" --query 'PolicyNames' --output text 2>/dev/null); then
+    for p in ${pol}; do
+      [ "${p}" = "None" ] || aws iam delete-role-policy --role-name "${LROLE}" --policy-name "${p}" >/dev/null 2>&1 || true
+    done
+  fi
+  aws iam delete-role --role-name "${LROLE}" >/dev/null 2>&1 || true
+}
 
 cleanup_stack() { # usage: cleanup_stack <stack> <state key> [extra pipe names...]
   local stack="$1" key="$2" q qurl tarn p
@@ -78,7 +94,8 @@ cleanup_stack() { # usage: cleanup_stack <stack> <state key> [extra pipe names..
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  cleanup_stack "${LSTACK}" "${LSTATE_KEY}" "${LSTACK}-delay"
+  cleanup_stack "${LSTACK}" "${LSTATE_KEY}"
+  cleanup_late_role
   cleanup_stack "${STACK}" "${STATE_KEY}"
   set -eu
 }
@@ -92,7 +109,16 @@ trap '(exit 143); cleanup; exit 143' TERM
 echo "==> Pre-run cleanup"; cleanup
 
 echo "==> Deploy (base: BatchSize 1)"
-env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+BASE_LOG="$(mktemp)"
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  | tee "${BASE_LOG}"
+# go-to-k/cdkd#7652: the pipe refers only to its role, so it ran beside the
+# role's DefaultPolicy (DAG: 2 levels: role/queues/topic, then policy + pipe)
+# and could be created before its grant. The implicit edge puts it after the
+# policy: role/queues/topic, policy, pipe.
+grep -q "(DAG: 3 levels" "${BASE_LOG}" \
+  || { echo "FAIL: the base deploy's DAG is not 3 levels: the pipe is not ordered after its role's policy (go-to-k/cdkd#7652): $(grep -o '(DAG: [^)]*)' "${BASE_LOG}")" >&2; exit 1; }
+echo "    OK: the pipe waits for its role's policy (DAG: 3 levels)"
 
 # The SDK provider's create waits for the pipe to settle (#4423), so the pipe
 # is RUNNING the moment cdkd returns: one read, no poll.
@@ -262,18 +288,47 @@ assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --k
 echo "    OK: state gone"
 
 # --- LATE GRANT (go-to-k/cdkd#7652) ------------------------------------------
-# The pipe's role gets its SQS permissions only after the ~20 s `Delay` pipe,
-# so the first CreatePipe is accepted and the pipe goes CREATE_FAILED ("The
-# provided customer role does not have permissions to call ReceiveMessage on
-# SQS"). Before the fix that failure was final and the deploy failed; now
-# cdkd deletes the pipe and creates it again once the grant has propagated.
-echo "==> Late-grant deploy (the pipe's SQS grant lands ~20 s after its CreatePipe) — must re-create and succeed"
+# The late-grant stack's role has no source grant in the template. Once the
+# first CreatePipe has gone CREATE_FAILED ("The provided customer role does not
+# have permissions to call ReceiveMessage on SQS"), this script writes the
+# grant out of band, as a grant from outside the template would arrive. Before
+# the fix that failure was final and the deploy failed; now cdkd deletes the
+# pipe and creates it again, and the grant has propagated by then.
+echo "==> Late-grant deploy (the source grant arrives out of band after the first create failed) — must re-create and succeed"
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+[ -n "${ACCOUNT}" ] || { echo "FAIL: could not read the account id" >&2; exit 1; }
 LATE_LOG="$(mktemp)"
-set +e
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_LATE_GRANT=true \
-  node "${LOCAL_DIST}" deploy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LATE_LOG}" 2>&1
-LATE_RC=$?
-set -e
+  node "${LOCAL_DIST}" deploy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LATE_LOG}" 2>&1 &
+LATE_PID=$!
+# Wait for the first create to fail: AWS reads CREATE_FAILED, then cdkd deletes
+# the pipe (DELETING, then NotFound about 1 s later).
+FIRST_FAILED=""
+SEEN_PIPE=""
+for _ in $(seq 1 180); do
+  if LSTATE=$(aws pipes describe-pipe --name "${LPIPE}" --region "${REGION}" --query CurrentState --output text 2>&1); then
+    SEEN_PIPE=1
+    case "${LSTATE}" in CREATE_FAILED|DELETING) FIRST_FAILED="${LSTATE}"; break ;; esac
+  else
+    grep -qiE 'not ?found|\(404' <<<"${LSTATE}" || { echo "FAIL: describe-pipe undetermined while waiting for the first create: ${LSTATE}" >&2; exit 1; }
+    [ -n "${SEEN_PIPE}" ] && { FIRST_FAILED="gone"; break; }
+  fi
+  kill -0 "${LATE_PID}" 2>/dev/null || break
+  sleep 1
+done
+if [ -z "${FIRST_FAILED}" ]; then
+  wait "${LATE_PID}" || true
+  cat "${LATE_LOG}"
+  echo "FAIL: the late-grant pipe's first create never went CREATE_FAILED, so the arm proves nothing (premise of the arm)" >&2
+  exit 1
+fi
+echo "    first create failed (${FIRST_FAILED}); writing the source grant out of band"
+aws iam put-role-policy --role-name "${LROLE}" --policy-name "${LGRANT}" --policy-document "$(jq -cn \
+  --arg q "arn:aws:sqs:${REGION}:${ACCOUNT}:${LSTACK}-src" \
+  '{Version: "2012-10-17", Statement: [{Effect: "Allow", Resource: $q,
+    Action: ["sqs:ReceiveMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueUrl", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]}]}')"
+LATE_RC=0
+wait "${LATE_PID}" || LATE_RC=$?
 cat "${LATE_LOG}"
 if [ "${LATE_RC}" -ne 0 ]; then
   if grep -q "re-creating the pipe" "${LATE_LOG}"; then
@@ -283,11 +338,9 @@ if [ "${LATE_RC}" -ne 0 ]; then
   fi
   exit 1
 fi
-# Vacuity guard: the arm proves nothing unless the first create really met the
-# missing grant.
 grep -q "Pipe Pipe: its role could not yet use a permission it was just granted" "${LATE_LOG}" \
-  || { echo "FAIL: the late-grant deploy never re-created the pipe: its first create did not meet the missing grant, so the arm proved nothing (premise of the arm)" >&2; exit 1; }
-read -r LATE_STATE LATE_SRC <<<"$(aws pipes describe-pipe --name "${LSTACK}-pipe" --region "${REGION}" \
+  || { echo "FAIL: the late-grant deploy succeeded without re-creating the pipe, although its first create failed (go-to-k/cdkd#7652)" >&2; exit 1; }
+read -r LATE_STATE LATE_SRC <<<"$(aws pipes describe-pipe --name "${LPIPE}" --region "${REGION}" \
   --query '[CurrentState, Source]' --output text)"
 [ "${LATE_STATE}" = "RUNNING" ] || { echo "FAIL: the re-created pipe is '${LATE_STATE}', expected RUNNING" >&2; exit 1; }
 case "${LATE_SRC}" in
@@ -297,18 +350,19 @@ esac
 echo "    OK: the pipe was re-created after its grant propagated (RUNNING, Source=${LATE_SRC})"
 
 echo "==> Destroy the late-grant stack"
+# The out-of-band policy is not cdkd's: remove it first, as its author would.
+aws iam delete-role-policy --role-name "${LROLE}" --policy-name "${LGRANT}"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_LATE_GRANT=true \
   node "${LOCAL_DIST}" destroy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-for LP in "${LSTACK}-pipe" "${LSTACK}-delay"; do
-  LGONE=""
-  for _ in $(seq 1 24); do
-    if gone_probe aws pipes describe-pipe --name "${LP}" --region "${REGION}"; then LGONE=1; break; fi
-    sleep 5
-  done
-  [ -z "${LGONE}" ] && { echo "FAIL: pipe ${LP} still exists after destroy" >&2; exit 1; }
+LGONE=""
+for _ in $(seq 1 24); do
+  if gone_probe aws pipes describe-pipe --name "${LPIPE}" --region "${REGION}"; then LGONE=1; break; fi
+  sleep 5
 done
-echo "    OK: both late-grant pipes gone"
+[ -z "${LGONE}" ] && { echo "FAIL: pipe ${LPIPE} still exists after destroy" >&2; exit 1; }
+echo "    OK: late-grant pipe gone"
+assert_gone "late-grant role remains" aws iam get-role --role-name "${LROLE}"
 assert_gone "late-grant state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LSTATE_KEY}"
-echo "    OK: late-grant state gone"
+echo "    OK: late-grant role and state gone"
 echo ""
 echo "==> eventbridge-pipes test passed"

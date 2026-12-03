@@ -9,6 +9,7 @@
    raised by the settle wait, after the call returned, and is non-retryable.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
+     src/analyzer/dag-builder.ts
      src/provisioning/providers/pipes/create.ts
      src/provisioning/providers/pipes/settle.ts
      src/provisioning/providers/pipes/shared.ts
@@ -18,9 +19,9 @@
                create.ts:112), so a live pipe is never unrecorded
      Settle    create.ts:138 waitForSettled; settle.ts:74 a *_FAILED read
                throws, settle.ts:99 marks the role-permission reason
-     Retire    create.ts:144 retireFailedCreate: DeletePipe (create.ts:246),
-               then the gone wait (create.ts:258); `gone` only on a NotFound
-               read (create.ts:250, :280)
+     Retire    create.ts:144 retireFailedCreate: DeletePipe (create.ts:253),
+               then the gone wait (create.ts:265); `gone` only on a NotFound
+               read (create.ts:257, :287)
      Recreate  create.ts:161 only when the reason is the role-permission one,
                the budget is left, and the pipe was confirmed gone
                (RecreateBudget = PIPE_ROLE_PROPAGATION_RECREATES); a latched
@@ -32,9 +33,20 @@
      pc       ticks left before the grant has propagated (0..Bound)
      genuine  the role never gets the permission: the same StateReason as a
               propagation failure, so cdkd cannot tell the two apart
-     A delete is asynchronous: the pipe is DELETING one tick (measured about
-     10 s) before a read answers NotFound.  The cleanup's gone wait (60 s
-     cap) always outlasts it, so the cap is not modelled.
+     A delete is asynchronous: the pipe is DELETING one tick (measured 0.9 s
+     for a CREATE_FAILED pipe, about 10 s for a RUNNING one) before a read
+     answers NotFound.  The cleanup's gone wait (60 s cap) always outlasts it,
+     so the cap is not modelled.
+     The name is free once a read answers NotFound: a CreatePipe sent right
+     after the first NotFound was accepted with no ConflictException in 5 of 5
+     measured runs (3 CREATE_FAILED, 2 RUNNING pipes, us-east-1, 2026-12-04).
+     NoCreateOverHeldName rests on that measurement; until NotFound the
+     name answers "already exists", which the model never reaches.
+
+   Since go-to-k/cdkd#7652 the DAG also orders a pipe after the policies on
+   its role (src/analyzer/dag-builder.ts), so an in-template grant is never
+   written after the create.  This model covers what remains: a grant from
+   outside the template, or one still propagating after its write.
 
    Time: one Tick is at least one re-create cycle's delete wait, so each
    re-create consumes at least one tick of propagation.  A Tick may also

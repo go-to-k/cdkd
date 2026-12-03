@@ -5,15 +5,6 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
 
-/** What `Queue.grantConsumeMessages` grants. */
-const SQS_CONSUME_ACTIONS = [
-  'sqs:ReceiveMessage',
-  'sqs:ChangeMessageVisibility',
-  'sqs:GetQueueUrl',
-  'sqs:DeleteMessage',
-  'sqs:GetQueueAttributes',
-];
-
 /**
  * EventBridge Pipes (SQS source -> SNS target), through cdkd's
  * `AWS::Pipes::Pipe` SDK provider (go-to-k/cdkd#4423; Cloud Control before
@@ -31,46 +22,16 @@ export class EventbridgePipesStack extends cdk.Stack {
     const source2 = new sqs.Queue(this, 'Source2', { queueName: `${this.stackName}-src2` });
     const target = new sns.Topic(this, 'Target', { topicName: `${this.stackName}-tgt` });
 
+    // LATE-GRANT stack (go-to-k/cdkd#7652): the pipe's role has NO source
+    // grant in the template. verify.sh writes it out of band once the first
+    // CreatePipe has gone CREATE_FAILED, so cdkd must delete the pipe and
+    // create it again. The fixed role name lets verify.sh address it.
+    const lateGrant = process.env.CDKD_TEST_LATE_GRANT === 'true';
     const role = new iam.Role(this, 'PipeRole', {
       assumedBy: new iam.ServicePrincipal('pipes.amazonaws.com'),
+      ...(lateGrant && { roleName: `${this.stackName}-pipe-role` }),
     });
-    // LATE-GRANT phase (go-to-k/cdkd#7652): the pipe's role gets its SQS
-    // permissions only from `LateSourceGrant`, which waits for the ~20 s
-    // `Delay` pipe. So the first CreatePipe of `Pipe` meets a role that cannot
-    // call ReceiveMessage on its source, and the pipe goes CREATE_FAILED;
-    // cdkd must delete it and create it again once the grant has propagated.
-    const lateGrant = process.env.CDKD_TEST_LATE_GRANT === 'true';
-    if (lateGrant) {
-      const delayRole = new iam.Role(this, 'DelayRole', {
-        assumedBy: new iam.ServicePrincipal('pipes.amazonaws.com'),
-        // Inline on the role: written by the role's create, which the Delay
-        // pipe waits for, so it never races the way the pipe under test does.
-        inlinePolicies: {
-          consume: new iam.PolicyDocument({
-            statements: [
-              new iam.PolicyStatement({
-                actions: SQS_CONSUME_ACTIONS,
-                resources: [source2.queueArn],
-              }),
-              new iam.PolicyStatement({ actions: ['sns:Publish'], resources: [target.topicArn] }),
-            ],
-          }),
-        },
-      });
-      const delay = new pipes.CfnPipe(this, 'Delay', {
-        name: `${this.stackName}-delay`,
-        roleArn: delayRole.roleArn,
-        source: source2.queueArn,
-        target: target.topicArn,
-      });
-      const grant = new iam.Policy(this, 'LateSourceGrant', {
-        roles: [role],
-        statements: [
-          new iam.PolicyStatement({ actions: SQS_CONSUME_ACTIONS, resources: [source.queueArn] }),
-        ],
-      });
-      grant.node.addDependency(delay);
-    } else {
+    if (!lateGrant) {
       source.grantConsumeMessages(role);
       source2.grantConsumeMessages(role);
     }

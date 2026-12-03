@@ -7820,7 +7820,6 @@
         "cross-stack-replace-consumer-rollback",
         "custom-resource-provider",
         "drift-verbatim-readback",
-        "eventbridge-pipes",
         "export",
         "export-imported-bucket-notification",
         "force-delete-options",
@@ -7857,9 +7856,6 @@
         "drift-verbatim-readback": [
           "l1",
           "literal"
-        ],
-        "eventbridge-pipes": [
-          "l2"
         ],
         "export": [
           "l2",

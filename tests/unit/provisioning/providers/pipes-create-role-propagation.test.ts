@@ -204,6 +204,15 @@ describe('PipesPipeProvider.create: role-permission CREATE_FAILED (go-to-k/cdkd#
     expect(isMarkedNonRetryable(error)).toBe(true);
   });
 
+  it('re-creates a stream-source pipe on its measured wording (Kinesis / DynamoDB)', async () => {
+    pipeAws([
+      'Input parameter is invalid from the request due to : Cannot access stream arn:aws:kinesis:us-east-1:123456789012:stream/s. Please ensure the customer role can perform actions on source stream',
+      undefined,
+    ]);
+    await expect(provider().create('Pipe', TYPE, PROPS)).resolves.toMatchObject({ physicalId: NAME });
+    expect(sent(CreatePipeCommand)).toBe(2);
+  });
+
   it('does not re-create on any other CREATE_FAILED reason', async () => {
     pipeAws(['Target is unreachable', undefined]);
     const error = await failure(provider().create('Pipe', TYPE, PROPS));
@@ -282,6 +291,8 @@ describe('PipesPipeProvider.create: role-permission CREATE_FAILED (go-to-k/cdkd#
       const error = await failure(provider().create('Pipe', TYPE, PROPS));
       expect(sent(CreatePipeCommand)).toBe(1);
       expect(error.name).toBe('InterruptedWaitError');
+      expect(error.message).toContain('before re-creating the pipe, after: Pipe Pipe create failed');
+      expect(retryClassificationText(error.cause)).toContain(PROPAGATION_REASON);
     });
   });
 
