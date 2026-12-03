@@ -149,9 +149,6 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     this.cloudWatchClient = awsClients.cloudWatch;
   }
 
-  /**
-   * Create an anomaly detection model via `PutAnomalyDetector`.
-   */
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
@@ -187,6 +184,9 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     return params;
   }
 
+  /**
+   * Create an anomaly detection model via `PutAnomalyDetector`.
+   */
   async create(
     logicalId: string,
     resourceType: string,

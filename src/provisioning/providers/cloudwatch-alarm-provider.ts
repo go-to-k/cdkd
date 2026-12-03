@@ -185,9 +185,6 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
     this.cloudWatchClient = awsClients.cloudWatch;
   }
 
-  /**
-   * Create a CloudWatch alarm
-   */
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
@@ -209,6 +206,9 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
     return refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   }
 
+  /**
+   * Create a CloudWatch alarm
+   */
   async create(
     logicalId: string,
     resourceType: string,

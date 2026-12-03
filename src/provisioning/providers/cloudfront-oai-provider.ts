@@ -54,9 +54,6 @@ export class CloudFrontOAIProvider implements ResourceProvider {
     this.cloudFrontClient = awsClients.cloudFront;
   }
 
-  /**
-   * Create a CloudFront Origin Access Identity
-   */
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
@@ -95,6 +92,9 @@ export class CloudFrontOAIProvider implements ResourceProvider {
     }
   }
 
+  /**
+   * Create a CloudFront Origin Access Identity
+   */
   async create(
     logicalId: string,
     resourceType: string,

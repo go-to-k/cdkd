@@ -138,12 +138,6 @@ export class CloudFrontOACProvider implements ResourceProvider {
     return this.createClient;
   }
 
-  /**
-   * Create a CloudFront Origin Access Control.
-   *
-   * `CreateOriginAccessControl` is synchronous — the response already carries
-   * the generated `Id`, so there is nothing to poll or wait for.
-   */
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
@@ -167,6 +161,12 @@ export class CloudFrontOACProvider implements ResourceProvider {
     return this.toSdkConfig(properties['OriginAccessControlConfig'], logicalId, resourceType);
   }
 
+  /**
+   * Create a CloudFront Origin Access Control.
+   *
+   * `CreateOriginAccessControl` is synchronous — the response already carries
+   * the generated `Id`, so there is nothing to poll or wait for.
+   */
   async create(
     logicalId: string,
     resourceType: string,

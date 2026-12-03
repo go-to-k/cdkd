@@ -236,6 +236,10 @@ export async function create(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Cognito User Pool ${logicalId}`);
 
+  // A pure warning, so it stays here rather than in the pre-flight; before it,
+  // so a combination refusal still prints it as before (it warns only on a
+  // blank string, which the shape guard accepts).
+  this.warnOnBlankMfaConfiguration(properties['MfaConfiguration']);
   const { poolName, mfaConfiguration } = createPreflight.call(
     this,
     logicalId,
@@ -243,8 +247,6 @@ export async function create(
     properties,
     context
   );
-  // A pure warning, so it stays here rather than in the pre-flight.
-  this.warnOnBlankMfaConfiguration(properties['MfaConfiguration']);
 
   // Tracks whether CreateUserPool succeeded this call, so the catch can roll
   // back a pool whose post-create MFA-config step (SetUserPoolMfaConfig)

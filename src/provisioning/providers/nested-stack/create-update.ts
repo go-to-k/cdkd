@@ -56,6 +56,11 @@ export function createPreflight(
       )
     );
   }
+  // `extractParameters` runs here, before create()'s file-reading tree check,
+  // on purpose: it is call-free and file-free, so `refuseCreate` mirrors it.
+  // `refuseMalformedNestedTemplateTree` / `readChildTemplate` stay in create()
+  // because they read files (the CLI's nested-template-preflight checks the
+  // tree up front).
   const childParameters = this.extractParameters(properties);
   return { ctx, childTemplatePath, childParameters };
 }

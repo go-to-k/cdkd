@@ -28,6 +28,11 @@ const CASES: { type: string; props: Record<string, unknown>; refusal: RegExp }[]
     props: { HostedZoneId: 'Z1', HostedZoneName: 'example.com.', RecordSets: [RECORD] },
     refusal: /exactly one of HostedZoneId and HostedZoneName must be specified/,
   },
+  {
+    type: 'AWS::Route53::RecordSetGroup',
+    props: { RecordSets: [{ ...RECORD, HostedZoneId: 'Z1' }] },
+    refusal: /RecordSets\[0\] declares a hosted zone/,
+  },
 ];
 
 describe('Route 53 refuseCreate under a state replay (#7627)', () => {

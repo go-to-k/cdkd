@@ -94,6 +94,7 @@ import { ServiceDiscoveryProvider } from '../../../src/provisioning/providers/se
 import { StepFunctionsProvider } from '../../../src/provisioning/providers/stepfunctions-provider.js';
 import { WAFv2WebACLProvider } from '../../../src/provisioning/providers/wafv2-provider.js';
 import { SQSQueuePolicyProvider } from '../../../src/provisioning/providers/sqs-queue-policy-provider.js';
+import { CustomResourceProvider } from '../../../src/provisioning/providers/custom-resource-provider.js';
 
 /** A template the provider's `create()` refuses before its first AWS call. */
 export interface RefuseCreateCase {
@@ -105,7 +106,17 @@ export interface RefuseCreateCase {
   says: RegExp;
   physicalId?: string;
   recordProps?: Record<string, unknown>;
+  /**
+   * The resolved-secret bag the arm binds for the replacement (default: an
+   * empty Map). A refusal that reads it (a custom resource's
+   * `refuseResolvedSecret`) needs it carried through every arm.
+   */
+  secrets?: Map<string, string>;
 }
+
+/** A property that resolved to a secret's plaintext, and the bag naming it. */
+const CUSTOM_SECRET = 'p1aintext-secret-value';
+const CUSTOM_SECRETS = new Map<string, string>([[CUSTOM_SECRET, '{{resolve:ssm:/app/pw}}']]);
 
 /** A malformed `Tags` entry: a tag without a Key (go-to-k/cdkd#3994). */
 const BAD_TAGS = [{ Value: 'v' }];
@@ -1201,5 +1212,16 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     why: 'no AgentRuntimeName',
     refused: {},
     says: /AgentRuntimeName is required for/,
+  },
+  {
+    resourceType: 'Custom::Probe',
+    provider: () => new CustomResourceProvider(),
+    why: 'a property resolved to a secret',
+    refused: {
+      ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:Probe-Handler',
+      Password: CUSTOM_SECRET,
+    },
+    says: /Custom resource Res: Password resolved to the value of a secret/,
+    secrets: CUSTOM_SECRETS,
   },
 ];

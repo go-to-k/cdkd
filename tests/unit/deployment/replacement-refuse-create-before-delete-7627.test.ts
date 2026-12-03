@@ -83,9 +83,18 @@ const ARMS: Record<
     resourceType: string;
     record: ResourceState;
     props: Record<string, unknown>;
+    /** The resolved-secret bag the arm binds for the replacement. */
+    secrets?: Map<string, string>;
   }) => Promise<unknown>
 > = {
-  '--recreate-via-sdk-provider': ({ provider, oldDeleteProvider, resourceType, record, props }) =>
+  '--recreate-via-sdk-provider': ({
+    provider,
+    oldDeleteProvider,
+    resourceType,
+    record,
+    props,
+    secrets = new Map(),
+  }) =>
     recreateDestroyThenCreate(engineFor(provider).engine as never, {
       currentResource: record,
       equalIdIsSameResource: true,
@@ -101,10 +110,17 @@ const ARMS: Record<
       resourceType,
       stackName: 'MyStack',
       updateReplacePolicy: undefined,
-      updateSecrets: new Map(),
+      updateSecrets: secrets,
       recreateViaCcApi: false,
     } as never),
-  'the delete-first arm': ({ provider, oldDeleteProvider, resourceType, record, props }) =>
+  'the delete-first arm': ({
+    provider,
+    oldDeleteProvider,
+    resourceType,
+    record,
+    props,
+    secrets = new Map(),
+  }) =>
     replaceDeleteFirstAndRecreate(
       { retainedOldOnReplacement: new Set() } as never,
       engineFor(provider).deps as never,
@@ -115,11 +131,17 @@ const ARMS: Record<
       oldDeleteProvider,
       provider,
       props,
-      new Map(),
+      secrets,
       undefined,
       'sdk'
     ),
-  'the update-not-supported fallback': ({ provider, resourceType, record, props }) => {
+  'the update-not-supported fallback': ({
+    provider,
+    resourceType,
+    record,
+    props,
+    secrets = new Map(),
+  }) => {
     const { engine } = engineFor(provider);
     return replaceFallbackFor(engine as never, {
       currentProps: record.properties,
@@ -135,7 +157,7 @@ const ARMS: Record<
       updateError: new Error('update not supported'),
       updateProvider: provider,
       updateReplacePolicy: undefined,
-      updateSecrets: new Map(),
+      updateSecrets: secrets,
     } as never);
   },
 };
@@ -166,15 +188,23 @@ describe('a destroy-then-create replacement refuses the create before the delete
       properties: c.recordProps ?? {},
       attributes: {},
     } as unknown as ResourceState;
-    await expect(
-      ARMS[c.arm]!({
-        provider,
-        oldDeleteProvider,
-        resourceType: c.resourceType,
-        record,
-        props: structuredClone(c.refused),
-      })
-    ).rejects.toThrow(c.says);
+    const error = await ARMS[c.arm]!({
+      provider,
+      oldDeleteProvider,
+      resourceType: c.resourceType,
+      record,
+      props: structuredClone(c.refused),
+      ...(c.secrets !== undefined && { secrets: c.secrets }),
+    }).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(c.says);
+    // A refusal over a resolved secret names paths only, never the value.
+    for (const value of c.secrets?.keys() ?? []) {
+      expect((error as Error).message).not.toContain(value);
+    }
     expect(oldDelete).not.toHaveBeenCalled();
     expect(deleteSpy).not.toHaveBeenCalled();
   });
@@ -200,15 +230,19 @@ describe('a destroy-then-create replacement refuses the create before the delete
       properties: {},
       attributes: {},
     } as unknown as ResourceState;
+    // A marker bag per arm: the pre-flight must see THIS arm's bag, not a
+    // fresh Map the arm built in its place.
+    const secrets = new Map<string, string>([[`marker-${arm}`, 'ref']]);
     await ARMS[arm]!({
       provider,
       oldDeleteProvider: provider,
       resourceType: 'AWS::SQS::Queue',
       record,
       props: {},
+      secrets,
     }).catch(() => undefined);
     expect(refuseCreate).toHaveBeenCalledTimes(1);
-    expect(scopes[0]).toBeInstanceOf(Map);
+    expect(scopes[0]).toBe(secrets);
     expect(oldDelete).toHaveBeenCalled();
   });
 

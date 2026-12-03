@@ -77,6 +77,8 @@ describe('CustomResourceProvider.refuseCreate mirrors create() (go-to-k/cdkd#762
       );
       expect(fromRefuse).toMatch(pattern);
       expect(fromRefuse).toBe(fromCreate);
+      // The resolved-secret refusal quotes paths only, never the value.
+      expect(fromRefuse).not.toContain(SECRET);
       expect(send).not.toHaveBeenCalled();
     });
   }
