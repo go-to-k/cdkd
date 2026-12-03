@@ -76,7 +76,7 @@ checks.
   (deploy → the redeploy that reproduced it → destroy). A lane barred from
   real-AWS RUNS still WRITES the arm; the parent runs it. A REMOVAL arm synths
   its removal phase and `jq`s the key ABSENT first: an L2 re-emits its default
-  (`kinesis.Stream`'s `RetentionPeriodHours: 24`, #7545). "No fixture can reach
+  (#7545). "No fixture can reach
   it" needs `grep -rl '<type's last segment>' tests/integration/*/lib` empty
   first (an L2 need not spell the full type; a resource it creates
   IMPLICITLY needs a synthed template grepped) — an existing fixture takes the new arm
@@ -86,8 +86,7 @@ checks.
   own run: a PR on its path runs the flag and the ledger NOTE names the mode
   (#5577). A publish / upload path is SKIPPED when the destination already
   holds the object (the asset bucket persists across runs): take a fixture
-  with a fresh destination and name the evidence the path ran (#6184: an
-  ETag ending `-5`, not a HeadObject skip).
+  with a fresh destination and name the evidence the path ran (#6184).
 - **A change to what cdkd PRINTS or DECIDES** (a message's text or line split,
   a refuse / adopt outcome) → `grep -rlF --include='*.sh' --include='*.ts'
   --include='*.mjs' --exclude-dir=node_modules '<old text>' tests/integration`
@@ -119,8 +118,8 @@ fixture is unattributable): BEFORE the final integ when §8-b's early run is
 that PASS, else AFTER it, never BESIDE any run of that fixture in any region
 (`ship.md` §9), the merge waiting on the probe's RED (#5827) —
 revert the fix, rebuild, run, confirm the arm goes RED
-**at YOUR assertion — the probe's report QUOTES the line that fired** (a
-runner summary read a pre-revert snapshot line as the helper's verdict, #6652). A red
+**at YOUR assertion — the probe's report QUOTES the line that fired**
+(#6652). A red
 ELSEWHERE proves nothing: at the CREATE, a refusal of the shape under test
 means it is unreachable, so redo `triage.md`'s CFn premise (#5204), while a
 feature hitting an UNRELATED pre-fix limitation is dropped or worked around in
@@ -243,7 +242,9 @@ run AGENTS.md's leftover check, which the `deployments/` store survives.
 never substitute for it** (#2383) — they are its children and
 inherit its premise. The parent runs its round once the lane's push
 is CI-green, ONCE, on the final sha — brief each reviewer with the maintainer's
-design answers and "what does this break that CFn or the CDK CLI accepts?" (a
+design answers, "what does this break that CFn or the CDK CLI accepts?" and
+"does each fix have the integ arm and §5-c TLA pair the lane report names
+(`implement.md` §5-g)?", a missing one being a finding (#7663) (a
 recurrence of a closed issue adds "can a THIRD instance of the class land?",
 `implement.md` §5-b, #7037; a
 redaction slice adds: "sweep every helper that returns or mutates the ORIGINAL

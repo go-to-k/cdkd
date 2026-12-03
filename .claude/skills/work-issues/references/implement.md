@@ -73,8 +73,7 @@ done                                                               # RIGHT
   fixture impact": fixtures deploy malformed values ON PURPOSE (#3780).
 - **Count the population BEFORE the fix, assert it afterwards** — a checker's
   UNGATED class (`unresolved`) included, asserted by the END STATE, not its
-  verdict (#6928: helper-set mock defaults passed it, failed under
-  `mockReset: true`). A fix REMOVING
+  verdict (#6928). A fix REMOVING
   a behaviour owes a second count: the assertions that it happens, which stay green when it stops (§8-d).
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
@@ -96,8 +95,7 @@ done                                                               # RIGHT
      literal positions → scrub, then diff, assert `NO_CHANGE` and no
      plaintext. Break the mechanism and it must fail on cases neither
      instance covered. A mechanism several entry points reach is driven
-     through EACH one's own input selection, not the shared core (#7339: only
-     plain `cdkd rollback`'s selection left a deleted resource in state).
+     through EACH one's own input selection, not the shared core (#7339).
 
   The parent's review brief asks "can a THIRD instance land?" (`verify.md`
   §8-i).
@@ -119,7 +117,8 @@ interrupt window, concurrency, an AWS async trait (async delete, name hold,
 pending-after-create, in-use, principal propagation) — also lands its
 counterexample in the relevant `specs/tla/` model in the SAME PR (a new action,
 trait flag or invariant): show the pre-fix config violates, the fixed config
-holds, and add the fixed config to `run.sh`'s `CI_CONFIGS` (MOVE it there
+holds, each by `specs/tla/run.sh one <model>/<config>` (never `ci` / `bugs`
+here: the full set pins Docker, and CI runs `ci`), and add the fixed config to `run.sh`'s `CI_CONFIGS` (MOVE it there
 when its issue already has a bug config in `BUG_CONFIGS`, leaving a `-prefix`
 copy with the fix off as the witness)
 ([specs/tla/README.md](../../../../specs/tla/README.md)).
@@ -194,8 +193,8 @@ documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 `STATEFUL_TYPES` type adds `--force-stateful-recreation` (#6512), and **the REPORT
 SHAPE — the FINAL report IS the deliverable**, since a lane's tool output
 never reaches you; it names each fix's WRITTEN integ arm (fixture, commit) or
-the empty `verify.md` §8-c grep ruling one out (#7616's lane pushed four fixes
-with no arm). **Name the parent's `SendMessage` address, `main`**, and say a
+the empty `verify.md` §8-c grep ruling one out, and its §5-c class, a
+BEHAVIORAL one with its `specs/tla/` config pair (#7616, #7624). **Name the parent's `SendMessage` address, `main`**, and say a
 mid-task report ends NOTHING: the lane goes on unless the parent SAYS stop.
 Never wait on a quiet lane: list the agents; send "REPORT ONLY" to any
 `completed`, or running with a frozen tool count and its PR green (#5593); ask
@@ -244,7 +243,7 @@ A subagent's Bash bypasses the PreToolUse hooks.
   rejected command, and `/run-integ` sets them on `verify.sh` alone. Make
   no account-level change, nor an out-of-stack one beyond the lane's own
   throwaway probe, not even as a CLEANUP workaround: if one seems needed, STOP
-  and report (#6628: a lane registered a Notifications hub to unwedge a delete).
+  and report (#6628).
 - Never force-push over a commit you did not author: `git fetch`, inspect, and
   STOP on work that is not yours. **Never a bare `git stash` / `pop`**: the
   stack is shared by every worktree and session, so a `pop` applies a PEER's

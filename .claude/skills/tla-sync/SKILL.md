@@ -14,8 +14,8 @@ paths its harness drives; this review is for what it cannot see.
 
 1. **List the in-scope delta**:
    `mise exec -- markgate status tla-sync --explain` (the `scope:` block is on
-   stderr). Every file there needs a verdict; a model file in the list means the
-   models changed and step 3 applies to it as well.
+   stderr). Every file there needs a verdict; step 3 applies to a model file
+   in the list as well.
 2. **Map each file to its model**: the "Cited files" block in each model's
    header (`specs/tla/*/Cdkd*.tla`, not `*Trace.tla`; a file may be cited by
    more than one).
@@ -24,14 +24,14 @@ paths its harness drives; this review is for what it cannot see.
    actions that cite it. Answer, with a `file:line`:
    - **Reflected?** Does a changed behavior (an S3 call, its condition, an
      ordering, an await between two writes, a retry, a give-up path) appear in
-     the model's actions? If the model is now wrong, update it, re-run
-     `specs/tla/run.sh ci` (and `bugs` for a model with bug configs), and fix
-     every citation line number the diff moved.
+     the model's actions? If the model is now wrong, update it, re-run each
+     changed config by `specs/tla/run.sh one <model>/<config>` (never `ci` /
+     `bugs` locally; CI runs `ci`), and fix each citation line the diff moved.
    - **Unexercised path?** Does the change add a path the trace harness
      (`tests/unit/state/lock-trace.test.ts`) never drives? Either extend the
      harness or name the path in the verdict.
-   - **New vocabulary?** An S3 call on a key the model does not have, or a new
-     protocol step (a read-modify-write, a second object), is a model change,
+   - **New vocabulary?** An S3 call on a key the model lacks, or a new protocol
+     step (a read-modify-write, a second object), is a model change,
      not a comment.
    - **Invariants still intended?** If the change alters what the code
      promises (a refusal becomes a warning, a fence moves), the invariant must
