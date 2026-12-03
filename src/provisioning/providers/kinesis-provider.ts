@@ -31,7 +31,7 @@ import {
   readLiveRetentionHours,
   readLiveShardLevelMetrics,
 } from './kinesis/client.js';
-import { create, createPreflight } from './kinesis/create.js';
+import { create, createPreflight, type KinesisCreatePreflight } from './kinesis/create.js';
 import {
   update,
   reconcileDistributionStrategy,
@@ -123,8 +123,8 @@ export class KinesisStreamProvider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): void {
-    createPreflight.call(this, logicalId, resourceType, properties, context);
+  ): KinesisCreatePreflight {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   update(

@@ -289,7 +289,7 @@ export async function replaceFallbackFor(
   const replProvider = replDecision.provider;
   // The replacement create's context, shared by its pre-flight (`refuseCreate`,
   // go-to-k/cdkd#7619) and the create itself.
-  const replCreateContext = {
+  const createContext = {
     maskSecrets: createSecretMasker(updateSecrets),
     // go-to-k/cdkd#7400: the rebuilt record CARRIES the old one's.
     ...(currentResource.customResourceStackId !== undefined && {
@@ -370,7 +370,7 @@ export async function replaceFallbackFor(
     });
     // go-to-k/cdkd#7619: the replacement create's own pre-flight, before the
     // snapshot and delete below, so a template it refuses keeps the old one.
-    replProvider.refuseCreate?.(logicalId, resourceType, replProps, replCreateContext);
+    replProvider.refuseCreate?.(logicalId, resourceType, replProps, createContext);
     // `UpdateReplacePolicy: Snapshot` (issue #1354): snapshot the
     // old resource before the fallback replacement's delete. The
     // TEMPLATE is authoritative here — unlike a destroy, an update
@@ -558,7 +558,7 @@ export async function replaceFallbackFor(
               engine.withRetry(
                 () =>
                   withCurrentResourceSecrets(updateSecrets, () =>
-                    replProvider.create(logicalId, resourceType, replProps, replCreateContext)
+                    replProvider.create(logicalId, resourceType, replProps, createContext)
                   ),
                 logicalId,
                 undefined,
