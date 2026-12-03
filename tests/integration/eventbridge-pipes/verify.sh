@@ -318,7 +318,7 @@ for _ in $(seq 1 180); do
     SEEN_PIPE=1
     case "${LSTATE}" in CREATE_FAILED|DELETING) FIRST_FAILED="${LSTATE}"; break ;; esac
   else
-    grep -qiE 'not ?found|\(404' <<<"${LSTATE}" || { echo "FAIL: describe-pipe undetermined while waiting for the first create: ${LSTATE}" >&2; exit 1; }
+    grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${LSTATE}" || { echo "FAIL: describe-pipe undetermined while waiting for the first create: ${LSTATE}" >&2; exit 1; }
     [ -n "${SEEN_PIPE}" ] && { FIRST_FAILED="gone"; break; }
   fi
   kill -0 "${LATE_PID}" 2>/dev/null || break
