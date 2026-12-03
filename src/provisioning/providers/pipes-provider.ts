@@ -423,7 +423,8 @@ export class PipesPipeProvider implements ResourceProvider {
     resourceType: string,
     error: unknown,
     mask: MaskerFn,
-    createdIdentity: string | undefined
+    createdIdentity: string | undefined,
+    cleanup?: { gone: boolean }
   ): Promise<Error> {
     return retireFailedCreate.call(
       this,
@@ -432,7 +433,8 @@ export class PipesPipeProvider implements ResourceProvider {
       resourceType,
       error,
       mask,
-      createdIdentity
+      createdIdentity,
+      cleanup
     );
   }
 }

@@ -1,6 +1,6 @@
 # TLA+ models of cdkd
 
-Six models of the parts of cdkd where concurrency, crashes, interleavings or
+Seven models of the parts of cdkd where concurrency, crashes, interleavings or
 an operation order decide correctness, checked with TLC. Each model's header carries its code
 map (every action cites the `file:line` it models), its "Cited files" list and
 its modelling assumptions; this page is the index.
@@ -13,6 +13,7 @@ its modelling assumptions; this page is the index.
 | `traits/CdkdTraits.tla` | Create, automatic rollback, destroy and destroy-then-create replacement (the three deploy arms and the rollback's reversal) of a producer / consumer pair under AWS timing traits (principal propagation, async delete, pending-after-create, in-use refusal, a delete refused while a sibling's delete is in flight) and a replacement create that refuses its template, each path with its retry budget | #7532 (fixed by retrying every rollback replay delete, modelled as `RbDelBudget = 3`); #7619 / #7627 (fixed by #7624 / #7634: the create's pre-flight runs before the delete, modelled as `PreFlight`); #7653 (fixed: the AgentCore Evaluator provider re-sends a delete refused for a sibling's in-flight delete, modelled as `RetryConflict`); #7632 open (`R-7632`) |
 | `rollback-order/CdkdRollbackOrder.tla` | The order the rollback replays a failed deploy's completed ops (in-place reverts, create-first and delete-first reversals, the renamed-reversal hoist, CREATE deletes) over 3-4 resources with Ref / DependsOn / grant edges, against an AWS that refuses an op whose referent or grant is not in the state it needs | the class #6423 / #7377 / #7535 (fixed by #6448, #7387, #7537; modelled as `Fix6423`, `Fix7377`, `Fix7537`); its five further shapes F1-F5, #7556 (fixed by one replay order over every op kind, modelled as `Fix7556`) |
 | `observed-restore/CdkdObservedRestore.tla` | The `observedProperties` snapshot a keep-on-removal property's rollback revert and unsettled retry converge to: when it is written (success drain), kept (failed update), dropped (completed update under `--no-rollback`) and read (`restoredObservedProperties`, `currentRecordObservedProperties`), over every sequence of 5 deploys, `cdkd rollback` and out-of-band changes | #7507 / #7545's first design (fixed by #7513 / #7545; modelled as `BlindRollbackReset`, `BlindUnsettledReset`); #7563 (fixed by #7568; modelled as `LiveReadOnAbsent`) |
+| `create-settle/CdkdCreateSettle.tla` | A provider create AWS accepts whose resource then fails asynchronously while a just-written grant propagates (the EventBridge Pipes create): the settle's failed read, the retire, the bounded re-create over a confirmed-gone name | #7652 (fixed by re-creating on the role-permission StateReason, modelled as `RecreateBudget = 2`) |
 
 ## Running
 
@@ -68,6 +69,8 @@ the model changed so that an invariant that held on main no longer does.
 | `observed-restore/K1-prefix` | as K1 with `LiveReadOnAbsent = FALSE` (main before #7568: an absent recorded retention read as 24 after a kept removal) | DeclaredIsApplied | **violated: #7563**, pre-fix witness |
 | `observed-restore/K2` | as R checking RollbackRestoresPreDeployStrict (no warned exemption) | RollbackRestoresPreDeployStrict | violated: parity config — a `--no-rollback` failure leaves a rebuilt record with no snapshot, so a later rollback warns and keeps the live value, as CloudFormation keeps it (model header, "PARITY CONFIG") |
 | `observed-restore/L` | `Lag = TRUE`: a readback right after a write may show the old value | UnsettledRetryNeverInvents | violated: assumption config — the snapshot is trusted as read-after-write |
+| `create-settle/S` | `Bound = 2` ticks of propagation, `RecreateBudget = 2` (main: `PIPE_ROLE_PROPAGATION_RECREATES`) | NoPropagationFailureSurfaced, NoCreateOverHeldName, NoUnrecordedPipe, FailLeavesNothing | holds (CI) — #7652 fixed |
+| `create-settle/S-prefix` | as S with `RecreateBudget = 0` (main before #7652: a CREATE_FAILED settle was final) | NoPropagationFailureSurfaced | **violated: #7652**, pre-fix witness |
 
 **When a fix merges**, model the fixed behavior (a trait constant such as
 `StampSuperseded`, or new actions), move its configs from `BUG_CONFIGS` to

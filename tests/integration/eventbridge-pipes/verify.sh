@@ -49,19 +49,34 @@ TGT="${STACK}-tgt"
 # reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
+# The late-grant phase's stack (go-to-k/cdkd#7652).
+LSTACK="CdkdEventbridgePipesLateGrant"
+LSTATE_KEY="cdkd/${LSTACK}/${REGION}/state.json"
+
+cleanup_stack() { # usage: cleanup_stack <stack> <state key> [extra pipe names...]
+  local stack="$1" key="$2" q qurl tarn p
+  shift 2
+  [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  for p in "${stack}-pipe" "$@"; do
+    aws pipes delete-pipe --name "${p}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  for q in "${stack}-src" "${stack}-src2"; do
+    qurl=$(aws sqs get-queue-url --queue-name "${q}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
+    [ -n "${qurl}" ] && [ "${qurl}" != "None" ] && aws sqs delete-queue --queue-url "${qurl}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  tarn=$(aws sns list-topics --region "${REGION}" --query "Topics[?ends_with(TopicArn, ':${stack}-tgt')].TopicArn | [0]" --output text 2>/dev/null)
+  [ -n "${tarn}" ] && [ "${tarn}" != "None" ] && aws sns delete-topic --topic-arn "${tarn}" --region "${REGION}" >/dev/null 2>&1 || true
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    aws s3 rm "s3://${STATE_BUCKET}/${key}" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${stack}/${REGION}/lock.json" >/dev/null 2>&1 || true
+  fi
+}
+
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  aws pipes delete-pipe --name "${PIPE}" --region "${REGION}" >/dev/null 2>&1 || true
-  Q=$(aws sqs get-queue-url --queue-name "${SRC}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
-  [ -n "${Q}" ] && [ "${Q}" != "None" ] && aws sqs delete-queue --queue-url "${Q}" --region "${REGION}" >/dev/null 2>&1 || true
-  TARN=$(aws sns list-topics --region "${REGION}" --query "Topics[?ends_with(TopicArn, ':${TGT}')].TopicArn | [0]" --output text 2>/dev/null)
-  [ -n "${TARN}" ] && [ "${TARN}" != "None" ] && aws sns delete-topic --topic-arn "${TARN}" --region "${REGION}" >/dev/null 2>&1 || true
-  if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
-    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-  fi
+  cleanup_stack "${LSTACK}" "${LSTATE_KEY}" "${LSTACK}-delay"
+  cleanup_stack "${STACK}" "${STATE_KEY}"
   set -eu
 }
 trap cleanup EXIT
@@ -242,5 +257,47 @@ done
 echo "    OK: pipe gone"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
+
+# --- LATE GRANT (go-to-k/cdkd#7652) ------------------------------------------
+# The pipe's role gets its SQS permissions only after the ~20 s `Delay` pipe,
+# so the first CreatePipe is accepted and the pipe goes CREATE_FAILED ("The
+# provided customer role does not have permissions to call ReceiveMessage on
+# SQS"). Before the fix that failure was final and the deploy failed; now
+# cdkd deletes the pipe and creates it again once the grant has propagated.
+echo "==> Late-grant deploy (the pipe's SQS grant lands ~20 s after its CreatePipe) — must re-create and succeed"
+LATE_LOG="$(mktemp)"
+set +e
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_LATE_GRANT=true \
+  node "${LOCAL_DIST}" deploy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LATE_LOG}" 2>&1
+LATE_RC=$?
+set -e
+cat "${LATE_LOG}"
+[ "${LATE_RC}" -eq 0 ] || { echo "FAIL: the late-grant deploy failed (go-to-k/cdkd#7652: a pipe that went CREATE_FAILED while its role's grant propagated was never re-created)" >&2; exit 1; }
+# Vacuity guard: the arm proves nothing unless the first create really met the
+# missing grant.
+grep -q "Pipe Pipe: its role could not yet use a permission it was just granted" "${LATE_LOG}" \
+  || { echo "FAIL: the late-grant deploy never re-created the pipe: its first create did not meet the missing grant, so the arm proved nothing (premise of the arm)" >&2; exit 1; }
+read -r LATE_STATE LATE_SRC <<<"$(aws pipes describe-pipe --name "${LSTACK}-pipe" --region "${REGION}" \
+  --query '[CurrentState, Source]' --output text)"
+[ "${LATE_STATE}" = "RUNNING" ] || { echo "FAIL: the re-created pipe is '${LATE_STATE}', expected RUNNING" >&2; exit 1; }
+case "${LATE_SRC}" in
+  *":${LSTACK}-src") : ;;
+  *) echo "FAIL: the re-created pipe's Source is '${LATE_SRC}', expected to end with ':${LSTACK}-src'" >&2; exit 1 ;;
+esac
+echo "    OK: the pipe was re-created after its grant propagated (RUNNING, Source=${LATE_SRC})"
+
+echo "==> Destroy the late-grant stack"
+node "${LOCAL_DIST}" destroy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+for LP in "${LSTACK}-pipe" "${LSTACK}-delay"; do
+  LGONE=""
+  for _ in $(seq 1 24); do
+    if gone_probe aws pipes describe-pipe --name "${LP}" --region "${REGION}"; then LGONE=1; break; fi
+    sleep 5
+  done
+  [ -z "${LGONE}" ] && { echo "FAIL: pipe ${LP} still exists after destroy" >&2; exit 1; }
+done
+echo "    OK: both late-grant pipes gone"
+assert_gone "late-grant state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LSTATE_KEY}"
+echo "    OK: late-grant state gone"
 echo ""
 echo "==> eventbridge-pipes test passed"

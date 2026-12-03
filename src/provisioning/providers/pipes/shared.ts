@@ -91,6 +91,15 @@ export const PIPE_SETTLE_MAX_WAIT_MS = 15 * 60_000;
 export const PIPE_DELETE_MAX_WAIT_MS = 10 * 60_000;
 /** The gone wait after deleting a pipe whose create failed: short, see `retireFailedCreate`. */
 export const PIPE_CLEANUP_MAX_WAIT_MS = 60_000;
+/**
+ * How many times `create()` deletes and re-creates a pipe that went
+ * `CREATE_FAILED` because its role could not yet use a permission it was just
+ * granted (go-to-k/cdkd#7652). One cycle spends about 25 s (the failure shows
+ * about 13 s after `CreatePipe`, the delete about 10 s more), so two re-creates
+ * cover roughly 50 s of IAM propagation after the policy write. A genuinely
+ * missing permission costs that much before it surfaces.
+ */
+export const PIPE_ROLE_PROPAGATION_RECREATES = 2;
 
 /**
  * Members of each `UpdatePipeSource*Parameters` shape, per source block.

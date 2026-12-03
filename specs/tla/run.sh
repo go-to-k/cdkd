@@ -37,6 +37,8 @@ rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-o
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1"
+CI_CONFIGS="$CI_CONFIGS create-settle/S"
+BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
 observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
@@ -50,6 +52,7 @@ module_for() {
     traits) echo CdkdTraits.tla ;;
     rollback-order) echo CdkdRollbackOrder.tla ;;
     observed-restore) echo CdkdObservedRestore.tla ;;
+    create-settle) echo CdkdCreateSettle.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

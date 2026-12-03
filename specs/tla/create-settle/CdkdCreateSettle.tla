@@ -1,0 +1,113 @@
+------------------------- MODULE CdkdCreateSettle -------------------------
+(* A provider create whose call AWS ACCEPTS and whose resource then fails
+   asynchronously while a permission it was just granted propagates: the
+   EventBridge Pipes create (go-to-k/cdkd#7652).  `CreatePipe` succeeds; about
+   13 s later the pipe reads CREATE_FAILED with StateReason "The provided
+   customer role does not have permissions to call ReceiveMessage on SQS"
+   when the role's policy was written a second before.  The engine's create
+   retry (traits/CdkdTraits.tla, trait 1) never sees it: the failure is
+   raised by the settle wait, after the call returned, and is non-retryable.
+
+   Cited files (the tla-sync gate in .markgate.yml covers both):
+     src/provisioning/providers/pipes/create.ts
+     src/provisioning/providers/pipes/settle.ts
+
+   Code map:
+     Create    create.ts:75 CreatePipe; recorded (reportCreatedResource) at
+               once, so a live pipe is never unrecorded
+     Settle    create.ts:132 waitForSettled; settle.ts:90 a *_FAILED read
+               throws, settle.ts:115 marks the role-permission reason
+     Retire    create.ts:138 retireFailedCreate: DeletePipe (create.ts:229),
+               then the gone wait (create.ts:241); `gone` only on a NotFound
+               read (create.ts:233, :263)
+     Recreate  create.ts:148 only when the reason is the role-permission one,
+               the budget is left, and the pipe was confirmed gone
+               (RecreateBudget = PIPE_ROLE_PROPAGATION_RECREATES)
+
+   AWS traits (per run):
+     pc       ticks left before the grant has propagated (0..Bound)
+     genuine  the role never gets the permission: the same StateReason as a
+              propagation failure, so cdkd cannot tell the two apart
+     A delete is asynchronous: the pipe is DELETING one tick (measured about
+     10 s) before a read answers NotFound.  The cleanup's gone wait (60 s
+     cap) always outlasts it, so the cap is not modelled.
+
+   Time: one Tick is at least one re-create cycle's delete wait, so each
+   re-create consumes at least one tick of propagation.  A Tick may also
+   fire anywhere else (env). *)
+EXTENDS Naturals
+
+CONSTANTS Bound, RecreateBudget
+
+VARIABLES aws, tm, pc, genuine, recorded, recreates, phase, result
+
+vars == <<aws, tm, pc, genuine, recorded, recreates, phase, result>>
+
+Init ==
+  /\ aws = "none" /\ tm = 0
+  /\ pc \in 0..Bound /\ genuine \in BOOLEAN
+  /\ recorded = FALSE /\ recreates = 0
+  /\ phase = "create" /\ result = "none"
+
+Tick ==
+  /\ (pc > 0 \/ tm > 0)
+  /\ pc' = IF pc > 0 THEN pc - 1 ELSE 0
+  /\ tm' = IF tm > 0 THEN tm - 1 ELSE 0
+  /\ aws' = IF tm = 1 /\ aws = "deleting" THEN "none" ELSE aws
+  /\ UNCHANGED <<genuine, recorded, recreates, phase, result>>
+
+\* The call is accepted only over a free name (a held one is ConflictException,
+\* which NoCreateOverHeldName rules out reaching).
+Create ==
+  /\ phase = "create"
+  /\ aws' = "creating" /\ recorded' = TRUE /\ phase' = "settle"
+  /\ UNCHANGED <<tm, pc, genuine, recreates, result>>
+
+\* AWS's create-time check: fails while the grant is missing; once it has
+\* propagated (and it is not genuine) the pipe runs.  While pc > 0 the check
+\* may still pass (it ran after the grant reached it).
+AwsCheck ==
+  /\ aws = "creating"
+  /\ aws' \in IF genuine THEN {"failed"}
+              ELSE IF pc > 0 THEN {"failed", "active"} ELSE {"active"}
+  /\ UNCHANGED <<tm, pc, genuine, recorded, recreates, phase, result>>
+
+SettleOk ==
+  /\ phase = "settle" /\ aws = "active"
+  /\ phase' = "done" /\ result' = "ok"
+  /\ UNCHANGED <<aws, tm, pc, genuine, recorded, recreates>>
+
+\* A CREATE_FAILED read: delete it; re-create only if the budget is left.
+SettleFailed ==
+  /\ phase = "settle" /\ aws = "failed"
+  /\ aws' = "deleting" /\ tm' = 1
+  /\ phase' = IF recreates < RecreateBudget THEN "retire-recreate" ELSE "retire-fail"
+  /\ UNCHANGED <<pc, genuine, recorded, recreates, result>>
+
+GoneRead ==
+  /\ phase \in {"retire-recreate", "retire-fail"} /\ aws = "none"
+  /\ recorded' = FALSE
+  /\ IF phase = "retire-recreate"
+       THEN phase' = "create" /\ recreates' = recreates + 1 /\ UNCHANGED result
+       ELSE phase' = "done" /\ result' = "fail" /\ UNCHANGED recreates
+  /\ UNCHANGED <<aws, tm, pc, genuine>>
+
+Next == Tick \/ Create \/ AwsCheck \/ SettleOk \/ SettleFailed \/ GoneRead
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+  /\ aws \in {"none", "creating", "active", "failed", "deleting"}
+  /\ phase \in {"create", "settle", "retire-recreate", "retire-fail", "done"}
+  /\ result \in {"none", "ok", "fail"}
+  /\ recreates \in 0..RecreateBudget
+
+\* A failure that propagation alone caused is never surfaced.
+NoPropagationFailureSurfaced == result = "fail" => genuine
+\* The next CreatePipe goes out only once the old pipe is confirmed gone.
+NoCreateOverHeldName == phase = "create" => aws = "none"
+\* A pipe in AWS is always recorded (destroy / rollback can reach it).
+NoUnrecordedPipe == aws # "none" => recorded
+\* A surfaced failure leaves no pipe behind.
+FailLeavesNothing == result = "fail" => aws = "none"
+=============================================================================
