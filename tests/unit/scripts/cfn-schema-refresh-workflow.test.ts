@@ -10,7 +10,7 @@
  * failure it is about.
  *
  * The file is read BOTH ways, because each view is blind where the other sees.
- * TEXT (matching `release-please-v0.test.ts` and `pr-inherit-issue-labels.test.ts`)
+ * TEXT (matching `release-please-v0.test.ts`)
  * is right for the literal shell and the literal `uses:` pins, which YAML
  * flattens into an opaque string. STRUCTURE is right for step wiring: a
  * text-only suite passes when a whole step is deleted, and passes when the two

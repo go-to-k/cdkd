@@ -1,0 +1,50 @@
+name: PR inherit issue labels (record)
+
+# STAGE 1 of 2. Records the PR number as an artifact and does nothing else;
+# `pr-inherit-issue-labels.yml` (stage 2, `workflow_run`) reads it and copies
+# the labels. That file carries the full rationale.
+#
+# `pull_request`, so this runs with a READ-ONLY token and no secrets on a fork
+# PR -- and a fork can rewrite this very file in its PR, since a
+# `pull_request` run takes its definition from the merge ref. Nothing here is
+# trusted for that reason: stage 2 validates the number it gets and
+# cross-checks it against the run that produced it. Nothing is checked out.
+#
+# Types: `edited` is load-bearing -- a body edit that adds or changes a
+# `Closes #N` must re-run the copy. `synchronize` was not needed under
+# `pull_request_target`, and is now: GitHub does not start a `pull_request`
+# run on a PR with a merge conflict, so the push resolving one is the first
+# event that can, and a push landing between the two stages makes stage 2
+# refuse a head that moved -- the next push's run is what recovers. The copy is
+# add-only and idempotent, so the extra runs cost nothing but a few seconds.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-inherit-issue-labels-record-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    # A file write and one artifact upload, no checkout.
+    timeout-minutes: 5
+    steps:
+      - name: Write the PR number
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pr-number"
+          printf '%s\n' "$PR_NUMBER" > "$RUNNER_TEMP/pr-number/pr-number"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-number
+          path: ${{ runner.temp }}/pr-number/pr-number
+          if-no-files-found: error
+          retention-days: 1

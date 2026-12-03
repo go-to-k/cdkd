@@ -9,44 +9,175 @@ name: PR inherit issue labels
 # question the issue query does, and a reviewer sees the classification without
 # opening the linked issue.
 #
-# `pull_request_target`, NOT `pull_request`, and NOTHING from the head is
-# checked out or executed. A fork PR's `pull_request` token is read-only, so the
-# copy would silently no-op on exactly the PRs a maintainer did not open -- a
-# workflow that works only for the trusted case is the shape that reads as
-# working while doing nothing. `pull_request_target` runs the workflow
-# definition from the BASE branch with a write token, which is safe here only
-# because the sole PR-controlled input is the body TEXT: it is fetched
-# server-side with `gh pr view` rather than interpolated from the event payload,
-# and it is scanned for `#<digits>`, `<owner>/<repo>#<digits>` and the issue
-# URL form, never handed to a shell.
+# STAGE 2 of 2: `pull_request` (stage 1, `pr-inherit-issue-labels-record.yml`)
+# -> `workflow_run` (this file). NOTHING from the head is checked out or
+# executed by either stage.
+#
+# WHY TWO STAGES. A fork PR's `pull_request` token is read-only, so a
+# single-stage `pull_request` copy would silently no-op on exactly the PRs a
+# maintainer did not open -- a workflow that works only for the trusted case is
+# the shape that reads as working while doing nothing. This used to be one
+# `pull_request_target` workflow for that reason, until GitHub's default policy
+# began refusing `pull_request_target` on public repositories (every run a
+# `startup_failure`, go-to-k/cdkd#7628). Re-allowing it by policy was rejected;
+# `workflow_run` runs the DEFAULT-BRANCH definition of this file with a write
+# token, which is what `pull_request_target` gave, and is not under that policy.
+#
+# THE ARTIFACT IS UNTRUSTED. Stage 1 runs from the PR's own copy of its file, so
+# a fork can make it upload anything, and a fork can add a NEW workflow with
+# stage 1's name to trigger this one. So the `Resolve` step (a) reads ONE named
+# entry of ONE small artifact straight to a pipe -- nothing is unpacked onto
+# disk, nothing from it is executed; (b) accepts only a bare decimal number;
+# (c) accepts that number only if it is the PR the triggering run belongs to.
+# The number is then the only artifact-derived value that leaves the step.
+#
+# The sole PR-controlled input to the copy itself is the body TEXT: it is
+# fetched server-side with `gh pr view` rather than read from any payload or
+# artifact, and it is scanned for `#<digits>`, `<owner>/<repo>#<digits>` and the
+# issue URL form, never handed to a shell. Because the body is read when THIS
+# run executes, a run cancelled by a newer edit loses nothing.
 #
 # ADD-ONLY. Labels already on the PR are never removed: a human may have
 # curated them, and this workflow re-runs on every `edited`.
+#
+# Changes to this file take effect only once merged: `workflow_run` always runs
+# the default-branch definition, never a PR's copy.
 
 on:
-  pull_request_target:
-    types: [opened, edited, reopened]
+  workflow_run:
+    # Must equal stage 1's `name:` exactly; a rename there silently stops this.
+    workflows: ['PR inherit issue labels (record)']
+    types: [completed]
 
-permissions:
-  contents: read
-  issues: read
-  pull-requests: write
+permissions: {}
 
 concurrency:
-  group: pr-inherit-issue-labels-${{ github.event.pull_request.number }}
+  # No PR number is known before the artifact is read, so key on the head the
+  # triggering run was for. Two forks may share a branch name, hence the repo.
+  # Two open PRs from ONE head branch share a group, so one run can cancel the
+  # other's; that PR then picks its labels up on its next edit or push.
+  group: pr-inherit-issue-labels-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 jobs:
   inherit:
+    # Only a stage-1 run on a PR event that finished: a cancelled one was
+    # superseded by a newer edit, whose own run follows.
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     # observed at least 9 s -- GitHub API calls with no checkout.
     timeout-minutes: 15
+    permissions:
+      # Stage 1's artifact.
+      actions: read
+      # Unchanged from the single-stage workflow's grant.
+      contents: read
+      issues: read
+      pull-requests: write
     steps:
+      - name: Resolve the PR number from stage 1
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        # Every `workflow_run` field is read from the event FILE with `jq`, never
+        # interpolated through an expression: the head branch and repo names are
+        # fork-chosen text.
+        run: |
+          set -euo pipefail
+          ev="$GITHUB_EVENT_PATH"
+          api="${GITHUB_API_URL:-https://api.github.com}"
+
+          run_id=$(jq -r '.workflow_run.id' "$ev")
+          case "$run_id" in
+            '' | *[!0-9]*)
+              echo "::error::the triggering workflow_run carries no numeric run id (got '$run_id')."
+              exit 1
+              ;;
+          esac
+
+          # Exactly one live artifact of the expected name. More than one means
+          # something other than stage 1 uploaded too: refuse rather than pick.
+          arts=$(gh api "repos/$REPO/actions/runs/$run_id/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.name == "pr-number" and .expired == false) | {id, size_in_bytes}]')
+          count=$(printf '%s' "$arts" | jq 'length')
+          if [ "$count" != "1" ]; then
+            echo "::error::expected exactly one 'pr-number' artifact on run $run_id, found $count."
+            exit 1
+          fi
+          art_id=$(printf '%s' "$arts" | jq -r '.[0].id')
+          art_size=$(printf '%s' "$arts" | jq -r '.[0].size_in_bytes')
+          case "$art_id$art_size" in
+            '' | *[!0-9]*)
+              echo "::error::the artifact listing is malformed (id '$art_id', size '$art_size')."
+              exit 1
+              ;;
+          esac
+          # A PR number is a few bytes. Anything larger is not stage 1's.
+          if [ "$art_size" -gt 1024 ]; then
+            echo "::error::the 'pr-number' artifact is $art_size bytes; refusing to read it."
+            exit 1
+          fi
+
+          zip_file=$(mktemp)
+          if ! gh api "repos/$REPO/actions/artifacts/$art_id/zip" > "$zip_file"; then
+            echo "::error::could not download artifact $art_id of run $run_id."
+            exit 1
+          fi
+          # ONE named entry, streamed to a pipe and capped: no path from the
+          # archive ever reaches the filesystem, and a decompression bomb is
+          # cut off at 32 bytes. `|| true`: a missing entry or the SIGPIPE from
+          # `head` both leave a value the check below refuses.
+          # The substitution drops stage 1's trailing newline; anything else
+          # stays and fails the match. Positive, no leading zero, at most 10
+          # digits -- a PR number in exactly one spelling, so the comparisons
+          # below cannot be dodged by `007` or `+7`.
+          pr=$( { unzip -p "$zip_file" pr-number 2>/dev/null || true; } | head -c 32)
+          rm -f "$zip_file"
+          if ! [[ "$pr" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::error::the 'pr-number' artifact does not hold a PR number; refusing it."
+            exit 1
+          fi
+
+          # CROSS-CHECK against the run, never the artifact alone. GitHub fills
+          # `workflow_run.pull_requests` for a same-repo head and leaves it empty
+          # for a fork; entries whose base is another repository are dropped, so
+          # only PRs into THIS repo count.
+          member=$(jq -r --arg n "$pr" --arg base "$api/repos/$REPO" '
+            [.workflow_run.pull_requests[]? | select(.base.repo.url == $base)]
+            | if length == 0 then "none"
+              elif any(.[]; .number == ($n | tonumber)) then "yes"
+              else "no" end' "$ev")
+          case "$member" in
+            yes) ;;
+            none)
+              # Fork case: the PR's CURRENT head must be the commit and the
+              # repository the triggering run ran on.
+              want=$(jq -r '[.workflow_run.head_sha, (.workflow_run.head_repository.full_name // "")] | @tsv' "$ev")
+              have=$(gh api "repos/$REPO/pulls/$pr" \
+                --jq '[.head.sha, (.head.repo.full_name // "")] | @tsv') || {
+                echo "::error::could not read PR #$pr of $REPO."
+                exit 1
+              }
+              if [ "$have" != "$want" ]; then
+                echo "::error::PR #$pr is not the PR run $run_id belongs to (its head moved since, or the artifact names another PR). Edit the PR to re-run."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::PR #$pr is not among the PRs run $run_id belongs to; refusing the artifact."
+              exit 1
+              ;;
+          esac
+
+          echo "Run $run_id belongs to PR #$pr."
+          echo "number=$pr" >> "$GITHUB_OUTPUT"
+
       - name: Copy linked issues' labels onto the PR
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ steps.resolve.outputs.number }}
         run: |
           set -euo pipefail
 

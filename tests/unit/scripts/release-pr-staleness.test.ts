@@ -592,20 +592,41 @@ esac
   describe('the workflow wiring', () => {
     const yml = () => readFileSync(WORKFLOW, 'utf8');
 
+    const STAGE1 = join(repoRoot, '.github', 'workflows', 'release-pr-staleness-armed.yml');
+    const stage1 = () => parseYaml(readFileSync(STAGE1, 'utf8')) as StalenessWorkflow;
+
     it('fires both when main moves and when auto-merge is armed', () => {
       // Neither trigger alone is enough. `push` misses a PR armed AFTER main
       // moved — the common case, since a release PR can sit for days — and
       // `auto_merge_enabled` misses main moving under an already-armed PR.
-      expect(yml()).toContain('types: [auto_merge_enabled]');
-      expect(yml()).toMatch(/push:\s*\n\s*branches: \[main\]/);
+      expect(workflow().on?.['push']?.branches).toEqual(['main']);
+      // The arm-time trigger is two-stage (go-to-k/cdkd#7628): stage 1 listens
+      // for `auto_merge_enabled`, and its completion fires this workflow BY
+      // NAME — a rename on either side retires the check with nothing failing.
+      expect(stage1().on?.['pull_request']?.types).toEqual(['auto_merge_enabled']);
+      const wr = workflow().on?.['workflow_run'] as { workflows?: string[]; types?: string[] };
+      expect(wr?.workflows).toEqual([readFileSync(STAGE1, 'utf8').match(/^name: (.+)$/m)?.[1]]);
+      expect(wr?.types).toEqual(['completed']);
     });
 
-    it('can actually disarm', () => {
+    it('can actually disarm, from a trigger GitHub still starts', () => {
       // `gh pr merge --disable-auto` needs pull-requests: write, and a
-      // `pull_request` token is read-only for forks — which is why the trigger
-      // is `pull_request_target`.
-      expect(yml()).toContain('pull_request_target:');
-      expect(yml()).toContain('pull-requests: write');
+      // `pull_request` token is read-only for forks — hence `workflow_run`,
+      // which runs the default-branch definition with this file's grant.
+      // `pull_request_target` is refused on public repositories by GitHub's
+      // default policy, so it must not come back.
+      expect(Object.keys(workflow().on ?? {}).sort()).toEqual(
+        ['push', 'workflow_dispatch', 'workflow_run'].sort()
+      );
+      expect(workflow().jobs?.['disarm']?.permissions).toEqual({
+        contents: 'read',
+        'pull-requests': 'write',
+      });
+      // Stage 1 holds nothing and checks out nothing.
+      const s1 = stage1() as StalenessWorkflow & { permissions?: unknown };
+      expect(s1.permissions).toEqual({});
+      const steps = Object.values(s1.jobs ?? {}).flatMap((j) => j.steps ?? []);
+      expect(steps.some((st) => st.uses)).toBe(false);
     });
 
     it('checks out full history and no head code', () => {
@@ -613,7 +634,7 @@ esac
       // and this workflow must never execute head-controlled content.
       expect(yml()).toContain('fetch-depth: 0');
       expect(yml()).toContain('persist-credentials: false');
-      // The realistic regression on a `pull_request_target` workflow is not the
+      // The realistic regression on a privileged PR-triggered workflow is not the
       // one exact expression — it is ANY head reference reaching the checkout
       // or a shell, `github.head_ref` and `…head.ref` included. The PR number
       // and head ref are read back through `gh` precisely so none of them
