@@ -5,8 +5,8 @@
     "triggers": 92,
     "replacement": 70,
     "conditional": 3,
-    "providerMarked": 9,
-    "exempt": 10,
+    "providerMarked": 7,
+    "exempt": 12,
     "gap": 0,
     "underived": 0,
     "disposed": 5
@@ -621,7 +621,9 @@
         },
         {
           "property": "ReplayPolicy",
-          "verdict": "provider-marked"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "the attribute plan sets it in place, and resets it when removed (RESET_VALUES)"
         },
         {
           "property": "SubscriptionRoleArn",
@@ -681,7 +683,9 @@
         },
         {
           "property": "ReplayPolicy",
-          "verdict": "provider-marked"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "the attribute plan sets it in place, and resets it when removed (RESET_VALUES)"
         },
         {
           "property": "SubscriptionRoleArn",

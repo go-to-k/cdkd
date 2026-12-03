@@ -14,8 +14,11 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
  *
  * - default: Runtime `custom`, RuntimeConfig alias `a`.
  * - `CDKD_TEST_UPDATE=alias`: alias `b`, an in-place change.
+ * - `CDKD_TEST_UPDATE=alias,drop-config`: Runtime `custom` with no
+ *   RuntimeConfig. CloudFormation keeps the live config on this removal
+ *   (go-to-k/cdkd#7538, real A/B), so cdkd keeps it with a warning.
  * - `CDKD_TEST_REMOVAL=true`: Runtime `nodejs22.x` and no RuntimeConfig, the
- *   only removal AWS accepts (a `custom` function without one is refused).
+ *   removal that clears it on AWS.
  */
 export interface LambdaRuntimeConfigStackProps extends cdk.StackProps {
   readonly runtimeArn: string;
@@ -38,7 +41,7 @@ export class LambdaRuntimeConfigStack extends cdk.Stack {
       architecture: lambda.Architecture.ARM_64,
       code: lambda.Code.fromAsset('lambda-code'),
     });
-    if (!removal) {
+    if (!removal && !modes.includes('drop-config')) {
       (fn.node.defaultChild as lambda.CfnFunction).addPropertyOverride('RuntimeConfig', {
         RuntimeArn: props.runtimeArn,
         RuntimeAlias: alias,

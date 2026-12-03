@@ -11299,6 +11299,7 @@
         "sns-sqs-event",
         "sns-sqs-policy-rename",
         "sns-subscription-filter",
+        "sns-subscription-replay-policy",
         "sns-subscription-update"
       ],
       "signals": {
@@ -11343,6 +11344,10 @@
           "l1"
         ],
         "sns-subscription-filter": [
+          "literal"
+        ],
+        "sns-subscription-replay-policy": [
+          "l1",
           "literal"
         ],
         "sns-subscription-update": [
@@ -11415,6 +11420,7 @@
         "sns-sqs-event",
         "sns-sqs-policy-rename",
         "sns-subscription-filter",
+        "sns-subscription-replay-policy",
         "sns-subscription-update",
         "sns-topic-attr-removal",
         "sqs-fifo-unnamed",
@@ -11633,6 +11639,10 @@
           "l2"
         ],
         "sns-subscription-filter": [
+          "l2",
+          "literal"
+        ],
+        "sns-subscription-replay-policy": [
           "l2",
           "literal"
         ],
@@ -11870,6 +11880,7 @@
         "sns-sqs-event",
         "sns-sqs-policy-rename",
         "sns-subscription-filter",
+        "sns-subscription-replay-policy",
         "sns-subscription-update",
         "sqs-esm-max-concurrency",
         "sqs-fifo-unnamed",
@@ -12302,6 +12313,10 @@
           "l2",
           "literal"
         ],
+        "sns-subscription-replay-policy": [
+          "l2",
+          "literal"
+        ],
         "sns-subscription-update": [
           "l2",
           "literal"
@@ -12347,7 +12362,8 @@
         "replaced-queue-topic-failed-rollback",
         "secret-derived-immutable-names",
         "sns-sqs-policy-rename",
-        "sns-subscription-filter"
+        "sns-subscription-filter",
+        "sns-subscription-replay-policy"
       ],
       "signals": {
         "cross-stack-secret-import": [
@@ -12388,6 +12404,9 @@
         "sns-subscription-filter": [
           "l1",
           "l2",
+          "literal"
+        ],
+        "sns-subscription-replay-policy": [
           "literal"
         ]
       }

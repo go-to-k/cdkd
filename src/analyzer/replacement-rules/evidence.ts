@@ -111,7 +111,6 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   // --- provider-replacement planners
   ['AWS::SNS::Subscription#FilterPolicy', conditional('cfn-measured', 6509)],
   ['AWS::SNS::Subscription#FilterPolicyScope', conditional('cfn-measured', 6509)],
-  ['AWS::SNS::Subscription#ReplayPolicy', conditional('cfn-measured', 6509)],
   ['AWS::SNS::Subscription#SubscriptionRoleArn', conditional('cfn-measured', 6509)],
   ['AWS::Route53::RecordSet#Name', conditional('cfn-measured', 6656)],
   // --- replacementProperties beyond the fixture or the spec

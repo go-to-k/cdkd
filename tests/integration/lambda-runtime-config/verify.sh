@@ -18,6 +18,10 @@
 #      runtime's bootstrap answering an invoke, and `cdkd drift` clean (the
 #      readback emits what the create sent).
 #   2. CDKD_TEST_UPDATE=alias: alias b. Assert AWS holds b, still SDK-routed.
+#   2b. CDKD_TEST_UPDATE=alias,drop-config: RuntimeConfig leaves the template
+#      while Runtime stays custom. Assert the deploy succeeds, warns that the
+#      live config stays, and AWS still holds alias b, as CloudFormation keeps
+#      it (issue #7538: cdkd refused this removal).
 #   3. CDKD_TEST_REMOVAL=true: Runtime nodejs22.x, no RuntimeConfig. Assert AWS
 #      dropped it and the Node.js handler answers.
 #   4. Destroy; assert the function and the state file are gone. Then delete
@@ -222,6 +226,30 @@ CDKD_TEST_UPDATE=alias node "${LOCAL_DIST}" deploy "${STACK}" \
 assert_cfg "{\"Runtime\":\"custom\",\"RuntimeConfig\":{\"RuntimeArn\":\"${RUNTIME_ARN}\",\"RuntimeAlias\":\"b\"}}"
 assert_sdk_route
 echo "    RuntimeConfig live (alias b), provisionedBy=sdk"
+
+# --- Phase 2b: removal under Runtime custom keeps the config (issue #7538) -----
+echo "==> Phase 2b: re-deploy with Runtime custom and no RuntimeConfig (kept, as CloudFormation keeps it)"
+KEEP_LOG="$(mktemp)"
+KEEP_RC=0
+CDKD_TEST_UPDATE=alias,drop-config node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${KEEP_LOG}" 2>&1 || KEEP_RC=$?
+if [ "${KEEP_RC}" != "0" ]; then
+  echo "FAIL: removing RuntimeConfig under Runtime custom failed (exit ${KEEP_RC}); CloudFormation keeps it and succeeds (issue #7538)" >&2
+  tail -n 40 "${KEEP_LOG}" >&2; rm -f "${KEEP_LOG}"; exit 1
+fi
+if ! grep -qF "the live RuntimeConfig stays on AWS, as CloudFormation keeps it" "${KEEP_LOG}"; then
+  echo "FAIL: the deploy did not warn that the live RuntimeConfig stays (issue #7538)" >&2
+  tail -n 40 "${KEEP_LOG}" >&2; rm -f "${KEEP_LOG}"; exit 1
+fi
+rm -f "${KEEP_LOG}"
+assert_cfg "{\"Runtime\":\"custom\",\"RuntimeConfig\":{\"RuntimeArn\":\"${RUNTIME_ARN}\",\"RuntimeAlias\":\"b\"}}"
+assert_sdk_route
+echo "    RuntimeConfig kept (alias b) and named"
+# Declare it again, so Phase 3 removes a RECORDED RuntimeConfig beside the
+# Runtime switch, as it did before Phase 2b existed.
+CDKD_TEST_UPDATE=alias node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_cfg "{\"Runtime\":\"custom\",\"RuntimeConfig\":{\"RuntimeArn\":\"${RUNTIME_ARN}\",\"RuntimeAlias\":\"b\"}}"
 
 # --- Phase 3: removal by the Runtime switch ------------------------------------
 echo "==> Phase 3: re-deploy with Runtime nodejs22.x and no RuntimeConfig"

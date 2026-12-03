@@ -1855,6 +1855,53 @@ if [ "${POST_TG_CLUSTERS}" != "[\"${AURORA_CLUSTER_ID}\"]" ]; then
 fi
 echo "    OK: #3945: target group update applied MaxConnectionsPercent=90; ${AURORA_CLUSTER_ID} is still the only cluster target"
 
+# --- Phase 2d: the pool block leaves the template (go-to-k/cdkd#7538) -------
+# CloudFormation keeps the live pool settings on this removal (real A/B; no
+# ModifyDBProxyTargetGroup was sent). cdkd used to send `{}`; it now sends
+# nothing and names the kept block.
+echo "==> Phase 2d: drop the target group's ConnectionPoolConfigurationInfo (kept, as CloudFormation keeps it)"
+POOL_SYNTH_DIR="$(mktemp -d)"
+CDKD_TEST_UPDATE=true CDKD_TEST_POOL_REMOVAL=true node "${LOCAL_DIST}" synth --region "${REGION}" --output "${POOL_SYNTH_DIR}" >/dev/null
+POOL_DECLARED=$(jq '[.Resources[] | select(.Type == "AWS::RDS::DBProxyTargetGroup") | .Properties | has("ConnectionPoolConfigurationInfo")] | any' \
+  "${POOL_SYNTH_DIR}/${STACK}.template.json")
+rm -rf "${POOL_SYNTH_DIR}"
+if [ "${POOL_DECLARED}" != "false" ]; then
+  echo "FAIL: #7538 premise: the phase-2d template still declares ConnectionPoolConfigurationInfo" >&2
+  exit 1
+fi
+# The whole pool config, every member, compared before and after (#7538).
+pool_config() {
+  aws rds describe-db-proxy-target-groups --db-proxy-name "${PROXY_NAME}" \
+    --target-group-name default --region "${REGION}" --output json \
+    | jq -c '.TargetGroups[0].ConnectionPoolConfig | {MaxConnectionsPercent, MaxIdleConnectionsPercent, ConnectionBorrowTimeout, InitQuery, SessionPinningFilters}'
+}
+POOL_BEFORE="$(pool_config)"
+if [ "$(echo "${POOL_BEFORE}" | jq -r '.MaxConnectionsPercent')" != "90" ]; then
+  echo "FAIL: #7538 premise: before phase 2d the pool reads ${POOL_BEFORE}, expected MaxConnectionsPercent 90" >&2
+  exit 1
+fi
+POOL_LOG="$(mktemp)"
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_POOL_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${POOL_LOG}" 2>&1; then
+  tail -n 40 "${POOL_LOG}" >&2
+  rm -f "${POOL_LOG}"
+  echo "FAIL: #7538: the phase-2d deploy (pool block removed) failed" >&2
+  exit 1
+fi
+if ! grep -qF "ConnectionPoolConfigurationInfo was removed from the template; the target group keeps its current pool settings, as CloudFormation keeps them" "${POOL_LOG}"; then
+  tail -n 40 "${POOL_LOG}" >&2
+  rm -f "${POOL_LOG}"
+  echo "FAIL: #7538: the phase-2d deploy did not name the kept pool settings" >&2
+  exit 1
+fi
+rm -f "${POOL_LOG}"
+POOL_AFTER="$(pool_config)"
+if [ "${POOL_AFTER}" != "${POOL_BEFORE}" ]; then
+  echo "FAIL: #7538: the pool config changed when its block left the template: before ${POOL_BEFORE}, after ${POOL_AFTER}" >&2
+  exit 1
+fi
+echo "    OK: #7538: the removed pool block was kept (${POOL_AFTER}) and named"
+
 # --- Phase 2c: an Engine change replaces the EngineCluster (issue #5467) ---
 # CloudFormation replaces a DBCluster whose Engine changes (measured), where a
 # pre-fix cdkd reported the deploy done and kept the old engine. The cluster is

@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 54;
+export const MAX_UNMEASURED = 19;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -84,9 +84,9 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::ApiGateway::RestApi': {
     BinaryMediaTypes: '#7538',
     EndpointConfiguration: '#7538',
-    FailOnWarnings: UNMEASURED,
-    Mode: UNMEASURED,
-    Parameters: UNMEASURED,
+    FailOnWarnings: '#7538',
+    Mode: '#7538',
+    Parameters: '#7538',
     Tags: '#7538',
   },
   'AWS::ApiGateway::Stage': {
@@ -121,13 +121,13 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::AppSync::DataSource': {
     Description: '#7538',
     DynamoDBConfig: '#7538',
-    ElasticsearchConfig: UNMEASURED,
+    ElasticsearchConfig: '#7538',
     EventBridgeConfig: '#7538',
     HttpConfig: '#7538',
     LambdaConfig: '#7538',
     MetricsConfig: '#7538',
-    OpenSearchServiceConfig: UNMEASURED,
-    RelationalDatabaseConfig: UNMEASURED,
+    OpenSearchServiceConfig: '#7538',
+    RelationalDatabaseConfig: '#7538',
     ServiceRoleArn: '#7538',
     Type: '#7538',
   },
@@ -139,7 +139,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     IntrospectionConfig: '#7538',
     LambdaAuthorizerConfig: '#7538',
     LogConfig: '#7538',
-    MergedApiExecutionRoleArn: UNMEASURED,
+    MergedApiExecutionRoleArn: '#7538',
     OpenIDConnectConfig: '#7538',
     OwnerContact: '#7538',
     QueryDepthLimit: '#7538',
@@ -196,7 +196,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Parameters: '#7538',
   },
   'AWS::CloudFront::Distribution': {
-    DistributionConfig: UNMEASURED,
+    DistributionConfig: '#7538',
     Tags: '#7538',
   },
   'AWS::CloudTrail::Trail': {
@@ -240,7 +240,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::DocDB::DBCluster': {
-    GlobalClusterIdentifier: UNMEASURED,
+    GlobalClusterIdentifier: '#7538',
     Port: '#7538',
     Tags: '#7538',
   },
@@ -259,7 +259,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     SSESpecification: '#7538',
     StreamSpecification: '#7538',
     TimeToLiveSpecification: '#7538',
-    VectorIndexes: UNMEASURED,
+    VectorIndexes: '#7538',
     WriteOnDemandThroughputSettings: '#7538',
   },
   'AWS::DynamoDB::Table': {
@@ -308,8 +308,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     PortRange: '#7538',
   },
   'AWS::EC2::Route': {
-    CarrierGatewayId: UNMEASURED,
-    CoreNetworkArn: UNMEASURED,
+    CarrierGatewayId: '#7538',
+    CoreNetworkArn: '#7538',
     EgressOnlyInternetGatewayId: '#7538',
     GatewayId: '#7538',
     InstanceId: '#7538',
@@ -317,8 +317,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     NatGatewayId: '#7538',
     NetworkInterfaceId: '#7538',
     OdbNetworkArn: UNMEASURED,
-    TransitGatewayId: UNMEASURED,
-    VpcEndpointId: UNMEASURED,
+    TransitGatewayId: '#7538',
+    VpcEndpointId: '#7538',
     VpcPeeringConnectionId: '#7538',
   },
   'AWS::EC2::RouteTable': {
@@ -364,11 +364,11 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::ECS::Service': {
-    Monitoring: UNMEASURED,
+    Monitoring: '#7538',
     ServiceConnectConfiguration: '#5004',
     Tags: '#7538',
     VolumeConfigurations: '#7538',
-    VpcLatticeConfigurations: UNMEASURED,
+    VpcLatticeConfigurations: '#7538',
   },
   'AWS::ECS::TaskDefinition': {
     Tags: '#7538',
@@ -386,7 +386,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::EMR::Cluster': {
     AutoTerminationPolicy: '#7538',
-    Instances: UNMEASURED,
+    Instances: '#7538',
     ManagedScalingPolicy: '#7538',
     Tags: '#7538',
   },
@@ -411,7 +411,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::ElasticLoadBalancingV2::LoadBalancer': {
     IpAddressType: '#7538',
-    Ipv4IpamPoolId: UNMEASURED,
+    Ipv4IpamPoolId: '#7538',
     MinimumLoadBalancerCapacity: UNMEASURED,
     SecurityGroups: '#7538',
     SubnetMappings: '#7538',
@@ -508,7 +508,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::Lambda::EventSourceMapping': {
-    AmazonManagedKafkaEventSourceConfig: UNMEASURED,
     BatchSize: '#7538',
     BisectBatchOnFunctionError: '#7538',
     DestinationConfig: '#7538',
@@ -523,8 +522,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     ParallelizationFactor: '#7538',
     ProvisionedPollerConfig: '#1160',
     ScalingConfig: '#7538',
-    SelfManagedKafkaEventSourceConfig: UNMEASURED,
-    SourceAccessConfigurations: UNMEASURED,
     Tags: '#7538',
     TumblingWindowInSeconds: '#7538',
   },
@@ -536,8 +533,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Environment: '#5004',
     EphemeralStorage: '#5004',
     FileSystemConfigs: '#5004',
-    FunctionScalingConfig: UNMEASURED,
-    ImageConfig: UNMEASURED,
+    FunctionScalingConfig: '#7538',
+    ImageConfig: '#7538',
     KmsKeyArn: '#5004',
     Layers: '#5004',
     LoggingConfig: '#5004',
@@ -546,7 +543,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     ReservedConcurrentExecutions: '#7506',
     Role: '#7538',
     Runtime: '#7538',
-    RuntimeConfig: UNMEASURED,
+    RuntimeConfig: '#7538',
     RuntimeManagementConfig: '#7538',
     SnapStart: '#5004',
     Tags: '#7538',
@@ -582,7 +579,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::Logs::DeliverySource': {
-    DeliverySourceConfiguration: UNMEASURED,
+    DeliverySourceConfiguration: '#7538',
     Tags: '#7538',
   },
   'AWS::Logs::LogGroup': {
@@ -623,7 +620,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     EnableCloudwatchLogsExports: '#7538',
     EnableHttpEndpoint: '#7538',
     EnableLocalWriteForwarding: '#7538',
-    GlobalClusterIdentifier: UNMEASURED,
+    GlobalClusterIdentifier: '#7538',
     ManageMasterUserPassword: '#7538',
     MasterUserSecret: '#7538',
     Port: '#7538',
@@ -631,7 +628,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     VpcSecurityGroupIds: '#7538',
   },
   'AWS::RDS::DBInstance': {
-    AdditionalStorageVolumes: UNMEASURED,
+    AdditionalStorageVolumes: '#7538',
     AssociatedRoles: '#7538',
     AutomaticBackupReplicationKmsKeyId: '#7538',
     AutomaticBackupReplicationRegion: '#7538',
@@ -640,11 +637,11 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     ManageMasterUserPassword: '#7538',
     MasterUserSecret: '#7538',
     MaxAllocatedStorage: '#7538',
-    ProcessorFeatures: UNMEASURED,
-    SourceDBClusterIdentifier: UNMEASURED,
+    ProcessorFeatures: '#7538',
+    SourceDBClusterIdentifier: '#7538',
     SourceDBInstanceIdentifier: '#7538',
     Tags: '#7538',
-    UseDefaultProcessorFeatures: UNMEASURED,
+    UseDefaultProcessorFeatures: '#7538',
     VPCSecurityGroups: '#7538',
   },
   'AWS::RDS::DBProxy': {
@@ -654,10 +651,9 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::RDS::DBProxyTargetGroup': {
-    ConnectionPoolConfigurationInfo: UNMEASURED,
-    DBClusterIdentifiers: UNMEASURED,
-    DBInstanceIdentifiers: UNMEASURED,
-    Tags: UNMEASURED,
+    DBClusterIdentifiers: '#7538',
+    DBInstanceIdentifiers: '#7538',
+    Tags: '#7538',
   },
   'AWS::RDS::DBSubnetGroup': {
     Tags: '#7538',
@@ -715,7 +711,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     FilterPolicyScope: '#7538',
     RawMessageDelivery: '#7538',
     RedrivePolicy: '#7538',
-    ReplayPolicy: UNMEASURED,
+    ReplayPolicy: '#7538',
     SubscriptionRoleArn: '#7538',
   },
   'AWS::SNS::Topic': {

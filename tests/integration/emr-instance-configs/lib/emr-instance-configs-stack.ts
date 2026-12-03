@@ -188,6 +188,12 @@ export class EmrInstanceConfigsStack extends cdk.Stack {
     if (updateMode.includes('instancecount-removal')) {
       taskGroup.addPropertyDeletionOverride('InstanceCount');
     }
+    // go-to-k/cdkd#7538: CloudFormation FAILS an update removing the cluster's
+    // Instances ("required key [Instances] not found", cluster unchanged), so
+    // cdkd's required-property pre-flight refuses it before any call.
+    if (updateMode.includes('instances-removal')) {
+      cluster.addPropertyDeletionOverride('Instances');
+    }
 
     // go-to-k/cdkd#6806: a TASK group with an automatic scaling policy. One
     // scale-out rule that an idle cluster never trips (YARN memory available

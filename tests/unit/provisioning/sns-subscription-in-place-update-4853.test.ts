@@ -340,9 +340,9 @@ describe('SNSSubscriptionProvider.update applies a mutable attribute edit in pla
       expect(result).toMatchObject({ physicalId: NEW_SUB_ARN, wasReplaced: true });
     });
 
-    it('an attribute dropped from the template that has no proven reset (ReplayPolicy)', async () => {
+    it('an attribute dropped from the template that has no proven reset (SubscriptionRoleArn)', async () => {
       route({
-        get: () => ({ Attributes: live({ ReplayPolicy: '{"pointInTime":"2026-01-01T00:00:00Z"}' }) }),
+        get: () => ({ Attributes: live({ SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r' }) }),
       });
       await provider.update('Sub', SUB_ARN, TYPE, { ...BASE }, { ...BASE });
       expect(replaced()).toBe(true);
@@ -570,5 +570,57 @@ describe('SNSSubscriptionProvider.update clears a removed DeliveryPolicy in plac
       DeliveryPolicy: POLICY,
     });
     expect(setCalls()).toEqual([['DeliveryPolicy', JSON.stringify(next)]]);
+  });
+});
+
+/**
+ * go-to-k/cdkd#7538: a `ReplayPolicy` dropped from the template is cleared IN
+ * PLACE with `'{}'`, the value CloudFormation's removal sends (CloudTrail of a
+ * real A/B; the subscription kept its ARN and read back no ReplayPolicy). It
+ * used to unsubscribe and subscribe again.
+ */
+describe('SNSSubscriptionProvider.update clears a removed ReplayPolicy in place (go-to-k/cdkd#7538)', () => {
+  const POLICY = { PointType: 'Timestamp', StartingPoint: '2026-12-03T15:00:21Z' };
+  const HELD = JSON.stringify(POLICY);
+  let provider: SNSSubscriptionProvider;
+
+  beforeEach(() => {
+    mockSend.mockReset();
+    provider = new SNSSubscriptionProvider();
+  });
+
+  it("sends ReplayPolicy '{}', and never unsubscribes", async () => {
+    route({ get: () => ({ Attributes: live({ ReplayPolicy: HELD }) }) });
+    const result = await provider.update('Sub', SUB_ARN, TYPE, { ...BASE }, {
+      ...BASE,
+      ReplayPolicy: POLICY,
+    });
+    expect(setCalls()).toEqual([['ReplayPolicy', '{}']]);
+    expect(replaced()).toBe(false);
+    expect(result).toEqual({ physicalId: SUB_ARN, wasReplaced: false, attributes: { Arn: SUB_ARN } });
+  });
+
+  it('sends nothing when AWS holds no ReplayPolicy (or an empty one)', async () => {
+    for (const attributes of [live(), live({ ReplayPolicy: '' }), live({ ReplayPolicy: '{}' })]) {
+      mockSend.mockReset();
+      route({ get: () => ({ Attributes: attributes }) });
+      await provider.update('Sub', SUB_ARN, TYPE, { ...BASE }, { ...BASE, ReplayPolicy: POLICY });
+      expect(setCalls()).toEqual([]);
+      expect(replaced()).toBe(false);
+    }
+  });
+
+  it('a rollback replay of an added policy clears it in place', async () => {
+    route({ get: () => ({ Attributes: live({ ReplayPolicy: HELD }) }) });
+    await provider.update(
+      'Sub',
+      SUB_ARN,
+      TYPE,
+      { ...BASE },
+      { ...BASE, ReplayPolicy: POLICY },
+      { replayingState: true }
+    );
+    expect(setCalls()).toEqual([['ReplayPolicy', '{}']]);
+    expect(replaced()).toBe(false);
   });
 });

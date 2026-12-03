@@ -38,6 +38,9 @@
 #      group with the cluster still up. The delete must remove the policy
 #      before the scale to 0, so the alarm(s) and the target are gone
 #      (go-to-k/cdkd#6806; before #6802 they outlived the group).
+#   2d. Drop the TASK group's InstanceCount: refused (go-to-k/cdkd#7538).
+#   2e. Drop the cluster's Instances: refused before any call, the cluster
+#      unchanged (go-to-k/cdkd#7538: CloudFormation fails it at execution).
 #   3. Destroy + assert the cluster is TERMINATED (it bills per instance-hour,
 #      so a leftover is never acceptable) with no ACTIVE cluster carrying the
 #      fixture tag, and the cdkd state file is removed. The standalone group is
@@ -744,6 +747,42 @@ if [ "${REQUESTED_AFTER_2D}" != "${REQUESTED_BEFORE_2D}" ]; then
   exit 1
 fi
 echo "    InstanceCount removal refused, the TASK group still requests ${REQUESTED_AFTER_2D}"
+
+# --- Phase 2e: removing the cluster's Instances is refused (go-to-k/cdkd#7538)
+# CloudFormation fails this update at execution ("required key [Instances] not
+# found") with the cluster unchanged. cdkd used to plan a replacement of the
+# whole cluster (refused only by the stateful-replacement guard).
+echo "==> Phase 2e: drop the cluster's Instances (expect a required-property refusal)"
+CDKD_TEST_UPDATE=true,instances-removal node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DECLARED_INSTANCES="$(jq -r '[.Resources[] | select(.Type == "AWS::EMR::Cluster") | .Properties | has("Instances")] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")"
+if [ "${DECLARED_INSTANCES}" != "false" ]; then
+  echo "FAIL [phase 2e]: #7538 premise: the removal template's cluster declares Instances ('${DECLARED_INSTANCES}', expected 'false')" >&2
+  exit 1
+fi
+DEPLOY_2E_LOG="$(mktemp)"
+# --force-stateful-recreation: a pre-fix cdkd then attempts the replacement it
+# planned instead of stopping at the stateful guard, so the arm goes RED at the
+# message grep (and at the identity check if a replacement completes); the
+# required-property pre-flight refuses before any call regardless.
+if CDKD_TEST_UPDATE=true,instances-removal node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force-stateful-recreation >"${DEPLOY_2E_LOG}" 2>&1; then
+  echo "FAIL [phase 2e]: #7538: the deploy removing Instances succeeded; CloudFormation fails it. Tail:" >&2
+  tail -30 "${DEPLOY_2E_LOG}" >&2
+  exit 1
+fi
+grep -qF "(AWS::EMR::Cluster): missing required property Instances" "${DEPLOY_2E_LOG}" ||
+  { echo "FAIL [phase 2e]: #7538: the failed deploy does not name the missing Instances. Tail:" >&2; tail -30 "${DEPLOY_2E_LOG}" >&2; exit 1; }
+rm -f "${DEPLOY_2E_LOG}"
+STATE_AFTER_2E="$(cluster_state "${CID_P1}")"
+case "${STATE_AFTER_2E}" in
+  WAITING | RUNNING) ;;
+  *) echo "FAIL [phase 2e]: #7538: cluster ${CID_P1} is '${STATE_AFTER_2E}' after the refused removal" >&2; exit 1 ;;
+esac
+if [ "$(output_value ClusterId)" != "${CID_P1}" ]; then
+  echo "FAIL [phase 2e]: #7538: the recorded cluster changed after the refused removal" >&2
+  exit 1
+fi
+echo "    Instances removal refused, cluster ${CID_P1} still ${STATE_AFTER_2E}"
 
 # --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy (EMR termination takes a few minutes)"

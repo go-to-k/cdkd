@@ -197,6 +197,14 @@ const TAG_KEY_THROWS: Record<string, Throw> = Object.fromEntries(
   )
 );
 
+const SOURCE_ACCESS_KEPT = `kept on removal: CloudFormation keeps the live list when the template removes it (real CloudFormation A/B on a self-managed Kafka mapping, go-to-k/cdkd#7538), so update() sends nothing; only a rollback revert puts back the observed list (lambda-eventsource/source-access-restore.ts)`;
+
+/** go-to-k/cdkd#7538: CloudFormation's handler re-creates the mapping for this removal and the create is refused (409). */
+const KAFKA_BLOCK_REFUSED = (key: string): Throw => ({
+  why: `removing ${key} with its ConsumerGroupId fails in CloudFormation (real A/B: the handler re-creates the mapping and the create is refused while it exists), so update() refuses it before any call (lambda-eventsource/update.ts, update; go-to-k/cdkd#7538)`,
+  says: new RegExp(`${key} \\(with its ConsumerGroupId\\) cannot be removed`),
+});
+
 const CONSUMER_GROUP_KEPT =
   `ConsumerGroupId is sent on update only when declared and changed (lambda-eventsource/shared.ts, kafkaConfigForUpdate): UpdateEventSourceMapping refuses the member even unchanged (measured live, lambda-eventsource/shared.ts, kafkaConfigForUpdate), so no request can carry its removal; CFn unmeasured for the removal`;
 
@@ -287,11 +295,15 @@ const ESM_CASE: TypeCase = {
         ...underWhole(SELF_MANAGED_KAFKA_BAG, 'LoggingConfig'),
         ...underWhole(SELF_MANAGED_KAFKA_BAG, 'ProvisionedPollerConfig'),
         ...underWhole(SELF_MANAGED_KAFKA_BAG, 'SourceAccessConfigurations'),
+        'update-remove:SourceAccessConfigurations': SOURCE_ACCESS_KEPT,
         'update-remove:MaximumBatchingWindowInSeconds': `kept on a Kafka mapping: the 500 ms default cannot be restored through UpdateEventSourceMapping, and CloudFormation keeps the value (CloudFormation A/B, #1160, lambda-eventsource/update.ts, applyUpdate)`,
         'update-remove:MaximumRetryAttempts': `kept on a Kafka mapping with a warning naming it (lambda-eventsource/update.ts, applyUpdate): the stream-numeric resets are gated to Kinesis / DynamoDB (lambda-eventsource/shared.ts, KINDS_WITH_STREAM_NUMERICS); CFn unmeasured`,
         'update-remove:SelfManagedKafkaEventSourceConfig.ConsumerGroupId': CONSUMER_GROUP_KEPT,
       },
-      expectedRemovalThrows: NO_FUNCTION_NAME,
+      expectedRemovalThrows: {
+        ...NO_FUNCTION_NAME,
+        'update-remove:SelfManagedKafkaEventSourceConfig': KAFKA_BLOCK_REFUSED('SelfManagedKafkaEventSourceConfig'),
+      },
     },
     {
       name: 'self-managed Kafka, on-demand mode',
@@ -309,7 +321,10 @@ const ESM_CASE: TypeCase = {
         'update-remove:FunctionName': FUNCTION_NAME_REQUIRED,
         'update-remove:AmazonManagedKafkaEventSourceConfig.ConsumerGroupId': CONSUMER_GROUP_KEPT,
       },
-      expectedRemovalThrows: NO_FUNCTION_NAME,
+      expectedRemovalThrows: {
+        ...NO_FUNCTION_NAME,
+        'update-remove:AmazonManagedKafkaEventSourceConfig': KAFKA_BLOCK_REFUSED('AmazonManagedKafkaEventSourceConfig'),
+      },
     },
     {
       name: 'Amazon MQ',
@@ -317,6 +332,7 @@ const ESM_CASE: TypeCase = {
       expectedSilent: {
         'update-remove:FunctionName': FUNCTION_NAME_REQUIRED,
         ...underWhole(MQ_BAG, 'SourceAccessConfigurations'),
+        'update-remove:SourceAccessConfigurations': SOURCE_ACCESS_KEPT,
       },
       expectedRemovalThrows: NO_FUNCTION_NAME,
     },
@@ -326,6 +342,7 @@ const ESM_CASE: TypeCase = {
       expectedSilent: {
         'update-remove:FunctionName': FUNCTION_NAME_REQUIRED,
         ...underWhole(DOCUMENTDB_BAG, 'SourceAccessConfigurations'),
+        'update-remove:SourceAccessConfigurations': SOURCE_ACCESS_KEPT,
         'update-add:DocumentDBEventSourceConfig.DatabaseName': DOCUMENTDB_UNCHANGEABLE('DatabaseName'),
         'update-remove:DocumentDBEventSourceConfig.DatabaseName':
           DOCUMENTDB_UNCHANGEABLE('DatabaseName'),

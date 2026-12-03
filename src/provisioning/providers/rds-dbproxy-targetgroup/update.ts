@@ -36,6 +36,7 @@ import {
 } from './shared.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { waitForProxyTargetsAvailable } from './settle-wait.js';
+import { connectionPoolConfigForUpdate } from './pool-config.js';
 
 /**
  * In-place update support: target add/remove (DBClusterIdentifiers /
@@ -341,14 +342,17 @@ export async function update(
 
   const client = this.getClient();
 
-  // 1. ConnectionPoolConfigurationInfo diff.
-  const oldPool = previousProperties['ConnectionPoolConfigurationInfo'] as
-    | Record<string, unknown>
-    | undefined;
-  const newPool = properties['ConnectionPoolConfigurationInfo'] as
-    | Record<string, unknown>
-    | undefined;
-  if (JSON.stringify(oldPool) !== JSON.stringify(newPool)) {
+  // 1. ConnectionPoolConfigurationInfo diff. A removal keeps the live pool,
+  // as CloudFormation keeps it (go-to-k/cdkd#7538); only a rollback revert
+  // restores the pre-deploy reading (`pool-config.ts`).
+  const newPool = connectionPoolConfigForUpdate(
+    properties['ConnectionPoolConfigurationInfo'],
+    previousProperties['ConnectionPoolConfigurationInfo'],
+    context,
+    logicalId,
+    (message) => this.logger.warn(mask(message))
+  );
+  if (newPool !== undefined) {
     this.logger.debug(
       mask(`Updating connection pool config for ${dbProxyName}/${targetGroupName}`)
     );
@@ -357,9 +361,7 @@ export async function update(
         new ModifyDBProxyTargetGroupCommand({
           DBProxyName: dbProxyName,
           TargetGroupName: targetGroupName,
-          // Pass new config (may be empty {} when user removed the block;
-          // AWS treats empty as "reset to defaults").
-          ConnectionPoolConfig: (newPool ?? {}) as never,
+          ConnectionPoolConfig: newPool as never,
         })
       );
     } catch (error) {

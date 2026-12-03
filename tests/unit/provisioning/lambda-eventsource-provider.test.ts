@@ -753,7 +753,7 @@ describe('LambdaEventSourceMappingProvider', () => {
       expect(getUpdateInput()['FunctionResponseTypes']).toBeUndefined();
     });
 
-    it('clears SourceAccessConfigurations to [] on removal for a Kafka source', async () => {
+    it('keeps SourceAccessConfigurations on removal for a Kafka source, as CloudFormation does (#7538)', async () => {
       await provider.update(
         'L',
         UUID,
@@ -766,7 +766,7 @@ describe('LambdaEventSourceMappingProvider', () => {
         }
       );
 
-      expect(getUpdateInput()['SourceAccessConfigurations']).toEqual([]);
+      expect(getUpdateInput()['SourceAccessConfigurations']).toBeUndefined();
     });
 
     it('does NOT clear SourceAccessConfigurations for an SQS source (kind rejects [])', async () => {

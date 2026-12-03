@@ -30,11 +30,15 @@ export const MUTABLE_ATTRIBUTES = [
 
 /**
  * The value that clears an attribute dropped from the template, for the ones
- * where AWS documents one or a measurement found one. An attribute missing here (`ReplayPolicy`,
- * `SubscriptionRoleArn`) is removed by re-creating the subscription without
+ * where AWS documents one or a measurement found one. An attribute missing here
+ * (`SubscriptionRoleArn`) is removed by re-creating the subscription without
  * it, as before go-to-k/cdkd#4853. `RedrivePolicy`'s and `DeliveryPolicy`'s
  * `''` are the plan's sentinel only: {@link wireAttributeValue} sends them as an
- * omitted value.
+ * omitted value. `ReplayPolicy: '{}'` is what CloudFormation's removal sends
+ * (CloudTrail of a real CloudFormation A/B on an sqs subscription to an
+ * archive-enabled FIFO topic, go-to-k/cdkd#7538): SNS accepts it, the
+ * subscription keeps its ARN, and `GetSubscriptionAttributes` no longer lists
+ * a `ReplayPolicy`.
  */
 const RESET_VALUES = {
   RawMessageDelivery: 'false',
@@ -42,6 +46,7 @@ const RESET_VALUES = {
   FilterPolicyScope: 'MessageAttributes',
   RedrivePolicy: '',
   DeliveryPolicy: '',
+  ReplayPolicy: '{}',
 } as const satisfies Partial<Record<MutableAttribute, string>>;
 
 /** The attributes {@link wireAttributeValue} clears by omitting the value. */
@@ -65,7 +70,6 @@ type MutableAttribute = (typeof MUTABLE_ATTRIBUTES)[number];
 type UnresettableAttribute = Exclude<MutableAttribute, keyof typeof RESET_VALUES>;
 
 const UNRESETTABLE_REASONS: Readonly<Record<UnresettableAttribute, SubscriptionReplaceReason>> = {
-  ReplayPolicy: 'ReplayPolicy removed, which SNS cannot reset',
   SubscriptionRoleArn: 'SubscriptionRoleArn removed, which SNS cannot reset',
 };
 
@@ -125,7 +129,6 @@ function filterPolicyCleared(
 /** Why an attribute change re-creates the subscription; fixed wording, shown by `cdkd diff`. */
 export type SubscriptionReplaceReason =
   | 'FilterPolicy and FilterPolicyScope change together'
-  | 'ReplayPolicy removed, which SNS cannot reset'
   | 'SubscriptionRoleArn removed, which SNS cannot reset';
 
 export type SubscriptionAttributePlan =

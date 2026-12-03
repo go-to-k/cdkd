@@ -43,6 +43,7 @@ import {
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { functionAttributes } from './attributes.js';
 import { handlerToSend } from './handler-restore.js';
+import { runtimeConfigToRestore } from './runtime-config-restore.js';
 import { refuseInlineCodeRuntimeRemoval } from './runtime-removal.js';
 import { maskDeep, type MaskedLogSinks, type MaskerFn } from '../../masked-retry-logger.js';
 import { withRemovalDefaults } from '../../update-removal.js';
@@ -113,10 +114,14 @@ export async function update(
     log.warn
   );
   // A `custom` function keeps its live RuntimeConfig when the member is
-  // omitted, so this removal would report success and change nothing. AWS
-  // refuses the same pair on CreateFunction ("RuntimeConfig is required when
-  // Runtime is 'custom'"); the valid removal switches `Runtime` away, which
-  // clears it (both live-probed us-east-1, go-to-k/cdkd#6352).
+  // omitted (live-probed us-east-1, go-to-k/cdkd#6352), and CloudFormation's
+  // removal keeps it too: a real A/B removing it while `Runtime: custom`
+  // stayed completed the update with the runtime and alias unchanged
+  // (go-to-k/cdkd#7538). So cdkd sends nothing for it and says so. The removal
+  // that clears it switches `Runtime` away from 'custom'. A rollback revert of
+  // a record that kept it that way puts back the restored record's reading
+  // (`runtimeConfigToRestore`), as the Handler arm does.
+  let restoredRuntimeConfig: FunctionRuntimeConfig | undefined;
   if (
     properties['Runtime'] === 'custom' &&
     properties['RuntimeConfig'] == null &&
@@ -124,20 +129,18 @@ export async function update(
   ) {
     const head = `Lambda function ${logicalId} keeps Runtime 'custom' without RuntimeConfig`;
     if (context?.replayingState === true) {
-      // A replay restores a record, not a template the user can edit here.
-      log.warn(
-        `${head}: the live RuntimeConfig stays on AWS, so this replay leaves it in place; ` +
-          `the next deploy or drift check shows it.`
-      );
+      restoredRuntimeConfig = runtimeConfigToRestore(context.restoredObservedProperties);
+      if (restoredRuntimeConfig === undefined) {
+        // A replay restores a record, not a template the user can edit here.
+        log.warn(
+          `${head}: cdkd recorded no usable pre-deploy reading of it, so this replay leaves the ` +
+            `live RuntimeConfig in place; the next deploy or drift check shows it.`
+        );
+      }
     } else {
-      throw markNonRetryable(
-        new ProvisioningError(
-          `${head}: AWS keeps the live RuntimeConfig, and refuses a 'custom' function without ` +
-            `one. Keep the property, or change Runtime to remove it.`,
-          resourceType,
-          logicalId,
-          physicalId
-        )
+      log.warn(
+        `${head}: the live RuntimeConfig stays on AWS, as CloudFormation keeps it on the ` +
+          `same removal. Change Runtime away from 'custom' to remove it.`
       );
     }
   }
@@ -380,7 +383,9 @@ export async function update(
         // Customer-managed runtime: valid only beside Runtime 'custom', and an
         // alias change applies in place. Its removal rides the `Runtime` change
         // above, which clears it (live-probed us-east-1, go-to-k/cdkd#6352).
-        RuntimeConfig: properties['RuntimeConfig'] as FunctionRuntimeConfig | undefined,
+        RuntimeConfig:
+          (properties['RuntimeConfig'] as FunctionRuntimeConfig | undefined) ??
+          restoredRuntimeConfig,
         // GPU memory: UpdateFunctionConfigurationRequest models it and the CFn
         // schema does not list it create-only, so a size change applies in
         // place. Its removal is refused above (go-to-k/cdkd#6352).
