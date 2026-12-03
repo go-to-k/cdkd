@@ -38,6 +38,23 @@ import {
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import type { CreateContext, ResourceProvider } from '../../../src/types/resource.js';
+import { withStackRecords, type StackRecordsView } from '../../../src/deployment/stack-records-scope.js';
+
+/** The physical id the armed read answers as holding the key. */
+function heldBy(c: { resourceType: string }): string {
+  return c.resourceType === 'AWS::EC2::SubnetNetworkAclAssociation'
+    ? 'aclassoc-other'
+    : 'arn:listener/foreign';
+}
+
+/** No live record holds the key; only the replayed journal's write of it does. */
+function journalHolds(c: { resourceType: string }): StackRecordsView {
+  return {
+    live: () => [],
+    survivors: () => [],
+    journaledWrites: () => [{ resourceType: c.resourceType, physicalId: heldBy(c) }],
+  };
+}
 
 interface ArmCase {
   name: string;
@@ -152,10 +169,7 @@ describe('the wire fence sees a foreign holder create() refuses after a read (#7
   it.each(CASES)(
     '$resourceType, $name: the copy the replacement deletes next is not a foreign holder',
     async (c) => {
-      const holder =
-        c.resourceType === 'AWS::EC2::SubnetNetworkAclAssociation'
-          ? 'aclassoc-other'
-          : 'arn:listener/foreign';
+      const holder = heldBy(c);
       const outcome = await record(() => {
         c.arm();
         return c.provider().refuseCreateAfterReads!('L', c.resourceType, structuredClone(c.bag), {
@@ -186,6 +200,40 @@ describe('the wire fence sees a foreign holder create() refuses after a read (#7
       });
       expect(other).toMatchObject({ threw: true });
       expect((other as { message: string }).message).toMatch(c.says);
+    }
+  );
+
+  // On a state replay a replayed journal's write holding the key is this
+  // stack's own, for the hook as for create(); on a template create it is not.
+  it.each(CASES)(
+    '$resourceType, $name: a replayed journal write holding the key is own on a state replay only',
+    async (c) => {
+      const hooked = (context: CreateContext | undefined) =>
+        withStackRecords(journalHolds(c), () =>
+          record(() => {
+            c.arm();
+            return c.provider().refuseCreateAfterReads!(
+              'L',
+              c.resourceType,
+              structuredClone(c.bag),
+              context
+            );
+          })
+        );
+      const created = (context: CreateContext | undefined) =>
+        withStackRecords(journalHolds(c), () =>
+          record(() => {
+            c.arm();
+            return c.provider().create('L', c.resourceType, structuredClone(c.bag), context);
+          })
+        );
+      // The premise: create() takes the replayed write as its own on a replay.
+      const createReplay = await created({ replayingState: true });
+      expect((createReplay as { message?: string }).message ?? '').not.toMatch(c.says);
+      expect(await hooked({ replayingState: true })).toEqual({ threw: false, wire: '' });
+      const template = await hooked(undefined);
+      expect(template).toMatchObject({ threw: true });
+      expect((template as { message: string }).message).toMatch(c.says);
     }
   );
 });
