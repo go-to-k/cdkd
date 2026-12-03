@@ -274,3 +274,41 @@ describe('S3 bucket sub-configuration refusals run before CreateBucket (go-to-k/
     );
   });
 });
+
+// A resolved secret the refusals quote (an inventory / analytics Destination
+// of the wrong kind) is masked BEFORE it is stringified (#2178): JSON escapes
+// a `"` or `\` out of reach of a message-level mask. refuseCreate runs on the
+// same masked view create() does.
+describe('refuseCreate masks a quoted resolved value like create() (go-to-k/cdkd#7643)', () => {
+  const SECRET = 'SeCrEt"q\\x';
+  const maskSecrets = (text: string): string => text.split(SECRET).join('***');
+  const bags = {
+    inventory: {
+      InventoryConfigurations: [
+        { Id: 'v', Enabled: true, IncludedObjectVersions: 'All', ScheduleFrequency: 'Daily', Destination: SECRET },
+      ],
+    },
+    analytics: {
+      AnalyticsConfigurations: [{ Id: 'a', StorageClassAnalysis: { DataExport: { OutputSchemaVersion: 'V_1', Destination: SECRET } } }],
+    },
+  };
+
+  it.each(Object.entries(bags))('%s Destination', async (_name, bag) => {
+    let fromRefuse = '';
+    try {
+      provider.refuseCreate('B', 'AWS::S3::Bucket', structuredClone(bag), { maskSecrets });
+    } catch (error) {
+      fromRefuse = (error as Error).message;
+    }
+    let fromCreate = '';
+    try {
+      await provider.create('B', 'AWS::S3::Bucket', structuredClone(bag), { maskSecrets });
+    } catch (error) {
+      fromCreate = (error as Error).message;
+    }
+    expect(fromRefuse).toMatch(/must be an object/);
+    expect(fromRefuse).toBe(fromCreate);
+    expect(fromRefuse).not.toContain('SeCrEt');
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+});

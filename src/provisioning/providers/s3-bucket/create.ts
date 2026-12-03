@@ -51,6 +51,26 @@ import { reportCreatedResource, retractCreatedResource } from '../../created-res
 import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
 
 /**
+ * `refuseCreate`'s entry (go-to-k/cdkd#7627, #7643): the pre-flight on a view
+ * carrying this operation's masker, as `create()` re-enters before it, so a
+ * refusal quoting a resolved value is masked before it is stringified
+ * (#2178). The derived-name mask needs an AWS read and names no refusal.
+ */
+export function refuseCreatePreflight(
+  this: S3BucketProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): ReturnType<typeof createPreflight> {
+  const view =
+    this.opMask === undefined
+      ? this.maskedView(createMaskedLogSinks(this.logger, context?.maskSecrets))
+      : this;
+  return createPreflight.call(view, logicalId, resourceType, properties, context);
+}
+
+/**
  * `create()`'s checks before any AWS call, shared with `refuseCreate`
  * (go-to-k/cdkd#7627). A state replay restores a bucket whose name the
  * template cannot fix, so the refusals are returned for `create()` to warn.
