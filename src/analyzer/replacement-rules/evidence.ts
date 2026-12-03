@@ -246,6 +246,16 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::Location::Tracker#PositionFiltering', update('cc-measured', 7070)],
   ['AWS::RedshiftServerless::Namespace#Tags', update('cc-measured', 7070)],
   ['AWS::SageMaker::AppImageConfig#Tags', update('cc-measured', 7070)],
+  // Measured on #7617 (CloudFormation): a firewall declaring it fails create
+  // ("NatGatewayMappings is deprecated and no longer supported"), so no
+  // firewall can carry it into a change.
+  [
+    'AWS::NetworkFirewall::Firewall#NatGatewayMappings',
+    cannotProbe(
+      'Network Firewall refuses any firewall declaring it (deprecated: it no longer attaches an existing NAT gateway)',
+      7617
+    ),
+  ],
   // The baseline measured on #7083 (Cloud Control, us-east-1). `replace` only
   // where the service API itself refuses the change, so CloudFormation cannot
   // apply it in place either; a Cloud Control-only refusal stays in the

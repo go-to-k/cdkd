@@ -19,6 +19,7 @@ import {
   workspacesVolumeAssociationForceDisassociate,
   imageBuilderImageDeletionSettings,
 } from './write-only-delete-parameters/force-deletes.js';
+import { networkFirewallKeepNatGateways } from './write-only-delete-parameters/network-firewall.js';
 
 /**
  * go-to-k/cdkd#7514 (recurrence of #5875): a WRITE-ONLY property that is a
@@ -253,6 +254,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     type: 'AWS::Location::APIKey',
     path: 'ForceDelete',
     verdict: { kind: 'forwarded', forward: locationApiKeyForceDelete },
+  },
+  {
+    type: 'AWS::NetworkFirewall::Firewall',
+    path: 'DeleteAssociatedNatGateways',
+    verdict: { kind: 'forwarded', forward: networkFirewallKeepNatGateways },
   },
   notForwarded('AWS::ODB::OdbNetwork', 'DeleteAssociatedResources'),
   notForwarded('AWS::Redshift::EndpointAuthorization', 'Force'),

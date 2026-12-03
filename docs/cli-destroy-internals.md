@@ -187,6 +187,7 @@ CloudFormation does; a resource that does not keeps the Cloud Control delete.
 | `AWS::Bedrock::AutomatedReasoningPolicy` | `ForceDelete` | A policy with versions cannot be deleted |
 | `AWS::WorkspacesInstances::VolumeAssociation` | `DisassociateMode: FORCE` | The volume is disassociated without force |
 | `AWS::ImageBuilder::Image` | `DeletionSettings` (`ExecutionRole`) | The AMIs, snapshots and container images the build made stay |
+| `AWS::NetworkFirewall::Firewall` | `DeleteAssociatedNatGateways: false` (proxy mode) | The NAT gateways Network Firewall created are deleted with the firewall |
 
 An `AWS::GameLift::GameServerGroup` is always deleted by cdkd's own GameLift
 call, which sends a declared `DeleteOption`: `RETAIN` keeps the group's Auto

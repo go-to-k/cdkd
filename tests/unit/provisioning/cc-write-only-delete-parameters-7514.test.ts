@@ -122,6 +122,13 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
       declared: [{ PendingWindowInDays: 7 }, { PendingWindowInDays: '30' }],
       undeclared: [{ PendingWindowInDays: 6 }, { PendingWindowInDays: true }],
     },
+    'AWS::NetworkFirewall::Firewall DeleteAssociatedNatGateways': {
+      declared: [{ VpcEndpoint: { VpcId: 'vpc-1' }, DeleteAssociatedNatGateways: false }],
+      undeclared: [
+        { VpcEndpoint: { VpcId: 'vpc-1' }, DeleteAssociatedNatGateways: true },
+        { DeleteAssociatedNatGateways: false },
+      ],
+    },
     'AWS::Location::APIKey ForceDelete': {
       declared: [{ ForceDelete: true }, { ForceDelete: 'true' }],
       undeclared: [{ ForceDelete: false }],

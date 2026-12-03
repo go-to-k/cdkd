@@ -15,7 +15,7 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 391 (replace 33, update 253, baseline 13, hand rule 90).
+Candidates: 391 (replace 33, update 254, baseline 13, hand rule 90).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -285,7 +285,7 @@ Candidates: 391 (replace 33, update 253, baseline 13, hand rule 90).
 | `AWS::Location::Tracker#PositionFiltering` | yes | update |
 | `AWS::MediaLive::Channel#InputAttachments.*.InputId` | yes | baseline |
 | `AWS::MediaStore::Container#CorsPolicy.*.AllowedMethods` | yes | update |
-| `AWS::NetworkFirewall::Firewall#NatGatewayMappings` | yes | unclassified |
+| `AWS::NetworkFirewall::Firewall#NatGatewayMappings` | yes | update |
 | `AWS::NetworkFirewall::Firewall#VpcEndpoint` | yes | unclassified |
 | `AWS::Omics::SequenceStore#Description` | yes | update |
 | `AWS::Omics::SequenceStore#FallbackLocation` | yes | update |
