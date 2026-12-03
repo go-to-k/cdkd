@@ -186,6 +186,7 @@ describe('reversing a delete-first replacement (go-to-k/cdkd#4690)', () => {
     expect(refuseCreateAfterReads.mock.calls[0]![3]).toMatchObject({
       replayingState: true,
       replacedPhysicalId: 'listener-new',
+      replacedResourceType: 'AWS::ElasticLoadBalancingV2::Listener',
       replacedProperties: PROPS,
     });
     expect(result.failures).toBe(1);

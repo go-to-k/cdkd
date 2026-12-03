@@ -310,7 +310,7 @@ export async function recreateOldResource(
           oldType,
           replayCreateProps(),
           replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId),
-          replacedCopy(current, current.resourceType === oldType),
+          replacedCopy(current, current.resourceType),
           (preflight) =>
             preflightWithRollbackRetry(
               createProvider,

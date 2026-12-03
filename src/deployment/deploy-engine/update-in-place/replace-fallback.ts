@@ -390,7 +390,7 @@ export async function replaceFallbackFor(
         resourceType,
         replProps,
         createContext,
-        replacedCopy(currentResource, true),
+        replacedCopy(currentResource, resourceType),
         // The create's own inner retry below, minus its user-only interrupt:
         // the old resource is still in place here.
         (operation) => engine.withRetry(operation, logicalId, undefined, undefined, replProvider)

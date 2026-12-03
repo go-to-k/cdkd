@@ -661,7 +661,12 @@ both call, masked and worded as `create()` throws it, with the same
 `replayingState` exemptions; synchronous refusals stay in `refuseCreate`. Its
 reads run while the copy the replacement deletes next still exists, so an
 ownership check treats that copy as the stack's own: the context carries
-`replacedPhysicalId` and (for an unchanged type) `replacedProperties`. The wire
+`replacedPhysicalId`, `replacedResourceType` (the old type across a Type
+change) and `replacedProperties`, which a hook reads by that type (an
+`AWS::IAM::RolePolicy` replaced by an `AWS::IAM::Policy` of the same name still
+holds it on the same role). A recorded value the state redacted (a secret
+principal name) matches nothing, so such a copy reads as a foreign holder and
+the replacement is refused with the old copy kept: the safe side. The wire
 fence also covers it, with the same read verbs (any other command counts as a
 write): a create probe that refuses after reads alone must be refused by the
 hook with the same armed reads, and the hook must throw nothing where the

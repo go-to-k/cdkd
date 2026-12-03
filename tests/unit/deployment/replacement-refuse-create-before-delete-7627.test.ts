@@ -357,6 +357,7 @@ describe('a destroy-then-create replacement refuses the create before the delete
       expect(seen[0]!.muted).toBe(true);
       expect(seen[0]!.context).toMatchObject({
         replacedPhysicalId: 'old-id',
+        replacedResourceType: 'AWS::IAM::Policy',
         replacedProperties: { PolicyName: 'pol', Roles: ['r1'] },
       });
       expect(oldDelete).toHaveBeenCalled();
@@ -455,10 +456,11 @@ describe('a destroy-then-create replacement refuses the create before the delete
   );
 
   // `replacedCopy`: a replacement that changes the resource's Type hands the
-  // hook the old copy's id but not its properties, which the new type's
-  // ownership checks cannot match.
+  // hook the old copy's id, its OLD type and its properties in that type's
+  // shape, so an inline policy moving from AWS::IAM::RolePolicy to
+  // AWS::IAM::Policy under the same name is still recognised as this stack's.
   it.each(['--recreate-via-sdk-provider', 'the delete-first arm'])(
-    '%s: a Type change hands the hook the replaced id without its properties',
+    '%s: a Type change hands the hook the replaced copy with its own type',
     async (arm) => {
       const refuseCreateAfterReads = vi.fn(async () => undefined);
       const provider = {
@@ -470,15 +472,15 @@ describe('a destroy-then-create replacement refuses the create before the delete
       } as unknown as ResourceProvider;
       const record = {
         physicalId: 'old-id',
-        resourceType: 'AWS::IAM::ManagedPolicy',
-        properties: { PolicyName: 'pol', Roles: ['r1'] },
+        resourceType: 'AWS::IAM::RolePolicy',
+        properties: { PolicyName: 'pol', RoleName: 'r1' },
         attributes: {},
       } as unknown as ResourceState;
       await ARMS[arm]!({
         provider,
         oldDeleteProvider: provider,
         resourceType: 'AWS::IAM::Policy',
-        oldResourceType: 'AWS::IAM::ManagedPolicy',
+        oldResourceType: 'AWS::IAM::RolePolicy',
         record,
         props: { PolicyName: 'pol', Roles: ['r1'] },
       }).catch(() => undefined);
@@ -487,9 +489,11 @@ describe('a destroy-then-create replacement refuses the create before the delete
         string,
         unknown
       >;
-      expect(context['replacedPhysicalId']).toBe('old-id');
-      expect(context['replacedProperties']).toBeUndefined();
-      expect('replacedProperties' in context).toBe(false);
+      expect(context).toMatchObject({
+        replacedPhysicalId: 'old-id',
+        replacedResourceType: 'AWS::IAM::RolePolicy',
+        replacedProperties: { PolicyName: 'pol', RoleName: 'r1' },
+      });
     }
   );
 

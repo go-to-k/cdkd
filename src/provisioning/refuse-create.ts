@@ -63,7 +63,7 @@ export async function refuseCreateAfterReadsBeforeDelete(
   resourceType: string,
   properties: Record<string, unknown>,
   context: CreateContext | undefined,
-  replaced: { physicalId: string; properties: Record<string, unknown> | undefined },
+  replaced: ReplacedCopy,
   retry: (operation: () => Promise<void>) => Promise<void>
 ): Promise<void> {
   const refuse = provider.refuseCreateAfterReads;
@@ -71,6 +71,7 @@ export async function refuseCreateAfterReadsBeforeDelete(
   const hookContext: RefuseCreateAfterReadsContext = {
     ...context,
     replacedPhysicalId: replaced.physicalId,
+    replacedResourceType: replaced.resourceType,
     ...(replaced.properties !== undefined && { replacedProperties: replaced.properties }),
   };
   await retry(() =>
@@ -78,14 +79,24 @@ export async function refuseCreateAfterReadsBeforeDelete(
   );
 }
 
+/** The copy a replacement arm deletes next, as {@link refuseCreateAfterReadsBeforeDelete} takes it. */
+export interface ReplacedCopy {
+  physicalId: string;
+  /** Its own type, which a Type change makes differ from the replacement's. */
+  resourceType: string;
+  /** Its recorded properties, in `resourceType`'s shape. */
+  properties: Record<string, unknown> | undefined;
+}
+
 /**
- * The copy a replacement arm deletes next, as {@link refuseCreateAfterReadsBeforeDelete}
- * takes it: its properties only when it is of the replacement's own type (a
- * type change leaves nothing the new create's ownership checks could match).
+ * The copy a replacement arm deletes next, typed: across a Type change its
+ * properties are the OLD type's, which a hook reads by `resourceType` (an
+ * IAM inline policy moving between `AWS::IAM::RolePolicy` and
+ * `AWS::IAM::Policy` still holds the same name on the same role).
  */
 export function replacedCopy(
   record: { physicalId: string; properties?: Record<string, unknown> | undefined },
-  sameType: boolean
-): { physicalId: string; properties: Record<string, unknown> | undefined } {
-  return { physicalId: record.physicalId, properties: sameType ? record.properties : undefined };
+  resourceType: string
+): ReplacedCopy {
+  return { physicalId: record.physicalId, resourceType, properties: record.properties };
 }

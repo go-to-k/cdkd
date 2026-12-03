@@ -144,7 +144,7 @@ export async function replaceDeleteFirstAndRecreate(
       resourceType,
       replaceProps,
       createContext,
-      replacedCopy(currentResource, oldResourceType === resourceType),
+      replacedCopy(currentResource, oldResourceType),
       // The create's own inner retry below, minus its user-only interrupt:
       // the old resource is still in place here.
       (operation) => deps.withRetry(operation, logicalId, undefined, undefined, replaceProvider)

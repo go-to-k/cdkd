@@ -215,7 +215,7 @@ export interface ResourceProvider {
    * delete. It sends no write, is safe to repeat (`create()` makes the same
    * reads again), shares each predicate with `create()`, and treats the copy
    * the replacement is about to delete (`context.replacedPhysicalId` /
-   * `replacedProperties`) as this stack's own. Synchronous refusals stay in
+   * `replacedResourceType` / `replacedProperties`) as this stack's own. Synchronous refusals stay in
    * `refuseCreate`. Optional: a provider without it is refused by `create()`
    * itself, after the delete.
    */

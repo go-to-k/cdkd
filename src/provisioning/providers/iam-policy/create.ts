@@ -318,8 +318,12 @@ function wrapPolicyCreateError(
 /**
  * go-to-k/cdkd#7632: `create()`'s read-then-refuse checks, awaited by a
  * destroy-then-create replacement before it deletes the old policy. Reads
- * only; the old copy (`context.replacedPhysicalId` / `replacedProperties`)
- * holding the name on a principal is this stack's own.
+ * only; the old copy (`context.replacedPhysicalId` / `replacedResourceType` /
+ * `replacedProperties`) holding the name on a principal is this stack's own,
+ * across a Type change from an inline policy kind too. A principal name the
+ * state recorded redacted matches nothing, so that copy reads as foreign and
+ * the replacement is refused before the delete (the old copy kept): the safe
+ * side.
  */
 export async function refuseCreateAfterReads(
   this: IAMPolicyProvider,
@@ -340,7 +344,10 @@ export async function refuseCreateAfterReads(
     context?.replacedPhysicalId === undefined
       ? undefined
       : {
-          resourceType,
+          // The old copy's own type: across a Type change from an
+          // AWS::IAM::RolePolicy / UserPolicy / GroupPolicy (or a principal's
+          // `Policies`), its properties are that type's.
+          resourceType: context.replacedResourceType ?? resourceType,
           physicalId: context.replacedPhysicalId,
           properties: context.replacedProperties,
         };

@@ -178,6 +178,37 @@ describe('AWS::IAM::Policy refuseCreateAfterReads (#7632)', () => {
     expect(outcome).toEqual({ threw: false, wire: '' });
   });
 
+  // A Type change from the standalone inline policy kind (the M1 case of
+  // #7659's review): the old AWS::IAM::RolePolicy holds the same name on the
+  // same role, and the delete-first arm deletes it next, as CloudFormation's
+  // replacement would.
+  it('accepts the name an old AWS::IAM::RolePolicy of this logical id holds across a Type change', async () => {
+    const p = new IAMPolicyProvider();
+    roleHoldsPol();
+    const outcome = await record(() =>
+      p.refuseCreateAfterReads!('L', 'AWS::IAM::Policy', structuredClone(bag), {
+        replacedPhysicalId: 'pol',
+        replacedResourceType: 'AWS::IAM::RolePolicy',
+        replacedProperties: { PolicyName: 'pol', PolicyDocument: DOC, RoleName: 'R1' },
+      })
+    );
+    expect(outcome).toEqual({ threw: false, wire: '' });
+  });
+
+  it('still refuses across a Type change when the old copy held the name on another role', async () => {
+    const p = new IAMPolicyProvider();
+    roleHoldsPol();
+    const outcome = await record(() =>
+      p.refuseCreateAfterReads!('L', 'AWS::IAM::Policy', structuredClone(bag), {
+        replacedPhysicalId: 'pol',
+        replacedResourceType: 'AWS::IAM::RolePolicy',
+        replacedProperties: { PolicyName: 'pol', PolicyDocument: DOC, RoleName: 'r2' },
+      })
+    );
+    expect(outcome).toMatchObject({ threw: true });
+    expect((outcome as { message: string }).message).toMatch(/already exists on the role r1/);
+  });
+
   it('still refuses when the replaced copy held the name on another principal only', async () => {
     const p = new IAMPolicyProvider();
     roleHoldsPol();
