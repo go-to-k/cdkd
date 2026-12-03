@@ -1958,8 +1958,9 @@ describe('EC2Provider.readCurrentState', () => {
             siblings: { Twin: sibling(twin) },
           });
 
-          // The peer owner AWS reports rides along; drift compares declared keys.
-          expect(result).toEqual({ ...self, SourceSecurityGroupOwnerId: '111122223333' });
+          // go-to-k/cdkd#7620: no owner the record does not declare, as the
+          // by-id read answers: a baseline holding it would read as drift.
+          expect(result).toEqual(self);
         });
 
         it('reads an all-protocols (-1) shared rule clean', async () => {
@@ -1978,7 +1979,7 @@ describe('EC2Provider.readCurrentState', () => {
             siblings: { Twin: sibling({ ...all, Description: 'other' }) },
           });
 
-          expect(result).toEqual({ ...all, SourceSecurityGroupOwnerId: '111122223333' });
+          expect(result).toEqual(all);
         });
 
         it('reports a description neither record declares as drift', async () => {
@@ -1993,7 +1994,6 @@ describe('EC2Provider.readCurrentState', () => {
 
           expect(result).toEqual({
             ...proxy,
-            SourceSecurityGroupOwnerId: '111122223333',
             Description: 'edited in the console',
           });
         });
@@ -2112,7 +2112,6 @@ describe('EC2Provider.readCurrentState', () => {
           FromPort: 443,
           ToPort: 443,
           SourceSecurityGroupId: 'sg-peer',
-          SourceSecurityGroupOwnerId: '111122223333',
           Description: 'from peer',
         });
       });

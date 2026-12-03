@@ -172,7 +172,7 @@ drift-revert-nested-write-only	2026-11-29T14:32:58Z	PASS	203	verify.sh	rc ok, or
 drift-revert-readback-placeholders	2026-11-29T10:53:38Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-vpc	2026-12-02T02:44:27Z	PASS	406	verify.sh	rc ok, orph clean, #7558 @81c01060a
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-sg-sibling-rules	2026-11-29T10:05:15Z	PASS	347	verify.sh	rc ok, orph clean; #7208 full sweep
+drift-sg-sibling-rules	2026-12-03T06:01:48Z	PASS	406	verify.sh	rc ok, orph clean; #7620 baseline on create + no-change redeploy arm
 drift-sns-sibling-subscription	2026-11-29T11:05:56Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-verbatim-readback	2026-11-29T19:52:15Z	PASS	1855	verify.sh	rc ok, orph clean; SecretsManager ResourcePolicy revert (#7311)
 dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
