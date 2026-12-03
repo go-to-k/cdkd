@@ -44,7 +44,10 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  * CDKD_TEST_UPDATE=true) the function declares `other.handler` beside a queue
  * SQS refuses, created after the function, so the deploy rolls back; the
  * rollback must put back `index.handler`, which the restored record no longer
- * names, from its observed snapshot.
+ * names, from its observed snapshot. Under CDKD_TEST_RUNTIME_REMOVAL=true
+ * (with CDKD_TEST_UPDATE=true) the function drops `Runtime` beside its
+ * inline code, which CloudFormation fails; cdkd must refuse it and leave
+ * nodejs20.x live.
  */
 export class LambdaConfigFieldRemovalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -97,6 +100,12 @@ export class LambdaConfigFieldRemovalStack extends cdk.Stack {
     } else if (update) {
       // go-to-k/cdkd#7538: CloudFormation keeps a removed Handler.
       cfnFnHandler.addPropertyDeletionOverride('Handler');
+    }
+    // go-to-k/cdkd#7538: CloudFormation FAILS a template removing Runtime
+    // from an inline-ZipFile function ("Using the ZipFile attribute requires
+    // a runtime to be specified"), so cdkd refuses it before any call.
+    if (update && process.env.CDKD_TEST_RUNTIME_REMOVAL === 'true') {
+      cfnFnHandler.addPropertyDeletionOverride('Runtime');
     }
 
     if (!update) {

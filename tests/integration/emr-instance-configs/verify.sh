@@ -712,6 +712,39 @@ assert_scaling_gone() { # $1 = phase label
 assert_scaling_gone "phase 2c"
 echo "    the policy's scalable target and alarm(s) are gone with the group (go-to-k/cdkd#6806)"
 
+# --- Phase 2d: removing InstanceCount is refused (go-to-k/cdkd#7538) -------
+# CloudFormation fails this update at execution ("required key [InstanceCount]
+# not found") with the group unchanged. cdkd used to send ModifyInstanceGroups
+# with 0 instances, so a pre-fix build lowers the requested count to 0 here.
+echo "==> Phase 2d: drop the TASK group's InstanceCount (expect a refusal)"
+CDKD_TEST_UPDATE=true,instancecount-removal node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DECLARED_IC="$(jq -r '[.Resources[] | select(.Type == "AWS::EMR::InstanceGroupConfig" and .Properties.Name == "cdkd-integ-task-group") | .Properties | has("InstanceCount")] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")"
+if [ "${DECLARED_IC}" != "false" ]; then
+  echo "FAIL [phase 2d]: #7538 premise: the removal template's TASK group declares InstanceCount ('${DECLARED_IC}', expected 'false')" >&2
+  exit 1
+fi
+REQUESTED_BEFORE_2D="$(requested_count "${CID_P1}" "${GID_P2}")"
+if [ -z "${REQUESTED_BEFORE_2D}" ] || [ "${REQUESTED_BEFORE_2D}" = "0" ]; then
+  echo "FAIL [phase 2d]: premise: the TASK group requests '${REQUESTED_BEFORE_2D}' instances before the removal" >&2
+  exit 1
+fi
+DEPLOY_2D_LOG="$(mktemp)"
+if CDKD_TEST_UPDATE=true,instancecount-removal node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_2D_LOG}" 2>&1; then
+  echo "FAIL [phase 2d]: #7538: the deploy removing InstanceCount succeeded; CloudFormation fails it. Tail:" >&2
+  tail -30 "${DEPLOY_2D_LOG}" >&2
+  exit 1
+fi
+grep -qF "(AWS::EMR::InstanceGroupConfig): missing required property InstanceCount" "${DEPLOY_2D_LOG}" ||
+  { echo "FAIL [phase 2d]: #7538: the failed deploy does not name the missing InstanceCount. Tail:" >&2; tail -30 "${DEPLOY_2D_LOG}" >&2; exit 1; }
+rm -f "${DEPLOY_2D_LOG}"
+REQUESTED_AFTER_2D="$(requested_count "${CID_P1}" "${GID_P2}")"
+if [ "${REQUESTED_AFTER_2D}" != "${REQUESTED_BEFORE_2D}" ]; then
+  echo "FAIL [phase 2d]: #7538: the TASK group requests '${REQUESTED_AFTER_2D}' instances after the refused removal, want '${REQUESTED_BEFORE_2D}'" >&2
+  exit 1
+fi
+echo "    InstanceCount removal refused, the TASK group still requests ${REQUESTED_AFTER_2D}"
+
 # --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy (EMR termination takes a few minutes)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

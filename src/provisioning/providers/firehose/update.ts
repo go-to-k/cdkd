@@ -256,6 +256,31 @@ export async function applyUpdate(
   const destKey = this.findDestinationKey(properties);
   const prevDestKey = this.findDestinationKey(previousProperties);
 
+  // go-to-k/cdkd#7538: a template that removes the stream's only destination
+  // block fails on CloudFormation before any change ("At least one
+  // destination or source configuration update must be provided", real
+  // CloudFormation A/B on ExtendedS3 and S3; the stream kept its
+  // destination). cdkd would send an empty UpdateDestination, which Firehose
+  // accepts as a no-op (measured: version unchanged), and record a stream
+  // with no destination. The template path refuses it before any call.
+  if (
+    destKey === undefined &&
+    prevDestKey !== undefined &&
+    context?.replayingState !== true &&
+    context?.desiredFromAwsReadback !== true
+  ) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Firehose delivery stream ${logicalId}: the template removes ${prevDestKey} and declares ` +
+          'no other destination, which CloudFormation refuses (at least one destination ' +
+          'configuration must be provided). Nothing was changed; keep the destination block.',
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
+
   // A destination-type switch is refused (CloudFormation refuses the ones it
   // was measured on: "Changing the destination type to or from HttpEndpoint
   // is not supported at this time"), except between the two S3 shapes

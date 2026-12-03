@@ -52,7 +52,10 @@ export class KinesisStreamModeSwitchStack extends cdk.Stack {
     const stream = new kinesis.Stream(this, 'Stream', {
       streamName,
       streamMode: toOnDemand ? kinesis.StreamMode.ON_DEMAND : kinesis.StreamMode.PROVISIONED,
-      ...(toOnDemand ? {} : { shardCount: 1 }),
+      // go-to-k/cdkd#7538: CDKD_TEST_SHARDS=2 (verify.sh Phase 1c) reshards the
+      // PROVISIONED stream to 2 so the ShardCount removal below has a count a
+      // pre-fix `?? 1` would visibly lower.
+      ...(toOnDemand ? {} : { shardCount: process.env.CDKD_TEST_SHARDS === '2' ? 2 : 1 }),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
@@ -61,6 +64,13 @@ export class KinesisStreamModeSwitchStack extends cdk.Stack {
     // malformed-shape probes elsewhere in the tree), so the L1 accepts them
     // directly and no `addPropertyOverride` escape is needed.
     const cfnStream = stream.node.defaultChild as kinesis.CfnStream;
+    // go-to-k/cdkd#7538: CloudFormation FAILS a template removing ShardCount
+    // from a PROVISIONED stream ("ShardCount is expected when
+    // StreamMode=PROVISIONED"), so cdkd refuses it before any call. The L2
+    // always declares ShardCount there, so the removal is a deletion override.
+    if (!toOnDemand && process.env.CDKD_TEST_SHARDCOUNT_REMOVAL === 'true') {
+      cfnStream.addPropertyDeletionOverride('ShardCount');
+    }
     // Phase 1 lists two metrics explicitly; Phase 2 switches to the `ALL`
     // shorthand, which AWS expands to seven names server-side.
     // go-to-k/cdkd#7506: CDKD_TEST_REMOVAL drops the property, and

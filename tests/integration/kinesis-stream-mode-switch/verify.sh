@@ -274,6 +274,36 @@ fi
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift is clean with ${TOTAL_SHARDS} shards listed and 1 open"
 
+# --- Phase 1c/1d: ShardCount removal is refused (go-to-k/cdkd#7538) -------
+# CloudFormation fails a template removing ShardCount from a PROVISIONED
+# stream ("ShardCount is expected when StreamMode=PROVISIONED") with the
+# shards unchanged. cdkd used to read the missing count as 1 and reshard, so
+# the stream goes to 2 first: a pre-fix build lowers it back to 1 here.
+echo "==> Phase 1c: reshard ${STREAM_NAME} to 2 through the template"
+CDKD_TEST_SHARDS=2 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+wait_stream_active || exit 1
+assert_eq "OpenShardCount after the template reshard" "2" "$(open_shards)"
+echo "==> Phase 1d: drop ShardCount from the PROVISIONED stream (expect a refusal)"
+CDKD_TEST_SHARDS=2 CDKD_TEST_SHARDCOUNT_REMOVAL=true env -u CDKD_TEST_UPDATE \
+  node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DECLARED_SC="$(jq -r --arg n "${STREAM_NAME}" '[.Resources[] | select(.Type == "AWS::Kinesis::Stream" and .Properties.Name == $n) | .Properties | has("ShardCount")] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")"
+assert_eq "#7538 premise: the removal template's stream declares ShardCount" "false" "${DECLARED_SC}"
+DEPLOY_1D_LOG="$(mktemp)"
+if CDKD_TEST_SHARDS=2 CDKD_TEST_SHARDCOUNT_REMOVAL=true env -u CDKD_TEST_UPDATE \
+  node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_1D_LOG}" 2>&1; then
+  echo "FAIL: #7538: the deploy removing ShardCount succeeded; CloudFormation fails it. Tail:" >&2
+  tail -30 "${DEPLOY_1D_LOG}" >&2
+  exit 1
+fi
+grep -qF "removes ShardCount while the stream mode is PROVISIONED" "${DEPLOY_1D_LOG}" ||
+  { echo "FAIL: #7538: the failed deploy does not name the ShardCount refusal. Tail:" >&2; tail -30 "${DEPLOY_1D_LOG}" >&2; exit 1; }
+rm -f "${DEPLOY_1D_LOG}"
+wait_stream_active || exit 1
+assert_eq "#7538: OpenShardCount after the refused ShardCount removal" "2" "$(open_shards)"
+echo "    ShardCount removal refused, 2 open shards kept"
+
 # --- Phase 2: switch to ON_DEMAND (must actually reach AWS) ------------
 echo "==> Phase 2: re-deploy as ON_DEMAND (StreamMode switch via UpdateStreamMode)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
