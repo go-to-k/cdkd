@@ -163,9 +163,11 @@ export async function create(
         // Ctrl-C latched during the cleanup: neither may send another
         // CreatePipe (the pipe is gone and retracted, so nothing is left).
         const watch = startInterruptWatch(`Pipe ${logicalId} re-create`);
-        const interrupted = watch.isInterrupted();
-        watch.dispose();
-        if (interrupted) throw watch.onInterrupted();
+        try {
+          if (watch.isInterrupted()) throw watch.onInterrupted();
+        } finally {
+          watch.dispose();
+        }
         if (enclosingDeadlineExpired()) throw thrown;
         this.logger.info(
           safeMsg`Pipe ${logicalId}: its role could not yet use a permission it was just granted (IAM propagation); re-creating the pipe (${String(recreates + 1)}/${String(PIPE_ROLE_PROPAGATION_RECREATES)})`

@@ -61,11 +61,14 @@ cleanup_stack() { # usage: cleanup_stack <stack> <state key> [extra pipe names..
     aws pipes delete-pipe --name "${p}" --region "${REGION}" >/dev/null 2>&1 || true
   done
   for q in "${stack}-src" "${stack}-src2"; do
-    qurl=$(aws sqs get-queue-url --queue-name "${q}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
-    [ -n "${qurl}" ] && [ "${qurl}" != "None" ] && aws sqs delete-queue --queue-url "${qurl}" --region "${REGION}" >/dev/null 2>&1 || true
+    # Best-effort: a failed lookup means nothing to delete here.
+    if qurl=$(aws sqs get-queue-url --queue-name "${q}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null); then
+      [ -n "${qurl}" ] && [ "${qurl}" != "None" ] && aws sqs delete-queue --queue-url "${qurl}" --region "${REGION}" >/dev/null 2>&1 || true
+    fi
   done
-  tarn=$(aws sns list-topics --region "${REGION}" --query "Topics[?ends_with(TopicArn, ':${stack}-tgt')].TopicArn | [0]" --output text 2>/dev/null)
-  [ -n "${tarn}" ] && [ "${tarn}" != "None" ] && aws sns delete-topic --topic-arn "${tarn}" --region "${REGION}" >/dev/null 2>&1 || true
+  if tarn=$(aws sns list-topics --region "${REGION}" --query "Topics[?ends_with(TopicArn, ':${stack}-tgt')].TopicArn | [0]" --output text 2>/dev/null); then
+    [ -n "${tarn}" ] && [ "${tarn}" != "None" ] && aws sns delete-topic --topic-arn "${tarn}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${key}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${stack}/${REGION}/lock.json" >/dev/null 2>&1 || true
