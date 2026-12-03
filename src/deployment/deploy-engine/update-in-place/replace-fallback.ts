@@ -287,6 +287,15 @@ export async function replaceFallbackFor(
     previousProperties: currentResource.properties,
   });
   const replProvider = replDecision.provider;
+  // The replacement create's context, shared by its pre-flight (`refuseCreate`,
+  // go-to-k/cdkd#7619) and the create itself.
+  const replCreateContext = {
+    maskSecrets: createSecretMasker(updateSecrets),
+    // go-to-k/cdkd#7400: the rebuilt record CARRIES the old one's.
+    ...(currentResource.customResourceStackId !== undefined && {
+      customResourceStackId: currentResource.customResourceStackId,
+    }),
+  };
   const replProps =
     replDecision.provisionedBy === 'cc-api'
       ? preparePropertiesForCcApi(engine.providerRegistry, resourceType, resolvedProps, logicalId)
@@ -361,9 +370,7 @@ export async function replaceFallbackFor(
     });
     // go-to-k/cdkd#7619: the replacement create's own pre-flight, before the
     // snapshot and delete below, so a template it refuses keeps the old one.
-    replProvider.refuseCreate?.(logicalId, resourceType, replProps, {
-      maskSecrets: createSecretMasker(updateSecrets),
-    });
+    replProvider.refuseCreate?.(logicalId, resourceType, replProps, replCreateContext);
     // `UpdateReplacePolicy: Snapshot` (issue #1354): snapshot the
     // old resource before the fallback replacement's delete. The
     // TEMPLATE is authoritative here — unlike a destroy, an update
@@ -551,13 +558,7 @@ export async function replaceFallbackFor(
               engine.withRetry(
                 () =>
                   withCurrentResourceSecrets(updateSecrets, () =>
-                    replProvider.create(logicalId, resourceType, replProps, {
-                      maskSecrets: createSecretMasker(updateSecrets),
-                      // go-to-k/cdkd#7400: the rebuilt record CARRIES the old one's.
-                      ...(currentResource.customResourceStackId !== undefined && {
-                        customResourceStackId: currentResource.customResourceStackId,
-                      }),
-                    })
+                    replProvider.create(logicalId, resourceType, replProps, replCreateContext)
                   ),
                 logicalId,
                 undefined,

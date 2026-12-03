@@ -32,13 +32,7 @@ import {
 } from './shared.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old stream
- * (`refuseCreate`, go-to-k/cdkd#7619): a refusal there leaves the old
- * stream in place.
- */
+/** What `createPreflight` read off the bag, for `create()` to use. */
 export interface KinesisCreatePreflight {
   mask: MaskerFn;
   desiredTags: CfnTagEntry[];
@@ -49,6 +43,13 @@ export interface KinesisCreatePreflight {
   desiredRead: ShardLevelMetricsRead;
 }
 
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old stream
+ * (`refuseCreate`, go-to-k/cdkd#7619): a refusal there leaves the old
+ * stream in place.
+ */
 export function createPreflight(
   this: KinesisStreamProvider,
   logicalId: string,
