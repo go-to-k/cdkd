@@ -123,6 +123,13 @@ const STREAM_CASE: TypeCase = {
       },
       expectedRemovalThrows: {
         ...TAG_THROWS(ALL, 2),
+        // go-to-k/cdkd#7538: CloudFormation fails this removal ("ShardCount is
+        // expected when StreamMode=PROVISIONED"); the template path refuses it
+        // before any call instead of resharding to one shard.
+        'update-remove:ShardCount': {
+          why: `a PROVISIONED stream without ShardCount is refused, as CloudFormation fails it (#7538, kinesis/update.ts)`,
+          says: /removes ShardCount while the stream mode is PROVISIONED/,
+        },
         'create:StreamEncryption.KeyId': {
           why: `a KMS StreamEncryption with no KeyId is refused before CreateStream (${KINESIS_SRC}, readEncryptionKeyId)`,
           says: /StreamEncryption selects KMS but KeyId is not a non-empty string/,

@@ -22,6 +22,7 @@ import { absentRetentionTarget } from './retention-restore.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { readConfigString } from '../../config-shape.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { streamAttributes } from './attributes.js';
@@ -86,6 +87,41 @@ export async function update(
   // the key unsettled for the next deploy to converge.
   const markUnsettled = (key: string): void => context?.markUnsettled?.(key);
   const previousRetention = readRetentionHours(previousProperties['RetentionPeriodHours'], mask);
+
+  // go-to-k/cdkd#7538: a template that removes ShardCount from a PROVISIONED
+  // stream fails on CloudFormation, before any change ("ShardCount is
+  // expected when StreamMode=PROVISIONED", measured with StreamModeDetails
+  // declared and absent; the stream kept its shards). The `?? 1` below would
+  // instead reshard it to one shard, so the template path refuses it before
+  // any call. A state replay (rollback revert, `drift --revert`) cannot edit
+  // its bag and keeps converging as before; a record that never declared
+  // ShardCount is not a removal, so it is left as it was. A malformed
+  // StreamModeDetails is left to the shape guard below.
+  const desiredModeDetails = properties['StreamModeDetails'];
+  const desiredProvisioned =
+    desiredModeDetails == null ||
+    (typeof desiredModeDetails === 'object' &&
+      ((desiredModeDetails as Record<string, unknown>)['StreamMode'] ?? 'PROVISIONED') ===
+        'PROVISIONED');
+  if (
+    desiredProvisioned &&
+    properties['ShardCount'] == null &&
+    previousProperties['ShardCount'] != null &&
+    context?.replayingState !== true &&
+    context?.desiredFromAwsReadback !== true
+  ) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Kinesis stream ${logicalId}: the template removes ShardCount while the stream mode is ` +
+          'PROVISIONED, which CloudFormation refuses (ShardCount is expected when ' +
+          'StreamMode=PROVISIONED). Nothing was changed; declare ShardCount, or set ' +
+          'StreamModeDetails.StreamMode to ON_DEMAND',
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
 
   try {
     const streamModeDetails = properties['StreamModeDetails'] as

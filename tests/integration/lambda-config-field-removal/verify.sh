@@ -396,6 +396,34 @@ if [ "${H_RB}" != "index.handler" ]; then
 fi
 echo "    rolled back to Handler index.handler"
 
+# --- Phase 2e: Runtime removal on inline code is refused (go-to-k/cdkd#7538) --
+# CloudFormation fails this template ("Using the ZipFile attribute requires a
+# runtime to be specified") with nothing changed. cdkd used to omit Runtime
+# from UpdateFunctionConfiguration and report success; it now refuses before
+# any call. The failing exit is the discriminator: a pre-fix build exits 0.
+echo "==> Phase 2e: drop Runtime beside inline code (expect a refusal)"
+CDKD_TEST_UPDATE=true CDKD_TEST_RUNTIME_REMOVAL=true node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DECLARED_RT="$(jq -r --arg fn "${FN}" '[.Resources[] | select(.Type == "AWS::Lambda::Function" and .Properties.FunctionName == $fn) | .Properties | has("Runtime")] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")"
+if [ "${DECLARED_RT}" != "false" ]; then
+  echo "FAIL: #7538 premise: the removal template's function declares Runtime ('${DECLARED_RT}', expected 'false')" >&2
+  exit 1
+fi
+DEPLOY_2E_LOG="$(mktemp)"
+if CDKD_TEST_UPDATE=true CDKD_TEST_RUNTIME_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_2E_LOG}" 2>&1; then
+  echo "FAIL: #7538: the deploy removing Runtime beside inline code succeeded; CloudFormation fails it. Tail:" >&2
+  tail -30 "${DEPLOY_2E_LOG}" >&2
+  exit 1
+fi
+grep -qF "removes Runtime while Code is an inline ZipFile" "${DEPLOY_2E_LOG}" ||
+  { echo "FAIL: #7538: the failed deploy does not name the Runtime refusal. Tail:" >&2; tail -30 "${DEPLOY_2E_LOG}" >&2; exit 1; }
+rm -f "${DEPLOY_2E_LOG}"
+RT_2E="$(fncfg Runtime)"
+if [ "${RT_2E}" != "nodejs20.x" ]; then
+  echo "FAIL: #7538: Runtime changed by the refused removal (want nodejs20.x, got '${RT_2E}')" >&2; exit 1
+fi
+echo "    Runtime removal refused, nodejs20.x kept"
+
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

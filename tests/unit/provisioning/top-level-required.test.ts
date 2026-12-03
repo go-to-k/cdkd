@@ -72,6 +72,7 @@ const MEASURED_REQUIRED: Record<string, readonly string[]> = {
   'AWS::EC2::VPCGatewayAttachment': ['VpcId'],
   'AWS::EC2::VPNGatewayRoutePropagation': ['RouteTableIds',  'VpnGatewayId'],
   'AWS::EFS::MountTarget': ['FileSystemId',  'SecurityGroups',  'SubnetId'],
+  'AWS::EMR::InstanceGroupConfig': ['InstanceCount', 'InstanceRole', 'InstanceType', 'JobFlowId'],
   'AWS::ElastiCache::CacheCluster': ['CacheNodeType',  'Engine',  'NumCacheNodes'],
   'AWS::ElastiCache::SubnetGroup': ['Description',  'SubnetIds'],
   'AWS::Events::Archive': ['SourceArn'],
@@ -143,6 +144,17 @@ describe('findTopLevelRequiredViolation against the shipped table', () => {
 
   it('refuses a type CloudFormation refuses only at execution (UserToGroupAddition)', () => {
     expect(missing('AWS::IAM::UserToGroupAddition', { Users: ['u'] })).toEqual(['GroupName']);
+  });
+
+  it('refuses an EMR InstanceGroupConfig without InstanceCount (#7538: cdkd scaled the group to 0)', () => {
+    expect(
+      missing('AWS::EMR::InstanceGroupConfig', {
+        JobFlowId: 'j-1',
+        InstanceRole: 'TASK',
+        InstanceType: 'm5.xlarge',
+        InstanceCount: NO_VALUE,
+      })
+    ).toEqual(['InstanceCount']);
   });
 
   it('refuses an InstanceProfile without Roles (the #7571 credential-loss case)', () => {

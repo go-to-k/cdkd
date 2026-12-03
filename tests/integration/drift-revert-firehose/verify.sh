@@ -300,6 +300,41 @@ for step in extended:ExtendedS3DestinationConfiguration:S3DestinationConfigurati
   echo "    ok: Phase 9b (${mode}): same stream, prefix ${prefix}, drift clean"
 done
 
+# --- Phase 9c: removing the only destination is refused (go-to-k/cdkd#7538) ---
+# CloudFormation fails this template with the stream unchanged. cdkd used to
+# send an empty UpdateDestination, a Firehose no-op, exit 0 and record a stream
+# with no destination: a pre-fix build fails the exit check and the record check.
+echo "==> Phase 9c: Legacy declares no destination block (expect a refusal)"
+CDKD_TEST_DEST_SWITCH=none node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+DEST_KEYS="$(jq -r '.Resources.Legacy.Properties // {} | [keys[] | select(endswith("DestinationConfiguration"))] | join(",")' \
+  "cdk.out/${STACK}.template.json")"
+if [ "${DEST_KEYS}" != "" ]; then
+  echo "FAIL: Phase 9c: premise: the synthesized Legacy stream declares '${DEST_KEYS}', want no destination block" >&2
+  exit 1
+fi
+DEPLOY_9C_LOG="$(mktemp)"
+if CDKD_TEST_DEST_SWITCH=none node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes >"${DEPLOY_9C_LOG}" 2>&1; then
+  echo "FAIL: Phase 9c: the deploy removing Legacy's only destination succeeded; CloudFormation fails it (go-to-k/cdkd#7538). Tail:" >&2
+  tail -30 "${DEPLOY_9C_LOG}" >&2
+  exit 1
+fi
+grep -qF "removes S3DestinationConfiguration and declares no other destination" "${DEPLOY_9C_LOG}" ||
+  { echo "FAIL: Phase 9c: the failed deploy does not name the destination refusal. Tail:" >&2; tail -30 "${DEPLOY_9C_LOG}" >&2; exit 1; }
+rm -f "${DEPLOY_9C_LOG}"
+LIVE_PREFIX_9C="$(stream_dest "${LEGACY_STREAM}" 'Prefix' | jq -r .)"
+if [ "${LIVE_PREFIX_9C}" != "back/" ]; then
+  echo "FAIL: Phase 9c: live Legacy prefix is '${LIVE_PREFIX_9C}', want 'back/' after the refused removal" >&2
+  exit 1
+fi
+RECORDED_DEST="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r --arg id "${LEGACY_ID}" '.resources[$id].properties.S3DestinationConfiguration.Prefix // "NONE"')"
+if [ "${RECORDED_DEST}" != "back/" ]; then
+  echo "FAIL: Phase 9c: the state record of Legacy declares destination prefix '${RECORDED_DEST}', want 'back/' (a refused deploy records nothing)" >&2
+  exit 1
+fi
+echo "    ok: Phase 9c: removal refused, destination back/ live and recorded"
+
 echo "==> Phase 10: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 for stream in "${L2_STREAM}" "${LEGACY_STREAM}"; do
