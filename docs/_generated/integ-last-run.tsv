@@ -58,6 +58,7 @@ cc-final-snapshot-handlers	2026-11-29T09:46:57Z	PASS	951	verify.sh	rc ok, orph c
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-nested-create-only-update	2026-11-29T12:52:24Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-patch-absent-key	2026-12-03T17:56:16Z	PASS	65	verify.sh	rc ok, orph clean
 cc-protection-flip	2026-11-29T10:19:59Z	PASS	515	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-protection-flip-eks	2026-11-28T22:50:24Z	PASS	732	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
