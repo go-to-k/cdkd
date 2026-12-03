@@ -23,7 +23,7 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
-import type { ResourceCreateResult, SecretMasker } from '../../../types/resource.js';
+import type { ResourceCreateResult, SecretMasker, CreateContext } from '../../../types/resource.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { deferReadiness } from '../../deferred-readiness.js';
@@ -50,6 +50,21 @@ import {
 
 // ─── AWS::ElasticLoadBalancingV2::LoadBalancer ─────────────────────
 
+/**
+ * `createLoadBalancer()`'s pre-flight: every check it makes on the bag before
+ * any AWS call. It makes no call, so a destroy-then-create replacement runs
+ * it before deleting the old load balancer (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function loadBalancerCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { tags: Tag[] } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+}
+
 export async function createLoadBalancer(
   this: ELBv2Provider,
   logicalId: string,
@@ -58,8 +73,7 @@ export async function createLoadBalancer(
   maskSecrets?: SecretMasker
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating LoadBalancer ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { tags } = loadBalancerCreatePreflight(logicalId, resourceType, properties);
 
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // delete the load balancer this call created (never one that held the name).

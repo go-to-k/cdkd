@@ -20,6 +20,7 @@ import { markNotGone } from '../../not-gone.js';
 import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import type {
   ResourceCreateResult,
+  CreateContext,
   ResourceUpdateResult,
   UpdateContext,
   SecretMasker,
@@ -157,6 +158,21 @@ export async function refuseForeignListener(
   );
 }
 
+/**
+ * `createListener()`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * before deleting the old listener (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function listenerCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { tags: Tag[] } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+}
+
 export async function createListener(
   this: ELBv2Provider,
   logicalId: string,
@@ -166,8 +182,7 @@ export async function createListener(
   replayingState = false
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Listener ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { tags } = listenerCreatePreflight(logicalId, resourceType, properties);
 
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // delete the listener this call created.

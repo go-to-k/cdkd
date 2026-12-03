@@ -41,7 +41,7 @@ import {
   isNotFoundError,
   sleep,
 } from './asg/core.js';
-import { create, retireFailedCreate } from './asg/create.js';
+import { create, createPreflight, retireFailedCreate } from './asg/create.js';
 import { update } from './asg/update.js';
 import {
   deleteImpl,
@@ -239,6 +239,16 @@ export class ASGProvider implements ResourceProvider {
 
   getEc2Client(): EC2Client {
     return getEc2Client.call(this);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

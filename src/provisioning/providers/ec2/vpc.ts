@@ -145,14 +145,24 @@ export function buildVpcEncryptionControl(
 
 // ─── AWS::EC2::VPC ────────────────────────────────────────────────
 
-export async function createVpc(
+/**
+ * `createVpc`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old VPC
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createVpcPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating VPC ${logicalId}`);
+): {
+  desiredTags: ReturnType<typeof refuseMalformedDesiredTags>;
+  cidrBlock: string | undefined;
+  ipamAllocation: { poolId?: string; netmaskLength?: number };
+  encryptionControl: VpcEncryptionControlConfiguration | undefined;
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -172,6 +182,23 @@ export async function createVpc(
     properties['VpcEncryptionControl'],
     resourceType,
     logicalId,
+    context
+  );
+  return { desiredTags, cidrBlock, ipamAllocation, encryptionControl };
+}
+
+export async function createVpc(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating VPC ${logicalId}`);
+  const { desiredTags, cidrBlock, ipamAllocation, encryptionControl } = this.createVpcPreflight(
+    logicalId,
+    resourceType,
+    properties,
     context
   );
   const orphanMatch: VpcOrphanMatch = cidrBlock
@@ -784,6 +811,7 @@ export async function getVpcAttribute(
 export const vpcMethods = {
   readVpcIpamAllocation,
   buildVpcEncryptionControl,
+  createVpcPreflight,
   createVpc,
   updateVpc,
   deleteVpc,

@@ -66,15 +66,19 @@ export function resolveVpcGatewayAttachmentTarget(
     : { vpcId, kind: 'vgw', gatewayId: vgw as string };
 }
 
-export async function createVpcGatewayAttachment(
+/**
+ * `createVpcGatewayAttachment`'s pre-flight: every check it makes on the bag
+ * before any AWS call, and the reads the create then uses. It makes no call,
+ * so a destroy-then-create replacement runs it before deleting the old
+ * attachment (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createVpcGatewayAttachmentPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating VPCGatewayAttachment ${logicalId}`);
-
+): { vpcId: string; kind: 'igw' | 'vgw'; gatewayId: string; physicalId: string } {
   const { vpcId, kind, gatewayId } = this.resolveVpcGatewayAttachmentTarget(
     logicalId,
     resourceType,
@@ -102,6 +106,24 @@ export async function createVpcGatewayAttachment(
         onRefusal: (message: string) => this.logger.warn(message),
       }),
     }
+  );
+  return { vpcId, kind, gatewayId, physicalId };
+}
+
+export async function createVpcGatewayAttachment(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating VPCGatewayAttachment ${logicalId}`);
+
+  const { vpcId, kind, gatewayId, physicalId } = this.createVpcGatewayAttachmentPreflight(
+    logicalId,
+    resourceType,
+    properties,
+    context
   );
 
   let attachSent = false;
@@ -771,6 +793,7 @@ export async function deleteVpcGatewayAttachment(
 
 /** The {@link EC2Provider} methods this module defines. */
 export const gatewayAttachmentMethods = {
+  createVpcGatewayAttachmentPreflight,
   resolveVpcGatewayAttachmentTarget,
   createVpcGatewayAttachment,
   waitForVpnGatewayAttachment,

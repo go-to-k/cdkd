@@ -54,6 +54,7 @@ import {
 } from './fsx-filesystem/core.js';
 import {
   create,
+  createPreflight,
   toCreateLustreConfiguration,
   toLustreLogConfiguration,
   toCreateWindowsConfiguration,
@@ -259,6 +260,16 @@ export class FSxFileSystemProvider implements ResourceProvider {
   }
 
   // ─── CREATE ────────────────────────────────────────────────────────
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
+  }
 
   create(
     logicalId: string,

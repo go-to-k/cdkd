@@ -24,9 +24,10 @@ import {
 } from '../../../utils/error-handler.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type {
   ResourceCreateResult,
+  CreateContext,
   ResourceUpdateResult,
   UpdateContext,
 } from '../../../types/resource.js';
@@ -57,6 +58,21 @@ import {
 
 // ─── AWS::ECS::Cluster ──────────────────────────────────────────
 
+/**
+ * `createCluster()`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * before deleting the old cluster (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function clusterCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { desiredTags: CfnTagEntry[] } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  return { desiredTags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+}
+
 export async function createCluster(
   this: ECSProvider,
   logicalId: string,
@@ -65,8 +81,7 @@ export async function createCluster(
   log: MaskedLogSinks
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating ECS cluster ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { desiredTags } = clusterCreatePreflight(logicalId, resourceType, properties);
   const client = this.getClient();
 
   const clusterName =
@@ -463,6 +478,31 @@ function convertTrustedExecutionConfiguration(
   };
 }
 
+/**
+ * `createTaskDefinition()`'s pre-flight: every check it makes on the bag
+ * before any AWS call, and the reads the create then uses. It makes no call,
+ * so a destroy-then-create replacement runs it before deleting the old
+ * revision (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function taskDefinitionCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): {
+  desiredTags: CfnTagEntry[];
+  trustedExecutionConfiguration: TrustedExecutionConfiguration | undefined;
+} {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const trustedExecutionConfiguration = convertTrustedExecutionConfiguration(
+    properties['TrustedExecutionConfiguration'],
+    resourceType,
+    logicalId
+  );
+  return { desiredTags, trustedExecutionConfiguration };
+}
+
 export async function createTaskDefinition(
   this: ECSProvider,
   logicalId: string,
@@ -471,12 +511,10 @@ export async function createTaskDefinition(
   log: MaskedLogSinks
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating ECS task definition ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-  const trustedExecutionConfiguration = convertTrustedExecutionConfiguration(
-    properties['TrustedExecutionConfiguration'],
+  const { desiredTags, trustedExecutionConfiguration } = taskDefinitionCreatePreflight(
+    logicalId,
     resourceType,
-    logicalId
+    properties
   );
   const family =
     (properties['Family'] as string | undefined) ||

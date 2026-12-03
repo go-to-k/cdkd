@@ -38,6 +38,7 @@ import {
   isDeleteTargetGone,
   logDeleteTargetGone,
   create,
+  createPreflight,
   update,
   applyUpdate,
   deleteImpl,
@@ -323,6 +324,16 @@ export class ELBv2Provider implements ResourceProvider {
     debugText: string
   ): void {
     return logDeleteTargetGone.call(this, context, what, physicalId, logicalId, debugText);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return createPreflight(logicalId, resourceType, properties, context);
   }
 
   create(

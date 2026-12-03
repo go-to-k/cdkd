@@ -22,7 +22,12 @@ import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
 import { normalizeAwsTagsToCfn } from '../import-helpers.js';
-import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../tag-list.js';
+import {
+  planTagDiff,
+  tagPlanWarning,
+  refuseMalformedDesiredTags,
+  type CfnTagEntry,
+} from '../tag-list.js';
 import type {
   ResourceProvider,
   ResourceCreateResult,
@@ -453,6 +458,27 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     return response.Policy?.PolicyArn ?? '';
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight: every check it makes on the bag before any AWS call. */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { desiredTags: CfnTagEntry[] } {
+    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+    return { desiredTags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
@@ -460,8 +486,7 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating DLM Lifecycle Policy ${logicalId}`);
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-    const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    const { desiredTags } = this.createPreflight(logicalId, resourceType, properties, context);
     // One sink set for this create (issue #2177): a template value (the
     // description) can be secret-derived, and AWS may quote it back.
     const log = createMaskedLogSinks(this.logger, context?.maskSecrets);

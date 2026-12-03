@@ -25,6 +25,8 @@ import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import { markNotGone } from '../../not-gone.js';
 import { withRemovalDefaults } from '../../update-removal.js';
+import { mountTargetCreatePreflight } from './mount-target.js';
+import { accessPointCreatePreflight } from './access-point.js';
 
 export function getClient(this: EFSProvider): EFSClient {
   if (!this.client) {
@@ -124,6 +126,31 @@ export function wrapDeleteError(
 }
 
 // ─── Dispatch ─────────────────────────────────────────────────────
+
+/**
+ * `create()`'s pre-flight, per type: the same function each type's create
+ * runs before its first AWS call. It makes no call, so a destroy-then-create
+ * replacement runs it before deleting the old resource (go-to-k/cdkd#7627).
+ * A FileSystem's create refuses nothing before its first call.
+ */
+export function createPreflight(
+  this: EFSProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  switch (resourceType) {
+    case 'AWS::EFS::MountTarget':
+      mountTargetCreatePreflight.call(this, logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::EFS::AccessPoint':
+      accessPointCreatePreflight(logicalId, resourceType, properties);
+      return;
+    default:
+      return;
+  }
+}
 
 /**
  * Each `create()` / `update()` builds ONE masked sink set from its own

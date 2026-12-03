@@ -253,6 +253,34 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     return input;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * Every check `create()` makes on the bag before any AWS call, and the
+   * `CreateVpcEndpoint` input it then sends (tags included).
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): CreateVpcEndpointCommandInput {
+    const input = this.createInput(logicalId, properties);
+    const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    if (tags.length > 0) {
+      input.TagSpecifications = [{ ResourceType: 'vpc-endpoint', Tags: tags }];
+    }
+    return input;
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
@@ -260,11 +288,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     const mask = maskerOrIdentity(context?.maskSecrets);
-    const input = this.createInput(logicalId, properties);
-    const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-    if (tags.length > 0) {
-      input.TagSpecifications = [{ ResourceType: 'vpc-endpoint', Tags: tags }];
-    }
+    const input = this.createPreflight(logicalId, resourceType, properties, context);
     // The engine's own retry of a create whose answer was lost resends the
     // SAME token and is handed the same endpoint back. Released only on
     // success: a failed wait leaves the endpoint, marked for the rollback.

@@ -44,14 +44,17 @@ import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 
 // ─── AWS::EC2::NetworkAcl ────────────────────────────────────────
 
-export async function createNetworkAcl(
+/**
+ * `createNetworkAcl`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * before deleting the old ACL (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createNetworkAclPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating NetworkAcl ${logicalId}`);
+  properties: Record<string, unknown>
+): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; vpcId: string } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -63,6 +66,22 @@ export async function createNetworkAcl(
       logicalId
     );
   }
+  return { desiredTags, vpcId };
+}
+
+export async function createNetworkAcl(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating NetworkAcl ${logicalId}`);
+  const { desiredTags, vpcId } = this.createNetworkAclPreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   // Issue #2039: a replayed create would leave an unstated network ACL
   // behind. Same release rule as the NAT gateway above.
@@ -160,15 +179,19 @@ export async function deleteNetworkAcl(
 
 // ─── AWS::EC2::NetworkAclEntry ─────────────────────────────────────
 
-export async function createNetworkAclEntry(
+/**
+ * `createNetworkAclEntry`'s pre-flight: every check it makes on the bag before
+ * any AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old entry
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createNetworkAclEntryPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating NetworkAclEntry ${logicalId}`);
-
+): { networkAclId: string; ruleNumber: number; egress: boolean; physicalId: string } {
   const networkAclId = properties['NetworkAclId'] as string;
   const ruleNumber = properties['RuleNumber'] as number;
   const protocol = properties['Protocol'] as number;
@@ -205,6 +228,24 @@ export async function createNetworkAclEntry(
         onRefusal: (message: string) => this.logger.warn(message),
       }),
     }
+  );
+  return { networkAclId, ruleNumber, egress, physicalId };
+}
+
+export async function createNetworkAclEntry(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating NetworkAclEntry ${logicalId}`);
+
+  const { networkAclId, ruleNumber, egress, physicalId } = this.createNetworkAclEntryPreflight(
+    logicalId,
+    resourceType,
+    properties,
+    context
   );
 
   try {
@@ -419,15 +460,18 @@ export async function updateNetworkAclEntry(
 
 // ─── AWS::EC2::SubnetNetworkAclAssociation ─────────────────────────
 
-export async function createSubnetNetworkAclAssociation(
+/**
+ * `createSubnetNetworkAclAssociation`'s pre-flight: every check it makes on
+ * the bag before any AWS call. It makes no call, so a destroy-then-create
+ * replacement runs it before deleting the old association (`refuseCreate`,
+ * go-to-k/cdkd#7627).
+ */
+export function createSubnetNetworkAclAssociationPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating SubnetNetworkAclAssociation ${logicalId}`);
-
+  properties: Record<string, unknown>
+): { networkAclId: string; subnetId: string } {
   const networkAclId = properties['NetworkAclId'] as string;
   const subnetId = properties['SubnetId'] as string;
 
@@ -438,6 +482,23 @@ export async function createSubnetNetworkAclAssociation(
       logicalId
     );
   }
+  return { networkAclId, subnetId };
+}
+
+export async function createSubnetNetworkAclAssociation(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating SubnetNetworkAclAssociation ${logicalId}`);
+
+  const { networkAclId, subnetId } = this.createSubnetNetworkAclAssociationPreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   // go-to-k/cdkd#7433: set once the replace is sent; a failure with no
   // definite answer may have moved the subnet, so the engine retry takes the
@@ -679,6 +740,9 @@ export async function deleteSubnetNetworkAclAssociation(
 
 /** The {@link EC2Provider} methods this module defines. */
 export const networkAclMethods = {
+  createNetworkAclPreflight,
+  createNetworkAclEntryPreflight,
+  createSubnetNetworkAclAssociationPreflight,
   createNetworkAcl,
   deleteNetworkAcl,
   createNetworkAclEntry,

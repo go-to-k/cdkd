@@ -17,7 +17,7 @@ import {
 } from '@aws-sdk/client-fsx';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import { earliestDefined, reserveStackCreateToken } from '../create-token-ledger.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
@@ -27,13 +27,26 @@ import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { VARIANT_CONFIG_KEY, toNumber, toBoolean } from './shared.js';
 
-export async function create(
+/** What `createPreflight` read off the bag, for `create()` to use. */
+export interface FSxCreatePreflight {
+  tags: CfnTagEntry[];
+  backupId: string | undefined;
+  fileSystemType: string | undefined;
+}
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old file
+ * system (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
   this: FSxFileSystemProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
+  _context?: CreateContext
+): FSxCreatePreflight {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   if (resourceType !== 'AWS::FSx::FileSystem') {
@@ -63,6 +76,23 @@ export async function create(
       logicalId
     );
   }
+  return { tags, backupId, fileSystemType };
+}
+
+export async function create(
+  this: FSxFileSystemProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const { tags, backupId, fileSystemType } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   this.logger.debug(`Creating FSx FileSystem ${logicalId}`);
 

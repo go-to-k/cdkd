@@ -33,14 +33,19 @@ import type { EC2Provider } from '../ec2-provider.js';
 
 // ─── AWS::EC2::Instance ──────────────────────────────────────────
 
-export async function createInstance(
+/**
+ * `createInstance`'s pre-flight: every check it makes on the bag before any
+ * AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before terminating the old
+ * instance (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createInstancePreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating EC2 Instance ${logicalId}`);
+) {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -102,6 +107,34 @@ export async function createInstance(
     ssmAssociations = [];
     skippedSsmAssociations = true;
   }
+  return {
+    desiredTags,
+    imageId,
+    instanceType,
+    blockDeviceMappings,
+    launchOnlyOptions,
+    ssmAssociations,
+    skippedSsmAssociations,
+  };
+}
+
+export async function createInstance(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating EC2 Instance ${logicalId}`);
+  const {
+    desiredTags,
+    imageId,
+    instanceType,
+    blockDeviceMappings,
+    launchOnlyOptions,
+    ssmAssociations,
+    skippedSsmAssociations,
+  } = this.createInstancePreflight(logicalId, resourceType, properties, context);
 
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // terminate the instance this call launched.
@@ -780,6 +813,7 @@ export function isInstanceProfilePropagationError(this: EC2Provider, msg: string
 
 /** The {@link EC2Provider} methods this module defines. */
 export const instanceCreateMethods = {
+  createInstancePreflight,
   createInstance,
   normalizeIamInstanceProfile,
   ensureIamInstanceProfileAssociated,
