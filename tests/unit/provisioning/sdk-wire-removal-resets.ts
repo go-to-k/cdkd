@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 24;
+export const MAX_UNMEASURED = 19;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -127,7 +127,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     LambdaConfig: '#7538',
     MetricsConfig: '#7538',
     OpenSearchServiceConfig: '#7538',
-    RelationalDatabaseConfig: UNMEASURED,
+    RelationalDatabaseConfig: '#7538',
     ServiceRoleArn: '#7538',
     Type: '#7538',
   },
@@ -651,10 +651,9 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::RDS::DBProxyTargetGroup': {
-    ConnectionPoolConfigurationInfo: UNMEASURED,
-    DBClusterIdentifiers: UNMEASURED,
-    DBInstanceIdentifiers: UNMEASURED,
-    Tags: UNMEASURED,
+    DBClusterIdentifiers: '#7538',
+    DBInstanceIdentifiers: '#7538',
+    Tags: '#7538',
   },
   'AWS::RDS::DBSubnetGroup': {
     Tags: '#7538',

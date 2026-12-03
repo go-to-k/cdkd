@@ -811,6 +811,7 @@ const TARGET_GROUP_CASE: TypeCase = {
         // The declared value is the one cdkd sends for an absent name
         // (rds-dbproxy-targetgroup/create.ts:37-42).
         'create:TargetGroupName': DECLARED_DEFAULT,
+        'update-remove:ConnectionPoolConfigurationInfo': `kept on removal: CloudFormation keeps the live pool settings when the template removes the block (real CloudFormation A/B, go-to-k/cdkd#7538), so update() sends nothing; only a rollback revert puts back the observed block (rds-dbproxy-targetgroup/pool-config.ts)`,
       },
       expectedRemovalThrows: {
         'create:DBProxyName': REQUIRED(

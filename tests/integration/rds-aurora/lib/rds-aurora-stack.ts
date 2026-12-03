@@ -121,6 +121,15 @@ export class RdsAuroraStack extends cdk.Stack {
     cfnProxy.addPropertyOverride('EndpointNetworkType', 'IPV4');
     cfnProxy.addPropertyOverride('TargetConnectionNetworkType', 'IPV4');
 
+    // go-to-k/cdkd#7538: CDKD_TEST_POOL_REMOVAL drops the target group's
+    // ConnectionPoolConfigurationInfo (Phase 2d). CloudFormation keeps the live
+    // pool settings on that removal, so MaxConnectionsPercent must stay 90.
+    if (process.env.CDKD_TEST_POOL_REMOVAL === 'true') {
+      (proxy.node.findChild('ProxyTargetGroup') as rds.CfnDBProxyTargetGroup).addPropertyDeletionOverride(
+        'ConnectionPoolConfigurationInfo'
+      );
+    }
+
     // Issue #4087: Tags on the proxy's DBProxyTargetGroup, keyed by
     // CDKD_TEST_TG_TAGS (v1 / v2; unset = no Tags). aws-cdk-lib does not expose
     // `tags` on CfnDBProxyTargetGroup yet, hence the override.
