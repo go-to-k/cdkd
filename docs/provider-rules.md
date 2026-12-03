@@ -618,7 +618,7 @@ state records `provisionedBy: 'cc-api'` is sticky-routed to
 docs rather than letting a reader assume the refusal is total.
 
 A destroy-then-create replacement (`--recreate-via-sdk-provider`, the
-delete-first arm) deletes the old resource BEFORE calling `create()`, so a
+delete-first arm, the update-not-supported fallback) deletes the old resource BEFORE calling `create()`, so a
 create-side pre-flight refusal there leaves no resource at all. A provider
 whose `create()` refuses without any AWS call also implements the optional
 `refuseCreate`, running the same checks: both arms call it before the delete

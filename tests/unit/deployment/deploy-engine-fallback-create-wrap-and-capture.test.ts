@@ -264,6 +264,25 @@ describe('the UPDATE-not-supported replacement fallback: create-failure wrap + o
     );
   }
 
+  it("runs the replacement provider's refuseCreate before the delete: a refusal keeps the old resource (go-to-k/cdkd#7619)", async () => {
+    const refusal = new Error('the template declares a shape the create refuses');
+    replProvider.refuseCreate = vi.fn(() => {
+      throw refusal;
+    });
+
+    const err = await invokeExpectingFailure(makeEngine());
+
+    expect(err).toBe(refusal);
+    expect(deleteCalls).toEqual([]);
+    expect(replProvider.create).not.toHaveBeenCalled();
+    expect(replProvider.refuseCreate).toHaveBeenCalledWith(
+      'MyResource',
+      TYPE,
+      { Mode: 'b' },
+      expect.objectContaining({ maskSecrets: expect.any(Function) })
+    );
+  });
+
   describe('the create failure names the already-deleted old resource (issue #2616)', () => {
     it('wraps the DELETE-first arm: logical id, deleted physical id, cause text, re-run instruction', async () => {
       // Deliberately NOT an "is not authorized to perform" message: that

@@ -12,9 +12,9 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
-import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { streamAttributes } from './attributes.js';
 import {
   isKmsEncryption,
@@ -25,6 +25,10 @@ import {
   readDistributionStrategy,
   declaredStreamMode,
   SHARD_COUNT_EXPECTED,
+  type MaxRecordSizeRead,
+  type FollowUpRead,
+  type DistributionStrategyRead,
+  type ShardLevelMetricsRead,
 } from './shared.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
@@ -35,13 +39,23 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
  * (`refuseCreate`, go-to-k/cdkd#7619): a refusal there leaves the old
  * stream in place.
  */
+export interface KinesisCreatePreflight {
+  mask: MaskerFn;
+  desiredTags: CfnTagEntry[];
+  streamName: string;
+  maxRecordRead: MaxRecordSizeRead;
+  retentionRead: FollowUpRead;
+  strategyRead: DistributionStrategyRead;
+  desiredRead: ShardLevelMetricsRead;
+}
+
 export function createPreflight(
   this: KinesisStreamProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-) {
+): KinesisCreatePreflight {
   // Issue #2178: the sink for the lines that QUOTE a value read off the bag.
   // `properties` arrives RESOLVED, so a `{{resolve:secretsmanager:...}}`
   // scalar is already plaintext by the time the readers below refuse one.

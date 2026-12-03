@@ -359,6 +359,11 @@ export async function replaceFallbackFor(
       region: engine.stackRegion,
       provider: () => engine.providerRegistry.getProvider(resourceType),
     });
+    // go-to-k/cdkd#7619: the replacement create's own pre-flight, before the
+    // snapshot and delete below, so a template it refuses keeps the old one.
+    replProvider.refuseCreate?.(logicalId, resourceType, replProps, {
+      maskSecrets: createSecretMasker(updateSecrets),
+    });
     // `UpdateReplacePolicy: Snapshot` (issue #1354): snapshot the
     // old resource before the fallback replacement's delete. The
     // TEMPLATE is authoritative here — unlike a destroy, an update
