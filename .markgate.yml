@@ -290,6 +290,7 @@ gates:
       - "src/deployment/rollback-executor/replay-revert.ts"
       - "src/deployment/unsettled-convergence.ts"
       - "src/provisioning/created-resource-sink.ts"
+      - "src/provisioning/providers/agentcore-evaluator-provider.ts"
       - "src/provisioning/providers/apigateway/removal-restore.ts"
       - "src/provisioning/providers/appconfig-environment-provider.ts"
       - "src/provisioning/providers/appconfig-environment-restore.ts"

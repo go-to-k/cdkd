@@ -41,6 +41,9 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
  * SDK bump the client's serializer dropped the member, and AWS refused the
  * create's empty `RatingScale` (measured on 3.1152.0).
  */
+/** Sibling evaluators deleted in parallel by the destroy (go-to-k/cdkd#7653); verify.sh names the same count. */
+const SIBLING_EVALUATORS = 6;
+
 export class AgentcoreToolsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -161,6 +164,39 @@ export class AgentcoreToolsStack extends cdk.Stack {
         Tags: [{ Key: 'cdkd-integ', Value: 'agentcore-tools' }],
       },
     });
+
+    // go-to-k/cdkd#7653: sibling evaluators with no dependency between them, so
+    // the destroy deletes eight evaluators in parallel. AWS refuses a
+    // DeleteEvaluator that lands while another evaluator's delete is in flight
+    // ("Concurrent Modification of Evaluator"); measured, 4 to 10 parallel
+    // deletes refused 8 to 30% of the calls, so with eight a destroy that does
+    // not re-send the refused delete fails on nearly every run.
+    for (let i = 0; i < SIBLING_EVALUATORS; i++) {
+      new cdk.CfnResource(this, `SiblingEvaluator${i}`, {
+        type: 'AWS::BedrockAgentCore::Evaluator',
+        properties: {
+          EvaluatorName: `cdkd_integ_agentcore_sibling_${i}`,
+          Level: 'TRACE',
+          EvaluatorConfig: {
+            LlmAsAJudge: {
+              Instructions: 'Given {context}, rate the agent response {assistant_turn}.',
+              RatingScale: {
+                Categorical: [
+                  { Label: 'good', Definition: 'Good.' },
+                  { Label: 'bad', Definition: 'Bad.' },
+                ],
+              },
+              ModelConfig: {
+                BedrockEvaluatorModelConfig: {
+                  ModelId: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+                },
+              },
+            },
+          },
+          Tags: [{ Key: 'cdkd-integ', Value: 'agentcore-tools' }],
+        },
+      });
+    }
 
     // Outputs exercising Fn::GetAtt through the providers.
     new cdk.CfnOutput(this, 'BrowserArn', {

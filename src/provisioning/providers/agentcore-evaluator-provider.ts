@@ -127,6 +127,31 @@ function recordedDate(value: unknown): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
+/**
+ * go-to-k/cdkd#7653: `DeleteEvaluator` refuses a delete that lands while
+ * ANOTHER evaluator's delete in the same account is in flight, with
+ * `ConflictException: Concurrent Modification of Evaluator, please wait and
+ * try again`; the refused evaluator is left ACTIVE. Measured (us-east-1,
+ * 2026-12-03): 4 to 10 parallel deletes refused 8 to 30% of calls, every one
+ * accepted on a re-send within 2.7 s; parallel creates and updates were never
+ * refused. CloudFormation deletes the same stack (8 evaluators) by retrying
+ * the refused deletes. An evaluator a live online evaluation configuration
+ * still uses is refused with `ValidationException` ("Cannot delete a locked
+ * evaluator"), never this, so retrying this one class masks no reference.
+ */
+export function isConcurrentEvaluatorDelete(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === 'ConflictException' &&
+    /concurrent modification/i.test(error.message)
+  );
+}
+
+/** The waits between re-sent deletes after a concurrent-modification refusal (#7653), about 25 s in all. */
+export const CONCURRENT_DELETE_RETRY_DELAYS_MS: readonly number[] = [
+  1000, 2000, 3000, 4000, 5000, 5000, 5000,
+];
+
 /** SDK `Record<string, string>` tag map → CFn `[{Key, Value}]` list. */
 function tagMapToCfnList(tags: Record<string, string>): Array<{ Key: string; Value: string }> {
   return Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
@@ -499,9 +524,7 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     this.logger.debug(`Deleting BedrockAgentCore Evaluator ${logicalId}: ${physicalId}`);
 
     try {
-      await this.client.send(
-        new DeleteEvaluatorCommand({ evaluatorId: evaluatorIdFromArn(physicalId) })
-      );
+      await this.sendDelete(evaluatorIdFromArn(physicalId), logicalId);
 
       this.logger.debug(`Successfully deleted BedrockAgentCore Evaluator ${logicalId}`);
     } catch (error) {
@@ -518,12 +541,20 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
         return;
       }
       const cause = error instanceof Error ? error : undefined;
+      // go-to-k/cdkd#7653: a real in-use reference is never retried; the wrap
+      // withholds AWS's text, so name the holder here.
+      const lockedHint =
+        error instanceof Error &&
+        error.name === 'ValidationException' &&
+        /locked evaluator/i.test(error.message)
+          ? ' (the evaluator is locked: an active online evaluation configuration still uses it; remove it from that configuration, or delete the configuration, then re-run)'
+          : '';
       const thrown = this.wrapCaughtError(
         maskerOrIdentity(context?.maskSecrets),
         error,
         (text) =>
           new ProvisioningError(
-            `Failed to delete BedrockAgentCore Evaluator ${logicalId}: ${text}`,
+            `Failed to delete BedrockAgentCore Evaluator ${logicalId}: ${text}${lockedHint}`,
             resourceType,
             logicalId,
             physicalId,
@@ -536,6 +567,32 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(thrown)
         : thrown;
+    }
+  }
+
+  /** Waits between re-sent deletes; a field so a test can shorten them. */
+  protected concurrentDeleteRetryDelaysMs: readonly number[] = CONCURRENT_DELETE_RETRY_DELAYS_MS;
+
+  /**
+   * `DeleteEvaluator`, re-sent while AWS refuses it for another evaluator's
+   * in-flight delete ({@link isConcurrentEvaluatorDelete}, go-to-k/cdkd#7653).
+   * Any other failure, and the last refusal, is thrown to `delete()`'s catch.
+   * A small jitter keeps parallel deletes refused together from re-colliding.
+   */
+  private async sendDelete(evaluatorId: string, logicalId: string): Promise<void> {
+    const delays = this.concurrentDeleteRetryDelaysMs;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.client.send(new DeleteEvaluatorCommand({ evaluatorId }));
+        return;
+      } catch (error) {
+        if (!isConcurrentEvaluatorDelete(error) || attempt >= delays.length) throw error;
+        const delay = delays[attempt]! + Math.floor(Math.random() * 250);
+        this.logger.debug(
+          `Evaluator ${logicalId} delete refused while another evaluator's delete is in flight; retrying in ${delay}ms (attempt ${attempt + 1}/${delays.length})`
+        );
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
     }
   }
 
