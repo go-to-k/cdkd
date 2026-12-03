@@ -206,11 +206,12 @@ _bh_record() { # _bh_record <cwd or ?> <add segment>: record one add's stacks
 if [ -n "$session_id" ] && cmd_matches_verb "$cmd" "$_bh_ere"; then
   # Quoted spans and heredoc bodies are neutralised to the matcher's
   # placeholder byte first, so a separator inside one splits nothing.
-  # A quoted `cd` path holding nothing special is unquoted first: the
-  # stripper would turn it into one unreadable placeholder byte.
+  # A quoted `cd` path holding nothing special (no quote, `$`, backtick,
+  # backslash, space or leading `~`) is unquoted first: the stripper would
+  # turn it into one unreadable placeholder byte.
   _bh_unq="$(printf '%s\n' "$cmd" | sed -E \
-    -e "s/(^|[;&|({[:space:]])cd([[:space:]]+--)?[[:space:]]+\"([^\"\$\`\\\\[:space:]]+)\"/\\1cd\\2 \\3/g" \
-    -e "s/(^|[;&|({[:space:]])cd([[:space:]]+--)?[[:space:]]+'([^'[:space:]]+)'/\\1cd\\2 \\3/g")"
+    -e "s/(^|[;&|({[:space:]])cd([[:space:]]+--)?[[:space:]]+\"([^~\"\$\`\\\\'[:space:]][^\"\$\`\\\\'[:space:]]*)\"/\\1cd\\2 \\3/g" \
+    -e "s/(^|[;&|({[:space:]])cd([[:space:]]+--)?[[:space:]]+'([^~'\"[:space:]][^'\"[:space:]]*)'/\\1cd\\2 \\3/g")"
   _bh_lines="$(_bh_cwds "$(strip_noncommand_spans "$_bh_unq")" "$hook_cwd")"
   _bh_tab="$(printf '\t')"
   while IFS="$_bh_tab" read -r _bh_cwd _bh_seg; do

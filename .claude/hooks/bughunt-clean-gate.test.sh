@@ -473,6 +473,7 @@ cd + $-expanded names|unreadable|cd @R@ && R=r1 && .claude/skills/hunt-bugs/bugh
 absolute path, no cd|names|bash @R@/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
 quoted cd path|names|cd "@R@" && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
 cd -- path|names|cd -- @R@ && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
+a quote inside another quote stays quoted|names|cd '@R@"x' ; cd @R@ && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
 CASES
   # The cd target outranks a cwd in ANOTHER repo (here the decoy).
   rm -rf "$decoy/.markgate-bughunt-sessions.d"
@@ -491,6 +492,9 @@ CASES
   if recorded "$r" sess-rel CdkdBughuntr1B && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "a relative script path resolves against the cd target"; else bad "a relative script path resolves against the cd target"; fi
   HOME="${r%/*}" run_quiet "$nogit" "bash ~/${r##*/}/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1C" "sess-home"
   if recorded "$r" sess-home CdkdBughuntr1C && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "a ~/ script path resolves against HOME"; else bad "a ~/ script path resolves against HOME"; fi
+  # A QUOTED `~` is not expanded by the shell, so it names no repo here.
+  HOME="${r%/*}" run_quiet "$nogit" "cd \"~/${r##*/}\" && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1G" "sess-qhome"
+  if ! recorded "$r" sess-qhome CdkdBughuntr1G; then ok "a quoted ~ in a cd path is never expanded"; else bad "a quoted ~ in a cd path is never expanded"; fi
   # Each add resolves at its OWN position: two repos, one command.
   local r2
   r2=$(session_repo)
