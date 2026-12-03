@@ -182,6 +182,12 @@ export class EmrInstanceConfigsStack extends cdk.Stack {
     // AddInstanceGroups requires the cluster to be WAITING/RUNNING first; the
     // JobFlowId Ref already induces this ordering, but make it explicit.
     taskGroup.node.addDependency(cluster);
+    // go-to-k/cdkd#7538: CloudFormation FAILS an update removing InstanceCount
+    // ("required key [InstanceCount] not found"), so cdkd refuses it before
+    // any call; before, it scaled the group to 0.
+    if (updateMode.includes('instancecount-removal')) {
+      taskGroup.addPropertyDeletionOverride('InstanceCount');
+    }
 
     // go-to-k/cdkd#6806: a TASK group with an automatic scaling policy. One
     // scale-out rule that an idle cluster never trips (YARN memory available

@@ -23,6 +23,9 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
  * destination as `ExtendedS3DestinationConfiguration` with the prefix
  * `switched/`, `back` as `S3DestinationConfiguration` again with `back/`.
  * CloudFormation updates either switch in place; the same stream must stay.
+ * `none` declares no destination at all, which CloudFormation fails ("At
+ * least one destination or source configuration update must be provided"),
+ * so cdkd must refuse it and keep the `back/` destination.
  */
 export class DriftRevertFirehoseStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -57,9 +60,11 @@ export class DriftRevertFirehoseStack extends cdk.Stack {
     };
     const legacy = new firehose.CfnDeliveryStream(this, 'Legacy', {
       deliveryStreamType: 'DirectPut',
-      ...(destSwitch === 'extended'
-        ? { extendedS3DestinationConfiguration: legacyDest }
-        : { s3DestinationConfiguration: legacyDest }),
+      ...(destSwitch === 'none'
+        ? {}
+        : destSwitch === 'extended'
+          ? { extendedS3DestinationConfiguration: legacyDest }
+          : { s3DestinationConfiguration: legacyDest }),
     });
     legacy.node.addDependency(legacyRole);
 
