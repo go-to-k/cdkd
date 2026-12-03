@@ -10,13 +10,27 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
 import { retryCarriedSupersededResources } from '../../../src/deployment/deploy-engine/superseded-retry.js';
+import {
+  replayRollback,
+  replayFailedOperations,
+  type CompletedOperation,
+  type FailedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import { provisionResource } from '../../../src/deployment/deploy-engine/provision.js';
 import { maskedFailureText } from '../../../src/deployment/rollback-executor/messages.js';
 import { protectionRefusalNote } from '../../../src/provisioning/protection-refusal.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
+import type { ResourceUpdateResult } from '../../../src/types/resource.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 
-const printed = vi.hoisted(() => ({ info: [] as string[], warn: [] as string[] }));
+const printed = vi.hoisted(() => ({
+  info: [] as string[],
+  warn: [] as string[],
+  error: [] as string[],
+}));
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
     setLevel: vi.fn(),
@@ -27,7 +41,9 @@ vi.mock('../../../src/utils/logger.js', () => {
     warn: vi.fn((m: unknown) => {
       printed.warn.push(String(m));
     }),
-    error: vi.fn(),
+    error: vi.fn((m: unknown) => {
+      printed.error.push(String(m));
+    }),
     child: () => fns,
   };
   return { getLogger: () => fns };
@@ -184,7 +200,7 @@ describe('site 4: rollback maskedFailureText', () => {
   const PREFIX = 'Rollback failed for X: ';
 
   it('appends the clause after the masked text for a protection refusal', () => {
-    const text = maskedFailureText(PREFIX, wrapDepth(LOG_GROUP(), 1), identity);
+    const text = maskedFailureText(PREFIX, wrapDepth(LOG_GROUP(), 1), identity, 'phys');
     expect(text.startsWith(PREFIX)).toBe(true);
     expect(text).toContain(NOTE_FRAGMENT);
     expect(text.endsWith(')')).toBe(true);
@@ -192,15 +208,30 @@ describe('site 4: rollback maskedFailureText', () => {
 
   it('leaves any other failure as prefix plus masked text', () => {
     const error = wrapDepth(OTHER(), 1);
-    const text = maskedFailureText(PREFIX, error, (t) => t.toUpperCase());
+    const text = maskedFailureText(PREFIX, error, (t) => t.toUpperCase(), 'phys');
     expect(text).not.toContain(NOTE_FRAGMENT);
-    const plain = maskedFailureText(PREFIX, error, identity);
+    const plain = maskedFailureText(PREFIX, error, identity, 'phys');
     expect(text).toBe(PREFIX + plain.slice(PREFIX.length).toUpperCase());
     expect(plain).not.toContain('deletion protection');
   });
 
+  it('adds no clause without the op physical id, even for a protection refusal', () => {
+    const text = maskedFailureText(PREFIX, wrapDepth(LOG_GROUP(), 1), identity);
+    expect(text).not.toContain(NOTE_FRAGMENT);
+  });
+
+  it('adds no clause when the phrase is only inside the physical id AWS echoed', () => {
+    const error = awsError(
+      'ResourceNotFoundException',
+      'Requested resource not found: Table: app-deletion-protection-demo not found'
+    );
+    const text = maskedFailureText(PREFIX, error, identity, 'app-deletion-protection-demo');
+    expect(text).not.toContain(NOTE_FRAGMENT);
+    expect(text).toContain('app-deletion-protection-demo not found');
+  });
+
   it('does not mask the clause itself', () => {
-    const text = maskedFailureText(PREFIX, LOG_GROUP(), () => 'MASKED');
+    const text = maskedFailureText(PREFIX, LOG_GROUP(), () => 'MASKED', 'phys');
     expect(text.startsWith(`${PREFIX}MASKED (`)).toBe(true);
     expect(text).toContain(NOTE_FRAGMENT);
   });
@@ -641,5 +672,445 @@ describe('site 5: a delete-first replacement whose old copy delete is refused', 
     const text = await deployFailureText();
     expect(text).toContain('Failed to delete old resource Link (link-a) during');
     expect(text).not.toContain(NOTE_FRAGMENT);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sites 6, 7, 10: `provisionResource` entered directly (harness shape of
+// deploy-engine-same-name-idempotent-create.test.ts).
+// ---------------------------------------------------------------------------
+
+type ProvisionInput = {
+  type: string;
+  changeType: 'CREATE' | 'UPDATE';
+  provider: Partial<Record<'create' | 'update' | 'delete', unknown>>;
+  /** The old record (UPDATE only). */
+  old?: { physicalId: string; attributes?: Record<string, unknown> };
+  options?: Record<string, unknown>;
+  /** Whether the property change forces a replacement. */
+  replacement?: boolean;
+  /** Run under the stack's records view, which the same-id guard reads. */
+  withRecords?: boolean;
+};
+
+/** Runs one resource through `provisionResource`; returns the failure's message chain. */
+async function provision(input: ProvisionInput): Promise<string> {
+  const provider = { getAttribute: vi.fn(), ...input.provider } as unknown as ResourceProvider;
+  const engine = new DeployEngine(
+    { getState: vi.fn(), saveState: vi.fn().mockResolvedValue('etag') } as never,
+    {
+      acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      releaseLock: vi.fn().mockResolvedValue(undefined),
+    } as never,
+    {
+      buildGraph: vi.fn().mockReturnValue({}),
+      getExecutionLevels: vi.fn().mockReturnValue([]),
+      getDirectDependencies: vi.fn().mockReturnValue([]),
+    } as never,
+    {
+      calculateDiff: vi.fn().mockResolvedValue(new Map()),
+      hasChanges: vi.fn().mockReturnValue(false),
+      filterByType: vi.fn().mockReturnValue([]),
+    } as never,
+    {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' as const }),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+      ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
+    } as never,
+    { noRollback: true, ...input.options } as never,
+    'us-east-1'
+  );
+  const oldProps = { Name: 'a', Tag: 'old' };
+  const newProps = { Name: 'a', Tag: 'new' };
+  const change: ResourceChange = {
+    logicalId: 'R',
+    changeType: input.changeType,
+    resourceType: input.type,
+    ...(input.changeType === 'UPDATE' && { currentProperties: oldProps }),
+    desiredProperties: newProps,
+    propertyChanges: [
+      { path: 'Tag', oldValue: 'old', newValue: 'new', requiresReplacement: input.replacement === true },
+    ],
+  } as ResourceChange;
+  const stateResources: Record<string, unknown> =
+    input.changeType === 'UPDATE' && input.old
+      ? {
+          R: {
+            physicalId: input.old.physicalId,
+            resourceType: input.type,
+            properties: oldProps,
+            attributes: input.old.attributes ?? {},
+            dependencies: [],
+            provisionedBy: 'sdk',
+          },
+        }
+      : {};
+  const template: CloudFormationTemplate = {
+    Resources: { R: { Type: input.type, Properties: newProps } },
+  };
+  try {
+    if (input.withRecords) {
+      engine.stackRecordsView = {
+        live: () => Object.entries(stateResources),
+        survivors: () => Object.entries(stateResources),
+      } as unknown as typeof engine.stackRecordsView;
+    }
+    await provisionResource(engine, 'R', change, stateResources as never, 'MyStack', template);
+  } catch (error) {
+    const texts: string[] = [];
+    for (let e: unknown = error; e instanceof Error; e = e.cause) texts.push(e.message);
+    return texts.join('\n');
+  }
+  return '';
+}
+
+describe('site 6: the generic "Failed to update" error line (provisionResource)', () => {
+  const TYPE = 'AWS::Logs::LogGroup';
+  const failedLine = (verb: string): string => {
+    const hit = printed.error.find((l) => l.includes(`Failed to ${verb} R:`));
+    expect(hit, printed.error.join('\n')).toBeDefined();
+    return hit!;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    printed.error.length = 0;
+  });
+
+  it('an UPDATE refused for deletion protection names it in the error line', async () => {
+    await provision({
+      type: TYPE,
+      changeType: 'UPDATE',
+      old: { physicalId: 'phys-R' },
+      provider: { update: vi.fn().mockRejectedValue(wrapped(TYPE, 'R', LOG_GROUP())) },
+    });
+    expect(failedLine('update')).toContain(NOTE_FRAGMENT);
+  });
+
+  it('an UPDATE failing for another reason adds nothing', async () => {
+    await provision({
+      type: TYPE,
+      changeType: 'UPDATE',
+      old: { physicalId: 'phys-R' },
+      provider: { update: vi.fn().mockRejectedValue(wrapped(TYPE, 'R', OTHER())) },
+    });
+    expect(failedLine('update')).not.toContain(NOTE_FRAGMENT);
+  });
+
+  it('an UPDATE whose AWS text carries the phrase only inside the record physical id adds nothing', async () => {
+    const echoed = awsError(
+      'ResourceNotFoundException',
+      'Requested resource not found: app-deletion-protection-demo not found'
+    );
+    await provision({
+      type: TYPE,
+      changeType: 'UPDATE',
+      old: { physicalId: 'app-deletion-protection-demo' },
+      provider: { update: vi.fn().mockRejectedValue(wrapped(TYPE, 'R', echoed)) },
+    });
+    expect(failedLine('update')).not.toContain(NOTE_FRAGMENT);
+  });
+
+  it('a CREATE refused with a protection-phrased AWS error gets no note', async () => {
+    await provision({
+      type: TYPE,
+      changeType: 'CREATE',
+      provider: { create: vi.fn().mockRejectedValue(wrapped(TYPE, 'R', LOG_GROUP())) },
+    });
+    expect(failedLine('create')).not.toContain(NOTE_FRAGMENT);
+  });
+});
+
+describe('site 7: a --recreate-via-* destroy that AWS refuses (provisionResource)', () => {
+  const TYPE = 'AWS::Logs::LogGroup';
+  const options = {
+    recreateTargets: {
+      stackName: 'MyStack',
+      viaCcApi: new Set(['R']),
+      viaSdkProvider: new Set<string>(),
+    },
+  };
+  const run = (failure: Error) =>
+    provision({
+      type: TYPE,
+      changeType: 'UPDATE',
+      old: { physicalId: 'phys-R' },
+      options,
+      replacement: true,
+      provider: {
+        create: vi.fn().mockResolvedValue({ physicalId: 'phys-new', attributes: {} }),
+        delete: vi.fn().mockRejectedValue(failure),
+      },
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    printed.error.length = 0;
+  });
+
+  it('names the deletion protection between the flag and the colon', async () => {
+    const text = await run(wrapped(TYPE, 'R', LOG_GROUP()));
+    expect(text).toContain('Failed to destroy old resource R (phys-R) during --recreate-via-cc-api');
+    expect(text).toMatch(/during --recreate-via-cc-api \(AWS refused[^:]*deletion protection[^:]*: /);
+  });
+
+  it('adds nothing for another refusal', async () => {
+    const text = await run(wrapped(TYPE, 'R', OTHER()));
+    expect(text).toContain('Failed to destroy old resource R (phys-R) during --recreate-via-cc-api: ');
+    expect(text).not.toContain(NOTE_FRAGMENT);
+  });
+});
+
+describe('site 10: create-first made another resource whose delete AWS refuses (provisionResource)', () => {
+  const TYPE = 'AWS::EC2::SecurityGroupIngress';
+  const OLD_ID = 'sg-1|tcp|80|80';
+  const run = (failure: Error) =>
+    provision({
+      type: TYPE,
+      changeType: 'UPDATE',
+      old: { physicalId: OLD_ID, attributes: { Id: 'sgr-0123456789abcdef0' } },
+      replacement: true,
+      withRecords: true,
+      provider: {
+        // The same physical id, but another rule id: a new resource the compare could not tell apart.
+        create: vi
+          .fn()
+          .mockResolvedValue({ physicalId: OLD_ID, attributes: { Id: 'sgr-0fedcba987654321a' } }),
+        delete: vi.fn().mockRejectedValue(failure),
+      },
+    });
+
+  it('names the deletion protection after "its delete failed"', async () => {
+    const text = await run(wrapped(TYPE, 'R', LOG_GROUP()));
+    expect(text).toContain('was left in place: its delete failed (');
+    expect(text).toContain(NOTE_FRAGMENT);
+  });
+
+  it('adds nothing for another refusal', async () => {
+    const text = await run(wrapped(TYPE, 'R', OTHER()));
+    expect(text).toContain('was left in place: its delete failed (');
+    expect(text).not.toContain(NOTE_FRAGMENT);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sites 8, 9, 11, 12c: the rollback replay (harness shape of
+// rollback-delete-retry-7532.test.ts).
+// ---------------------------------------------------------------------------
+
+describe('rollback replay sites', () => {
+  const TYPE = 'AWS::S3::Bucket';
+  const warnings: string[] = [];
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn((m: unknown) => warnings.push(String(m))),
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => logger,
+  } as unknown as RollbackExecutorContext['logger'];
+
+  const res = (physicalId: string, overrides: Partial<ResourceState> = {}): ResourceState => ({
+    physicalId,
+    resourceType: TYPE,
+    properties: {},
+    attributes: {},
+    dependencies: [],
+    ...overrides,
+  });
+
+  const ctxFor = (provider: Record<string, unknown>): RollbackExecutorContext => ({
+    region: 'us-east-1',
+    logger,
+    providerRegistry: {
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+    } as unknown as RollbackExecutorContext['providerRegistry'],
+    recordEvent: () => undefined,
+  });
+
+  /** A delete refusing only `target`; every other id deletes. */
+  const deleteRefusing = (target: string, failure: () => Error) =>
+    vi.fn(async (_logicalId: string, physicalId: string) => {
+      if (physicalId === target) throw failure();
+      return undefined;
+    });
+
+  const protectionFailure = () => wrapped(TYPE, 'B', LOG_GROUP());
+  const otherFailure = () => wrapped(TYPE, 'B', OTHER());
+  const FAILURES: Array<[string, () => Error, boolean]> = [
+    ['a deletion-protection refusal', protectionFailure, true],
+    ['another refusal', otherFailure, false],
+  ];
+
+  beforeEach(() => {
+    warnings.length = 0;
+  });
+
+  describe('site 8: the new copy delete after the old one was re-created (finish)', () => {
+    const ops = (): CompletedOperation[] => [
+      {
+        logicalId: 'B',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'new-b',
+        previousState: res('old-b', { properties: { a: 1 } }),
+      },
+    ];
+    it.each(FAILURES)('%s', async (_label, failure, hasNote) => {
+      const ctx = ctxFor({
+        delete: deleteRefusing('new-b', failure),
+        create: vi.fn().mockResolvedValue({ physicalId: 'old-b', attributes: {} }),
+      });
+      await replayRollback(ops(), { B: res('new-b') }, 'S', ctx);
+      const line = warnings.find((l) => l.includes('re-created, but deleting the new resource (new-b) failed'));
+      expect(line, warnings.join('\n')).toBeDefined();
+      if (hasNote) {
+        // After AWS's detail, before the constant remedy.
+        expect(line).toMatch(/failed: .*deletion protection is on[^.]*\)\. /s);
+        expect(line).toContain(NOTE_FRAGMENT);
+      } else {
+        expect(line).not.toContain(NOTE_FRAGMENT);
+        expect(line).toMatch(/failed: .*\. (Delete it manually|.*)/s);
+      }
+    });
+  });
+
+  describe('site 9: the physical id a rollback Update moved off (moved-id cleanup)', () => {
+    const CR = 'Custom::Thing';
+    const TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:handler';
+    const OLD = { ServiceToken: TOKEN, Name: 'name-1' };
+    const NEW = { ServiceToken: TOKEN, Name: 'name-2' };
+    const ops = (): CompletedOperation[] => [
+      {
+        logicalId: 'Res',
+        changeType: 'UPDATE',
+        resourceType: CR,
+        provisionedBy: 'sdk',
+        physicalId: 'name-2',
+        properties: NEW,
+        previousState: res('name-1', { resourceType: CR, properties: OLD, provisionedBy: 'sdk' }),
+        previousResourceType: CR,
+        oldResourceRetained: false,
+        oldDeletedBeforeCreate: false,
+        wasReplaced: true,
+        oldPhysicalIdLeftForCleanup: true,
+      },
+    ];
+    it.each(FAILURES)('%s', async (_label, failure, hasNote) => {
+      const ctx = ctxFor({
+        delete: deleteRefusing('name-2', failure),
+        update: vi.fn(
+          async (): Promise<ResourceUpdateResult> => ({
+            physicalId: 'name-1',
+            wasReplaced: true,
+            oldPhysicalIdLeftForCleanup: true,
+            attributes: {},
+          })
+        ),
+      });
+      const live = { Res: res('name-2', { resourceType: CR, properties: NEW, provisionedBy: 'sdk' }) };
+      await replayRollback(ops(), live, 'S', ctx);
+      const line = warnings.find((l) => l.includes('deleting the physical id it moved off'));
+      expect(line, warnings.join('\n')).toBeDefined();
+      if (hasNote) {
+        expect(line).toMatch(/failed: .*deletion protection is on[^.]*\)\. /s);
+      } else {
+        expect(line).not.toContain(NOTE_FRAGMENT);
+      }
+    });
+  });
+
+  describe('site 11: what a failed re-create made before failing (failures)', () => {
+    const ops = (): CompletedOperation[] => [
+      {
+        logicalId: 'B',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'new-b',
+        previousState: res('old-b', { properties: { a: 1 } }),
+      },
+    ];
+    it.each(FAILURES)('%s', async (_label, failure, hasNote) => {
+      const ctx = ctxFor({
+        delete: deleteRefusing('made-by-recreate', failure),
+        create: vi
+          .fn()
+          .mockRejectedValue(
+            markCreatedBeforeFailure(new Error('tagging failed'), 'B', TYPE, 'made-by-recreate')
+          ),
+      });
+      await replayRollback(ops(), { B: res('new-b') }, 'S', ctx);
+      const line = warnings.find((l) => l.includes('could not delete') && l.includes('made-by-recreate'));
+      expect(line, warnings.join('\n')).toBeDefined();
+      if (hasNote) {
+        expect(line).toContain("the service's own API); no record holds it");
+      } else {
+        expect(line).not.toContain(NOTE_FRAGMENT);
+        expect(line).toContain('); no record holds it');
+      }
+    });
+  });
+
+  describe('site 12c: the "Rollback failed for" line is keyed on the op type', () => {
+    const rollbackFailed = (): string[] => warnings.filter((l) => l.includes('Rollback failed for'));
+
+    it('a completed CREATE whose rollback delete is refused for protection carries the note', async () => {
+      const ops: CompletedOperation[] = [
+        { logicalId: 'B', changeType: 'CREATE', resourceType: TYPE, physicalId: 'phys-B' },
+      ];
+      const ctx = ctxFor({ delete: deleteRefusing('phys-B', protectionFailure) });
+      await replayRollback(ops, { B: res('phys-B') }, 'S', ctx);
+      expect(rollbackFailed()).toHaveLength(1);
+      expect(rollbackFailed()[0]).toContain(NOTE_FRAGMENT);
+    });
+
+    it('a completed CREATE refused for another reason carries none', async () => {
+      const ops: CompletedOperation[] = [
+        { logicalId: 'B', changeType: 'CREATE', resourceType: TYPE, physicalId: 'phys-B' },
+      ];
+      const ctx = ctxFor({ delete: deleteRefusing('phys-B', otherFailure) });
+      await replayRollback(ops, { B: res('phys-B') }, 'S', ctx);
+      expect(rollbackFailed()).toHaveLength(1);
+      expect(rollbackFailed()[0]).not.toContain(NOTE_FRAGMENT);
+    });
+
+    it('a failed CREATE (replay-failed) whose delete is refused for protection carries the note', async () => {
+      const failed: FailedOperation[] = [
+        {
+          logicalId: 'B',
+          changeType: 'CREATE',
+          resourceType: TYPE,
+          physicalId: 'phys-B',
+          attemptedProperties: {},
+        },
+      ];
+      const ctx = ctxFor({ delete: deleteRefusing('phys-B', protectionFailure) });
+      await replayFailedOperations(failed, { B: res('phys-B') }, 'S', ctx, {});
+      expect(rollbackFailed()).toHaveLength(1);
+      expect(rollbackFailed()[0]).toContain(NOTE_FRAGMENT);
+    });
+
+    it('an UPDATE whose revert fails with a protection-phrased error carries none', async () => {
+      const ops: CompletedOperation[] = [
+        {
+          logicalId: 'B',
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          physicalId: 'phys-B',
+          properties: { a: 2 },
+          previousState: res('phys-B', { properties: { a: 1 } }),
+        },
+      ];
+      const ctx = ctxFor({
+        update: vi.fn().mockRejectedValue(protectionFailure()),
+        delete: vi.fn(),
+      });
+      await replayRollback(ops, { B: res('phys-B', { properties: { a: 2 } }) }, 'S', ctx);
+      expect(rollbackFailed()).toHaveLength(1);
+      expect(rollbackFailed()[0]).not.toContain(NOTE_FRAGMENT);
+    });
   });
 });
