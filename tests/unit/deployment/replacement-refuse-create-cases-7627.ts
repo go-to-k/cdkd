@@ -760,4 +760,11 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     refused: { Tags: BAD_TAGS },
     says: /is not a map of tag keys to scalar values or a list of tags/,
   },
+  {
+    resourceType: 'AWS::SecretsManager::Secret',
+    provider: () => new SecretsManagerSecretProvider(),
+    why: 'a GenerateSecretString with a key and no template (validated, never minted)',
+    refused: { GenerateSecretString: { GenerateStringKey: 'password' } },
+    says: /GenerateStringKey and .* must be declared together/,
+  },
 ];
