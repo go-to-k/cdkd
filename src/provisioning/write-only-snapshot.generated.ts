@@ -518,6 +518,27 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     [['AutomaticStopTimeMinutes'], ['ImageId'], ['InstanceType'], ['Repositories'], ['SubnetId']],
   ],
   [
+    'AWS::CloudExtensions::Profile',
+    [
+      [
+        'ExtensionDefaults',
+        'InterfaceDefaults',
+        'Http',
+        'Authentication',
+        'ExtensionKey',
+        'SecretKey',
+        'Literal',
+      ],
+    ],
+  ],
+  [
+    'AWS::CloudExtensions::ProfileEntry',
+    [
+      ['Interfaces', '*', 'Http', 'Authentication', 'ExtensionKey', 'SecretKey', 'Literal'],
+      ['Settings'],
+    ],
+  ],
+  [
     'AWS::CloudFormation::ChangeSet',
     [['ChangeSetType'], ['RoleARN'], ['TemplateBody'], ['TemplateURL'], ['UsePreviousTemplate']],
   ],
@@ -592,6 +613,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::CloudWatch::Domain', []],
   ['AWS::CloudWatch::DomainAccessGrantForOrganization', []],
   ['AWS::CloudWatch::DomainForOrganization', []],
+  ['AWS::CloudWatch::Experiment', []],
   ['AWS::CloudWatch::InsightRule', []],
   ['AWS::CloudWatch::Integration', [['Credential']]],
   ['AWS::CloudWatch::LogAlarm', []],
@@ -2433,7 +2455,10 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::NeptuneGraph::GraphSnapshot', []],
   ['AWS::NeptuneGraph::PrivateGraphEndpoint', [['SecurityGroupIds']]],
   ['AWS::NetworkFirewall::ContainerAssociation', []],
-  ['AWS::NetworkFirewall::Firewall', []],
+  [
+    'AWS::NetworkFirewall::Firewall',
+    [['DeleteAssociatedNatGateways'], ['NatGatewayCreateMappings']],
+  ],
   ['AWS::NetworkFirewall::FirewallPolicy', []],
   ['AWS::NetworkFirewall::LoggingConfiguration', []],
   ['AWS::NetworkFirewall::RuleGroup', []],
