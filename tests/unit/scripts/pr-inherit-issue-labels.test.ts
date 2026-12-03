@@ -434,7 +434,8 @@ describe('pr-inherit-issue-labels resolve step', () => {
         'while [ $# -gt 0 ]; do case "$1" in --jq) q=$2; shift 2 ;; *) shift ;; esac; done',
         'case "$path" in',
         '  */actions/runs/*/artifacts*) jq -r "$q" "$FX/artifacts.json" ;;',
-        '  */actions/artifacts/*/zip) cat "$FX/artifact.zip" ;;',
+        '  */actions/artifacts/*/zip) [ -f "$FX/fail-zip" ] && { echo "HTTP 500" >&2; exit 1; }',
+        '    cat "$FX/artifact.zip" ;;',
         '  */pulls/*) n=${path##*/}',
         '    [ -f "$FX/pull-$n.json" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }',
         '    jq -r "$q" "$FX/pull-$n.json" ;;',
@@ -460,6 +461,8 @@ describe('pr-inherit-issue-labels resolve step', () => {
     pulls?: Record<string, object>;
     runId?: unknown;
     headRepo?: string;
+    /** The zip download fails, as a 404 or transport error would. */
+    failZip?: boolean;
   }
 
   let seq = 0;
@@ -490,6 +493,7 @@ describe('pr-inherit-issue-labels resolve step', () => {
         },
       }),
     );
+    if (c.failZip) writeFileSync(join(fx, 'fail-zip'), '');
     const output = join(fx, 'github-output');
     writeFileSync(output, '');
     let rc = 0;
@@ -645,6 +649,23 @@ describe('pr-inherit-issue-labels resolve step', () => {
     expect(r.ghCalls.some((c) => c.includes('/zip'))).toBe(false);
   });
 
+  it.each([
+    ['a null size', { id: 7, name: 'pr-number', expired: false, size_in_bytes: null }],
+    ['a non-numeric id', { id: '7/../8', name: 'pr-number', expired: false, size_in_bytes: 140 }],
+  ])('refuses an artifact listing with %s without downloading', (_why, art) => {
+    const r = resolve({ artifacts: [art], pullRequests: [member(42)] });
+    expect(r.rc).not.toBe(0);
+    expect(r.out).toContain('artifact listing is malformed');
+    expect(r.ghCalls.some((c) => c.includes('/zip'))).toBe(false);
+  });
+
+  it('refuses with a message when the download fails', () => {
+    const r = resolve({ pullRequests: [member(42)], failZip: true });
+    expect(r.rc).not.toBe(0);
+    expect(r.number).toBeNull();
+    expect(r.out).toContain('could not download artifact 7');
+  });
+
   it('refuses a non-numeric run id before any API call', () => {
     const r = resolve({ runId: '1234/../../x', pullRequests: [member(42)] });
     expect(r.rc).not.toBe(0);
@@ -660,9 +681,14 @@ describe('the two-stage wiring', () => {
     const wf = stage1();
     expect(Object.keys(wf.on ?? {})).toEqual(['pull_request']);
     // `edited` is load-bearing: a body edit that adds a `Closes #N` must re-run.
-    expect((wf.on?.['pull_request'] as { types?: string[] }).types?.slice().sort()).toEqual(
-      ['edited', 'opened', 'reopened'],
-    );
+    // `synchronize` too: `pull_request` never starts on a conflicted PR, so the
+    // push resolving the conflict is the first event that can.
+    expect((wf.on?.['pull_request'] as { types?: string[] }).types?.slice().sort()).toEqual([
+      'edited',
+      'opened',
+      'reopened',
+      'synchronize',
+    ]);
     expect(wf.permissions).toEqual({});
     const steps = Object.values(wf.jobs ?? {}).flatMap((j) => j.steps ?? []);
     expect(steps.some((s) => String(s.uses ?? '').includes('actions/checkout'))).toBe(false);

@@ -10,12 +10,17 @@ name: PR inherit issue labels (record)
 # trusted for that reason: stage 2 validates the number it gets and
 # cross-checks it against the run that produced it. Nothing is checked out.
 #
-# The types are today's `pull_request_target` set. `edited` is load-bearing:
-# a body edit that adds or changes a `Closes #N` must re-run the copy.
+# Types: `edited` is load-bearing -- a body edit that adds or changes a
+# `Closes #N` must re-run the copy. `synchronize` was not needed under
+# `pull_request_target`, and is now: GitHub does not start a `pull_request`
+# run on a PR with a merge conflict, so the push resolving one is the first
+# event that can, and a push landing between the two stages makes stage 2
+# refuse a head that moved -- the next push's run is what recovers. The copy is
+# add-only and idempotent, so the extra runs cost nothing but a few seconds.
 
 on:
   pull_request:
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, synchronize]
 
 permissions: {}
 

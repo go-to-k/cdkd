@@ -54,6 +54,8 @@ permissions: {}
 concurrency:
   # No PR number is known before the artifact is read, so key on the head the
   # triggering run was for. Two forks may share a branch name, hence the repo.
+  # Two open PRs from ONE head branch share a group, so one run can cancel the
+  # other's; that PR then picks its labels up on its next edit or push.
   group: pr-inherit-issue-labels-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
@@ -118,7 +120,10 @@ jobs:
           fi
 
           zip_file=$(mktemp)
-          gh api "repos/$REPO/actions/artifacts/$art_id/zip" > "$zip_file"
+          if ! gh api "repos/$REPO/actions/artifacts/$art_id/zip" > "$zip_file"; then
+            echo "::error::could not download artifact $art_id of run $run_id."
+            exit 1
+          fi
           # ONE named entry, streamed to a pipe and capped: no path from the
           # archive ever reaches the filesystem, and a decompression bomb is
           # cut off at 32 bytes. `|| true`: a missing entry or the SIGPIPE from
