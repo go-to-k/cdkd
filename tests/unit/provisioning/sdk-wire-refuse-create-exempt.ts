@@ -20,6 +20,10 @@ export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
       'refused after the region read, which a synchronous refuseCreate cannot make (go-to-k/cdkd#7632)',
     ])
   ),
+  'AWS::CloudWatch::Alarm anomaly band create:Metrics.0.MetricStat.Metric':
+    'a TypeError reading MetricStat.Metric, not a refusal: Metric is required by the CloudFormation schema inside MetricStat, so no template that validates omits it',
+  'AWS::CloudWatch::Alarm anomaly band replay:create:Metrics.0.MetricStat.Metric':
+    'the same TypeError on the state-replay pass: a record that validated carried MetricStat.Metric',
   'AWS::Scheduler::Schedule every declared property create:Target':
     'a TypeError reading Target.EcsParameters, not a refusal: Target is required by the CloudFormation schema, so no template that validates omits it',
   'AWS::Scheduler::Schedule every declared property replay:create:Target':
