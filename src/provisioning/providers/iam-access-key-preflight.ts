@@ -17,7 +17,11 @@ export function accessKeyCreatePreflight(
 ): { userName: string; status: string } {
   const userName = properties['UserName'] as string | undefined;
   if (!userName) {
-    throw new ProvisioningError(`AccessKey ${logicalId} requires UserName`, resourceType, logicalId);
+    throw new ProvisioningError(
+      `AccessKey ${logicalId} requires UserName`,
+      resourceType,
+      logicalId
+    );
   }
   const status = requireConfigString(
     properties['Status'],
