@@ -30,7 +30,8 @@ rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback
 # merges, move its configs to CI_CONFIGS and keep a `-prefix` copy here.
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
 journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal
-dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource traits/R-prefix:P2
+dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource traits/R-prefix:P2 traits/R-7619-prefix:RefusedReplacementKeepsOld
+traits/R-7632:RefusedReplacementKeepsOld
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"

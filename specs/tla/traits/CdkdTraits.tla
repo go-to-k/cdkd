@@ -2,13 +2,20 @@
 (* cdkd's orchestration under measured AWS timing traits: three resources, one
    path per run, AWS traits chosen nondeterministically in Init.  Found #7532
    (a rollback delete refused while a consumer the rollback just deleted was
-   still DELETING was surfaced as a failure, leaving the producer in AWS).
+   still DELETING was surfaced as a failure, leaving the producer in AWS) and
+   #7619 / #7627 (a destroy-then-create replacement deleted the old resource,
+   then the replacement's create refused the template: nothing should have
+   changed, the old resource was gone).
 
    Cited files (each short citation below resolves to one of these; the
    tla-sync gate in .markgate.yml covers every one):
      src/deployment/deploy-engine/create.ts
      src/deployment/deploy-engine/update-in-place.ts
      src/deployment/deploy-engine/replacement/delete-first.ts
+     src/deployment/deploy-engine/update-replace/recreate.ts
+     src/deployment/deploy-engine/update-in-place/replace-fallback.ts
+     src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts
+     src/provisioning/refuse-create.ts
      src/deployment/rollback-executor/plan.ts
      src/deployment/rollback-executor/replay-completed.ts
      src/deployment/rollback-executor/replay-orphan-delete.ts
@@ -31,10 +38,36 @@
      destroy  delete F, C, P (delete-resource.ts:390 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:39-41)
                                                                 DestroyDelBudget
-     replace  delete-first replacement of P, then C updated: old delete one
-              call (delete-first.ts:153)                    DelFirstOldBudget
-              re-create retried (delete-first.ts:296)       DelFirstNewBudget
-              C update (update-in-place.ts:427)                     UpdBudget
+     replace  a destroy-then-create replacement of P.  Every arm runs the
+              same order: the replacement create's pre-flight
+              (refuseCreateBeforeDelete, refuse-create.ts:13), the delete of
+              the copy the record holds, the create.  Arm (per run):
+              deploy  delete-first.ts (pre :129, delete :154, create :297),
+                      the update-not-supported fallback
+                      (update-in-place/replace-fallback.ts pre :375,
+                      delete :412, create :562) and
+                      `--recreate-via-*` (update-replace/recreate.ts
+                      pre :92, delete :137, create :312): old delete one
+                      call                                  DelFirstOldBudget
+                      re-create retried                     DelFirstNewBudget
+                      the record keeps P until the create records the new
+                      copy; then C updated (update-in-place.ts:427) UpdBudget
+              rbRev   the rollback's reversal of a delete-first replacement
+                      (replay-reverse-replacement/recreate.ts pre :286,
+                      delete-new-first :295 via deleteWithRollbackRetry
+                      :124, record dropped :142, re-create :165)
+                                                                  RbDelBudget
+                      re-create retried                     DelFirstNewBudget
+                      The rollback's create-first route deletes the new copy
+                      only after its create collided
+                      (replay-reverse-replacement/recreate.ts:315 -> :633),
+                      so that create already passed both refusals: not a
+                      destroy-then-create arm here.  The arm ends at the
+                      re-create, ended = "replace": P3rb does not apply.
+              PreFlight  TRUE on main (#7624 the three deploy arms, #7634 the
+                         rollback arm); FALSE = main before #7624, the
+                         `-prefix` witness: the create's refusal fired only
+                         inside create(), after the delete.
 
    AWS traits (per run):
      prop   C's create/update fails transiently while P's principal propagates
@@ -43,6 +76,15 @@
             ticks, holding its name and its reference to P            trait 2
      pend   P is "pending" Bound ticks after create; C refused        trait 3
      inuse  P's delete refused while C exists (active OR deleting)    trait 4
+     refuse  the replacement create refuses its template before any AWS
+            call, a refusal the provider mirrors in refuseCreate
+            (provider.ts contract, go-to-k/cdkd#7619)                 trait 5
+     refuseRead  the replacement create refuses only after an AWS read
+            (an identity / holder check: #7632), which a synchronous,
+            call-free refuseCreate cannot mirror; the same shape stands for
+            a call-free refusal of a provider that has no refuseCreate yet
+            (#7627's open batches).  Enabled by RefuseRead only: an OPEN
+            window on main (config R-7632), not a CI config.      trait 6
 
    Time: one Tick per retry sleep (every cdkd retry sleeps >= 1 s, and the
    traits are abstracted to Bound ticks <= every non-zero budget), plus up to
@@ -50,17 +92,19 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
-          DelFirstOldBudget, DelFirstNewBudget
+          DelFirstOldBudget, DelFirstNewBudget, PreFlight, RefuseRead
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
 
 VARIABLES phase, ops, idx, att, aws, tm, pc, st, created,
           prop, asyncC, asyncP, pend, inuse, fFails,
+          refuse, refuseRead, arm,
           envT, hardFails, p2bad, ended
 
+traits == <<prop, asyncC, asyncP, pend, inuse, fFails, refuse, refuseRead, arm>>
 vars == <<phase, ops, idx, att, aws, tm, pc, st, created,
-          prop, asyncC, asyncP, pend, inuse, fFails, envT, hardFails, p2bad, ended>>
+          traits, envT, hardFails, p2bad, ended>>
 
 Op(k, r) == [k |-> k, r |-> r]
 
@@ -72,6 +116,9 @@ Init ==
   /\ st = [r \in Res |-> FALSE] /\ created = <<>>
   /\ prop \in BOOLEAN /\ asyncC \in BOOLEAN /\ asyncP \in BOOLEAN
   /\ pend \in BOOLEAN /\ inuse \in BOOLEAN /\ fFails \in BOOLEAN
+  /\ refuse \in BOOLEAN
+  /\ refuseRead \in IF RefuseRead THEN BOOLEAN ELSE {FALSE}
+  /\ arm \in {"deploy", "rbRev"}
   /\ envT = 0 /\ hardFails = {} /\ p2bad = FALSE /\ ended = "none"
 
 Exists(r) == aws[r] \in {"pending", "active"}
@@ -87,7 +134,7 @@ TickAws ==
 
 \* Outcome of one attempt of op o: "ok", "transient" (clears on its own within
 \* Bound ticks), or "perm".
-Outcome(o) ==
+AwsOutcome(o) ==
   LET r == o.r IN
   CASE o.k = "cr" /\ r = "F" -> IF fFails THEN "perm" ELSE "ok"
     [] o.k = "cr" /\ r = "P" -> IF aws["P"] = "deleting" THEN "transient"  \* name hold
@@ -103,11 +150,20 @@ Outcome(o) ==
          ELSE IF r = "P" /\ inuse /\ aws["C"] = "deleting" THEN "transient" \* trait 4
          ELSE "ok"
 
+\* "refused": the replacement create's own refusal, raised before its first
+\* write (trait 5 before any call, trait 6 after a read), so it precedes the
+\* name hold.  The pre-flight op refuses trait 5 only.
+Outcome(o) ==
+  IF o.k = "pre" THEN IF refuse THEN "refused" ELSE "ok"
+  ELSE IF o.k = "cr" /\ phase = "replace" /\ (refuse \/ refuseRead) THEN "refused"
+  ELSE AwsOutcome(o)
+
 Budget(o) ==
   CASE phase = "fwd"     -> CrBudget
     [] phase = "rb"      -> RbDelBudget
     [] phase = "destroy" -> DestroyDelBudget
-    [] phase = "replace" -> CASE o.k = "delOld" -> DelFirstOldBudget
+    [] phase = "replace" -> CASE o.k = "delOld" -> IF arm = "rbRev" THEN RbDelBudget
+                                                   ELSE DelFirstOldBudget
                               [] o.k = "cr"     -> DelFirstNewBudget
                               [] OTHER          -> UpdBudget
 
@@ -127,22 +183,30 @@ Apply(o) ==
               ELSE UNCHANGED <<aws, tm>>
          /\ pc' = pc
          \* rollback / destroy drop the record (replay-orphan-delete.ts:329);
-         \* delete-first keeps P's record until the re-create records the new one.
-         /\ st' = IF o.k = "del" THEN [st EXCEPT ![r] = FALSE] ELSE st
+         \* the deploy arms keep P's record until the re-create records the new
+         \* one; the rollback's reversal drops it once the delete returns
+         \* (replay-reverse-replacement/recreate.ts:142).
+         /\ st' = IF o.k = "del" \/ (o.k = "delOld" /\ arm = "rbRev")
+                   THEN [st EXCEPT ![r] = FALSE] ELSE st
          /\ UNCHANGED created
-    [] o.k = "upd" -> UNCHANGED <<aws, tm, pc, st, created>>
+    [] o.k \in {"upd", "pre"} -> UNCHANGED <<aws, tm, pc, st, created>>
 
 Rev(s) == [i \in 1..Len(s) |-> s[Len(s) - i + 1]]
 DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
+
+\* The destroy-then-create arm's ops.  The rollback reversal ends at the
+\* re-create: the rollback's other ops do not touch P.
+ReplaceOps ==
+  (IF PreFlight THEN << Op("pre","P") >> ELSE << >>)
+  \o << Op("delOld","P"), Op("cr","P") >>
+  \o (IF arm = "deploy" THEN << Op("upd","C") >> ELSE << >>)
 
 \* Leave a phase after a hard failure or after its last op.
 NextPhaseFromFwd(failed) ==
   IF failed
     THEN /\ phase' = "rb" /\ ops' = DelOps(Rev(created')) /\ UNCHANGED ended
     ELSE \/ /\ phase' = "destroy" /\ ops' = DelOps(<< "F", "C", "P" >>) /\ UNCHANGED ended
-         \/ /\ phase' = "replace"
-            /\ ops' = << Op("delOld","P"), Op("cr","P"), Op("upd","C") >>
-            /\ UNCHANGED ended
+         \/ /\ phase' = "replace" /\ ops' = ReplaceOps /\ UNCHANGED ended
          \/ /\ phase' = "done" /\ ops' = ops /\ ended' = "fwd" 
 
 Step ==
@@ -163,7 +227,7 @@ Step ==
         /\ att' = att + 1
         /\ TickAws
         /\ UNCHANGED <<phase, ops, idx, st, created, hardFails, p2bad, ended>>
-     \/ /\ (out = "perm" \/ (out = "transient" /\ att >= Budget(o)))  \* surfaced
+     \/ /\ (out \in {"perm", "refused"} \/ (out = "transient" /\ att >= Budget(o)))  \* surfaced
         /\ hardFails' = hardFails \cup {[ph |-> phase, op |-> o, cause |-> out]}
         /\ p2bad' = (p2bad \/ out = "transient")
         /\ att' = 0
@@ -175,21 +239,19 @@ Step ==
                   ELSE idx' = idx + 1 /\ UNCHANGED <<phase, ops, ended>>
              [] phase = "replace" ->                        \* deploy fails (rollback of a
                   phase' = "done" /\ ended' = phase /\ idx' = idx /\ UNCHANGED ops
-  /\ UNCHANGED <<prop, asyncC, asyncP, pend, inuse, fFails, envT>>
+  /\ UNCHANGED <<traits, envT>>
 
 EnvTick ==
   /\ phase # "done" /\ envT < MaxEnv
   /\ envT' = envT + 1
   /\ TickAws
-  /\ UNCHANGED <<phase, ops, idx, att, st, created, prop, asyncC, asyncP, pend,
-                 inuse, fFails, hardFails, p2bad, ended>>
+  /\ UNCHANGED <<phase, ops, idx, att, st, created, traits, hardFails, p2bad, ended>>
 
 \* An empty op list (rollback of a run that created nothing).
 Finish ==
   /\ phase \notin {"done", "fwd"} /\ idx > Len(ops)
   /\ phase' = "done" /\ ended' = phase
-  /\ UNCHANGED <<ops, idx, att, aws, tm, pc, st, created, prop, asyncC, asyncP,
-                 pend, inuse, fFails, envT, hardFails, p2bad>>
+  /\ UNCHANGED <<ops, idx, att, aws, tm, pc, st, created, traits, envT, hardFails, p2bad>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -200,6 +262,7 @@ TypeOK ==
   /\ phase \in {"fwd", "rb", "destroy", "replace", "done"}
   /\ aws \in [Res -> {"none", "pending", "active", "deleting"}]
   /\ att \in 0..10
+  /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev"}
 
 \* P1: at the end, everything existing in AWS is recorded.
 P1 == phase = "done" => \A r \in Res : Exists(r) => st[r]
@@ -212,6 +275,13 @@ P3rb == (phase = "done" /\ ended = "rb")
 P3destroy == (phase = "done" /\ ended = "destroy"
               /\ \A h \in hardFails : h.ph # "destroy")
                => \A r \in Res : ~Exists(r)
+\* A refused replacement changed nothing: the copy the record held is still in
+\* AWS and still recorded (go-to-k/cdkd#7619 / #7627; #7632 is the window
+\* RefuseRead opens).  A create that fails for an AWS reason after the delete
+\* (a name hold past its budget) is the accepted risk of destroy-then-create,
+\* not a refusal.
+RefusedReplacementKeepsOld ==
+  (\E h \in hardFails : h.cause = "refused") => (Exists("P") /\ st["P"])
 \* P4: every path ends.
 P4 == <>(phase = "done")
 =============================================================================
