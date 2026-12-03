@@ -661,3 +661,31 @@ function copyClaimingProviderBag(properties: Record<string, unknown>): Record<st
   const copy = markLeafCertifiedBag({ ...properties });
   return isSameGenerationBag(properties) ? markSameGenerationBag(copy) : copy;
 }
+
+/**
+ * go-to-k/cdkd#7632: {@link createWithRollbackRetry}'s INNER loop alone, around
+ * a replay re-create's read-side pre-flight (`refuseCreateAfterReads`), before
+ * the new resource is deleted: a throttle or a 5xx on one of its reads retries
+ * as the create's would. The outer collision loop waits for a name the delete
+ * released, which nothing has deleted yet. Single-shot for a provider that
+ * opts out of the outer retry, as the create is.
+ */
+export async function preflightWithRollbackRetry(
+  provider: ResourceProvider,
+  preflight: () => Promise<void>,
+  logicalId: string,
+  logger: RollbackExecutorContext['logger'],
+  isInterrupted: (() => boolean) | undefined,
+  /** The op's masker (`createOpMasker`) for the retry lines. */
+  mask: MaskerFn
+): Promise<void> {
+  if (provider.disableOuterRetry) return await preflight();
+  await withRetry(preflight, safe(logicalId), {
+    logger: createMaskedRetryLogger(logger, mask),
+    ...(isInterrupted && {
+      isInterrupted,
+      onInterrupted: () =>
+        new Error("Rollback interrupted while retrying the replay re-create's pre-flight"),
+    }),
+  });
+}

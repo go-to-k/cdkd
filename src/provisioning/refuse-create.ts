@@ -49,6 +49,13 @@ export function refuseCreateBeforeDelete(
  * prints their lines once. `replaced` is the copy the arm deletes next, which
  * the hook's ownership checks treat as this stack's own. A provider without
  * the hook is refused by `create()` itself, after the delete.
+ *
+ * `retry` is the arm's own inner retry around its `create()` (the engine's
+ * `withRetry`, the replay's inner loop): a throttle or a 5xx on one of the
+ * hook's reads is retried as the create's would be, still before the delete.
+ * Its lines print; only the hook's own are muted. A read failure that
+ * outlasts it fails the replacement before the delete (the old copy is kept,
+ * and a re-run retries).
  */
 export async function refuseCreateAfterReadsBeforeDelete(
   provider: Pick<ResourceProvider, 'refuseCreateAfterReads'>,
@@ -56,7 +63,8 @@ export async function refuseCreateAfterReadsBeforeDelete(
   resourceType: string,
   properties: Record<string, unknown>,
   context: CreateContext | undefined,
-  replaced: { physicalId: string; properties: Record<string, unknown> | undefined }
+  replaced: { physicalId: string; properties: Record<string, unknown> | undefined },
+  retry: (operation: () => Promise<void>) => Promise<void>
 ): Promise<void> {
   const refuse = provider.refuseCreateAfterReads;
   if (refuse === undefined) return;
@@ -65,7 +73,9 @@ export async function refuseCreateAfterReadsBeforeDelete(
     replacedPhysicalId: replaced.physicalId,
     ...(replaced.properties !== undefined && { replacedProperties: replaced.properties }),
   };
-  await withLogMuted(() => refuse.call(provider, logicalId, resourceType, properties, hookContext));
+  await retry(() =>
+    withLogMuted(() => refuse.call(provider, logicalId, resourceType, properties, hookContext))
+  );
 }
 
 /**

@@ -107,7 +107,10 @@ export async function recreateDestroyThenCreate(
       resourceType,
       replaceProps,
       createContext,
-      replacedCopy(currentResource, oldResourceType === resourceType)
+      replacedCopy(currentResource, oldResourceType === resourceType),
+      // The create's own inner retry below, minus its user-only interrupt:
+      // the old resource is still in place here.
+      (operation) => engine.withRetry(operation, logicalId, undefined, undefined, replaceProvider)
     )
   );
   // Destroy-then-create path. Same `UpdateReplacePolicy:

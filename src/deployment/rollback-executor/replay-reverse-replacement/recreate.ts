@@ -36,7 +36,11 @@ import {
   describedPhysicalIdPointer,
   collisionLine,
 } from '../messages.js';
-import { createWithRollbackRetry, deleteWithRollbackRetry } from '../replay-retry.js';
+import {
+  createWithRollbackRetry,
+  deleteWithRollbackRetry,
+  preflightWithRollbackRetry,
+} from '../replay-retry.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { deleteMarkedRecreate, embeddedFailureText, stampRedacted } from './failures.js';
@@ -306,7 +310,16 @@ export async function recreateOldResource(
           oldType,
           replayCreateProps(),
           replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId),
-          replacedCopy(current, current.resourceType === oldType)
+          replacedCopy(current, current.resourceType === oldType),
+          (preflight) =>
+            preflightWithRollbackRetry(
+              createProvider,
+              preflight,
+              op.logicalId,
+              logger,
+              isInterrupted,
+              mask
+            )
         )
       )
     );

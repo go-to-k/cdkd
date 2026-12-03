@@ -181,9 +181,6 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     return principals.lists.Roles;
   }
 
-  /**
-   * Create an IAM instance profile
-   */
   /** `create()`'s role compare, before a replacement's delete (go-to-k/cdkd#7632); reads only. */
   async refuseCreateAfterReads(
     logicalId: string,
@@ -253,6 +250,9 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     }
   }
 
+  /**
+   * Create an IAM instance profile
+   */
   async create(
     logicalId: string,
     resourceType: string,

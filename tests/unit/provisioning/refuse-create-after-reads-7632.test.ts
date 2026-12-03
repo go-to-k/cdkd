@@ -139,6 +139,33 @@ describe('AWS::IAM::Policy refuseCreateAfterReads (#7632)', () => {
     expect(sides.hooked).toBe(sides.created);
   });
 
+  // The replay exemption: a replayed journal's write holding the name is this
+  // stack's own on a state replay, for the hook as for create().
+  it("accepts a name a replayed journal write holds on a state replay, as create() does", async () => {
+    const view: StackRecordsView = {
+      live: () => [],
+      survivors: () => [],
+      journaledWrites: () => [
+        {
+          resourceType: 'AWS::IAM::Policy',
+          physicalId: 'pol',
+          properties: { PolicyName: 'pol', PolicyDocument: DOC, Roles: ['r1'] },
+        },
+      ],
+    };
+    const sides = await bothSides(
+      new IAMPolicyProvider(),
+      'AWS::IAM::Policy',
+      bag,
+      roleHoldsPol,
+      { replayingState: true },
+      view
+    );
+    expect(sides.created).toBeUndefined();
+    expect(sides.hooked).toBeUndefined();
+    expect(sides.hookWrites).toEqual([]);
+  });
+
   it('accepts the name when the copy the replacement deletes next holds it', async () => {
     const p = new IAMPolicyProvider();
     roleHoldsPol();
@@ -286,6 +313,64 @@ describe('AWS::DynamoDB::GlobalTable refuseCreateAfterReads (#7632)', () => {
       })
     );
     expect(outcome).toEqual({ threw: false, wire: '' });
+  });
+
+  it("decides a state replay as create() does: both accept, with the same warnings", async () => {
+    // A replayed record whose GlobalSecondaryIndexes is not an array, and a
+    // cross-region replica overriding an index: on a state replay the region-
+    // decided plan omits the block and withdraws the override, warning for
+    // each. The hook must say exactly what create() says, nothing more.
+    const replayBag = {
+      ...structuredClone(bag),
+      GlobalSecondaryIndexes: 'not-an-array',
+      Replicas: [
+        { Region: REGION },
+        {
+          Region: 'eu-west-1',
+          GlobalSecondaryIndexes: [
+            { IndexName: 'gsi', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 10 } },
+          ],
+        },
+      ],
+    };
+    const p = new DynamoDBGlobalTableProvider();
+    const warn = vi.spyOn((p as unknown as { logger: { warn: () => void } }).logger, 'warn');
+    let createWarnings: string[] = [];
+    const sides = await bothSides(
+      p,
+      'AWS::DynamoDB::GlobalTable',
+      replayBag,
+      () => {
+        // Collected between the two calls: create()'s, then the hook's.
+        createWarnings = warn.mock.calls.map((c) => String((c as unknown[])[0]));
+        warn.mockClear();
+        // The table and its replicas settle at once.
+        setOutputOverrides({
+          DescribeTableCommand: () => ({
+            Table: {
+              TableName: 't',
+              TableStatus: 'ACTIVE',
+              TableArn: `arn:aws:dynamodb:${REGION}:123456789012:table/t`,
+              Replicas: [
+                { RegionName: REGION, ReplicaStatus: 'ACTIVE' },
+                { RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' },
+              ],
+            },
+          }),
+        });
+      },
+      { replayingState: true }
+    );
+    const hookWarnings = warn.mock.calls.map((c) => String((c as unknown[])[0]));
+    expect(sides.created).toBeUndefined();
+    expect(sides.hooked).toBeUndefined();
+    expect(sides.hookWrites).toEqual([]);
+    expect(hookWarnings).toEqual([
+      expect.stringMatching(/Omitting the malformed block, so this create carries NO indexes/),
+      expect.stringMatching(/omitting the GlobalSecondaryIndexes overrides of replica\(s\) eu-west-1/),
+    ]);
+    // create() says the same two lines, in the same order, before its writes.
+    expect(createWarnings.slice(0, hookWarnings.length)).toEqual(hookWarnings);
   });
 
   it('passes a replica set the region allows', async () => {

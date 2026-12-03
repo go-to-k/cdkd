@@ -73,8 +73,11 @@ export function addOutputOverrides(extra: Record<string, OutputOverride>): void 
 
 // A read delivers no property, so it is left out of the comparison: otherwise
 // an update that lists subscriptions but never unsubscribes one still differs
-// from one that does nothing.
-const READ_COMMAND = /^(Get|List|Describe)/;
+// from one that does nothing. The read verbs the providers send: `Get`,
+// `List`, `Describe`, `Head` (S3's HeadBucket / HeadObject) and `BatchGet`
+// (CodeBuild). Not `Batch` alone (`BatchDeleteImage` writes) nor `Check`
+// (License Manager's `CheckoutLicense` writes).
+const READ_COMMAND = /^(Get|List|Describe|Head|BatchGet)/;
 
 // --- Fake outputs from the operation's output schema --------------------------
 //

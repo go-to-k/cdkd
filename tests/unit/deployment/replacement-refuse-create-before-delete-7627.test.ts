@@ -30,6 +30,20 @@ vi.mock('../../../src/deployment/deploy-engine/replacement.js', async (orig) => 
   ...(await orig<typeof import('../../../src/deployment/deploy-engine/replacement.js')>()),
   checkedReplacementNameChange: vi.fn(async () => undefined),
 }));
+// The final snapshot each arm takes before its delete (go-to-k/cdkd#7632:
+// the read-side pre-flight runs before it), observed, still the real one.
+const snapshotTaken = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/deployment/deploy-engine/replacement/delete-context.js', async (orig) => {
+  const actual =
+    await orig<typeof import('../../../src/deployment/deploy-engine/replacement/delete-context.js')>();
+  return {
+    ...actual,
+    prepareFinalSnapshotForDelete: (...args: Parameters<typeof actual.prepareFinalSnapshotForDelete>) => {
+      snapshotTaken(args[1]);
+      return actual.prepareFinalSnapshotForDelete(...args);
+    },
+  };
+});
 vi.mock('../../../src/deployment/noecho-delete-reresolution.js', () => ({
   noEchoDeleteValuesFromResolved: vi.fn(async () => undefined),
 }));
@@ -49,8 +63,15 @@ import type { ResourceState } from '../../../src/types/state.js';
 
 const LOGICAL_ID = 'Res';
 
+/**
+ * The engine's generic retry: single-shot unless a test retries once. An arm
+ * wraps its read-side pre-flight (go-to-k/cdkd#7632) and its create in it.
+ */
+const engineRetry = vi.fn((operation: () => Promise<unknown>, ..._rest: unknown[]) => operation());
+
 function engineFor(provider: ResourceProvider) {
   const secretsRun = new SecretsRunState();
+  const withRetry = engineRetry;
   const registry = {
     getProvider: () => provider,
     getProviderFor: () => ({ provider, provisionedBy: 'sdk' as const }),
@@ -61,6 +82,7 @@ function engineFor(provider: ResourceProvider) {
     logger: stubLogger,
     secretsRun: () => secretsRun,
     providerRegistry: () => registry,
+    withRetry,
   };
   const engine = {
     stackRegion: 'us-east-1',
@@ -71,8 +93,9 @@ function engineFor(provider: ResourceProvider) {
     replacementRun: { retainedOldOnReplacement: new Set() },
     replacementDeps: () => deps,
     providerRegistry: registry,
+    withRetry,
   };
-  return { deps, engine };
+  return { deps, engine, withRetry };
 }
 
 /** Each destroy-then-create arm, run to its refusal. */
@@ -86,6 +109,8 @@ const ARMS: Record<
     props: Record<string, unknown>;
     /** The resolved-secret bag the arm binds for the replacement. */
     secrets?: Map<string, string>;
+    /** The old record's type, when the replacement changes it (default: `resourceType`). */
+    oldResourceType?: string;
   }) => Promise<unknown>
 > = {
   '--recreate-via-sdk-provider': ({
@@ -95,6 +120,7 @@ const ARMS: Record<
     record,
     props,
     secrets = new Map(),
+    oldResourceType = resourceType,
   }) =>
     recreateDestroyThenCreate(engineFor(provider).engine as never, {
       currentResource: record,
@@ -103,7 +129,7 @@ const ARMS: Record<
       noEchoDeleteValues: undefined,
       oldDeleteProvider,
       oldDeleteRoute: { provider: oldDeleteProvider, provisionedBy: 'sdk' },
-      oldResourceType: resourceType,
+      oldResourceType,
       replaceDecision: { provider, provisionedBy: 'sdk' },
       replaceProps: props,
       replaceProvider: provider,
@@ -121,13 +147,14 @@ const ARMS: Record<
     record,
     props,
     secrets = new Map(),
+    oldResourceType = resourceType,
   }) =>
     replaceDeleteFirstAndRecreate(
       { retainedOldOnReplacement: new Set() } as never,
       engineFor(provider).deps as never,
       LOGICAL_ID,
       resourceType,
-      resourceType,
+      oldResourceType,
       record,
       oldDeleteProvider,
       provider,
@@ -168,6 +195,9 @@ describe('a destroy-then-create replacement refuses the create before the delete
   let oldDeleteProvider: ResourceProvider;
 
   beforeEach(() => {
+    engineRetry.mockClear();
+    engineRetry.mockImplementation((operation) => operation());
+    snapshotTaken.mockClear();
     oldDelete = vi.fn().mockResolvedValue(undefined);
     oldDeleteProvider = {
       create: vi.fn(),
@@ -332,6 +362,134 @@ describe('a destroy-then-create replacement refuses the create before the delete
       expect(oldDelete).toHaveBeenCalled();
       // The mute ends with the hook: the arm's own lines print.
       expect(isLogMuted()).toBe(false);
+    }
+  );
+
+  // The read-side pre-flight precedes the final snapshot too
+  // (`UpdateReplacePolicy: Snapshot`): a refused replacement takes none.
+  it.each(Object.keys(ARMS))(
+    '%s: a read-side refusal takes no final snapshot; one that passes does',
+    async (arm) => {
+      for (const refuses of [true, false]) {
+        snapshotTaken.mockClear();
+        const provider = {
+          refuseCreate: vi.fn(),
+          refuseCreateAfterReads: vi.fn(async () => {
+            await Promise.resolve();
+            if (refuses) throw new Error('another owner holds the name (#7632)');
+          }),
+          create: vi.fn().mockRejectedValue(new Error('stop after the delete')),
+          update: vi.fn(),
+          delete: oldDelete,
+        } as unknown as ResourceProvider;
+        const record = {
+          physicalId: 'old-id',
+          resourceType: 'AWS::IAM::Policy',
+          properties: { PolicyName: 'pol', Roles: ['r1'] },
+          attributes: {},
+        } as unknown as ResourceState;
+        await ARMS[arm]!({
+          provider,
+          oldDeleteProvider: provider,
+          resourceType: 'AWS::IAM::Policy',
+          record,
+          props: { PolicyName: 'pol', Roles: ['r1'] },
+        }).catch(() => undefined);
+        if (refuses) expect(snapshotTaken).not.toHaveBeenCalled();
+        else expect(snapshotTaken).toHaveBeenCalledWith(LOGICAL_ID);
+      }
+    }
+  );
+
+  // A transient failure on one of the pre-flight's reads is retried by the
+  // engine's own retry, as the create's would be, before the delete; the
+  // retry is not the create's user-only-interrupt one (the old copy is still
+  // in place).
+  it.each(Object.keys(ARMS))(
+    '%s: the read-side pre-flight runs in the engine retry, before the delete',
+    async (arm) => {
+      engineRetry.mockImplementation(async (operation) => {
+        try {
+          return await operation();
+        } catch {
+          return await operation();
+        }
+      });
+      const order: string[] = [];
+      let attempts = 0;
+      const provider = {
+        refuseCreate: vi.fn(),
+        refuseCreateAfterReads: vi.fn(async () => {
+          await Promise.resolve();
+          attempts += 1;
+          order.push(`preR ${attempts}`);
+          if (attempts === 1) throw new Error('Rate exceeded');
+        }),
+        create: vi.fn().mockRejectedValue(new Error('stop after the delete')),
+        update: vi.fn(),
+        delete: vi.fn(async () => {
+          order.push('delete');
+        }),
+      } as unknown as ResourceProvider;
+      const record = {
+        physicalId: 'old-id',
+        resourceType: 'AWS::IAM::Policy',
+        properties: { PolicyName: 'pol', Roles: ['r1'] },
+        attributes: {},
+      } as unknown as ResourceState;
+      await ARMS[arm]!({
+        provider,
+        oldDeleteProvider: provider,
+        resourceType: 'AWS::IAM::Policy',
+        record,
+        props: { PolicyName: 'pol', Roles: ['r1'] },
+      }).catch(() => undefined);
+      expect(order).toEqual(['preR 1', 'preR 2', 'delete']);
+      expect(engineRetry.mock.calls[0]!.slice(1)).toEqual([
+        LOGICAL_ID,
+        undefined,
+        undefined,
+        provider,
+      ]);
+    }
+  );
+
+  // `replacedCopy`: a replacement that changes the resource's Type hands the
+  // hook the old copy's id but not its properties, which the new type's
+  // ownership checks cannot match.
+  it.each(['--recreate-via-sdk-provider', 'the delete-first arm'])(
+    '%s: a Type change hands the hook the replaced id without its properties',
+    async (arm) => {
+      const refuseCreateAfterReads = vi.fn(async () => undefined);
+      const provider = {
+        refuseCreate: vi.fn(),
+        refuseCreateAfterReads,
+        create: vi.fn().mockRejectedValue(new Error('stop after the delete')),
+        update: vi.fn(),
+        delete: oldDelete,
+      } as unknown as ResourceProvider;
+      const record = {
+        physicalId: 'old-id',
+        resourceType: 'AWS::IAM::ManagedPolicy',
+        properties: { PolicyName: 'pol', Roles: ['r1'] },
+        attributes: {},
+      } as unknown as ResourceState;
+      await ARMS[arm]!({
+        provider,
+        oldDeleteProvider: provider,
+        resourceType: 'AWS::IAM::Policy',
+        oldResourceType: 'AWS::IAM::ManagedPolicy',
+        record,
+        props: { PolicyName: 'pol', Roles: ['r1'] },
+      }).catch(() => undefined);
+      expect(refuseCreateAfterReads).toHaveBeenCalledTimes(1);
+      const context = (refuseCreateAfterReads.mock.calls[0] as unknown[])[3] as Record<
+        string,
+        unknown
+      >;
+      expect(context['replacedPhysicalId']).toBe('old-id');
+      expect(context['replacedProperties']).toBeUndefined();
+      expect('replacedProperties' in context).toBe(false);
     }
   );
 

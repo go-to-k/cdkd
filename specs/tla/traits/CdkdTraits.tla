@@ -44,29 +44,30 @@
               same order: the replacement create's pre-flight
               (refuseCreateBeforeDelete, refuse-create.ts:17, in the create's
               resolved-secret scope), its read-side pre-flight
-              (refuseCreateAfterReadsBeforeDelete, refuse-create.ts:53,
-              awaited in the same scope), the delete of the copy the record
-              holds, the create.  Arm (per run):
-              deploy  delete-first.ts (pre :136, preR :141, delete :174,
-                      create :317), the update-not-supported fallback
+              (refuseCreateAfterReadsBeforeDelete, refuse-create.ts:60,
+              awaited in the same scope, inside the create's inner retry),
+              the delete of the copy the record holds, the create.  Arm (per
+              run):
+              deploy  delete-first.ts (pre :136, preR :141, delete :177,
+                      create :320), the update-not-supported fallback
                       (update-in-place/replace-fallback.ts pre :382,
-                      preR :387, delete :432, create :582) and
+                      preR :387, delete :435, create :585) and
                       `--recreate-via-*` (update-replace/recreate.ts
-                      pre :99, preR :104, delete :157, create :332): old
+                      pre :99, preR :104, delete :160, create :335): old
                       delete one call                       DelFirstOldBudget
                       re-create retried                     DelFirstNewBudget
                       the record keeps P until the create records the new
                       copy; then C updated (update-in-place.ts:427) UpdBudget
               rbRev   the rollback's reversal of a delete-first replacement
-                      (replay-reverse-replacement/recreate.ts pre :290,
-                      preR :303, delete-new-first :313 via
-                      deleteWithRollbackRetry :128, record dropped :146,
-                      re-create :169)
+                      (replay-reverse-replacement/recreate.ts pre :294,
+                      preR :307, delete-new-first :326 via
+                      deleteWithRollbackRetry :132, record dropped :150,
+                      re-create :173)
                                                                   RbDelBudget
                       re-create retried                     DelFirstNewBudget
                       The rollback's create-first route deletes the new copy
                       only after its create collided
-                      (replay-reverse-replacement/recreate.ts:333 -> :651),
+                      (replay-reverse-replacement/recreate.ts:346 -> :664),
                       so that create already passed both refusals: not a
                       destroy-then-create arm here.  The arm ends at the
                       re-create, ended = "replace": P3rb does not apply.
@@ -210,7 +211,7 @@ Apply(o) ==
          \* rollback / destroy drop the record (replay-orphan-delete.ts:329);
          \* the deploy arms keep P's record until the re-create records the new
          \* one; the rollback's reversal drops it once the delete returns
-         \* (replay-reverse-replacement/recreate.ts:142).
+         \* (replay-reverse-replacement/recreate.ts:150).
          /\ st' = IF o.k = "del" \/ (o.k = "delOld" /\ arm = "rbRev")
                    THEN [st EXCEPT ![r] = FALSE] ELSE st
          /\ UNCHANGED created
