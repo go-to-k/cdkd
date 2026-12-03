@@ -680,7 +680,11 @@ const FLOORS = {
 // records the `DescribeGameServerGroup` answer its ACTIVE wait returns, so the
 // walk follows it into the poll loop and drops five past the cap. A wait's
 // last read, not a fallback (the same shape as #6912).
-const DEPTH_DROPPED_CAP = 59;
+// Raised to 60 by go-to-k/cdkd#7627: `wait-condition-provider.ts`'s create
+// reaches `waitForSignals` through its call-free pre-flight (`createPreflight`
+// -> `signalKeyOf`), one hop deeper, so one more value of the same signal fold
+// as #6694 drops past the cap (measured: 59 with the pre-#7627 provider file).
+const DEPTH_DROPPED_CAP = 60;
 
 /**
  * The fence's verdict over a scan: hits that match no allow-list entry, and
