@@ -35,6 +35,7 @@ import {
 } from '../../journaled-holder.js';
 import { reportDeleteGuards } from '../../delete-guard-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { isStandaloneInlinePolicyType } from '../../inline-policy-claims.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import {
@@ -236,7 +237,10 @@ export async function deleteReplacedAfterCreate(
       isRetry ? retryWhileInUse(sendDelete, () => deps.interrupted()) : sendDelete()
     );
   } catch (deleteError) {
-    const deleteMsg = maskSecretsInText(describeAwsFailure(deleteError).detail, secrets);
+    // go-to-k/cdkd#7635: cdkd's own clause, appended after the mask.
+    const deleteMsg =
+      maskSecretsInText(describeAwsFailure(deleteError).detail, secrets) +
+      protectionRefusalNote(deleteError, currentResource.physicalId);
     deleteFailed = true;
     // go-to-k/cdkd#2631: before the deferral below, whose retry runs only
     // after this row's op is journaled (and not at all if the deploy fails

@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../provisioning/protection-refusal.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -496,11 +497,15 @@ function isOwnRemedyError(error: unknown): boolean {
 /**
  * The per-op failure text through the op's masker, except for one of this
  * module's own refusals, which {@link maskedRollbackEventError} explains: a
- * short id needle would otherwise cut into their pasteable commands.
+ * short id needle would otherwise cut into their pasteable commands. A delete
+ * AWS refused for the resource's deletion protection gets cdkd's own clause,
+ * unmasked, saying a re-run fails the same way while the flag is on
+ * (go-to-k/cdkd#7635).
  */
 export function maskedFailureText(prefix: string, error: unknown, mask: MaskerFn): string {
   const text = rollbackFailureText(error);
-  return prefix + (isOwnRemedyError(error) ? text : mask(text));
+  if (isOwnRemedyError(error)) return prefix + text;
+  return prefix + mask(text) + protectionRefusalNote(error);
 }
 
 /** Register an error {@link rollbackFailureText} may render per line. */
