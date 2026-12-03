@@ -32,9 +32,11 @@ export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
 
 /**
  * Types whose `create()` refuses a template before its first AWS call while
- * the provider does not implement `refuseCreate` yet (go-to-k/cdkd#7627 wires
- * them in batches) -> the batch. A wired type must leave the list, and a
- * listed type must still refuse something before its first call.
+ * the provider does not implement `refuseCreate` -> why. Empty since
+ * go-to-k/cdkd#7627 wired every cased provider: a provider that starts
+ * refusing before its first call implements `refuseCreate`, it is not listed
+ * here. A listed type that implements it, or no longer refuses anything
+ * before its first call, fails.
  */
 export const REFUSE_CREATE_UNWIRED: Readonly<Record<string, string>> = {
 };
