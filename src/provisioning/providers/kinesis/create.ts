@@ -149,7 +149,7 @@ export function createPreflight(
   // StreamMode=PROVISIONED"), where the `?? 1` below would create one shard.
   // A state replay re-creates from a record the user cannot edit, so it keeps
   // the one-shard fallback. A malformed StreamModeDetails is left to the shape
-  // guard in the try.
+  // guard below.
   if (
     declaredStreamMode(properties['StreamModeDetails']) === 'PROVISIONED' &&
     properties['ShardCount'] == null &&
@@ -178,7 +178,7 @@ export function createPreflight(
       'AWS::Kinesis::Stream StreamModeDetails'
     );
   } catch (error) {
-    throw createFailure.call(this, mask, error, resourceType, logicalId, streamName);
+    throw wrapCreateError(this, mask, error, resourceType, logicalId, streamName);
   }
   return {
     mask,
@@ -193,8 +193,8 @@ export function createPreflight(
 }
 
 /** What a failure of the create surfaces as: its own refusal, or the AWS error wrapped. */
-function createFailure(
-  this: KinesisStreamProvider,
+function wrapCreateError(
+  provider: KinesisStreamProvider,
   mask: MaskerFn,
   error: unknown,
   resourceType: string,
@@ -203,7 +203,7 @@ function createFailure(
 ): Error {
   return error instanceof ProvisioningError
     ? error
-    : this.wrapCaughtError(
+    : provider.wrapCaughtError(
         mask,
         error,
         (text) =>
@@ -381,7 +381,7 @@ export async function create(
     };
   } catch (error) {
     if (streamCreated) markAuxiliaryFailure(error, logicalId);
-    const thrown = createFailure.call(this, mask, error, resourceType, logicalId, streamName);
+    const thrown = wrapCreateError(this, mask, error, resourceType, logicalId, streamName);
     // go-to-k/cdkd#1710: the stream exists and no state record will hold it,
     // so name it for the failed-CREATE journal. Only once CreateStream has
     // returned: before that, `streamName` may be another owner's stream.

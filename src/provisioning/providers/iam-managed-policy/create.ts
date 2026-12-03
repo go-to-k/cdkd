@@ -29,6 +29,7 @@ import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
  * deleting the old policy (`refuseCreate`, go-to-k/cdkd#7627).
  */
 export function createPreflight(
+  this: IAMManagedPolicyProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>
@@ -72,7 +73,12 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  const { tags, policyDocument, principals } = createPreflight(logicalId, resourceType, properties);
+  const { tags, policyDocument, principals } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties
+  );
   // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
   // shape), and every bag-derived value masked RAW as well. The ARN is
   // AWS-minted but EMBEDS the template-chosen name and path, so it is masked

@@ -96,14 +96,18 @@ export class IAMPolicyProvider implements ResourceProvider {
     this.iamClient = awsClients.iam;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties);
+  }
+
   /**
    * Create an IAM inline policy
    */
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    createPreflight(logicalId, resourceType, properties);
-  }
-
   create(
     logicalId: string,
     resourceType: string,

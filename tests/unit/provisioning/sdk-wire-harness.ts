@@ -901,14 +901,22 @@ export interface ProbeResult {
  * first AWS call must be refused by `refuseCreate` too, which every
  * replacement arm runs BEFORE the delete — with the same message, and nothing
  * else: a `refuseCreate` throwing where `create()` proceeds would block a
- * replacement the create accepts. Run after `record(create(bag))`, while
- * `calls` still holds that create's requests. Undefined when the two agree.
+ * replacement the create accepts. Run right after `record(create(bag))`,
+ * while `sends` still counts that create's calls. Undefined when the two
+ * agree.
+ *
+ * A runtime error (`TypeError` & co.) before any call is no refusal to mirror;
+ * with `crashExempt` (the wrong-JSON-kind probe, a value CloudFormation's
+ * schema validation refuses before any handler runs) it is ignored, anywhere
+ * else it is reported like a refusal, so a crash on an ordinary template
+ * cannot pass unseen.
  */
 export function refuseCreateMismatch(
   p: ResourceProvider,
   resourceType: string,
   bag: Bag,
-  outcome: Outcome
+  outcome: Outcome,
+  crashExempt = false
 ): string | undefined {
   const preflight = outcome.threw && sends.count === 0;
   let refused: string | undefined;
@@ -925,19 +933,18 @@ export function refuseCreateMismatch(
     }
     if (sends.count > 0) return `refuseCreate made ${sends.count} AWS call(s): ${calls.join(', ')}`;
   }
-  // A runtime error (a member read off a value of the wrong JSON kind, which
-  // CloudFormation's schema validation refuses before any handler runs) is no
-  // refusal for `refuseCreate` to mirror: go-to-k/cdkd#7627 lists those sites.
-  if (preflight && isCrash(errorsOf.get(outcome))) return undefined;
   if (preflight) {
     const createMessage = (outcome as { message: string }).message;
     if (refused === createMessage) return undefined;
+    const crashed = isCrash(errorsOf.get(outcome));
+    if (crashed && crashExempt) return undefined;
     const theirs = !p.refuseCreate
       ? 'refuseCreate is not implemented'
       : refused === undefined
         ? 'refuseCreate did not throw'
         : `refuseCreate threw ${JSON.stringify(refused)}`;
-    return `create() refused before any AWS call (${JSON.stringify(createMessage)}); ${theirs}`;
+    const kind = crashed ? 'crashed' : 'refused';
+    return `create() ${kind} before any AWS call (${JSON.stringify(createMessage)}); ${theirs}`;
   }
   if (refused !== undefined) {
     return `refuseCreate threw ${JSON.stringify(refused)} where create() did not refuse before its first AWS call`;
@@ -1025,7 +1032,13 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   // Every create probe below, recorded and checked against `refuseCreate`.
   const recordCreate = async (label: string, bag: Bag): Promise<Outcome> => {
     const outcome = await record(create(bag));
-    const mismatch = refuseCreateMismatch(p, c.resourceType, bag, outcome);
+    const mismatch = refuseCreateMismatch(
+      p,
+      c.resourceType,
+      bag,
+      outcome,
+      label.startsWith('create-malformed:')
+    );
     if (mismatch !== undefined) refuseCreateMismatches[label] = mismatch;
     return outcome;
   };

@@ -148,14 +148,13 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     this.iamClient = awsClients.iam;
   }
 
-  /**
-   * Create an IAM instance profile
-   */
-  /**
-   * `create()`'s pre-flight, run before a destroy-then-create replacement's
-   * delete (go-to-k/cdkd#7627): the role names `create()` attaches.
-   */
-  refuseCreate(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    this.createPreflight(logicalId, resourceType, properties);
+  }
+
+  /** Every check `create()` makes on the bag before any AWS call: the role names it attaches. */
+  private createPreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>
@@ -175,6 +174,9 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     return principals.lists.Roles;
   }
 
+  /**
+   * Create an IAM instance profile
+   */
   async create(
     logicalId: string,
     resourceType: string,
@@ -200,7 +202,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     const { value: v } = log;
     log.debug(`Creating IAM instance profile ${logicalId}`);
     const path = (properties['Path'] as string | undefined) || '/';
-    const roles = this.refuseCreate(logicalId, resourceType, properties);
+    const roles = this.createPreflight(logicalId, resourceType, properties);
     // go-to-k/cdkd#6722: each in-stack role is compared before the profile
     // is created; another holder of a role's name refuses with nothing created.
     try {

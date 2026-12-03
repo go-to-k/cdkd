@@ -4,7 +4,10 @@
  * `<resource type> <bag name> <probe label>` -> why. Exact: a key the probe no
  * longer reports fails, so a fixed entry must leave the list.
  */
-export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {};
+export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
+  'AWS::Scheduler::Schedule every declared property create:Target':
+    'a TypeError reading Target.EcsParameters, not a refusal: Target is required by the CloudFormation schema, so no template that validates omits it',
+};
 
 /**
  * Types whose `create()` refuses a template before its first AWS call while

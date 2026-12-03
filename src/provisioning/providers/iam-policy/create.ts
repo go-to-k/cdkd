@@ -41,6 +41,7 @@ import {
  * deleting the old policy (`refuseCreate`, go-to-k/cdkd#7627).
  */
 export function createPreflight(
+  this: IAMPolicyProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>
@@ -105,7 +106,8 @@ export async function create(
   const policyName =
     (properties['PolicyName'] as string | undefined) ||
     generatedNameFor('AWS::IAM::Policy', logicalId);
-  const { policyDocument, roles, groups, users } = createPreflight(
+  const { policyDocument, roles, groups, users } = createPreflight.call(
+    this,
     logicalId,
     resourceType,
     properties

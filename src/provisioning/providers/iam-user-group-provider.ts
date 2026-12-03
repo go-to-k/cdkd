@@ -26,10 +26,11 @@ import {
   wrapMaskedError,
   cleanupFailureText,
   create,
+  refuseCreate,
   update,
   deleteImpl,
 } from './iam-user-group/core.js';
-import { createUser, userCreatePreflight } from './iam-user-group/user-create.js';
+import { createUser } from './iam-user-group/user-create.js';
 import {
   updateUser,
   applyUserTagDiff,
@@ -57,7 +58,6 @@ import {
 } from './iam-user-group/group.js';
 import {
   createUserToGroupAddition,
-  userToGroupAdditionPreflight,
   updateUserToGroupAddition,
   deleteUserToGroupAddition,
 } from './iam-user-group/user-to-group-addition.js';
@@ -145,10 +145,7 @@ export class IAMUserGroupProvider implements ResourceProvider {
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    if (resourceType === 'AWS::IAM::User') userCreatePreflight(logicalId, resourceType, properties);
-    if (resourceType === 'AWS::IAM::UserToGroupAddition') {
-      userToGroupAdditionPreflight(logicalId, resourceType, properties);
-    }
+    return refuseCreate.call(this, logicalId, resourceType, properties);
   }
 
   create(
