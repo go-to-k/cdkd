@@ -484,8 +484,8 @@ export async function provisionResource(
     const shownId = safeMsg`${logicalId}`;
     // go-to-k/cdkd#7635: an UPDATE's replacement fallback deletes the old
     // resource first and rethrows that refusal unchanged (marked there);
-    // cdkd's own clause, after the mask. A site that already wrote the clause
-    // into its own message never marks, so it is not printed twice.
+    // cdkd's own constant clause. A site that already wrote the clause into
+    // its own message never marks, so it is not printed twice.
     const protectionNote =
       change.changeType === 'UPDATE' && isRethrownDeleteFailure(error)
         ? protectionRefusalNote(error, stateResources[logicalId]?.physicalId)
@@ -494,8 +494,8 @@ export async function provisionResource(
       maskForResource(
         engine.secretsRun,
         logicalId,
-        `Failed to ${change.changeType.toLowerCase()} ${shownId}: ${shownMessage}`
-      ) + protectionNote
+        `Failed to ${change.changeType.toLowerCase()} ${shownId}: ${shownMessage}${protectionNote}`
+      )
     );
 
     // Issue #2901's sibling, #2902: a plain CREATE colliding with a name

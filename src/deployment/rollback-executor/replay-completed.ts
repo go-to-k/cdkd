@@ -5,7 +5,6 @@
 
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { journalOpPhysicalId } from '../../types/rollback-journal.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
 import { type ReplayDeferral } from './replay-scope.js';
@@ -49,8 +48,7 @@ import { createOpMasker, addRecordNames } from './names.js';
 import {
   safe,
   shownLogicalId,
-  maskedFailureText,
-  shownChangeType,
+  rollbackFailedLine,
   maskedRollbackEventError,
   recordRollbackSkip,
 } from './messages.js';
@@ -635,18 +633,10 @@ export async function replaySingle(
     // hands the provider PLAINTEXT, and an AWS validation error routinely quotes
     // the offending property value back, so this line — at DEFAULT verbosity —
     // was the GHSA-p5qg-v9gv-hc7w fence missing on the rollback path.
-    logger.warn(
-      maskedFailureText(
-        // Named only when plain, described otherwise: the text after it can
-        // name a `cdkd` command on the same line — every refusal this module
-        // builds does (go-to-k/cdkd#4214).
-        `  Rollback failed for ${shownLogicalId(op.logicalId)} (${shownChangeType(op.changeType)}): `,
-        rollbackError,
-        mask,
-        // go-to-k/cdkd#7635: a CREATE's rollback is a delete.
-        op.changeType === 'CREATE' ? journalOpPhysicalId(op) : undefined
-      )
-    );
+    // The id is named only when plain, described otherwise: the text after it
+    // can name a `cdkd` command on the same line — every refusal this module
+    // builds does (go-to-k/cdkd#4214).
+    logger.warn(rollbackFailedLine('', op, rollbackError, mask));
     logger.warn('  Continuing with remaining rollback operations...');
     result.failures++;
     const failedRoute = scope.createRollbackRoute ?? op.provisionedBy;

@@ -146,15 +146,13 @@ export async function deleteMarkedRecreate(
     failure = deleteSkipReason(outcome);
   } catch (deleteError) {
     failure = describeAwsFailure(deleteError).detail;
-    // go-to-k/cdkd#7635: cdkd's own clause, after the mask.
+    // go-to-k/cdkd#7635: cdkd's own constant clause.
     protectionNote = protectionRefusalNote(deleteError, madeId);
   }
   if (failure === undefined) return true;
   s.logger.warn(
     safeMsg`  Rollback: could not delete ${id}, which the failed re-create of ${shown} made before ` +
-      safeMsg`failing (${s.mask(failure)})` +
-      protectionNote +
-      '; no record holds it — delete it yourself'
+      safeMsg`failing (${s.mask(failure)})${protectionNote}; no record holds it — delete it yourself`
   );
   return false;
 }

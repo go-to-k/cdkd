@@ -341,15 +341,12 @@ export async function runMovedIdCleanups(
       logger.warn(
         mask(
           `  Rollback: ${shownLogicalId(logicalId)} was restored, but deleting the physical id ` +
-            `it moved off (${shown}) failed: ${displaySafe(describeAwsFailure(deleteError).detail)}`
-        ) +
-          // go-to-k/cdkd#7635: cdkd's own clause, after the mask; the remedy
-          // after it is constant text.
-          protectionRefusalNote(deleteError, sent.physicalId) +
-          '. ' +
-          (superseded !== undefined
-            ? `${SUPERSEDED_KEPT_REMEDY}.`
-            : `It is no longer tracked by cdkd; delete what the handler made under it manually.`)
+            // go-to-k/cdkd#7635: cdkd's own constant clause.
+            `it moved off (${shown}) failed: ${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, sent.physicalId)}. ` +
+            (superseded !== undefined
+              ? `${SUPERSEDED_KEPT_REMEDY}.`
+              : `It is no longer tracked by cdkd; delete what the handler made under it manually.`)
+        )
       );
       result.warnings++;
       if (superseded === undefined) untracked('its Delete did not complete');

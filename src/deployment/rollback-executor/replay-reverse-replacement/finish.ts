@@ -466,15 +466,12 @@ export async function finishReverseReplacement(
           mask(
             `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
               `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) failed: ` +
-              `${displaySafe(describeAwsFailure(deleteError).detail)}`
-          ) +
-            // go-to-k/cdkd#7635: cdkd's own clause, after the mask; the
-            // remedy after it is constant text.
-            protectionRefusalNote(deleteError, current.physicalId) +
-            '. ' +
-            (recordSuperseded
-              ? `${SUPERSEDED_KEPT_REMEDY}.`
-              : `Delete it manually — it is no longer tracked in state.`)
+              // go-to-k/cdkd#7635: cdkd's own constant clause.
+              `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
+              (recordSuperseded
+                ? `${SUPERSEDED_KEPT_REMEDY}.`
+                : `Delete it manually — it is no longer tracked in state.`)
+          )
         );
         // Same class as the `Retain` arm above, and the reason this
         // binding is not named for `Retain` (security review): state
