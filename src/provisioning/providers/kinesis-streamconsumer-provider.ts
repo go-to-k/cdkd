@@ -190,12 +190,27 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
    * `CREATING` to `ACTIVE` (matches CFn behavior). 1s polling interval
    * is faster than the CC API exponential backoff used to be.
    */
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call. It makes no call, so a destroy-then-create replacement runs it
+   * before deregistering the old consumer (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { tagList: CfnTagEntry[]; consumerName: string; streamArn: string } {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tagList = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
     const consumerName = properties['ConsumerName'] as string | undefined;
@@ -215,6 +230,21 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
         logicalId
       );
     }
+    return { tagList, consumerName, streamArn };
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { tagList, consumerName, streamArn } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     this.logger.debug(`Registering Kinesis stream consumer ${logicalId}: ${consumerName}`);
 

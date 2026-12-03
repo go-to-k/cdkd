@@ -33,6 +33,7 @@ import {
   kmsKeyManager,
 } from './dynamodb-globaltable/clients.js';
 import { create } from './dynamodb-globaltable/create.js';
+import { createPreflight } from './dynamodb-globaltable/create-preflight.js';
 import {
   rollBackCreatedVectorTable,
   reportThroughputDiagnostics,
@@ -385,6 +386,16 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   wrapDeleteError(...args: Parameters<typeof wrapDeleteError>) {
     return wrapDeleteError.call(this, ...args);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

@@ -5,7 +5,61 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
-import { requireSecretStringShape } from './shared.js';
+import { generateMemberRefusal, requireSecretStringShape } from './shared.js';
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, run before a destroy-then-create replacement's delete too
+ * (`refuseCreate`, go-to-k/cdkd#7627). It VALIDATES the secret-value source
+ * and never mints one: `generateSecretString` stays `create()`'s, so no
+ * generated value exists outside the method that sends it (#2212). A refusal
+ * throws what `create()`'s catch throws for the same value.
+ */
+export function createPreflight(
+  this: SecretsManagerSecretProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags> } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const log = this.operationSinks(context?.maskSecrets, [[properties['Name'], properties['Name']]]);
+  const name =
+    (properties['Name'] as string | undefined) ||
+    generatedNameFor('AWS::SecretsManager::Secret', logicalId);
+  try {
+    // The same gates `create()` reads the value source by: `!= null` for the
+    // generate block, then a non-empty literal.
+    const rawGenerate = properties['GenerateSecretString'];
+    if (rawGenerate != null) {
+      const generateConfig = requireConfigObject(
+        rawGenerate,
+        'AWS::SecretsManager::Secret GenerateSecretString'
+      );
+      const refusal = generateMemberRefusal(generateConfig);
+      if (refusal !== undefined) throw new Error(refusal);
+    } else if (properties['SecretString'] !== undefined && properties['SecretString'] !== '') {
+      requireSecretStringShape(properties['SecretString']);
+    }
+  } catch (error) {
+    const cause = error instanceof Error ? error : undefined;
+    throw this.wrapCaughtError(
+      log.mask,
+      error,
+      (text) =>
+        new ProvisioningError(
+          `Failed to create secret ${logicalId}: ${text}`,
+          resourceType,
+          logicalId,
+          name,
+          cause
+        ),
+      true
+    );
+  }
+  return { desiredTags };
+}
 
 /**
  * Create a Secrets Manager secret
@@ -22,8 +76,9 @@ export async function create(
   const log = this.operationSinks(context?.maskSecrets, [[properties['Name'], properties['Name']]]);
   const { value: v } = log;
   log.debug(`Creating secret ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  // The call-free pre-flight (go-to-k/cdkd#7627), through the class's
+  // `refuseCreate` hand-off: it validates the bag and never mints a value.
+  const { desiredTags } = this.refuseCreate(logicalId, resourceType, properties, context);
 
   const name =
     (properties['Name'] as string | undefined) ||

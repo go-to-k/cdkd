@@ -70,6 +70,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['core', 'lookupNames', 'lookupNames', 2],
   ['core', 'wrapCaughtError', 'wrapCaughtError', 3],
   ['create', 'create', 'create', 4],
+  ['create', 'refuseCreate', 'createPreflight', 4],
   ['delete', 'delete', 'deleteImpl', 5],
   ['delete', 'deleteOnce', 'deleteOnce', 5],
   ['delete', 'logGoneOnDelete', 'logGoneOnDelete', 3],

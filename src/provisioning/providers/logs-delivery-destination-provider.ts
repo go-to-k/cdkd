@@ -100,13 +100,34 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     ['AWS::Logs::DeliveryDestination', new Map([['Arn', 'AWS-managed read-only attribute']])],
   ]);
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    this.logger.debug(safeMsg`Creating ${WHAT} ${logicalId}`);
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call. It makes no call, so a destroy-then-create replacement runs it
+   * before deleting the old delivery destination (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): {
+    name: string;
+    destinationArn: string | undefined;
+    destinationType: string | undefined;
+    outputFormat: string | undefined;
+    tags: ReturnType<typeof tagMap>;
+    policy: string | undefined;
+  } {
     const reader = this.reader(properties, resourceType, logicalId, undefined, context);
     const name = reader.requiredString('Name');
     const destinationArn = reader.optionalString('DestinationResourceArn');
@@ -114,6 +135,18 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     const outputFormat = reader.optionalString('OutputFormat');
     const tags = tagMap(reader.tags());
     const policy = this.readPolicy(properties, name, resourceType, logicalId, undefined, context);
+    return { name, destinationArn, destinationType, outputFormat, tags, policy };
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    this.logger.debug(safeMsg`Creating ${WHAT} ${logicalId}`);
+    const { name, destinationArn, destinationType, outputFormat, tags, policy } =
+      this.createPreflight(logicalId, resourceType, properties, context);
 
     let created = false;
     try {

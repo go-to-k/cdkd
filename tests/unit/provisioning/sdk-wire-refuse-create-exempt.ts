@@ -4,7 +4,71 @@
  * `<resource type> <bag name> <probe label>` -> why. Exact: a key the probe no
  * longer reports fails, so a fixed entry must leave the list.
  */
+/**
+ * `AWS::DynamoDB::GlobalTable` probes whose refusal `create()` makes only
+ * after `await client.config.region()` (the GSI translation, SSE, the replica
+ * settings): a synchronous `refuseCreate` cannot read the region, so these
+ * still refuse after the delete until the async pre-flight hook of
+ * go-to-k/cdkd#7632 lands. `<bag> <probe label>`.
+ */
+const GLOBAL_TABLE_AFTER_REGION_READ = [
+  'provisioned create-malformed:GlobalSecondaryIndexes',
+  'provisioned create-malformed:SSESpecification',
+  'provisioned create-malformed:SSESpecification.SSEEnabled',
+  'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification',
+  'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification.Enabled',
+  'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification.Mode',
+  'provisioned create-malformed:Replicas.0.ContributorInsightsSpecification',
+  'provisioned create-malformed:Replicas.0.ContributorInsightsSpecification.Enabled',
+  'provisioned create-malformed:Replicas.0.ContributorInsightsSpecification.Mode',
+  'provisioned create-malformed:Replicas.0.PointInTimeRecoverySpecification',
+  'provisioned create-malformed:Replicas.0.PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled',
+  'provisioned create-malformed:Replicas.0.PointInTimeRecoverySpecification.RecoveryPeriodInDays',
+  'provisioned create-malformed:Replicas.0.KinesisStreamSpecification',
+  'provisioned create-malformed:Replicas.0.KinesisStreamSpecification.StreamArn',
+  'provisioned create:Replicas.0.KinesisStreamSpecification.StreamArn',
+  'provisioned create-malformed:Replicas.0.KinesisStreamSpecification.ApproximateCreationDateTimePrecision',
+  'on-demand create-malformed:GlobalSecondaryIndexes',
+  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification',
+  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags',
+  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.0',
+  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.0.Key',
+  'on-demand create:Replicas.0.ReplicaStreamSpecification.Tags.0.Key',
+  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.0.Value',
+  'on-demand create:Replicas.0.ReplicaStreamSpecification.Tags.0.Value',
+  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.1',
+  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.1.Key',
+  'on-demand create:Replicas.0.ReplicaStreamSpecification.Tags.1.Key',
+  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.1.Value',
+  'on-demand create:Replicas.0.ReplicaStreamSpecification.Tags.1.Value',
+  'single-region create-vary:Replicas.0.Region',
+  'single-region create-malformed:Replicas.0.ResourcePolicy',
+  'single-region create:Replicas.0.ResourcePolicy.PolicyDocument',
+  'single-region create-malformed:Replicas.0.ReplicaStreamSpecification',
+  'single-region create-malformed:Replicas.0.ReplicaStreamSpecification.ResourcePolicy',
+  'single-region create:Replicas.0.ReplicaStreamSpecification.ResourcePolicy.PolicyDocument',
+  'single-region create-malformed:Replicas.0.GlobalTableSettingsReplicationMode',
+  'table-level create:Replicas',
+  'table-level create-malformed:Replicas.0',
+  'table-level create:Replicas.0',
+  'table-level create-malformed:Replicas.0.GlobalTableSettingsReplicationMode',
+  'table-level create:Replicas.0.GlobalTableSettingsReplicationMode',
+  'table-level create-vary:Replicas.0.GlobalTableSettingsReplicationMode',
+  'table-level provisioned create:Replicas',
+  'table-level provisioned create-malformed:Replicas.0',
+  'table-level provisioned create:Replicas.0',
+  'table-level provisioned create-malformed:Replicas.0.GlobalTableSettingsReplicationMode',
+  'table-level provisioned create:Replicas.0.GlobalTableSettingsReplicationMode',
+  'table-level provisioned create-vary:Replicas.0.GlobalTableSettingsReplicationMode',
+];
+
 export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    GLOBAL_TABLE_AFTER_REGION_READ.map((key) => [
+      `AWS::DynamoDB::GlobalTable ${key}`,
+      'refused after the region read, which a synchronous refuseCreate cannot make (go-to-k/cdkd#7632)',
+    ])
+  ),
   'AWS::Scheduler::Schedule every declared property create:Target':
     'a TypeError reading Target.EcsParameters, not a refusal: Target is required by the CloudFormation schema, so no template that validates omits it',
   'AWS::Scheduler::Schedule every declared property replay:create:Target':
@@ -80,7 +144,9 @@ export function refuseCreateExemptFor(
   const prefix = `${resourceType} ${bagName} `;
   return Object.fromEntries(
     Object.entries(REFUSE_CREATE_EXEMPT)
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([key, why]) => [key.slice(prefix.length), why])
+      .map(([key, why]) => [key.startsWith(prefix) ? key.slice(prefix.length) : '', why] as const)
+      // A probe label opens with its kind: a bag name ending where another
+      // starts (`table-level` / `table-level provisioned`) is not this bag.
+      .filter(([label]) => /^(create|replay:)/.test(label))
   );
 }

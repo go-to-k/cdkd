@@ -54,30 +54,60 @@ import {
 } from './table-helpers.js';
 
 /**
- * Create a DynamoDB table
+ * The failure `create()`'s catch throws for a failure before the table
+ * exists, shared with `createPreflight` so a pre-flight refusal reads
+ * byte-for-byte as the same refusal from `create()`. A `ProvisioningError`
+ * passes through unwrapped.
  */
-export async function create(
+function wrapTableCreateError(
+  provider: DynamoDBTableProvider,
+  maskSecrets: SecretMasker,
+  error: unknown,
+  logicalId: string,
+  resourceType: string,
+  tableName: string
+): ProvisioningError {
+  const cause = error instanceof Error ? error : undefined;
+  return error instanceof ProvisioningError
+    ? error
+    : provider.wrapCaughtError(
+        maskSecrets,
+        error,
+        (text) =>
+          new ProvisioningError(
+            `Failed to create DynamoDB table ${logicalId}: ${text}`,
+            resourceType,
+            logicalId,
+            tableName,
+            cause
+          )
+      );
+}
+
+/** What `createPreflight` read off the bag, for `create()` to use. */
+interface TableCreatePreflight {
+  desiredTags: ReturnType<typeof refuseMalformedDesiredTags>;
+  tableName: string;
+  keySchema: KeySchemaElement[];
+  attributeDefinitions: AttributeDefinition[];
+  billingMode: string;
+  sseCreateRefusal: string | undefined;
+}
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old table (`refuseCreate`, go-to-k/cdkd#7627). A refusal that
+ * `create()`'s catch used to wrap is wrapped by the same helper here.
+ */
+export function createPreflight(
   this: DynamoDBTableProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  // The caller's secret masker (issue #1932 item 3, adopted here by issue
-  // #1997). Read defensively — `create()` is also called by the import path,
-  // by the rollback executor's reverse-replacement arm, and by tests, so it
-  // must not care which caller it got. The helpers below install their own
-  // masked sinks from it rather than each call site masking, so a warning
-  // added later is masked by construction.
+): TableCreatePreflight {
   const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
-  // ONE masked sink for this method's OWN lines too (issue #1997). The first
-  // cut installed the masker here and threaded it into the helpers but built
-  // no sink, so the partial-create rollback warning below printed `tableName`
-  // — which is `properties['TableName']` — unmasked. The GlobalTable sibling
-  // has carried this sink since the same change.
-  const warn = (message: string): void => this.logger.warn(maskSecrets(message));
-  const debug = (message: string): void => this.logger.debug(maskSecrets(message));
-  this.logger.debug(`Creating DynamoDB table ${logicalId}`);
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -105,19 +135,6 @@ export async function create(
     );
   }
 
-  // Tracks whether CreateTable succeeded this call, so the catch can roll
-  // back a table whose post-create step (PITR, TTL, Kinesis streaming,
-  // Contributor Insights, a stream-arn tag or policy) failed —
-  // otherwise create() throws before returning the physicalId, the deploy
-  // engine never learns the table exists, and it orphans. The same flag
-  // marks every failure after it: each is an auxiliary call's or an ACTIVE
-  // wait's, never this table's name collision (#3826, #3877).
-  let tableCreated = false;
-  // go-to-k/cdkd#4606: the `TableId` CreateTable answered with, carried on
-  // the created-before-failure mark so the journal needs no read of a table
-  // whose failure (a describe that cannot run, say) may fail that read too.
-  let createdTableId: string | undefined;
-
   try {
     // BillingMode (default: PROVISIONED). Guarded per issue #1545 — the
     // `|| 'PROVISIONED'` spelling silently substituted the default for a
@@ -130,8 +147,8 @@ export async function create(
     // downgrades to a warning on a state replay (`replayWarn`) — the
     // rollback executor's reverse-replacement arm revives the OLD resource
     // from `previousState.properties`, which the user cannot edit from the
-    // template. The read sits inside `create()`'s try, so the catch below
-    // wraps the refusal into a ProvisioningError.
+    // template. The read sits inside this try, so the catch below wraps the
+    // refusal into a ProvisioningError, as `create()`'s catch does.
     const billingMode = requireConfigString(
       properties['BillingMode'],
       'PROVISIONED',
@@ -143,7 +160,7 @@ export async function create(
     // per-index, issue #1782) is refused HERE, before `CreateTable`: a create
     // has no live setting to leave alone, and refusing after the table exists
     // would create it only to delete it again. On a state replay the refusal
-    // stands down — the appliers below then warn and skip the block — since
+    // stands down — `create()`'s appliers then warn and skip the block — since
     // the user cannot edit a state record from the template. The index NAME
     // stays out of the thrown text for the reason
     // `INDEX_CONTRIBUTOR_INSIGHTS_PATH` gives; the position names the entry.
@@ -180,6 +197,109 @@ export async function create(
       }
     }
 
+    // An unusable block (`sseSpecificationRefusal`) is refused before
+    // `CreateTable`, with the predicate `update()` refuses it by
+    // (go-to-k/cdkd#5412): mapped, it reads as `false`. A state replay
+    // cannot edit the record from the template, so it warns and creates the
+    // table on the AWS owned key rather than send a block AWS may reject —
+    // unless the record names a key (`SSEType` / `KMSMasterKeyId`): that
+    // table was meant to be on it, so the replay refuses rather than quietly
+    // create it without, as `update()` leaves the key alone.
+    const sseCreateRefusal = sseSpecificationRefusal(properties['SSESpecification'], logicalId);
+    if (sseCreateRefusal !== undefined && context?.replayingState !== true) {
+      throw new ProvisioningError(
+        `${maskSecrets(sseCreateRefusal)}. Nothing was created; fix the template value`,
+        resourceType,
+        logicalId
+      );
+    }
+    const recordedSse = properties['SSESpecification'];
+    if (
+      sseCreateRefusal !== undefined &&
+      recordedSse !== null &&
+      typeof recordedSse === 'object' &&
+      ((recordedSse as Record<string, unknown>)['SSEType'] !== undefined ||
+        (recordedSse as Record<string, unknown>)['KMSMasterKeyId'] !== undefined)
+    ) {
+      throw new ProvisioningError(
+        `${maskSecrets(sseCreateRefusal)}, and the record names a key, so the table was not ` +
+          `created on the AWS owned key in its place. Nothing was created`,
+        resourceType,
+        logicalId
+      );
+    }
+
+    // DeletionProtectionEnabled. Read as a CFn boolean (go-to-k/cdkd#5354):
+    // a value that is no boolean at all is refused before CreateTable rather
+    // than sent for AWS to reject.
+    if (properties['DeletionProtectionEnabled'] !== undefined) {
+      const protectionRefusal = deletionProtectionRefusal(
+        properties['DeletionProtectionEnabled'],
+        logicalId
+      );
+      if (protectionRefusal !== undefined) {
+        throw new ProvisioningError(
+          `${maskSecrets(protectionRefusal)}. Nothing was created; fix the template value`,
+          resourceType,
+          logicalId
+        );
+      }
+    }
+    return {
+      desiredTags,
+      tableName,
+      keySchema,
+      attributeDefinitions,
+      billingMode,
+      sseCreateRefusal,
+    };
+  } catch (error) {
+    throw wrapTableCreateError(this, maskSecrets, error, logicalId, resourceType, tableName);
+  }
+}
+
+/**
+ * Create a DynamoDB table
+ */
+export async function create(
+  this: DynamoDBTableProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // The caller's secret masker (issue #1932 item 3, adopted here by issue
+  // #1997). Read defensively — `create()` is also called by the import path,
+  // by the rollback executor's reverse-replacement arm, and by tests, so it
+  // must not care which caller it got. The helpers below install their own
+  // masked sinks from it rather than each call site masking, so a warning
+  // added later is masked by construction.
+  const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
+  // ONE masked sink for this method's OWN lines too (issue #1997). The first
+  // cut installed the masker here and threaded it into the helpers but built
+  // no sink, so the partial-create rollback warning below printed `tableName`
+  // — which is `properties['TableName']` — unmasked. The GlobalTable sibling
+  // has carried this sink since the same change.
+  const warn = (message: string): void => this.logger.warn(maskSecrets(message));
+  const debug = (message: string): void => this.logger.debug(maskSecrets(message));
+  this.logger.debug(`Creating DynamoDB table ${logicalId}`);
+  const { desiredTags, tableName, keySchema, attributeDefinitions, billingMode, sseCreateRefusal } =
+    createPreflight.call(this, logicalId, resourceType, properties, context);
+
+  // Tracks whether CreateTable succeeded this call, so the catch can roll
+  // back a table whose post-create step (PITR, TTL, Kinesis streaming,
+  // Contributor Insights, a stream-arn tag or policy) failed —
+  // otherwise create() throws before returning the physicalId, the deploy
+  // engine never learns the table exists, and it orphans. The same flag
+  // marks every failure after it: each is an auxiliary call's or an ACTIVE
+  // wait's, never this table's name collision (#3826, #3877).
+  let tableCreated = false;
+  // go-to-k/cdkd#4606: the `TableId` CreateTable answered with, carried on
+  // the created-before-failure mark so the journal needs no read of a table
+  // whose failure (a describe that cannot run, say) may fail that read too.
+  let createdTableId: string | undefined;
+
+  try {
     const createParams: CreateTableCommandInput = {
       TableName: tableName,
       KeySchema: keySchema,
@@ -329,37 +449,8 @@ export async function create(
     // AWS-owned (default) encryption instead of the requested AWS-managed /
     // customer-managed KMS encryption. Map the field name explicitly.
     //
-    // An unusable block (`sseSpecificationRefusal`) is refused before
-    // `CreateTable`, with the predicate `update()` refuses it by
-    // (go-to-k/cdkd#5412): mapped, it reads as `false`. A state replay
-    // cannot edit the record from the template, so it warns and creates the
-    // table on the AWS owned key rather than send a block AWS may reject —
-    // unless the record names a key (`SSEType` / `KMSMasterKeyId`): that
-    // table was meant to be on it, so the replay refuses rather than quietly
-    // create it without, as `update()` leaves the key alone.
-    const sseCreateRefusal = sseSpecificationRefusal(properties['SSESpecification'], logicalId);
-    if (sseCreateRefusal !== undefined && context?.replayingState !== true) {
-      throw new ProvisioningError(
-        `${maskSecrets(sseCreateRefusal)}. Nothing was created; fix the template value`,
-        resourceType,
-        logicalId
-      );
-    }
-    const recordedSse = properties['SSESpecification'];
-    if (
-      sseCreateRefusal !== undefined &&
-      recordedSse !== null &&
-      typeof recordedSse === 'object' &&
-      ((recordedSse as Record<string, unknown>)['SSEType'] !== undefined ||
-        (recordedSse as Record<string, unknown>)['KMSMasterKeyId'] !== undefined)
-    ) {
-      throw new ProvisioningError(
-        `${maskSecrets(sseCreateRefusal)}, and the record names a key, so the table was not ` +
-          `created on the AWS owned key in its place. Nothing was created`,
-        resourceType,
-        logicalId
-      );
-    }
+    // An unusable block is refused by `createPreflight`; a state replay of
+    // one warns here and creates the table on the AWS owned key.
     if (sseCreateRefusal !== undefined) {
       warn(`${sseCreateRefusal}, so the table is created on the AWS owned key`);
     }
@@ -378,20 +469,9 @@ export async function create(
 
     // DeletionProtectionEnabled. Read as a CFn boolean (go-to-k/cdkd#5354):
     // a template may spell it `"true"`, which the old `as boolean` cast put
-    // on the wire as a string. A value that is no boolean at all is refused
-    // before CreateTable rather than sent for AWS to reject.
+    // on the wire as a string. A value that is no boolean at all was refused
+    // by `createPreflight`.
     if (properties['DeletionProtectionEnabled'] !== undefined) {
-      const protectionRefusal = deletionProtectionRefusal(
-        properties['DeletionProtectionEnabled'],
-        logicalId
-      );
-      if (protectionRefusal !== undefined) {
-        throw new ProvisioningError(
-          `${maskSecrets(protectionRefusal)}. Nothing was created; fix the template value`,
-          resourceType,
-          logicalId
-        );
-      }
       createParams.DeletionProtectionEnabled = coerceCfnBoolean(
         properties['DeletionProtectionEnabled']
       );
@@ -541,22 +621,14 @@ export async function create(
       }
       markAuxiliaryFailure(error, logicalId);
     }
-    const cause = error instanceof Error ? error : undefined;
-    const thrown =
-      error instanceof ProvisioningError
-        ? error
-        : this.wrapCaughtError(
-            maskSecrets,
-            error,
-            (text) =>
-              new ProvisioningError(
-                `Failed to create DynamoDB table ${logicalId}: ${text}`,
-                resourceType,
-                logicalId,
-                tableName,
-                cause
-              )
-          );
+    const thrown = wrapTableCreateError(
+      this,
+      maskSecrets,
+      error,
+      logicalId,
+      resourceType,
+      tableName
+    );
     // go-to-k/cdkd#4583: the rollback DeleteTable failed, so the table this
     // call created is left behind — let `rollback --revert-failed` delete it.
     // With its `TableId` (go-to-k/cdkd#4606), the identity a later settle

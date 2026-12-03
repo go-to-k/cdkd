@@ -95,6 +95,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['getClient', 'core', 'getClient', 0],
   ['getCreateClient', 'core', 'getCreateClient', 0],
   ['create', 'create', 'create', 4],
+  ['refuseCreate', 'create', 'createPreflight', 4],
   ['update', 'update', 'update', 6],
   ['applyUpdate', 'update', 'applyUpdate', 6],
   ['warnUnappliedS3BackupMode', 'update', 'warnUnappliedS3BackupMode', 4],

@@ -13,7 +13,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import { toCfnInteger, toFiniteNumber } from '../../dynamodb-warm-throughput.js';
 import { renderDisableCommand } from '../../replacement-protection-advice.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
@@ -22,6 +22,22 @@ import { reportCreatedResource, retractCreatedResource } from '../../created-res
 import { isAbsentRetention, assertUsableRetention } from './shared.js';
 import { licensedNameHolder } from '../../licensed-name-holder.js';
 import { createLogGroupLatch, logGroupCreateClient, ownReplayedGroup } from './own-replay.js';
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old log group (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { desiredTags: CfnTagEntry[] } {
+  // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  return { desiredTags };
+}
 
 /**
  * Create a CloudWatch Logs log group
@@ -39,8 +55,7 @@ export async function create(
     (properties['LogGroupName'] as string | undefined) ||
     (this.generatedCreateName(resourceType, logicalId, properties) as string);
 
-  // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { desiredTags } = createPreflight(logicalId, resourceType, properties, context);
 
   // go-to-k/cdkd#4583: set once THIS call created the log group (never on the
   // licensed take-back); cleared when the cleanup deleted it.

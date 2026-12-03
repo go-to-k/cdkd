@@ -11,6 +11,7 @@ import {
   type SplunkDestinationConfiguration,
   type AmazonOpenSearchServerlessDestinationConfiguration,
   type DeliveryStreamEncryptionConfigurationInput,
+  type MSKSourceConfiguration,
 } from '@aws-sdk/client-firehose';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -23,23 +24,19 @@ import { isReadableTagList } from './shared.js';
 import { mapMskSourceConfiguration } from './describe-to-cfn.js';
 
 /**
- * Create a Firehose delivery stream
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old delivery stream (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: FirehoseProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating Firehose delivery stream ${logicalId}`);
-
-  const deliveryStreamName = properties['DeliveryStreamName'] as string | undefined;
-  const deliveryStreamType =
-    (properties['DeliveryStreamType'] as string | undefined) || 'DirectPut';
-
+): { mskSource: MSKSourceConfiguration | undefined } {
   // The same Tags read the update path uses: a malformed list would reach
-  // `tags.map` below (go-to-k/cdkd#3948).
+  // `tags.map` in `create()` (go-to-k/cdkd#3948).
   if (!isReadableTagList(properties['Tags'])) {
     throw markNonRetryable(
       new ProvisioningError(
@@ -62,6 +59,26 @@ export async function create(
           resourceType,
           logicalId
         );
+  return { mskSource };
+}
+
+/**
+ * Create a Firehose delivery stream
+ */
+export async function create(
+  this: FirehoseProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating Firehose delivery stream ${logicalId}`);
+
+  const deliveryStreamName = properties['DeliveryStreamName'] as string | undefined;
+  const deliveryStreamType =
+    (properties['DeliveryStreamType'] as string | undefined) || 'DirectPut';
+
+  const { mskSource } = createPreflight.call(this, logicalId, resourceType, properties, context);
 
   // go-to-k/cdkd#4583: the stream's name once CreateDeliveryStream returned
   // (no self-cleanup), so a later failure can name it for rollback.

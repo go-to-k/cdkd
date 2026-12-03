@@ -90,6 +90,38 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     ],
   ]);
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call. It makes no call, so a destroy-then-create replacement runs it
+   * before deleting the old delivery source (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): {
+    name: string;
+    input: ReturnType<LogsDeliverySourceProvider['putInput']>;
+    tags: ReturnType<typeof tagMap>;
+  } {
+    const reader = this.reader(properties, resourceType, logicalId, undefined, context);
+    const name = reader.requiredString('Name');
+    const input = this.putInput(reader, name);
+    const tags = tagMap(reader.tags());
+    return { name, input, tags };
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
@@ -97,10 +129,12 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(safeMsg`Creating ${WHAT} ${logicalId}`);
-    const reader = this.reader(properties, resourceType, logicalId, undefined, context);
-    const name = reader.requiredString('Name');
-    const input = this.putInput(reader, name);
-    const tags = tagMap(reader.tags());
+    const { name, input, tags } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     let created = false;
     try {

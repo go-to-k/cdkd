@@ -35,7 +35,7 @@ import type {
   ResourceNotFound,
   ResourceIdentityVerdict,
 } from '../../types/resource.js';
-import { create, rollBackCreatedTable } from './dynamodb-table/create.js';
+import { create, createPreflight, rollBackCreatedTable } from './dynamodb-table/create.js';
 import {
   deleteResource,
   deleteTableResource,
@@ -316,6 +316,16 @@ export class DynamoDBTableProvider implements ResourceProvider {
    */
   getMinResourceTimeoutMs(): number {
     return DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS;
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   async create(
