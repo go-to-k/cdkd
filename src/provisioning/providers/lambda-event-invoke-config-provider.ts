@@ -315,12 +315,26 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
     return { ...input, ...(fields ?? declaredFields(properties)) };
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * Every check `create()` makes on the bag before its first AWS call, and the
+   * reads the create then uses.
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): { log: MaskedLogSinks; functionName: string; physicalId: string } {
     // Issue #2177: every create() line and failure goes through this one sink
     // set.
     const desiredFunction = stringOrUndefined(properties['FunctionName']);
@@ -333,8 +347,6 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
       ],
       [properties['Qualifier'], stringOrUndefined(properties['Qualifier'])],
     ]);
-    log.debug(`Creating Lambda EventInvokeConfig ${logicalId}`);
-
     const functionName = properties['FunctionName'] as string;
     if (!functionName) {
       throw new ProvisioningError(
@@ -375,6 +387,22 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
         }),
       }
     );
+    return { log, functionName, physicalId };
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { log, functionName, physicalId } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
+    log.debug(`Creating Lambda EventInvokeConfig ${logicalId}`);
 
     try {
       await this.lambdaClient.send(

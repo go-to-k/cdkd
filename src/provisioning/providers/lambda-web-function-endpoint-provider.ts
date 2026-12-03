@@ -116,13 +116,26 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     return LAMBDA_WEB_MAX_POLL_ATTEMPTS * LAMBDA_WEB_POLL_INTERVAL_MS;
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    this.logger.debug(safeMsg`Creating Lambda web function endpoint ${logicalId}`);
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * Every check `create()` makes on the bag before its first AWS call; returns
+   * the `CreateWebFunctionEndpoint` request it builds.
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): CreateWebFunctionEndpointRequest {
     const fail = this.refusal(logicalId, resourceType);
     const lenient = context?.replayingState === true;
 
@@ -178,6 +191,17 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     if (throttle !== undefined) {
       input.throttleConfig = throttle.present ? { rateLimit: throttle.n } : {};
     }
+    return input;
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    this.logger.debug(safeMsg`Creating Lambda web function endpoint ${logicalId}`);
+    const input = this.createPreflight(logicalId, resourceType, properties, context);
 
     let createdArn: string | undefined;
     try {
