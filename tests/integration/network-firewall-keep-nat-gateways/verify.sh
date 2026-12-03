@@ -79,7 +79,9 @@ cleanup() {
           --region "${REGION}" </dev/null >/dev/null 2>&1
       done
       for fw in "${FW_KEEP}" "${FW_PLAIN}"; do
-        wait_firewall_gone "${fw}" >/dev/null 2>&1
+        # A subshell: an undetermined gone-probe exits, which must not end
+        # cleanup before the NAT gateway, state and lock deletes below.
+        (wait_firewall_gone "${fw}") >/dev/null 2>&1 || true
       done
       vpc="$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${STACK}" \
         --query 'Vpcs[0].VpcId' --output text </dev/null 2>/dev/null)"

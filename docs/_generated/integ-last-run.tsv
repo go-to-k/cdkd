@@ -422,6 +422,7 @@ nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph cl
 nested-stack-rollback	2026-12-01T16:27:26Z	PASS	95	verify.sh	rc ok, orph clean (#7523, own bucket)
 nested-stack-secret	2026-11-30T13:43:43Z	PASS	391	verify.sh	rc ok, orph clean (#7388)
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
+network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-11-28T19:04:50Z	PASS	331	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 no-wait-agentcore-runtime-endpoint	2026-11-29T10:21:30Z	PASS	546	verify.sh	rc ok, orph clean; #7208 full sweep
