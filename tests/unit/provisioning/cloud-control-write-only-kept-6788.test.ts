@@ -108,7 +108,7 @@ describe('CloudControlProvider update: unchanged measured write-only keys are no
       { MasterUserPassword: 'Passw0rd!', NodeType: 'ra3.large', Tags: TAGS_A }
     );
 
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/Tags', value: TAGS_B }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/Tags', value: TAGS_B }]);
   });
 
   it("still sends a Redshift cluster's changed MasterUserPassword", async () => {
@@ -139,7 +139,7 @@ describe('CloudControlProvider update: unchanged measured write-only keys are no
 
     const patch = sentPatch();
     expect(patch).toContainEqual({ op: 'add', path: '/AdminUserPassword', value: 'Passw0rd!' });
-    expect(patch).toContainEqual({ op: 'replace', path: '/AdminUsername', value: 'admin2' });
+    expect(patch).toContainEqual({ op: 'add', path: '/AdminUsername', value: 'admin2' });
     expect(patch).toHaveLength(2);
   });
 
@@ -156,7 +156,7 @@ describe('CloudControlProvider update: unchanged measured write-only keys are no
       { Code: { ...code }, RuntimeVersion: 'syn-nodejs-puppeteer-9.1', Tags: TAGS_B },
       { Code: code, RuntimeVersion: 'syn-nodejs-puppeteer-9.1', Tags: TAGS_A }
     );
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/Tags', value: TAGS_B }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/Tags', value: TAGS_B }]);
 
     mockCloudControlSend.mockClear();
     await provider.update(
@@ -187,7 +187,7 @@ describe('CloudControlProvider update: unchanged measured write-only keys are no
       { DeploymentPreference: preference, Description: 'a' }
     );
 
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/Description', value: 'b' }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/Description', value: 'b' }]);
   });
 
   it('re-adds an unchanged MasterUserPassword beside a declared write-only ManageMasterPassword', async () => {
@@ -356,7 +356,7 @@ describe('CloudControlProvider update: unchanged measured write-only keys are no
         { ApplicationConfiguration: configuration('v'), RunConfiguration: run, Tags: TAGS_A }
       );
 
-      expect(sentPatch()).toEqual([{ op: 'replace', path: '/Tags', value: TAGS_B }]);
+      expect(sentPatch()).toEqual([{ op: 'add', path: '/Tags', value: TAGS_B }]);
     });
 
     it('re-adds the unchanged RunConfiguration beside an ApplicationConfiguration change', async () => {

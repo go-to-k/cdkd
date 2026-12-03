@@ -174,7 +174,7 @@ describe('CloudControlProvider.update and CodeDeployLambdaAliasUpdate (go-to-k/c
   it("'none': the patch writes FunctionVersion as before", async () => {
     mockShift.mockResolvedValue('none');
     await provider.update('Alias', ARN, TYPE, { ...PREVIOUS, FunctionVersion: '2' }, PREVIOUS);
-    expect(patches()).toEqual([[{ op: 'replace', path: '/FunctionVersion', value: '2' }]]);
+    expect(patches()).toEqual([[{ op: 'add', path: '/FunctionVersion', value: '2' }]]);
   });
 
   it("'shifted': the patch leaves FunctionVersion to CodeDeploy and carries the other changes", async () => {

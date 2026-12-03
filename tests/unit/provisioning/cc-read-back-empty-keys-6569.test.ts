@@ -36,7 +36,7 @@ import { withCcReadBackEmptyKeyRemovals } from '../../../src/provisioning/cc-rea
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
 const TYPE = 'AWS::ImageBuilder::InfrastructureConfiguration';
-const CHANGE: JsonPatchOp[] = [{ op: 'replace', path: '/InstanceTypes', value: ['t3.small'] }];
+const CHANGE: JsonPatchOp[] = [{ op: 'add', path: '/InstanceTypes', value: ['t3.small'] }];
 const REMOVE_TAGS: JsonPatchOp = { op: 'remove', path: '/ResourceTags' };
 
 describe('withCcReadBackEmptyKeyRemovals (go-to-k/cdkd#6569)', () => {
@@ -101,7 +101,7 @@ describe('withCcReadBackEmptyKeyRemovals (go-to-k/cdkd#6569)', () => {
   });
 
   it('turns a replace OF an empty map into a remove (revert of a {} baseline over tags added out of band)', () => {
-    const patch: JsonPatchOp[] = [...CHANGE, { op: 'replace', path: '/ResourceTags', value: {} }];
+    const patch: JsonPatchOp[] = [...CHANGE, { op: 'add', path: '/ResourceTags', value: {} }];
     expect(
       withCcReadBackEmptyKeyRemovals(TYPE, patch, { ResourceTags: {} }, { ResourceTags: { a: 'b' } })
     ).toEqual([...CHANGE, REMOVE_TAGS]);
@@ -134,7 +134,7 @@ describe('withCcReadBackEmptyKeyRemovals (go-to-k/cdkd#6569)', () => {
 
 describe('withCcReadBackEmptyKeyRemovals: DataSync task (go-to-k/cdkd#6676)', () => {
   const TASK = 'AWS::DataSync::Task';
-  const VERIFY: JsonPatchOp[] = [{ op: 'replace', path: '/Options/VerifyMode', value: 'NONE' }];
+  const VERIFY: JsonPatchOp[] = [{ op: 'add', path: '/Options/VerifyMode', value: 'NONE' }];
 
   it('removes the read-back empty Schedule of a task created without one', () => {
     expect(
@@ -164,14 +164,14 @@ describe('withCcReadBackEmptyKeyRemovals: DataSync task (go-to-k/cdkd#6676)', ()
   });
 
   it('sends a revert to an empty Name over a live name as written (a remove keeps the name)', () => {
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Name', value: '' }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/Name', value: '' }];
     expect(withCcReadBackEmptyKeyRemovals(TASK, patch, { Name: '' }, { Name: 'oob' })).toBe(
       patch
     );
   });
 
   it('turns a replace OF an empty Name into a remove while the live Name is empty too', () => {
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Name', value: '' }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/Name', value: '' }];
     expect(withCcReadBackEmptyKeyRemovals(TASK, patch, { Name: '' }, { Name: '' })).toEqual([
       { op: 'remove', path: '/Name' },
     ]);
@@ -183,17 +183,17 @@ describe('withCcReadBackEmptyKeyRemovals: WAFv2 sets and rule groups (go-to-k/cd
   const CASES: ReadonlyArray<[string, JsonPatchOp, Record<string, unknown>]> = [
     [
       'AWS::WAFv2::IPSet',
-      { op: 'replace', path: '/Addresses', value: ['192.0.2.0/24', '198.51.100.0/24'] },
+      { op: 'add', path: '/Addresses', value: ['192.0.2.0/24', '198.51.100.0/24'] },
       { Name: 'ips', Scope: 'REGIONAL', Description: '', Addresses: ['192.0.2.0/24'] },
     ],
     [
       'AWS::WAFv2::RegexPatternSet',
-      { op: 'replace', path: '/RegularExpressionList', value: ['^/admin', '^/debug'] },
+      { op: 'add', path: '/RegularExpressionList', value: ['^/admin', '^/debug'] },
       { Name: 'rx', Scope: 'REGIONAL', Description: '', RegularExpressionList: ['^/admin'] },
     ],
     [
       'AWS::WAFv2::RuleGroup',
-      { op: 'replace', path: '/Rules/0/Statement/GeoMatchStatement/CountryCodes', value: ['KP', 'IR'] },
+      { op: 'add', path: '/Rules/0/Statement/GeoMatchStatement/CountryCodes', value: ['KP', 'IR'] },
       { Name: 'rg', Scope: 'REGIONAL', Capacity: 10, Description: '' },
     ],
   ];
@@ -263,7 +263,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6569)', () => {
 
     expect(getResourceCalls()).toBe(1);
     expect(sentPatch).toEqual([
-      { op: 'replace', path: '/InstanceTypes', value: ['t3.small'] },
+      { op: 'add', path: '/InstanceTypes', value: ['t3.small'] },
       REMOVE_TAGS,
     ]);
   });
@@ -341,7 +341,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6569)', () => {
     expect(getResourceCalls()).toBe(1);
     expect(sentPatch).toContainEqual(REMOVE_TAGS);
     expect(sentPatch).toContainEqual({
-      op: 'replace',
+      op: 'add',
       path: '/InstanceMetadataOptions',
       value: { HttpTokens: 'required', HttpEndpoint: 'enabled' },
     });
@@ -359,6 +359,6 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6569)', () => {
       .catch(() => undefined);
 
     expect(getResourceCalls()).toBe(0);
-    expect(sentPatch).toEqual([{ op: 'replace', path: '/RetentionInDays', value: 7 }]);
+    expect(sentPatch).toEqual([{ op: 'add', path: '/RetentionInDays', value: 7 }]);
   });
 });

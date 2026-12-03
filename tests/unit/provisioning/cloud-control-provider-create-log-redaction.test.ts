@@ -121,7 +121,7 @@ describe('CloudControlProvider create-path DesiredState log redaction (GHSA sibl
       .map((c) => String(c[0]))
       .find((m) => m.includes('patch operations for MaskedPatchRes'));
     expect(patchLog).toBe(
-      'Generated 1 patch operations for MaskedPatchRes: [{"op":"replace","path":"/***"}]'
+      'Generated 1 patch operations for MaskedPatchRes: [{"op":"add","path":"/***"}]'
     );
   });
 });

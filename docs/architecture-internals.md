@@ -451,7 +451,10 @@ the `getatt-construct-*.ts` per-type handlers, `cross-stack.ts`, `cfn-fallback.t
 ## Cloud Control updates and write-only properties
 
 `CloudControlProvider.update` sends a JSON Patch (RFC 6902) built by
-`src/provisioning/json-patch-generator.ts`.
+`src/provisioning/json-patch-generator.ts`. A changed top-level property is an
+`add`, never a `replace`: Cloud Control applies the patch to its read model,
+which can leave out a key the record holds (an empty list), and a `replace` of
+a missing path fails the whole update (issue #7658).
 
 Write-only properties (per the type's registry schema `writeOnlyProperties`,
 resolved via `cloudformation:DescribeType` and cached per type) are stripped

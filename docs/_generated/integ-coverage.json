@@ -13623,6 +13623,7 @@
     "AWS::SSM::MaintenanceWindowTarget",
     "AWS::SSM::MaintenanceWindowTask",
     "AWS::SSM::ParameterStrategy",
+    "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",
     "AWS::Scheduler::ScheduleGroup",
     "AWS::SecretsManager::ResourcePolicy",

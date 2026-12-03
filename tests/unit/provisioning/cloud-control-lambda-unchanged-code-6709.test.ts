@@ -145,7 +145,7 @@ describe('CloudControlProvider update: an unchanged Lambda Code is not re-added 
       { Code: code, MemorySize: 128 }
     );
 
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/MemorySize', value: 256 }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/MemorySize', value: 256 }]);
   });
 
   it('leaves an unchanged S3 Code out of a configuration-only patch', async () => {
@@ -161,7 +161,7 @@ describe('CloudControlProvider update: an unchanged Lambda Code is not re-added 
       { Code: code, Timeout: 3 }
     );
 
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/Timeout', value: 30 }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/Timeout', value: 30 }]);
   });
 
   it('sends an S3 Code whose S3Key alone changed', async () => {
@@ -196,7 +196,7 @@ describe('CloudControlProvider update: an unchanged Lambda Code is not re-added 
 
     const patch = sentPatch();
     expect(patch).toContainEqual({ op: 'add', path: '/Code', value: code });
-    expect(patch).toContainEqual({ op: 'replace', path: '/Architectures', value: ['arm64'] });
+    expect(patch).toContainEqual({ op: 'add', path: '/Architectures', value: ['arm64'] });
     expect(paths(patch)).toEqual(['/Architectures', '/Code']);
   });
 
@@ -227,7 +227,7 @@ describe('CloudControlProvider update: an unchanged Lambda Code is not re-added 
       { Code: code, Architectures: ['arm64'], MemorySize: 128 }
     );
 
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/MemorySize', value: 256 }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/MemorySize', value: 256 }]);
   });
 
   it('still sends a changed Code', async () => {

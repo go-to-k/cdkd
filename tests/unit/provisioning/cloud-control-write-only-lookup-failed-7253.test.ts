@@ -118,7 +118,7 @@ describe('CloudControlProvider update when the write-only lookup fails (go-to-k/
     await provider.update('Conn', 'conn-1', CONNECTION, desiredConnection, previousConnection);
     const patch = sentPatch();
     expect(patch).toContainEqual({ op: 'add', path: '/AuthParameters', value: AUTH });
-    expect(patch).toContainEqual({ op: 'replace', path: '/Description', value: 'v2' });
+    expect(patch).toContainEqual({ op: 'add', path: '/Description', value: 'v2' });
     expect(
       mockWarn.mock.calls.some((c) =>
         String(c[0]).includes("Using cdkd's committed registry schema snapshot instead")
@@ -190,7 +190,7 @@ describe('CloudControlProvider update when the write-only lookup fails (go-to-k/
         })
       );
       await provider.update('Thing', 'thing-1', 'AWS::NoSnapshot::Thing', { A: 'v2' }, { A: 'v1' });
-      expect(sentPatch()).toEqual([{ op: 'replace', path: '/A', value: 'v2' }]);
+      expect(sentPatch()).toEqual([{ op: 'add', path: '/A', value: 'v2' }]);
     } finally {
       setAwsEndpointOverrideSource(undefined);
     }

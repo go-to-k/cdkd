@@ -237,7 +237,7 @@ describe('drift --revert of a write-only key the handler keeps when omitted (go-
       { path: 'Timeout', stateValue: 3, awsValue: 9 },
     ]);
     expect(names).toEqual([]);
-    expect(patch).toEqual([{ op: 'replace', path: '/Timeout', value: 3 }]);
+    expect(patch).toEqual([{ op: 'add', path: '/Timeout', value: 3 }]);
   });
 
   it("a Lambda function's Architectures revert still sends Code, which travels with it", async () => {

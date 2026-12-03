@@ -656,7 +656,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     );
 
     const patch = sentPatch();
-    expect(patch).toContainEqual({ op: 'replace', path: '/TaskDefinition', value: 'arn:task:2' });
+    expect(patch).toContainEqual({ op: 'add', path: '/TaskDefinition', value: 'arn:task:2' });
     // The unchanged write-only property rides along as an add op — without it
     // Cloud Control's read-modify-write update would drop it from the desired
     // state (the read handler cannot return write-only properties).
@@ -711,7 +711,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     );
 
     const patch = sentPatch();
-    expect(patch).toContainEqual({ op: 'replace', path: '/Name', value: 'new' });
+    expect(patch).toContainEqual({ op: 'add', path: '/Name', value: 'new' });
     // The whole containing top-level property is re-added.
     expect(patch).toContainEqual({ op: 'add', path: '/Configuration', value: configuration });
     expect(patch).toHaveLength(2);
@@ -739,7 +739,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     );
 
     const patch = sentPatch();
-    expect(patch).toContainEqual({ op: 'replace', path: '/Settings', value: '{"a":2}' });
+    expect(patch).toContainEqual({ op: 'add', path: '/Settings', value: '{"a":2}' });
     // The other write-only key is still re-added (#809).
     expect(patch).toContainEqual({ op: 'add', path: '/ReturnMergedResources', value: true });
     expect(patch).toHaveLength(2);
@@ -784,7 +784,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     );
 
     const patch = sentPatch();
-    expect(patch).toContainEqual({ op: 'replace', path: '/Description', value: 'new' });
+    expect(patch).toContainEqual({ op: 'add', path: '/Description', value: 'new' });
     expect(patch).toContainEqual({ op: 'add', path: '/TargetParameters', value: targetParameters });
     expect(patch).toHaveLength(2);
   });
@@ -829,7 +829,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     );
 
     const patch = sentPatch();
-    expect(patch).toContainEqual({ op: 'replace', path: '/Settings', value: '{"a":1}' });
+    expect(patch).toContainEqual({ op: 'add', path: '/Settings', value: '{"a":1}' });
     expect(patch).toContainEqual({ op: 'add', path: '/ReturnMergedResources', value: true });
     expect(patch).toHaveLength(2);
   });
@@ -894,7 +894,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
       { ...base, Tags: [{ Key: 'k', Value: 'v1' }] }
     );
 
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/Tags', value: [{ Key: 'k', Value: 'v2' }] }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/Tags', value: [{ Key: 'k', Value: 'v2' }] }]);
   });
 
   it('matches an escaped pointer segment on both sides', async () => {
@@ -915,7 +915,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
       { Mode: 'a', Config: config }
     );
 
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/Mode', value: 'b' }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/Mode', value: 'b' }]);
   });
 
   it('still re-adds a write-only container whose value holds no create-only path', async () => {
@@ -973,12 +973,12 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
   });
 
   it.each([
-    ['holds it', [{ Port: 80 }], [{ op: 'replace', path: '/Mode', value: 'b' }]],
+    ['holds it', [{ Port: 80 }], [{ op: 'add', path: '/Mode', value: 'b' }]],
     [
       'lacks it',
       [{ Name: 'l' }],
       [
-        { op: 'replace', path: '/Mode', value: 'b' },
+        { op: 'add', path: '/Mode', value: 'b' },
         { op: 'add', path: '/Listeners', value: [{ Name: 'l' }] },
       ],
     ],
@@ -1019,7 +1019,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
       { Name: 'old', Description: 'same' }
     );
 
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/Name', value: 'new' }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/Name', value: 'new' }]);
   });
 
   it('answers from the committed snapshot with a warning when DescribeType is denied (#7253)', async () => {
@@ -1042,7 +1042,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     // lookup no longer reads as "none" (go-to-k/cdkd#7253): the snapshot names
     // VolumeConfigurations, so it rides along.
     const patch = sentPatch();
-    expect(patch).toContainEqual({ op: 'replace', path: '/TaskDefinition', value: 'arn:task:2' });
+    expect(patch).toContainEqual({ op: 'add', path: '/TaskDefinition', value: 'arn:task:2' });
     expect(patch).toContainEqual({
       op: 'add',
       path: '/VolumeConfigurations',
@@ -1142,7 +1142,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
 
     expect(mockCloudFormationSend).toHaveBeenCalledTimes(1);
     const patch = sentPatch();
-    expect(patch).toContainEqual({ op: 'replace', path: '/TaskDefinition', value: 'arn:task:9' });
+    expect(patch).toContainEqual({ op: 'add', path: '/TaskDefinition', value: 'arn:task:9' });
     expect(patch).toContainEqual({
       op: 'add',
       path: '/VolumeConfigurations',
@@ -1167,7 +1167,7 @@ describe('CloudControlProvider update: write-only property re-inclusion (issue #
     // No Schema -> no write-only set -> minimal patch (VolumeConfigurations
     // is NOT re-added), and this is a successful lookup, not a failure: no
     // warning, and it is cached as "none".
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/TaskDefinition', value: 'arn:task:2' }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/TaskDefinition', value: 'arn:task:2' }]);
     expect(mockLoggerWarn).not.toHaveBeenCalled();
     expect(mockCloudFormationSend).toHaveBeenCalledTimes(1);
   });
@@ -2454,7 +2454,7 @@ describe('CloudControlProvider update: a recorded secret reference on a create-o
       maskSecrets: masker,
     });
 
-    expect(updateCalls()).toEqual([[{ op: 'replace', path: '/FilterPattern', value: 'b' }]]);
+    expect(updateCalls()).toEqual([[{ op: 'add', path: '/FilterPattern', value: 'b' }]]);
     // The substitution works on a copy: the caller's recorded bag is untouched.
     expect(previous.FilterName).toBe(REF);
   });
@@ -2474,7 +2474,7 @@ describe('CloudControlProvider update: a recorded secret reference on a create-o
       maskSecrets: masker,
     });
 
-    expect(updateCalls()).toEqual([[{ op: 'replace', path: '/FilterPattern', value: 'b' }]]);
+    expect(updateCalls()).toEqual([[{ op: 'add', path: '/FilterPattern', value: 'b' }]]);
   });
 
   it('sends nothing when the secret-derived create-only name is the only difference', async () => {
@@ -2507,7 +2507,7 @@ describe('CloudControlProvider update: a recorded secret reference on a create-o
     // A patch that is sent never claims it sent nothing (go-to-k/cdkd#4443).
     expect(result.sentNothing).toBeUndefined();
     expect(updateCalls()[0]).toContainEqual({
-      op: 'replace',
+      op: 'add',
       path: '/FilterName',
       value: 'literal-name',
     });
@@ -2516,7 +2516,7 @@ describe('CloudControlProvider update: a recorded secret reference on a create-o
   it('keeps the op when the caller supplied no masker', async () => {
     await provider.update('Filter', 'mf', TYPE, recorded(NAME, 'b'), recorded(REF, 'a'));
 
-    expect(updateCalls()[0]).toContainEqual({ op: 'replace', path: '/FilterName', value: NAME });
+    expect(updateCalls()[0]).toContainEqual({ op: 'add', path: '/FilterName', value: NAME });
   });
 
   it('still sends a secret-derived value on a path that is not create-only', async () => {
@@ -2525,7 +2525,7 @@ describe('CloudControlProvider update: a recorded secret reference on a create-o
       maskSecrets: masker,
     });
 
-    expect(updateCalls()).toEqual([[{ op: 'replace', path: '/FilterPattern', value: NAME }]]);
+    expect(updateCalls()).toEqual([[{ op: 'add', path: '/FilterPattern', value: NAME }]]);
   });
 });
 
@@ -2604,7 +2604,7 @@ describe('CloudControlProvider update: GuardDuty detector read-back keys (go-to-
 
     expect(updateCalls()).toEqual([
       [
-        { op: 'replace', path: '/Features', value: next },
+        { op: 'add', path: '/Features', value: next },
         { op: 'remove', path: '/DataSources' },
       ],
     ]);
@@ -2615,7 +2615,7 @@ describe('CloudControlProvider update: GuardDuty detector read-back keys (go-to-
 
     expect(updateCalls()).toEqual([
       [
-        { op: 'replace', path: '/Enable', value: false },
+        { op: 'add', path: '/Enable', value: false },
         { op: 'remove', path: '/Features' },
         { op: 'remove', path: '/DataSources' },
       ],
@@ -2661,7 +2661,7 @@ describe('CloudControlProvider update: GuardDuty detector read-back keys (go-to-
 
     expect(updateCalls()).toEqual([
       [
-        { op: 'replace', path: '/Features', value: [{ Name: 'RDS_LOGIN_EVENTS', Status: 'ENABLED' }] },
+        { op: 'add', path: '/Features', value: [{ Name: 'RDS_LOGIN_EVENTS', Status: 'ENABLED' }] },
         { op: 'remove', path: '/DataSources' },
       ],
     ]);
@@ -2685,7 +2685,7 @@ describe('CloudControlProvider update: GuardDuty detector read-back keys (go-to-
 
     expect(updateCalls()).toEqual([
       [
-        { op: 'replace', path: '/FindingPublishingFrequency', value: 'SIX_HOURS' },
+        { op: 'add', path: '/FindingPublishingFrequency', value: 'SIX_HOURS' },
         { op: 'remove', path: '/Features' },
         { op: 'remove', path: '/DataSources' },
       ],
@@ -2758,7 +2758,7 @@ describe('CloudControlProvider update: listener rule conditions (go-to-k/cdkd#66
 
     expect(updateCalls()).toEqual([
       [
-        { op: 'replace', path: '/Actions', value: action('A3') },
+        { op: 'add', path: '/Actions', value: action('A3') },
         { op: 'add', path: '/Conditions', value: CONDITIONS },
       ],
     ]);
@@ -2911,7 +2911,7 @@ describe('CloudControlProvider update: an ApiGatewayV2 Api imported from Body (g
     );
 
     expect(reimports()).toHaveLength(1);
-    expect(sentPatches()).toEqual([[{ op: 'replace', path: '/Description', value: 'd2' }]]);
+    expect(sentPatches()).toEqual([[{ op: 'add', path: '/Description', value: 'd2' }]]);
   });
 
   it('a Tags-only change leaves the unchanged Body alone and drops its write-only re-add', async () => {
@@ -2924,7 +2924,7 @@ describe('CloudControlProvider update: an ApiGatewayV2 Api imported from Body (g
     );
 
     expect(reimports()).toEqual([]);
-    expect(sentPatches()).toEqual([[{ op: 'replace', path: '/Tags', value: { team: 'b' } }]]);
+    expect(sentPatches()).toEqual([[{ op: 'add', path: '/Tags', value: { team: 'b' } }]]);
   });
 
   it('sends nothing for an unchanged Body (regression guard)', async () => {
@@ -3094,7 +3094,7 @@ describe('CloudControlProvider update: an ApiGatewayV2 Api imported from Body (g
     );
 
     expect(reimports()).toEqual([{ ApiId: 'api123', Body: 'openapi: 3.0.1 # from s3' }]);
-    expect(sentPatches()).toEqual([[{ op: 'replace', path: '/Tags', value: { team: 'b' } }]]);
+    expect(sentPatches()).toEqual([[{ op: 'add', path: '/Tags', value: { team: 'b' } }]]);
   });
 
   it('an unresolvable Cloud Control region is refused before any S3 read', async () => {
@@ -3559,7 +3559,7 @@ describe('CloudControlProvider update: an AWS-defaulted nested create-only membe
     expect(updatePatches()).toEqual([
       [
         {
-          op: 'replace',
+          op: 'add',
           path: '/HealthCheckConfig',
           value: config({ Port: 443, MeasureLatency: false }),
         },
@@ -3580,7 +3580,7 @@ describe('CloudControlProvider update: an AWS-defaulted nested create-only membe
     expect(updatePatches()).toEqual([
       [
         {
-          op: 'replace',
+          op: 'add',
           path: '/HealthCheckConfig',
           value: config({ Port: 443, MeasureLatency: false }),
         },
@@ -3606,7 +3606,7 @@ describe('CloudControlProvider update: an AWS-defaulted nested create-only membe
     );
 
     expect(updatePatches()).toEqual([
-      [{ op: 'replace', path: '/HealthCheckConfig', value: config({ Port: 443 }) }],
+      [{ op: 'add', path: '/HealthCheckConfig', value: config({ Port: 443 }) }],
     ]);
   });
 
@@ -3622,7 +3622,7 @@ describe('CloudControlProvider update: an AWS-defaulted nested create-only membe
     );
 
     expect(updatePatches()).toEqual([
-      [{ op: 'replace', path: '/HealthCheckConfig', value: config({ Port: 443 }) }],
+      [{ op: 'add', path: '/HealthCheckConfig', value: config({ Port: 443 }) }],
     ]);
   });
 });
@@ -3761,7 +3761,7 @@ describe('CloudControlProvider update: a nested read-only member (go-to-k/cdkd#6
     expect(updatePatches()).toEqual([
       [
         {
-          op: 'replace',
+          op: 'add',
           path: '/LoggingConfiguration',
           value: { WorkerLogs: { Enabled: true, LogLevel: 'WARNING' } },
         },

@@ -109,7 +109,7 @@ describe('CloudControlProvider update: an unchanged write-only secret reference 
 
   it('all arms green: a Tags-only patch, no Password op', async () => {
     await update({ Password: PLAIN, Tags: TAGS_B }, { Password: TOKEN, Tags: TAGS_A }, NAMED);
-    expect(sentPatch()).toEqual([{ op: 'replace', path: '/Tags', value: TAGS_B }]);
+    expect(sentPatch()).toEqual([{ op: 'add', path: '/Tags', value: TAGS_B }]);
   });
 
   it('flipped: the engine does not name it -- Password is sent', async () => {

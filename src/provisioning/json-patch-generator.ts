@@ -48,7 +48,8 @@ export class JsonPatchGenerator {
     for (const [key, value] of Object.entries(desiredProperties)) {
       // Own-key read (issue #3515): an inherited `Object.prototype` member
       // (`constructor`, `toString`) is not a previous value, so a NEW key of
-      // that name is an `add`, never a `replace` of a path that does not exist.
+      // that name takes the added branch. Both branches now emit `add`
+      // (#7658); the read keeps the unchanged-key comparison honest.
       const previousValue = Object.hasOwn(previousProperties, key)
         ? previousProperties[key]
         : undefined;
@@ -61,9 +62,13 @@ export class JsonPatchGenerator {
           value,
         });
       } else if (!this.deepEqual(previousValue, value)) {
-        // Property changed
+        // Property changed. `add`, never `replace` (go-to-k/cdkd#7658): Cloud
+        // Control applies the patch to its READ model, which can leave out a
+        // key the record holds (an SSM patch baseline's `RejectedPatches: []`),
+        // and a `replace` of a missing path fails the whole patch. On an object
+        // member `add` sets the value whether or not the member exists.
         patches.push({
-          op: 'replace',
+          op: 'add',
           path: `/${this.escapeJsonPointer(key)}`,
           value,
         });

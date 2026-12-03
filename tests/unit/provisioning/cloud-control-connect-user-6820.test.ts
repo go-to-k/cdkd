@@ -53,7 +53,7 @@ const LIVE = {
 };
 const REMOVE_VOICE: JsonPatchOp = { op: 'remove', path: '/VoiceEnhancementConfigs' };
 const RENAME: JsonPatchOp[] = [
-  { op: 'replace', path: '/IdentityInfo', value: { FirstName: 'Beta' } },
+  { op: 'add', path: '/IdentityInfo', value: { FirstName: 'Beta' } },
 ];
 const REFERENCE = '{{resolve:secretsmanager:pw:SecretString:password::}}';
 const RESOLVED = 'Resolv3dPassw0rd';
