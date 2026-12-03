@@ -91,9 +91,16 @@ cleanup_stack() { # usage: cleanup_stack <stack> <state key> [extra pipe names..
   fi
 }
 
+LATE_PID=""
 cleanup() {
   echo "==> Cleanup"
   set +eu
+  # A late-grant deploy still running in the background would race the
+  # cleanup (its lock, its pipe): stop it first, as Ctrl-C would.
+  if [ -n "${LATE_PID}" ] && kill -0 "${LATE_PID}" 2>/dev/null; then
+    kill -INT "${LATE_PID}" 2>/dev/null
+    wait "${LATE_PID}" 2>/dev/null
+  fi
   cleanup_stack "${LSTACK}" "${LSTATE_KEY}"
   cleanup_late_role
   cleanup_stack "${STACK}" "${STATE_KEY}"
@@ -302,7 +309,8 @@ env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_LATE_GRANT=true \
   node "${LOCAL_DIST}" deploy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LATE_LOG}" 2>&1 &
 LATE_PID=$!
 # Wait for the first create to fail: AWS reads CREATE_FAILED, then cdkd deletes
-# the pipe (DELETING, then NotFound about 1 s later).
+# the pipe (DELETING; a CREATE_FAILED pipe measured NotFound 0.9 s after
+# DeletePipe, where a RUNNING one takes about 10 s).
 FIRST_FAILED=""
 SEEN_PIPE=""
 for _ in $(seq 1 180); do
@@ -318,6 +326,7 @@ for _ in $(seq 1 180); do
 done
 if [ -z "${FIRST_FAILED}" ]; then
   wait "${LATE_PID}" || true
+  LATE_PID=""
   cat "${LATE_LOG}"
   echo "FAIL: the late-grant pipe's first create never went CREATE_FAILED, so the arm proves nothing (premise of the arm)" >&2
   exit 1
@@ -327,12 +336,17 @@ aws iam put-role-policy --role-name "${LROLE}" --policy-name "${LGRANT}" --polic
   --arg q "arn:aws:sqs:${REGION}:${ACCOUNT}:${LSTACK}-src" \
   '{Version: "2012-10-17", Statement: [{Effect: "Allow", Resource: $q,
     Action: ["sqs:ReceiveMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueUrl", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]}]}')"
+# How many re-creates had already started when the grant went in: more than
+# zero means the poll missed the first failure's window, which leaves the last
+# re-create little time and reads as a fixture flake, not a product failure.
+GRANT_AFTER="$(grep -c "re-creating the pipe" "${LATE_LOG}" || true)"
 LATE_RC=0
 wait "${LATE_PID}" || LATE_RC=$?
+LATE_PID=""
 cat "${LATE_LOG}"
 if [ "${LATE_RC}" -ne 0 ]; then
   if grep -q "re-creating the pipe" "${LATE_LOG}"; then
-    echo "FAIL: the late-grant deploy failed although cdkd re-created the pipe: the grant did not propagate within the re-create budget (go-to-k/cdkd#7652)" >&2
+    echo "FAIL: the late-grant deploy failed although cdkd re-created the pipe: the grant did not propagate within the re-create budget (go-to-k/cdkd#7652; the grant was written after ${GRANT_AFTER} re-create(s) had started, so a non-zero count means the poll missed the first failure window)" >&2
   else
     echo "FAIL: the late-grant deploy failed (go-to-k/cdkd#7652: a pipe that went CREATE_FAILED while its role's grant propagated was never re-created)" >&2
   fi
