@@ -114,6 +114,20 @@ export async function canonicalizeDriftPair(
     }
     return { baseline, aws };
   }
+  if (resourceType === 'AWS::EC2::SecurityGroupIngress') {
+    // go-to-k/cdkd#7620: the readback leaves out a peer owner the template
+    // does not declare; an earlier one answered it through the identity
+    // fallback, which `drift --accept` could record. Keyed on the
+    // declaration: such a baseline owner is no drift, and its absence is no
+    // removal (`update()` sends only a declared owner, and a group id names
+    // one owner).
+    const owner = 'SourceSecurityGroupOwnerId';
+    if (properties?.[owner] == null && Object.hasOwn(baseline, owner)) {
+      const { [owner]: _recorded, ...rest } = baseline;
+      return { baseline: rest, aws };
+    }
+    return { baseline, aws };
+  }
   const key = 'Ipv6CidrBlock';
   if (resourceType === 'AWS::EC2::Subnet') {
     const old = baseline[key];

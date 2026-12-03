@@ -115,3 +115,38 @@ describe('EC2Provider SecurityGroupIngress baseline read with an undeclared peer
     ).toBeUndefined();
   });
 });
+
+/**
+ * go-to-k/cdkd#7620: a baseline written before the fix by `drift --accept`
+ * from the identity fallback holds the undeclared owner the readback now
+ * leaves out; the pair rule drops it from the baseline, keyed on the record's
+ * declaration, so the first drift after upgrading reports nothing.
+ */
+describe('EC2Provider canonicalizeDriftPair SecurityGroupIngress peer owner (#7620)', () => {
+  const TYPE = 'AWS::EC2::SecurityGroupIngress';
+  const rule = {
+    GroupId: 'sg-0aaaaaaaaaaaaaaaa',
+    IpProtocol: 'tcp',
+    FromPort: 5432,
+    ToPort: 5432,
+    SourceSecurityGroupId: 'sg-0bbbbbbbbbbbbbbbb',
+    Description: 'from B',
+  };
+  const legacy = { ...rule, SourceSecurityGroupOwnerId: '123456789012' };
+
+  it('drops an undeclared owner from a legacy baseline', async () => {
+    const out = await new EC2Provider().canonicalizeDriftPair(TYPE, legacy, rule, rule);
+    expect(out.baseline).toEqual(rule);
+    expect(out.aws).toBe(rule);
+  });
+
+  it('keeps a DECLARED owner compared', async () => {
+    const out = await new EC2Provider().canonicalizeDriftPair(TYPE, legacy, rule, legacy);
+    expect(out.baseline).toBe(legacy);
+  });
+
+  it('returns a current-shape baseline by identity', async () => {
+    const out = await new EC2Provider().canonicalizeDriftPair(TYPE, rule, rule, rule);
+    expect(out.baseline).toBe(rule);
+  });
+});
