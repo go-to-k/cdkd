@@ -95,6 +95,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['cleanupFailureText', 'core', 'cleanupFailureText', 3],
   ['getClient', 'core', 'getClient', 0],
   ['create', 'create', 'create', 4],
+  ['refuseCreate', 'create', 'createPreflight', 3],
   ['toCreateLustreConfiguration', 'create', 'toCreateLustreConfiguration', 1],
   ['toLustreLogConfiguration', 'create', 'toLustreLogConfiguration', 1],
   ['toCreateWindowsConfiguration', 'create', 'toCreateWindowsConfiguration', 1],

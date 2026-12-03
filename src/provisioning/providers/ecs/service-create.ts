@@ -19,7 +19,7 @@ import { markRedactedCause } from '../../../deployment/retryable-errors.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { isPlainImportValue, VALUE_NOT_SHOWN } from '../../import-helpers.js';
 import { logicalIdShown } from '../../composite-id.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
@@ -66,6 +66,20 @@ export function createDesiredCount(properties: Record<string, unknown>): number 
   return properties['SchedulingStrategy'] === 'DAEMON' ? undefined : 1;
 }
 
+/**
+ * `createService()`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * before deleting the old service (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function serviceCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): { desiredTags: CfnTagEntry[] } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  return { desiredTags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+}
+
 export async function createService(
   this: ECSProvider,
   logicalId: string,
@@ -76,8 +90,7 @@ export async function createService(
   replayingState: boolean
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating ECS service ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { desiredTags } = serviceCreatePreflight(logicalId, resourceType, properties);
   const client = this.getClient();
 
   const serviceName =

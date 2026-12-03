@@ -46,6 +46,7 @@ import {
   answeredHeld,
   recordedNameMask,
   readTargets,
+  type TargetsRead,
   toTargetDescriptions,
   targetsSecretCause,
   TARGETS_WHAT,
@@ -55,14 +56,17 @@ import {
 
 // ─── AWS::ElasticLoadBalancingV2::TargetGroup ──────────────────────
 
-export async function createTargetGroup(
-  this: ELBv2Provider,
+/**
+ * `createTargetGroup()`'s pre-flight: every check it makes on the bag before
+ * any AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old target
+ * group (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function targetGroupCreatePreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  maskSecrets?: SecretMasker
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating TargetGroup ${logicalId}`);
+  properties: Record<string, unknown>
+): { tags: Tag[]; desiredTargets: Extract<TargetsRead, { kind: 'list' }> } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -79,6 +83,18 @@ export async function createTargetGroup(
       )
     );
   }
+  return { tags, desiredTargets };
+}
+
+export async function createTargetGroup(
+  this: ELBv2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  maskSecrets?: SecretMasker
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating TargetGroup ${logicalId}`);
+  const { tags, desiredTargets } = targetGroupCreatePreflight(logicalId, resourceType, properties);
 
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // delete the target group this call created (never one that held the name).

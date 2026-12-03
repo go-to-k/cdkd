@@ -64,6 +64,7 @@ import {
   wrapCaughtError,
   operationSinks,
   create,
+  createPreflight,
   update,
   deleteImpl,
   getAttribute,
@@ -317,6 +318,11 @@ export class ECSProvider implements ResourceProvider {
     pairs: ReadonlyArray<readonly [raw: unknown, name: string | undefined]>
   ): MaskedLogSinks {
     return operationSinks.call(this, context, pairs);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    return createPreflight(logicalId, resourceType, properties);
   }
 
   create(

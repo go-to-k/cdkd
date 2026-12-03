@@ -36,6 +36,9 @@ import {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasErrorName } from '../create-ownership.js';
 import { loadBalancerNameFromArn, recordedNameMask, elbv2ArnScope } from './shared.js';
+import { loadBalancerCreatePreflight } from './load-balancer.js';
+import { targetGroupCreatePreflight } from './target-group.js';
+import { listenerCreatePreflight } from './listener.js';
 
 /**
  * The failure wrap this provider's create, update and delete catches throw.
@@ -257,6 +260,31 @@ export function logDeleteTargetGone(
  * `Tags` values straight out of the resolved bag, and AWS quotes a rejected
  * value back.
  */
+/**
+ * `create()`'s pre-flight, per type: the same function each type's create
+ * runs before its first AWS call. It makes no call, so a destroy-then-create
+ * replacement runs it before deleting the old resource (go-to-k/cdkd#7627).
+ */
+export function createPreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): void {
+  switch (resourceType) {
+    case 'AWS::ElasticLoadBalancingV2::LoadBalancer':
+      loadBalancerCreatePreflight(logicalId, resourceType, properties);
+      return;
+    case 'AWS::ElasticLoadBalancingV2::TargetGroup':
+      targetGroupCreatePreflight(logicalId, resourceType, properties);
+      return;
+    case 'AWS::ElasticLoadBalancingV2::Listener':
+      listenerCreatePreflight(logicalId, resourceType, properties);
+      return;
+    default:
+      return;
+  }
+}
+
 export async function create(
   this: ELBv2Provider,
   logicalId: string,

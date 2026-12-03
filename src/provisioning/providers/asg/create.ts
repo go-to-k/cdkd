@@ -27,31 +27,17 @@ import {
   holdsAllKnownMetrics,
 } from './shared.js';
 
-// ─── Dispatch ─────────────────────────────────────────────────────
-
 /**
- * The `context` parameter is read for `maskSecrets` (issue #1932 item 3,
- * adopted here by issue #1997), `replayingState`, and `awaitInService`
- * (go-to-k/cdkd#6437: a replacing update's new group waits for its
- * instances before returning).
- *
- * An earlier revision of this comment claimed the create path had no site to
- * mask, on the grounds that it names "only the logical id and the generated
- * group name". Both halves were wrong: `groupName` falls back to a generated
- * name only when `AutoScalingGroupName` is ABSENT, so when the template
- * DECLARES it the value is a resolved property value — and it IS logged, on
- * the line below. Debug level is not an exemption; the contract's rule is any
- * log line that interpolates a value from the `properties` bag, and this
- * provider already masks its convergence-poll debug line for that reason.
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the list reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old group
+ * (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
-  this: ASGProvider,
+export function createPreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  const startedAt = Date.now();
+  properties: Record<string, unknown>
+): { lists: ReturnType<typeof readLists> } {
   if (resourceType !== 'AWS::AutoScaling::AutoScalingGroup') {
     throw new ProvisioningError(
       `Unsupported resource type: ${resourceType}`,
@@ -59,15 +45,6 @@ export async function create(
       logicalId
     );
   }
-
-  const groupName =
-    (properties['AutoScalingGroupName'] as string | undefined) ||
-    generatedNameFor('AWS::AutoScaling::AutoScalingGroup', logicalId);
-
-  // ONE masked sink for this method's own lines (issue #1997).
-  const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
-  const debug = (message: string): void => this.logger.debug(maskSecrets(message));
-  debug(`Creating AutoScalingGroup ${logicalId}: ${maskSecrets(groupName)}`);
 
   // A malformed list would otherwise reach the SDK cast as `string[]`, whose
   // serializer walks a string character by character (go-to-k/cdkd#3948).
@@ -95,6 +72,44 @@ export async function create(
       )
     );
   }
+  return { lists };
+}
+
+// ─── Dispatch ─────────────────────────────────────────────────────
+
+/**
+ * The `context` parameter is read for `maskSecrets` (issue #1932 item 3,
+ * adopted here by issue #1997), `replayingState`, and `awaitInService`
+ * (go-to-k/cdkd#6437: a replacing update's new group waits for its
+ * instances before returning).
+ *
+ * An earlier revision of this comment claimed the create path had no site to
+ * mask, on the grounds that it names "only the logical id and the generated
+ * group name". Both halves were wrong: `groupName` falls back to a generated
+ * name only when `AutoScalingGroupName` is ABSENT, so when the template
+ * DECLARES it the value is a resolved property value — and it IS logged, on
+ * the line below. Debug level is not an exemption; the contract's rule is any
+ * log line that interpolates a value from the `properties` bag, and this
+ * provider already masks its convergence-poll debug line for that reason.
+ */
+export async function create(
+  this: ASGProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const startedAt = Date.now();
+  const groupName =
+    (properties['AutoScalingGroupName'] as string | undefined) ||
+    generatedNameFor('AWS::AutoScaling::AutoScalingGroup', logicalId);
+
+  // ONE masked sink for this method's own lines (issue #1997).
+  const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
+  const debug = (message: string): void => this.logger.debug(maskSecrets(message));
+  debug(`Creating AutoScalingGroup ${logicalId}: ${maskSecrets(groupName)}`);
+
+  const { lists } = createPreflight(logicalId, resourceType, properties);
 
   // Set only when a failed create-time wiring could not be fully retired.
   let survivorNote: string | undefined;

@@ -83,6 +83,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['wrapMaskedError', 'core', 'wrapMaskedError', 3],
   ['wrapDeleteError', 'core', 'wrapDeleteError', 3],
   ['create', 'core', 'create', 4],
+  ['refuseCreate', 'core', 'createPreflight', 4],
   ['update', 'core', 'update', 6],
   ['applyTagDiff', 'core', 'applyTagDiff', 6],
   ['updateAccessPoint', 'access-point', 'updateAccessPoint', 6],

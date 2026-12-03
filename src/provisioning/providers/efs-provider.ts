@@ -28,6 +28,7 @@ import {
   wrapMaskedError,
   wrapDeleteError,
   create,
+  createPreflight,
   update,
   applyTagDiff,
   deleteImpl,
@@ -199,6 +200,16 @@ export class EFSProvider implements ResourceProvider {
     build: (maskedText: string) => ProvisioningError
   ): ProvisioningError {
     return wrapDeleteError.call(this, log, error, build);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

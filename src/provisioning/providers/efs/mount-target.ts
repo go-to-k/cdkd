@@ -71,16 +71,29 @@ export async function updateMountTarget(
 
 // ─── AWS::EFS::MountTarget ─────────────────────────────────────────
 
-export async function createMountTarget(
+/** What `mountTargetCreatePreflight` read off the bag, for the create to use. */
+export interface MountTargetCreatePreflight {
+  fileSystemId: string;
+  subnetId: string;
+  securityGroups: string[] | undefined;
+  ipAddress: string | undefined;
+  ipAddressType: string | undefined;
+  ipv6Address: string | undefined;
+}
+
+/**
+ * `createMountTarget()`'s pre-flight: every check it makes on the bag before
+ * any AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old mount
+ * target (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function mountTargetCreatePreflight(
   this: EFSProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  log: MaskedLogSinks,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  log.debug(`Creating EFS MountTarget ${logicalId}`);
-
+): MountTargetCreatePreflight {
   const fileSystemId = properties['FileSystemId'] as string | undefined;
   if (!fileSystemId) {
     throw new ProvisioningError(
@@ -124,6 +137,22 @@ export async function createMountTarget(
     logicalId,
     context
   );
+
+  return { fileSystemId, subnetId, securityGroups, ipAddress, ipAddressType, ipv6Address };
+}
+
+export async function createMountTarget(
+  this: EFSProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  log.debug(`Creating EFS MountTarget ${logicalId}`);
+
+  const { fileSystemId, subnetId, securityGroups, ipAddress, ipAddressType, ipv6Address } =
+    mountTargetCreatePreflight.call(this, logicalId, resourceType, properties, context);
 
   // go-to-k/cdkd#4583: set once CreateMountTarget returned; nothing below
   // deletes it, so a failed wait leaves it with no state record.

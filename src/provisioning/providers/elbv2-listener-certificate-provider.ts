@@ -194,12 +194,22 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     );
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    this.createPreflight(logicalId, resourceType, properties);
+  }
+
+  /**
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call, and the reads the create then uses. It makes no call, so a
+   * destroy-then-create replacement runs it before deleting the old
+   * certificates (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>,
-    context?: CreateContext
-  ): Promise<ResourceCreateResult> {
+    properties: Record<string, unknown>
+  ): { listenerArn: string; certificates: string[] } {
     this.assertType(resourceType, logicalId);
     const listenerArn = this.requireListenerArn(properties, logicalId);
     const certificates = this.desiredArns(properties, logicalId);
@@ -210,6 +220,20 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
         logicalId
       );
     }
+    return { listenerArn, certificates };
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { listenerArn, certificates } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties
+    );
     const physicalId = `${logicalId}-${randomBytes(6).toString('hex')}`;
     this.logger.debug(safeMsg`Creating ListenerCertificate ${logicalId}`);
 

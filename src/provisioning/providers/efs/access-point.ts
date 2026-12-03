@@ -179,6 +179,27 @@ export async function updateAccessPoint(
 
 // ─── AWS::EFS::AccessPoint ─────────────────────────────────────────
 
+/**
+ * `createAccessPoint()`'s pre-flight: every check it makes on the bag before
+ * any AWS call. It makes no call, so a destroy-then-create replacement runs
+ * it before deleting the old access point (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function accessPointCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): { fileSystemId: string } {
+  const fileSystemId = properties['FileSystemId'] as string | undefined;
+  if (!fileSystemId) {
+    throw new ProvisioningError(
+      `FileSystemId is required for EFS AccessPoint ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { fileSystemId };
+}
+
 export async function createAccessPoint(
   this: EFSProvider,
   logicalId: string,
@@ -188,14 +209,7 @@ export async function createAccessPoint(
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating EFS AccessPoint ${logicalId}`);
 
-  const fileSystemId = properties['FileSystemId'] as string | undefined;
-  if (!fileSystemId) {
-    throw new ProvisioningError(
-      `FileSystemId is required for EFS AccessPoint ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
+  const { fileSystemId } = accessPointCreatePreflight(logicalId, resourceType, properties);
 
   const posixUser = properties['PosixUser'] as
     | { Uid: number; Gid: number; SecondaryGids?: number[] }

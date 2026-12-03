@@ -1,5 +1,10 @@
 import type { ECSProvider } from '../ecs-provider.js';
 import {
+  clusterCreatePreflight,
+  taskDefinitionCreatePreflight,
+} from './cluster-task-definition.js';
+import { serviceCreatePreflight } from './service-create.js';
+import {
   ECSClient,
   DescribeTaskDefinitionCommand,
   ListTaskDefinitionsCommand,
@@ -229,6 +234,31 @@ export function operationSinks(
  * (`log.value`), so a secret below the masker's substring floor is caught
  * too. Absent context means identity.
  */
+/**
+ * `create()`'s pre-flight, per type: the same function each type's create
+ * runs before its first AWS call. It makes no call, so a destroy-then-create
+ * replacement runs it before deleting the old resource (go-to-k/cdkd#7627).
+ */
+export function createPreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): void {
+  switch (resourceType) {
+    case 'AWS::ECS::Cluster':
+      clusterCreatePreflight(logicalId, resourceType, properties);
+      return;
+    case 'AWS::ECS::TaskDefinition':
+      taskDefinitionCreatePreflight(logicalId, resourceType, properties);
+      return;
+    case 'AWS::ECS::Service':
+      serviceCreatePreflight(logicalId, resourceType, properties);
+      return;
+    default:
+      return;
+  }
+}
+
 export async function create(
   this: ECSProvider,
   logicalId: string,
