@@ -128,14 +128,6 @@ export function wrapDeleteError(
 // ─── Dispatch ─────────────────────────────────────────────────────
 
 /**
- * Each `create()` / `update()` builds ONE masked sink set from its own
- * context (issue #2177, `.claude/rules/provider-masking.md`) and routes every
- * log line and wrapped AWS error text through it. EFS has no user-chosen
- * physical name, so there is no derived-name needle: the bag values reaching
- * a message are the `BackupPolicy` / `FileSystemProtection` enums, masked
- * RAW, and AWS error text that can quote a request value back.
- */
-/**
  * `create()`'s pre-flight, per type: the same function each type's create
  * runs before its first AWS call. It makes no call, so a destroy-then-create
  * replacement runs it before deleting the old resource (go-to-k/cdkd#7627).
@@ -160,6 +152,14 @@ export function createPreflight(
   }
 }
 
+/**
+ * Each `create()` / `update()` builds ONE masked sink set from its own
+ * context (issue #2177, `.claude/rules/provider-masking.md`) and routes every
+ * log line and wrapped AWS error text through it. EFS has no user-chosen
+ * physical name, so there is no derived-name needle: the bag values reaching
+ * a message are the `BackupPolicy` / `FileSystemProtection` enums, masked
+ * RAW, and AWS error text that can quote a request value back.
+ */
 export async function create(
   this: EFSProvider,
   logicalId: string,

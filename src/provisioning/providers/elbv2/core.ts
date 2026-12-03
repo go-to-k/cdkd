@@ -246,21 +246,6 @@ export function logDeleteTargetGone(
 // ─── Dispatch ─────────────────────────────────────────────────────
 
 /**
- * `create()` reads `context` for ONE thing: `maskSecrets` (issue #2050). The
- * Listener create path runs a post-create `ModifyListenerAttributes` through
- * `withRetry`, whose per-attempt `debug` line and give-up `warn` summary
- * interpolate the AWS message verbatim — and that payload is built from
- * RESOLVED template properties. See {@link maskedRetryLogger}.
- *
- * The LoadBalancer arm receives it too (issue #2063). It runs no `withRetry`,
- * but it has the two surfaces that do not need one: the `ProvisioningError`
- * its catch throws (printed at ERROR — DEFAULT verbosity — by
- * `deploy-engine.ts`) and its partial-create cleanup `warn`. Its payload is
- * `Name` / `Subnets` / `SecurityGroups` / `LoadBalancerAttributes` values /
- * `Tags` values straight out of the resolved bag, and AWS quotes a rejected
- * value back.
- */
-/**
  * `create()`'s pre-flight, per type: the same function each type's create
  * runs before its first AWS call. It makes no call, so a destroy-then-create
  * replacement runs it before deleting the old resource (go-to-k/cdkd#7627).
@@ -286,6 +271,21 @@ export function createPreflight(
   }
 }
 
+/**
+ * `create()` reads `context` for ONE thing: `maskSecrets` (issue #2050). The
+ * Listener create path runs a post-create `ModifyListenerAttributes` through
+ * `withRetry`, whose per-attempt `debug` line and give-up `warn` summary
+ * interpolate the AWS message verbatim — and that payload is built from
+ * RESOLVED template properties. See {@link maskedRetryLogger}.
+ *
+ * The LoadBalancer arm receives it too (issue #2063). It runs no `withRetry`,
+ * but it has the two surfaces that do not need one: the `ProvisioningError`
+ * its catch throws (printed at ERROR — DEFAULT verbosity — by
+ * `deploy-engine.ts`) and its partial-create cleanup `warn`. Its payload is
+ * `Name` / `Subnets` / `SecurityGroups` / `LoadBalancerAttributes` values /
+ * `Tags` values straight out of the resolved bag, and AWS quotes a rejected
+ * value back.
+ */
 export async function create(
   this: ELBv2Provider,
   logicalId: string,

@@ -226,15 +226,6 @@ export function operationSinks(
 }
 
 /**
- * Create a resource.
- *
- * Each `create()` / `update()` builds ONE masked sink set from its own
- * context (issue #2177) and routes every log line and wrapped AWS error text
- * through it; a bag value a cdkd line interpolates is also masked RAW
- * (`log.value`), so a secret below the masker's substring floor is caught
- * too. Absent context means identity.
- */
-/**
  * `create()`'s pre-flight, per type: the same function each type's create
  * runs before its first AWS call. It makes no call, so a destroy-then-create
  * replacement runs it before deleting the old resource (go-to-k/cdkd#7627).
@@ -260,6 +251,15 @@ export function createPreflight(
   }
 }
 
+/**
+ * Create a resource.
+ *
+ * Each `create()` / `update()` builds ONE masked sink set from its own
+ * context (issue #2177) and routes every log line and wrapped AWS error text
+ * through it; a bag value a cdkd line interpolates is also masked RAW
+ * (`log.value`), so a secret below the masker's substring floor is caught
+ * too. Absent context means identity.
+ */
 export async function create(
   this: ECSProvider,
   logicalId: string,
