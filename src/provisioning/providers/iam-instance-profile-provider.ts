@@ -151,6 +151,30 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
   /**
    * Create an IAM instance profile
    */
+  /**
+   * `create()`'s pre-flight, run before a destroy-then-create replacement's
+   * delete (go-to-k/cdkd#7627): the role names `create()` attaches.
+   */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): string[] | undefined {
+    // Read before any call (go-to-k/cdkd#3906): a string `Roles` was skipped
+    // here but walked by character in `update()`, and a rollback's
+    // reverse-replacement create passes a recorded bag.
+    const principals = readPrincipalLists({ Roles: properties['Roles'] });
+    if ('malformed' in principals) {
+      throw new ProvisioningError(
+        `Roles of IAM instance profile ${logicalId} is not a list of IAM role names — no ` +
+          `instance profile was created`,
+        resourceType,
+        logicalId
+      );
+    }
+    return principals.lists.Roles;
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
@@ -176,19 +200,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     const { value: v } = log;
     log.debug(`Creating IAM instance profile ${logicalId}`);
     const path = (properties['Path'] as string | undefined) || '/';
-    // Read before any call (go-to-k/cdkd#3906): a string `Roles` was skipped
-    // here but walked by character in `update()`, and a rollback's
-    // reverse-replacement create passes a recorded bag.
-    const principals = readPrincipalLists({ Roles: properties['Roles'] });
-    if ('malformed' in principals) {
-      throw new ProvisioningError(
-        `Roles of IAM instance profile ${logicalId} is not a list of IAM role names — no ` +
-          `instance profile was created`,
-        resourceType,
-        logicalId
-      );
-    }
-    const roles = principals.lists.Roles;
+    const roles = this.refuseCreate(logicalId, resourceType, properties);
     // go-to-k/cdkd#6722: each in-stack role is compared before the profile
     // is created; another holder of a role's name refuses with nothing created.
     try {

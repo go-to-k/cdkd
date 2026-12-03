@@ -227,7 +227,38 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     // context means identity.
     const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
     log.debug(`Creating IAM access key ${logicalId}`);
+    const { userName, status } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      log,
+      context
+    );
 
+    return this.withUserCreateLock(userName, () =>
+      this.createAccessKeyUnderUserLock(logicalId, resourceType, userName, status, log)
+    );
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
+    this.createPreflight(logicalId, resourceType, properties, log, context);
+  }
+
+  /** Every check `create()` makes on the bag before any AWS call. */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    log: MaskedLogSinks,
+    context: CreateContext | undefined
+  ): { userName: string; status: string } {
     const userName = properties['UserName'] as string | undefined;
     if (!userName) {
       throw new ProvisioningError(
@@ -242,10 +273,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       'AWS::IAM::AccessKey Status',
       replayWarn(log, context)
     );
-
-    return this.withUserCreateLock(userName, () =>
-      this.createAccessKeyUnderUserLock(logicalId, resourceType, userName, status, log)
-    );
+    return { userName, status };
   }
 
   /**

@@ -8,7 +8,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import { generateResourceNameWithFallback } from '../../resource-name.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import { createMaskedLogSinks, withDerivedNameMasks } from '../../masked-retry-logger.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
@@ -23,35 +23,22 @@ import {
 } from './shared.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
 
-export async function create(
-  this: IAMManagedPolicyProvider,
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old policy (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
+  properties: Record<string, unknown>
+): {
+  tags: CfnTagEntry[];
+  policyDocument: unknown;
+  principals: { lists: ReturnType<typeof principalsOf>['lists'] };
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-  // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
-  // shape), and every bag-derived value masked RAW as well. The ARN is
-  // AWS-minted but EMBEDS the template-chosen name and path, so it is masked
-  // like one. Absent context means identity.
-  const policyName = generateResourceNameWithFallback(
-    properties['ManagedPolicyName'] as string | undefined,
-    logicalId,
-    { maxLength: 128 }
-  );
-  // The physical name is REWRITTEN from the template value (stack prefix,
-  // charset folding, truncation), so the masker cannot recognise it by
-  // itself: add it as a needle when the value it came from is a secret.
-  // The needle also matches the name INSIDE the policy ARN.
-  const log = withDerivedNameMasks(
-    this.logger,
-    createMaskedLogSinks(this.logger, context?.maskSecrets),
-    [[properties['ManagedPolicyName'], policyName]]
-  );
-  const { value: v } = log;
-  log.debug(`Creating IAM managed policy ${logicalId}`);
   const policyDocument = properties['PolicyDocument'];
 
   if (!policyDocument) {
@@ -75,6 +62,37 @@ export async function create(
       logicalId
     );
   }
+  return { tags, policyDocument, principals };
+}
+
+export async function create(
+  this: IAMManagedPolicyProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const { tags, policyDocument, principals } = createPreflight(logicalId, resourceType, properties);
+  // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
+  // shape), and every bag-derived value masked RAW as well. The ARN is
+  // AWS-minted but EMBEDS the template-chosen name and path, so it is masked
+  // like one. Absent context means identity.
+  const policyName = generateResourceNameWithFallback(
+    properties['ManagedPolicyName'] as string | undefined,
+    logicalId,
+    { maxLength: 128 }
+  );
+  // The physical name is REWRITTEN from the template value (stack prefix,
+  // charset folding, truncation), so the masker cannot recognise it by
+  // itself: add it as a needle when the value it came from is a secret.
+  // The needle also matches the name INSIDE the policy ARN.
+  const log = withDerivedNameMasks(
+    this.logger,
+    createMaskedLogSinks(this.logger, context?.maskSecrets),
+    [[properties['ManagedPolicyName'], policyName]]
+  );
+  const { value: v } = log;
+  log.debug(`Creating IAM managed policy ${logicalId}`);
 
   const policyDoc =
     typeof policyDocument === 'string' ? policyDocument : JSON.stringify(policyDocument);

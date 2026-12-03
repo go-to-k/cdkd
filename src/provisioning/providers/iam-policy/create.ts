@@ -36,25 +36,20 @@ import {
 } from './existing-holder.js';
 
 /**
- * Create an IAM inline policy
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old policy (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
-  this: IAMPolicyProvider,
+export function createPreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
-  // shape), and every bag-derived value masked RAW as well. Absent context
-  // means identity.
-  const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
-  const { value: v } = log;
-  log.debug(`Creating IAM policy ${logicalId}`);
-
-  const policyName =
-    (properties['PolicyName'] as string | undefined) ||
-    generatedNameFor('AWS::IAM::Policy', logicalId);
+  properties: Record<string, unknown>
+): {
+  policyDocument: unknown;
+  roles: string[] | undefined;
+  groups: string[] | undefined;
+  users: string[] | undefined;
+} {
   const policyDocument = properties['PolicyDocument'];
   const targets = readPolicyTargetLists(properties);
   if ('malformed' in targets) {
@@ -86,6 +81,35 @@ export async function create(
       logicalId
     );
   }
+
+  return { policyDocument, roles, groups, users };
+}
+
+/**
+ * Create an IAM inline policy
+ */
+export async function create(
+  this: IAMPolicyProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
+  // shape), and every bag-derived value masked RAW as well. Absent context
+  // means identity.
+  const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
+  const { value: v } = log;
+  log.debug(`Creating IAM policy ${logicalId}`);
+
+  const policyName =
+    (properties['PolicyName'] as string | undefined) ||
+    generatedNameFor('AWS::IAM::Policy', logicalId);
+  const { policyDocument, roles, groups, users } = createPreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   // Serialize policy document
   const policyDoc =

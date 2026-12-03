@@ -23,7 +23,7 @@ import type {
   ReadCurrentStateContext,
 } from '../../types/resource.js';
 import type { AttachedPrincipals } from './iam-policy/shared.js';
-import { create, detachPartialPolicy } from './iam-policy/create.js';
+import { create, createPreflight, detachPartialPolicy } from './iam-policy/create.js';
 import { update } from './iam-policy/update.js';
 import { deleteImpl } from './iam-policy/delete.js';
 import { readCurrentState, decodePolicyDocument, importImpl } from './iam-policy/read-state.js';
@@ -99,6 +99,11 @@ export class IAMPolicyProvider implements ResourceProvider {
   /**
    * Create an IAM inline policy
    */
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    createPreflight(logicalId, resourceType, properties);
+  }
+
   create(
     logicalId: string,
     resourceType: string,
