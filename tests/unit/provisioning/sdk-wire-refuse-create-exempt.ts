@@ -13,8 +13,6 @@
  */
 const GLOBAL_TABLE_AFTER_REGION_READ = [
   'provisioned create-malformed:GlobalSecondaryIndexes',
-  'provisioned create-malformed:SSESpecification',
-  'provisioned create-malformed:SSESpecification.SSEEnabled',
   'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification',
   'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification.Enabled',
   'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification.Mode',

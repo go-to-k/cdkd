@@ -13,8 +13,6 @@ import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
-import { generatedNameFor } from '../../resource-name.js';
-import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { RDSProvider } from '../rds-provider.js';
@@ -76,6 +74,7 @@ export async function createDBCluster(
     roles,
     effectiveProperties,
     logExports,
+    dbClusterIdentifier,
   } = clusterCreatePreflight.call(this, logicalId, resourceType, properties, {
     replayingState: replaying,
   });
@@ -86,23 +85,6 @@ export async function createDBCluster(
     );
   }
 
-  const dbClusterIdentifier =
-    (properties['DBClusterIdentifier'] as string | undefined) ||
-    // go-to-k/cdkd#5984: an express cluster's name leaves room for its writer's.
-    generatedNameFor('AWS::RDS::DBCluster', logicalId, { properties });
-  // go-to-k/cdkd#5639: a replacement's generated name may be the source's, or
-  // its automated snapshot's. Names only, as for DocDB: no account is known
-  // here, so a source cluster ARN is left to the engine's guard.
-  if (
-    restore !== undefined &&
-    !(
-      restore.kind === 'point-in-time' &&
-      restore.source.by === 'identifier' &&
-      /^arn:/i.test(restore.source.value)
-    )
-  ) {
-    refuseRestoreFromItself(resourceType, properties, dbClusterIdentifier, logicalId, {});
-  }
   // go-to-k/cdkd#5639: CloudFormation reads the source before restoring: its
   // scalability type picks the request, and a point-in-time source's
   // encryption is checked (a snapshot's is not).

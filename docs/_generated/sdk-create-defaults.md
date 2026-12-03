@@ -61,7 +61,7 @@ can say what CloudFormation sends).
 | AWS::DocDB::DBInstance | `CreateDBInstance.DBInstanceIdentifier` | DBInstanceIdentifier | derived | a generated physical name when the template names none |
 | AWS::DocDB::DBInstance | `CreateDBInstance.Engine` | (none) | constant | the only engine of the type |
 | AWS::DocDB::DBSubnetGroup | `CreateDBSubnetGroup.DBSubnetGroupName` | DBSubnetGroupName | derived | a generated physical name when the template names none |
-| AWS::DynamoDB::GlobalTable | `CreateTable.TableName` | TableName | derived | a generated physical name when the template names none |
+| AWS::DynamoDB::GlobalTable | `CreateTable.TableName` | TableName | derived | a generated physical name when the template names none (`generatedNameFor`, computed in the call-free pre-flight `dynamodb-globaltable/create-preflight.ts`, go-to-k/cdkd#7627) |
 | AWS::DynamoDB::Table | `CreateTable.TableName` | TableName | derived | a generated physical name when the template names none |
 | AWS::EC2::Instance | `RunInstances.MaxCount` | (none) | constant | one instance per resource |
 | AWS::EC2::Instance | `RunInstances.MinCount` | (none) | constant | one instance per resource |
@@ -126,7 +126,7 @@ can say what CloudFormation sends).
 | AWS::Neptune::DBInstance | `CreateDBInstance.Engine` | (none) | constant | the only engine of the type |
 | AWS::Neptune::DBSubnetGroup | `CreateDBSubnetGroup.DBSubnetGroupName` | DBSubnetGroupName | derived | a generated physical name when the template names none |
 | AWS::Pipes::Pipe | `CreatePipe.Name` | Name | derived | a generated physical name when the template names none |
-| AWS::RDS::DBCluster | `CreateDBCluster.DBClusterIdentifier` | DBClusterIdentifier | derived | a generated physical name when the template names none |
+| AWS::RDS::DBCluster | `CreateDBCluster.DBClusterIdentifier` | DBClusterIdentifier | derived | a generated physical name when the template names none (`generatedNameFor`, computed in the call-free pre-flight `rds/cluster-create-preflight.ts`, go-to-k/cdkd#7627) |
 | AWS::RDS::DBCluster | `CreateDBCluster.Engine` | Engine | cfn-refuses | cdkd sends none outside a restore; CloudFormation refuses it: "Value null at 'engine' ... must not be null" (CloudFormation A/B 2026-11-30, us-east-1) |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.DBClusterIdentifier` | DBClusterIdentifier | derived | the create's generated name when the template names none |
 | AWS::RDS::DBCluster | `RestoreDBClusterFromSnapshot.Engine` | Engine | cfn-refuses | CloudFormation refuses a snapshot restore without Engine too: "Invalid DB engine" (CloudFormation A/B 2026-11-30, us-east-1) |

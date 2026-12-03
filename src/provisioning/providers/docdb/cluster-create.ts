@@ -48,6 +48,7 @@ export interface DocDBClusterCreatePreflight {
   password: string | undefined;
   globalClusterId: ReturnType<typeof docdbGlobalClusterId>;
   restore: DocDBClusterRestore | undefined;
+  dbClusterIdentifier: string;
 }
 
 /**
@@ -111,7 +112,27 @@ export function clusterCreatePreflight(
   // go-to-k/cdkd#5628: a restore, refused before any call where CloudFormation
   // refuses its keys.
   const restore = readDocDBClusterRestore(properties, resourceType, logicalId);
-  return { tags, logTypes, scaling, managedPassword, password, globalClusterId, restore };
+  const dbClusterIdentifier =
+    (properties['DBClusterIdentifier'] as string | undefined) ||
+    generatedNameFor('AWS::DocDB::DBCluster', logicalId);
+  // go-to-k/cdkd#5628: a replacement's generated name may be the source's.
+  // Names only: no account is known here, and an ARN naming this very cluster
+  // deletes nothing at create, AWS answers it with AlreadyExists.
+  if (!String(properties['SourceDBClusterIdentifier']).startsWith('arn:')) {
+    refuseRestoreFromItself(resourceType, properties, dbClusterIdentifier, logicalId, {
+      region: this.providerRegion,
+    });
+  }
+  return {
+    tags,
+    logTypes,
+    scaling,
+    managedPassword,
+    password,
+    globalClusterId,
+    restore,
+    dbClusterIdentifier,
+  };
 }
 
 export async function createDBCluster(
@@ -123,8 +144,16 @@ export async function createDBCluster(
   replayingState: boolean
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating DocDB DBCluster ${logicalId}`);
-  const { tags, logTypes, scaling, managedPassword, password, globalClusterId, restore } =
-    clusterCreatePreflight.call(this, logicalId, resourceType, properties, { replayingState });
+  const {
+    tags,
+    logTypes,
+    scaling,
+    managedPassword,
+    password,
+    globalClusterId,
+    restore,
+    dbClusterIdentifier,
+  } = clusterCreatePreflight.call(this, logicalId, resourceType, properties, { replayingState });
   const unused = unusedRestoreKeys(properties, restore);
   if (unused.length > 0) {
     const call =
@@ -138,17 +167,6 @@ export async function createDBCluster(
     );
   }
 
-  const dbClusterIdentifier =
-    (properties['DBClusterIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::DocDB::DBCluster', logicalId);
-  // go-to-k/cdkd#5628: a replacement's generated name may be the source's.
-  // Names only: no account is known here, and an ARN naming this very cluster
-  // deletes nothing at create, AWS answers it with AlreadyExists.
-  if (!String(properties['SourceDBClusterIdentifier']).startsWith('arn:')) {
-    refuseRestoreFromItself(resourceType, properties, dbClusterIdentifier, logicalId, {
-      region: this.providerRegion,
-    });
-  }
   const port = properties['Port'] != null ? Number(properties['Port']) : undefined;
   const kmsKeyId = properties['KmsKeyId'] as string | undefined;
   // What a create and both restores take alike.

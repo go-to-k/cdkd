@@ -470,7 +470,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::DynamoDB::GlobalTable CreateTable.TableName',
-    { kind: 'derived', evidence: 'generatedNameFor(\'AWS::DynamoDB::GlobalTable\', logicalId', note: 'a generated physical name when the template names none' },
+    { kind: 'derived', evidence: 'TableName: tableName', note: 'a generated physical name when the template names none (`generatedNameFor`, computed in the call-free pre-flight `dynamodb-globaltable/create-preflight.ts`, go-to-k/cdkd#7627)' },
   ],
   [
     'AWS::DynamoDB::Table CreateTable.TableName',
@@ -694,7 +694,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::RDS::DBCluster CreateDBCluster.DBClusterIdentifier',
-    { kind: 'derived', evidence: 'generatedNameFor(\'AWS::RDS::DBCluster\', logicalId', note: 'a generated physical name when the template names none' },
+    { kind: 'derived', evidence: 'DBClusterIdentifier: dbClusterIdentifier', note: 'a generated physical name when the template names none (`generatedNameFor`, computed in the call-free pre-flight `rds/cluster-create-preflight.ts`, go-to-k/cdkd#7627)' },
   ],
   [
     'AWS::RDS::DBCluster CreateDBCluster.Engine',

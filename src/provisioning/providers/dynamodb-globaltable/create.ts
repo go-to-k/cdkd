@@ -13,7 +13,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 
 import { reportCreatedResource } from '../../created-resource-sink.js';
-import { configBooleanRefusal, replayWarn } from '../../config-shape.js';
+import { replayWarn } from '../../config-shape.js';
 import { coerceWarmThroughput } from '../../dynamodb-warm-throughput.js';
 import { vectorIndexesForCreate } from '../../dynamodb-vector-indexes.js';
 
@@ -512,28 +512,8 @@ export async function create(
   // comes from its own `Replicas[?Region==<deploy region>]` entry
   // (go-to-k/cdkd#5355; before it, a CMK table was created under the AWS
   // managed key).
-  // An `SSEEnabled` that is not a boolean is refused rather than read: the
-  // fallback below would ENABLE encryption for it. A replay of a state
-  // record (which the user cannot edit) warns and takes that fallback.
-  const sseEnabledRefusal = configBooleanRefusal(
-    properties['SSESpecification'],
-    'SSEEnabled',
-    'AWS::DynamoDB::GlobalTable SSESpecification'
-  );
-  if (sseEnabledRefusal !== undefined) {
-    const onReplay = replayWarn(log, context).onUnusable;
-    if (!onReplay) {
-      throw new ProvisioningError(
-        log.mask(
-          `AWS::DynamoDB::GlobalTable ${logicalId}: ${sseEnabledRefusal}. Nothing was created; ` +
-            `fix the template value`
-        ),
-        resourceType,
-        logicalId
-      );
-    }
-    onReplay(`${sseEnabledRefusal}. Encryption is enabled, the block's default.`);
-  }
+  // An `SSEEnabled` that is not a boolean was refused by `createPreflight`
+  // (a replay warned there and takes the fallback below).
   // go-to-k/cdkd#5365: the per-replica settings the wiring below sends, read
   // by the write plan's own readers, refused before anything is created. A
   // replay of a state record (which the user cannot edit) skips an

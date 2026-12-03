@@ -2,7 +2,12 @@ import type { AttributeDefinition, KeySchemaElement } from '@aws-sdk/client-dyna
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generatedNameFor } from '../../resource-name.js';
-import { readConfigString, replayWarn, requireConfigString } from '../../config-shape.js';
+import {
+  configBooleanRefusal,
+  readConfigString,
+  replayWarn,
+  requireConfigString,
+} from '../../config-shape.js';
 import type { CreateContext } from '../../../types/resource.js';
 import type { CfnTagEntry } from '../../tag-list.js';
 import { refuseMalformedReplicaTags, disassociationProtectionRefusal } from './replica-shape.js';
@@ -25,8 +30,9 @@ export interface GlobalTableCreatePreflight {
  * `create()`'s pre-flight: the checks it makes on the bag before it reads
  * the client's region, run before a destroy-then-create replacement's delete
  * too (`refuseCreate`, go-to-k/cdkd#7627), in `create()`'s own order. The
- * refusals that need the region (the cross-region replica settings, the GSI
- * translation and everything after it) stay in `create()` after that read:
+ * `SSESpecification.SSEEnabled` refusal, region-free, runs here too, so it now
+ * precedes the GSI translation's. The refusals that need the region (the
+ * replica settings, the GSI translation) stay in `create()` after that read:
  * a synchronous pre-flight cannot read it (go-to-k/cdkd#7632).
  */
 export function createPreflight(
@@ -250,6 +256,29 @@ export function createPreflight(
       );
     }
     stream = { viewType: streamViewType, substituted: streamSpecSubstituted };
+  }
+
+  // An `SSEEnabled` that is not a boolean is refused rather than read: the
+  // fallback in `create()` would ENABLE encryption for it. A replay of a state
+  // record (which the user cannot edit) warns and takes that fallback.
+  const sseEnabledRefusal = configBooleanRefusal(
+    properties['SSESpecification'],
+    'SSEEnabled',
+    'AWS::DynamoDB::GlobalTable SSESpecification'
+  );
+  if (sseEnabledRefusal !== undefined) {
+    const onReplay = replayWarn(log, context).onUnusable;
+    if (!onReplay) {
+      throw new ProvisioningError(
+        log.mask(
+          `AWS::DynamoDB::GlobalTable ${logicalId}: ${sseEnabledRefusal}. Nothing was created; ` +
+            `fix the template value`
+        ),
+        resourceType,
+        logicalId
+      );
+    }
+    onReplay(`${sseEnabledRefusal}. Encryption is enabled, the block's default.`);
   }
   return {
     desiredReplicaTags,

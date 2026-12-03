@@ -23,6 +23,8 @@ import {
 } from './shared.js';
 import { expressConfigurationFlag } from './express-writer.js';
 import { readClusterRestore } from './cluster-restore.js';
+import { generatedNameFor } from '../../resource-name.js';
+import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 
 /**
  * `createDBCluster()`'s pre-flight: every check it makes on the bag before
@@ -219,6 +221,23 @@ export function clusterCreatePreflight(
       ? Object.fromEntries(Object.entries(properties).filter(([key]) => !skippedKeys.includes(key)))
       : undefined;
   const logExports = desiredLogExports(properties, resourceType, logicalId);
+  const dbClusterIdentifier =
+    (properties['DBClusterIdentifier'] as string | undefined) ||
+    // go-to-k/cdkd#5984: an express cluster's name leaves room for its writer's.
+    generatedNameFor('AWS::RDS::DBCluster', logicalId, { properties });
+  // go-to-k/cdkd#5639: a replacement's generated name may be the source's, or
+  // its automated snapshot's. Names only, as for DocDB: no account is known
+  // here, so a source cluster ARN is left to the engine's guard.
+  if (
+    restore !== undefined &&
+    !(
+      restore.kind === 'point-in-time' &&
+      restore.source.by === 'identifier' &&
+      /^arn:/i.test(restore.source.value)
+    )
+  ) {
+    refuseRestoreFromItself(resourceType, properties, dbClusterIdentifier, logicalId, {});
+  }
   return {
     tags,
     httpEndpoint,
@@ -232,5 +251,6 @@ export function clusterCreatePreflight(
     roles,
     effectiveProperties,
     logExports,
+    dbClusterIdentifier,
   };
 }

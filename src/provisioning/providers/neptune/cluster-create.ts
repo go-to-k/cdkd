@@ -52,6 +52,7 @@ export function clusterCreatePreflight(
 ): ReturnType<NeptuneProvider['readClusterBlocks']> & {
   tags: ReturnType<typeof refuseMalformedDesiredTags>;
   restore: ReturnType<typeof readClusterRestore>;
+  dbClusterIdentifier: string;
 } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
@@ -60,7 +61,17 @@ export function clusterCreatePreflight(
     stateBorne: context?.replayingState === true,
   });
   const restore = readClusterRestore(properties, resourceType, logicalId);
-  return { tags, roles, logTypes, scaling, restore };
+  const dbClusterIdentifier =
+    (properties['DBClusterIdentifier'] as string | undefined) ||
+    generatedNameFor('AWS::Neptune::DBCluster', logicalId);
+  // Names only: no account is known here, and an ARN naming this very cluster
+  // deletes nothing at create, AWS answers it with AlreadyExists.
+  if (!String(properties['SourceDBClusterIdentifier']).startsWith('arn:')) {
+    refuseRestoreFromItself(resourceType, properties, dbClusterIdentifier, logicalId, {
+      region: this.providerRegion,
+    });
+  }
+  return { tags, roles, logTypes, scaling, restore, dbClusterIdentifier };
 }
 
 export async function createDBCluster(
@@ -72,25 +83,9 @@ export async function createDBCluster(
   replayingState: boolean
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Neptune DBCluster ${logicalId}`);
-  const { tags, roles, logTypes, scaling, restore } = clusterCreatePreflight.call(
-    this,
-    logicalId,
-    resourceType,
-    properties,
-    { replayingState }
-  );
+  const { tags, roles, logTypes, scaling, restore, dbClusterIdentifier } =
+    clusterCreatePreflight.call(this, logicalId, resourceType, properties, { replayingState });
   this.warnIgnoredRestoreProperties(logicalId, resourceType, properties, restore);
-
-  const dbClusterIdentifier =
-    (properties['DBClusterIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::Neptune::DBCluster', logicalId);
-  // Names only: no account is known here, and an ARN naming this very cluster
-  // deletes nothing at create, AWS answers it with AlreadyExists.
-  if (!String(properties['SourceDBClusterIdentifier']).startsWith('arn:')) {
-    refuseRestoreFromItself(resourceType, properties, dbClusterIdentifier, logicalId, {
-      region: this.providerRegion,
-    });
-  }
 
   // CFn schema's writable port field is `DBPort`; `Port` is readOnly in the
   // schema but older CDK versions emit it. Prefer DBPort, fall back to Port
