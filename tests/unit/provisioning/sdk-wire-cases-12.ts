@@ -1859,6 +1859,46 @@ function firehoseSearchBags(
   ];
 }
 
+/**
+ * go-to-k/cdkd#7538: removing a stream's only destination block fails on
+ * CloudFormation ("At least one destination or source configuration update
+ * must be provided"), so a template-path update refuses it before any call
+ * (firehose/update.ts). Every bag declares exactly one destination block.
+ */
+function withDestinationRemovalRefused<B extends { bag: Bag; expectedRemovalThrows?: Record<string, Throw> }>(
+  bags: B[]
+): B[] {
+  return bags.map((b) => {
+    // A block declaring a create-only member (a search destination's
+    // VpcConfiguration, Iceberg's CatalogConfiguration) replaces the stream
+    // when removed, so update() is never reached.
+    const createOnly = createOnlyOf('AWS::KinesisFirehose::DeliveryStream');
+    const destinations = Object.keys(b.bag).filter((k) => {
+      const block = b.bag[k];
+      return (
+        k.endsWith('DestinationConfiguration') &&
+        !(typeof block === 'object' && block !== null &&
+          Object.keys(block).some((member) => createOnly.has(`${k}.${member}`)))
+      );
+    });
+    return {
+      ...b,
+      expectedRemovalThrows: {
+        ...b.expectedRemovalThrows,
+        ...Object.fromEntries(
+          destinations.map((key) => [
+            `update-remove:${key}`,
+            {
+              why: 'the only destination block removed is refused, as CloudFormation fails it (#7538, firehose/update.ts)',
+              says: new RegExp(`removes ${key} and declares no other destination`),
+            },
+          ])
+        ),
+      },
+    };
+  });
+}
+
 const FIREHOSE_CASE: TypeCase = {
   resourceType: 'AWS::KinesisFirehose::DeliveryStream',
   provider: () => new FirehoseProvider(),
@@ -1871,7 +1911,7 @@ const FIREHOSE_CASE: TypeCase = {
     { path: ['Tags', 0], command: 'UntagDeliveryStreamCommand', names: 'k1', notNames: 'k2' },
     { path: ['Tags', 1], command: 'UntagDeliveryStreamCommand', names: 'k2', notNames: 'k1' },
   ],
-  bags: [
+  bags: withDestinationRemovalRefused([
     {
       name: 'extended S3, every member, encryption and tags',
       bag: {
@@ -2128,7 +2168,7 @@ const FIREHOSE_CASE: TypeCase = {
     ...firehoseSearchBags('ElasticsearchDestinationConfiguration'),
     ...firehoseSearchBags('AmazonopensearchserviceDestinationConfiguration'),
     ...firehoseSearchBags('AmazonOpenSearchServerlessDestinationConfiguration'),
-  ],
+  ]),
 };
 
 const CASES_12_FIREHOSE: TypeCase[] = [FIREHOSE_CASE];

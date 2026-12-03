@@ -282,7 +282,17 @@ const FUNCTION_CASE: TypeCase = {
         'update-remove:Code': CODE_REQUIRED_ON_UPDATE,
         'update-remove:Handler': HANDLER_KEPT,
       },
-      expectedRemovalThrows: { 'create:Code': CODE_REQUIRED, 'create:Role': ROLE_REQUIRED },
+      expectedRemovalThrows: {
+        'create:Code': CODE_REQUIRED,
+        'create:Role': ROLE_REQUIRED,
+        // go-to-k/cdkd#7538: CloudFormation fails this removal (a ZipFile
+        // needs a runtime); the template path refuses it before any call
+        // (lambda-function/runtime-removal.ts).
+        'update-remove:Runtime': {
+          why: 'an inline ZipFile function without Runtime is refused, as CloudFormation fails it (#7538)',
+          says: /removes Runtime while Code is an inline ZipFile/,
+        },
+      },
     },
   ],
 };

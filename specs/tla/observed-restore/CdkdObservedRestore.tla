@@ -66,7 +66,7 @@
        UPDATE  (update-in-place.ts:427) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
             which is the RECORD's value, or AWS's live value when the record
-            omits P (kinesis/update.ts:202-209, readLiveRetentionHours, #7563;
+            omits P (kinesis/update.ts:238-245, readLiveRetentionHours, #7563;
             ec2-vpc-endpoint-provider.ts:507-515; S3 diffs record vs
             template, apply-diffs.ts:578).
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
@@ -75,7 +75,7 @@
             (settleUnsettledPrevious, unsettled-convergence.ts:121,
             update-in-place.ts:323), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
-            (apply-diffs.ts:575, kinesis/update.ts:181, retention-restore.ts:39,
+            (apply-diffs.ts:575, kinesis/update.ts:217, retention-restore.ts:39,
             lambda-event-invoke-config-provider.ts:525 -- with another
             change, the merging Update omits P, :555 --, kms-restore.ts:29,
             private-dns-restore.ts:40, apigateway/removal-restore.ts:191-197,
@@ -120,7 +120,7 @@
                     and journal, so it is not a separate action.
           dlRb / dlNoRb  R's own update fails after its call was sent (the
                     deadline, #5380): AWS may or may not have applied it, P is
-                    marked unsettled (kinesis/update.ts:218,
+                    marked unsettled (kinesis/update.ts:254,
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
                     dlRb: the failed op is reverted (replay-failed.ts:606).
@@ -212,9 +212,9 @@
    DecreaseStreamRetentionPeriod call, the stream kept 48 while the record
    said 24 -- DeclaredIsApplied.  The fix compares a declared value with the
    LIVE retention when the record omits it (one DescribeStreamSummary,
-   kinesis/update.ts:202-209), as CloudFormation does (A/B: 48, removed, 24
+   kinesis/update.ts:238-245), as CloudFormation does (A/B: 48, removed, 24
    -> 24).  A rollback revert over a failed record that omits P and left it
-   settled sends nothing (revertOverRemoval, kinesis/update.ts:202): the
+   settled sends nothing (revertOverRemoval, kinesis/update.ts:238): the
    failed deploy removed P and sent nothing, so AWS holds the pre-deploy
    value; an unsettled P still converges, against the live value.  (S3
    diffs record vs template and sends.)  Kinesis DesiredShardLevelMetrics
@@ -242,7 +242,7 @@
    reading w as the snapshot; the next template removes P and the retry
    converges to w, the failed attempt's value.  The code keeps P unsettled
    exactly because that reading is unproven, yet installs it.  Kinesis reads
-   after its own wait (waitForStreamActive, kinesis/update.ts:234), so on main
+   after its own wait (waitForStreamActive, kinesis/update.ts:270), so on main
    the shape needs a provider with a snapshot-restore arm whose update returns
    before AWS shows the value; the config shows read-after-write is
    load-bearing.
@@ -273,7 +273,7 @@ Decl == IF DeclareDefault THEN Vals ELSE Vals \ {Default}
 Tmpl == Decl \cup {None}
 Rec(d, o, u) == [decl |-> d, obs |-> o, uns |-> u]
 \* LiveReadOnAbsent = FALSE (main before #7568): an absent previous side reads
-\* as AWS's default.  TRUE: the live value L (kinesis/update.ts:209).
+\* as AWS's default.  TRUE: the live value L (kinesis/update.ts:245).
 EffOld(d, L) == IF d # None THEN d ELSE IF LiveReadOnAbsent THEN L ELSE Default
 
 VARIABLES live, rec, phase, seg, n, oob, drift, preAttempt, ev
@@ -310,7 +310,7 @@ RevTarget(prev, failedDecl, u) ==
 \* Returns <<live after, warned, record after>>.
 Revert(prev, failedDecl, u, cur) ==
   LET x == RevTarget(prev, failedDecl, u)
-      \* kinesis/update.ts:202 (revertOverRemoval): the failed record omits P
+      \* kinesis/update.ts:238 (revertOverRemoval): the failed record omits P
       \* and left it settled, so its deploy sent nothing for P.
       skip == LiveReadOnAbsent /\ prev.decl # None /\ failedDecl = None /\ ~u
       sent == ~skip /\ x[1] # None /\ x[1] # EffOld(failedDecl, cur)

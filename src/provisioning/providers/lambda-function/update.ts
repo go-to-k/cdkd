@@ -43,6 +43,7 @@ import {
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { functionAttributes } from './attributes.js';
 import { handlerToSend } from './handler-restore.js';
+import { refuseInlineCodeRuntimeRemoval } from './runtime-removal.js';
 import { maskDeep, type MaskedLogSinks, type MaskerFn } from '../../masked-retry-logger.js';
 import { withRemovalDefaults } from '../../update-removal.js';
 import {
@@ -164,6 +165,14 @@ export async function update(
       );
     }
   }
+  refuseInlineCodeRuntimeRemoval(
+    logicalId,
+    physicalId,
+    resourceType,
+    properties,
+    previousProperties,
+    context
+  );
   try {
     // Whether this function is Managed Instances is AWS's to say, not the
     // record's: an `import` record or an older binary's holds a block the SDK

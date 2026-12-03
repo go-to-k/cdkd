@@ -40,7 +40,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 76;
+export const MAX_UNMEASURED = 54;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -137,10 +137,10 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     EnhancedMetricsConfig: '#7538',
     EnvironmentVariables: '#7538',
     IntrospectionConfig: '#7538',
-    LambdaAuthorizerConfig: UNMEASURED,
+    LambdaAuthorizerConfig: '#7538',
     LogConfig: '#7538',
     MergedApiExecutionRoleArn: UNMEASURED,
-    OpenIDConnectConfig: UNMEASURED,
+    OpenIDConnectConfig: '#7538',
     OwnerContact: '#7538',
     QueryDepthLimit: '#7538',
     ResolverCountLimit: '#7538',
@@ -269,7 +269,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     KinesisStreamSpecification: '#7538',
     OnDemandThroughput: '#7538',
     PointInTimeRecoverySpecification: '#7538',
-    ProvisionedThroughput: UNMEASURED,
+    ProvisionedThroughput: '#7538',
     ResourcePolicy: '#7538',
     SSESpecification: '#7538',
     StreamSpecification: '#7506',
@@ -279,7 +279,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     VectorIndexes: '#7538',
   },
   'AWS::EC2::EIP': {
-    InstanceId: UNMEASURED,
+    InstanceId: '#7538',
     Tags: '#7538',
   },
   'AWS::EC2::Instance': {
@@ -312,7 +312,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     CoreNetworkArn: UNMEASURED,
     EgressOnlyInternetGatewayId: '#7538',
     GatewayId: '#7538',
-    InstanceId: UNMEASURED,
+    InstanceId: '#7538',
     LocalGatewayId: UNMEASURED,
     NatGatewayId: '#7538',
     NetworkInterfaceId: '#7538',
@@ -353,7 +353,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     RouteTableIds: '#7538',
   },
   'AWS::ECR::Repository': {
-    ImageTagMutabilityExclusionFilters: UNMEASURED,
+    ImageTagMutabilityExclusionFilters: '#7538',
     LifecyclePolicy: '#7506',
     RepositoryPolicyText: '#7506',
     Tags: '#7538',
@@ -392,7 +392,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::EMR::InstanceGroupConfig': {
     AutoScalingPolicy: '#7538',
-    InstanceCount: UNMEASURED,
+    InstanceCount: '#7538',
   },
   'AWS::ElastiCache::CacheCluster': {
     LogDeliveryConfigurations: '#5004',
@@ -407,7 +407,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::ElasticLoadBalancingV2::ListenerCertificate': {
-    Certificates: UNMEASURED,
+    Certificates: '#7538',
   },
   'AWS::ElasticLoadBalancingV2::LoadBalancer': {
     IpAddressType: '#7538',
@@ -486,7 +486,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::IAM::UserToGroupAddition': {
-    GroupName: UNMEASURED,
+    GroupName: '#7538',
     Users: '#7538',
   },
   'AWS::KMS::Key': {
@@ -500,21 +500,12 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::Kinesis::Stream': {
     MaxRecordSizeInKiB: '#7538',
     RecordDistributionStrategy: '#2762',
-    ShardCount: UNMEASURED,
     StreamEncryption: '#7506',
     StreamModeDetails: '#7538',
     Tags: '#7538',
   },
   'AWS::KinesisFirehose::DeliveryStream': {
-    AmazonOpenSearchServerlessDestinationConfiguration: UNMEASURED,
-    AmazonopensearchserviceDestinationConfiguration: UNMEASURED,
     DeliveryStreamEncryptionConfigurationInput: '#7538',
-    ElasticsearchDestinationConfiguration: UNMEASURED,
-    ExtendedS3DestinationConfiguration: UNMEASURED,
-    HttpEndpointDestinationConfiguration: '#7538',
-    RedshiftDestinationConfiguration: UNMEASURED,
-    S3DestinationConfiguration: UNMEASURED,
-    SplunkDestinationConfiguration: UNMEASURED,
     Tags: '#7538',
   },
   'AWS::Lambda::EventSourceMapping': {
@@ -525,13 +516,13 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Enabled: '#7538',
     FilterCriteria: '#7538',
     FunctionResponseTypes: '#7538',
-    LoggingConfig: UNMEASURED,
+    LoggingConfig: '#1160',
     MaximumBatchingWindowInSeconds: '#7538',
     MaximumRecordAgeInSeconds: '#7538',
     MaximumRetryAttempts: '#7538',
     MetricsConfig: '#7538',
     ParallelizationFactor: '#7538',
-    ProvisionedPollerConfig: UNMEASURED,
+    ProvisionedPollerConfig: '#1160',
     ScalingConfig: '#7538',
     SelfManagedKafkaEventSourceConfig: UNMEASURED,
     SourceAccessConfigurations: UNMEASURED,
@@ -554,8 +545,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     MemorySize: '#5004',
     RecursiveLoop: '#7538',
     ReservedConcurrentExecutions: '#7506',
-    Role: UNMEASURED,
-    Runtime: UNMEASURED,
+    Role: '#7538',
+    Runtime: '#7538',
     RuntimeConfig: UNMEASURED,
     RuntimeManagementConfig: '#7538',
     SnapStart: '#5004',
@@ -643,7 +634,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::RDS::DBInstance': {
     AdditionalStorageVolumes: UNMEASURED,
     AssociatedRoles: '#7538',
-    AutomaticBackupReplicationKmsKeyId: UNMEASURED,
+    AutomaticBackupReplicationKmsKeyId: '#7538',
     AutomaticBackupReplicationRegion: '#7538',
     AutomaticBackupReplicationRetentionPeriod: '#7538',
     EnableCloudwatchLogsExports: '#7538',
