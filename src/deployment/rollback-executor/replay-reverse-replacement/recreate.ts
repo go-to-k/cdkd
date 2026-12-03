@@ -277,6 +277,14 @@ export async function recreateOldResource(
       `  Rollback: the replacement deleted the old resource before creating the new one — ` +
         safeMsg`deleting the new resource (${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}) first...`
     );
+    // go-to-k/cdkd#7627: the re-create's own pre-flight, before the new
+    // resource is deleted, so a record the create refuses keeps it.
+    createProvider.refuseCreate?.(
+      op.logicalId,
+      oldType,
+      replayCreateProps(),
+      replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId)
+    );
     await deleteNewResourceFirst(
       'while clearing the new resource before re-creating the old one (the replacement deleted the old one first)'
     );

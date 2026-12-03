@@ -144,6 +144,38 @@ describe('reversing a delete-first replacement (go-to-k/cdkd#4690)', () => {
     expect(result.failures).toBe(0);
   });
 
+  // go-to-k/cdkd#7627: a re-create the provider refuses before any AWS call
+  // (`refuseCreate`) is refused before the new resource is deleted, so the
+  // logical id keeps a resource.
+  it("runs the re-create's pre-flight before deleting the new resource", async () => {
+    const m = portModel();
+    const refusal = new Error('Tags of the old record is not a list of tags');
+    const refuseCreate = vi.fn(() => {
+      m.calls.push('refuseCreate');
+      throw refusal;
+    });
+    (m.provider as Record<string, unknown>)['refuseCreate'] = refuseCreate;
+    const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+    const result = await replayRollback([op(true)], state, 'S', m.ctx);
+    expect(m.calls).toEqual(['refuseCreate']);
+    expect(refuseCreate.mock.calls[0]![3]).toMatchObject({ replayingState: true });
+    expect(result.failures).toBe(1);
+    expect(state['Listener']!.physicalId).toBe('listener-new');
+    expect([...m.live]).toEqual(['listener-new']);
+  });
+
+  it('deletes the new resource and re-creates the old one when the pre-flight accepts it', async () => {
+    const m = portModel();
+    const refuseCreate = vi.fn(() => {
+      m.calls.push('refuseCreate');
+    });
+    (m.provider as Record<string, unknown>)['refuseCreate'] = refuseCreate;
+    const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+    const result = await replayRollback([op(true)], state, 'S', m.ctx);
+    expect(m.calls).toEqual(['refuseCreate', 'delete listener-new', 'create']);
+    expect(result.failures).toBe(0);
+  });
+
   it('deletes the new resource before re-creating the old one', async () => {
     const m = portModel();
     const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };

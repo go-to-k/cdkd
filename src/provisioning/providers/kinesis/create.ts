@@ -150,19 +150,6 @@ export function createPreflight(
   // A state replay re-creates from a record the user cannot edit, so it keeps
   // the one-shard fallback. A malformed StreamModeDetails is left to the shape
   // guard in the try.
-  // The stream mode's shape guard, wrapped as the create's catch wraps it
-  // (go-to-k/cdkd#7627: it threw from inside that try, after the delete).
-  let streamMode: string;
-  try {
-    streamMode = readConfigString(
-      properties['StreamModeDetails'] as Record<string, unknown> | undefined,
-      'StreamMode',
-      'PROVISIONED',
-      'AWS::Kinesis::Stream StreamModeDetails'
-    );
-  } catch (error) {
-    throw createFailure.call(this, mask, error, resourceType, logicalId, streamName);
-  }
   if (
     declaredStreamMode(properties['StreamModeDetails']) === 'PROVISIONED' &&
     properties['ShardCount'] == null &&
@@ -178,6 +165,20 @@ export function createPreflight(
         streamName
       )
     );
+  }
+  // The stream mode's shape guard, wrapped as the create's catch wraps it
+  // (go-to-k/cdkd#7627: it threw from inside that try, after the delete),
+  // after the ShardCount refusal as before.
+  let streamMode: string;
+  try {
+    streamMode = readConfigString(
+      properties['StreamModeDetails'] as Record<string, unknown> | undefined,
+      'StreamMode',
+      'PROVISIONED',
+      'AWS::Kinesis::Stream StreamModeDetails'
+    );
+  } catch (error) {
+    throw createFailure.call(this, mask, error, resourceType, logicalId, streamName);
   }
   return {
     mask,
