@@ -160,15 +160,18 @@ describe('the wire fence sees a foreign holder create() refuses after a read (#7
         c.arm();
         return c.provider().refuseCreateAfterReads!('L', c.resourceType, structuredClone(c.bag), {
           replacedPhysicalId: holder,
+          replacedResourceType: c.resourceType,
           replacedProperties: structuredClone(c.bag),
         });
       });
       expect(outcome).toEqual({ threw: false, wire: '' });
-      // A Type change hands over the id alone, which may name anything.
+      // A copy of another type (a Type change) may name anything.
       const typeChanged = await record(() => {
         c.arm();
         return c.provider().refuseCreateAfterReads!('L', c.resourceType, structuredClone(c.bag), {
           replacedPhysicalId: holder,
+          replacedResourceType: 'AWS::CloudFormation::CustomResource',
+          replacedProperties: {},
         });
       });
       expect(typeChanged).toMatchObject({ threw: true });
@@ -177,6 +180,7 @@ describe('the wire fence sees a foreign holder create() refuses after a read (#7
         c.arm();
         return c.provider().refuseCreateAfterReads!('L', c.resourceType, structuredClone(c.bag), {
           replacedPhysicalId: 'someone-else',
+          replacedResourceType: c.resourceType,
           replacedProperties: structuredClone(c.bag),
         });
       });

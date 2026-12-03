@@ -186,9 +186,9 @@ export async function refuseListenerCreateAfterReads(
       properties,
       context?.maskSecrets,
       context?.replayingState === true,
-      // Only a copy of this type (its properties are passed then): an id a
+      // Only a copy of this type: an id a
       // Type change hands over could name any object.
-      context?.replacedProperties !== undefined ? context.replacedPhysicalId : undefined
+      context?.replacedResourceType === resourceType ? context?.replacedPhysicalId : undefined
     );
   } catch (error) {
     throw wrapListenerCreateError(this, context?.maskSecrets, error, logicalId, resourceType);
