@@ -72,6 +72,7 @@ const MEASURED_REQUIRED: Record<string, readonly string[]> = {
   'AWS::EC2::VPCGatewayAttachment': ['VpcId'],
   'AWS::EC2::VPNGatewayRoutePropagation': ['RouteTableIds',  'VpnGatewayId'],
   'AWS::EFS::MountTarget': ['FileSystemId',  'SecurityGroups',  'SubnetId'],
+  'AWS::EMR::Cluster': ['Instances', 'JobFlowRole', 'Name', 'ServiceRole'],
   'AWS::EMR::InstanceGroupConfig': ['InstanceCount', 'InstanceRole', 'InstanceType', 'JobFlowId'],
   'AWS::ElastiCache::CacheCluster': ['CacheNodeType',  'Engine',  'NumCacheNodes'],
   'AWS::ElastiCache::SubnetGroup': ['Description',  'SubnetIds'],
@@ -155,6 +156,17 @@ describe('findTopLevelRequiredViolation against the shipped table', () => {
         InstanceCount: NO_VALUE,
       })
     ).toEqual(['InstanceCount']);
+  });
+
+  it('refuses an EMR Cluster whose Instances resolves away (#7538: CloudFormation fails it at execution)', () => {
+    expect(
+      missing('AWS::EMR::Cluster', {
+        Name: 'c',
+        JobFlowRole: 'profile',
+        ServiceRole: 'role',
+        Instances: NO_VALUE,
+      })
+    ).toEqual(['Instances']);
   });
 
   it('refuses an InstanceProfile without Roles (the #7571 credential-loss case)', () => {

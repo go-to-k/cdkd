@@ -45,6 +45,14 @@
 #      the same function, topic and brokers. Assert it collides and deletes nothing.
 #   2g. The mode change alone with --replace, the refusal's advice. Assert a new
 #      UUID in Stream mode.
+#   2h. CDKD_TEST_ESM_SAC_7538=true: a third mapping drops its
+#      SourceAccessConfigurations. Assert the deploy succeeds, names the kept
+#      list, and AWS still holds the SASL entry, as CloudFormation keeps it
+#      (issue #7538: cdkd sent `[]`, which Lambda refuses).
+#   2i. CDKD_TEST_ESM_CG_7538=true too: its SelfManagedKafkaEventSourceConfig
+#      (a ConsumerGroupId) leaves the template. Assert the deploy FAILS naming
+#      it, and AWS keeps the mapping and its group (issue #7538: CloudFormation
+#      fails this removal; cdkd reported success).
 #   Phase 1 also asserts the declared zero batching window and the Value-less
 #   tag reached AWS (issue #5356), and a second mapping is live in Queue mode
 #   (issue #3850; Phase 2 asserts its in-place BatchSize update).
@@ -148,6 +156,11 @@ esm_uuid() {
 queue_esm_uuid() {
   aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query "EventSourceMappings[?Topics[0]=='cdkd-integ-queue-topic'] | [0].UUID" --output text
+}
+# The issue #7538 mapping, on its own topic.
+access_esm_uuid() {
+  aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
+    --query "EventSourceMappings[?Topics[0]=='cdkd-integ-access-topic'] | [0].UUID" --output text
 }
 # ConsumptionMode, through Cloud Control: aws-cli 2.38.4 does not model the member
 # and drops it from get-event-source-mapping (measured 2026-11-01, the SDK and
@@ -558,6 +571,69 @@ if [ "${MODE_P7}" != "Stream" ]; then
 fi
 echo "    OK: --replace recreated the mapping in Stream mode"
 
+# --- Phase 2h / 2i: issue #7538 (CloudFormation A/B) ------------------------
+ACCESS_UUID="$(access_esm_uuid)"
+if [ -z "${ACCESS_UUID}" ] || [ "${ACCESS_UUID}" = "None" ]; then
+  echo "FAIL: the issue #7538 mapping (topic cdkd-integ-access-topic) is missing" >&2
+  exit 1
+fi
+access_json() { aws lambda get-event-source-mapping --uuid "${ACCESS_UUID}" --region "${REGION}" --output json; }
+ACCESS_SAC_P1="$(access_json | jq -r '[.SourceAccessConfigurations[]? | .Type] | join(",")')"
+ACCESS_CG_P1="$(access_json | jq -r '.SelfManagedKafkaEventSourceConfig.ConsumerGroupId // ""')"
+if [ "${ACCESS_SAC_P1}" != "SASL_SCRAM_512_AUTH" ] || [ "${ACCESS_CG_P1}" != "cdkd-7538-group" ]; then
+  echo "FAIL: the issue #7538 mapping holds SourceAccessConfigurations='${ACCESS_SAC_P1}' ConsumerGroupId='${ACCESS_CG_P1}' before the removals" >&2
+  exit 1
+fi
+
+echo "==> Phase 2h: re-deploy with CDKD_TEST_ESM_SAC_7538=true (SourceAccessConfigurations leave the template; kept, as CloudFormation keeps them)"
+SAC_LOG="$(mktemp)"
+SAC_RC=0
+CDKD_TEST_ESM_SAC_7538=true deploy_mode stream >"${SAC_LOG}" 2>&1 || SAC_RC=$?
+if [ "${SAC_RC}" != "0" ]; then
+  echo "FAIL: removing SourceAccessConfigurations failed (exit ${SAC_RC}); CloudFormation keeps the list and succeeds (issue #7538)" >&2
+  tail -n 40 "${SAC_LOG}" >&2
+  rm -f "${SAC_LOG}"
+  exit 1
+fi
+if ! grep -qF 'SourceAccessConfigurations was removed from the template; the mapping keeps its current access configuration, as CloudFormation keeps it' "${SAC_LOG}"; then
+  echo "FAIL: the deploy did not name the kept SourceAccessConfigurations (issue #7538)" >&2
+  tail -n 40 "${SAC_LOG}" >&2
+  rm -f "${SAC_LOG}"
+  exit 1
+fi
+rm -f "${SAC_LOG}"
+wait_settled "${ACCESS_UUID}" || { echo "FAIL: waiting for ESM ${ACCESS_UUID} to settle failed" >&2; exit 1; }
+ACCESS_SAC_P8="$(access_json | jq -r '[.SourceAccessConfigurations[]? | .Type] | join(",")')"
+if [ "${ACCESS_SAC_P8}" != "SASL_SCRAM_512_AUTH" ]; then
+  echo "FAIL: after the removal AWS holds SourceAccessConfigurations='${ACCESS_SAC_P8}', expected the kept SASL_SCRAM_512_AUTH (issue #7538)" >&2
+  exit 1
+fi
+echo "    OK: the removed SourceAccessConfigurations were kept and named"
+
+echo "==> Phase 2i: re-deploy with CDKD_TEST_ESM_CG_7538=true too (the ConsumerGroupId block leaves the template; the deploy must be refused)"
+CG_LOG="$(mktemp)"
+CG_RC=0
+CDKD_TEST_ESM_SAC_7538=true CDKD_TEST_ESM_CG_7538=true deploy_mode stream >"${CG_LOG}" 2>&1 || CG_RC=$?
+if [ "${CG_RC}" = "0" ]; then
+  echo "FAIL: removing SelfManagedKafkaEventSourceConfig deployed (exit 0); CloudFormation fails it, so cdkd must refuse it (issue #7538)" >&2
+  tail -n 40 "${CG_LOG}" >&2
+  rm -f "${CG_LOG}"
+  exit 1
+fi
+if ! grep -qF 'SelfManagedKafkaEventSourceConfig (with its ConsumerGroupId) cannot be removed' "${CG_LOG}"; then
+  echo "FAIL: the deploy failed (exit ${CG_RC}) without the ConsumerGroupId refusal (issue #7538)" >&2
+  tail -n 40 "${CG_LOG}" >&2
+  rm -f "${CG_LOG}"
+  exit 1
+fi
+rm -f "${CG_LOG}"
+ACCESS_CG_P9="$(access_json | jq -r '.SelfManagedKafkaEventSourceConfig.ConsumerGroupId // ""')"
+if [ "$(access_esm_uuid)" != "${ACCESS_UUID}" ] || [ "${ACCESS_CG_P9}" != "cdkd-7538-group" ]; then
+  echo "FAIL: after the refusal the mapping is '$(access_esm_uuid)' with ConsumerGroupId='${ACCESS_CG_P9}', expected ${ACCESS_UUID} with cdkd-7538-group (issue #7538)" >&2
+  exit 1
+fi
+echo "    OK: the ConsumerGroupId block removal was refused and the mapping kept its group"
+
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -585,6 +661,12 @@ for _ in $(seq 1 24); do
   sleep 5
 done
 [ -z "${QUEUE_ESM_GONE}" ] && { echo "FAIL: event source mapping ${QUEUE_UUID_LAST} still exists after destroy" >&2; exit 1; }
+ACCESS_ESM_GONE=""
+for _ in $(seq 1 24); do
+  if gone_probe aws lambda get-event-source-mapping --uuid "${ACCESS_UUID}" --region "${REGION}"; then ACCESS_ESM_GONE=1; break; fi
+  sleep 5
+done
+[ -z "${ACCESS_ESM_GONE}" ] && { echo "FAIL: event source mapping ${ACCESS_UUID} still exists after destroy" >&2; exit 1; }
 echo "    OK: event source mapping gone"
 
 # The Secret is the one resource this fixture adds beyond Lambda, and cleanup()

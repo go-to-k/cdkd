@@ -114,14 +114,10 @@ describe('markProviderReplacements through DiffCalculator (#6509)', () => {
     expect(change.providerReplacement).toBe('FilterPolicy and FilterPolicyScope change together');
   });
 
-  it.each(['ReplayPolicy', 'SubscriptionRoleArn'])(
-    'marks the removal of %s, which SNS cannot reset',
-    async (name) => {
-      const value = name === 'SubscriptionRoleArn' ? 'arn:aws:iam::111111111111:role/r' : { x: 1 };
-      const change = await diff({ [name]: value }, {});
-      expect(change.providerReplacement).toBe(`${name} removed, which SNS cannot reset`);
-    }
-  );
+  it('marks the removal of SubscriptionRoleArn, which SNS cannot reset', async () => {
+    const change = await diff({ SubscriptionRoleArn: 'arn:aws:iam::111111111111:role/r' }, {});
+    expect(change.providerReplacement).toBe('SubscriptionRoleArn removed, which SNS cannot reset');
+  });
 
   it.each([
     ['a policy change alone', { FilterPolicy: { kind: ['a'] } }, { FilterPolicy: { kind: ['b'] } }],
@@ -130,6 +126,8 @@ describe('markProviderReplacements through DiffCalculator (#6509)', () => {
     ['a RawMessageDelivery toggle and a removed RedrivePolicy', { RawMessageDelivery: true, RedrivePolicy: { deadLetterTargetArn: 'x' } }, { RawMessageDelivery: false }],
     // #7538: SNS clears a DeliveryPolicy in place, as CloudFormation's removal does.
     ['a removed DeliveryPolicy', { DeliveryPolicy: { healthyRetryPolicy: { numRetries: 3 } } }, {}],
+    // #7538: SNS clears a ReplayPolicy in place with '{}', as CloudFormation's removal does.
+    ['a removed ReplayPolicy', { ReplayPolicy: { PointType: 'Timestamp', StartingPoint: '2026-12-03T15:00:21Z' } }, {}],
   ])('leaves %s as an in-place update', async (_label, recorded, desired) => {
     const change = await diff(recorded, desired);
     expect(change.changeType).toBe('UPDATE');
@@ -141,12 +139,13 @@ describe('markProviderReplacements through DiffCalculator (#6509)', () => {
     expect(change.providerReplacement).toBeUndefined();
   });
 
-  it('plans on resolved values: a ReplayPolicy an Fn::If resolves away is a removal', async () => {
+  it('plans on resolved values: a SubscriptionRoleArn an Fn::If resolves away is a removal', async () => {
+    const role = 'arn:aws:iam::111111111111:role/r';
     const change = await diff(
-      { ReplayPolicy: { x: 1 } },
-      { ReplayPolicy: { 'Fn::If': ['C', { x: 1 }, { Ref: 'AWS::NoValue' }] } }
+      { SubscriptionRoleArn: role },
+      { SubscriptionRoleArn: { 'Fn::If': ['C', role, { Ref: 'AWS::NoValue' }] } }
     );
-    expect(change.providerReplacement).toBe('ReplayPolicy removed, which SNS cannot reset');
+    expect(change.providerReplacement).toBe('SubscriptionRoleArn removed, which SNS cannot reset');
   });
 
   it('plans on resolved values: a policy behind a Ref that resolves unchanged is a scope-only edit', async () => {

@@ -113,33 +113,25 @@ export async function update(
     log.warn
   );
   // A `custom` function keeps its live RuntimeConfig when the member is
-  // omitted, so this removal would report success and change nothing. AWS
-  // refuses the same pair on CreateFunction ("RuntimeConfig is required when
-  // Runtime is 'custom'"); the valid removal switches `Runtime` away, which
-  // clears it (both live-probed us-east-1, go-to-k/cdkd#6352).
+  // omitted (live-probed us-east-1, go-to-k/cdkd#6352), and CloudFormation's
+  // removal keeps it too: a real A/B removing it while `Runtime: custom`
+  // stayed completed the update with the runtime and alias unchanged
+  // (go-to-k/cdkd#7538). So cdkd sends nothing for it and says so. The removal
+  // that clears it switches `Runtime` away from 'custom'.
   if (
     properties['Runtime'] === 'custom' &&
     properties['RuntimeConfig'] == null &&
     previousProperties['RuntimeConfig'] != null
   ) {
     const head = `Lambda function ${logicalId} keeps Runtime 'custom' without RuntimeConfig`;
-    if (context?.replayingState === true) {
-      // A replay restores a record, not a template the user can edit here.
-      log.warn(
-        `${head}: the live RuntimeConfig stays on AWS, so this replay leaves it in place; ` +
-          `the next deploy or drift check shows it.`
-      );
-    } else {
-      throw markNonRetryable(
-        new ProvisioningError(
-          `${head}: AWS keeps the live RuntimeConfig, and refuses a 'custom' function without ` +
-            `one. Keep the property, or change Runtime to remove it.`,
-          resourceType,
-          logicalId,
-          physicalId
-        )
-      );
-    }
+    log.warn(
+      context?.replayingState === true
+        ? // A replay restores a record, not a template the user can edit here.
+          `${head}: the live RuntimeConfig stays on AWS, so this replay leaves it in place; ` +
+            `the next deploy or drift check shows it.`
+        : `${head}: the live RuntimeConfig stays on AWS, as CloudFormation keeps it on the ` +
+            `same removal. Change Runtime away from 'custom' to remove it.`
+    );
   }
   // An absent UpdateFunctionConfiguration member means "no change", and
   // AcceleratorConfig has no reset payload (`AcceleratorMemorySize` is

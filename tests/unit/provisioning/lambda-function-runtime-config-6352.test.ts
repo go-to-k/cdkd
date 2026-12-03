@@ -6,7 +6,8 @@
  * CreateFunction requires the block with Runtime 'custom' and refuses it with
  * any other runtime; an alias change applies in place; switching Runtime away
  * from 'custom' clears it; and an update omitting it under 'custom' keeps the
- * live value.
+ * live value, which is also what CloudFormation's removal does (real A/B,
+ * go-to-k/cdkd#7538), so cdkd keeps it with a warning.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
@@ -44,7 +45,6 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { LambdaFunctionProvider } from '../../../src/provisioning/providers/lambda-function-provider.js';
-import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 
 const RUNTIME_ARN = 'arn:aws:lambda:us-east-1:123456789012:runtime/rt1';
@@ -171,20 +171,37 @@ describe('AWS::Lambda::Function RuntimeConfig (#6352)', () => {
       expect(cfg[0]?.input.RuntimeConfig).toEqual({ RuntimeArn: RUNTIME_ARN, RuntimeAlias: 'a' });
     });
 
-    it('refuses dropping it under Runtime custom before any AWS call', async () => {
+    it('keeps it with a warning when dropped under Runtime custom, as CloudFormation does (#7538)', async () => {
       mockSettledFunction();
 
-      const result = provider.update(
+      await provider.update(
         'Fn',
         'fn',
         'AWS::Lambda::Function',
-        WITHOUT_RUNTIME_CONFIG,
+        { ...WITHOUT_RUNTIME_CONFIG, Description: 'x' },
         CUSTOM_PROPS
       );
 
-      await expect(result).rejects.toBeInstanceOf(ProvisioningError);
-      await expect(result).rejects.toThrow(/keeps Runtime 'custom' without RuntimeConfig/);
-      expect(mockSend).not.toHaveBeenCalled();
+      const cfg = sentOfType(UpdateFunctionConfigurationCommand);
+      expect(cfg).toHaveLength(1);
+      expect(cfg[0]?.input.Runtime).toBe('custom');
+      expect(cfg[0]?.input).not.toHaveProperty('RuntimeConfig', expect.anything());
+      const line = vi
+        .mocked(provider.logger.warn)
+        .mock.calls.map((c) => String(c[0]))
+        .find((m) => m.includes("keeps Runtime 'custom' without RuntimeConfig"));
+      expect(line).toMatch(/stays on AWS, as CloudFormation keeps it/);
+      expect(line).toMatch(/Change Runtime away from 'custom' to remove it/);
+    });
+
+    it('sends no RuntimeConfig when only its removal changed under Runtime custom', async () => {
+      mockSettledFunction();
+
+      await provider.update('Fn', 'fn', 'AWS::Lambda::Function', WITHOUT_RUNTIME_CONFIG, CUSTOM_PROPS);
+
+      for (const cfg of sentOfType(UpdateFunctionConfigurationCommand)) {
+        expect(cfg.input).not.toHaveProperty('RuntimeConfig', expect.anything());
+      }
     });
 
     it('does not refuse when the record never held it', async () => {

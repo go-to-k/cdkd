@@ -301,7 +301,7 @@ describe('LambdaEventSourceMappingProvider removal audit (issue #1160)', () => {
     const lines = keptLines();
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(
-      'properties ParallelizationFactor, TumblingWindowInSeconds, FunctionResponseTypes, SourceAccessConfigurations, LoggingConfig, ProvisionedPollerConfig were removed'
+      'properties ParallelizationFactor, TumblingWindowInSeconds, FunctionResponseTypes, LoggingConfig, ProvisionedPollerConfig were removed'
     );
   });
 

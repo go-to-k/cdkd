@@ -178,5 +178,29 @@ export class LambdaEsmSelfManagedKafkaStack extends cdk.Stack {
     );
     if (modeChange === 'stream-sp') queueEsm.addPropertyOverride('StartingPosition', 'TRIM_HORIZON');
     if (fn.role !== undefined) queueEsm.node.addDependency(fn.role);
+
+    // go-to-k/cdkd#7538 (CloudFormation A/B), in every phase: a third mapping
+    // with a ConsumerGroupId. CDKD_TEST_ESM_SAC_7538 drops its
+    // SourceAccessConfigurations, which CloudFormation keeps (cdkd used to send
+    // `[]`, which Lambda refuses on a self-managed Kafka mapping).
+    // CDKD_TEST_ESM_CG_7538 then drops its SelfManagedKafkaEventSourceConfig,
+    // whose removal CloudFormation fails (its handler re-creates the mapping and
+    // the create collides); cdkd must refuse it before any call.
+    const accessEsm = new lambda.CfnEventSourceMapping(this, 'AccessEsm', {
+      functionName: fn.functionName,
+      topics: ['cdkd-integ-access-topic'],
+      enabled: false,
+      startingPosition: 'TRIM_HORIZON',
+      selfManagedEventSource: {
+        endpoints: { kafkaBootstrapServers: ['b-1.cdkd-integ.example.com:9092'] },
+      },
+      ...(process.env.CDKD_TEST_ESM_SAC_7538 !== 'true' && {
+        sourceAccessConfigurations: [{ type: 'SASL_SCRAM_512_AUTH', uri: secret.secretArn }],
+      }),
+    });
+    if (process.env.CDKD_TEST_ESM_CG_7538 !== 'true') {
+      accessEsm.addPropertyOverride('SelfManagedKafkaEventSourceConfig.ConsumerGroupId', 'cdkd-7538-group');
+    }
+    if (fn.role !== undefined) accessEsm.node.addDependency(fn.role);
   }
 }

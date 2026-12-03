@@ -3606,6 +3606,11 @@
       "scenarios": []
     },
     {
+      "name": "sns-subscription-replay-policy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "sns-subscription-update",
       "annotated": false,
       "scenarios": []
@@ -5014,6 +5019,7 @@
     "sns-inline-subscription",
     "sns-sqs-policy-rename",
     "sns-subscription-filter",
+    "sns-subscription-replay-policy",
     "sns-subscription-update",
     "sns-topic-attr-removal",
     "sqs-esm-max-concurrency",

@@ -71,13 +71,16 @@ import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
  * StateMachine, and (go-to-k/cdkd#7538, 2026-12-03: `Properties validation
  * failed ... required key [InstanceCount] not found`, the task group kept its
  * instance) EMR InstanceGroupConfig, whose other three required keys were not
- * measured: they are create-only and `AddInstanceGroups` requires them. cdkd
- * refuses earlier than CloudFormation with the same net outcome: nothing
- * changes.
+ * measured: they are create-only and `AddInstanceGroups` requires them, and
+ * EMR Cluster (go-to-k/cdkd#7538, 2026-12-03: each of `Instances`,
+ * `JobFlowRole`, `Name` and `ServiceRole` removed alone failed `Properties
+ * validation failed ... required key [X] not found`, the cluster kept
+ * WAITING). cdkd refuses earlier than CloudFormation with the same net
+ * outcome: nothing changes.
  *
  * Not measured either way (the change set was created and no execution was
  * measured), so not checked: Budgets Budget, CloudFormation Stack, EFS
- * AccessPoint, EMR Cluster + InstanceFleetConfig, ELBv2
+ * AccessPoint, EMR InstanceFleetConfig, ELBv2
  * Listener + ListenerCertificate, FSx FileSystem, GameLift GameServerGroup,
  * RDS DBProxy + DBProxyTargetGroup, WAFv2 WebACL. A type added to the table
  * later is not checked until it is measured, and a schema refresh that
@@ -128,6 +131,7 @@ export const CFN_ENFORCED_TOP_LEVEL_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::VPCGatewayAttachment',
   'AWS::EC2::VPNGatewayRoutePropagation',
   'AWS::EFS::MountTarget',
+  'AWS::EMR::Cluster',
   'AWS::EMR::InstanceGroupConfig',
   'AWS::ElastiCache::CacheCluster',
   'AWS::ElastiCache::SubnetGroup',

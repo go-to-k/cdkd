@@ -500,6 +500,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`sns-inline-subscription`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/sns-inline-subscription/)
 - [`sns-sqs-policy-rename`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/sns-sqs-policy-rename/)
 - [`sns-subscription-filter`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/sns-subscription-filter/)
+- [`sns-subscription-replay-policy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/sns-subscription-replay-policy/)
 - [`sns-subscription-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/sns-subscription-update/)
 - [`sns-topic-attr-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/sns-topic-attr-removal/)
 - [`sqs-esm-max-concurrency`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/sqs-esm-max-concurrency/)

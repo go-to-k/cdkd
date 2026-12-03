@@ -5,9 +5,9 @@
     "triggers": 92,
     "replacement": 70,
     "conditional": 3,
-    "providerMarked": 9,
+    "providerMarked": 7,
     "exempt": 10,
-    "gap": 0,
+    "gap": 2,
     "underived": 0,
     "disposed": 5
   },
@@ -621,7 +621,7 @@
         },
         {
           "property": "ReplayPolicy",
-          "verdict": "provider-marked"
+          "verdict": "gap"
         },
         {
           "property": "SubscriptionRoleArn",
@@ -633,7 +633,7 @@
           "via": "create-only"
         }
       ],
-      "status": "ok"
+      "status": "gap"
     },
     {
       "key": "AWS::SNS::Subscription src/provisioning/providers/sns-subscription-provider.ts:replace was-replaced#1",
@@ -681,7 +681,7 @@
         },
         {
           "property": "ReplayPolicy",
-          "verdict": "provider-marked"
+          "verdict": "gap"
         },
         {
           "property": "SubscriptionRoleArn",
@@ -693,7 +693,7 @@
           "via": "create-only"
         }
       ],
-      "status": "ok"
+      "status": "gap"
     }
   ]
 }

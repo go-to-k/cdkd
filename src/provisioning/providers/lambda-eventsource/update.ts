@@ -36,6 +36,7 @@ import {
 import { coerceCfnBoolean } from '../../config-shape.js';
 import { waitForMappingSettled } from './settle-wait.js';
 import { removedKmsKeyArn, type MappingReplay } from './kms-restore.js';
+import { removedSourceAccessConfigurations } from './source-access-restore.js';
 
 /**
  * Update a Lambda Event Source Mapping
@@ -109,6 +110,32 @@ export async function update(
       `SelfManagedKafkaEventSourceConfig.${KAFKA_CONSUMPTION_MODE_KEY} cannot be changed on an ` +
         `existing event source mapping (UpdateEventSourceMapping refuses it)`
     );
+  }
+  // go-to-k/cdkd#7538: removing a Kafka config block that names a
+  // ConsumerGroupId fails in CloudFormation: its handler re-creates the
+  // mapping for that change, and the create is refused while this mapping
+  // exists ("An event source mapping ... already exists", 409; real A/B on an
+  // MSK and a self-managed Kafka mapping, rolled back with nothing changed).
+  // cdkd used to send nothing for it and report success. Refused before any
+  // call on the template path; a restore proceeds as before.
+  for (const key of [
+    'SelfManagedKafkaEventSourceConfig',
+    'AmazonManagedKafkaEventSourceConfig',
+  ] as const) {
+    const had = previousProperties[key];
+    if (
+      properties[key] === undefined &&
+      typeof had === 'object' &&
+      had !== null &&
+      !Array.isArray(had) &&
+      (had as Record<string, unknown>)['ConsumerGroupId'] !== undefined
+    ) {
+      refuseChange(
+        `${key} (with its ConsumerGroupId) cannot be removed from an existing event source ` +
+          `mapping (CloudFormation re-creates the mapping for it, and the re-create is refused ` +
+          `while this mapping exists, so its update fails)`
+      );
+    }
   }
   try {
     return await this.applyUpdate(
@@ -323,11 +350,11 @@ export async function applyUpdate(
   // property that was present in `previousProperties` and is now absent in
   // `properties`, send the documented clear/reset value.
   //
-  // Source-kind gating: `FunctionResponseTypes` (SQS/Kinesis/DynamoDB) and
-  // `SourceAccessConfigurations` (Kafka/MSK/MQ/DocumentDB) are only valid
-  // for a subset of source kinds — AWS rejects the `[]` clear against the
-  // wrong kind ("X is not allowed for this event source"), so we classify
-  // the source from the previous property bag and gate those two clears.
+  // Source-kind gating: `FunctionResponseTypes` (SQS/Kinesis/DynamoDB) is
+  // only valid for a subset of source kinds — AWS rejects the `[]` clear
+  // against the wrong kind ("X is not allowed for this event source"), so we
+  // classify the source from the previous property bag and gate that clear
+  // (and a rollback's `SourceAccessConfigurations` restore, below).
   const wasSet = (key: string): boolean =>
     previousProperties[key] !== undefined && properties[key] === undefined;
   const prevKind = classifyEventSourceFromProperties(previousProperties);
@@ -350,8 +377,21 @@ export async function applyUpdate(
   // gated by source kind (see above).
   if (wasSet('FunctionResponseTypes') && KINDS_WITH_FUNCTION_RESPONSE_TYPES.has(prevKind))
     updateParams.FunctionResponseTypes = [];
-  if (wasSet('SourceAccessConfigurations') && KINDS_WITH_SOURCE_ACCESS_CONFIGURATIONS.has(prevKind))
-    updateParams.SourceAccessConfigurations = [];
+  // SourceAccessConfigurations: a removal keeps the live list, as
+  // CloudFormation keeps it (go-to-k/cdkd#7538, measured); only a rollback
+  // revert puts back the restored record's reading (`source-access-restore.ts`).
+  if (wasSet('SourceAccessConfigurations')) {
+    const restored = removedSourceAccessConfigurations(
+      replay,
+      logicalId,
+      KINDS_WITH_SOURCE_ACCESS_CONFIGURATIONS.has(prevKind)
+    );
+    if (restored !== undefined) updateParams.SourceAccessConfigurations = restored;
+    else if (replay === undefined)
+      log.warn(
+        safeMsg`${logicalId} (${resourceType}): SourceAccessConfigurations ${removed()}; the mapping keeps its current access configuration, as CloudFormation keeps it. Declare the entries you want instead.`
+      );
+  }
 
   // MetricsConfig resets by disabling the opt-in metrics — `{ Metrics: [] }`
   // (issue #6777, measured: EventCount cleared, `{ Metrics: [] }` read back).
@@ -496,11 +536,6 @@ export async function applyUpdate(
   }
   if (wasSet('FunctionResponseTypes') && !KINDS_WITH_FUNCTION_RESPONSE_TYPES.has(prevKind))
     kept.push('FunctionResponseTypes');
-  if (
-    wasSet('SourceAccessConfigurations') &&
-    !KINDS_WITH_SOURCE_ACCESS_CONFIGURATIONS.has(prevKind)
-  )
-    kept.push('SourceAccessConfigurations');
   if (prevKind !== 'kafka') {
     if (wasSet('LoggingConfig')) kept.push('LoggingConfig');
     if (wasSet('ProvisionedPollerConfig') && prevKind !== 'sqs')

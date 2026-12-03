@@ -137,7 +137,6 @@ describe('PROVIDER_REPLACEMENT_PLANNERS property lists (#6656)', () => {
         { FilterPolicy: { k: ['a'] } },
         { FilterPolicy: { k: ['b'] }, FilterPolicyScope: 'MessageBody' },
       ],
-      ReplayPolicy: [{ ReplayPolicy: { x: 1 } }, {}],
       SubscriptionRoleArn: [{ SubscriptionRoleArn: 'arn:aws:iam::111111111111:role/r' }, {}],
     },
     [RS]: { Name: [{ ...BASE, Name: 'a.example.com' }, { ...BASE, Name: 'b.example.com' }] },

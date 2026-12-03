@@ -157,9 +157,9 @@ describe('AWS::SNS::Subscription', () => {
     ],
     [
       'an attribute SNS cannot reset is live but not in the baseline',
-      live({ ReplayPolicy: '{"pointInTime":"2026-01-01T00:00:00Z"}' }),
+      live({ SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r' }),
       { ...BASE },
-      /ReplayPolicy removed, which SNS cannot reset/,
+      /SubscriptionRoleArn removed, which SNS cannot reset/,
     ],
   ])('revert refuses when %s, and never unsubscribes', async (_l, attributes, desired, reason) => {
     respond(attributes);
