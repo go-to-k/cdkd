@@ -666,8 +666,21 @@ export async function readSecurityGroupIngressCurrentState(
   // identity-key. Otherwise return the first candidate (best effort —
   // unique tuple → unambiguous).
   if (properties && Object.keys(properties).length > 0) {
+    // go-to-k/cdkd#7620: AWS reports the source group's owner on every
+    // SG-to-SG rule. A record not declaring one (the same-account rule CDK's
+    // `connections.allowFrom(otherSg, ...)` emits) leaves it out of the match
+    // and the answer, as `readSgIngressById` (the drift read) does; otherwise
+    // this match never held, the deploy capture (`afterOwnWrite`) and the
+    // baseline refresh (no recorded `sgr-` id) both answered `undefined`, and
+    // every deploy re-read the rule. A baseline holding the owner would read as
+    // drift against the by-id answer. A group id is unique, so an undeclared
+    // owner cannot pair two different rules; the description stays in the key.
+    const live =
+      properties['SourceSecurityGroupOwnerId'] == null
+        ? flat.map(({ SourceSecurityGroupOwnerId: _owner, ...rest }) => rest)
+        : flat;
     const stateKey = sgRuleKey(properties, 'ingress');
-    const match = flat.find((r) => sgRuleKey(r, 'ingress') === stateKey);
+    const match = live.find((r) => sgRuleKey(r, 'ingress') === stateKey);
     if (match) {
       // Re-attach the parent group id so the caller sees the full CFn
       // shape (the standalone resource type carries GroupId at the top
@@ -792,6 +805,10 @@ export async function readSgIngressByIdentity(
     ...(properties['FromPort'] != null && { FromPort: properties['FromPort'] }),
     ...(properties['ToPort'] != null && { ToPort: properties['ToPort'] }),
   };
+  // go-to-k/cdkd#7620: no undeclared owner in the answer, as the exact match
+  // and `readSgIngressById` answer: a recorded baseline is compared key by key,
+  // so an owner on one read and not the other is phantom drift.
+  if (properties['SourceSecurityGroupOwnerId'] == null) delete out['SourceSecurityGroupOwnerId'];
   // go-to-k/cdkd#7198: a shared rule holds ONE description, the first
   // writer's. One a sharing record declares is this record's in sync (the
   // update keeps the rule as it is for the same reason, `sg-ingress-update.ts`),
