@@ -110,17 +110,21 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     this.snsClient = awsClients.sns;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    this.createPreflight(logicalId, resourceType, properties);
+  }
+
   /**
-   * Create an SNS subscription
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call. It makes no call, so a destroy-then-create replacement runs it
+   * before deleting the old subscription (`refuseCreate`, go-to-k/cdkd#7627).
    */
-  async create(
+  private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>,
-    context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    this.logger.debug(`Creating SNS subscription ${logicalId}`);
-
+    properties: Record<string, unknown>
+  ): { topicArn: string; protocol: string; endpoint: string } {
     const topicArn = properties['TopicArn'] as string | undefined;
     const protocol = properties['Protocol'] as string | undefined;
     const endpoint = properties['Endpoint'] as string | undefined;
@@ -148,6 +152,25 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         logicalId
       );
     }
+    return { topicArn, protocol, endpoint };
+  }
+
+  /**
+   * Create an SNS subscription
+   */
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    this.logger.debug(`Creating SNS subscription ${logicalId}`);
+
+    const { topicArn, protocol, endpoint } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties
+    );
 
     try {
       const attributes: Record<string, string> = {};

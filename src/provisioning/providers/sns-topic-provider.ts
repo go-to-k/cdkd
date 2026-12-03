@@ -26,7 +26,7 @@ import type {
 import { isAuxiliaryFailure } from '../auxiliary-failure.js';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { hasErrorName, nameHeldBefore, type NameHeldBefore } from './create-ownership.js';
-import { create } from './sns-topic/create.js';
+import { create, createPreflight } from './sns-topic/create.js';
 import {
   update,
   applyUpdate,
@@ -122,6 +122,15 @@ export class SNSTopicProvider implements ResourceProvider {
       },
       (error) => error instanceof NotFoundException || hasErrorName(error, ['NotFoundException'])
     );
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties);
   }
 
   create(

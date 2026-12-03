@@ -112,6 +112,45 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     this.sqsClient = awsClients.sqs;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    this.requiredProperties(logicalId, resourceType, properties);
+  }
+
+  /**
+   * The checks `create()` and `update()` make on the bag before any AWS call;
+   * `create()`'s pre-flight, so a destroy-then-create replacement runs it
+   * before deleting the old policy (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private requiredProperties(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    physicalId?: string
+  ): { queues: string[]; policyDocument: unknown } {
+    const queues = properties['Queues'] as string[] | undefined;
+    const policyDocument = properties['PolicyDocument'];
+
+    if (!queues || queues.length === 0) {
+      throw new ProvisioningError(
+        `Queues is required for SQS queue policy ${logicalId}`,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
+
+    if (!policyDocument) {
+      throw new ProvisioningError(
+        `PolicyDocument is required for SQS queue policy ${logicalId}`,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
+    return { queues, policyDocument };
+  }
+
   /**
    * Create an SQS queue policy
    */
@@ -123,24 +162,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating SQS queue policy ${logicalId}`);
 
-    const queues = properties['Queues'] as string[] | undefined;
-    const policyDocument = properties['PolicyDocument'];
-
-    if (!queues || queues.length === 0) {
-      throw new ProvisioningError(
-        `Queues is required for SQS queue policy ${logicalId}`,
-        resourceType,
-        logicalId
-      );
-    }
-
-    if (!policyDocument) {
-      throw new ProvisioningError(
-        `PolicyDocument is required for SQS queue policy ${logicalId}`,
-        resourceType,
-        logicalId
-      );
-    }
+    const { queues, policyDocument } = this.requiredProperties(logicalId, resourceType, properties);
 
     // go-to-k/cdkd#4583: the queue URLs whose SetQueueAttributes returned —
     // exactly the queues this create wrote its policy onto.
@@ -205,26 +227,12 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
   ): Promise<ResourceUpdateResult> {
     this.logger.debug(`Updating SQS queue policy ${logicalId}: ${physicalId}`);
 
-    const queues = properties['Queues'] as string[] | undefined;
-    const policyDocument = properties['PolicyDocument'];
-
-    if (!queues || queues.length === 0) {
-      throw new ProvisioningError(
-        `Queues is required for SQS queue policy ${logicalId}`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
-    }
-
-    if (!policyDocument) {
-      throw new ProvisioningError(
-        `PolicyDocument is required for SQS queue policy ${logicalId}`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
-    }
+    const { queues, policyDocument } = this.requiredProperties(
+      logicalId,
+      resourceType,
+      properties,
+      physicalId
+    );
 
     // go-to-k/cdkd#4594: a queue the record wrote and the new list drops keeps
     // the old statement unless it is cleared, as CloudFormation does. The
