@@ -11,7 +11,9 @@
 # Phases:
 #   1. Deploy SgA (inline 443 ingress + inline 443 egress) and SgB (inline 22
 #      ingress) plus three standalone rules: SgA ingress 5432 from SgB, SgA
-#      egress 8080 to SgB, SgB ingress 8080 from SgA. Assert all live.
+#      egress 8080 to SgB, SgB ingress 8080 from SgA. Assert all live, and
+#      (go-to-k/cdkd#7620) that both SG-to-SG ingress records hold a baseline.
+#   1b. A no-change redeploy refreshes no observed baseline (#7620).
 #   2. `cdkd drift` exits 0: no drift on either group.
 #   3. UPDATE SgA (CDKD_TEST_UPDATE=inline adds an inline 8443 ingress) while
 #      the sibling rules exist; its re-captured baseline must not record them,
@@ -198,6 +200,40 @@ read_ports
 expect_ports "SgA ingress" "${A_IN}" "443 5432"
 expect_ports "SgA egress" "${A_OUT}" "443 8080"
 expect_ports "SgB ingress" "${B_IN}" "22 8080"
+
+# go-to-k/cdkd#7620: each SG-to-SG standalone ingress (no
+# SourceSecurityGroupOwnerId declared) records its baseline on create, so a
+# no-change redeploy has none to refresh. Before the fix neither record got one
+# and every deploy printed the "schema upgrade detected" refresh warning.
+for rule in "${GROUP_A}|tcp|5432|5432" "${GROUP_B}|tcp|8080|8080"; do
+  if ! jq -e --arg id "${rule}" '[.resources[] | select(.resourceType == "AWS::EC2::SecurityGroupIngress" and .physicalId == $id)]
+      | length == 1 and (.[0].observedProperties | type) == "object"' <<<"${STATE_JSON}" >/dev/null; then
+    echo "FAIL: the standalone ingress ${rule} recorded no observed baseline on create (#7620)" >&2
+    exit 1
+  fi
+done
+echo "    ok: both SG-to-SG standalone ingress rules recorded a baseline on create"
+echo "==> Phase 1b: a no-change redeploy refreshes no baseline (#7620)"
+set +e
+REDEPLOY_LOG="$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
+REDEPLOY_RC=$?
+set -e
+printf '%s\n' "${REDEPLOY_LOG}" | sed 's/^/    | /'
+if [ "${REDEPLOY_RC}" != 0 ]; then
+  echo "FAIL: the no-change redeploy exited ${REDEPLOY_RC}" >&2
+  exit 1
+fi
+# Sentinel: the redeploy's own no-change line, so a reworded or uncaptured
+# output cannot pass the absence check below.
+if ! grep -q 'No changes detected' <<<"${REDEPLOY_LOG}"; then
+  echo "FAIL: the redeploy did not report 'No changes detected'" >&2
+  exit 1
+fi
+if grep -q 'refreshing observed-properties baseline' <<<"${REDEPLOY_LOG}"; then
+  echo "FAIL: a no-change redeploy refreshed an observed baseline the create should have recorded (#7620)" >&2
+  exit 1
+fi
+echo "    ok: no baseline refresh on the no-change redeploy"
 # go-to-k/cdkd#6609: the baseline captured right after the create holds each
 # group's own written rules (the sibling-owned 5432 / 8080 stripped), read off
 # the state record itself: drift alone cannot see a stale baseline while the
