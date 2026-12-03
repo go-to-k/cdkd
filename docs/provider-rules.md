@@ -617,6 +617,13 @@ state records `provisionedBy: 'cc-api'` is sticky-routed to
 (the deploy still fails, just later and less helpfully) — but say so in the
 docs rather than letting a reader assume the refusal is total.
 
+A destroy-then-create replacement (`--recreate-via-sdk-provider`, the
+delete-first arm) deletes the old resource BEFORE calling `create()`, so a
+create-side pre-flight refusal there leaves no resource at all. A provider
+whose `create()` refuses without any AWS call also implements the optional
+`refuseCreate`, running the same checks: both arms call it before the delete
+(go-to-k/cdkd#7619, `KinesisStreamProvider` is the reference).
+
 If a property is merely *unimplemented* rather than undeployable, this is the
 wrong mechanism — move it to `unhandledByDesign`, which converts the silent
 drop into the Cloud Control auto-route (see [`handledProperties` against the CFn schema](#handledproperties-against-the-cfn-schema)).

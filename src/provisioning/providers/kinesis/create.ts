@@ -29,24 +29,25 @@ import {
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
 /**
- * Create a Kinesis stream
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old stream
+ * (`refuseCreate`, go-to-k/cdkd#7619): a refusal there leaves the old
+ * stream in place.
  */
-export async function create(
+export function createPreflight(
   this: KinesisStreamProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
+) {
   // Issue #2178: the sink for the lines that QUOTE a value read off the bag.
   // `properties` arrives RESOLVED, so a `{{resolve:secretsmanager:...}}`
   // scalar is already plaintext by the time the readers below refuse one.
-  // The remaining `this.logger.debug` lines in this method name the stream
-  // rather than a property value and are part of issue #2177's TIER A sweep.
   const mask = maskerOrIdentity(context?.maskSecrets);
   const warn = (message: string): void => this.logger.warn(mask(message));
 
-  this.logger.debug(`Creating Kinesis stream ${logicalId}`);
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -149,6 +150,32 @@ export async function create(
       )
     );
   }
+  return {
+    mask,
+    desiredTags,
+    streamName,
+    maxRecordRead,
+    retentionRead,
+    strategyRead,
+    desiredRead,
+  };
+}
+
+/**
+ * Create a Kinesis stream
+ */
+export async function create(
+  this: KinesisStreamProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // The remaining `this.logger.debug` lines in this method name the stream
+  // rather than a property value and are part of issue #2177's TIER A sweep.
+  this.logger.debug(`Creating Kinesis stream ${logicalId}`);
+  const { mask, desiredTags, streamName, maxRecordRead, retentionRead, strategyRead, desiredRead } =
+    createPreflight.call(this, logicalId, resourceType, properties, context);
 
   // Set once CreateStream returns. No failure after it is this stream's name
   // collision: it is an auxiliary call's (the retention change,
