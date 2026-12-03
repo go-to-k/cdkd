@@ -269,7 +269,7 @@ globaltable-keyschema-replace	2026-12-03T13:10:28Z	PASS	105	verify.sh	rc ok, orp
 globaltable-stream-view-type	2026-12-02T15:07:59Z	PASS	717	verify.sh	rc ok, destroy 7 deleted 0 errors, orph clean (ddb us-east-1/us-west-2/eu-west-1, S3, IAM)
 globaltable-template-baseline-drift	2026-11-29T12:43:12Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
-glue-update-hardening	2026-12-03T13:15:44Z	PASS	310	verify.sh	rc ok, orph clean; #7646 RUNNING-before-destroy arm; RED probe fired
+glue-update-hardening	2026-12-03T13:52:56Z	PASS	301	verify.sh	rc ok, orph clean; #7627 batch 3 re-run after #7647 crawler race fix, own state bucket
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-11-29T14:45:11Z	FAIL	14	verify.sh	env: sts get-federation-token needs IAM-user credentials
 held-key-rename	2026-11-30T15:36:39Z	PASS	130	verify.sh	us-east-1; #7395 PR #7417
@@ -457,7 +457,7 @@ rds-dbinstance-processor-features	2026-11-29T08:45:27Z	PASS	2108	verify.sh	rc ok
 rds-dbinstance-snapshot-restore	2026-11-29T14:38:17Z	PASS	3340	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-express-cluster	2026-11-29T08:55:49Z	PASS	1216	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-fix-forward-orphan	2026-11-29T19:34:16Z	PASS	1214	verify.sh	rc ok, orph clean, own state bucket for #7309
-rds-full-stack	2026-12-03T13:10:28Z	FAIL	70	verify.sh	rc=1: AWS retired postgres 16.9 (fixture VER_16_9), not PR-related
+rds-full-stack	2026-12-03T13:52:56Z	PASS	1103	verify.sh	rc ok, orph clean; #7627 batch 3 re-run after #7644 VER_16 pin
 rds-multiaz-cluster	2026-11-28T22:21:21Z	PASS	4171	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 rds-option-group-revert	2026-11-29T11:31:37Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-mixed-direction	2026-12-03T09:56:24Z	PASS	145	verify.sh	rc ok, orph clean (#7634)
