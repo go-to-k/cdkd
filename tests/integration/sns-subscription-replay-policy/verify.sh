@@ -7,7 +7,8 @@
 # same subscription ARN, no ReplayPolicy read back), and so must cdkd.
 #
 # Phase 1 deploys a FIFO topic with an archive, a FIFO queue and the L1
-# subscription with no ReplayPolicy. Phase 2 adds a ReplayPolicy starting
+# subscription with no ReplayPolicy. Phase 4 drops the archive so the destroy
+# can delete the topic. Phase 2 adds a ReplayPolicy starting
 # inside the archive (the archive begins at topic creation, so the timestamp
 # is taken after phase 1). Phase 3 removes it again: the subscription ARN must
 # be unchanged and AWS must report no ReplayPolicy.
@@ -54,6 +55,9 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors tolerated)"
+  # SNS refuses to delete a topic that still has an archive.
+  [ -n "${TOPIC_ARN:-}" ] && aws sns set-topic-attributes --region "${AWS_REGION}" --topic-arn "${TOPIC_ARN}" \
+    --attribute-name ArchivePolicy --attribute-value '{}' >/dev/null 2>&1
   ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   exit ${rc}
 }
@@ -150,6 +154,15 @@ if [ "${REPLAY_3}" != "None" ] && [ -n "${REPLAY_3}" ]; then
   exit 1
 fi
 echo "    ReplayPolicy cleared on ${SUB_ARN_1}, same ARN (✓)"
+
+echo ""
+echo "==> Phase 4: drop the archive (SNS refuses to delete an archived topic), then destroy"
+CDKD_TEST_NO_ARCHIVE=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+ARCHIVE_4="$(aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${AWS_REGION}" --query 'Attributes.ArchivePolicy' --output text)"
+if [ "${ARCHIVE_4}" != "None" ] && [ -n "${ARCHIVE_4}" ]; then
+  echo "FAIL: phase 4: ArchivePolicy is still '${ARCHIVE_4}'"
+  exit 1
+fi
 
 echo ""
 echo "==> Destroy"

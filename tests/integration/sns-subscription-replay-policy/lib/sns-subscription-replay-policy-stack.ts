@@ -15,7 +15,10 @@ import type { Construct } from 'constructs';
  * replay's `StartingPoint` must fall inside the archive, which starts when the
  * topic is created, so `verify.sh` passes it in a LATER deploy
  * (`CDKD_TEST_REPLAY_FROM`, an ISO timestamp); without it the subscription
- * declares no ReplayPolicy.
+ * declares no ReplayPolicy. SNS refuses to delete a topic that still has an
+ * archive ("Cannot delete a topic with an ArchivePolicy", CloudFormation's
+ * delete fails the same way), so `CDKD_TEST_NO_ARCHIVE=true` drops it before
+ * the destroy.
  *
  * covers: AWS::SNS::Subscription
  * covers: AWS::SNS::Topic
@@ -27,11 +30,12 @@ export class SnsSubscriptionReplayPolicyStack extends cdk.Stack {
     super(scope, id, props);
 
     const replayFrom = process.env.CDKD_TEST_REPLAY_FROM;
+    const archive = process.env.CDKD_TEST_NO_ARCHIVE !== 'true';
 
     const topic = new sns.Topic(this, 'Topic', {
       fifo: true,
       contentBasedDeduplication: true,
-      messageRetentionPeriodInDays: 1,
+      ...(archive && { messageRetentionPeriodInDays: 1 }),
     });
     const queue = new sqs.Queue(this, 'Queue', { fifo: true });
     queue.addToResourcePolicy(
