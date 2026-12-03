@@ -213,7 +213,7 @@ describe('verify.sh crawl_keepalive_driver (issues #7398, #7646)', () => {
   // must not depend on when the destroy's delete lands. Each case lands it at
   // a different point of the driver's life, the crawl having been read
   // RUNNING before the destroy; the last read before the delete must be
-  // RUNNING (or a StartCrawler that returned) in every one.
+  // RUNNING in every one (verify.sh counts nothing else as RUNNING).
   it.each([
     {
       name: 'before the driver makes any read (a destroy faster than one get-crawler)',
@@ -250,7 +250,7 @@ describe('verify.sh crawl_keepalive_driver (issues #7398, #7646)', () => {
       expect(readFileSync(join(dir, 'state'), 'utf8').trim()).toBe('READY');
       const ev = events(dir);
       expect(ev.some((l) => / delete-reached$/.test(l))).toBe(true);
-      expect(ev.at(-1)).toMatch(/^last-read [0-9:]+ (RUNNING|start-crawler)$/);
+      expect(ev.at(-1)).toMatch(/^last-read [0-9:]+ RUNNING$/);
     }),
     60_000
   );

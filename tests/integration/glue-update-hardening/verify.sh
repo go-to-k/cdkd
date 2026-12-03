@@ -1307,12 +1307,15 @@ fi
 # read before the delete not RUNNING) from a RUNNING crawl the destroy went
 # through without stopping.
 if ! grep -qF "${CRAWLER_STOP_NEEDLE}" <<<"${DESTROY_PLAIN}"; then
+  # Unreachable while the pre-destroy precondition stands (it always writes a
+  # RUNNING line before the destroy starts): the guard that reports its removal.
   if ! grep -qE '^[0-9:]+ RUNNING( pre-destroy)?$' "${CRAWL_EVENTS}"; then
     echo "FAIL: issues #7398/#7646 — no read of the crawler RUNNING before the destroy reached it (see its events above): the RUNNING precondition did not hold, a fixture timing miss, not a verdict on the provider" >&2
     exit 1
   fi
-  # A trailing start-crawler counts as RUNNING: StartCrawler returned, and the
-  # delete came before the next read.
+  # Only a RUNNING read counts: a trailing start-crawler (a restart the delete
+  # beat to the next read) is not yet RUNNING on Glue's side, so a delete going
+  # through then is a timing miss, not a provider regression.
   CRAWL_LAST_READ="$(grep -E '^last-read ' "${CRAWL_EVENTS}" | tail -n 1 || true)"
   CRAWL_LAST_AT="$(cut -d' ' -f2 <<<"${CRAWL_LAST_READ}")"
   CRAWL_LAST_STATE="$(cut -d' ' -f3 <<<"${CRAWL_LAST_READ}")"
@@ -1322,8 +1325,8 @@ if ! grep -qF "${CRAWLER_STOP_NEEDLE}" <<<"${DESTROY_PLAIN}"; then
     CRAWL_LAST_STATE="none"
     CRAWL_LAST_AT="driver ended: $(tail -n 1 "${CRAWL_EVENTS}")"
   fi
-  if [ "${CRAWL_LAST_STATE}" != "RUNNING" ] && [ "${CRAWL_LAST_STATE}" != "start-crawler" ]; then
-    echo "FAIL: issue #7398 — the last crawler read before the delete was '${CRAWL_LAST_STATE}' (at ${CRAWL_LAST_AT}), not RUNNING (see its events above): the crawl ended before a restart, a fixture timing miss, not a verdict on the provider" >&2
+  if [ "${CRAWL_LAST_STATE}" != "RUNNING" ]; then
+    echo "FAIL: issue #7398 — the last crawler read before the delete was '${CRAWL_LAST_STATE}' (at ${CRAWL_LAST_AT}), not RUNNING (see its events above): the crawl ended, or a restart was not yet read RUNNING, before the delete — a fixture timing miss, not a verdict on the provider" >&2
     exit 1
   fi
   echo "FAIL: issue #6752 — DeleteCrawler was not refused as running: the last crawler read before the delete line was '${CRAWL_LAST_STATE}' at ${CRAWL_LAST_AT}, and the delete went through without the provider's stop line. A provider regression (or a reworded stop line), unless the crawl ended in the second or two between that read and the delete: compare with the delete line's timestamp" >&2
