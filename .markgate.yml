@@ -310,6 +310,7 @@ gates:
       - "src/provisioning/providers/pipes/key-referent-detach.ts"
       - "src/provisioning/providers/pipes/removal-restore.ts"
       - "src/provisioning/providers/pipes/settle.ts"
+      - "src/provisioning/providers/pipes/shared.ts"
       - "src/provisioning/providers/s3-bucket/accelerate-restore.ts"
       - "src/provisioning/providers/s3-bucket/apply-diffs.ts"
       - "src/provisioning/providers/stepfunctions/removal-restore.ts"

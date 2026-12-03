@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
   CreatePipeCommand,
   DeletePipeCommand,
@@ -47,8 +47,41 @@ vi.mock('../../../../src/utils/logger.js', () => ({
   }),
 }));
 
+const deadline = vi.hoisted(() => ({ expired: false }));
+vi.mock('../../../../src/deployment/resource-deadline.js', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../../../src/deployment/resource-deadline.js')
+  >('../../../../src/deployment/resource-deadline.js');
+  return { ...actual, enclosingDeadlineExpired: () => deadline.expired };
+});
+
+const sink = vi.hoisted(() => ({ events: [] as string[] }));
+vi.mock('../../../../src/provisioning/created-resource-sink.js', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../../../src/provisioning/created-resource-sink.js')
+  >('../../../../src/provisioning/created-resource-sink.js');
+  return {
+    ...actual,
+    reportCreatedResource: (...args: Parameters<typeof actual.reportCreatedResource>) => {
+      sink.events.push(`report ${String(args[3])}`);
+      return actual.reportCreatedResource(...args);
+    },
+    retractCreatedResource: (...args: Parameters<typeof actual.retractCreatedResource>) => {
+      sink.events.push('retract');
+      return actual.retractCreatedResource(...args);
+    },
+  };
+});
+
 import { PipesPipeProvider } from '../../../../src/provisioning/providers/pipes-provider.js';
-import { PIPE_ROLE_PROPAGATION_RECREATES } from '../../../../src/provisioning/providers/pipes/shared.js';
+import {
+  PIPE_ROLE_PROPAGATION_RECREATES,
+  isRolePermissionCreateFailure,
+} from '../../../../src/provisioning/providers/pipes/shared.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+} from '../../../../src/provisioning/interrupt-watch.js';
 import {
   isMarkedNonRetryable,
   retryClassificationText,
@@ -68,20 +101,34 @@ const PROPS = { Name: NAME, RoleArn: 'arn:aws:iam::123456789012:role/r', Source:
  * for CREATE_FAILED, or `undefined` for RUNNING. A delete makes it NotFound
  * until the next CreatePipe, unless `holdAfterDelete` keeps it DELETING.
  */
-function pipeAws(outcomes: Array<string | undefined>, opts: { holdAfterDelete?: boolean } = {}) {
+function pipeAws(
+  outcomes: Array<string | undefined>,
+  opts: {
+    holdAfterDelete?: boolean;
+    /** Runs when a read answers NotFound (the cleanup's gone read). */
+    onGoneRead?: () => void;
+    /** Refuses the Nth CreatePipe (1-based). */
+    refuseCreate?: number;
+  } = {}
+) {
   let creates = 0;
   let exists = false;
   let deleting = false;
   mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
     switch (command.constructor.name) {
       case 'CreatePipeCommand':
-        if (exists) throw Object.assign(new Error(`Pipe ${NAME} already exists.`), { name: 'ConflictException' });
+        if (exists || opts.refuseCreate === creates + 1) {
+          throw Object.assign(new Error(`Pipe ${NAME} already exists.`), { name: 'ConflictException' });
+        }
         creates++;
         exists = true;
         deleting = false;
         return { Name: NAME, Arn: ARN, CreationTime: new Date(creates * 1000) };
       case 'DescribePipeCommand': {
-        if (!exists) throw new NotFoundException({ message: 'gone', $metadata: {} });
+        if (!exists) {
+          opts.onGoneRead?.();
+          throw new NotFoundException({ message: 'gone', $metadata: {} });
+        }
         if (deleting) return { Name: NAME, Arn: ARN, CurrentState: 'DELETING' };
         const reason = outcomes[creates - 1];
         return reason === undefined
@@ -126,6 +173,8 @@ async function failure(p: Promise<unknown>): Promise<Error> {
 beforeEach(() => {
   mockSend.mockReset();
   childLogger.info.mockReset();
+  deadline.expired = false;
+  sink.events = [];
 });
 
 describe('PipesPipeProvider.create: role-permission CREATE_FAILED (go-to-k/cdkd#7652)', () => {
@@ -167,5 +216,74 @@ describe('PipesPipeProvider.create: role-permission CREATE_FAILED (go-to-k/cdkd#
     const error = await failure(provider().create('Pipe', TYPE, PROPS));
     expect(sent(CreatePipeCommand)).toBe(1);
     expect(error.message).toMatch(/cdkd started deleting the pipe it had created/);
+  });
+  it('reports the pipe of each attempt and retracts the failed one before the next create', async () => {
+    pipeAws([PROPAGATION_REASON, undefined]);
+    await provider().create('Pipe', TYPE, PROPS);
+    expect(sink.events).toHaveLength(3);
+    expect(sink.events[0]).toMatch(/^report /);
+    expect(sink.events[1]).toBe('retract');
+    expect(sink.events[2]).toMatch(/^report /);
+    // Each report carries its own CreatePipe's identity (its CreationTime).
+    expect(sink.events[2]).not.toBe(sink.events[0]);
+  });
+
+  it('names the re-create when the CreatePipe of a re-create fails', async () => {
+    pipeAws([PROPAGATION_REASON, undefined], { refuseCreate: 2 });
+    const error = await failure(provider().create('Pipe', TYPE, PROPS));
+    expect(sent(CreatePipeCommand)).toBe(2);
+    expect(error.message).toMatch(/^Failed to create Pipe Pipe: /);
+    expect(error.message).toContain('while re-creating it, attempt 1 of 2');
+  });
+
+  it('sends no re-create once the enclosing resource deadline has expired', async () => {
+    pipeAws([PROPAGATION_REASON, undefined], {
+      onGoneRead: () => {
+        deadline.expired = true;
+      },
+    });
+    const error = await failure(provider().create('Pipe', TYPE, PROPS));
+    expect(sent(CreatePipeCommand)).toBe(1);
+    expect(error.message).toContain('AWS reports CREATE_FAILED');
+  });
+
+  describe('on Ctrl-C', () => {
+    let baseline: readonly unknown[] = [];
+    beforeEach(() => {
+      disarmInterruptWatchForTests();
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+      baseline = process.listeners('SIGINT');
+    });
+    afterEach(() => {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+    });
+
+    it('sends no re-create after a Ctrl-C that landed once the pipe was confirmed gone', async () => {
+      pipeAws([PROPAGATION_REASON, undefined], {
+        onGoneRead: () => {
+          const ours = process.listeners('SIGINT').filter((l) => !baseline.includes(l));
+          for (const listener of ours) (listener as unknown as () => void)();
+        },
+      });
+      const error = await failure(provider().create('Pipe', TYPE, PROPS));
+      expect(sent(CreatePipeCommand)).toBe(1);
+      expect(error.name).toBe('InterruptedWaitError');
+    });
+  });
+
+  it('marks only a CREATE-phase failure: the same reason on an update is not re-created', async () => {
+    mockSend.mockImplementation(async () => ({
+      Name: NAME,
+      Arn: ARN,
+      CurrentState: 'UPDATE_FAILED',
+      StateReason: PROPAGATION_REASON,
+    }));
+    const p = provider();
+    const error = await failure(
+      p.waitForSettled(NAME, 'Pipe', TYPE, 'update', (s: string) => s, new Date(0))
+    );
+    expect(error.message).toContain('AWS reports UPDATE_FAILED');
+    expect(isRolePermissionCreateFailure(error)).toBe(false);
   });
 });

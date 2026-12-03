@@ -8,21 +8,25 @@
    retry (traits/CdkdTraits.tla, trait 1) never sees it: the failure is
    raised by the settle wait, after the call returned, and is non-retryable.
 
-   Cited files (the tla-sync gate in .markgate.yml covers both):
+   Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/pipes/create.ts
      src/provisioning/providers/pipes/settle.ts
+     src/provisioning/providers/pipes/shared.ts
 
    Code map:
-     Create    create.ts:75 CreatePipe; recorded (reportCreatedResource) at
-               once, so a live pipe is never unrecorded
-     Settle    create.ts:132 waitForSettled; settle.ts:90 a *_FAILED read
-               throws, settle.ts:115 marks the role-permission reason
-     Retire    create.ts:138 retireFailedCreate: DeletePipe (create.ts:229),
-               then the gone wait (create.ts:241); `gone` only on a NotFound
-               read (create.ts:233, :263)
-     Recreate  create.ts:148 only when the reason is the role-permission one,
+     Create    create.ts:78 CreatePipe; recorded at once (reportCreatedResource,
+               create.ts:112), so a live pipe is never unrecorded
+     Settle    create.ts:138 waitForSettled; settle.ts:74 a *_FAILED read
+               throws, settle.ts:99 marks the role-permission reason
+     Retire    create.ts:144 retireFailedCreate: DeletePipe (create.ts:242),
+               then the gone wait (create.ts:254); `gone` only on a NotFound
+               read (create.ts:246, :276)
+     Recreate  create.ts:154 only when the reason is the role-permission one,
                the budget is left, and the pipe was confirmed gone
-               (RecreateBudget = PIPE_ROLE_PROPAGATION_RECREATES)
+               (RecreateBudget = PIPE_ROLE_PROPAGATION_RECREATES); a latched
+               Ctrl-C or an expired resource deadline ends the loop there
+               instead (not modelled: both surface a failure the user caused
+               or set, never a propagation one)
 
    AWS traits (per run):
      pc       ticks left before the grant has propagated (0..Bound)

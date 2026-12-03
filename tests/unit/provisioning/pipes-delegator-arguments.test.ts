@@ -55,7 +55,7 @@ type Module = Record<string, unknown>;
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['create', create, 'create', 4],
   ['refuseCreate', create, 'createPreflight', 4],
-  ['retireFailedCreate', create, 'retireFailedCreate', 6],
+  ['retireFailedCreate', create, 'retireFailedCreate', 7],
   ['waitForSettled', settle, 'waitForSettled', 6],
   ['update', update, 'update', 6],
   ['delete', del, 'deleteImpl', 5],

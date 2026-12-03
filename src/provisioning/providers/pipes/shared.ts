@@ -102,6 +102,38 @@ export const PIPE_CLEANUP_MAX_WAIT_MS = 60_000;
 export const PIPE_ROLE_PROPAGATION_RECREATES = 2;
 
 /**
+ * The start of the `StateReason` Pipes reports when a pipe's create-time check
+ * finds its role unable to call a source or target action (go-to-k/cdkd#7652),
+ * measured as "Input parameter is invalid from the request due to : The
+ * provided customer role does not have permissions to call ReceiveMessage on
+ * SQS" (and `DeleteMessage` on SQS). Right after the role's policy is written,
+ * that is IAM propagation, not a missing grant.
+ */
+export const PIPE_ROLE_PERMISSION_REASON =
+  'The provided customer role does not have permissions to call';
+
+const rolePermissionCreateFailures = new WeakSet<object>();
+
+/** Whether a pipe's `StateReason` is {@link PIPE_ROLE_PERMISSION_REASON}'s. */
+export function isRolePermissionReason(reason: string | undefined): boolean {
+  return reason?.includes(PIPE_ROLE_PERMISSION_REASON) === true;
+}
+
+/** Mark the settle's `CREATE_FAILED` error for {@link isRolePermissionCreateFailure}. */
+export function markRolePermissionCreateFailure(error: Error): void {
+  rolePermissionCreateFailures.add(error);
+}
+
+/**
+ * Whether `error` is `waitForSettled`'s `CREATE_FAILED` failure whose
+ * `StateReason` is {@link PIPE_ROLE_PERMISSION_REASON}: the one settle failure
+ * `create()` answers by deleting and re-creating the pipe.
+ */
+export function isRolePermissionCreateFailure(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && rolePermissionCreateFailures.has(error);
+}
+
+/**
  * Members of each `UpdatePipeSource*Parameters` shape, per source block.
  * Every member the create-side block has and these lack is CREATE-ONLY in the
  * CFn schema (`StartingPosition`, `StartingPositionTimestamp`, `QueueName`,

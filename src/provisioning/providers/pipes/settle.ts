@@ -12,29 +12,13 @@ import {
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
-import { PIPE_POLL_INTERVAL_MS, PIPE_SETTLE_MAX_WAIT_MS, SETTLED_STATES } from './shared.js';
-
-/**
- * The start of the `StateReason` Pipes reports when a pipe's create-time check
- * finds its role unable to call a source or target action (go-to-k/cdkd#7652),
- * measured as "Input parameter is invalid from the request due to : The
- * provided customer role does not have permissions to call ReceiveMessage on
- * SQS" (and `DeleteMessage` on SQS). Right after the role's policy is written,
- * that is IAM propagation, not a missing grant.
- */
-export const PIPE_ROLE_PERMISSION_REASON =
-  'The provided customer role does not have permissions to call';
-
-const rolePermissionCreateFailures = new WeakSet<object>();
-
-/**
- * Whether `error` is {@link waitForSettled}'s `CREATE_FAILED` failure whose
- * `StateReason` is {@link PIPE_ROLE_PERMISSION_REASON}: the one settle failure
- * `create()` answers by deleting and re-creating the pipe.
- */
-export function isRolePermissionCreateFailure(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && rolePermissionCreateFailures.has(error);
-}
+import {
+  PIPE_POLL_INTERVAL_MS,
+  PIPE_SETTLE_MAX_WAIT_MS,
+  SETTLED_STATES,
+  isRolePermissionReason,
+  markRolePermissionCreateFailure,
+} from './shared.js';
 
 /**
  * Poll `DescribePipe` until the pipe rests in `RUNNING` / `STOPPED`.
@@ -110,9 +94,9 @@ export async function waitForSettled(
           if (
             phase === 'create' &&
             state === 'CREATE_FAILED' &&
-            response.StateReason?.includes(PIPE_ROLE_PERMISSION_REASON) === true
+            isRolePermissionReason(response.StateReason)
           ) {
-            rolePermissionCreateFailures.add(failure);
+            markRolePermissionCreateFailure(failure);
           }
           throw markNonRetryable(failure);
         }

@@ -272,7 +272,14 @@ env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_LATE_GRANT=true \
 LATE_RC=$?
 set -e
 cat "${LATE_LOG}"
-[ "${LATE_RC}" -eq 0 ] || { echo "FAIL: the late-grant deploy failed (go-to-k/cdkd#7652: a pipe that went CREATE_FAILED while its role's grant propagated was never re-created)" >&2; exit 1; }
+if [ "${LATE_RC}" -ne 0 ]; then
+  if grep -q "re-creating the pipe" "${LATE_LOG}"; then
+    echo "FAIL: the late-grant deploy failed although cdkd re-created the pipe: the grant did not propagate within the re-create budget (go-to-k/cdkd#7652)" >&2
+  else
+    echo "FAIL: the late-grant deploy failed (go-to-k/cdkd#7652: a pipe that went CREATE_FAILED while its role's grant propagated was never re-created)" >&2
+  fi
+  exit 1
+fi
 # Vacuity guard: the arm proves nothing unless the first create really met the
 # missing grant.
 grep -q "Pipe Pipe: its role could not yet use a permission it was just granted" "${LATE_LOG}" \
@@ -287,7 +294,8 @@ esac
 echo "    OK: the pipe was re-created after its grant propagated (RUNNING, Source=${LATE_SRC})"
 
 echo "==> Destroy the late-grant stack"
-node "${LOCAL_DIST}" destroy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_LATE_GRANT=true \
+  node "${LOCAL_DIST}" destroy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 for LP in "${LSTACK}-pipe" "${LSTACK}-delay"; do
   LGONE=""
   for _ in $(seq 1 24); do

@@ -16,15 +16,17 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
+import { startInterruptWatch } from '../../interrupt-watch.js';
+import { enclosingDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { orphanCommandRegionArg } from '../orphan-report.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
-import { isRolePermissionCreateFailure } from './settle.js';
 import {
   PIPE_CLEANUP_MAX_WAIT_MS,
   PIPE_POLL_INTERVAL_MS,
   PIPE_ROLE_PROPAGATION_RECREATES,
   PIPE_TYPE,
+  isRolePermissionCreateFailure,
   deleteFailureClassifier,
   desiredTagMap,
   pipeIdentityToken,
@@ -117,7 +119,10 @@ export async function create(
         error,
         (text) =>
           new ProvisioningError(
-            `Failed to create Pipe ${logicalId}: ${text}`,
+            `Failed to create Pipe ${logicalId}: ${text}` +
+              (recreates > 0
+                ? ` (while re-creating it, attempt ${String(recreates)} of ${String(PIPE_ROLE_PROPAGATION_RECREATES)}, after it went CREATE_FAILED because its role could not yet use a permission it was just granted)`
+                : ''),
             resourceType,
             logicalId,
             undefined,
@@ -147,6 +152,14 @@ export async function create(
       );
       // Only a pipe confirmed gone frees the name for the next CreatePipe.
       if (recreate && cleanup.gone) {
+        // The engine's deadline is a race that does not stop this loop, and a
+        // Ctrl-C latched during the cleanup: neither may send another
+        // CreatePipe (the pipe is gone and retracted, so nothing is left).
+        const watch = startInterruptWatch(`Pipe ${logicalId} re-create`);
+        const interrupted = watch.isInterrupted();
+        watch.dispose();
+        if (interrupted) throw watch.onInterrupted();
+        if (enclosingDeadlineExpired()) throw thrown;
         this.logger.info(
           safeMsg`Pipe ${logicalId}: its role could not yet use a permission it was just granted (IAM propagation); re-creating the pipe (${String(recreates + 1)}/${String(PIPE_ROLE_PROPAGATION_RECREATES)})`
         );
