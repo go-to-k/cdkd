@@ -14,12 +14,11 @@ import {
   type ListHostedZonesByNameCommandOutput,
   type VPCRegion,
 } from '@aws-sdk/client-route-53';
-import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { createMaskedLogSinks, maskerOrIdentity } from '../../masked-retry-logger.js';
-import { readConfigString, replayWarn, requireConfigString } from '../../config-shape.js';
+import { readConfigString } from '../../config-shape.js';
 import { acquireIdempotencyToken } from '../idempotency-token.js';
 import { canonicalizeRoute53QueryName as canonicalizeQueryName } from '../../composite-id.js';
 import type {
@@ -35,6 +34,7 @@ import {
   declaresNoVpcs,
 } from './shared.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
+import { hostedZoneCreatePreflight, wrapHostedZoneCreateError } from './create-preflight.js';
 
 // ─── AWS::Route53::HostedZone ──────────────────────────────────────
 export async function createHostedZone(
@@ -47,38 +47,14 @@ export async function createHostedZone(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Route 53 hosted zone ${logicalId}`);
 
-  const name = properties['Name'] as string;
-  if (!name) {
-    throw new ProvisioningError(
-      `Name is required for hosted zone ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
-
-  // go-to-k/cdkd#2762: create-only (declaring it used to route the zone
-  // through Cloud Control). Sent as declared; Route 53 accepts both the bare
-  // id and its `/delegationset/` form (measured us-east-1, 2026-10-27). A
-  // non-string is refused, not dropped: dropping it would give the zone a
-  // fresh set of name servers, which cannot be changed afterwards.
-  let delegationSetId: string | undefined;
-  try {
-    delegationSetId =
-      requireConfigString(
-        properties['DelegationSetId'],
-        '',
-        'AWS::Route53::HostedZone DelegationSetId',
-        replayWarn(this.logger, context)
-      ) || undefined;
-  } catch (error) {
-    throw new ProvisioningError(
-      `Hosted zone ${logicalId}: ${describeAwsFailure(error).detail}`,
-      resourceType,
-      logicalId,
-      undefined,
-      error instanceof Error ? error : undefined
-    );
-  }
+  const { name, delegationSetId, createComment } = hostedZoneCreatePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    mask,
+    context
+  );
 
   // Set once CreateHostedZone returns (or a replay ADOPTS the zone). No
   // failure after it is this zone's name collision: it is an auxiliary
@@ -90,17 +66,6 @@ export async function createHostedZone(
   let createdZoneId: string | undefined;
   let zoneRolledBack = false;
   try {
-    const hostedZoneConfig = properties['HostedZoneConfig'] as Record<string, unknown> | undefined;
-    // Refuse a malformed container rather than silently dropping the comment
-    // (issue #1493): the truthiness gate below indexes it, so a string /
-    // array / unresolved intrinsic would yield `undefined` and no comment.
-    const createComment = readConfigString(
-      hostedZoneConfig,
-      'Comment',
-      '',
-      'AWS::Route53::HostedZone HostedZoneConfig'
-    );
-
     // VPCs property (for private hosted zones)
     const vpcs = properties['VPCs'] as Array<Record<string, unknown>> | undefined;
     // For CreateHostedZone, only one VPC can be specified; additional VPCs are associated after creation
@@ -313,22 +278,7 @@ export async function createHostedZone(
     // BEFORE the rethrow: the Accelerated Recovery arm throws its own
     // ProvisioningError, which must carry the mark too.
     if (zoneCreated) markAuxiliaryFailure(error, logicalId);
-    const cause = error instanceof Error ? error : undefined;
-    const thrown =
-      error instanceof ProvisioningError
-        ? error
-        : this.wrapCaughtError(
-            mask,
-            error,
-            (text) =>
-              new ProvisioningError(
-                `Failed to create hosted zone ${logicalId}: ${text}`,
-                resourceType,
-                logicalId,
-                undefined,
-                cause
-              )
-          );
+    const thrown = wrapHostedZoneCreateError(this, mask, error, logicalId, resourceType);
     // go-to-k/cdkd#4583: the zone (created, or adopted by caller reference
     // from this create's own earlier attempt) is live with no state record.
     if (createdZoneId !== undefined && !zoneRolledBack) {

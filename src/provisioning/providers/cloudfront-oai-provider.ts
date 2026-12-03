@@ -57,6 +57,44 @@ export class CloudFrontOAIProvider implements ResourceProvider {
   /**
    * Create a CloudFront Origin Access Identity
    */
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): string {
+    return this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * Every check `create()` makes on the bag before any AWS call, returning
+   * the `Comment` it sends. Makes no call. A malformed container is wrapped
+   * by the same helper as the create's catch, so it surfaces as the same
+   * ProvisioningError as every other failure of `create()`, rather than
+   * escaping untyped into the deploy engine's retry loop.
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): string {
+    const config = properties['CloudFrontOriginAccessIdentityConfig'] as
+      | Record<string, unknown>
+      | undefined;
+    try {
+      return readConfigString(
+        config,
+        'Comment',
+        '',
+        'AWS::CloudFront::CloudFrontOriginAccessIdentity CloudFrontOriginAccessIdentityConfig'
+      );
+    } catch (error) {
+      throw wrapOaiCreateError(this, logicalId, resourceType, error, context);
+    }
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
@@ -65,20 +103,8 @@ export class CloudFrontOAIProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating CloudFront OAI ${logicalId}`);
 
-    const config = properties['CloudFrontOriginAccessIdentityConfig'] as
-      | Record<string, unknown>
-      | undefined;
+    const comment = this.createPreflight(logicalId, resourceType, properties, context);
     try {
-      // Inside the try so a malformed container surfaces as a ProvisioningError
-      // like every other failure of this method, rather than escaping untyped
-      // into the deploy engine's retry loop.
-      const comment = readConfigString(
-        config,
-        'Comment',
-        '',
-        'AWS::CloudFront::CloudFrontOriginAccessIdentity CloudFrontOriginAccessIdentityConfig'
-      );
-
       // `reserveStackCreateToken` adds the stack's create-token ledger
       // (go-to-k/cdkd#4438): its nonce is replaced whenever cdkd lets go of
       // resources it made, so an identity a destroy or `cdkd orphan` left
@@ -119,19 +145,7 @@ export class CloudFrontOAIProvider implements ResourceProvider {
         },
       };
     } catch (error) {
-      const cause = error instanceof Error ? error : undefined;
-      throw this.wrapCaughtError(
-        maskerOrIdentity(context?.maskSecrets),
-        error,
-        (text) =>
-          new ProvisioningError(
-            `Failed to create CloudFront OAI ${logicalId}: ${text}`,
-            resourceType,
-            logicalId,
-            undefined,
-            cause
-          )
-      );
+      throw wrapOaiCreateError(this, logicalId, resourceType, error, context);
     }
   }
 
@@ -350,9 +364,10 @@ export class CloudFrontOAIProvider implements ResourceProvider {
    * before it wraps.
    *
    * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * side-effect-free constructor call. Not private: `wrapOaiCreateError`
+   * (the create's catch and its pre-flight) calls it.
    */
-  private wrapCaughtError(
+  wrapCaughtError(
     mask: MaskerFn,
     error: unknown,
     build: (text: string) => ProvisioningError
@@ -476,4 +491,31 @@ export class CloudFrontOAIProvider implements ResourceProvider {
       }),
     };
   }
+}
+
+/**
+ * The error `create()` throws for a failure of its own (`Failed to create
+ * CloudFront OAI ...`), shared by its catch and its pre-flight so the two
+ * throw the same text.
+ */
+function wrapOaiCreateError(
+  provider: CloudFrontOAIProvider,
+  logicalId: string,
+  resourceType: string,
+  error: unknown,
+  context?: CreateContext
+): ProvisioningError {
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapCaughtError(
+    maskerOrIdentity(context?.maskSecrets),
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create CloudFront OAI ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        undefined,
+        cause
+      )
+  );
 }

@@ -61,6 +61,7 @@ import {
 import {
   toSdkUserPoolPolicies,
   create,
+  createPreflight,
   regionArg,
   reportPossibleOrphanPools,
 } from './cognito/create.js';
@@ -290,6 +291,16 @@ export class CognitoUserPoolProvider implements ResourceProvider {
 
   toSdkUserPoolPolicies(policies: Record<string, unknown>): UserPoolPolicyType | undefined {
     return toSdkUserPoolPolicies.call(this, policies);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

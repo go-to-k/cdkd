@@ -152,14 +152,26 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   /**
    * Create an anomaly detection model via `PutAnomalyDetector`.
    */
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    this.logger.debug(`Creating CloudWatch anomaly detector ${logicalId}`);
+  ): PutAnomalyDetectorCommandInput {
+    return this.createPreflight(logicalId, resourceType, properties, context);
+  }
 
+  /**
+   * Every check `create()` makes on the bag before any AWS call, returning the
+   * `PutAnomalyDetector` input it sends. Makes no call.
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): PutAnomalyDetectorCommandInput {
     // Issue #2178: `toDate` quotes the offending `ExcludedTimeRanges` entry
     // back at the user, and `properties` arrives RESOLVED. Absent means
     // unmasked, the contract's back-compatible default.
@@ -172,6 +184,17 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
         logicalId
       );
     }
+    return params;
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    this.logger.debug(`Creating CloudWatch anomaly detector ${logicalId}`);
+    const params = this.createPreflight(logicalId, resourceType, properties, context);
 
     try {
       await this.cloudWatchClient.send(new PutAnomalyDetectorCommand(params));

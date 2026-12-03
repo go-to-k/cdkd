@@ -13,6 +13,7 @@ import {
   normalizeRecordName,
   zoneNameShown,
 } from './shared.js';
+import { templateHostedZoneId } from './create-preflight.js';
 
 // ─── RecordSet Helpers ────────────────────────────────────────────
 
@@ -54,12 +55,14 @@ export async function resolveHostedZoneId(
     remedy:
       "set HostedZoneId explicitly, or pass the '<zoneId>|<name>|<type>' composite via --resource",
   };
-  // Guard the TYPE, not just presence: an unresolved intrinsic
-  // (`Fn::ImportValue` / `Fn::GetAtt` / a Parameter `Ref`) is an OBJECT and
-  // therefore truthy, so an unguarded read stringifies it to
-  // `[object Object]` and sends that to AWS as a zone id.
-  const hostedZoneId = properties['HostedZoneId'];
-  if (typeof hostedZoneId === 'string' && hostedZoneId) return hostedZoneId;
+  const hostedZoneId = templateHostedZoneId(
+    properties,
+    logicalId,
+    resourceType,
+    physicalId,
+    subject.noun
+  );
+  if (hostedZoneId !== undefined) return hostedZoneId;
 
   // Declared out here because the terminal throw below is outside the
   // branch: a lookup that FAILED must surface its cause rather than the

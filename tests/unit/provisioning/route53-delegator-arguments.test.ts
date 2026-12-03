@@ -82,6 +82,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
 /** [companion module, class method, moved function, parameter count]. */
 const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['core', 'create', 'create', 4],
+  ['core', 'refuseCreate', 'refuseCreate', 4],
   ['core', 'delete', 'deleteImpl', 5],
   ['core', 'getAttribute', 'getAttribute', 3],
   ['core', 'getClient', 'getClient', 0],

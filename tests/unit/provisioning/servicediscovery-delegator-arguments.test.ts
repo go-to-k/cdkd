@@ -99,6 +99,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['maskErrorMessage', 'core', 'maskErrorMessage', 2],
   ['wrapCaughtError', 'core', 'wrapCaughtError', 3],
   ['create', 'dispatch', 'create', 4],
+  ['refuseCreate', 'dispatch', 'refuseCreate', 4],
   ['update', 'dispatch', 'update', 6],
   ['delete', 'dispatch', 'deleteImpl', 5],
   ['createNamespace', 'namespace', 'createNamespace', 4],

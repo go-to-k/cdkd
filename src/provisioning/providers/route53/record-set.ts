@@ -41,6 +41,7 @@ import { isRecordValuesMismatchRefusal } from './record-set-group-shape.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
+import { recordSetCreatePreflight } from './create-preflight.js';
 
 // ─── AWS::Route53::RecordSet ───────────────────────────────────────
 export async function createRecordSet(
@@ -53,15 +54,7 @@ export async function createRecordSet(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Route 53 record set ${logicalId}`);
 
-  refuseCfnUnresolvableZoneName(
-    this,
-    properties['HostedZoneName'],
-    'Record set',
-    logicalId,
-    resourceType,
-    undefined,
-    replayingState
-  );
+  recordSetCreatePreflight.call(this, logicalId, resourceType, properties, replayingState);
   // Unambiguous, as CloudFormation: a name shared by a public and a private
   // zone is refused ("specify HostedZoneId"), never guessed (#6540). NOT
   // downgraded on a replay (`replayingState`), the stated exception to the
