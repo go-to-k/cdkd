@@ -646,7 +646,9 @@ pre-flight free of any other side effect (no cache, token or
 A refusal `create()` makes only after an AWS READ (a command whose name starts
 with `Get`, `List`, `Describe`, `Head` or `BatchGet`, or the client's region)
 and before its first write — another owner holding an inline policy's name or
-a principal's recorded name, a region-decided shape — belongs in the optional
+a principal's recorded name, a region-decided shape, a key another owner's
+object holds (`foreignHolderRefusal`: an ELBv2 Listener's port, a subnet's
+network ACL association, go-to-k/cdkd#7656) — belongs in the optional
 async `refuseCreateAfterReads` instead (go-to-k/cdkd#7632; `IAMPolicyProvider`
 is the reference). Every arm awaits it right after `refuseCreate`, before the
 delete (and before the fallback's snapshot), through
@@ -671,7 +673,8 @@ fence also covers it, with the same read verbs (any other command counts as a
 write): a create probe that refuses after reads alone must be refused by the
 hook with the same armed reads, and the hook must throw nothing where the
 create reaches a write; the harness's reads never answer a foreign holder, so
-`sdk-wire-read-refuse-7632.test.ts` arms those answers per provider.
+`sdk-wire-read-refuse-7632.test.ts` and `sdk-wire-read-refuse-7656.test.ts`
+arm those answers per provider.
 
 If a property is merely *unimplemented* rather than undeployable, this is the
 wrong mechanism — move it to `unhandledByDesign`, which converts the silent

@@ -30,6 +30,7 @@ import { acquireIdempotencyToken } from '../idempotency-token.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type {
   CreateContext,
+  RefuseCreateAfterReadsContext,
   UpdateContext,
   ResourceCreateResult,
   ResourceDeleteResult,
@@ -505,58 +506,14 @@ export async function createSubnetNetworkAclAssociation(
   // association back instead of refusing it as another owner's.
   let replaceSent = false;
   try {
-    // Find the current NACL association for the subnet
-    const describeResponse = await this.ec2Client.send(
-      new DescribeNetworkAclsCommand({
-        Filters: [{ Name: 'association.subnet-id', Values: [subnetId] }],
-      })
+    const currentAssociationId = await refuseForeignSubnetAssociation.call(
+      this,
+      logicalId,
+      resourceType,
+      networkAclId,
+      subnetId,
+      context
     );
-
-    let currentAssociationId: string | undefined;
-    let currentAcl: { id: string | undefined; isDefault: boolean } | undefined;
-    for (const nacl of describeResponse.NetworkAcls ?? []) {
-      for (const assoc of nacl.Associations ?? []) {
-        if (assoc.SubnetId === subnetId) {
-          currentAssociationId = assoc.NetworkAclAssociationId;
-          currentAcl = { id: nacl.NetworkAclId, isDefault: nacl.IsDefault === true };
-          break;
-        }
-      }
-      if (currentAssociationId) break;
-    }
-
-    // go-to-k/cdkd#7433: a subnet on a network ACL other than its VPC's
-    // default was associated by someone; replacing that association takes
-    // the subnet off their ACL, and this stack's destroy would then leave it
-    // on the default one. CloudFormation refuses ("... already exists"); so
-    // does this, unless the stack itself holds the association.
-    if (currentAssociationId && currentAcl && !currentAcl.isDefault) {
-      const heldAssociation = currentAssociationId;
-      const sibling = stackRecordHoldingKey(
-        context?.replayingState === true,
-        // By the association id alone: a record naming the subnet whose
-        // association someone moved since is not this association's holder.
-        (write) => write.resourceType === resourceType && write.physicalId === heldAssociation
-      );
-      const own =
-        sibling === undefined &&
-        currentAcl.id === networkAclId &&
-        (await ownAttemptLeft(logicalId, heldAssociation));
-      if (sibling === undefined && !own) {
-        throw foreignHolderRefusal(
-          maskerOrIdentity(context?.maskSecrets)(
-            `Failed to create SubnetNetworkAclAssociation ${logicalId}: Subnet ${subnetId} is ` +
-              `already associated with network ACL ${currentAcl.id ?? '(unknown)'} ` +
-              `(${heldAssociation}), not its VPC's default. Nothing was sent: this stack does not ` +
-              `own that association, and replacing it would move the subnet off that network ACL. ` +
-              `Associate the subnet back with its VPC's default network ACL first if that ` +
-              `association is no longer used.`
-          ),
-          resourceType,
-          logicalId
-        );
-      }
-    }
 
     if (!currentAssociationId) {
       throw new ProvisioningError(
@@ -590,21 +547,135 @@ export async function createSubnetNetworkAclAssociation(
     if (replaceSent && isAmbiguousOutcomeError(error)) {
       getPriorAttempts(logicalId)?.notePossiblyLanded();
     }
-    if (error instanceof ProvisioningError) throw error;
-    const cause = error instanceof Error ? error : undefined;
-    throw this.wrapCaughtError(
-      maskerOrIdentity(context?.maskSecrets),
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create SubnetNetworkAclAssociation ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        )
-    );
+    throw wrapAssociationCreateError(this, context, error, logicalId, resourceType);
   }
+}
+
+/**
+ * `createSubnetNetworkAclAssociation`'s refusal of a subnet another owner
+ * associated, before a destroy-then-create replacement's delete
+ * (`refuseCreateAfterReads`, go-to-k/cdkd#7656): the same read and check,
+ * with the same message, and no write. The association the replacement is
+ * about to delete (`replacedPhysicalId`) is this stack's own.
+ */
+export async function refuseSubnetNetworkAclAssociationAfterReads(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: RefuseCreateAfterReadsContext
+): Promise<void> {
+  const { networkAclId, subnetId } = this.createSubnetNetworkAclAssociationPreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
+  try {
+    await refuseForeignSubnetAssociation.call(
+      this,
+      logicalId,
+      resourceType,
+      networkAclId,
+      subnetId,
+      context,
+      context?.replacedPhysicalId
+    );
+  } catch (error) {
+    throw wrapAssociationCreateError(this, context, error, logicalId, resourceType);
+  }
+}
+
+/**
+ * The subnet's current association id (`undefined` for none), read before
+ * the replace. A subnet on a network ACL other than its VPC's default was
+ * associated by someone (go-to-k/cdkd#7433); replacing that association
+ * takes the subnet off their ACL, and this stack's destroy would then leave
+ * it on the default one. CloudFormation refuses ("... already exists"); so
+ * does this, unless the stack itself holds the association, or it is
+ * `replaced`, the copy a destroy-then-create replacement deletes next.
+ */
+async function refuseForeignSubnetAssociation(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  networkAclId: string,
+  subnetId: string,
+  context: CreateContext | undefined,
+  replaced?: string
+): Promise<string | undefined> {
+  // Find the current NACL association for the subnet
+  const describeResponse = await this.ec2Client.send(
+    new DescribeNetworkAclsCommand({
+      Filters: [{ Name: 'association.subnet-id', Values: [subnetId] }],
+    })
+  );
+
+  let currentAssociationId: string | undefined;
+  let currentAcl: { id: string | undefined; isDefault: boolean } | undefined;
+  for (const nacl of describeResponse.NetworkAcls ?? []) {
+    for (const assoc of nacl.Associations ?? []) {
+      if (assoc.SubnetId === subnetId) {
+        currentAssociationId = assoc.NetworkAclAssociationId;
+        currentAcl = { id: nacl.NetworkAclId, isDefault: nacl.IsDefault === true };
+        break;
+      }
+    }
+    if (currentAssociationId) break;
+  }
+
+  if (currentAssociationId && currentAcl && !currentAcl.isDefault) {
+    const heldAssociation = currentAssociationId;
+    if (heldAssociation === replaced) return currentAssociationId;
+    const sibling = stackRecordHoldingKey(
+      context?.replayingState === true,
+      // By the association id alone: a record naming the subnet whose
+      // association someone moved since is not this association's holder.
+      (write) => write.resourceType === resourceType && write.physicalId === heldAssociation
+    );
+    const own =
+      sibling === undefined &&
+      currentAcl.id === networkAclId &&
+      (await ownAttemptLeft(logicalId, heldAssociation));
+    if (sibling === undefined && !own) {
+      throw foreignHolderRefusal(
+        maskerOrIdentity(context?.maskSecrets)(
+          `Failed to create SubnetNetworkAclAssociation ${logicalId}: Subnet ${subnetId} is ` +
+            `already associated with network ACL ${currentAcl.id ?? '(unknown)'} ` +
+            `(${heldAssociation}), not its VPC's default. Nothing was sent: this stack does not ` +
+            `own that association, and replacing it would move the subnet off that network ACL. ` +
+            `Associate the subnet back with its VPC's default network ACL first if that ` +
+            `association is no longer used.`
+        ),
+        resourceType,
+        logicalId
+      );
+    }
+  }
+  return currentAssociationId;
+}
+
+/** The error `createSubnetNetworkAclAssociation` throws for `error`, masked. */
+function wrapAssociationCreateError(
+  provider: EC2Provider,
+  context: CreateContext | undefined,
+  error: unknown,
+  logicalId: string,
+  resourceType: string
+): Error {
+  if (error instanceof ProvisioningError) return error;
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapCaughtError(
+    maskerOrIdentity(context?.maskSecrets),
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create SubnetNetworkAclAssociation ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        undefined,
+        cause
+      )
+  );
 }
 
 /**
@@ -749,6 +820,7 @@ export const networkAclMethods = {
   deleteNetworkAclEntry,
   updateNetworkAclEntry,
   createSubnetNetworkAclAssociation,
+  refuseSubnetNetworkAclAssociationAfterReads,
   deleteSubnetNetworkAclAssociation,
 };
 

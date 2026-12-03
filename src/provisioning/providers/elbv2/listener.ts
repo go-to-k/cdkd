@@ -21,6 +21,7 @@ import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import type {
   ResourceCreateResult,
   CreateContext,
+  RefuseCreateAfterReadsContext,
   ResourceUpdateResult,
   UpdateContext,
   SecretMasker,
@@ -100,7 +101,9 @@ export async function listenerOnPort(
  * another record of this stack holds, or this logical id's own leftover lets
  * the create go ahead; a denied read warns and goes ahead too, and any other
  * failed read is thrown for the engine's retry. Answers whether the port was
- * held before the create, for the wiring-failure cleanup (#4403).
+ * held before the create, for the wiring-failure cleanup (#4403). `replaced`,
+ * the listener a destroy-then-create replacement is about to delete, is this
+ * stack's own too (go-to-k/cdkd#7656).
  */
 export async function refuseForeignListener(
   this: ELBv2Provider,
@@ -108,7 +111,9 @@ export async function refuseForeignListener(
   resourceType: string,
   properties: Record<string, unknown>,
   maskSecrets: SecretMasker | undefined,
-  replayingState: boolean
+  replayingState: boolean,
+  /** The listener a destroy-then-create replacement deletes next: this stack's own. */
+  replaced?: string
 ): Promise<NameHeldBefore> {
   const loadBalancerArn = properties['LoadBalancerArn'];
   const port = properties['Port'] !== undefined ? Number(properties['Port']) : undefined;
@@ -133,6 +138,7 @@ export async function refuseForeignListener(
       : markRefusedBeforeApplying(readFailure);
   }
   if (holder === undefined) return 'free';
+  if (holder !== '' && holder === replaced) return 'held';
   const sibling = stackRecordHoldingKey(
     replayingState,
     (write) => write.resourceType === resourceType && write.physicalId === holder
@@ -155,6 +161,61 @@ export async function refuseForeignListener(
     ),
     resourceType,
     logicalId
+  );
+}
+
+/**
+ * `createListener()`'s refusal of a port another owner's listener holds,
+ * before a destroy-then-create replacement's delete (`refuseCreateAfterReads`,
+ * go-to-k/cdkd#7656): the same read and check, with the same message, and no
+ * write. The listener the replacement is about to delete
+ * (`replacedPhysicalId`) is this stack's own.
+ */
+export async function refuseListenerCreateAfterReads(
+  this: ELBv2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: RefuseCreateAfterReadsContext
+): Promise<void> {
+  listenerCreatePreflight(logicalId, resourceType, properties, context);
+  try {
+    await this.refuseForeignListener(
+      logicalId,
+      resourceType,
+      properties,
+      context?.maskSecrets,
+      context?.replayingState === true,
+      context?.replacedPhysicalId
+    );
+  } catch (error) {
+    throw wrapListenerCreateError(this, context?.maskSecrets, error, logicalId, resourceType);
+  }
+}
+
+/** The error `createListener()` throws for `error`, masked. */
+function wrapListenerCreateError(
+  provider: ELBv2Provider,
+  maskSecrets: SecretMasker | undefined,
+  error: unknown,
+  logicalId: string,
+  resourceType: string
+): ProvisioningError {
+  // `cause` carries the ORIGINAL error untouched (issue #2050): the
+  // classifier walks it for `$metadata`, so only the human-readable
+  // message is masked.
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapCaughtError(
+    maskerOrIdentity(maskSecrets),
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create Listener ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        undefined,
+        cause
+      )
   );
 }
 
@@ -371,22 +432,7 @@ export async function createListener(
     if (createSent && isAmbiguousOutcomeError(error)) {
       getPriorAttempts(logicalId)?.notePossiblyLanded();
     }
-    // `cause` carries the ORIGINAL error untouched (issue #2050): the
-    // classifier walks it for `$metadata`, so only the human-readable
-    // message is masked.
-    const cause = error instanceof Error ? error : undefined;
-    const thrown = this.wrapCaughtError(
-      maskerOrIdentity(maskSecrets),
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create Listener ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        )
-    );
+    const thrown = wrapListenerCreateError(this, maskSecrets, error, logicalId, resourceType);
     if (leftBehindArn !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, leftBehindArn);
     }

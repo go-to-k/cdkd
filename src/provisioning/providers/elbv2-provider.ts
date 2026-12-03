@@ -18,6 +18,7 @@ import type {
   ResourceImportInput,
   ResourceImportResult,
   CreateContext,
+  RefuseCreateAfterReadsContext,
   UpdateContext,
   SecretMasker,
   ResourceNotFound,
@@ -58,6 +59,7 @@ import {
   listenerPortHeld,
   listenerOnPort,
   refuseForeignListener,
+  refuseListenerCreateAfterReads,
   createListener,
   updateListener,
   deleteListener,
@@ -336,6 +338,21 @@ export class ELBv2Provider implements ResourceProvider {
     return createPreflight(logicalId, resourceType, properties, context);
   }
 
+  /**
+   * `create()`'s read-then-refuse check, before a destroy-then-create
+   * replacement's delete (go-to-k/cdkd#7656): a Listener's port held by
+   * another owner. Reads only; the other types refuse nothing after a read.
+   */
+  async refuseCreateAfterReads(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void> {
+    if (resourceType !== 'AWS::ElasticLoadBalancingV2::Listener') return;
+    await refuseListenerCreateAfterReads.call(this, logicalId, resourceType, properties, context);
+  }
+
   create(
     logicalId: string,
     resourceType: string,
@@ -511,7 +528,8 @@ export class ELBv2Provider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     maskSecrets: SecretMasker | undefined,
-    replayingState: boolean
+    replayingState: boolean,
+    replaced?: string
   ): Promise<NameHeldBefore> {
     return refuseForeignListener.call(
       this,
@@ -519,7 +537,8 @@ export class ELBv2Provider implements ResourceProvider {
       resourceType,
       properties,
       maskSecrets,
-      replayingState
+      replayingState,
+      replaced
     );
   }
 

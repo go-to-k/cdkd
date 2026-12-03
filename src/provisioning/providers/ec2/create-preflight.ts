@@ -1,4 +1,4 @@
-import type { CreateContext } from '../../../types/resource.js';
+import type { CreateContext, RefuseCreateAfterReadsContext } from '../../../types/resource.js';
 import type { Logger } from '../../../types/config.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
@@ -91,4 +91,25 @@ export function refuseCreate(
   }
 }
 
-export const createPreflightMethods = { refuseCreate };
+/**
+ * `create()`'s read-then-refuse checks, awaited before a destroy-then-create
+ * replacement's delete (go-to-k/cdkd#7632, go-to-k/cdkd#7656): reads only. A
+ * type whose create refuses nothing after a read does nothing.
+ */
+export async function refuseCreateAfterReads(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: RefuseCreateAfterReadsContext
+): Promise<void> {
+  if (resourceType !== 'AWS::EC2::SubnetNetworkAclAssociation') return;
+  await this.refuseSubnetNetworkAclAssociationAfterReads(
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
+}
+
+export const createPreflightMethods = { refuseCreate, refuseCreateAfterReads };
