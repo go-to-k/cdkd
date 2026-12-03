@@ -8,12 +8,21 @@ import {
   eventBridgeEnabledOf,
 } from './effective-items.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
-import { type PerItemApplyOutcome, describeValue, isPlainObject } from './shared.js';
+import {
+  type ParsedConfigItem,
+  type PerItemApplyOutcome,
+  describeValue,
+  isPlainObject,
+} from './shared.js';
 import {
   PutBucketAnalyticsConfigurationCommand,
+  type PutBucketAnalyticsConfigurationCommandInput,
   PutBucketMetricsConfigurationCommand,
+  type PutBucketMetricsConfigurationCommandInput,
   PutBucketNotificationConfigurationCommand,
+  type PutBucketNotificationConfigurationCommandInput,
 } from '@aws-sdk/client-s3';
+import { readSubstitutedConfigString } from './apply-core.js';
 import type { S3BucketProvider } from '../s3-bucket-provider.js';
 import {
   configBooleanRefusal,
@@ -35,6 +44,23 @@ export async function applyNotificationConfiguration(
   notifConfig: Record<string, unknown> | undefined,
   onUnusable?: (message: string) => void
 ): Promise<boolean> {
+  const parsed = parseNotificationConfiguration(notifConfig, onUnusable);
+  if (parsed === undefined) return false;
+  await sendNotificationConfiguration.call(this, bucketName, parsed);
+  return true;
+}
+
+/**
+ * {@link applyNotificationConfiguration}'s call-free half, which `create()`'s
+ * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
+ *
+ * @returns the Put request minus `Bucket`, or `undefined` when the replay
+ *   downgrade SKIPPED it.
+ */
+export function parseNotificationConfiguration(
+  notifConfig: Record<string, unknown> | undefined,
+  onUnusable?: (message: string) => void
+): ParsedNotificationConfiguration | undefined {
   // PutBucketNotificationConfiguration is a full-replace API; sending an
   // empty NotificationConfiguration clears all notifications.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -50,7 +76,7 @@ export async function applyNotificationConfiguration(
         // refused pre-flight by `nested-required.ts` (issue #3585).
         TopicArn: t['Topic'] as string,
         Events: t['Event'] !== undefined ? [t['Event'] as string] : (t['Events'] as string[]),
-        Filter: this.cfnNotifFilterToSdk(t['Filter']),
+        Filter: cfnNotifFilterToSdk(t['Filter']),
       }));
     }
     const queues = notifConfig['QueueConfigurations'] as Array<Record<string, unknown>> | undefined;
@@ -59,7 +85,7 @@ export async function applyNotificationConfiguration(
         Id: q['Id'] as string | undefined,
         QueueArn: q['Queue'] as string,
         Events: q['Event'] !== undefined ? [q['Event'] as string] : (q['Events'] as string[]),
-        Filter: this.cfnNotifFilterToSdk(q['Filter']),
+        Filter: cfnNotifFilterToSdk(q['Filter']),
       }));
     }
     const lambdas = notifConfig['LambdaConfigurations'] as
@@ -70,7 +96,7 @@ export async function applyNotificationConfiguration(
         Id: l['Id'] as string | undefined,
         LambdaFunctionArn: l['Function'] as string,
         Events: l['Event'] !== undefined ? [l['Event'] as string] : (l['Events'] as string[]),
-        Filter: this.cfnNotifFilterToSdk(l['Filter']),
+        Filter: cfnNotifFilterToSdk(l['Filter']),
       }));
     }
     const eb = notifConfig['EventBridgeConfiguration'];
@@ -123,7 +149,7 @@ export async function applyNotificationConfiguration(
             `value as ${EVENTBRIDGE_DEFAULT_ENABLED} would ENABLE EventBridge delivery the ` +
             `template may have been disabling; the same value is REFUSED on a template-path create`
         );
-        return false;
+        return undefined;
       }
       // The `??` inside is safe HERE and only here (the #1751 shape): the
       // guard above has already refused every declared-but-unusable value, so
@@ -134,15 +160,25 @@ export async function applyNotificationConfiguration(
       if (eventBridgeEnabledOf(eb)) cfg.EventBridgeConfiguration = {};
     }
   }
+  return { NotificationConfiguration: cfg };
+}
 
+/** {@link parseNotificationConfiguration}'s result: the Put request minus `Bucket`. */
+export type ParsedNotificationConfiguration = Omit<
+  PutBucketNotificationConfigurationCommandInput,
+  'Bucket'
+>;
+
+/** {@link applyNotificationConfiguration}'s send half. */
+export async function sendNotificationConfiguration(
+  this: S3BucketProvider,
+  bucketName: string,
+  parsed: ParsedNotificationConfiguration
+): Promise<void> {
   await this.s3Client.send(
-    new PutBucketNotificationConfigurationCommand({
-      Bucket: bucketName,
-      NotificationConfiguration: cfg,
-    })
+    new PutBucketNotificationConfigurationCommand({ Bucket: bucketName, ...parsed })
   );
   this.logger.debug(`Applied notification configuration to bucket ${this.shown(bucketName)}`);
-  return true;
 }
 
 /**
@@ -150,7 +186,6 @@ export async function applyNotificationConfiguration(
  * to SDK NotificationConfigurationFilter.Key.FilterRules.
  */
 export function cfnNotifFilterToSdk(
-  this: S3BucketProvider,
   filter: unknown
 ): { Key: { FilterRules: Array<{ Name: string; Value: string }> } } | undefined {
   if (!filter || typeof filter !== 'object') return undefined;
@@ -186,6 +221,55 @@ export async function applyMetricsConfigurations(
   configs: Array<Record<string, unknown>>,
   onUnusable?: (message: string) => void
 ): Promise<PerItemApplyOutcome> {
+  return putMetricsConfigurations(this, bucketName, configs, (config) =>
+    parseMetricsItem(config, onUnusable)
+  );
+}
+
+/**
+ * {@link applyMetricsConfigurations}'s send half: one Put per item, in declared order, each parsed
+ * through `parsedAt` right before its Put. `update()` parses there, item by
+ * item, as it always has; `create()` hands in what its pre-flight already
+ * parsed (go-to-k/cdkd#7643). The provider is passed, not bound, so the
+ * nested-key walk follows the item array in (`scripts/gen-nested-key-coverage.ts`).
+ */
+export async function putMetricsConfigurations(
+  provider: S3BucketProvider,
+  bucketName: string,
+  configs: Array<Record<string, unknown>>,
+  parsedAt: (config: Record<string, unknown>, index: number) => ParsedConfigItem
+): Promise<PerItemApplyOutcome> {
+  const skipped: number[] = [];
+  let index = -1;
+  for (const config of configs) {
+    index += 1;
+    const input = parsedAt(config, index);
+    if (input === undefined) {
+      skipped.push(index);
+      continue;
+    }
+    await provider.s3Client.send(
+      new PutBucketMetricsConfigurationCommand({
+        Bucket: bucketName,
+        ...(input as Omit<PutBucketMetricsConfigurationCommandInput, 'Bucket'>),
+      })
+    );
+  }
+  provider.logger.debug(
+    `Applied ${configs.length - skipped.length} metrics configuration(s) to bucket ${provider.shown(bucketName)}`
+  );
+  return { skipped, substituted: new Map() };
+}
+
+/**
+ * One metrics item's call-free parse (go-to-k/cdkd#7643), which `create()`'s
+ * pre-flight also runs before `CreateBucket`; `undefined` when the replay
+ * downgrade SKIPPED it.
+ */
+export function parseMetricsItem(
+  config: Record<string, unknown>,
+  onUnusable?: (message: string) => void
+): ParsedConfigItem {
   // The per-ITEM `config` container is deliberately NOT guarded here, and
   // the audit that settled it belongs next to the decision (issue #1581).
   // Of the six per-item appliers that carry the `onUnusable` replay callback
@@ -205,14 +289,7 @@ export async function applyMetricsConfigurations(
   // scope-widening / silent-drop hazard the container guards exist for, so
   // adding a refusal here would buy a nicer error message at the cost of a
   // behavior change on the replay path (skip instead of surface).
-  const skipped: number[] = [];
-  // A plain `for…of` over `configs` with a hand-kept index, NOT
-  // `configs.entries()`: the nested-key critic's write pass (retired by issue
-  // #3723) could not follow an array-destructuring binding back to the
-  // desired property bag.
-  let index = -1;
-  for (const config of configs) {
-    index += 1;
+  {
     const id = config['Id'] as string;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const metricsConfig: any = {
@@ -239,8 +316,7 @@ export async function applyMetricsConfigurations(
         ...(onUnusable ? { onUnusable } : {}),
       }) === undefined
     ) {
-      skipped.push(index);
-      continue;
+      return undefined;
     }
     const tagCount = tagFilters?.length ?? 0;
     // The single-predicate shapes (Prefix / Tag / AccessPointArn) carry
@@ -267,18 +343,8 @@ export async function applyMetricsConfigurations(
     } else if (accessPointArn) {
       metricsConfig.Filter = { AccessPointArn: accessPointArn };
     }
-    await this.s3Client.send(
-      new PutBucketMetricsConfigurationCommand({
-        Bucket: bucketName,
-        Id: id,
-        MetricsConfiguration: metricsConfig,
-      })
-    );
+    return { Id: id, MetricsConfiguration: metricsConfig };
   }
-  this.logger.debug(
-    `Applied ${configs.length - skipped.length} metrics configuration(s) to bucket ${this.shown(bucketName)}`
-  );
-  return { skipped, substituted: new Map() };
 }
 
 /**
@@ -308,7 +374,6 @@ export async function applyMetricsConfigurations(
  *   `Destination` value — see the `continue` at each call site.
  */
 export function resolveS3BucketDestination(
-  this: S3BucketProvider,
   dest: unknown,
   destinationPath: string,
   onUnusable?: (message: string) => void,
@@ -380,209 +445,234 @@ export async function applyAnalyticsConfigurations(
   // exactly as it was.
   maskSecrets: MaskerFn = (text) => text
 ): Promise<PerItemApplyOutcome> {
+  return putAnalyticsConfigurations(this, bucketName, configs, (config) =>
+    parseAnalyticsItem(config, onUnusable, maskSecrets)
+  );
+}
+
+/**
+ * {@link applyAnalyticsConfigurations}'s send half: one Put per item, in declared order, each parsed
+ * through `parsedAt` right before its Put. `update()` parses there, item by
+ * item, as it always has; `create()` hands in what its pre-flight already
+ * parsed (go-to-k/cdkd#7643). The provider is passed, not bound, so the
+ * nested-key walk follows the item array in (`scripts/gen-nested-key-coverage.ts`).
+ */
+export async function putAnalyticsConfigurations(
+  provider: S3BucketProvider,
+  bucketName: string,
+  configs: Array<Record<string, unknown>>,
+  parsedAt: (config: Record<string, unknown>, index: number) => ParsedConfigItem
+): Promise<PerItemApplyOutcome> {
   const skipped: number[] = [];
   const substituted = new Map<number, Record<string, unknown>>();
-  // A plain `for…of` over `configs` with a hand-kept index, NOT
-  // `configs.entries()`: the nested-key critic's write pass (retired by issue
-  // #3723) could not follow an array-destructuring binding back to the
-  // desired property bag.
   let index = -1;
   for (const config of configs) {
     index += 1;
-    const id = config['Id'] as string;
-    // The values that go ON THE WIRE for the two reads a warn-and-SUBSTITUTE
-    // downgrade can replace (issue #1670). They are handed to
-    // {@link effectiveAnalyticsItem} once the Put has SUCCEEDED, which is the
-    // ONE fold this applier and `canonicalizeDesiredProperties` share — the
-    // rule's "share one helper rather than re-deriving" requirement, and what
-    // replaced the per-field `withDeepValue` writes this applier used to do.
-    let sentOutputSchemaVersion: string | undefined;
-    let sentFormat: string | undefined;
-    // The `StorageClassAnalysis` CONTAINER (issue #1581) — the analytics
-    // sibling of the lifecycle `Filter` guard. A present-but-non-OBJECT
-    // value indexes the `DataExport` probe below to `undefined`, so the
-    // whole data-export block was dropped and the configuration deployed as
-    // `StorageClassAnalysis: {}` — which S3 ACCEPTS as "no export", so
-    // nothing surfaced anywhere. Refuse on a template-path create; on the
-    // state-replay paths warn and skip THIS configuration item (the Put is
-    // per-Id, so the siblings are unaffected — unlike the lifecycle Put,
-    // which replaces every rule at once).
-    const rawStorageClassAnalysis = config['StorageClassAnalysis'];
-    if (
-      rawStorageClassAnalysis != null &&
-      requireConfigObject(
-        rawStorageClassAnalysis,
-        'AWS::S3::Bucket AnalyticsConfigurations[].StorageClassAnalysis',
-        { ...(onUnusable ? { onUnusable } : {}) }
-      ) === undefined
-    ) {
+    const input = parsedAt(config, index) as
+      | Omit<PutBucketAnalyticsConfigurationCommandInput, 'Bucket'>
+      | undefined;
+    if (input === undefined) {
       skipped.push(index);
       continue;
     }
-    const storageClassAnalysis = rawStorageClassAnalysis as Record<string, unknown> | undefined;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const analyticsConfig: any = {
-      Id: id,
-      StorageClassAnalysis: {},
-    };
-
-    // Filter. The single-predicate shapes carry exactly ONE condition; a
-    // combination — and 2+ tags on their own — needs the And operator.
-    // Issue #1573: the old guard counted predicate KINDS, so 2+ tags with
-    // no Prefix collapsed to the single-Tag shape and silently dropped
-    // every tag after the first. And-with-only-Tags is accepted by the API
-    // and reads back unchanged (live-probed 2026-08-11).
-    const prefix = config['Prefix'] as string | undefined;
-    // Non-array `TagFilters` guard (issue #1579) — see the metrics sibling,
-    // including why the binding must stay a direct bag read.
-    const tagFilters = config['TagFilters'] as Array<{ Key: string; Value: string }> | undefined;
-    if (
-      tagFilters != null &&
-      requireConfigArray(tagFilters, 'AWS::S3::Bucket AnalyticsConfigurations[].TagFilters', {
-        ...(onUnusable ? { onUnusable } : {}),
-      }) === undefined
-    ) {
-      skipped.push(index);
-      continue;
-    }
-    const tagCount = tagFilters?.length ?? 0;
-    if ((prefix ? 1 : 0) + tagCount > 1) {
-      analyticsConfig.Filter = { And: { Prefix: prefix, Tags: tagFilters } };
-    } else if (prefix) {
-      analyticsConfig.Filter = { Prefix: prefix };
-    } else if (tagFilters && tagFilters.length === 1) {
-      analyticsConfig.Filter = { Tag: tagFilters[0] };
-    }
-
-    // StorageClassAnalysis.DataExport
-    //
-    // `!= null`, NOT a truthiness gate: a FALSY malformed `DataExport` ('' /
-    // 0) skips the whole block and sends `StorageClassAnalysis: {}` with no
-    // error — the same silent drop this change exists for, one gate up.
-    // `.claude/rules/providers.md` names #1493 as having shipped exactly that
-    // gate bug once already.
-    if (storageClassAnalysis?.['DataExport'] != null) {
-      const rawDataExport = storageClassAnalysis['DataExport'];
-      // The `DataExport` container itself (issue #1581). It WAS refused
-      // before this change, but only INDIRECTLY and only in one direction:
-      // the `readConfigString(dataExport, 'OutputSchemaVersion', …)` below
-      // carries no `onUnusable`, so a malformed block hard-threw on the
-      // state-replay paths too — the un-rollbackable refusal every sibling
-      // guard in this file exists to avoid. Guarding it explicitly moves the
-      // replay path onto the same warn-and-skip contract as its siblings and
-      // leaves the create-path refusal exactly where it was.
-      if (
-        requireConfigObject(
-          rawDataExport,
-          'AWS::S3::Bucket AnalyticsConfigurations[].StorageClassAnalysis.DataExport',
-          { ...(onUnusable ? { onUnusable } : {}) }
-        ) === undefined
-      ) {
-        skipped.push(index);
-        continue;
-      }
-      const dataExport = rawDataExport as Record<string, unknown>;
-      const analyticsDestPath =
-        'AWS::S3::Bucket AnalyticsConfigurations[].StorageClassAnalysis.DataExport.Destination';
-      const rawDest = dataExport['Destination'];
-      const s3Dest = this.resolveS3BucketDestination(
-        rawDest,
-        analyticsDestPath,
-        onUnusable,
-        maskSecrets
-      );
-      // A PRESENT-but-unusable destination that only warned leaves the live
-      // configuration ALONE rather than sending a destination-less request.
-      // `Destination` is a REQUIRED SDK member, so emitting the Put without
-      // it is rejected by S3 — the replay would be stranded anyway, just with
-      // an opaque AWS error instead of cdkd's actionable one, which is the
-      // whole point of warning here. An ABSENT destination keeps the old
-      // behavior and lets AWS report the missing required field.
-      if (s3Dest === undefined && rawDest != null) {
-        skipped.push(index);
-        continue;
-      }
-      analyticsConfig.StorageClassAnalysis = {
-        DataExport: {
-          // Same update-path downgrade as the `Format` read below: the FIELD
-          // half of this block was the last read here that still hard-threw on
-          // a state replay, so a historical record with a malformed
-          // `OutputSchemaVersion` was un-rollbackable for no better reason
-          // than that its sibling was guarded first (PR review, issue #1581).
-          //
-          // Note this is a DIFFERENT replay contract from the container guard
-          // two blocks up — that one SKIPS the item, this one proceeds with
-          // the fallback — and the operative reason is not symmetry: the SDK's
-          // `StorageClassAnalysisSchemaVersion` has exactly ONE member, `V_1`,
-          // so the fallback here cannot write a wrong-direction value the way
-          // defaulting a real enum could. A destination that is present but
-          // unusable was already eaten by the `continue` above, so the only
-          // survivors are a valid `s3Dest` or an absent one.
-          //
-          // The substituted value is threaded back into the item's effective
-          // entry (issue #1670): the Put SUCCEEDS carrying `V_1`, so
-          // recording the malformed declared value would describe a data
-          // export AWS does not hold — `analyticsSdkToCfn` reads the field
-          // back, so the difference is visible to the comparator and never
-          // converges. Since issue #1718 the value is captured whether or not
-          // a substitution fired: `analyticsSdkToCfn` emits the field for
-          // EVERY data export, so an item that merely OMITS it recorded one
-          // key fewer than the readback produces.
-          OutputSchemaVersion: (sentOutputSchemaVersion = this.readSubstitutedConfigString(
-            dataExport,
-            'OutputSchemaVersion',
-            ANALYTICS_DEFAULT_OUTPUT_SCHEMA_VERSION,
-            'AWS::S3::Bucket AnalyticsConfigurations[].StorageClassAnalysis.DataExport',
-            { ...(onUnusable ? { onUnusable } : {}) }
-          )),
-          Destination: s3Dest
-            ? {
-                S3BucketDestination: {
-                  Bucket: s3Dest['BucketArn'] as string,
-                  BucketAccountId: s3Dest['BucketAccountId'] as string | undefined,
-                  // Same downgrade as the destination guard above: a
-                  // rollback / `drift --revert` replays a STATE record here,
-                  // so a malformed `Format` must not hard-fail one line below
-                  // a guard that deliberately warns. And the same
-                  // record-what-was-SENT rule as the schema version above
-                  // (issue #1670) — recorded in the CFn spelling
-                  // `analyticsSdkToCfn` emits (issue #1707).
-                  Format: (sentFormat = this.readSubstitutedConfigString(
-                    s3Dest,
-                    'Format',
-                    INVENTORY_DESTINATION_DEFAULT_FORMAT,
-                    analyticsDestPath,
-                    { ...(onUnusable ? { onUnusable } : {}) }
-                  )),
-                  Prefix: s3Dest['Prefix'] as string | undefined,
-                },
-              }
-            : undefined,
-        },
-      };
-    }
-
-    await this.s3Client.send(
-      new PutBucketAnalyticsConfigurationCommand({
-        Bucket: bucketName,
-        Id: id,
-        AnalyticsConfiguration: analyticsConfig,
-      })
+    await provider.s3Client.send(
+      new PutBucketAnalyticsConfigurationCommand({ Bucket: bucketName, ...input })
     );
     // Recorded only once the Put has SUCCEEDED — the effective bag describes
-    // what AWS holds, and a failed Put leaves it holding nothing new. The fold
-    // identity-returns when declared == sent, so an ordinary item records
-    // nothing and the effective array keeps the item the template wrote.
+    // what AWS holds, and a failed Put leaves it holding nothing new. The two
+    // reads a warn-and-SUBSTITUTE downgrade can replace, as SENT (issue
+    // #1670): the schema version whenever a data export was sent, the format
+    // whenever its destination was. The fold identity-returns when declared ==
+    // sent, so an ordinary item records nothing and the effective array keeps
+    // the item the template wrote.
+    const dataExport = input.AnalyticsConfiguration?.StorageClassAnalysis?.DataExport;
+    const destination = dataExport?.Destination?.S3BucketDestination;
     const sentItem = effectiveAnalyticsItem(config, {
-      ...(sentOutputSchemaVersion !== undefined
-        ? { outputSchemaVersion: sentOutputSchemaVersion }
+      ...(dataExport !== undefined
+        ? { outputSchemaVersion: dataExport.OutputSchemaVersion as string }
         : {}),
-      ...(sentFormat !== undefined ? { format: sentFormat } : {}),
+      ...(destination !== undefined ? { format: destination.Format as string } : {}),
     });
     if (sentItem !== config) substituted.set(index, sentItem);
   }
-  this.logger.debug(
-    `Applied ${configs.length - skipped.length} analytics configuration(s) to bucket ${this.shown(bucketName)}`
+  provider.logger.debug(
+    `Applied ${configs.length - skipped.length} analytics configuration(s) to bucket ${provider.shown(bucketName)}`
   );
   return { skipped, substituted };
+}
+
+/**
+ * One analytics item's call-free parse (go-to-k/cdkd#7643), which `create()`'s
+ * pre-flight also runs before `CreateBucket`; `undefined` when a replay
+ * downgrade SKIPPED it.
+ */
+export function parseAnalyticsItem(
+  config: Record<string, unknown>,
+  onUnusable: ((message: string) => void) | undefined,
+  maskSecrets: MaskerFn
+): ParsedConfigItem {
+  const id = config['Id'] as string;
+  // The values that go ON THE WIRE for the two reads a warn-and-SUBSTITUTE
+  // downgrade can replace (issue #1670) are read back off this request and
+  // handed to {@link effectiveAnalyticsItem} once the Put has SUCCEEDED
+  // (`putAnalyticsConfigurations`), which is the ONE fold this applier and
+  // `canonicalizeDesiredProperties` share — the rule's "share one helper
+  // rather than re-deriving" requirement, and what replaced the per-field
+  // `withDeepValue` writes this applier used to do.
+  // The `StorageClassAnalysis` CONTAINER (issue #1581) — the analytics
+  // sibling of the lifecycle `Filter` guard. A present-but-non-OBJECT
+  // value indexes the `DataExport` probe below to `undefined`, so the
+  // whole data-export block was dropped and the configuration deployed as
+  // `StorageClassAnalysis: {}` — which S3 ACCEPTS as "no export", so
+  // nothing surfaced anywhere. Refuse on a template-path create; on the
+  // state-replay paths warn and skip THIS configuration item (the Put is
+  // per-Id, so the siblings are unaffected — unlike the lifecycle Put,
+  // which replaces every rule at once).
+  const rawStorageClassAnalysis = config['StorageClassAnalysis'];
+  if (
+    rawStorageClassAnalysis != null &&
+    requireConfigObject(
+      rawStorageClassAnalysis,
+      'AWS::S3::Bucket AnalyticsConfigurations[].StorageClassAnalysis',
+      { ...(onUnusable ? { onUnusable } : {}) }
+    ) === undefined
+  ) {
+    return undefined;
+  }
+  const storageClassAnalysis = rawStorageClassAnalysis as Record<string, unknown> | undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const analyticsConfig: any = {
+    Id: id,
+    StorageClassAnalysis: {},
+  };
+
+  // Filter. The single-predicate shapes carry exactly ONE condition; a
+  // combination — and 2+ tags on their own — needs the And operator.
+  // Issue #1573: the old guard counted predicate KINDS, so 2+ tags with
+  // no Prefix collapsed to the single-Tag shape and silently dropped
+  // every tag after the first. And-with-only-Tags is accepted by the API
+  // and reads back unchanged (live-probed 2026-08-11).
+  const prefix = config['Prefix'] as string | undefined;
+  // Non-array `TagFilters` guard (issue #1579) — see the metrics sibling,
+  // including why the binding must stay a direct bag read.
+  const tagFilters = config['TagFilters'] as Array<{ Key: string; Value: string }> | undefined;
+  if (
+    tagFilters != null &&
+    requireConfigArray(tagFilters, 'AWS::S3::Bucket AnalyticsConfigurations[].TagFilters', {
+      ...(onUnusable ? { onUnusable } : {}),
+    }) === undefined
+  ) {
+    return undefined;
+  }
+  const tagCount = tagFilters?.length ?? 0;
+  if ((prefix ? 1 : 0) + tagCount > 1) {
+    analyticsConfig.Filter = { And: { Prefix: prefix, Tags: tagFilters } };
+  } else if (prefix) {
+    analyticsConfig.Filter = { Prefix: prefix };
+  } else if (tagFilters && tagFilters.length === 1) {
+    analyticsConfig.Filter = { Tag: tagFilters[0] };
+  }
+
+  // StorageClassAnalysis.DataExport
+  //
+  // `!= null`, NOT a truthiness gate: a FALSY malformed `DataExport` ('' /
+  // 0) skips the whole block and sends `StorageClassAnalysis: {}` with no
+  // error — the same silent drop this change exists for, one gate up.
+  // `.claude/rules/providers.md` names #1493 as having shipped exactly that
+  // gate bug once already.
+  if (storageClassAnalysis?.['DataExport'] != null) {
+    const rawDataExport = storageClassAnalysis['DataExport'];
+    // The `DataExport` container itself (issue #1581). It WAS refused
+    // before this change, but only INDIRECTLY and only in one direction:
+    // the `readConfigString(dataExport, 'OutputSchemaVersion', …)` below
+    // carries no `onUnusable`, so a malformed block hard-threw on the
+    // state-replay paths too — the un-rollbackable refusal every sibling
+    // guard in this file exists to avoid. Guarding it explicitly moves the
+    // replay path onto the same warn-and-skip contract as its siblings and
+    // leaves the create-path refusal exactly where it was.
+    if (
+      requireConfigObject(
+        rawDataExport,
+        'AWS::S3::Bucket AnalyticsConfigurations[].StorageClassAnalysis.DataExport',
+        { ...(onUnusable ? { onUnusable } : {}) }
+      ) === undefined
+    ) {
+      return undefined;
+    }
+    const dataExport = rawDataExport as Record<string, unknown>;
+    const analyticsDestPath =
+      'AWS::S3::Bucket AnalyticsConfigurations[].StorageClassAnalysis.DataExport.Destination';
+    const rawDest = dataExport['Destination'];
+    const s3Dest = resolveS3BucketDestination(rawDest, analyticsDestPath, onUnusable, maskSecrets);
+    // A PRESENT-but-unusable destination that only warned leaves the live
+    // configuration ALONE rather than sending a destination-less request.
+    // `Destination` is a REQUIRED SDK member, so emitting the Put without
+    // it is rejected by S3 — the replay would be stranded anyway, just with
+    // an opaque AWS error instead of cdkd's actionable one, which is the
+    // whole point of warning here. An ABSENT destination keeps the old
+    // behavior and lets AWS report the missing required field.
+    if (s3Dest === undefined && rawDest != null) {
+      return undefined;
+    }
+    analyticsConfig.StorageClassAnalysis = {
+      DataExport: {
+        // Same update-path downgrade as the `Format` read below: the FIELD
+        // half of this block was the last read here that still hard-threw on
+        // a state replay, so a historical record with a malformed
+        // `OutputSchemaVersion` was un-rollbackable for no better reason
+        // than that its sibling was guarded first (PR review, issue #1581).
+        //
+        // Note this is a DIFFERENT replay contract from the container guard
+        // two blocks up — that one SKIPS the item, this one proceeds with
+        // the fallback — and the operative reason is not symmetry: the SDK's
+        // `StorageClassAnalysisSchemaVersion` has exactly ONE member, `V_1`,
+        // so the fallback here cannot write a wrong-direction value the way
+        // defaulting a real enum could. A destination that is present but
+        // unusable was already eaten by the `continue` above, so the only
+        // survivors are a valid `s3Dest` or an absent one.
+        //
+        // The substituted value is threaded back into the item's effective
+        // entry (issue #1670): the Put SUCCEEDS carrying `V_1`, so
+        // recording the malformed declared value would describe a data
+        // export AWS does not hold — `analyticsSdkToCfn` reads the field
+        // back, so the difference is visible to the comparator and never
+        // converges. Since issue #1718 the value is captured whether or not
+        // a substitution fired: `analyticsSdkToCfn` emits the field for
+        // EVERY data export, so an item that merely OMITS it recorded one
+        // key fewer than the readback produces.
+        OutputSchemaVersion: readSubstitutedConfigString(
+          dataExport,
+          'OutputSchemaVersion',
+          ANALYTICS_DEFAULT_OUTPUT_SCHEMA_VERSION,
+          'AWS::S3::Bucket AnalyticsConfigurations[].StorageClassAnalysis.DataExport',
+          { ...(onUnusable ? { onUnusable } : {}) }
+        ),
+        Destination: s3Dest
+          ? {
+              S3BucketDestination: {
+                Bucket: s3Dest['BucketArn'] as string,
+                BucketAccountId: s3Dest['BucketAccountId'] as string | undefined,
+                // Same downgrade as the destination guard above: a
+                // rollback / `drift --revert` replays a STATE record here,
+                // so a malformed `Format` must not hard-fail one line below
+                // a guard that deliberately warns. And the same
+                // record-what-was-SENT rule as the schema version above
+                // (issue #1670) — recorded in the CFn spelling
+                // `analyticsSdkToCfn` emits (issue #1707).
+                Format: readSubstitutedConfigString(
+                  s3Dest,
+                  'Format',
+                  INVENTORY_DESTINATION_DEFAULT_FORMAT,
+                  analyticsDestPath,
+                  { ...(onUnusable ? { onUnusable } : {}) }
+                ),
+                Prefix: s3Dest['Prefix'] as string | undefined,
+              },
+            }
+          : undefined,
+      },
+    };
+  }
+
+  return { Id: id, AnalyticsConfiguration: analyticsConfig };
 }

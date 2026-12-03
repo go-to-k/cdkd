@@ -10,11 +10,16 @@ import {
 import {
   PutBucketAccelerateConfigurationCommand,
   PutBucketEncryptionCommand,
+  type PutBucketEncryptionCommandInput,
   PutBucketLifecycleConfigurationCommand,
+  type PutBucketLifecycleConfigurationCommandInput,
   PutBucketLoggingCommand,
+  type PutBucketLoggingCommandInput,
   PutBucketWebsiteCommand,
   PutPublicAccessBlockCommand,
+  type TransitionDefaultMinimumObjectSize,
 } from '@aws-sdk/client-s3';
+import { skipOnUnusableConfigString } from './apply-core.js';
 import type { S3BucketProvider } from '../s3-bucket-provider.js';
 import {
   coerceCfnBoolean,
@@ -57,6 +62,41 @@ export async function applyLifecycleConfiguration(
   },
   onUnusable?: (message: string) => void
 ): Promise<boolean> {
+  const parsed = parseLifecycleConfiguration(lifecycleConfig, onUnusable, (warning) =>
+    warning(this, bucketName)
+  );
+  if (parsed === undefined) return false;
+  await sendLifecycleConfiguration.call(this, bucketName, parsed);
+  return true;
+}
+
+/** {@link parseLifecycleConfiguration}'s result: the Put request minus `Bucket`. */
+export type ParsedLifecycleConfiguration = Omit<
+  PutBucketLifecycleConfigurationCommandInput,
+  'Bucket'
+>;
+
+/** A rule warning, printed by the provider applying it, for its bucket. */
+export type LifecycleWarning = (provider: S3BucketProvider, bucketName: string) => void;
+
+/**
+ * {@link applyLifecycleConfiguration}'s call-free half, which `create()`'s
+ * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
+ *
+ * @param warn receives each rule warning, which prints itself for the bucket
+ *   it is applied to: `update()` prints it at once, as it always has, while
+ *   the pre-flight holds it until the Put, once the bucket's name is known.
+ * @returns the Put request minus `Bucket`, or `undefined` when a replay
+ *   downgrade SKIPPED the whole configuration.
+ */
+export function parseLifecycleConfiguration(
+  lifecycleConfig: {
+    Rules: Array<Record<string, unknown>>;
+    TransitionDefaultMinimumObjectSize?: unknown;
+  },
+  onUnusable: ((message: string) => void) | undefined,
+  warn: (warning: LifecycleWarning) => void
+): ParsedLifecycleConfiguration | undefined {
   // Validate every rule's `TagFilters` container up front (issue #1579): a
   // present-but-non-array value used to fall through `lifecycleRuleScope`'s blind
   // cast, read as "no tags" via the `.length` gates below, and the rule
@@ -86,7 +126,7 @@ export async function applyLifecycleConfiguration(
         ...(onUnusable ? { onUnusable } : {}),
       }) === undefined
     ) {
-      return false;
+      return undefined;
     }
     const filter = rawFilter as Record<string, unknown> | undefined;
     const rawTagFilters = filter?.['TagFilters'] ?? rule['TagFilters'];
@@ -94,7 +134,7 @@ export async function applyLifecycleConfiguration(
       const validated = requireConfigArray(rawTagFilters, LIFECYCLE_TAG_FILTERS_PATH, {
         ...(onUnusable ? { onUnusable } : {}),
       });
-      if (validated === undefined) return false;
+      if (validated === undefined) return undefined;
     }
     // ...and the per-rule `Status` (issue #1595). The read that refuses it
     // sits in the `.map` below and carries no `onUnusable`, so a state
@@ -104,7 +144,7 @@ export async function applyLifecycleConfiguration(
     // objects. Skip unit is the whole Put, exactly as for the two container
     // guards above and for the same reason.
     if (
-      this.skipOnUnusableConfigString(
+      skipOnUnusableConfigString(
         rule,
         'Status',
         LIFECYCLE_DEFAULT_STATUS,
@@ -117,7 +157,7 @@ export async function applyLifecycleConfiguration(
         onUnusable
       )
     ) {
-      return false;
+      return undefined;
     }
   }
   // The rule's full location scope comes from EVERY source CFn can express it
@@ -181,10 +221,12 @@ export async function applyLifecycleConfiguration(
       } else {
         // S3 rejects ExpiredObjectDeleteMarker combined with Days / Date, so
         // one of the two has to go. Warn instead of dropping in silence.
-        this.logger.warn(
-          `Lifecycle rule ${shownLifecycleRuleId(maskDeep(rule['Id'], this.shownMask))} on ${this.shown(bucketName)} sets ` +
-            `ExpiredObjectDeleteMarker alongside an expiration Days/Date; S3 forbids ` +
-            `combining them, so the delete-marker cleanup was not applied.`
+        warn((provider, bucketName) =>
+          provider.logger.warn(
+            `Lifecycle rule ${shownLifecycleRuleId(maskDeep(rule['Id'], provider.shownMask))} on ${provider.shown(bucketName)} sets ` +
+              `ExpiredObjectDeleteMarker alongside an expiration Days/Date; S3 forbids ` +
+              `combining them, so the delete-marker cleanup was not applied.`
+          )
         );
       }
     }
@@ -228,10 +270,12 @@ export async function applyLifecycleConfiguration(
     const nvts = rule['NoncurrentVersionTransitions'] as Array<Record<string, unknown>> | undefined;
     const singularNvt = rule['NoncurrentVersionTransition'] as Record<string, unknown> | undefined;
     const allNvts = mergeLegacySingular(nvts, singularNvt, (sc) =>
-      this.logger.warn(
-        `Lifecycle rule ${shownLifecycleRuleId(maskDeep(rule['Id'], this.shownMask))} on ${this.shown(bucketName)} declares ` +
-          `both NoncurrentVersionTransitions and the legacy NoncurrentVersionTransition for ` +
-          `storage class ${this.shown(sc)}; S3 rejects duplicates, so the legacy singular was ignored.`
+      warn((provider, bucketName) =>
+        provider.logger.warn(
+          `Lifecycle rule ${shownLifecycleRuleId(maskDeep(rule['Id'], provider.shownMask))} on ${provider.shown(bucketName)} declares ` +
+            `both NoncurrentVersionTransitions and the legacy NoncurrentVersionTransition for ` +
+            `storage class ${provider.shown(sc)}; S3 rejects duplicates, so the legacy singular was ignored.`
+        )
       )
     );
     if (allNvts.length > 0) {
@@ -251,10 +295,12 @@ export async function applyLifecycleConfiguration(
     const transitions = rule['Transitions'] as Array<Record<string, unknown>> | undefined;
     const singularTransition = rule['Transition'] as Record<string, unknown> | undefined;
     const allTransitions = mergeLegacySingular(transitions, singularTransition, (sc) =>
-      this.logger.warn(
-        `Lifecycle rule ${shownLifecycleRuleId(maskDeep(rule['Id'], this.shownMask))} on ${this.shown(bucketName)} declares ` +
-          `both Transitions and the legacy Transition for storage class ${this.shown(sc)}; S3 rejects ` +
-          `duplicates, so the legacy singular was ignored.`
+      warn((provider, bucketName) =>
+        provider.logger.warn(
+          `Lifecycle rule ${shownLifecycleRuleId(maskDeep(rule['Id'], provider.shownMask))} on ${provider.shown(bucketName)} declares ` +
+            `both Transitions and the legacy Transition for storage class ${provider.shown(sc)}; S3 rejects ` +
+            `duplicates, so the legacy singular was ignored.`
+        )
       )
     );
     if (allTransitions.length > 0) {
@@ -319,26 +365,32 @@ export async function applyLifecycleConfiguration(
 
     return sdkRule;
   });
+  return {
+    LifecycleConfiguration: { Rules: rules },
+    // TransitionDefaultMinimumObjectSize (issue #1495): the account-level
+    // default that decides whether objects under 128 KB are eligible for
+    // transition. It sits on the REQUEST rather than inside
+    // `LifecycleConfiguration`, which is why the rules-only mapper never
+    // reached it — a bucket declaring `all_storage_classes_128K` silently
+    // kept the `varies_by_storage_class` default.
+    TransitionDefaultMinimumObjectSize: lifecycleConfig['TransitionDefaultMinimumObjectSize'] as
+      | TransitionDefaultMinimumObjectSize
+      | undefined,
+  };
+}
 
+/** {@link applyLifecycleConfiguration}'s send half. */
+export async function sendLifecycleConfiguration(
+  this: S3BucketProvider,
+  bucketName: string,
+  parsed: ParsedLifecycleConfiguration
+): Promise<void> {
   await this.s3Client.send(
-    new PutBucketLifecycleConfigurationCommand({
-      Bucket: bucketName,
-      LifecycleConfiguration: { Rules: rules },
-      // TransitionDefaultMinimumObjectSize (issue #1495): the account-level
-      // default that decides whether objects under 128 KB are eligible for
-      // transition. It sits on the REQUEST rather than inside
-      // `LifecycleConfiguration`, which is why the rules-only mapper never
-      // reached it — a bucket declaring `all_storage_classes_128K` silently
-      // kept the `varies_by_storage_class` default.
-      TransitionDefaultMinimumObjectSize: lifecycleConfig['TransitionDefaultMinimumObjectSize'] as
-        | import('@aws-sdk/client-s3').TransitionDefaultMinimumObjectSize
-        | undefined,
-    })
+    new PutBucketLifecycleConfigurationCommand({ Bucket: bucketName, ...parsed })
   );
   // The post-write capture re-reads only a lifecycle this call wrote (#6609).
   recordLifecycleWrite(this, bucketName, 'put');
   this.logger.debug(`Applied lifecycle configuration to bucket ${this.shown(bucketName)}`);
-  return true;
 }
 
 /**
@@ -384,6 +436,16 @@ export async function applyBucketEncryption(
   bucketName: string,
   encryptionConfig: { ServerSideEncryptionConfiguration: Array<Record<string, unknown>> }
 ): Promise<void> {
+  await sendBucketEncryption.call(this, bucketName, parseBucketEncryption(encryptionConfig));
+}
+
+/**
+ * {@link applyBucketEncryption}'s call-free half, which `create()`'s
+ * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
+ */
+export function parseBucketEncryption(encryptionConfig: {
+  ServerSideEncryptionConfiguration: Array<Record<string, unknown>>;
+}): ParsedBucketEncryption {
   // See applyOwnershipControls: malformed values reach here deliberately, so
   // fail by name rather than with a bare `.map` TypeError.
   if (!Array.isArray(encryptionConfig?.ServerSideEncryptionConfiguration)) {
@@ -421,12 +483,19 @@ export async function applyBucketEncryption(
           : undefined,
     };
   });
-  await this.s3Client.send(
-    new PutBucketEncryptionCommand({
-      Bucket: bucketName,
-      ServerSideEncryptionConfiguration: { Rules: rules },
-    })
-  );
+  return { ServerSideEncryptionConfiguration: { Rules: rules } };
+}
+
+/** {@link parseBucketEncryption}'s result: the Put request minus `Bucket`. */
+export type ParsedBucketEncryption = Omit<PutBucketEncryptionCommandInput, 'Bucket'>;
+
+/** {@link applyBucketEncryption}'s send half. */
+export async function sendBucketEncryption(
+  this: S3BucketProvider,
+  bucketName: string,
+  parsed: ParsedBucketEncryption
+): Promise<void> {
+  await this.s3Client.send(new PutBucketEncryptionCommand({ Bucket: bucketName, ...parsed }));
   this.logger.debug(`Applied encryption configuration to bucket ${this.shown(bucketName)}`);
 }
 
@@ -449,6 +518,23 @@ export async function applyLoggingConfiguration(
   // The state-replay downgrade (issue #1605).
   onUnusable?: (message: string) => void
 ): Promise<boolean> {
+  const parsed = parseLoggingConfiguration(loggingConfig, onUnusable);
+  if (parsed === undefined) return false;
+  await sendLoggingConfiguration.call(this, bucketName, parsed);
+  return true;
+}
+
+/**
+ * {@link applyLoggingConfiguration}'s call-free half, which `create()`'s
+ * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
+ *
+ * @returns the Put request minus `Bucket` (an empty `BucketLoggingStatus`
+ *   clears logging), or `undefined` when the replay downgrade SKIPPED it.
+ */
+export function parseLoggingConfiguration(
+  loggingConfig: unknown,
+  onUnusable?: (message: string) => void
+): ParsedLoggingConfiguration | undefined {
   // The replay downgrade is a SKIP of the whole Put, which is this applier's
   // natural unit — `PutBucketLogging` replaces the entire logging status, so
   // there is no smaller thing to skip. Both reads are probed together for
@@ -487,7 +573,7 @@ export async function applyLoggingConfiguration(
           `comes up with no access logging); the same value is REFUSED on a template-path ` +
           `create`
       );
-      return false;
+      return undefined;
     }
   }
   // Shape-check the CONTAINER before the clearing branch below (issue
@@ -509,17 +595,8 @@ export async function applyLoggingConfiguration(
 
   // S3 supports clearing logging by sending an empty BucketLoggingStatus
   // (no LoggingEnabled field). When loggingConfig is undefined or has no
-  // DestinationBucketName, we issue the clearing call.
-  if (!loggingConfig || destinationBucket === '') {
-    await this.s3Client.send(
-      new PutBucketLoggingCommand({
-        Bucket: bucketName,
-        BucketLoggingStatus: {},
-      })
-    );
-    this.logger.debug(`Cleared logging configuration on bucket ${this.shown(bucketName)}`);
-    return true;
-  }
+  // DestinationBucketName, the clearing request is returned.
+  if (!loggingConfig || destinationBucket === '') return { BucketLoggingStatus: {} };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const loggingEnabled: any = {
     TargetBucket: destinationBucket,
@@ -556,14 +633,24 @@ export async function applyLoggingConfiguration(
     }
   }
 
-  await this.s3Client.send(
-    new PutBucketLoggingCommand({
-      Bucket: bucketName,
-      BucketLoggingStatus: { LoggingEnabled: loggingEnabled },
-    })
-  );
-  this.logger.debug(`Applied logging configuration to bucket ${this.shown(bucketName)}`);
-  return true;
+  return { BucketLoggingStatus: { LoggingEnabled: loggingEnabled } };
+}
+
+/** {@link parseLoggingConfiguration}'s result: the Put request minus `Bucket`. */
+export type ParsedLoggingConfiguration = Omit<PutBucketLoggingCommandInput, 'Bucket'>;
+
+/** {@link applyLoggingConfiguration}'s send half; an empty status clears logging. */
+export async function sendLoggingConfiguration(
+  this: S3BucketProvider,
+  bucketName: string,
+  parsed: ParsedLoggingConfiguration
+): Promise<void> {
+  await this.s3Client.send(new PutBucketLoggingCommand({ Bucket: bucketName, ...parsed }));
+  if (parsed.BucketLoggingStatus?.LoggingEnabled === undefined) {
+    this.logger.debug(`Cleared logging configuration on bucket ${this.shown(bucketName)}`);
+  } else {
+    this.logger.debug(`Applied logging configuration to bucket ${this.shown(bucketName)}`);
+  }
 }
 
 /**

@@ -529,7 +529,7 @@ export function wrapOperationError(
   operation: 'create' | 'update' | 'delete',
   logicalId: string,
   resourceType: string,
-  physicalId: string,
+  physicalId: string | undefined,
   error: unknown,
   deleteMask?: MaskerFn
 ): ProvisioningError {

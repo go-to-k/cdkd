@@ -1,13 +1,31 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return */
 import type { CreateContext } from '../../../types/resource.js';
 import { type MaskedLogSinks, maskDeep, maskerOrIdentity } from '../../masked-retry-logger.js';
-import { type PerItemApplyOutcome, configItemId, declaresBucketObjectLock } from './shared.js';
+import {
+  type ParsedConfigItem,
+  type PerItemApplyOutcome,
+  configItemId,
+  declaresBucketObjectLock,
+} from './shared.js';
 import { S3BucketProvider } from '../s3-bucket-provider.js';
 import { S3Client } from '@aws-sdk/client-s3';
-import { configStringRefusal, readConfigString, replayWarn } from '../../config-shape.js';
+import { configStringRefusal, replayWarn } from '../../config-shape.js';
 import { displaySafe } from '../../../utils/display-safe.js';
 import { effectiveLifecycleConfiguration } from './lifecycle-fold.js';
 import { effectiveNotificationConfiguration } from './effective-items.js';
+import { type SubConfigPlan, parseSubConfigsForCreate } from './create-plan.js';
+import {
+  putAnalyticsConfigurations,
+  putMetricsConfigurations,
+  sendNotificationConfiguration,
+} from './apply-notification-analytics.js';
+import { sendLifecycleConfiguration, sendLoggingConfiguration } from './apply-lifecycle.js';
+import {
+  putIntelligentTieringConfigurations,
+  putInventoryConfigurations,
+  sendObjectLockConfiguration,
+  sendReplicationConfiguration,
+} from './apply-inventory-replication.js';
 
 /**
  * Normalize an "empty container" sub-config value to `undefined` so the diff
@@ -578,13 +596,16 @@ export async function applyAllSubConfigsForCreate(
   this: S3BucketProvider,
   bucketName: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
+  context?: CreateContext,
+  // `create()`'s pre-flight parse (go-to-k/cdkd#7643), which ran every
+  // refusal and replay downgrade below before `CreateBucket`.
+  plan: SubConfigPlan = parseSubConfigsForCreate.call(
+    this,
+    properties,
+    replayWarn(this.logger, context).onUnusable
+  )
 ): Promise<Map<string, unknown>> {
   const overrides = new Map<string, unknown>();
-  // The REAL masker for this call, not a decorative parameter: the
-  // destination-shape refusals below quote values read straight off the
-  // desired `properties` bag, which arrives RESOLVED (issue #2178).
-  const maskSecrets = this.shownMask;
   /**
    * Record a WHOLE-BLOCK fold: the effective value is what was SENT (issue
    * #1748). The create-path twin of `applySubConfigDiffs`'s helper of the same
@@ -620,38 +641,26 @@ export async function applyAllSubConfigsForCreate(
       )
     );
   };
-  // `create()` is NOT always template-borne: the rollback replay's
-  // reverse-replacement arm (`rollback-executor/replay-reverse-replacement.ts`) revives the OLD resource by calling
-  // `create(..., previousState.properties, REPLAYING_STATE_CREATE_CONTEXT)`.
-  // A bucket whose STATE record carries a malformed destination (written by
-  // a pre-fix binary) would otherwise be unrestorable, with only a hand-edit
-  // of state.json as a remedy — which is what `.claude/rules/providers.md`
-  // requires a create-side pre-flight refusal to downgrade for.
-  const replayOnUnusable = replayWarn(this.logger, context).onUnusable;
-  // Notification (with EventBridge gate kept for backwards-compat with the
-  // pre-existing single-EventBridge create path)
-  const notifConfig = properties['NotificationConfiguration'] as
-    | Record<string, unknown>
-    | undefined;
-  if (notifConfig) {
-    const applied = await this.applyNotificationConfiguration(
-      bucketName,
-      notifConfig,
-      replayOnUnusable
-    );
-    // A SKIP drops the key (there is no previous value on a fresh bucket) —
-    // the replay-CREATE answer, reachable only through `replayOnUnusable`
-    // since a template-path create THROWS on the same value (issue #1759).
-    if (!applied) overrides.set('NotificationConfiguration', undefined);
+  /** The declared item array a per-item plan entry was parsed from. */
+  const itemsOf = (key: string): Array<Record<string, unknown>> =>
+    properties[key] as Array<Record<string, unknown>>;
+  // Notification. A SKIP (`null`) drops the key (there is no previous value
+  // on a fresh bucket) — the replay-CREATE answer, reachable only through the
+  // replay downgrade since a template-path create THROWS on the same value
+  // (issue #1759).
+  if (plan.notification === null) overrides.set('NotificationConfiguration', undefined);
+  else if (plan.notification !== undefined) {
+    await sendNotificationConfiguration.call(this, bucketName, plan.notification);
     // Issue #1748, the create-path twin of the update arm. Same rule, and it
     // is NOT the replay-only case the rest of this method handles: a
     // never-emitted SPELLING carries no malformed value and no downgrade, so
     // an ORDINARY template-path create reaches it.
-    else
-      recordEffectiveFold(
-        'NotificationConfiguration',
-        effectiveNotificationConfiguration(notifConfig)
-      );
+    recordEffectiveFold(
+      'NotificationConfiguration',
+      effectiveNotificationConfiguration(
+        properties['NotificationConfiguration'] as Record<string, unknown>
+      )
+    );
   }
 
   // CORS — skip empty-rules placeholder
@@ -668,76 +677,33 @@ export async function applyAllSubConfigsForCreate(
     this.announceCreateEmptyCollectionSkip('CorsConfiguration', 'CorsConfiguration.CorsRules');
   }
 
-  // Lifecycle — skip empty-rules placeholder
-  const lifecycleConfig = properties['LifecycleConfiguration'] as
-    | { Rules: Array<Record<string, unknown>> }
-    | undefined;
-  if (
-    lifecycleConfig?.Rules &&
-    Array.isArray(lifecycleConfig.Rules) &&
-    lifecycleConfig.Rules.length > 0
-  ) {
-    const applied = await this.applyLifecycleConfiguration(
-      bucketName,
-      lifecycleConfig,
-      replayOnUnusable
+  // Lifecycle — the plan holds no entry for the empty-rules placeholder. A
+  // SKIP drops the key (there is no previous value on a fresh bucket);
+  // otherwise record what was SENT (issue #1748).
+  if (plan.lifecycle === null) overrides.set('LifecycleConfiguration', undefined);
+  else if (plan.lifecycle !== undefined) {
+    for (const warning of plan.lifecycle.warnings) warning(this, bucketName);
+    await sendLifecycleConfiguration.call(this, bucketName, plan.lifecycle.parsed);
+    recordEffectiveFold(
+      'LifecycleConfiguration',
+      effectiveLifecycleConfiguration(
+        properties['LifecycleConfiguration'] as {
+          Rules: Array<Record<string, unknown>>;
+        }
+      )
     );
-    // A SKIP drops the key (there is no previous value on a fresh bucket);
-    // otherwise record what was SENT (issue #1748).
-    if (!applied) overrides.set('LifecycleConfiguration', undefined);
-    else
-      recordEffectiveFold(
-        'LifecycleConfiguration',
-        effectiveLifecycleConfiguration(lifecycleConfig)
-      );
-  } else if (lifecycleConfig != null) {
+  } else if (properties['LifecycleConfiguration'] != null) {
     this.announceCreateEmptyCollectionSkip(
       'LifecycleConfiguration',
       'LifecycleConfiguration.Rules'
     );
   }
 
-  // Logging
-  const loggingConfig = properties['LoggingConfiguration'];
-  // Shape-check the container BEFORE the has-a-destination gate (issue
-  // #1471): the old `loggingConfig?.['DestinationBucketName']` test indexed a
-  // malformed value to `undefined` and silently skipped the whole block, so
-  // a bucket whose template declares logging came up with none. Absent /
-  // `{}` still resolve to '' and skip, which is the legitimate no-logging
-  // path — this adds a refusal, not an extra API call.
-  //
-  // The GATE has to take the replay downgrade too (issue #1605), not just
-  // the applier: it reads the same field to decide whether to call at all,
-  // so leaving it strict would throw before the applier's skip could run.
-  const loggingRefusal = replayOnUnusable
-    ? configStringRefusal(
-        loggingConfig,
-        'DestinationBucketName',
-        '',
-        'AWS::S3::Bucket LoggingConfiguration'
-      )
-    : undefined;
-  if (loggingRefusal !== undefined) {
-    replayOnUnusable?.(
-      `${loggingRefusal}. Skipping the logging configuration; the same value is REFUSED on a ` +
-        `template-path create`
-    );
-    overrides.set('LoggingConfiguration', undefined);
-  } else {
-    const loggingDestination = readConfigString(
-      loggingConfig,
-      'DestinationBucketName',
-      '',
-      'AWS::S3::Bucket LoggingConfiguration'
-    );
-    if (loggingDestination !== '') {
-      const applied = await this.applyLoggingConfiguration(
-        bucketName,
-        loggingConfig,
-        replayOnUnusable
-      );
-      if (!applied) overrides.set('LoggingConfiguration', undefined);
-    }
+  // Logging: the pre-flight gate and applier both take the replay downgrade
+  // (issues #1471 / #1605).
+  if (plan.logging === null) overrides.set('LoggingConfiguration', undefined);
+  else if (plan.logging !== undefined) {
+    await sendLoggingConfiguration.call(this, bucketName, plan.logging);
   }
 
   // Website
@@ -754,100 +720,74 @@ export async function applyAllSubConfigsForCreate(
     await this.applyAccelerateConfiguration(bucketName, accelerateConfig);
   }
 
-  // Metrics Configurations
-  const metricsConfigs = properties['MetricsConfigurations'] as
-    | Array<Record<string, unknown>>
-    | undefined;
-  if (metricsConfigs && Array.isArray(metricsConfigs) && metricsConfigs.length > 0) {
+  // The four per-Id item families, each Put in declared order. Each call
+  // names its own put (rather than a table of them) so the nested-key walk
+  // follows the item array in (`scripts/gen-nested-key-coverage.ts`).
+  const parsedAt =
+    (parsed: ParsedConfigItem[]) =>
+    (_config: Record<string, unknown>, index: number): ParsedConfigItem =>
+      parsed[index];
+  if (plan.metrics !== undefined) {
+    const metricsConfigs = itemsOf('MetricsConfigurations');
     recordItemOutcome(
       'MetricsConfigurations',
       metricsConfigs,
-      await this.applyMetricsConfigurations(bucketName, metricsConfigs, replayOnUnusable)
+      await putMetricsConfigurations(this, bucketName, metricsConfigs, parsedAt(plan.metrics))
     );
   }
-
-  // Analytics Configurations
-  const analyticsConfigs = properties['AnalyticsConfigurations'] as
-    | Array<Record<string, unknown>>
-    | undefined;
-  if (analyticsConfigs && Array.isArray(analyticsConfigs) && analyticsConfigs.length > 0) {
+  if (plan.analytics !== undefined) {
+    const analyticsConfigs = itemsOf('AnalyticsConfigurations');
     recordItemOutcome(
       'AnalyticsConfigurations',
       analyticsConfigs,
-      await this.applyAnalyticsConfigurations(
-        bucketName,
-        analyticsConfigs,
-        replayOnUnusable,
-        maskSecrets
-      )
+      await putAnalyticsConfigurations(this, bucketName, analyticsConfigs, parsedAt(plan.analytics))
     );
   }
-
-  // Intelligent Tiering Configurations
-  const itConfigs = properties['IntelligentTieringConfigurations'] as
-    | Array<Record<string, unknown>>
-    | undefined;
-  if (itConfigs && Array.isArray(itConfigs) && itConfigs.length > 0) {
+  if (plan.intelligentTiering !== undefined) {
+    const itConfigs = itemsOf('IntelligentTieringConfigurations');
     recordItemOutcome(
       'IntelligentTieringConfigurations',
       itConfigs,
-      await this.applyIntelligentTieringConfigurations(bucketName, itConfigs, replayOnUnusable)
+      await putIntelligentTieringConfigurations(
+        this,
+        bucketName,
+        itConfigs,
+        parsedAt(plan.intelligentTiering)
+      )
     );
   }
-
-  // Inventory Configurations
-  const inventoryConfigs = properties['InventoryConfigurations'] as
-    | Array<Record<string, unknown>>
-    | undefined;
-  if (inventoryConfigs && Array.isArray(inventoryConfigs) && inventoryConfigs.length > 0) {
+  if (plan.inventory !== undefined) {
+    const inventoryConfigs = itemsOf('InventoryConfigurations');
     recordItemOutcome(
       'InventoryConfigurations',
       inventoryConfigs,
-      await this.applyInventoryConfigurations(
-        bucketName,
-        inventoryConfigs,
-        replayOnUnusable,
-        maskSecrets
-      )
+      await putInventoryConfigurations(this, bucketName, inventoryConfigs, parsedAt(plan.inventory))
     );
   }
 
   // Replication Configuration
-  const replConfig = properties['ReplicationConfiguration'] as Record<string, unknown> | undefined;
-  if (replConfig) {
-    const applied = await this.applyReplicationConfiguration(
-      bucketName,
-      replConfig,
-      replayOnUnusable
-    );
-    if (!applied) overrides.set('ReplicationConfiguration', undefined);
+  if (plan.replication === null) overrides.set('ReplicationConfiguration', undefined);
+  else if (plan.replication !== undefined) {
+    await sendReplicationConfiguration.call(this, bucketName, plan.replication);
   }
 
   // Object Lock Configuration (rule/retention, not the ObjectLockEnabled flag)
-  const objectLockConfig = properties['ObjectLockConfiguration'] as
-    | Record<string, unknown>
-    | undefined;
-  if (objectLockConfig) {
-    const applied = await this.applyObjectLockConfiguration(
-      bucketName,
-      objectLockConfig,
-      replayOnUnusable
+  if (plan.objectLock === null) {
+    // Replay-CREATE: no RULE was applied and there is no previous value to
+    // keep. But the replay-CREATE "DROP the key" answer is scoped to a
+    // skip whose declared value AWS cannot report (issue #1718), and here
+    // it can: the bucket-level flag is set by `CreateBucket` from the
+    // TOP-LEVEL `ObjectLockEnabled`, independently of this Put, and
+    // `readObjectLock` always emits it. Dropping the whole block would
+    // leave state silent about a member AWS holds -- phantom drift in the
+    // other direction. So record exactly what survives: the flag when the
+    // bucket really was created object-lock-enabled, nothing otherwise.
+    overrides.set(
+      'ObjectLockConfiguration',
+      declaresBucketObjectLock(properties) ? { ObjectLockEnabled: 'Enabled' } : undefined
     );
-    if (!applied) {
-      // Replay-CREATE: no RULE was applied and there is no previous value to
-      // keep. But the replay-CREATE "DROP the key" answer is scoped to a
-      // skip whose declared value AWS cannot report (issue #1718), and here
-      // it can: the bucket-level flag is set by `CreateBucket` from the
-      // TOP-LEVEL `ObjectLockEnabled`, independently of this Put, and
-      // `readObjectLock` always emits it. Dropping the whole block would
-      // leave state silent about a member AWS holds -- phantom drift in the
-      // other direction. So record exactly what survives: the flag when the
-      // bucket really was created object-lock-enabled, nothing otherwise.
-      overrides.set(
-        'ObjectLockConfiguration',
-        declaresBucketObjectLock(properties) ? { ObjectLockEnabled: 'Enabled' } : undefined
-      );
-    }
+  } else if (plan.objectLock !== undefined) {
+    await sendObjectLockConfiguration.call(this, bucketName, plan.objectLock);
   }
   return overrides;
 }

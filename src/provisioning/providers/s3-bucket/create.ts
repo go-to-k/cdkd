@@ -28,7 +28,9 @@ import { type CfnTagEntry, refuseMalformedDesiredTags } from '../../tag-list.js'
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { S3BucketProvider } from '../s3-bucket-provider.js';
-import { applyEffectiveOverrides } from './sub-config.js';
+import { applyAllSubConfigsForCreate, applyEffectiveOverrides } from './sub-config.js';
+import { applyConfiguration } from './apply-configuration.js';
+import { type CreatePlan, parseCreatePlan } from './create-plan.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { createMaskedLogSinks, withDerivedNameMasks } from '../../masked-retry-logger.js';
 import { declaresBucketObjectLock, manualBucketDeletionClause } from './shared.js';
@@ -52,6 +54,8 @@ import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
  * `create()`'s checks before any AWS call, shared with `refuseCreate`
  * (go-to-k/cdkd#7627). A state replay restores a bucket whose name the
  * template cannot fix, so the refusals are returned for `create()` to warn.
+ * The sub-configurations `create()` applies after `CreateBucket` are parsed
+ * here too, so their refusals come before a bucket exists (go-to-k/cdkd#7643).
  */
 export function createPreflight(
   this: S3BucketProvider,
@@ -63,6 +67,7 @@ export function createPreflight(
   desiredTags: CfnTagEntry[];
   nameRefusal: string | undefined;
   metadataRefusal: string | undefined;
+  plan: CreatePlan;
 } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
@@ -87,7 +92,8 @@ export function createPreflight(
       )
     );
   }
-  return { desiredTags, nameRefusal, metadataRefusal };
+  const plan = parseCreatePlan.call(this, logicalId, resourceType, properties, context);
+  return { desiredTags, nameRefusal, metadataRefusal, plan };
 }
 
 /**
@@ -125,7 +131,7 @@ export async function create(
     }
   }
   this.logger.debug(`Creating S3 bucket ${displaySafe(logicalId)}`);
-  const { desiredTags, nameRefusal, metadataRefusal } = createPreflight.call(
+  const { desiredTags, nameRefusal, metadataRefusal, plan } = createPreflight.call(
     this,
     logicalId,
     resourceType,
@@ -732,8 +738,9 @@ export async function create(
         );
       }
       const tagsThroughControl = liveAbacOn && !turnAbacOff;
-      effectiveOverrides = await this.applyConfiguration(bucketName, properties, {
+      effectiveOverrides = await applyConfiguration.call(this, bucketName, properties, {
         ...(context ? { context } : {}),
+        parsed: plan.configuration,
         // go-to-k/cdkd#4969: tags `CreateBucket` already set need no Put.
         // An adopted bucket (our own leftover, or `BucketAlreadyOwnedByYou`)
         // got none from this call, so it still takes the Put.
@@ -741,10 +748,12 @@ export async function create(
           ? { skipTags: true as const }
           : { desiredTags }),
       });
-      for (const [key, value] of await this.applyAllSubConfigsForCreate(
+      for (const [key, value] of await applyAllSubConfigsForCreate.call(
+        this,
         bucketName,
         properties,
-        context
+        context,
+        plan.subConfigs
       )) {
         effectiveOverrides.set(key, value);
       }

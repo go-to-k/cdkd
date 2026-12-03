@@ -683,6 +683,46 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     refused: { MetadataConfiguration: 'x' },
     says: /MetadataConfiguration must be an object/,
   },
+  // go-to-k/cdkd#7643: the sub-configurations `create()` applies after
+  // `CreateBucket` are refused in its pre-flight too.
+  {
+    resourceType: 'AWS::S3::Bucket',
+    provider: () => new S3BucketProvider(),
+    why: 'a VersioningConfiguration Status that is no string',
+    refused: { VersioningConfiguration: { Status: 5 } },
+    says: /VersioningConfiguration\.Status must be a non-empty string/,
+  },
+  {
+    resourceType: 'AWS::S3::Bucket',
+    provider: () => new S3BucketProvider(),
+    why: 'a lifecycle rule Filter that is no object',
+    refused: { LifecycleConfiguration: { Rules: [{ Status: 'Enabled', Filter: 'logs/' }] } },
+    says: /LifecycleConfiguration\.Rules\[\]\.Filter must be an object/,
+  },
+  {
+    resourceType: 'AWS::S3::Bucket',
+    provider: () => new S3BucketProvider(),
+    why: 'an inventory Enabled that is no boolean',
+    refused: {
+      InventoryConfigurations: [
+        {
+          Id: 'v',
+          Enabled: 'maybe',
+          IncludedObjectVersions: 'All',
+          ScheduleFrequency: 'Daily',
+          Destination: { BucketArn: 'arn:aws:s3:::dest', Format: 'CSV' },
+        },
+      ],
+    },
+    says: /InventoryConfigurations\[\]\.Enabled must be a boolean/,
+  },
+  {
+    resourceType: 'AWS::S3::Bucket',
+    provider: () => new S3BucketProvider(),
+    why: 'an OwnershipControls Rules that is no array',
+    refused: { OwnershipControls: { Rules: 'BucketOwnerEnforced' } },
+    says: /OwnershipControls\.Rules must be an array/,
+  },
   {
     resourceType: 'AWS::S3::BucketPolicy',
     provider: () => new S3BucketPolicyProvider(),

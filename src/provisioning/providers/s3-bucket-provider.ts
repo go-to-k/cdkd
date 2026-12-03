@@ -115,14 +115,13 @@ import {
   resolveS3BucketDestination,
 } from './s3-bucket/apply-notification-analytics.js';
 import {
-  applyConfiguration,
   applyIntelligentTieringConfigurations,
   applyInventoryConfigurations,
   applyObjectLockConfiguration,
-  applyOwnershipControls,
   applyReplicationConfiguration,
   buildReplicationDestination,
 } from './s3-bucket/apply-inventory-replication.js';
+import { applyConfiguration, applyOwnershipControls } from './s3-bucket/apply-configuration.js';
 import { applySubConfigDiffs } from './s3-bucket/apply-diffs.js';
 import {
   canonicalizeDesiredProperties,
@@ -817,7 +816,7 @@ export class S3BucketProvider implements ResourceProvider {
     operation: 'create' | 'update' | 'delete',
     logicalId: string,
     resourceType: string,
-    physicalId: string,
+    physicalId: string | undefined,
     error: unknown,
     deleteMask?: MaskerFn
   ): ProvisioningError {

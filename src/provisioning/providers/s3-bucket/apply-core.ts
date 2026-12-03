@@ -63,6 +63,23 @@ export async function applyVersioning(
   // reachable call — the reverse-replacement create and the update path.
   onUnusable?: (message: string) => void
 ): Promise<boolean> {
+  const status = parseVersioning(versioningConfig, onUnusable);
+  if (status === undefined) return false;
+  await sendVersioning.call(this, bucketName, status);
+  return true;
+}
+
+/**
+ * {@link applyVersioning}'s call-free half, which `create()`'s pre-flight also
+ * runs before `CreateBucket` (go-to-k/cdkd#7643).
+ *
+ * @returns the `Status` to send, or `undefined` when the replay downgrade
+ *   SKIPPED it.
+ */
+export function parseVersioning(
+  versioningConfig: unknown,
+  onUnusable?: (message: string) => void
+): string | undefined {
   // The replay downgrade is a SKIP, and the reasoning is the inverse of the
   // usual one: here the DEFAULT is the dangerous direction. There is no item
   // to skip and no previous value to keep, so the only two answers are
@@ -91,19 +108,27 @@ export async function applyVersioning(
           `replayed create it means the bucket is left unversioned); the same value is ` +
           `REFUSED on a template-path create`
       );
-      return false;
+      return undefined;
     }
   }
   // `unknown`, not `Record<string, unknown>`: the CREATE path's truthiness
   // gate lets a malformed value (`VersioningConfiguration: 'Enabled'`) reach
   // here, and defaulting its missing `Status` to Suspended is exactly the
   // silent versioning-OFF of issue #1471. Refuse instead.
-  const status = readConfigString(
+  return readConfigString(
     versioningConfig,
     'Status',
     'Suspended',
     'AWS::S3::Bucket VersioningConfiguration'
   );
+}
+
+/** {@link applyVersioning}'s send half. */
+export async function sendVersioning(
+  this: S3BucketProvider,
+  bucketName: string,
+  status: string
+): Promise<void> {
   await this.s3Client.send(
     new PutBucketVersioningCommand({
       Bucket: bucketName,
@@ -115,7 +140,6 @@ export async function applyVersioning(
   this.logger.debug(
     `Applied versioning (${this.shown(status)}) to bucket ${this.shown(bucketName)}`
   );
-  return true;
 }
 
 /**
@@ -718,7 +742,6 @@ export async function applyCorsConfiguration(
  * is a bug. A site that ever needs an option must thread the SAME bag here.
  */
 export function skipOnUnusableConfigString(
-  this: S3BucketProvider,
   container: unknown,
   key: string,
   fallback: string,
@@ -773,7 +796,6 @@ export function skipOnUnusableConfigString(
  * `effectiveProperties` needs, and without it the read still THROWS.
  */
 export function readSubstitutedConfigString(
-  this: S3BucketProvider,
   container: unknown,
   key: string,
   fallback: string,
