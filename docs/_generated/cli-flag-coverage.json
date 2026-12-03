@@ -1465,6 +1465,7 @@
         "cc-to-sdk-reroute-rest-api",
         "cc-to-sdk-reroute-vpc-endpoint",
         "codebuild-project",
+        "foreign-holder-creates",
         "generated-name-lifecycle",
         "iam-recreate-reattach",
         "iam-role-prefixed-name-update",
@@ -1495,6 +1496,7 @@
       "integs": [
         "alb",
         "codebuild-project",
+        "foreign-holder-creates",
         "iam-recreate-reattach",
         "recreate-mixed-direction",
         "recreate-via-sdk-provider",
