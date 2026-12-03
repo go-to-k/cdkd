@@ -1199,7 +1199,10 @@ crawl_keepalive_driver() { # $1=destroy log  $2=delete line  $3=event log  $4=st
     else
       printf '%s get-crawler failed: %s\n' "$(date -u +%H:%M:%S)" "${state}" >>"${events}"
     fi
-    sleep 1
+    # Off RUNNING (STOPPING, READY, just restarted) poll fast: the restart
+    # fires at the first READY and the new crawl is read RUNNING sooner, which
+    # narrows, but cannot close, the window a slow destroy's delete can hit.
+    if [ "${state}" = "RUNNING" ]; then sleep 1; else sleep 0.3; fi
   done
   printf '%s delete-reached\n' "$(date -u +%H:%M:%S)" >>"${events}"
   printf 'last-read %s %s\n' "${last_read_at:-none}" "${last_read:-none}" >>"${events}"
@@ -1217,6 +1220,40 @@ crawl_driver_should_end() { # $1=stop file  $2=deadline (SECONDS)  $3=event log;
     return 1
   fi
   return 0
+}
+
+# Phase 3a's verdict, from the event log and whether the destroy log holds the
+# provider's stop line. rc 0: the stop line is there, direct proof the crawl
+# was running when the delete reached it. Otherwise it prints the FAIL and
+# returns 1, telling a fixture timing miss (no crawl read RUNNING, or the last
+# read before the delete not RUNNING) from a RUNNING crawl the destroy went
+# through without stopping. Only a RUNNING read counts: a trailing
+# start-crawler (a restart the delete beat to the next read) is not yet
+# RUNNING on Glue's side, so a delete going through then is a timing miss.
+crawl_delete_verdict() { # $1=event log  $2=stop line seen (yes|no)
+  local events="$1" seen="$2" last_read="" last_at="" last_state=""
+  [ "${seen}" = "yes" ] && return 0
+  # Unreachable while the pre-destroy precondition stands (it always writes a
+  # RUNNING line before the destroy starts): the guard that reports its removal.
+  if ! grep -qE '^[0-9:]+ RUNNING( pre-destroy)?$' "${events}"; then
+    echo "FAIL: issues #7398/#7646 — no read of the crawler RUNNING before the destroy reached it (see its events above): the RUNNING precondition did not hold, a fixture timing miss, not a verdict on the provider" >&2
+    return 1
+  fi
+  last_read="$(grep -E '^last-read ' "${events}" | tail -n 1 || true)"
+  last_at="$(cut -d' ' -f2 <<<"${last_read}")"
+  last_state="$(cut -d' ' -f3 <<<"${last_read}")"
+  # No last-read line: the driver ended before the delete line (stopped,
+  # parent-gone, budget-exhausted); name how.
+  if [ -z "${last_read}" ]; then
+    last_state="none"
+    last_at="driver ended: $(tail -n 1 "${events}")"
+  fi
+  if [ "${last_state}" != "RUNNING" ]; then
+    echo "FAIL: issue #7398 — the last crawler read before the delete was '${last_state}' (at ${last_at}), not RUNNING (see its events above): the crawl ended, or a restart was not yet read RUNNING, before the delete — a fixture timing miss, not a verdict on the provider" >&2
+    return 1
+  fi
+  echo "FAIL: issue #6752 — DeleteCrawler was not refused as running: the last crawler read before the delete line was '${last_state}' at ${last_at}, and the delete went through without the provider's stop line. A provider regression (or a reworded stop line), unless the crawl ended in the second or two between that read and the delete: compare with the delete line's timestamp" >&2
+  return 1
 }
 
 # The RUNNING precondition (#7646): start the crawl and poll until a read says
@@ -1305,39 +1342,13 @@ if ! grep -qF "${CRAWLER_DELETE_SENTINEL}" <<<"${DESTROY_PLAIN}"; then
   exit 1
 fi
 # The crawl was still running when the delete reached it, and the provider
-# stopped it: the stop line is direct proof, whatever the driver read. Without
-# it, the events tell a fixture timing miss (no crawl read RUNNING, or the last
-# read before the delete not RUNNING) from a RUNNING crawl the destroy went
-# through without stopping.
-if ! grep -qF "${CRAWLER_STOP_NEEDLE}" <<<"${DESTROY_PLAIN}"; then
-  # Unreachable while the pre-destroy precondition stands (it always writes a
-  # RUNNING line before the destroy starts): the guard that reports its removal.
-  if ! grep -qE '^[0-9:]+ RUNNING( pre-destroy)?$' "${CRAWL_EVENTS}"; then
-    echo "FAIL: issues #7398/#7646 — no read of the crawler RUNNING before the destroy reached it (see its events above): the RUNNING precondition did not hold, a fixture timing miss, not a verdict on the provider" >&2
-    exit 1
-  fi
-  # Only a RUNNING read counts: a trailing start-crawler (a restart the delete
-  # beat to the next read) is not yet RUNNING on Glue's side, so a delete going
-  # through then is a timing miss, not a provider regression.
-  CRAWL_LAST_READ="$(grep -E '^last-read ' "${CRAWL_EVENTS}" | tail -n 1 || true)"
-  CRAWL_LAST_AT="$(cut -d' ' -f2 <<<"${CRAWL_LAST_READ}")"
-  CRAWL_LAST_STATE="$(cut -d' ' -f3 <<<"${CRAWL_LAST_READ}")"
-  # No last-read line: the driver ended before the delete line (stopped,
-  # parent-gone, budget-exhausted); name how.
-  if [ -z "${CRAWL_LAST_READ}" ]; then
-    CRAWL_LAST_STATE="none"
-    CRAWL_LAST_AT="driver ended: $(tail -n 1 "${CRAWL_EVENTS}")"
-  fi
-  if [ "${CRAWL_LAST_STATE}" != "RUNNING" ]; then
-    echo "FAIL: issue #7398 — the last crawler read before the delete was '${CRAWL_LAST_STATE}' (at ${CRAWL_LAST_AT}), not RUNNING (see its events above): the crawl ended, or a restart was not yet read RUNNING, before the delete — a fixture timing miss, not a verdict on the provider" >&2
-    exit 1
-  fi
-  echo "FAIL: issue #6752 — DeleteCrawler was not refused as running: the last crawler read before the delete line was '${CRAWL_LAST_STATE}' at ${CRAWL_LAST_AT}, and the delete went through without the provider's stop line. A provider regression (or a reworded stop line), unless the crawl ended in the second or two between that read and the delete: compare with the delete line's timestamp" >&2
-  exit 1
-fi
+# stopped it: the stop line is direct proof (crawl_delete_verdict above).
+CRAWL_STOP_SEEN="no"
+grep -qF "${CRAWLER_STOP_NEEDLE}" <<<"${DESTROY_PLAIN}" && CRAWL_STOP_SEEN="yes"
+crawl_delete_verdict "${CRAWL_EVENTS}" "${CRAWL_STOP_SEEN}" || exit 1
 # The measured margin (#7646): the delete line's time against the pre-destroy
 # RUNNING read, for comparison with the crawl's RUNNING duration.
-CRAWL_DELETE_AT="$(grep -F "${CRAWLER_DELETE_SENTINEL}" <<<"${DESTROY_PLAIN}" | head -n 1 | cut -c12-19)"
+CRAWL_DELETE_AT="$(grep -m1 -F "${CRAWLER_DELETE_SENTINEL}" <<<"${DESTROY_PLAIN}" | cut -c12-19)"
 echo "    OK: the destroy stopped the running crawler and deleted it (issue #6752; crawl read RUNNING ${CRAWL_RUNNING_AT}, delete line ${CRAWL_DELETE_AT} UTC)"
 
 for chk in \

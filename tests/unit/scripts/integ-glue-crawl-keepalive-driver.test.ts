@@ -92,6 +92,7 @@ function withSandbox<T>(fn: (dir: string, run: (body: string) => number | null) 
           `${extractFunction('crawl_keepalive_driver')}\n` +
           `${extractFunction('crawl_driver_should_end')}\n` +
           `${extractFunction('crawl_start_until_running')}\n` +
+          `${extractFunction('crawl_delete_verdict')}\n` +
           `${extractFunction('stop_crawl_driver')}\n` +
           body
       );
@@ -358,4 +359,55 @@ describe('verify.sh crawl_keepalive_driver (issues #7398, #7646)', () => {
       }),
     60_000
   );
+});
+
+describe('verify.sh crawl_delete_verdict (issues #6752, #7398, #7646)', () => {
+  const verdict = (evLines: string[], seen: 'yes' | 'no') =>
+    withSandbox((dir, run) => {
+      writeFileSync(join(dir, 'ev'), evLines.map((l) => `${l}\n`).join(''));
+      const rc = run(
+        `if crawl_delete_verdict "$D/ev" ${seen} 2>"$D/err"; then echo 0 >"$D/rc"; else echo 1 >"$D/rc"; fi\n`
+      );
+      expect(rc).toBe(0);
+      return {
+        rc: readFileSync(join(dir, 'rc'), 'utf8').trim(),
+        err: readFileSync(join(dir, 'err'), 'utf8'),
+      };
+    });
+  const PRE = ['12:00:00 start-crawler pre-destroy', '12:00:01 RUNNING pre-destroy'];
+
+  it('passes on the provider stop line, whatever the events say', () => {
+    expect(verdict([], 'yes')).toEqual({ rc: '0', err: '' });
+  });
+
+  it('reports a missing RUNNING precondition as the timing miss', () => {
+    const v = verdict(['12:00:02 READY', '12:00:03 delete-reached', 'last-read 12:00:02 READY'], 'no');
+    expect(v.rc).toBe('1');
+    expect(v.err).toContain('FAIL: issues #7398/#7646 — no read of the crawler RUNNING');
+  });
+
+  it.each(['STOPPING', 'READY', 'start-crawler'])(
+    'reports a last read of %s before the delete as a timing miss, not a provider regression',
+    (state) => {
+      const v = verdict(
+        [...PRE, `12:00:50 ${state}`, '12:00:51 delete-reached', `last-read 12:00:50 ${state}`],
+        'no'
+      );
+      expect(v.rc).toBe('1');
+      expect(v.err).toContain(`FAIL: issue #7398 — the last crawler read before the delete was '${state}'`);
+      expect(v.err).not.toContain('#6752');
+    }
+  );
+
+  it('names how the driver ended when it wrote no last-read line', () => {
+    const v = verdict([...PRE, '12:00:05 budget-exhausted'], 'no');
+    expect(v.rc).toBe('1');
+    expect(v.err).toContain("was 'none' (at driver ended: 12:00:05 budget-exhausted)");
+  });
+
+  it('reports a RUNNING last read with no stop line as the provider regression', () => {
+    const v = verdict([...PRE, '12:00:03 delete-reached', 'last-read 12:00:01 RUNNING'], 'no');
+    expect(v.rc).toBe('1');
+    expect(v.err).toContain('FAIL: issue #6752 — DeleteCrawler was not refused as running');
+  });
 });
