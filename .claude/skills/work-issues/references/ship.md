@@ -58,7 +58,7 @@ merge, #6852 run); the parent appends them per `/run-integ` step 11 (normalize,
 commit) after its own push (#6610) —
 names only fixtures `ls tests/integration/` lists in the PR's OWN repo, PASTES `/run-integ` step 5's block
 with its `<region>` / `<bucket>` filled — PASTES, never names: launchers dropped
-`STATE_BUCKET` four times, and a brief naming the block a fifth (#5150, #6852 and #7538 runs) —
+`STATE_BUCKET` four times, and a brief naming the block a fifth (#5150; #6852 and #7538 runs) —
 for the runner to run AS WRITTEN and UNWRAPPED in ONE launch call per fixture (its `wait` works only in the
 shell that ran the `&`), never step 5's SET loop (zsh leaves `set -- $p` unsplit;
 the brief QUOTES this ban, #6438) under the budget the PARENT computed with that block, named per
@@ -209,10 +209,7 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   `gh api "repos/$R/actions/runs?head_sha=<sha>" -q '[.workflow_runs[].name]'`
   still lacks `CI` a few minutes after the push (`<sha>` = the FULL
   `git rev-parse HEAD`: a short one returns `[]`), push
-  `git commit --allow-empty -m 'chore: retrigger CI'` (#7613). A workflow
-  that never STARTS shows in no `gh pr checks`: after each merge, `gh run list
-  -R $R --status startup_failure --created '>=<run start ISO>'` must be empty
-  (#7628: GitHub restricted `pull_request_target` mid-run).
+  `git commit --allow-empty -m 'chore: retrigger CI'` (#7613).
 
   **PUSH FIRST, then run the post-rebase suite while CI drains** — so its ledger
   test runs only after the push: re-run `vp install --frozen-lockfile &&
@@ -259,6 +256,11 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   confirm the npm version, then thank them in English with that version (#3624).
 
 ### Pull, then rebuild the linked binary
+
+A workflow that never STARTS shows in no `gh pr checks`: after each merge run
+`gh run list -R <owner>/<repo> --status startup_failure --created
+'>=<the previous merge's ISO time>' --json name,event,headSha`, and name and FILE
+each workflow it lists (#7628: GitHub restricted `pull_request_target` mid-run).
 
 The linked binary is the main checkout's `dist/cli.js`. MAIN-CHECKOUT (SKILL.md
 "Launch mode") — run THIS block, and not the next one:
