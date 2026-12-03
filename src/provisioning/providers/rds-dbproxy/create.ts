@@ -24,14 +24,26 @@ import { reportCreatedResource } from '../../created-resource-sink.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { POLL_TIMEOUT_MS, authRequired, pauseBeforeNextPoll } from './shared.js';
 
-export async function create(
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old proxy
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
   this: RDSDBProxyProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  const mask = maskerOrIdentity(context?.maskSecrets);
+  _context?: CreateContext
+): {
+  tags: ReturnType<typeof refuseMalformedDesiredTags>;
+  dbProxyName: string;
+  engineFamily: EngineFamily;
+  auth: UserAuthConfig[] | undefined;
+  roleArn: string;
+  vpcSubnetIds: string[];
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(
     properties['Tags'],
@@ -77,6 +89,24 @@ export async function create(
       logicalId
     );
   }
+  return { tags, dbProxyName, engineFamily, auth, roleArn, vpcSubnetIds };
+}
+
+export async function create(
+  this: RDSDBProxyProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const mask = maskerOrIdentity(context?.maskSecrets);
+  const { tags, dbProxyName, engineFamily, auth, roleArn, vpcSubnetIds } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   const client = this.getClient();
 

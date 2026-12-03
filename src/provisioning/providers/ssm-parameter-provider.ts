@@ -26,7 +26,7 @@ import type {
   UpdateContext,
   ResourceNotFound,
 } from '../../types/resource.js';
-import { create } from './ssm-parameter/create.js';
+import { create, createPreflight } from './ssm-parameter/create.js';
 import { update } from './ssm-parameter/update.js';
 import { deleteImpl } from './ssm-parameter/delete.js';
 import { readCurrentState } from './ssm-parameter/read-state.js';
@@ -368,6 +368,16 @@ export class SSMParameterProvider implements ResourceProvider {
     // than at the read above keeps ONE fold covering every source
     // `effectiveAccountInfoRegion` can fall back to.
     return `arn:${partition}:ssm:${canonicalizeRegion(accountInfo.region)}:${accountInfo.accountId}:parameter/${qualifiedName}`;
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

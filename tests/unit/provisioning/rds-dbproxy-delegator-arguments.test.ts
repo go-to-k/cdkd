@@ -75,6 +75,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
 /** [class method, companion module, companion function, declared parameter count] */
 const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['create', 'create', 'create', 4],
+  ['refuseCreate', 'create', 'createPreflight', 4],
   ['update', 'update', 'update', 6],
   ['waitForAvailableAfterModify', 'update', 'waitForAvailableAfterModify', 4],
   ['warnOnRetainedRemovals', 'update', 'warnOnRetainedRemovals', 5],

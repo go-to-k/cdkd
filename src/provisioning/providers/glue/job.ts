@@ -82,21 +82,14 @@ export function jobGetStsClient(this: GlueJobProvider): STSClient {
   return this.stsClient;
 }
 
-export async function jobCreate(
+/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+export function jobCreatePreflight(
   this: GlueJobProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
-  const log = glueOperationSinks(
-    this.logger,
-    context?.maskSecrets,
-    secretNamePairs([properties['Name']])
-  );
-  const { value: v } = log;
-  log.debug(`Creating Glue Job ${logicalId}`);
+  _context?: CreateContext
+) {
   // go-to-k/cdkd#5095: a stack with an instance id generates the name; a
   // legacy stack keeps the bare logical id.
   const name =
@@ -119,6 +112,31 @@ export async function jobCreate(
   }
   // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
   const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
+  return { name, role, command, tags };
+}
+
+export async function jobCreate(
+  this: GlueJobProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
+  const log = glueOperationSinks(
+    this.logger,
+    context?.maskSecrets,
+    secretNamePairs([properties['Name']])
+  );
+  const { value: v } = log;
+  log.debug(`Creating Glue Job ${logicalId}`);
+  const { name, role, command, tags } = jobCreatePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
   try {
     await this.getCreateClient().send(
       new CreateJobCommand({
@@ -552,3 +570,6 @@ export function parameterKeySet(value: unknown): Set<string> {
   }
   return new Set(Object.keys(value as Record<string, unknown>));
 }
+
+/** Installed on the provider's prototype (`installMethods`). */
+export const jobMethods = { refuseCreate: jobCreatePreflight };

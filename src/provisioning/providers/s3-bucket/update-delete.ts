@@ -46,7 +46,8 @@ import {
   type ResourceUpdateResult,
   type UpdateContext,
 } from '../../../types/resource.js';
-import { S3BucketProvider } from '../s3-bucket-provider.js';
+import type { S3BucketProvider } from '../s3-bucket-provider.js';
+import { applyEffectiveOverrides, versioningOrLoggingRefusal } from './sub-config.js';
 import { S3_AUTO_DELETE_OBJECTS_TAG, hasCdkAutoDeleteTag } from '../../data-delete-intent.js';
 import {
   canonicalizeBlock,
@@ -163,7 +164,7 @@ export async function update(
   // would Put — the diff's own gating decides which, so an unchanged
   // malformed configuration is not refused either.
   if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
-    const refusal = S3BucketProvider.versioningOrLoggingRefusal(properties, previousProperties);
+    const refusal = versioningOrLoggingRefusal(properties, previousProperties);
     if (refusal !== undefined) {
       throw new ProvisioningError(
         `${refusal}. Nothing was applied to bucket ${this.shown(physicalId)}; fix the template value`,
@@ -305,10 +306,7 @@ export async function update(
     // re-Put now yields a folded item with no skip and no substitution
     // anywhere, whenever the template omits a defaulted-but-SENT member or
     // spells the destination in a tolerated shape.
-    const effectiveProperties = S3BucketProvider.applyEffectiveOverrides(
-      properties,
-      effectiveOverrides
-    );
+    const effectiveProperties = applyEffectiveOverrides(properties, effectiveOverrides);
 
     return {
       physicalId,

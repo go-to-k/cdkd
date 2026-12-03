@@ -48,14 +48,17 @@ import {
 
 // ─── AWS::S3Tables::TableBucket ───────────────────────────────────
 
-export async function createTableBucket(
+/**
+ * `createTableBucket()`'s checks before any AWS call, and the reads it then
+ * sends, shared with `refuseCreate` (go-to-k/cdkd#7627).
+ */
+export function createTableBucketPreflight(
   this: S3TablesProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating S3 Table Bucket ${logicalId}`);
+  _context?: CreateContext
+) {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -107,6 +110,36 @@ export async function createTableBucket(
       resourceType,
       logicalId
     );
+  return {
+    tableBucketName,
+    tags,
+    encryption,
+    storageClass,
+    metricsOn,
+    replication,
+    logging,
+    unreferencedValue,
+  };
+}
+
+export async function createTableBucket(
+  this: S3TablesProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating S3 Table Bucket ${logicalId}`);
+  const {
+    tableBucketName,
+    tags,
+    encryption,
+    storageClass,
+    metricsOn,
+    replication,
+    logging,
+    unreferencedValue,
+  } = createTableBucketPreflight.call(this, logicalId, resourceType, properties, context);
 
   // CreateTableBucket returned: the bucket exists under its ARN, whatever a
   // later configuration call does (go-to-k/cdkd#4583's shape).

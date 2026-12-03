@@ -10,8 +10,32 @@ import type {
 } from '../../../types/resource.js';
 import { withRemovalDefaults } from '../../update-removal.js';
 import type { RDSProvider } from '../rds-provider.js';
+import { subnetGroupCreatePreflight } from './subnet-group.js';
+import { clusterCreatePreflight } from './cluster-create-preflight.js';
+import { instanceCreatePreflight } from './instance-create.js';
 
 // ─── Dispatch ─────────────────────────────────────────────────────
+
+/**
+ * `create()`'s pre-flight, run before a destroy-then-create replacement's
+ * delete (go-to-k/cdkd#7627): dispatches to the per-type pre-flight the
+ * create arm runs. A type this provider does not serve refuses nothing here.
+ */
+export function refuseCreate(
+  this: RDSProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  if (resourceType === 'AWS::RDS::DBSubnetGroup') {
+    subnetGroupCreatePreflight(logicalId, resourceType, properties, context);
+  } else if (resourceType === 'AWS::RDS::DBCluster') {
+    clusterCreatePreflight.call(this, logicalId, resourceType, properties, context);
+  } else if (resourceType === 'AWS::RDS::DBInstance') {
+    instanceCreatePreflight.call(this, logicalId, resourceType, properties, context);
+  }
+}
 
 export async function create(
   this: RDSProvider,

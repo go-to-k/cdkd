@@ -18,30 +18,104 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { skippedCleanupText, type NameHeldBefore } from '../create-ownership.js';
-import { buildDeliveryStatusAttributeMap } from './shared.js';
+import { buildDeliveryStatusAttributeMap, refuseMalformedInlineSubscription } from './shared.js';
+
+/**
+ * The failure `create()`'s catch throws, shared with `createPreflight` so a
+ * pre-flight refusal that `create()` used to throw inside its `try` reads
+ * byte-for-byte as the same wrapped failure (go-to-k/cdkd#7627).
+ */
+function wrapTopicCreateError(
+  provider: SNSTopicProvider,
+  error: unknown,
+  logicalId: string,
+  resourceType: string,
+  topicName: string,
+  context: CreateContext | undefined
+): ProvisioningError {
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapCaughtError(
+    maskerOrIdentity(context?.maskSecrets),
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create SNS topic ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        topicName,
+        cause
+      )
+  );
+}
+
+/** What `createPreflight` read off the bag, for `create()` to use. */
+interface TopicCreatePreflight {
+  desiredTags: CfnTagEntry[];
+  topicName: string;
+  /** The per-protocol DeliveryStatusLogging attributes to set after CreateTopic. */
+  deliveryStatusAttributes: Map<string, string>;
+}
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
  * call. It makes no call, so a destroy-then-create replacement runs it before
- * deleting the old topic (`refuseCreate`, go-to-k/cdkd#7627).
+ * deleting the old topic (`refuseCreate`, go-to-k/cdkd#7627). A refusal
+ * `create()` threw inside its `try` is wrapped by the same helper here.
  */
 export function createPreflight(
+  this: SNSTopicProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  _context?: CreateContext
-): { desiredTags: CfnTagEntry[] } {
+  context?: CreateContext
+): TopicCreatePreflight {
+  const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-  return { desiredTags };
+  const topicName =
+    (properties['TopicName'] as string | undefined) ||
+    (this.generatedCreateName(resourceType, logicalId, properties) as string);
+  try {
+    // DeliveryStatusLogging — every per-protocol attribute name AWS accepts
+    // is PascalCase-prefixed (`LambdaSuccessFeedbackRoleArn`,
+    // `SQSSuccessFeedbackRoleArn`, ...). CDK templates emit the `Protocol`
+    // value lowercase (`'lambda'` / `'sqs'` / `'http'`), so the raw
+    // `${protocol}<Suffix>` concatenation produces invalid attribute names
+    // that AWS rejects with `InvalidParameter: Invalid parameter:
+    // AttributeName`. `buildDeliveryStatusAttributeMap` normalizes every
+    // entry's protocol; an unknown / unsupported protocol throws a clear
+    // error rather than letting AWS produce the cryptic generic rejection.
+    // `'warn'` on a STATE REPLAY (issue #1551): the desired bag is then a
+    // cdkd state record, not a template, so a refusal would leave the old
+    // topic unrestorable with only a hand-edit of `state.json` as a remedy.
+    // A template-path create keeps `'throw'`.
+    const deliveryStatusAttributes = buildDeliveryStatusAttributeMap(
+      properties['DeliveryStatusLogging'],
+      logicalId,
+      context?.replayingState === true ? 'warn' : 'throw',
+      // Issue #1997: the warnings this may emit name RESOLVED property
+      // values, so they go through the operation's masker.
+      maskSecrets
+    );
+    // Each inline Subscription entry's shape, refused before CreateTopic
+    // rather than after the entries before it were subscribed.
+    if (Array.isArray(properties['Subscription'])) {
+      for (const sub of properties['Subscription'] as Array<Record<string, unknown>>) {
+        refuseMalformedInlineSubscription(sub, logicalId, maskSecrets);
+      }
+    }
+    return { desiredTags, topicName, deliveryStatusAttributes };
+  } catch (error) {
+    throw wrapTopicCreateError(this, error, logicalId, resourceType, topicName, context);
+  }
 }
 
 /**
  * Create an SNS topic
  *
- * `context.replayingState` (issue #1551) downgrades this method's one
- * template-shape refusal — `buildDeliveryStatusAttributeMap`'s `'throw'`
- * mode — to a warning. The rollback executor's
+ * `context.replayingState` (issue #1551) downgrades the pre-flight's
+ * DeliveryStatusLogging refusal — `buildDeliveryStatusAttributeMap`'s
+ * `'throw'` mode — to a warning. The rollback executor's
  * reverse-replacement arm revives the OLD topic with
  * `create(..., previousState.properties, REPLAYING_STATE_CREATE_CONTEXT)`,
  * so the properties bag can be a historical cdkd STATE record carrying a
@@ -64,11 +138,13 @@ export async function create(
   const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));
   this.logger.debug(`Creating SNS topic ${logicalId}`);
-  const { desiredTags } = createPreflight(logicalId, resourceType, properties, context);
-
-  const topicName =
-    (properties['TopicName'] as string | undefined) ||
-    (this.generatedCreateName(resourceType, logicalId, properties) as string);
+  const { desiredTags, topicName, deliveryStatusAttributes } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
   // go-to-k/cdkd#4583: the ARN of a topic this create made and failed to clean
   // up; a topic that held the name before (`heldBefore`) is never set here.
   let leftBehindArn: string | undefined;
@@ -197,29 +273,8 @@ export async function create(
         );
       }
 
-      // Apply DeliveryStatusLogging — every per-protocol attribute name AWS
-      // accepts is PascalCase-prefixed (`LambdaSuccessFeedbackRoleArn`,
-      // `SQSSuccessFeedbackRoleArn`, ...). CDK templates emit the
-      // `Protocol` value lowercase (`'lambda'` / `'sqs'` / `'http'`), so
-      // the raw `${protocol}<Suffix>` concatenation produces invalid
-      // attribute names that AWS rejects with `InvalidParameter: Invalid
-      // parameter: AttributeName`. `buildDeliveryStatusAttributeMap`
-      // normalizes every entry's protocol; an unknown / unsupported
-      // protocol throws a clear error rather than letting AWS produce
-      // the cryptic generic rejection.
-      // `'warn'` on a STATE REPLAY (issue #1551): the desired bag is then a
-      // cdkd state record, not a template, so a refusal would leave the old
-      // topic unrestorable with only a hand-edit of `state.json` as a
-      // remedy. A template-path create keeps `'throw'`.
-      const deliveryStatusAttributes = buildDeliveryStatusAttributeMap(
-        properties['DeliveryStatusLogging'],
-        logicalId,
-        context?.replayingState === true ? 'warn' : 'throw',
-        // Issue #1997: the warnings this may emit name RESOLVED property
-        // values. `maskSecrets` above already applied the defensive default,
-        // so create() has ONE masker rather than two reads that could drift.
-        maskSecrets
-      );
+      // Apply DeliveryStatusLogging: `createPreflight` built (and refused or,
+      // on a state replay, warned about) the per-protocol attributes.
       for (const [attributeName, attributeValue] of deliveryStatusAttributes) {
         await this.snsClient.send(
           new SetTopicAttributesCommand({
@@ -294,19 +349,7 @@ export async function create(
       },
     };
   } catch (error) {
-    const cause = error instanceof Error ? error : undefined;
-    const thrown = this.wrapCaughtError(
-      maskerOrIdentity(context?.maskSecrets),
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create SNS topic ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          topicName,
-          cause
-        )
-    );
+    const thrown = wrapTopicCreateError(this, error, logicalId, resourceType, topicName, context);
     if (leftBehindArn) markCreatedBeforeFailure(thrown, logicalId, resourceType, leftBehindArn);
     throw thrown;
   }

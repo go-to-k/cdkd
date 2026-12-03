@@ -66,6 +66,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['getClient', 'core', 'getClient', 0],
   ['getCreateClient', 'core', 'getCreateClient', 0],
   ['create', 'core', 'create', 4],
+  ['refuseCreate', 'core', 'refuseCreate', 4],
   ['update', 'core', 'update', 6],
   ['delete', 'core', 'deleteImpl', 5],
   ['wrapCaughtError', 'core', 'wrapCaughtError', 3],

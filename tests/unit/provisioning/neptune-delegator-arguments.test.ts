@@ -117,6 +117,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['getEc2Client', 'core', 'getEc2Client', 0],
   ['getCreateClient', 'core', 'getCreateClient', 0],
   ['create', 'core', 'create', 4],
+  ['refuseCreate', 'core', 'refuseCreate', 4],
   ['update', 'core', 'update', 6],
   ['delete', 'core', 'deleteImpl', 5],
   ['createDBSubnetGroup', 'subnet-group', 'createDBSubnetGroup', 4],

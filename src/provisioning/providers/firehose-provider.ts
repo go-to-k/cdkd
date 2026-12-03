@@ -40,7 +40,7 @@ import {
   waitForActive,
   describeBeforeDeadline,
 } from './firehose/core.js';
-import { create } from './firehose/create.js';
+import { create, createPreflight } from './firehose/create.js';
 import {
   update,
   applyUpdate,
@@ -161,6 +161,16 @@ export class FirehoseProvider implements ResourceProvider {
 
   getCreateClient(): FirehoseClient {
     return getCreateClient.call(this);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

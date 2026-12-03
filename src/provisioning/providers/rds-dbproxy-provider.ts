@@ -24,7 +24,7 @@ import { markNotGone } from '../not-gone.js';
 import { injectiveKeyPrefix } from '../../state/record-keys.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import { withoutServerErrorRetries } from './ambiguous-create.js';
-import { create } from './rds-dbproxy/create.js';
+import { create, createPreflight } from './rds-dbproxy/create.js';
 import {
   update,
   waitForAvailableAfterModify,
@@ -152,6 +152,16 @@ export class RDSDBProxyProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   update(

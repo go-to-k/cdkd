@@ -34,6 +34,7 @@ import {
 } from './kms/key-update.js';
 import { deleteKey, deleteAlias } from './kms/delete.js';
 import { createAlias, updateAlias } from './kms/alias.js';
+import { createPreflight } from './kms/create-preflight.js';
 import { readCurrentStateKey, readCurrentStateAlias, importImpl } from './kms/read-state.js';
 import { OWN_WRITE_REREAD_DELAYS_MS } from '../settle-after-own-write.js';
 
@@ -149,6 +150,16 @@ export class KMSProvider implements ResourceProvider {
   }
 
   // ─── Dispatch ─────────────────────────────────────────────────────
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
+  }
 
   async create(
     logicalId: string,

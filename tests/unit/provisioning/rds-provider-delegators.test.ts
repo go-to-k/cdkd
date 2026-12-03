@@ -134,6 +134,7 @@ const MODULE_EXPORTS: Record<Module, Record<string, unknown>> = {
 /** [delegator, companion module, function it calls, declared parameter count] */
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['create', 'dispatch', 'create', 4],
+  ['refuseCreate', 'dispatch', 'refuseCreate', 4],
   ['update', 'dispatch', 'update', 6],
   ['delete', 'dispatch', 'deleteImpl', 5],
   ['createDBSubnetGroup', 'subnet-group', 'createDBSubnetGroup', 4],

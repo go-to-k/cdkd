@@ -37,6 +37,9 @@ vi.mock('../../../src/provisioning/providers/kms/alias.js', (io) =>
 vi.mock('../../../src/provisioning/providers/kms/read-state.js', (io) =>
   spyAll(io as () => Promise<Record<string, unknown>>)
 );
+vi.mock('../../../src/provisioning/providers/kms/create-preflight.js', (io) =>
+  spyAll(io as () => Promise<Record<string, unknown>>)
+);
 
 import { KMSProvider } from '../../../src/provisioning/providers/kms-provider.js';
 import * as keyCreate from '../../../src/provisioning/providers/kms/key-create.js';
@@ -44,10 +47,11 @@ import * as keyUpdate from '../../../src/provisioning/providers/kms/key-update.j
 import * as del from '../../../src/provisioning/providers/kms/delete.js';
 import * as alias from '../../../src/provisioning/providers/kms/alias.js';
 import * as readState from '../../../src/provisioning/providers/kms/read-state.js';
+import * as createPreflight from '../../../src/provisioning/providers/kms/create-preflight.js';
 
 type Module = Record<string, unknown>;
 
-const MODULES: readonly Module[] = [keyCreate, keyUpdate, del, alias, readState];
+const MODULES: readonly Module[] = [keyCreate, keyUpdate, del, alias, readState, createPreflight];
 
 /** [class method, companion module, moved function, the moved function's arity]. */
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
@@ -67,6 +71,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['readCurrentStateKey', readState, 'readCurrentStateKey', 4],
   ['readCurrentStateAlias', readState, 'readCurrentStateAlias', 1],
   ['import', readState, 'importImpl', 1],
+  ['refuseCreate', createPreflight, 'createPreflight', 4],
 ];
 
 const allSpies = (): ReturnType<typeof vi.fn>[] =>

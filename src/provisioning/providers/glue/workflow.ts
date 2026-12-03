@@ -62,6 +62,27 @@ export function workflowGetCreateClient(this: GlueWorkflowProvider): GlueClient 
   return this.createClient as GlueClient;
 }
 
+/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+export function workflowCreatePreflight(
+  this: GlueWorkflowProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+) {
+  // go-to-k/cdkd#7366: `Name` is optional; CloudFormation generates one, as
+  // the sibling Job / Crawler / Trigger do.
+  const name =
+    (properties['Name'] as string | undefined) ??
+    generatedNameFor('AWS::Glue::Workflow', logicalId);
+
+  // Glue Workflow Tags may arrive as a CFn tag map OR a `{Key,Value}[]` list;
+  // a malformed one is refused before any call (go-to-k/cdkd#4073). The key
+  // is elided when there are no tags.
+  const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
+  return { name, tags };
+}
+
 export async function workflowCreate(
   this: GlueWorkflowProvider,
   logicalId: string,
@@ -78,16 +99,13 @@ export async function workflowCreate(
   const { value: v } = log;
   log.debug(`Creating Glue Workflow ${logicalId}`);
 
-  // go-to-k/cdkd#7366: `Name` is optional; CloudFormation generates one, as
-  // the sibling Job / Crawler / Trigger do.
-  const name =
-    (properties['Name'] as string | undefined) ??
-    generatedNameFor('AWS::Glue::Workflow', logicalId);
-
-  // Glue Workflow Tags may arrive as a CFn tag map OR a `{Key,Value}[]` list;
-  // a malformed one is refused before any call (go-to-k/cdkd#4073). The key
-  // is elided when there are no tags.
-  const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
+  const { name, tags } = workflowCreatePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   try {
     await this.getCreateClient().send(
@@ -382,4 +400,9 @@ export async function getAccountId(this: GlueWorkflowProvider): Promise<string> 
   return this.cachedAccountId;
 }
 
-export const workflowMethods = { buildWorkflowArn, getRegion, getAccountId };
+export const workflowMethods = {
+  buildWorkflowArn,
+  getRegion,
+  getAccountId,
+  refuseCreate: workflowCreatePreflight,
+};

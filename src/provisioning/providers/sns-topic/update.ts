@@ -11,7 +11,8 @@ import {
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import { stringifyValue } from '../../../utils/stringify.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
-import { maskDeep, maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
+import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
+import { refuseMalformedInlineSubscription } from './shared.js';
 import type { ResourceUpdateResult, UpdateContext, SecretMasker } from '../../../types/resource.js';
 import {
   SNS_MAXIMUM_MESSAGE_SIZE_DEFAULT,
@@ -306,14 +307,7 @@ export async function subscribeInline(
   logicalId: string,
   mask: MaskerFn
 ): Promise<void> {
-  const protocol = sub['Protocol'];
-  const endpoint = sub['Endpoint'];
-  if (typeof protocol !== 'string' || typeof endpoint !== 'string') {
-    throw new Error(
-      `SNS topic ${logicalId}: inline Subscription entry requires string Protocol and ` +
-        `Endpoint, got ${JSON.stringify(maskDeep(sub, mask))}`
-    );
-  }
+  const { protocol, endpoint } = refuseMalformedInlineSubscription(sub, logicalId, mask);
 
   const attributes = buildSubscriptionAttributes(sub);
   const input: SubscribeCommandInput = {

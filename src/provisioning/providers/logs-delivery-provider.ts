@@ -101,6 +101,40 @@ export class LogsDeliveryProvider implements ResourceProvider {
     ],
   ]);
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call. It makes no call, so a destroy-then-create replacement runs it
+   * before deleting the old delivery (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): {
+    deliverySourceName: string;
+    deliveryDestinationArn: string;
+    config: ReturnType<typeof readConfig>;
+    tags: ReturnType<typeof tagMap>;
+  } {
+    const reader = this.reader(properties, resourceType, logicalId, undefined, context);
+    const deliverySourceName = reader.requiredString('DeliverySourceName');
+    const deliveryDestinationArn = reader.requiredString('DeliveryDestinationArn');
+    const config = readConfig(reader);
+    const tags = tagMap(reader.tags());
+    return { deliverySourceName, deliveryDestinationArn, config, tags };
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
@@ -108,11 +142,12 @@ export class LogsDeliveryProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(safeMsg`Creating ${WHAT} ${logicalId}`);
-    const reader = this.reader(properties, resourceType, logicalId, undefined, context);
-    const deliverySourceName = reader.requiredString('DeliverySourceName');
-    const deliveryDestinationArn = reader.requiredString('DeliveryDestinationArn');
-    const config = readConfig(reader);
-    const tags = tagMap(reader.tags());
+    const { deliverySourceName, deliveryDestinationArn, config, tags } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     let createdId: string | undefined;
     try {

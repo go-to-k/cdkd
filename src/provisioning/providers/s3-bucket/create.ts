@@ -27,7 +27,8 @@ import {
 import { type CfnTagEntry, refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { S3BucketProvider } from '../s3-bucket-provider.js';
+import type { S3BucketProvider } from '../s3-bucket-provider.js';
+import { applyEffectiveOverrides } from './sub-config.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { createMaskedLogSinks, withDerivedNameMasks } from '../../masked-retry-logger.js';
 import { declaresBucketObjectLock, manualBucketDeletionClause } from './shared.js';
@@ -46,6 +47,48 @@ import {
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
+
+/**
+ * `create()`'s checks before any AWS call, shared with `refuseCreate`
+ * (go-to-k/cdkd#7627). A state replay restores a bucket whose name the
+ * template cannot fix, so the refusals are returned for `create()` to warn.
+ */
+export function createPreflight(
+  this: S3BucketProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): {
+  desiredTags: CfnTagEntry[];
+  nameRefusal: string | undefined;
+  metadataRefusal: string | undefined;
+} {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+
+  const nameRefusal = bucketNameRefusal(properties);
+  if (nameRefusal !== undefined && context?.replayingState !== true) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `S3 bucket ${displaySafe(logicalId)} ${nameRefusal}; fix the template`,
+        resourceType,
+        logicalId
+      )
+    );
+  }
+  const metadataRefusal = metadataConfigurationRefusal(properties['MetadataConfiguration']);
+  if (metadataRefusal !== undefined && context?.replayingState !== true) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `S3 bucket ${displaySafe(logicalId)}: ${metadataRefusal}; fix the template`,
+        resourceType,
+        logicalId
+      )
+    );
+  }
+  return { desiredTags, nameRefusal, metadataRefusal };
+}
 
 /**
  * Create an S3 bucket
@@ -82,32 +125,17 @@ export async function create(
     }
   }
   this.logger.debug(`Creating S3 bucket ${displaySafe(logicalId)}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-
-  const nameRefusal = bucketNameRefusal(properties);
+  const { desiredTags, nameRefusal, metadataRefusal } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
+  // Reached with a refusal only on a state replay, which restores anyway.
   if (nameRefusal !== undefined) {
-    if (context?.replayingState !== true) {
-      throw markNonRetryable(
-        new ProvisioningError(
-          `S3 bucket ${displaySafe(logicalId)} ${nameRefusal}; fix the template`,
-          resourceType,
-          logicalId
-        )
-      );
-    }
     this.logger.warn(
       safeMsg`S3 bucket ${displaySafe(logicalId)} ${nameRefusal}; restoring it anyway`
-    );
-  }
-  const metadataRefusal = metadataConfigurationRefusal(properties['MetadataConfiguration']);
-  if (metadataRefusal !== undefined && context?.replayingState !== true) {
-    throw markNonRetryable(
-      new ProvisioningError(
-        `S3 bucket ${displaySafe(logicalId)}: ${metadataRefusal}; fix the template`,
-        resourceType,
-        logicalId
-      )
     );
   }
 
@@ -833,10 +861,7 @@ export async function create(
     // all: a defaulted `Enabled` / `IncludedObjectVersions` /
     // `OutputSchemaVersion`, or a destination declared in either tolerated
     // spelling. None of those needs a downgrade to be reachable.
-    const effectiveProperties = S3BucketProvider.applyEffectiveOverrides(
-      properties,
-      effectiveOverrides
-    );
+    const effectiveProperties = applyEffectiveOverrides(properties, effectiveOverrides);
 
     return {
       physicalId: bucketName,

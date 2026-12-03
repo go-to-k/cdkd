@@ -13,7 +13,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import { toCfnInteger, toFiniteNumber } from '../../dynamodb-warm-throughput.js';
 import { renderDisableCommand } from '../../replacement-protection-advice.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
@@ -22,6 +22,159 @@ import { reportCreatedResource, retractCreatedResource } from '../../created-res
 import { isAbsentRetention, assertUsableRetention } from './shared.js';
 import { licensedNameHolder } from '../../licensed-name-holder.js';
 import { createLogGroupLatch, logGroupCreateClient, ownReplayedGroup } from './own-replay.js';
+
+/**
+ * The failure `create()`'s catch throws, shared with `createPreflight` so a
+ * pre-flight refusal that `create()` used to throw inside its `try` reads
+ * byte-for-byte as the same wrapped failure (go-to-k/cdkd#7627).
+ */
+function wrapLogGroupCreateError(
+  provider: LogsLogGroupProvider,
+  error: unknown,
+  logicalId: string,
+  resourceType: string,
+  logGroupName: string,
+  context: CreateContext | undefined
+): ProvisioningError {
+  const cause = error instanceof Error ? error : undefined;
+  // CreateLogGroup sends the resolved tag values, which an AWS error can
+  // echo: the message goes through the operation's masker.
+  const mask = maskerOrIdentity(context?.maskSecrets);
+  return provider.wrapCaughtError(
+    mask,
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create log group ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        logGroupName,
+        cause
+      )
+  );
+}
+
+/** What `createPreflight` read off the bag, for `create()` to use. */
+interface LogGroupCreatePreflight {
+  logGroupName: string;
+  desiredTags: CfnTagEntry[];
+  /** The retention to apply; `undefined` or not positive applies none. */
+  retentionInDays: number | undefined;
+}
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old log group (`refuseCreate`, go-to-k/cdkd#7627). A refusal
+ * `create()` threw inside its `try` is wrapped by the same helper here.
+ */
+export function createPreflight(
+  this: LogsLogGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): LogGroupCreatePreflight {
+  const logGroupName =
+    (properties['LogGroupName'] as string | undefined) ||
+    (this.generatedCreateName(resourceType, logicalId, properties) as string);
+  // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  try {
+    const retentionInDays = createRetention.call(
+      this,
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
+    return { logGroupName, desiredTags, retentionInDays };
+  } catch (error) {
+    throw wrapLogGroupCreateError(this, error, logicalId, resourceType, logGroupName, context);
+  }
+}
+
+/**
+ * The `RetentionInDays` a create applies, or a refusal of an unusable one.
+ */
+function createRetention(
+  this: LogsLogGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context: CreateContext | undefined
+): number | undefined {
+  // COERCED, not cast (issue [#2521]), and coerced the way
+  // CLOUDFORMATION coerces (issue [#2698]). CloudFormation is stringly
+  // typed and coerces `RetentionInDays: '30'` to the number its schema
+  // declares; the SDK does not — it serializes whatever it is handed, so
+  // a `'30'` reached CloudWatch Logs as a JSON string. `toCfnInteger` is
+  // CloudFormation's own Integer grammar, measured (its doc carries the
+  // table): the `Number()`-based `toFiniteNumber` this read used before
+  // FORWARDED `'0x1e'` as 30 on a template CloudFormation rejects.
+  const rawRetention = properties['RetentionInDays'];
+  let retentionInDays = toCfnInteger(rawRetention);
+  // Unconditional here, unlike the UPDATE path's twin, and the asymmetry
+  // has ONE reason: a create has no previous side, so there is no
+  // "unchanged" case to exempt. It runs before CreateLogGroup
+  // (go-to-k/cdkd#7627), so a refusal leaves nothing to clean up, and a
+  // destroy-then-create replacement refuses before deleting the old group.
+  //
+  // What each value does is the table on {@link assertUsableRetention};
+  // on THIS path the refusal turns an AWS-side rejection into a
+  // cdkd-side one naming the property. The ABSENT family (absent, `''`,
+  // whitespace-only — CloudFormation's measured spellings of "no
+  // retention", see {@link isAbsentRetention}) is skipped: a create has
+  // no live retention to remove. Numeric `0` is NOT in that family here:
+  // `desiredFromAwsReadback` is an `UpdateContext` field, and no create
+  // caller hands this provider a readback bag.
+  //
+  // REPLAY downgrade (`.claude/rules/provider-replay-and-refusals.md`):
+  // the rollback executor's reverse-replacement arm re-creates the OLD
+  // log group from a STATE record, which the user cannot edit from the
+  // template. A record can carry a value this refusal now rejects and
+  // the pre-#2699 create accepted (`0`, `'0'`, `false`, `null` were
+  // skipped; `'0x1e'` was forwarded as 30), so refusing there would
+  // leave the old resource unrestorable — the case the MUST exists for.
+  // The downgrade reproduces what the record CERTIFIES was sent (PR
+  // #3137 security review): the binary that wrote the record read the
+  // value with `Number()`-based `toFiniteNumber`, so a spelling that
+  // read as a positive integer there (`'30.0'`, `'0x1e'`) was FORWARDED
+  // as that integer, CloudWatch Logs accepted it, and a rollback that
+  // re-creates the old log group without it silently drops a compliance
+  // retention the deploy had applied. That reading is forwarded again
+  // here, with a warning naming the spelling. Every other refused member
+  // (`0`, `'0'`, `false`, `null`, `'abc'`, a non-integer) was SKIPPED or
+  // rejected by AWS on the original create, so "no retention" is what
+  // the record meant for it; those stay warn-and-skip.
+  if (!isAbsentRetention(rawRetention, false)) {
+    try {
+      assertUsableRetention(rawRetention, retentionInDays, logicalId, resourceType);
+    } catch (refusal) {
+      if (context?.replayingState !== true || !(refusal instanceof ProvisioningError)) {
+        throw refusal;
+      }
+      const legacyReading = toFiniteNumber(rawRetention);
+      if (legacyReading !== undefined && Number.isInteger(legacyReading) && legacyReading > 0) {
+        retentionInDays = legacyReading;
+        this.logger.warn(
+          `${refusal.message}. This create replays a cdkd state record (rollback) written ` +
+            `by a cdkd that read the value as ${legacyReading} and applied it, so the ` +
+            `retention is RESTORED as ${legacyReading} days rather than refused. Fix the ` +
+            `template spelling and re-deploy.`
+        );
+      } else {
+        this.logger.warn(
+          `${refusal.message}. This create replays a cdkd state record (rollback), so the ` +
+            `retention is SKIPPED rather than refused: the log group is re-created with no ` +
+            `retention policy. Re-apply it by hand (aws logs put-retention-policy) or fix the ` +
+            `template and re-deploy.`
+        );
+      }
+    }
+  }
+  return retentionInDays;
+}
 
 /**
  * Create a CloudWatch Logs log group
@@ -35,12 +188,13 @@ export async function create(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating log group ${logicalId}`);
 
-  const logGroupName =
-    (properties['LogGroupName'] as string | undefined) ||
-    (this.generatedCreateName(resourceType, logicalId, properties) as string);
-
-  // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { logGroupName, desiredTags, retentionInDays } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   // go-to-k/cdkd#4583: set once THIS call created the log group (never on the
   // licensed take-back); cleared when the cleanup deleted it.
@@ -132,87 +286,8 @@ export async function create(
     // never delete a pre-existing log group. See Issue #376 for the
     // cross-provider sweep.
     try {
-      // Apply retention policy if specified.
-      //
-      // COERCED, not cast (issue [#2521]), and coerced the way
-      // CLOUDFORMATION coerces (issue [#2698]). CloudFormation is stringly
-      // typed and coerces `RetentionInDays: '30'` to the number its schema
-      // declares; the SDK does not — it serializes whatever it is handed, so
-      // a `'30'` reached CloudWatch Logs as a JSON string. `toCfnInteger` is
-      // CloudFormation's own Integer grammar, measured (its doc carries the
-      // table): the `Number()`-based `toFiniteNumber` this read used before
-      // FORWARDED `'0x1e'` as 30 on a template CloudFormation rejects.
-      const rawRetention = properties['RetentionInDays'];
-      let retentionInDays = toCfnInteger(rawRetention);
-      // Unconditional here, unlike the UPDATE path's twin, and the
-      // asymmetry has ONE reason, not two: a create has no previous side, so
-      // there is no "unchanged" case to exempt.
-      //
-      // It is NOT that nothing has been mutated yet — `CreateLogGroupCommand`
-      // ran about a hundred lines up, so a throw here does leave AWS changed.
-      // What keeps that from orphaning the log group is the inner `catch`
-      // below, which issues a BEST-EFFORT `DeleteLogGroupCommand` gated on
-      // `createdNewLogGroup`. Best-effort is the operative word: if that
-      // delete itself fails, the failure is a `warn` naming the manual
-      // `aws logs delete-log-group` and the group survives, so this refusal
-      // can still cost an orphan on a bad day. That is the pre-existing
-      // shape of every post-create wiring failure in this method, not
-      // something the refusal introduced — and it is why the refusal is here
-      // rather than further down.
-      //
-      // What each value does is the table on {@link assertUsableRetention};
-      // on THIS path the refusal turns an AWS-side rejection into a
-      // cdkd-side one naming the property. The ABSENT family (absent, `''`,
-      // whitespace-only — CloudFormation's measured spellings of "no
-      // retention", see {@link isAbsentRetention}) is skipped: a create has
-      // no live retention to remove. Numeric `0` is NOT in that family here:
-      // `desiredFromAwsReadback` is an `UpdateContext` field, and no create
-      // caller hands this provider a readback bag.
-      //
-      // REPLAY downgrade (`.claude/rules/provider-replay-and-refusals.md`):
-      // the rollback executor's reverse-replacement arm re-creates the OLD
-      // log group from a STATE record, which the user cannot edit from the
-      // template. A record can carry a value this refusal now rejects and
-      // the pre-#2699 create accepted (`0`, `'0'`, `false`, `null` were
-      // skipped; `'0x1e'` was forwarded as 30), so refusing there would
-      // leave the old resource unrestorable — the case the MUST exists for.
-      // The downgrade reproduces what the record CERTIFIES was sent (PR
-      // #3137 security review): the binary that wrote the record read the
-      // value with `Number()`-based `toFiniteNumber`, so a spelling that
-      // read as a positive integer there (`'30.0'`, `'0x1e'`) was FORWARDED
-      // as that integer, CloudWatch Logs accepted it, and a rollback that
-      // re-creates the old log group without it silently drops a compliance
-      // retention the deploy had applied. That reading is forwarded again
-      // here, with a warning naming the spelling. Every other refused member
-      // (`0`, `'0'`, `false`, `null`, `'abc'`, a non-integer) was SKIPPED or
-      // rejected by AWS on the original create, so "no retention" is what
-      // the record meant for it; those stay warn-and-skip.
-      if (!isAbsentRetention(rawRetention, false)) {
-        try {
-          assertUsableRetention(rawRetention, retentionInDays, logicalId, resourceType);
-        } catch (refusal) {
-          if (context?.replayingState !== true || !(refusal instanceof ProvisioningError)) {
-            throw refusal;
-          }
-          const legacyReading = toFiniteNumber(rawRetention);
-          if (legacyReading !== undefined && Number.isInteger(legacyReading) && legacyReading > 0) {
-            retentionInDays = legacyReading;
-            this.logger.warn(
-              `${refusal.message}. This create replays a cdkd state record (rollback) written ` +
-                `by a cdkd that read the value as ${legacyReading} and applied it, so the ` +
-                `retention is RESTORED as ${legacyReading} days rather than refused. Fix the ` +
-                `template spelling and re-deploy.`
-            );
-          } else {
-            this.logger.warn(
-              `${refusal.message}. This create replays a cdkd state record (rollback), so the ` +
-                `retention is SKIPPED rather than refused: the log group is re-created with no ` +
-                `retention policy. Re-apply it by hand (aws logs put-retention-policy) or fix the ` +
-                `template and re-deploy.`
-            );
-          }
-        }
-      }
+      // Apply retention policy if specified: `createPreflight` coerced it
+      // and refused an unusable one before CreateLogGroup (go-to-k/cdkd#7627).
       if (retentionInDays !== undefined && retentionInDays > 0) {
         await this.logsClient.send(
           new PutRetentionPolicyCommand({
@@ -334,21 +409,13 @@ export async function create(
       attributes: await this.createdAttributes(logGroupName),
     };
   } catch (error) {
-    const cause = error instanceof Error ? error : undefined;
-    // CreateLogGroup sends the resolved tag values, which an AWS error can
-    // echo: the message goes through the operation's masker.
-    const mask = maskerOrIdentity(context?.maskSecrets);
-    const thrown = this.wrapCaughtError(
-      mask,
+    const thrown = wrapLogGroupCreateError(
+      this,
       error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create log group ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          logGroupName,
-          cause
-        )
+      logicalId,
+      resourceType,
+      logGroupName,
+      context
     );
     if (leftBehind) markCreatedBeforeFailure(thrown, logicalId, resourceType, logGroupName);
     throw thrown;

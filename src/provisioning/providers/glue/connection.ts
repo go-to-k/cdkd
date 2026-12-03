@@ -111,21 +111,14 @@ export function connectionGetCreateClient(this: GlueConnectionProvider): GlueCli
   return this.createClient as GlueClient;
 }
 
-export async function connectionCreate(
+/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+export function connectionCreatePreflight(
   this: GlueConnectionProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
-  const log = glueOperationSinks(
-    this.logger,
-    context?.maskSecrets,
-    secretNamePairs([asRecord(properties['ConnectionInput'])?.['Name'], properties['CatalogId']])
-  );
-  const { value: v } = log;
-  log.debug(`Creating Glue Connection ${logicalId}`);
+  _context?: CreateContext
+) {
   const connectionInput = properties['ConnectionInput'] as Record<string, unknown> | undefined;
   if (!connectionInput) {
     throw new ProvisioningError(
@@ -141,6 +134,31 @@ export async function connectionCreate(
     (connectionInput['Name'] as string | undefined) ??
     generatedNameFor('AWS::Glue::Connection', logicalId);
   const catalogId = properties['CatalogId'] as string | undefined;
+  return { connectionInput, tags, name, catalogId };
+}
+
+export async function connectionCreate(
+  this: GlueConnectionProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
+  const log = glueOperationSinks(
+    this.logger,
+    context?.maskSecrets,
+    secretNamePairs([asRecord(properties['ConnectionInput'])?.['Name'], properties['CatalogId']])
+  );
+  const { value: v } = log;
+  log.debug(`Creating Glue Connection ${logicalId}`);
+  const { connectionInput, tags, name, catalogId } = connectionCreatePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
   try {
     await this.getCreateClient().send(
       new CreateConnectionCommand({
@@ -479,3 +497,6 @@ function buildConnectionInput(ci: Record<string, unknown>, fallbackName: string)
   }
   return result;
 }
+
+/** Installed on the provider's prototype (`installMethods`). */
+export const connectionMethods = { refuseCreate: connectionCreatePreflight };

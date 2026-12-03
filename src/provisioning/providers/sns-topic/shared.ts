@@ -1,6 +1,6 @@
 import { getLogger } from '../../../utils/logger.js';
 import { stringifyValue } from '../../../utils/stringify.js';
-import { maskDeep } from '../../masked-retry-logger.js';
+import { maskDeep, type MaskerFn } from '../../masked-retry-logger.js';
 import type { SecretMasker } from '../../../types/resource.js';
 
 /**
@@ -497,4 +497,25 @@ export function mapDeliveryStatusLogging(
     result.push(entry);
   }
   return result;
+}
+
+/**
+ * An inline `Subscription` entry's `Protocol` and `Endpoint`, or a refusal of
+ * an entry without both as strings. Bag-only, so `create()`'s pre-flight runs
+ * it on every entry before any call (go-to-k/cdkd#7627).
+ */
+export function refuseMalformedInlineSubscription(
+  sub: Record<string, unknown>,
+  logicalId: string,
+  mask: MaskerFn
+): { protocol: string; endpoint: string } {
+  const protocol = sub['Protocol'];
+  const endpoint = sub['Endpoint'];
+  if (typeof protocol !== 'string' || typeof endpoint !== 'string') {
+    throw new Error(
+      `SNS topic ${logicalId}: inline Subscription entry requires string Protocol and ` +
+        `Endpoint, got ${JSON.stringify(maskDeep(sub, mask))}`
+    );
+  }
+  return { protocol, endpoint };
 }

@@ -7,6 +7,31 @@ import type { ResourceCreateResult, CreateContext } from '../../../types/resourc
 import { SSMParameterProvider, ssmPoliciesParameter } from '../ssm-parameter-provider.js';
 
 /**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old parameter (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
+  this: SSMParameterProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { ssmTags: ReturnType<typeof SSMParameterProvider.desiredSsmTags>; value: string } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const ssmTags = SSMParameterProvider.desiredSsmTags(properties['Tags'], resourceType, logicalId);
+  const value = properties['Value'] as string | undefined;
+  if (!value) {
+    throw new ProvisioningError(
+      `Value is required for SSM parameter ${displaySafe(logicalId)}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { ssmTags, value };
+}
+
+/**
  * Create an SSM parameter
  */
 export async function create(
@@ -24,8 +49,13 @@ export async function create(
   // contract mandates -- `create()` is also reached from the import path,
   // from `cdkd drift --revert`, and from tests.
   const mask = maskerOrIdentity(context?.maskSecrets);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const ssmTags = SSMParameterProvider.desiredSsmTags(properties['Tags'], resourceType, logicalId);
+  const { ssmTags, value } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
   const debug = (message: string): void => this.logger.debug(mask(message));
   debug(`Creating SSM parameter ${displaySafe(logicalId)}`);
 
@@ -33,15 +63,6 @@ export async function create(
     (properties['Name'] as string | undefined) ||
     generatedNameFor('AWS::SSM::Parameter', logicalId);
   const type = (properties['Type'] as string | undefined) || 'String';
-  const value = properties['Value'] as string | undefined;
-
-  if (!value) {
-    throw new ProvisioningError(
-      `Value is required for SSM parameter ${displaySafe(logicalId)}`,
-      resourceType,
-      logicalId
-    );
-  }
 
   try {
     const putParams: import('@aws-sdk/client-ssm').PutParameterCommandInput = {

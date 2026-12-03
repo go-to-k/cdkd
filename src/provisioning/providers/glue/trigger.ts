@@ -100,21 +100,14 @@ export function triggerGetStsClient(this: GlueTriggerProvider): STSClient {
   return this.stsClient;
 }
 
-export async function triggerCreate(
+/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+export function triggerCreatePreflight(
   this: GlueTriggerProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
-  const log = glueOperationSinks(
-    this.logger,
-    context?.maskSecrets,
-    secretNamePairs([properties['Name']])
-  );
-  const { value: v } = log;
-  log.debug(`Creating Glue Trigger ${logicalId}`);
+  _context?: CreateContext
+) {
   // go-to-k/cdkd#5095, as the Glue job's create.
   const name =
     (properties['Name'] as string | undefined) ?? generatedNameFor('AWS::Glue::Trigger', logicalId);
@@ -136,6 +129,31 @@ export async function triggerCreate(
   }
   // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
   const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
+  return { name, type, actions, tags };
+}
+
+export async function triggerCreate(
+  this: GlueTriggerProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
+  const log = glueOperationSinks(
+    this.logger,
+    context?.maskSecrets,
+    secretNamePairs([properties['Name']])
+  );
+  const { value: v } = log;
+  log.debug(`Creating Glue Trigger ${logicalId}`);
+  const { name, type, actions, tags } = triggerCreatePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
   try {
     await this.getCreateClient().send(
       new CreateTriggerCommand({
@@ -561,4 +579,4 @@ export async function triggerImport(
   }
 }
 
-export const triggerMethods = { waitForTriggerDeactivated };
+export const triggerMethods = { waitForTriggerDeactivated, refuseCreate: triggerCreatePreflight };

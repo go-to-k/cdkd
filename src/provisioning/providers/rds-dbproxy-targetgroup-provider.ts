@@ -34,7 +34,7 @@ import { isAuxiliaryFailure, markCreatedBeforeFailure } from '../auxiliary-failu
 import { retractCreatedResource } from '../created-resource-sink.js';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
 import type { TargetListKind } from './rds-dbproxy-targetgroup/shared.js';
-import { create } from './rds-dbproxy-targetgroup/create.js';
+import { create, createPreflight } from './rds-dbproxy-targetgroup/create.js';
 import { update } from './rds-dbproxy-targetgroup/update.js';
 import { deleteImpl } from './rds-dbproxy-targetgroup/delete.js';
 import { readCurrentState, importImpl } from './rds-dbproxy-targetgroup/read-state.js';
@@ -125,6 +125,16 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   update(

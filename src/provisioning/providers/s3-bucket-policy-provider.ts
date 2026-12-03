@@ -118,17 +118,13 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     this.s3Client = awsClients.s3;
   }
 
-  /**
-   * Create an S3 bucket policy
-   */
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    this.logger.debug(`Creating S3 bucket policy ${logicalId}`);
-
+    _context?: CreateContext
+  ): { bucketName: string; policyDocument: unknown } {
     const bucketName = properties['Bucket'] as string | undefined;
     const policyDocument = properties['PolicyDocument'];
 
@@ -147,6 +143,26 @@ export class S3BucketPolicyProvider implements ResourceProvider {
         logicalId
       );
     }
+    return { bucketName, policyDocument };
+  }
+
+  /**
+   * Create an S3 bucket policy
+   */
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    this.logger.debug(`Creating S3 bucket policy ${logicalId}`);
+
+    const { bucketName, policyDocument } = this.refuseCreate(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     const mask = context?.maskSecrets ?? ((t: string) => t);
     // Serialize policy document

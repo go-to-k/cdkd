@@ -14,7 +14,11 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
-import { createMaskedLogSinks, type MaskerFn } from '../../masked-retry-logger.js';
+import {
+  createMaskedLogSinks,
+  type MaskedLogSinks,
+  type MaskerFn,
+} from '../../masked-retry-logger.js';
 import {
   replayWarn,
   requireConfigArray,
@@ -62,20 +66,20 @@ import {
   catalogIdForApi,
 } from './ids-catalog.js';
 import { stringifyParameterValues } from './job.js';
+import { createTablePreflight } from './table-write.js';
 
 // ─── AWS::Glue::Database ──────────────────────────────────────────
 
-export async function createDatabase(
-  this: GlueProvider,
-  logicalId: string,
-  resourceType: string,
+/** The masked sink `createDatabase()` and its pre-flight log through (issue #2177). */
+function createDatabaseSinks(
+  provider: GlueProvider,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
+): MaskedLogSinks {
   // Issue #2177: ONE masked sink per operation, and every bag-derived value
   // masked RAW as well. Absent context means identity.
-  const log = glueOperationSinks(
-    this.logger,
+  return glueOperationSinks(
+    provider.logger,
     context?.maskSecrets,
     secretNamePairs([
       asRecord(properties['DatabaseInput'])?.['Name'],
@@ -83,9 +87,42 @@ export async function createDatabase(
       properties['CatalogId'],
     ])
   );
-  const { value: v } = log;
-  log.debug(`Creating Glue Database ${logicalId}`);
+}
 
+/** What a failure of `createDatabase()` surfaces as, before or after its call. */
+function wrapCreateDatabaseError(
+  provider: GlueProvider,
+  mask: MaskerFn,
+  error: unknown,
+  resourceType: string,
+  logicalId: string
+): ProvisioningError {
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapMaskedError(
+    mask,
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create Glue Database ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        undefined,
+        cause
+      )
+  );
+}
+
+/**
+ * `createDatabase()`'s checks before any AWS call, and the `DatabaseInput` it
+ * sends, shared with `refuseCreate` (go-to-k/cdkd#7627).
+ */
+export function createDatabasePreflight(
+  this: GlueProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): { databaseName: string; catalogId: string | undefined; input: DatabaseInput } {
   const databaseInput = properties['DatabaseInput'] as Record<string, unknown> | undefined;
   if (!databaseInput) {
     throw new ProvisioningError(
@@ -112,17 +149,47 @@ export async function createDatabase(
 
   const catalogId = properties['CatalogId'] as string | undefined;
 
+  const log = createDatabaseSinks(this, properties, context);
+  let input: DatabaseInput;
+  try {
+    // No `onUnusable` on an ordinary template-path create, so a
+    // malformed nested block is REFUSED before the AWS call; a
+    // reverse-replacement replay downgrades it to a warning, because the
+    // desired bag is then a STATE record (issue #1463).
+    input = this.buildDatabaseInput(databaseInput, databaseName, {
+      ...replayWarn(log, context),
+    });
+  } catch (error) {
+    // Wrapped as the create's catch wraps it: it threw from inside that try.
+    throw wrapCreateDatabaseError(this, log.mask, error, resourceType, logicalId);
+  }
+  return { databaseName, catalogId, input };
+}
+
+export async function createDatabase(
+  this: GlueProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const log = createDatabaseSinks(this, properties, context);
+  const { value: v } = log;
+  log.debug(`Creating Glue Database ${logicalId}`);
+
+  const { databaseName, catalogId, input } = createDatabasePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
+
   try {
     await this.getCreateClient().send(
       new CreateDatabaseCommand({
         CatalogId: catalogId,
-        // No `onUnusable` on an ordinary template-path create, so a
-        // malformed nested block is REFUSED before the AWS call; a
-        // reverse-replacement replay downgrades it to a warning, because the
-        // desired bag is then a STATE record (issue #1463).
-        DatabaseInput: this.buildDatabaseInput(databaseInput, databaseName, {
-          ...replayWarn(log, context),
-        }),
+        DatabaseInput: input,
       })
     );
 
@@ -133,19 +200,7 @@ export async function createDatabase(
       attributes: {},
     };
   } catch (error) {
-    const cause = error instanceof Error ? error : undefined;
-    throw this.wrapMaskedError(
-      log.mask,
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create Glue Database ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        )
-    );
+    throw wrapCreateDatabaseError(this, log.mask, error, resourceType, logicalId);
   }
 }
 
@@ -780,7 +835,26 @@ export async function importDatabase(
   return null;
 }
 
+/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+export function glueRefuseCreate(
+  this: GlueProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  switch (resourceType) {
+    case 'AWS::Glue::Database':
+      createDatabasePreflight.call(this, logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::Glue::Table':
+      createTablePreflight.call(this, logicalId, resourceType, properties, context);
+      return;
+  }
+}
+
 export const databaseMethods = {
+  refuseCreate: glueRefuseCreate,
   createDatabase,
   updateDatabase,
   deleteDatabase,

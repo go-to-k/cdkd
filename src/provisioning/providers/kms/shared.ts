@@ -1,4 +1,6 @@
 import { AmbiguousCreateLatch, RecentIdSet } from '../ambiguous-create.js';
+import { ProvisioningError } from '../../../utils/error-handler.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 
 /**
  * Retry-safety state for `CreateKey`, which has no idempotency token and
@@ -69,4 +71,49 @@ export function templateBool(value: unknown): boolean | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value === 'string') return value.toLowerCase() === 'true';
   return Boolean(value);
+}
+
+/**
+ * `createKey()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old key (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function keyCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): { tags: CfnTagEntry[] } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  return { tags };
+}
+
+/**
+ * `createAlias()`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * before deleting the old alias (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function aliasCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): { aliasName: string; targetKeyId: string } {
+  const aliasName = properties['AliasName'] as string | undefined;
+  if (!aliasName) {
+    throw new ProvisioningError(
+      `AliasName is required for KMS Alias ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+
+  const targetKeyId = properties['TargetKeyId'] as string | undefined;
+  if (!targetKeyId) {
+    throw new ProvisioningError(
+      `TargetKeyId is required for KMS Alias ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { aliasName, targetKeyId };
 }

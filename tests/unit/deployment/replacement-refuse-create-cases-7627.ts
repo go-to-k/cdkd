@@ -31,6 +31,37 @@ import { ECRProvider } from '../../../src/provisioning/providers/ecr-provider.js
 import { EFSProvider } from '../../../src/provisioning/providers/efs-provider.js';
 import { FSxFileSystemProvider } from '../../../src/provisioning/providers/fsx-filesystem-provider.js';
 import { DLMLifecyclePolicyProvider } from '../../../src/provisioning/providers/dlm-lifecycle-policy-provider.js';
+import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
+import { DocDBSubnetGroupProvider } from '../../../src/provisioning/providers/docdb-subnet-group-provider.js';
+import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
+import { ElastiCacheProvider } from '../../../src/provisioning/providers/elasticache-provider.js';
+import { FirehoseProvider } from '../../../src/provisioning/providers/firehose-provider.js';
+import { GlueConnectionProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { GlueCrawlerProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { GlueJobProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { GlueProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { GlueSecurityConfigurationProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { GlueTriggerProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { GlueWorkflowProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { KMSProvider } from '../../../src/provisioning/providers/kms-provider.js';
+import { KinesisStreamConsumerProvider } from '../../../src/provisioning/providers/kinesis-streamconsumer-provider.js';
+import { LogsDeliveryDestinationProvider } from '../../../src/provisioning/providers/logs-delivery-destination-provider.js';
+import { LogsDeliveryProvider } from '../../../src/provisioning/providers/logs-delivery-provider.js';
+import { LogsDeliverySourceProvider } from '../../../src/provisioning/providers/logs-delivery-source-provider.js';
+import { LogsLogGroupProvider } from '../../../src/provisioning/providers/logs-loggroup-provider.js';
+import { NeptuneProvider } from '../../../src/provisioning/providers/neptune-provider.js';
+import { RDSDBProxyEndpointProvider } from '../../../src/provisioning/providers/rds-dbproxy-endpoint-provider.js';
+import { RDSDBProxyProvider } from '../../../src/provisioning/providers/rds-dbproxy-provider.js';
+import { RDSDBProxyTargetGroupProvider } from '../../../src/provisioning/providers/rds-dbproxy-targetgroup-provider.js';
+import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
+import { S3BucketPolicyProvider } from '../../../src/provisioning/providers/s3-bucket-policy-provider.js';
+import { S3BucketProvider } from '../../../src/provisioning/providers/s3-bucket-provider.js';
+import { S3DirectoryBucketProvider } from '../../../src/provisioning/providers/s3-directory-bucket-provider.js';
+import { S3TablesProvider } from '../../../src/provisioning/providers/s3-tables-provider.js';
+import { S3VectorsProvider } from '../../../src/provisioning/providers/s3-vectors-provider.js';
+import { SSMParameterProvider } from '../../../src/provisioning/providers/ssm-parameter-provider.js';
+import { SecretsManagerSecretProvider } from '../../../src/provisioning/providers/secretsmanager-secret-provider.js';
 import { SQSQueuePolicyProvider } from '../../../src/provisioning/providers/sqs-queue-policy-provider.js';
 
 /** A template the provider's `create()` refuses before its first AWS call. */
@@ -133,6 +164,20 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     why: 'malformed Tags',
     refused: { Tags: BAD_TAGS },
     says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::SNS::Topic',
+    provider: () => new SNSTopicProvider(),
+    why: 'an unsupported DeliveryStatusLogging Protocol',
+    refused: { DeliveryStatusLogging: [{ Protocol: 'kinesis' }] },
+    says: /Failed to create SNS topic Res: .*kinesis/,
+  },
+  {
+    resourceType: 'AWS::SNS::Topic',
+    provider: () => new SNSTopicProvider(),
+    why: 'an inline Subscription entry without an Endpoint',
+    refused: { Subscription: [{ Protocol: 'sqs' }] },
+    says: /inline Subscription entry requires string Protocol and Endpoint/,
   },
   {
     resourceType: 'AWS::SNS::Subscription',
@@ -441,5 +486,306 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     why: 'malformed Tags',
     refused: { Tags: BAD_TAGS },
     says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::DynamoDB::Table',
+    provider: () => new DynamoDBTableProvider(),
+    why: 'no KeySchema',
+    refused: {},
+    says: /KeySchema is required for DynamoDB table/,
+  },
+  {
+    resourceType: 'AWS::DynamoDB::GlobalTable',
+    provider: () => new DynamoDBGlobalTableProvider(),
+    why: 'no KeySchema',
+    refused: {},
+    says: /KeySchema is required for DynamoDB GlobalTable/,
+  },
+  {
+    resourceType: 'AWS::Kinesis::StreamConsumer',
+    provider: () => new KinesisStreamConsumerProvider(),
+    why: 'no ConsumerName',
+    refused: { StreamARN: 'arn:aws:kinesis:us-east-1:123456789012:stream/s' },
+    says: /requires ConsumerName/,
+  },
+  {
+    resourceType: 'AWS::KinesisFirehose::DeliveryStream',
+    provider: () => new FirehoseProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: /is not a list of tags with a Key/,
+  },
+  {
+    resourceType: 'AWS::Logs::LogGroup',
+    provider: () => new LogsLogGroupProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::Logs::LogGroup',
+    provider: () => new LogsLogGroupProvider(),
+    why: 'a zero RetentionInDays',
+    refused: { RetentionInDays: 0 },
+    says: /Failed to create log group Res: .*RetentionInDays must be a positive/,
+  },
+  {
+    resourceType: 'AWS::Logs::Delivery',
+    provider: () => new LogsDeliveryProvider(),
+    why: 'no DeliverySourceName',
+    refused: { DeliveryDestinationArn: 'arn:x' },
+    says: /DeliverySourceName must be a non-empty string/,
+  },
+  {
+    resourceType: 'AWS::Logs::DeliverySource',
+    provider: () => new LogsDeliverySourceProvider(),
+    why: 'no Name',
+    refused: {},
+    says: /Name must be a non-empty string for CloudWatch Logs delivery source/,
+  },
+  {
+    resourceType: 'AWS::Logs::DeliveryDestination',
+    provider: () => new LogsDeliveryDestinationProvider(),
+    why: 'no Name',
+    refused: {},
+    says: /Name must be a non-empty string for CloudWatch Logs delivery destination/,
+  },
+  {
+    resourceType: 'AWS::KMS::Key',
+    provider: () => new KMSProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::KMS::Alias',
+    provider: () => new KMSProvider(),
+    why: 'no AliasName',
+    refused: { TargetKeyId: 'k' },
+    says: /AliasName is required for KMS Alias/,
+  },
+  {
+    resourceType: 'AWS::SSM::Parameter',
+    provider: () => new SSMParameterProvider(),
+    why: 'no Value',
+    refused: { Type: 'String' },
+    says: /Value is required for SSM parameter/,
+  },
+  {
+    resourceType: 'AWS::SecretsManager::Secret',
+    provider: () => new SecretsManagerSecretProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::RDS::DBCluster',
+    provider: () => new RDSProvider(),
+    why: 'an EnableHttpEndpoint that is no boolean',
+    refused: { EnableHttpEndpoint: 'maybe' },
+    says: /EnableHttpEndpoint must be true or false/,
+  },
+  {
+    resourceType: 'AWS::RDS::DBInstance',
+    provider: () => new RDSProvider(),
+    why: 'a ProcessorFeatures that is no list',
+    refused: { ProcessorFeatures: 'x' },
+    says: /ProcessorFeatures must be a list of \{ Name, Value \} objects/,
+  },
+  {
+    resourceType: 'AWS::RDS::DBSubnetGroup',
+    provider: () => new RDSProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::RDS::DBProxy',
+    provider: () => new RDSDBProxyProvider(),
+    why: 'no EngineFamily',
+    refused: { RoleArn: 'arn:r', VpcSubnetIds: ['s'] },
+    says: /EngineFamily is required for AWS::RDS::DBProxy/,
+  },
+  {
+    resourceType: 'AWS::RDS::DBProxyEndpoint',
+    provider: () => new RDSDBProxyEndpointProvider(),
+    why: 'no DBProxyName',
+    refused: { VpcSubnetIds: ['s'] },
+    says: /DBProxyName is required for AWS::RDS::DBProxyEndpoint/,
+  },
+  {
+    resourceType: 'AWS::RDS::DBProxyTargetGroup',
+    provider: () => new RDSDBProxyTargetGroupProvider(),
+    why: 'no DBProxyName',
+    refused: { TargetGroupName: 'default' },
+    says: /DBProxyName is required for AWS::RDS::DBProxyTargetGroup/,
+  },
+  {
+    resourceType: 'AWS::DocDB::DBCluster',
+    provider: () => new DocDBProvider(),
+    why: 'a ManageMasterUserPassword that is no boolean',
+    refused: { ManageMasterUserPassword: 'maybe' },
+    says: /ManageMasterUserPassword must be a boolean/,
+  },
+  {
+    resourceType: 'AWS::DocDB::DBInstance',
+    provider: () => new DocDBProvider(),
+    why: 'an EnablePerformanceInsights that is no boolean',
+    refused: { EnablePerformanceInsights: 'maybe' },
+    says: /EnablePerformanceInsights must be a boolean/,
+  },
+  {
+    resourceType: 'AWS::DocDB::DBSubnetGroup',
+    provider: () => new DocDBSubnetGroupProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::Neptune::DBCluster',
+    provider: () => new NeptuneProvider(),
+    why: 'an EnableCloudwatchLogsExports that is no list',
+    refused: { EnableCloudwatchLogsExports: 'audit' },
+    says: /EnableCloudwatchLogsExports must be a list of strings/,
+  },
+  {
+    resourceType: 'AWS::Neptune::DBInstance',
+    provider: () => new NeptuneProvider(),
+    why: 'a PubliclyAccessible that is no boolean',
+    refused: { PubliclyAccessible: { a: 1 } },
+    says: /PubliclyAccessible must be a boolean/,
+  },
+  {
+    resourceType: 'AWS::Neptune::DBSubnetGroup',
+    provider: () => new NeptuneProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::ElastiCache::CacheCluster',
+    provider: () => new ElastiCacheProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::ElastiCache::SubnetGroup',
+    provider: () => new ElastiCacheProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::S3::Bucket',
+    provider: () => new S3BucketProvider(),
+    why: 'a MetadataConfiguration that is no object',
+    refused: { MetadataConfiguration: 'x' },
+    says: /MetadataConfiguration must be an object/,
+  },
+  {
+    resourceType: 'AWS::S3::BucketPolicy',
+    provider: () => new S3BucketPolicyProvider(),
+    why: 'no Bucket',
+    refused: { PolicyDocument: { Statement: [] } },
+    says: /Bucket is required for S3 bucket policy/,
+  },
+  {
+    resourceType: 'AWS::S3Express::DirectoryBucket',
+    provider: () => new S3DirectoryBucketProvider(),
+    why: 'a DataRedundancy that is no string',
+    refused: { DataRedundancy: { x: 1 } },
+    says: /DataRedundancy must be a non-empty string/,
+  },
+  {
+    resourceType: 'AWS::S3Tables::Namespace',
+    provider: () => new S3TablesProvider(),
+    why: 'no TableBucketARN',
+    refused: { Namespace: 'ns' },
+    says: /TableBucketARN is required for S3 Tables Namespace/,
+  },
+  {
+    resourceType: 'AWS::S3Tables::Table',
+    provider: () => new S3TablesProvider(),
+    why: 'no OpenTableFormat',
+    refused: { TableBucketARN: 'arn:aws:s3tables:us-east-1:123456789012:bucket/b', Namespace: 'ns', TableName: 't' },
+    says: /OpenTableFormat is required/,
+  },
+  {
+    resourceType: 'AWS::S3Tables::TableBucket',
+    provider: () => new S3TablesProvider(),
+    why: 'no TableBucketName',
+    refused: {},
+    says: /TableBucketName is required for S3 Table Bucket/,
+  },
+  {
+    resourceType: 'AWS::S3Vectors::VectorBucket',
+    provider: () => new S3VectorsProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::Glue::Connection',
+    provider: () => new GlueConnectionProvider(),
+    why: 'no ConnectionInput',
+    refused: {},
+    says: /ConnectionInput is required for Glue Connection/,
+  },
+  {
+    resourceType: 'AWS::Glue::Crawler',
+    provider: () => new GlueCrawlerProvider(),
+    why: 'no Role',
+    refused: { Targets: {} },
+    says: /Role is required for Glue Crawler/,
+  },
+  {
+    resourceType: 'AWS::Glue::Database',
+    provider: () => new GlueProvider(),
+    why: 'no DatabaseInput',
+    refused: {},
+    says: /DatabaseInput is required for Glue Database/,
+  },
+  {
+    resourceType: 'AWS::Glue::Job',
+    provider: () => new GlueJobProvider(),
+    why: 'no Role',
+    refused: { Command: {} },
+    says: /Role is required for Glue Job/,
+  },
+  {
+    resourceType: 'AWS::Glue::SecurityConfiguration',
+    provider: () => new GlueSecurityConfigurationProvider(),
+    why: 'no Name',
+    refused: {},
+    says: /Name is required for Glue SecurityConfiguration/,
+  },
+  {
+    resourceType: 'AWS::Glue::Table',
+    provider: () => new GlueProvider(),
+    why: 'no DatabaseName',
+    refused: { TableInput: { Name: 't' } },
+    says: /DatabaseName is required for Glue Table/,
+  },
+  {
+    resourceType: 'AWS::Glue::Trigger',
+    provider: () => new GlueTriggerProvider(),
+    why: 'no Type',
+    refused: { Actions: [] },
+    says: /Type is required for Glue Trigger/,
+  },
+  {
+    resourceType: 'AWS::Glue::Workflow',
+    provider: () => new GlueWorkflowProvider(),
+    why: 'malformed Tags',
+    refused: { Tags: BAD_TAGS },
+    says: /is not a map of tag keys to scalar values or a list of tags/,
+  },
+  {
+    resourceType: 'AWS::SecretsManager::Secret',
+    provider: () => new SecretsManagerSecretProvider(),
+    why: 'a GenerateSecretString with a key and no template (validated, never minted)',
+    refused: { GenerateSecretString: { GenerateStringKey: 'password' } },
+    says: /GenerateStringKey and .* must be declared together/,
   },
 ];

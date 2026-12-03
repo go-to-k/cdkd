@@ -10,6 +10,7 @@ import {
   MAX_LIST_KEYS_PAGES,
   MAX_REPORTED_ORPHANS,
   templateBool,
+  keyCreatePreflight,
 } from './shared.js';
 import {
   CreateKeyCommand,
@@ -25,7 +26,6 @@ import {
   type OriginType,
 } from '@aws-sdk/client-kms';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
 import {
   markAuxiliaryFailure,
@@ -56,8 +56,7 @@ export async function createKey(
   mask: ((text: string) => string) | undefined
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating KMS Key ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { tags } = keyCreatePreflight(logicalId, resourceType, properties);
 
   const description = properties['Description'] as string | undefined;
   const keyPolicy = properties['KeyPolicy'];

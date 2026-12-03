@@ -28,7 +28,7 @@ import type {
   ReadCurrentStateContext,
 } from '../../types/resource.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { create } from './secretsmanager-secret/create.js';
+import { create, createPreflight } from './secretsmanager-secret/create.js';
 import { update } from './secretsmanager-secret/update.js';
 import { deleteImpl, replicaRegionsBlockingDelete } from './secretsmanager-secret/delete.js';
 import {
@@ -74,6 +74,16 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
   constructor() {
     const awsClients = getAwsClients();
     this.smClient = awsClients.secretsManager;
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

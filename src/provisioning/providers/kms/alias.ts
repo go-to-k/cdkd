@@ -2,6 +2,7 @@ import type { KMSProvider } from '../kms-provider.js';
 import { CreateAliasCommand, UpdateAliasCommand } from '@aws-sdk/client-kms';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
+import { aliasCreatePreflight } from './shared.js';
 
 export async function createAlias(
   this: KMSProvider,
@@ -12,23 +13,7 @@ export async function createAlias(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating KMS Alias ${logicalId}`);
 
-  const aliasName = properties['AliasName'] as string | undefined;
-  if (!aliasName) {
-    throw new ProvisioningError(
-      `AliasName is required for KMS Alias ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
-
-  const targetKeyId = properties['TargetKeyId'] as string | undefined;
-  if (!targetKeyId) {
-    throw new ProvisioningError(
-      `TargetKeyId is required for KMS Alias ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
+  const { aliasName, targetKeyId } = aliasCreatePreflight(logicalId, resourceType, properties);
 
   try {
     await this.getClient().send(

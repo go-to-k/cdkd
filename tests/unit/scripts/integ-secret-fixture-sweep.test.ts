@@ -1077,7 +1077,9 @@ describe('shapes deliberately NOT treated as seeding, and the premises behind th
       'create|update|deleteImpl|replicaRegionsBlockingDelete|retainPreviousGenerateBlock|' +
       'changedSecretValue|asPersisted|generateSecretString|readCurrentState|importImpl|' +
       // go-to-k/cdkd#6609: re-reads DescribeSecret's Tags only, never the value.
-      'settleSecretTags';
+      'settleSecretTags|' +
+      // go-to-k/cdkd#7627: create()'s call-free pre-flight; validates, never mints.
+      'createPreflight';
     for (const f of family) {
       const topLevel: string[] = [];
       let depth = 0;

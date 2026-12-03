@@ -17,15 +17,17 @@ import { S3_TABLES_NAMESPACE_ID_FORMAT } from './shared.js';
 
 // ─── AWS::S3Tables::Namespace ─────────────────────────────────────
 
-export async function createNamespace(
+/**
+ * `createNamespace()`'s checks before any AWS call, shared with
+ * `refuseCreate` (go-to-k/cdkd#7627).
+ */
+export function createNamespacePreflight(
   this: S3TablesProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating S3 Tables Namespace ${logicalId}`);
-
+): { tableBucketARN: string; namespaceName: string; physicalId: string } {
   const tableBucketARN = properties['TableBucketARN'] as string | undefined;
   if (!tableBucketARN) {
     throw new ProvisioningError(
@@ -86,6 +88,25 @@ export async function createNamespace(
         onRefusal: (message: string) => this.logger.warn(message),
       }),
     }
+  );
+  return { tableBucketARN, namespaceName, physicalId };
+}
+
+export async function createNamespace(
+  this: S3TablesProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating S3 Tables Namespace ${logicalId}`);
+
+  const { tableBucketARN, namespaceName, physicalId } = createNamespacePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
   );
 
   try {

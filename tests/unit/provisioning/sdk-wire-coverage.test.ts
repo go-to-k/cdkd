@@ -1038,8 +1038,17 @@ describe('the refuseCreate ledger (#7627)', () => {
 
   it('lists only cased types', () => {
     for (const type of Object.keys(REFUSE_CREATE_UNWIRED)) expect(cased.has(type), type).toBe(true);
+    // Each exemption names a real bag of its type and a probe label, or no
+    // bag would ever compare it (a typo'd bag name is silently inert).
     for (const key of Object.keys(REFUSE_CREATE_EXEMPT)) {
-      expect(cased.has(key.split(' ')[0]!), key).toBe(true);
+      const named = ALL_CASES.some((t) =>
+        t.bags.some(
+          (b) =>
+            key.startsWith(`${t.resourceType} ${b.name} `) &&
+            /^(create|replay:)/.test(key.slice(`${t.resourceType} ${b.name} `.length))
+        )
+      );
+      expect(named, key).toBe(true);
     }
   });
 

@@ -12,7 +12,7 @@ import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import type { ResourceCreateResult } from '../../../types/resource.js';
+import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   isModifyNotAvailableRefusal,
@@ -35,24 +35,32 @@ import { deferReadiness } from '../../deferred-readiness.js';
 
 // ─── DBCluster ────────────────────────────────────────────────────
 
-export async function createDBCluster(
+/**
+ * `createDBCluster()`'s pre-flight: every check it makes on the bag before
+ * any AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old cluster
+ * (`refuseCreate`, go-to-k/cdkd#7627). A state replay
+ * (`context.replayingState`) leaves an unusable block out with a warning
+ * instead, exactly as the create does.
+ */
+export function clusterCreatePreflight(
   this: NeptuneProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  mask: ((text: string) => string) | undefined,
-  replayingState: boolean
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating Neptune DBCluster ${logicalId}`);
+  context?: CreateContext
+): ReturnType<NeptuneProvider['readClusterBlocks']> & {
+  tags: ReturnType<typeof refuseMalformedDesiredTags>;
+  restore: ReturnType<typeof readClusterRestore>;
+  dbClusterIdentifier: string;
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   const { roles, logTypes, scaling } = this.readClusterBlocks(properties, resourceType, logicalId, {
     creating: true,
-    stateBorne: replayingState,
+    stateBorne: context?.replayingState === true,
   });
   const restore = readClusterRestore(properties, resourceType, logicalId);
-  this.warnIgnoredRestoreProperties(logicalId, resourceType, properties, restore);
-
   const dbClusterIdentifier =
     (properties['DBClusterIdentifier'] as string | undefined) ||
     generatedNameFor('AWS::Neptune::DBCluster', logicalId);
@@ -63,6 +71,21 @@ export async function createDBCluster(
       region: this.providerRegion,
     });
   }
+  return { tags, roles, logTypes, scaling, restore, dbClusterIdentifier };
+}
+
+export async function createDBCluster(
+  this: NeptuneProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  mask: ((text: string) => string) | undefined,
+  replayingState: boolean
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating Neptune DBCluster ${logicalId}`);
+  const { tags, roles, logTypes, scaling, restore, dbClusterIdentifier } =
+    clusterCreatePreflight.call(this, logicalId, resourceType, properties, { replayingState });
+  this.warnIgnoredRestoreProperties(logicalId, resourceType, properties, restore);
 
   // CFn schema's writable port field is `DBPort`; `Port` is readOnly in the
   // schema but older CDK versions emit it. Prefer DBPort, fall back to Port
