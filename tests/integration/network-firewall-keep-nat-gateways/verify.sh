@@ -128,6 +128,12 @@ record_field() { # usage: record_field <logicalId> <jq path under the record>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - </dev/null | jq -r --arg id "$1" ".resources[\$id]$2 // \"<absent>\""
 }
 
+# jq's `//` reads a recorded `false` as absent, so the boolean is read by key.
+record_delete_option() { # usage: record_delete_option <logicalId>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - </dev/null | jq -r --arg id "$1" \
+    '.resources[$id].properties | if has("DeleteAssociatedNatGateways") then (.DeleteAssociatedNatGateways | tostring) else "<absent>" end'
+}
+
 nat_in_subnet() { # usage: nat_in_subnet <subnet id> -- the one available NAT gateway there
   aws ec2 describe-nat-gateways --region "${REGION}" \
     --filter "Name=subnet-id,Values=$1" "Name=state,Values=available" \
@@ -142,9 +148,9 @@ for id in Keep Plain; do
   BY=$(record_field "${id}" '.provisionedBy')
   [ "${BY}" = "cc-api" ] || { echo "FAIL: premise: ${id} is provisioned by '${BY}', not Cloud Control (the #7617 route)" >&2; exit 1; }
 done
-OPT=$(record_field Keep '.properties.DeleteAssociatedNatGateways')
+OPT=$(record_delete_option Keep)
 [ "${OPT}" = "false" ] || { echo "FAIL: premise: Keep's record holds DeleteAssociatedNatGateways '${OPT}'" >&2; exit 1; }
-OPT=$(record_field Plain '.properties.DeleteAssociatedNatGateways')
+OPT=$(record_delete_option Plain)
 [ "${OPT}" = "<absent>" ] || { echo "FAIL: premise: Plain's record holds DeleteAssociatedNatGateways '${OPT}'" >&2; exit 1; }
 
 NAT_KEEP="$(nat_in_subnet "$(record_field KeepNatSubnet '.physicalId')")"

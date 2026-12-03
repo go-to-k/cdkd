@@ -56,6 +56,9 @@ const WORKSPACES_ROLE = cannotProbe(
 export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = new Map([
   // --- conditionalReplacements predicates
   ['AWS::Lambda::Function#DurableConfig', conditional('cfn-measured', 7038)],
+  // CloudFormation A/B (#7617): a SubnetMappings change kept the firewall id;
+  // a VpcId change was planned as a replacement.
+  ['AWS::NetworkFirewall::Firewall#VpcEndpoint', conditional('cfn-measured', 7617)],
   ['AWS::Lambda::EventInvokeConfig#FunctionName', conditional('deviation', 4118, 7038)],
   ['AWS::DynamoDB::GlobalTable#LocalSecondaryIndexes', conditional('cfn-measured', 5489)],
   ['AWS::DynamoDB::Table#AttributeDefinitions', conditional('cfn-measured', 7038)],
@@ -246,9 +249,9 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::Location::Tracker#PositionFiltering', update('cc-measured', 7070)],
   ['AWS::RedshiftServerless::Namespace#Tags', update('cc-measured', 7070)],
   ['AWS::SageMaker::AppImageConfig#Tags', update('cc-measured', 7070)],
-  // Measured on #7617 (CloudFormation): a firewall declaring it fails create
-  // ("NatGatewayMappings is deprecated and no longer supported"), so no
-  // firewall can carry it into a change.
+  // Measured on #7617 (CloudFormation): declaring it fails a create and an
+  // update alike ("NatGatewayMappings is deprecated and no longer
+  // supported"), so no firewall can carry it into a change.
   [
     'AWS::NetworkFirewall::Firewall#NatGatewayMappings',
     cannotProbe(

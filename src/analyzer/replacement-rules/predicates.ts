@@ -854,3 +854,30 @@ export function thingTypeReplacingMemberChanged(oldValue: unknown, newValue: unk
     )
   );
 }
+
+/**
+ * Conditional-replacement predicate for `AWS::NetworkFirewall::Firewall`
+ * `VpcEndpoint` (go-to-k/cdkd#7617): true when the block's `VpcId` changes,
+ * the block's presence toggling included. Measured against CloudFormation: a
+ * `SubnetMappings` change (an Availability Zone added) applied in place under
+ * the same firewall id, while a `VpcId` change was planned as a replacement
+ * ("requires the creation of a new physical resource"; the required
+ * `FirewallName` then failed the create, `AlreadyExists`). A whole-intrinsic
+ * value is compared as a whole.
+ */
+export function networkFirewallVpcEndpointVpcChanged(
+  oldValue: unknown,
+  newValue: unknown
+): boolean {
+  const intrinsic = (value: unknown): boolean =>
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).some((key) => key === 'Ref' || key.startsWith('Fn::'));
+  if (intrinsic(oldValue) || intrinsic(newValue)) return !isDeepStrictEqual(oldValue, newValue);
+  const vpcId = (value: unknown): unknown =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)['VpcId']
+      : undefined;
+  return !isDeepStrictEqual(vpcId(oldValue), vpcId(newValue));
+}
