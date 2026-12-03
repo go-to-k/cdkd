@@ -42,6 +42,7 @@ import { recreateDestroyThenCreate } from '../../../src/deployment/deploy-engine
 import { replaceDeleteFirstAndRecreate } from '../../../src/deployment/deploy-engine/replacement/delete-first.js';
 import { replaceFallbackFor } from '../../../src/deployment/deploy-engine/update-in-place/replace-fallback.js';
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
+import { getCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -181,7 +182,12 @@ describe('a destroy-then-create replacement refuses the create before the delete
   // The control: with a pre-flight that passes, each arm does reach the
   // delete, so a case above passing is the refusal's doing.
   it.each(Object.keys(ARMS))('%s: a template the pre-flight accepts reaches the delete', async (arm) => {
-    const refuseCreate = vi.fn();
+    // It runs in the create's resolved-secret scope (a custom resource's
+    // resolved-secret refusal reads that bag).
+    const scopes: unknown[] = [];
+    const refuseCreate = vi.fn(() => {
+      scopes.push(getCurrentResourceSecrets());
+    });
     const provider = {
       refuseCreate,
       create: vi.fn().mockRejectedValue(new Error('stop after the delete')),
@@ -202,6 +208,7 @@ describe('a destroy-then-create replacement refuses the create before the delete
       props: {},
     }).catch(() => undefined);
     expect(refuseCreate).toHaveBeenCalledTimes(1);
+    expect(scopes[0]).toBeInstanceOf(Map);
     expect(oldDelete).toHaveBeenCalled();
   });
 

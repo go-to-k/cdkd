@@ -89,7 +89,11 @@ export async function recreateDestroyThenCreate(
     ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
     ...(customResourceStackId !== undefined && { customResourceStackId }),
   };
-  refuseCreateBeforeDelete(replaceProvider, logicalId, resourceType, replaceProps, createContext);
+  // In the create's own secret scope: a pre-flight that reads the resolved
+  // bag (a custom resource's resolved-secret refusal) must see it here too.
+  withCurrentResourceSecrets(updateSecrets, () =>
+    refuseCreateBeforeDelete(replaceProvider, logicalId, resourceType, replaceProps, createContext)
+  );
   // Destroy-then-create path. Same `UpdateReplacePolicy:
   // Retain` semantics — retained old resources leak (named the
   // same as the new); document via warning. CFn would refuse a
