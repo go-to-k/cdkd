@@ -9,6 +9,9 @@
 #   2c/2d. (issue #5354) re-deploy with the DynamoDB table's
 #      DeletionProtectionEnabled removed -> expect it false, then with it set
 #      again -> expect it true, on the same table
+#   2e/2f. (issue #7635) re-deploy with a protected log group removed ->
+#      expect exit 2 and a warning naming the deletion protection; turn it off
+#      out of band and re-deploy -> expect the log group deleted
 #   3. NEGATIVE: cdkd destroy --force (no --remove-protection)
 #      -> expect non-zero exit; stack state must remain
 #   4. cdkd state list  -> stack still listed (not stripped from state)
@@ -103,6 +106,8 @@ OOB_ENDPOINT_SERVICE_ID=""
 DESTROY_4B_LOG=""
 # Step 3's captured destroy output (issue #6855), removed by cleanup the same way.
 DESTROY_3_LOG=""
+# Step 2e's captured deploy output (issue #7635), removed by cleanup the same way.
+DEPLOY_2E_LOG=""
 # Step 4b's go-to-k/cdkd#2319 check: the deployments/*.jsonl keys before the
 # destroy, and the RESOURCE_FAILED events read after it (AWS text: removed by
 # cleanup on every exit).
@@ -180,6 +185,7 @@ cleanup() {
   rc=$?
   [ -n "${DESTROY_4B_LOG}" ] && rm -f "${DESTROY_4B_LOG}"
   [ -n "${DESTROY_3_LOG}" ] && rm -f "${DESTROY_3_LOG}"
+  [ -n "${DEPLOY_2E_LOG}" ] && rm -f "${DEPLOY_2E_LOG}"
   [ -n "${EVENT_KEYS_4B}" ] && rm -f "${EVENT_KEYS_4B}"
   [ -n "${FAILED_4B}" ] && rm -f "${FAILED_4B}"
   if [ "${rc}" -ne 0 ]; then
@@ -338,6 +344,52 @@ if [ "${CREATED_P0}" != "${CREATED_P2}" ]; then
   exit 1
 fi
 echo "[verify] step 2d ok: DeletionProtectionEnabled is true, same table"
+
+# Issue #7635: a protected log group REMOVED from the template. AWS refuses
+# its delete, the deploy keeps it (exit 2), and the warning must name the
+# deletion protection instead of only promising a retry. The "was removed
+# from the template" phrase on the same line is the sentinel. 2f turns the
+# protection off out of band, as the warning says, and the next deploy
+# deletes it. Every later step destroys from state, so the token stays set.
+echo "[verify] step 2e: re-deploy with a protected log group removed (#7635)"
+REMOVED_LOG_GROUP="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const o=JSON.parse(s).state?.outputs??{};if(!o.RemovedLogGroupName)throw new Error("no RemovedLogGroupName output");process.stdout.write(String(o.RemovedLogGroupName))})')"
+DEPLOY_2E_LOG="$(mktemp)"
+set +e
+CDKD_TEST_7635_REMOVE_LOG_GROUP=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  > "${DEPLOY_2E_LOG}" 2>&1
+rc=$?
+set -e
+cat "${DEPLOY_2E_LOG}"
+if [ "${rc}" -ne 2 ]; then
+  echo "[verify] FAIL (#7635): the deploy removing a protected log group exited ${rc}, expected 2 (kept removal)"
+  exit 1
+fi
+kept_line="$(awk '{ gsub(/\033\[[0-9;]*m/, "") } index($0, "RemovedProtectedLogGroup") && index($0, "was removed from the template") { print; exit }' \
+  "${DEPLOY_2E_LOG}")"
+rm -f "${DEPLOY_2E_LOG}"
+DEPLOY_2E_LOG=""
+if [ -z "${kept_line}" ]; then
+  echo "[verify] FAIL (#7635): no kept-removal warning for RemovedProtectedLogGroup (sentinel missing)"
+  exit 1
+fi
+if [[ "${kept_line}" != *"deletion protection is on for this resource"* ]]; then
+  echo "[verify] FAIL (#7635): the kept-removal warning does not name the deletion protection: ${kept_line}"
+  exit 1
+fi
+if gone_probe aws logs list-tags-log-group --log-group-name "${REMOVED_LOG_GROUP}" --region "${REGION}"; then
+  echo "[verify] FAIL (#7635): ${REMOVED_LOG_GROUP} is gone although AWS should have refused its delete"
+  exit 1
+fi
+echo "[verify] step 2e ok: the kept removal names the deletion protection"
+
+echo "[verify] step 2f: turn the protection off out of band, re-deploy: the kept removal is deleted (#7635)"
+aws logs put-log-group-deletion-protection --region "${REGION}" \
+  --log-group-identifier "${REMOVED_LOG_GROUP}" --no-deletion-protection-enabled
+CDKD_TEST_7635_REMOVE_LOG_GROUP=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
+assert_gone "the removed log group after step 2f" \
+  aws logs list-tags-log-group --log-group-name "${REMOVED_LOG_GROUP}" --region "${REGION}"
+echo "[verify] step 2f ok: ${REMOVED_LOG_GROUP} deleted"
 
 # ── NEGATIVE TEST ─────────────────────────────────────────────────
 # Without --remove-protection cdkd must NOT silently strip protected
