@@ -668,18 +668,21 @@ export async function readSecurityGroupIngressCurrentState(
   if (properties && Object.keys(properties).length > 0) {
     // go-to-k/cdkd#7620: AWS reports the source group's owner on every
     // SG-to-SG rule. A record not declaring one (the same-account rule CDK's
-    // `connections.allowFrom(otherSg, ...)` emits) leaves it out of both sides,
-    // as `readSgIngressById` and the identity fallback do; otherwise this
-    // match never held, the deploy capture (`afterOwnWrite`) and the baseline
-    // refresh (no recorded `sgr-` id) both answered `undefined`, and every
-    // deploy re-read the rule. A group id is unique, so dropping an undeclared
-    // owner cannot pair two different rules; the description stays in the key.
-    const live =
-      properties['SourceSecurityGroupOwnerId'] == null
-        ? flat.map(({ SourceSecurityGroupOwnerId: _owner, ...rest }) => rest)
-        : flat;
+    // `connections.allowFrom(otherSg, ...)` emits) is keyed without it, as the
+    // identity fallback keys it; otherwise this match never held, the deploy
+    // capture (`afterOwnWrite`) and the baseline refresh (no recorded `sgr-`
+    // id) both answered `undefined`, and every deploy re-read the rule. A
+    // group id is unique, so an undeclared owner cannot pair two different
+    // rules; the description stays in the key. The owner still rides along in
+    // the answer, as the fallback's does: drift compares declared keys.
+    const ownerUndeclared = properties['SourceSecurityGroupOwnerId'] == null;
+    const ruleKey = (rule: CfnSgRule): string =>
+      sgRuleKey(
+        ownerUndeclared ? { ...rule, SourceSecurityGroupOwnerId: undefined } : rule,
+        'ingress'
+      );
     const stateKey = sgRuleKey(properties, 'ingress');
-    const match = live.find((r) => sgRuleKey(r, 'ingress') === stateKey);
+    const match = flat.find((r) => ruleKey(r) === stateKey);
     if (match) {
       // Re-attach the parent group id so the caller sees the full CFn
       // shape (the standalone resource type carries GroupId at the top

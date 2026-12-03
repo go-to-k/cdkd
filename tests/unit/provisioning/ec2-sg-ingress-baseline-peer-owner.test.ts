@@ -71,14 +71,14 @@ describe('EC2Provider SecurityGroupIngress baseline read with an undeclared peer
     provider = new EC2Provider();
   });
 
-  it('records a baseline on the deploy capture, without the owner the template omits', async () => {
+  it('records a baseline on the deploy capture', async () => {
     mockSend.mockResolvedValueOnce(liveGroup('from B'));
 
     const read = await provider.readCurrentState(PHYSICAL_ID, 'In', TYPE, declared, {
       afterOwnWrite: true,
     });
 
-    expect(read).toEqual(declared);
+    expect(read).toEqual({ ...declared, SourceSecurityGroupOwnerId: OWNER });
     expect(commandNames()).toEqual(['DescribeSecurityGroupsCommand']);
   });
 
@@ -89,7 +89,7 @@ describe('EC2Provider SecurityGroupIngress baseline read with an undeclared peer
       siblings: {},
     });
 
-    expect(read).toEqual(declared);
+    expect(read).toEqual({ ...declared, SourceSecurityGroupOwnerId: OWNER });
   });
 
   it('still records nothing when the deploy capture reads a lagging description (#4112)', async () => {
