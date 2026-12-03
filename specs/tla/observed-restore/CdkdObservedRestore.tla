@@ -123,12 +123,12 @@
                     marked unsettled (kinesis/update.ts:262,
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
-                    dlRb: the failed op is reverted (replay-failed.ts:606).
-     Revert   (replay-revert.ts:627, replay-failed.ts:782): desired = the
+                    dlRb: the failed op is reverted (replay-failed.ts:605).
+     Revert   (replay-revert.ts:627, replay-failed.ts:781): desired = the
               restored record (journal previousState), previous side = the
-              failed record or the attempted bag (replay-failed.ts:711),
+              failed record or the attempted bag (replay-failed.ts:710),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:680, replay-failed.ts:806):
+              (replay-revert.ts:680, replay-failed.ts:805):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56);
           - it omits P and the failed side neither declared nor left P
@@ -410,7 +410,7 @@ Deploy(t, touched, out, applied, lagged) ==
                   /\ preAttempt' = pa
                   /\ seg' = NoSeg                            \* a plain rollback skips it
                   /\ ev' = [base EXCEPT !.mid = L1]
-             ELSE \* replay-failed.ts:606: this run's marks (P), attempted bag t
+             ELSE \* replay-failed.ts:605: this run's marks (P), attempted bag t
                   LET rv == Revert(r, t, TRUE, L1) IN
                   /\ live' = rv[1]
                   /\ rec' = rv[3]
