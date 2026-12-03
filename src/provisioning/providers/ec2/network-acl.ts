@@ -578,7 +578,9 @@ export async function refuseSubnetNetworkAclAssociationAfterReads(
       networkAclId,
       subnetId,
       context,
-      context?.replacedPhysicalId
+      // Only a copy of this type (its properties are passed then): an id a
+      // Type change hands over could name any object.
+      context?.replacedProperties !== undefined ? context.replacedPhysicalId : undefined
     );
   } catch (error) {
     throw wrapAssociationCreateError(this, context, error, logicalId, resourceType);

@@ -160,14 +160,24 @@ describe('the wire fence sees a foreign holder create() refuses after a read (#7
         c.arm();
         return c.provider().refuseCreateAfterReads!('L', c.resourceType, structuredClone(c.bag), {
           replacedPhysicalId: holder,
+          replacedProperties: structuredClone(c.bag),
         });
       });
       expect(outcome).toEqual({ threw: false, wire: '' });
+      // A Type change hands over the id alone, which may name anything.
+      const typeChanged = await record(() => {
+        c.arm();
+        return c.provider().refuseCreateAfterReads!('L', c.resourceType, structuredClone(c.bag), {
+          replacedPhysicalId: holder,
+        });
+      });
+      expect(typeChanged).toMatchObject({ threw: true });
       // ...and any other id still refuses.
       const other = await record(() => {
         c.arm();
         return c.provider().refuseCreateAfterReads!('L', c.resourceType, structuredClone(c.bag), {
           replacedPhysicalId: 'someone-else',
+          replacedProperties: structuredClone(c.bag),
         });
       });
       expect(other).toMatchObject({ threw: true });
