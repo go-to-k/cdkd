@@ -199,7 +199,9 @@ describe('AWS::Lambda::Function RuntimeConfig (#6352)', () => {
 
       await provider.update('Fn', 'fn', 'AWS::Lambda::Function', WITHOUT_RUNTIME_CONFIG, CUSTOM_PROPS);
 
-      for (const cfg of sentOfType(UpdateFunctionConfigurationCommand)) {
+      const cfgs = sentOfType(UpdateFunctionConfigurationCommand);
+      expect(cfgs.length).toBeGreaterThan(0);
+      for (const cfg of cfgs) {
         expect(cfg.input).not.toHaveProperty('RuntimeConfig', expect.anything());
       }
     });
@@ -236,8 +238,49 @@ describe('AWS::Lambda::Function RuntimeConfig (#6352)', () => {
         .map((c) => String(c[0]))
         .find((m) => m.includes("keeps Runtime 'custom' without RuntimeConfig"));
       // A replay user has no template to edit: the warn names the outcome.
-      expect(line).toMatch(/stays on AWS/);
-      expect(line).not.toMatch(/Keep the property/);
+      expect(line).toMatch(/leaves the live RuntimeConfig in place/);
+      expect(line).not.toMatch(/Change Runtime away/);
+    });
+
+    it('puts back the observed RuntimeConfig on a replay of a record that kept Runtime custom without one (#7538)', async () => {
+      mockSettledFunction();
+
+      await provider.update(
+        'Fn',
+        'fn',
+        'AWS::Lambda::Function',
+        { ...WITHOUT_RUNTIME_CONFIG, Description: 'x' },
+        { ...CUSTOM_PROPS, RuntimeConfig: { RuntimeArn: RUNTIME_ARN, RuntimeAlias: 'c' } },
+        {
+          replayingState: true,
+          restoredObservedProperties: {
+            ...WITHOUT_RUNTIME_CONFIG,
+            RuntimeConfig: { RuntimeArn: RUNTIME_ARN, RuntimeAlias: 'b' },
+          },
+        }
+      );
+
+      const cfg = sentOfType(UpdateFunctionConfigurationCommand);
+      expect(cfg).toHaveLength(1);
+      expect(cfg[0]?.input.RuntimeConfig).toEqual({ RuntimeArn: RUNTIME_ARN, RuntimeAlias: 'b' });
+    });
+
+    it('sends no RuntimeConfig on a replay whose snapshot reading is redacted or malformed', async () => {
+      for (const observed of [{ RuntimeArn: RUNTIME_ARN, RuntimeAlias: '***' }, { RuntimeArn: RUNTIME_ARN }, 'x']) {
+        mockSend.mockReset();
+        mockSettledFunction();
+        await provider.update(
+          'Fn',
+          'fn',
+          'AWS::Lambda::Function',
+          { ...WITHOUT_RUNTIME_CONFIG, Description: 'x' },
+          CUSTOM_PROPS,
+          { replayingState: true, restoredObservedProperties: { RuntimeConfig: observed } }
+        );
+        const cfg = sentOfType(UpdateFunctionConfigurationCommand);
+        expect(cfg).toHaveLength(1);
+        expect(cfg[0]?.input).not.toHaveProperty('RuntimeConfig', expect.anything());
+      }
     });
   });
 

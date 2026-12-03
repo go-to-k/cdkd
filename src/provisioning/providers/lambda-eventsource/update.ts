@@ -387,7 +387,7 @@ export async function applyUpdate(
       KINDS_WITH_SOURCE_ACCESS_CONFIGURATIONS.has(prevKind)
     );
     if (restored !== undefined) updateParams.SourceAccessConfigurations = restored;
-    else if (replay === undefined)
+    else if (!restoring)
       log.warn(
         safeMsg`${logicalId} (${resourceType}): SourceAccessConfigurations ${removed()}; the mapping keeps its current access configuration, as CloudFormation keeps it. Declare the entries you want instead.`
       );

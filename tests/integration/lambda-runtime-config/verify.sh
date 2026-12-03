@@ -245,6 +245,11 @@ rm -f "${KEEP_LOG}"
 assert_cfg "{\"Runtime\":\"custom\",\"RuntimeConfig\":{\"RuntimeArn\":\"${RUNTIME_ARN}\",\"RuntimeAlias\":\"b\"}}"
 assert_sdk_route
 echo "    RuntimeConfig kept (alias b) and named"
+# Declare it again, so Phase 3 removes a RECORDED RuntimeConfig beside the
+# Runtime switch, as it did before Phase 2b existed.
+CDKD_TEST_UPDATE=alias node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_cfg "{\"Runtime\":\"custom\",\"RuntimeConfig\":{\"RuntimeArn\":\"${RUNTIME_ARN}\",\"RuntimeAlias\":\"b\"}}"
 
 # --- Phase 3: removal by the Runtime switch ------------------------------------
 echo "==> Phase 3: re-deploy with Runtime nodejs22.x and no RuntimeConfig"

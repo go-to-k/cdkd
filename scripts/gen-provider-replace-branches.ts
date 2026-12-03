@@ -255,6 +255,14 @@ export const NOT_A_TRIGGER: ReadonlyMap<string, TriggerExemption> = new Map<stri
     },
   ],
   [
+    'AWS::SNS::Subscription#ReplayPolicy',
+    {
+      kind: 'not-a-trigger',
+      at: 'src/provisioning/providers/sns-subscription-provider.ts:replace',
+      rationale: 'the attribute plan sets it in place, and resets it when removed (RESET_VALUES)',
+    },
+  ],
+  [
     'AWS::SNS::Subscription#RedrivePolicy',
     {
       kind: 'not-a-trigger',

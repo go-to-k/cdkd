@@ -112,6 +112,10 @@ describe('DBProxyTargetGroup: a removed ConnectionPoolConfigurationInfo keeps th
     for (const restoredObservedProperties of [
       undefined,
       { ...BASE, ConnectionPoolConfigurationInfo: { ...POOL, InitQuery: '{{resolve:ssm:/q}}' } },
+      { ...BASE, ConnectionPoolConfigurationInfo: { ...POOL, InitQuery: '***' } },
+      { ...BASE, ConnectionPoolConfigurationInfo: { ...POOL, SessionPinningFilters: ['{{resolve:ssm:/f}}'] } },
+      { ...BASE, ConnectionPoolConfigurationInfo: [] },
+      { ...BASE, ConnectionPoolConfigurationInfo: 'x' },
     ]) {
       vi.clearAllMocks();
       mockSend.mockResolvedValue({ TargetGroups: [{ TargetGroupArn: ARN }] });

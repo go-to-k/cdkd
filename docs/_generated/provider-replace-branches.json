@@ -6,8 +6,8 @@
     "replacement": 70,
     "conditional": 3,
     "providerMarked": 7,
-    "exempt": 10,
-    "gap": 2,
+    "exempt": 12,
+    "gap": 0,
     "underived": 0,
     "disposed": 5
   },
@@ -621,7 +621,9 @@
         },
         {
           "property": "ReplayPolicy",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "the attribute plan sets it in place, and resets it when removed (RESET_VALUES)"
         },
         {
           "property": "SubscriptionRoleArn",
@@ -633,7 +635,7 @@
           "via": "create-only"
         }
       ],
-      "status": "gap"
+      "status": "ok"
     },
     {
       "key": "AWS::SNS::Subscription src/provisioning/providers/sns-subscription-provider.ts:replace was-replaced#1",
@@ -681,7 +683,9 @@
         },
         {
           "property": "ReplayPolicy",
-          "verdict": "gap"
+          "verdict": "exempt",
+          "exemption": "not-a-trigger",
+          "rationale": "the attribute plan sets it in place, and resets it when removed (RESET_VALUES)"
         },
         {
           "property": "SubscriptionRoleArn",
@@ -693,7 +697,7 @@
           "via": "create-only"
         }
       ],
-      "status": "gap"
+      "status": "ok"
     }
   ]
 }

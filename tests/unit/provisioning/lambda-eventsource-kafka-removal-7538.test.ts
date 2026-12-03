@@ -123,6 +123,22 @@ describe('EventSourceMapping: a removed SourceAccessConfigurations keeps the liv
       { replayingState: true, restoredObservedProperties: { ...SELF, SourceAccessConfigurations: VPC_ACCESS } }
     );
     expect(sentUpdate()!['SourceAccessConfigurations']).toEqual(VPC_ACCESS);
+    expect(lines().join('\n')).not.toMatch(/removed from the template/);
+  });
+
+  it('sends nothing on a rollback revert of a kind that takes no list when the snapshot held none', async () => {
+    const sqs = { FunctionName: 'fn', EventSourceArn: 'arn:aws:sqs:us-east-1:123456789012:q' };
+    await update(sqs, { ...sqs, SourceAccessConfigurations: VPC_ACCESS }, {
+      replayingState: true,
+      restoredObservedProperties: sqs,
+    });
+    expect('SourceAccessConfigurations' in sentUpdate()!).toBe(false);
+  });
+
+  it('names no template removal on a drift revert', async () => {
+    await update(SELF, { ...SELF, SourceAccessConfigurations: NEW_ACCESS }, { desiredFromAwsReadback: true });
+    expect('SourceAccessConfigurations' in sentUpdate()!).toBe(false);
+    expect(lines().join('\n')).not.toMatch(/removed from the template/);
   });
 
   it('clears to [] on a rollback revert when the snapshot held none on a kind that takes a list', async () => {
@@ -137,13 +153,16 @@ describe('EventSourceMapping: a removed SourceAccessConfigurations keeps the liv
   it('keeps the live list and warns with no snapshot, or a redacted entry', async () => {
     for (const context of [
       { replayingState: true },
-      {
+      ...[
+        [{ Type: 'BASIC_AUTH', URI: '{{resolve:ssm:/s}}' }],
+        [{ Type: 'BASIC_AUTH', URI: '***' }],
+        [{ Type: 'VPC_SUBNET' }],
+        ['s'],
+        'x',
+      ].map((snapshot) => ({
         replayingState: true,
-        restoredObservedProperties: {
-          ...SELF,
-          SourceAccessConfigurations: [{ Type: 'BASIC_AUTH', URI: '{{resolve:ssm:/s}}' }],
-        },
-      },
+        restoredObservedProperties: { ...SELF, SourceAccessConfigurations: snapshot },
+      })),
     ]) {
       vi.clearAllMocks();
       await update(SELF, { ...SELF, SourceAccessConfigurations: NEW_ACCESS }, context);
@@ -165,13 +184,15 @@ describe('EventSourceMapping: removing a Kafka config block with a ConsumerGroup
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('proceeds with a warning on a rollback revert', async () => {
-    await update(MSK, { ...MSK, AmazonManagedKafkaEventSourceConfig: { ConsumerGroupId: 'g' } }, {
-      replayingState: true,
-    });
+  it.each([{ replayingState: true }, { desiredFromAwsReadback: true }])(
+    'proceeds with a warning on a restore (%o)',
+    async (context) => {
+    vi.clearAllMocks();
+    await update(MSK, { ...MSK, AmazonManagedKafkaEventSourceConfig: { ConsumerGroupId: 'g' } }, context);
     expect(sentUpdate()).toBeDefined();
     expect(lines().join('\n')).toMatch(/AmazonManagedKafkaEventSourceConfig \(with its ConsumerGroupId\)/);
-  });
+    }
+  );
 
   it('does not refuse a block that named no ConsumerGroupId, nor a kept block', async () => {
     await update(MSK, { ...MSK, AmazonManagedKafkaEventSourceConfig: {} });
