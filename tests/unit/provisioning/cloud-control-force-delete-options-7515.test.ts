@@ -84,6 +84,11 @@ vi.mock('@aws-sdk/client-ec2', () => ({
   EC2Client: fakeClient('ec2'),
   DescribeVolumesCommand: fakeCommand('DescribeVolumesCommand'),
 }));
+vi.mock('@aws-sdk/client-network-firewall', () => ({
+  NetworkFirewallClient: fakeClient('network-firewall'),
+  DeleteFirewallCommand: fakeCommand('DeleteFirewallCommand'),
+  DescribeFirewallCommand: fakeCommand('DescribeFirewallCommand'),
+}));
 vi.mock('@aws-sdk/client-bedrock-agent', () => ({
   BedrockAgentClient: fakeClient('bedrock-agent'),
   DeleteAgentCommand: fakeCommand('DeleteAgentCommand'),
@@ -237,6 +242,31 @@ const CASES: Case[] = [
       state: { status: 'DELETED' },
       executionRole: 'arn:aws:iam::123456789012:role/r',
       includeResources: { amis: true, snapshots: true, containers: true },
+    },
+  },
+  // go-to-k/cdkd#7617: only a proxy-mode firewall (VpcEndpoint) declaring
+  // false departs from the handler's default, which deletes the NAT gateways.
+  {
+    type: 'AWS::NetworkFirewall::Firewall',
+    service: 'network-firewall',
+    physicalId: 'arn:aws:network-firewall:us-east-1:123456789012:firewall/fw1',
+    deleteCmd: 'DeleteFirewallCommand',
+    readCmd: 'DescribeFirewallCommand',
+    gone: notFound('ResourceNotFoundException'),
+    declared: [
+      { VpcEndpoint: { VpcId: 'vpc-1' }, DeleteAssociatedNatGateways: false },
+      { VpcEndpoint: { VpcId: 'vpc-1' }, DeleteAssociatedNatGateways: 'false' },
+    ],
+    undeclared: [
+      {},
+      { VpcEndpoint: { VpcId: 'vpc-1' } },
+      { VpcEndpoint: { VpcId: 'vpc-1' }, DeleteAssociatedNatGateways: true },
+      { VpcEndpoint: { VpcId: 'vpc-1' }, DeleteAssociatedNatGateways: 'true' },
+      { VpcId: 'vpc-1', DeleteAssociatedNatGateways: false },
+    ],
+    expectedInput: {
+      FirewallArn: 'arn:aws:network-firewall:us-east-1:123456789012:firewall/fw1',
+      DeleteAssociatedNatGateways: false,
     },
   },
 ];

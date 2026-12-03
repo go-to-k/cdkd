@@ -25,6 +25,7 @@ import {
   route53ZoneReferenceChanged,
   ssmDocumentChangeReplaces,
   thingTypeReplacingMemberChanged,
+  networkFirewallVpcEndpointVpcChanged,
 } from './predicates.js';
 import {
   dbClusterGlobalClusterChangeReplaces,
@@ -480,6 +481,13 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
   this.rules.set('AWS::IoT::ThingType', {
     replacementProperties: new Set<string>(),
     conditionalReplacements: new Map([['ThingTypeProperties', thingTypeReplacingMemberChanged]]),
+  });
+
+  // Network Firewall (go-to-k/cdkd#7617): CloudFormation replaces a proxy-mode
+  // firewall on a VpcEndpoint.VpcId change; its SubnetMappings apply in place.
+  this.rules.set('AWS::NetworkFirewall::Firewall', {
+    replacementProperties: new Set<string>(),
+    conditionalReplacements: new Map([['VpcEndpoint', networkFirewallVpcEndpointVpcChanged]]),
   });
 
   // Route 53 RecordSet / RecordSetGroup — the zone is create-only, but a

@@ -2742,6 +2742,11 @@
       "scenarios": []
     },
     {
+      "name": "network-firewall-keep-nat-gateways",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nlb-quic-server-id",
       "annotated": false,
       "scenarios": []
@@ -4902,6 +4907,7 @@
     "nested-stack-replace-guard",
     "nested-stack-rollback",
     "nested-stack-transform",
+    "network-firewall-keep-nat-gateways",
     "nlb-quic-server-id",
     "no-wait-agentcore-runtime-endpoint",
     "no-wait-cr-nat-egress",

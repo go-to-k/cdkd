@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-network-firewall-keep-nat-gateways",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd Network Firewall DeleteAssociatedNatGateways removal + destroy integ (#7617)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.275.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

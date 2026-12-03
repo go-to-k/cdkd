@@ -19,6 +19,7 @@
     "AWS::BedrockAgentCore::Harness": [["Hooks"],["Memory","ManagedMemoryConfiguration","Strategies"]],
     "AWS::Cassandra::Keyspace": [["Tags"]],
     "AWS::Cassandra::Table": [["CdcSpecification","Tags"],["ClusteringKeyColumns"],["PartitionKeyColumns"],["ReplicaSpecifications"],["Tags"]],
+    "AWS::CloudExtensions::ProfileEntry": [["Approved","<key>","Aws","Services","<key>"]],
     "AWS::CloudFormation::GuardHook": [["TargetFilters","Targets"],["TargetOperations"]],
     "AWS::CloudFormation::LambdaHook": [["TargetFilters","Targets"],["TargetOperations"]],
     "AWS::CloudFront::ConnectionFunction": [["ConnectionFunctionConfig","KeyValueStoreAssociations"]],

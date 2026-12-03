@@ -1966,6 +1966,7 @@
         "ec2-eip-instance-association",
         "ec2-vpc",
         "export",
+        "network-firewall-keep-nat-gateways",
         "vpc-nat-gateway"
       ],
       "signals": {
@@ -1982,6 +1983,10 @@
         ],
         "export": [
           "l1"
+        ],
+        "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
         ],
         "vpc-nat-gateway": [
           "l1"
@@ -2133,6 +2138,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "network-firewall-keep-nat-gateways",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -2408,6 +2414,10 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
         ],
         "nlb-quic-server-id": [
           "l2"
@@ -3089,6 +3099,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "network-firewall-keep-nat-gateways",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -3360,6 +3371,10 @@
         "neptune-restore": [
           "l2"
         ],
+        "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -3545,6 +3560,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "network-firewall-keep-nat-gateways",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -3819,6 +3835,10 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
         ],
         "nlb-quic-server-id": [
           "l2"
@@ -4365,6 +4385,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "network-firewall-keep-nat-gateways",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -4677,6 +4698,10 @@
         "neptune-restore": [
           "l2"
         ],
+        "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -4907,6 +4932,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "network-firewall-keep-nat-gateways",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -5170,6 +5196,10 @@
         "neptune-restore": [
           "l2"
         ],
+        "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -5366,6 +5396,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "network-firewall-keep-nat-gateways",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -5708,6 +5739,10 @@
         "neptune-restore": [
           "l2"
         ],
+        "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
+        ],
         "nlb-quic-server-id": [
           "l2"
         ],
@@ -5952,6 +5987,7 @@
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore",
+        "network-firewall-keep-nat-gateways",
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
@@ -6229,6 +6265,10 @@
         ],
         "neptune-restore": [
           "l2"
+        ],
+        "network-firewall-keep-nat-gateways": [
+          "l1",
+          "literal"
         ],
         "nlb-quic-server-id": [
           "l2"
@@ -13560,6 +13600,8 @@
     "AWS::Neptune::DBClusterParameterGroup",
     "AWS::Neptune::DBParameterGroup",
     "AWS::NeptuneGraph::Graph",
+    "AWS::NetworkFirewall::Firewall",
+    "AWS::NetworkFirewall::FirewallPolicy",
     "AWS::OpenSearchService::Domain",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",

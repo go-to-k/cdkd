@@ -906,6 +906,8 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ],
   ['AWS::CleanRoomsML::TrainingDataset', ['Tags[]']],
   ['AWS::Cloud9::EnvironmentEC2', ['Tags[]']],
+  ['AWS::CloudExtensions::Profile', ['Tags[]']],
+  ['AWS::CloudExtensions::ProfileEntry', ['Approve[]', 'Interfaces[]', 'Tags[]']],
   [
     'AWS::CloudFormation::GuardHook',
     [
@@ -1047,6 +1049,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ['Principal.PrincipalAttributes[]', 'Tags[]'],
   ],
   ['AWS::CloudWatch::DomainForOrganization', ['Tags[]']],
+  ['AWS::CloudWatch::Experiment', ['ExperimentConfig.Dataset.TraceLogGroups[]', 'Tags[]']],
   ['AWS::CloudWatch::InsightRule', ['Tags[]']],
   ['AWS::CloudWatch::Integration', ['Tags[]']],
   [
@@ -3359,6 +3362,9 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
       'AvailabilityZoneMappings[]',
       'EnabledAnalysisTypes[]',
       'EndpointIds[]',
+      'NatGatewayCreateMappings.AllocationIds[]',
+      'NatGatewayCreateMappings.PrivateIps[]',
+      'NatGatewayCreateMappings[]',
       'NatGatewayMappings[]',
       'ProxySettings.ListenerProperties[]',
       'SubnetMappings[]',
