@@ -53,7 +53,7 @@
                OLD records' dependencies, possibly through unchanged records
                (#7377's mapping -> function -> policy); with Implicit = TRUE it
                may also be one only dag-builder's implicit edges order
-               (dag-builder.ts:254 role-policy edge: a custom resource's
+               (dag-builder.ts:263 role-policy edge: a custom resource's
                handler role, or a pipe's role since #7652): the forward
                DAG has it, no record does (record-shape.ts:77).
 
@@ -120,7 +120,7 @@
      F5  a create-first replacement whose old copy is gone was re-created at
          its slot with no dependencies-first rule.
    ASSUMPTION CONFIG (not a finding): I3.cfg, Implicit = TRUE.  A grant only
-   dag-builder's implicit edge orders (dag-builder.ts:254) is in no record,
+   dag-builder's implicit edge orders (dag-builder.ts:263) is in no record,
    so the rollback never orders it.  CloudFormation has no such edge in
    either direction, so this is parity; the config shows the recorded-edge
    assumption is load-bearing.
