@@ -261,6 +261,28 @@ describe('reversing a delete-first replacement (go-to-k/cdkd#4690)', () => {
     }
   });
 
+  it("runs the read-side pre-flight once for a provider that opts out of the outer retry, as its create", async () => {
+    const m = portModel();
+    (m.provider as Record<string, unknown>)['disableOuterRetry'] = true;
+    (m.provider as Record<string, unknown>)['refuseCreateAfterReads'] = vi.fn(async () => {
+      await Promise.resolve();
+      m.calls.push('refuseCreateAfterReads');
+      throw new Error('Rate exceeded');
+    });
+    const retried = vi.fn((fn: () => Promise<unknown>) => fn());
+    vi.mocked(withRetry).mockImplementation(retried);
+    try {
+      const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+      const result = await replayRollback([op(true)], state, 'S', m.ctx);
+      // One attempt, no retry loop, and the new resource is kept.
+      expect(m.calls).toEqual(['refuseCreateAfterReads']);
+      expect(retried).not.toHaveBeenCalled();
+      expect(result.failures).toBe(1);
+    } finally {
+      vi.mocked(withRetry).mockImplementation((fn: () => Promise<unknown>) => fn());
+    }
+  });
+
   it('deletes the new resource and re-creates the old one when the pre-flight accepts it', async () => {
     const m = portModel();
     // The pre-flight runs in the create's own secret scope (its masking).
