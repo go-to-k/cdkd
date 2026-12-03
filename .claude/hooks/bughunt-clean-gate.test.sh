@@ -376,6 +376,24 @@ session_test() {
       bad "records CdkdC alone from: ${shape%% *} (got: $(cat "$r/.markgate-bughunt-sessions.d/"* 2>/dev/null | tr '\n' ' '))"
     fi
   done
+  # A cd inside a subshell, substitution, pipe stage or background job never
+  # moves the add's shell: the tracker writes under the cwd's repo, so must the
+  # record (go-to-k/cdkd#7622).
+  local other
+  other=$(session_repo)
+  for shape in "(cd $other && true) && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdC" \
+    "x=\$(cd $other) && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdC" \
+    "cd $other | true; .claude/skills/hunt-bugs/bughunt-track.sh add CdkdC" \
+    "cd $other & .claude/skills/hunt-bugs/bughunt-track.sh add CdkdC"; do
+    rm -rf "$r/.markgate-bughunt-sessions.d" "$other/.markgate-bughunt-sessions.d"
+    run_quiet "$r" "$shape" "sess-sub"
+    if recorded "$r" sess-sub CdkdC && [ ! -e "$other/.markgate-bughunt-sessions.d" ]; then
+      ok "a cd that does not reach the add moves nothing: ${shape//$other/A}"
+    else
+      bad "a cd that does not reach the add moves nothing: ${shape//$other/A}"
+    fi
+  done
+  rm -rf "$other"
   # A mention outside command position records nothing.
   rm -rf "$r/.markgate-bughunt-sessions.d"
   run_quiet "$r" "echo 'later: bughunt-track.sh add CdkdZ'" "sess-text"
@@ -471,9 +489,19 @@ CASES
   if recorded "$r" sess-rel CdkdBughuntr1B && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "a relative script path resolves against the cd target"; else bad "a relative script path resolves against the cd target"; fi
   HOME="${r%/*}" run_quiet "$nogit" "bash ~/${r##*/}/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1C" "sess-home"
   if recorded "$r" sess-home CdkdBughuntr1C && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "a ~/ script path resolves against HOME"; else bad "a ~/ script path resolves against HOME"; fi
-  rm -rf "$r"
+  # Each add resolves at its OWN position: two repos, one command.
+  local r2
+  r2=$(session_repo)
+  run_quiet "$nogit" "cd $r && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1E && cd $r2 && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1F" "sess-two"
+  if recorded "$r" sess-two CdkdBughuntr1E && recorded "$r2" sess-two CdkdBughuntr1F &&
+    ! recorded "$r" sess-two CdkdBughuntr1F && ! recorded "$r2" sess-two CdkdBughuntr1E; then
+    ok "two adds in one command each record at their own repo"
+  else
+    bad "two adds in one command each record at their own repo"
+  fi
+  rm -rf "$r" "$r2"
   # A script at `/` has an EMPTY dir: never let `git -C ""` read the hook
-  # process's own cwd (here another repo, p).
+  # process's own cwd (here another repo).
   r=$(session_repo)
   (cd "$r" && run_quiet "$nogit" "/bughunt-track.sh add CdkdBughuntr1D" "sess-slash")
   if [ ! -e "$r/.markgate-bughunt-sessions.d" ] && recorded "$decoy" sess-slash CdkdBughuntr1D; then ok "a script at / never reads the process cwd"; else bad "a script at / never reads the process cwd"; fi
