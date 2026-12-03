@@ -12,7 +12,7 @@ import type { CreateContext } from '../../../types/resource.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { packCompositeId } from '../../composite-id.js';
 import type { ShapeGuardOptions } from './shared.js';
-import { fetchesS3Location } from './env-resolver-config.js';
+import { mapResolverConfigUntilFetch } from './env-resolver-config.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
 /**
@@ -274,9 +274,9 @@ export function dataSourceCreatePreflight(
 
 /**
  * `createResolver`'s pre-flight. `applyResolverConfig` is async only for its
- * `*S3Location` fetches: the pairs are read in its order, and the first one
- * that fetches ends the pre-flight after its URL check, since its `GetObject`
- * is the create's first call and nothing after it is pre-call.
+ * `*S3Location` fetches: the pre-flight runs its synchronous part, which
+ * stops after the first fetched pair's URL check, since that `GetObject` is
+ * the create's first call and nothing after it is pre-call.
  */
 export function resolverCreatePreflight(
   this: AppSyncProvider,
@@ -327,28 +327,21 @@ export function resolverCreatePreflight(
   );
 
   try {
-    // `applyResolverConfig`'s three inline-or-S3 pairs, in its order.
-    const pairs: ReadonlyArray<readonly [unknown, unknown, string]> = [
-      [
-        properties['RequestMappingTemplate'],
-        properties['RequestMappingTemplateS3Location'],
-        'RequestMappingTemplateS3Location',
-      ],
-      [
-        properties['ResponseMappingTemplate'],
-        properties['ResponseMappingTemplateS3Location'],
-        'ResponseMappingTemplateS3Location',
-      ],
-      [properties['Code'], properties['CodeS3Location'], 'CodeS3Location'],
-    ];
-    for (const [inline, s3Location, s3Key] of pairs) {
-      if (fetchesS3Location(inline, s3Location)) {
-        this.parseS3LocationUrl(s3Location, resourceType, logicalId, s3Key);
-        return { apiId, typeName, fieldName, physicalId };
-      }
-    }
-    this.toSdkCachingConfig(properties['CachingConfig'], logicalId);
-    this.toSdkSyncConfig(properties['SyncConfig'], logicalId);
+    // `applyResolverConfig`'s synchronous mapping, on a scratch input, up to
+    // its first `*S3Location` fetch (the create's first AWS call) — the same
+    // function, so no check here is a copy. Its both-set warning is left to
+    // `create()`, which runs the mapping again.
+    mapResolverConfigUntilFetch.call(
+      this,
+      { apiId, typeName, fieldName },
+      resourceType,
+      logicalId,
+      properties,
+      undefined,
+      false,
+      0,
+      () => undefined
+    );
   } catch (error) {
     // Inside create's try: the same wrap its catch applies.
     throw wrapAppSyncCreateError(this, context, error, 'Resolver', logicalId, resourceType);

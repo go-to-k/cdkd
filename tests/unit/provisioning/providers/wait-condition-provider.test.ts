@@ -366,3 +366,39 @@ describe('WaitConditionProvider', () => {
     });
   });
 });
+
+// go-to-k/cdkd#7627: the refusals create() makes before its first S3 read
+// (the spec, a handle cdkd cannot read) are refuseCreate's too, so a
+// destroy-then-create replacement refuses before its delete.
+describe('WaitConditionProvider refuseCreate (go-to-k/cdkd#7627)', () => {
+  const refusals: Array<[string, Record<string, unknown>]> = [
+    ['no Timeout', { Handle: HANDLE }],
+    ['a Count below 1', { Handle: HANDLE, Timeout: 60, Count: 0 }],
+    ['a foreign handle', { Handle: 'https://example.com/x', Timeout: 60 }],
+  ];
+
+  it.each(refusals)('%s: refuseCreate throws what create() throws, with no read', async (_why, props) => {
+    const readSignals = vi.fn();
+    const store = {
+      requireBucket: () => BUCKET,
+      readSignals,
+    } as unknown as WaitConditionSignalStore;
+    const provider = new WaitConditionProvider(store);
+    let fromCreate = '';
+    try {
+      await provider.create('Wait', TYPE, props);
+    } catch (error) {
+      fromCreate = (error as Error).message;
+    }
+    expect(fromCreate).not.toBe('');
+    expect(() => provider.refuseCreate('Wait', TYPE, props)).toThrow(fromCreate);
+    expect(readSignals).not.toHaveBeenCalled();
+  });
+
+  it('accepts a well-formed wait and the CreationPolicy form', () => {
+    const store = { requireBucket: () => BUCKET } as unknown as WaitConditionSignalStore;
+    const provider = new WaitConditionProvider(store);
+    expect(() => provider.refuseCreate('Wait', TYPE, { Handle: HANDLE, Timeout: 60 })).not.toThrow();
+    expect(() => provider.refuseCreate('Wait', TYPE, {})).not.toThrow();
+  });
+});

@@ -51,7 +51,7 @@ export async function createGraphQLSchema(
   try {
     if (source === 'inline') {
       // Inline wins when both are present — same precedence as the
-      // Resolver *S3Location pairs (see resolveInlineOrS3Template).
+      // Resolver *S3Location pairs (see mapResolverConfigUntilFetch).
       if (definitionS3Location !== undefined) {
         this.logger.warn(
           `${resourceType} ${logicalId}: both Definition and DefinitionS3Location are set — ` +

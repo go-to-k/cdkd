@@ -1033,7 +1033,7 @@ describe('the refuseCreate ledger (#7627)', () => {
   // refuseCreate, or an unwired row deleted unwired, changes the count instead
   // of dropping out silently. Wiring a listed type keeps it; a newly refusing
   // type raises it.
-  const POPULATION = 147;
+  const POPULATION = 148;
   const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
 
   it('lists only cased types', () => {

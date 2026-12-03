@@ -344,8 +344,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
    */
   private createInput(
     properties: Record<string, unknown>,
-    logicalId: string,
-    _context?: CreateContext
+    logicalId: string
   ): CreateGameServerGroupCommandInput {
     const name = str(properties['GameServerGroupName']);
     if (name === undefined) this.refuse('GameServerGroupName is required', logicalId);
@@ -410,9 +409,9 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     logicalId: string,
     _resourceType: string,
     properties: Record<string, unknown>,
-    context?: CreateContext
+    _context?: CreateContext
   ): void {
-    this.createInput(properties, logicalId, context);
+    this.createInput(properties, logicalId);
   }
 
   async create(
@@ -422,7 +421,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     const mask = maskerOrIdentity(context?.maskSecrets);
-    const input = this.createInput(properties, logicalId, context);
+    const input = this.createInput(properties, logicalId);
 
     this.logger.debug(
       mask(`Creating GameLift game server group ${logicalId}: ${input.GameServerGroupName}`)

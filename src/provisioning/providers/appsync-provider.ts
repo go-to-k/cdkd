@@ -88,7 +88,6 @@ import {
   toSdkSyncConfig,
   parseS3LocationUrl,
   fetchS3LocationBody,
-  resolveInlineOrS3Template,
   applyResolverConfig,
 } from './appsync/env-resolver-config.js';
 import { applyDataSourceConfig } from './appsync/datasource-config.js';
@@ -232,7 +231,7 @@ export class AppSyncProvider implements ResourceProvider {
         // Issue #609 backfill: the 7 remaining Resolver SDK-unwired
         // properties. The three *S3Location members have NO SDK member —
         // cdkd fetches the S3 object body and inlines it, mirroring
-        // CloudFormation (see resolveInlineOrS3Template).
+        // CloudFormation (see mapResolverConfigUntilFetch).
         'CachingConfig',
         'CodeS3Location',
         'MaxBatchSize',
@@ -669,26 +668,6 @@ export class AppSyncProvider implements ResourceProvider {
     mask: MaskerFn = maskerOrIdentity(undefined)
   ): Promise<string> {
     return fetchS3LocationBody.call(this, location, resourceType, logicalId, propertyPath, mask);
-  }
-  resolveInlineOrS3Template(
-    inline: unknown,
-    s3Location: unknown,
-    inlineKey: string,
-    s3Key: string,
-    resourceType: string,
-    logicalId: string,
-    mask: MaskerFn = maskerOrIdentity(undefined)
-  ): Promise<string | undefined> {
-    return resolveInlineOrS3Template.call(
-      this,
-      inline,
-      s3Location,
-      inlineKey,
-      s3Key,
-      resourceType,
-      logicalId,
-      mask
-    );
   }
   applyResolverConfig(
     input: CreateResolverCommandInput | UpdateResolverCommandInput,
