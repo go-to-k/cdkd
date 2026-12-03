@@ -589,7 +589,7 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
         if (!isConcurrentEvaluatorDelete(error) || attempt >= delays.length) throw error;
         const delay = delays[attempt]! + Math.floor(Math.random() * 250);
         this.logger.debug(
-          `Evaluator ${logicalId} delete refused while another evaluator's delete is in flight; retrying in ${delay}ms (attempt ${attempt + 1}/${delays.length})`
+          safeMsg`Evaluator ${logicalId} delete refused while another evaluator's delete is in flight; retrying in ${delay}ms (attempt ${attempt + 1}/${delays.length})`
         );
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
