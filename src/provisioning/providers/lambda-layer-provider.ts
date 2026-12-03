@@ -272,15 +272,21 @@ export class LambdaLayerVersionProvider implements ResourceProvider {
   }
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    this.createPreflight(logicalId, resourceType, properties);
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
   }
 
   /** Every check `create()` makes on the bag before its first AWS call; returns `Content`. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    _context?: CreateContext
   ): Record<string, unknown> {
     const content = properties['Content'] as Record<string, unknown> | undefined;
     if (!content) {
@@ -323,7 +329,7 @@ export class LambdaLayerVersionProvider implements ResourceProvider {
     );
     log.debug(`Creating Lambda layer version ${logicalId}`);
 
-    const content = this.createPreflight(logicalId, resourceType, properties);
+    const content = this.createPreflight(logicalId, resourceType, properties, context);
 
     try {
       const contentInput: LayerVersionContentInput = {};

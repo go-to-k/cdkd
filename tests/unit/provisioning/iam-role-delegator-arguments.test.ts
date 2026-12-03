@@ -78,7 +78,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
 const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['wrapMaskedError', 'shared', 'wrapMaskedError', 3],
   ['create', 'create', 'create', 4],
-  ['refuseCreate', 'create', 'createPreflight', 3],
+  ['refuseCreate', 'create', 'createPreflight', 4],
   ['update', 'update', 'update', 6],
   ['updateManagedPolicies', 'update', 'updateManagedPolicies', 4],
   ['updateInlinePolicies', 'update', 'updateInlinePolicies', 5],

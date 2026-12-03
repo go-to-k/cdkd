@@ -111,8 +111,13 @@ export class SNSSubscriptionProvider implements ResourceProvider {
   }
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    this.createPreflight(logicalId, resourceType, properties);
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
   }
 
   /**
@@ -123,7 +128,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
   private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    _context?: CreateContext
   ): { topicArn: string; protocol: string; endpoint: string } {
     const topicArn = properties['TopicArn'] as string | undefined;
     const protocol = properties['Protocol'] as string | undefined;
@@ -169,7 +175,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     const { topicArn, protocol, endpoint } = this.createPreflight(
       logicalId,
       resourceType,
-      properties
+      properties,
+      context
     );
 
     try {

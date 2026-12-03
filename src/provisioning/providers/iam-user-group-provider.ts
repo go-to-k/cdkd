@@ -144,8 +144,13 @@ export class IAMUserGroupProvider implements ResourceProvider {
   // ─── Dispatch ─────────────────────────────────────────────────────
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    return refuseCreate.call(this, logicalId, resourceType, properties);
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return refuseCreate.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

@@ -128,9 +128,10 @@ export class SNSTopicProvider implements ResourceProvider {
   refuseCreate(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    context?: CreateContext
   ): ReturnType<typeof createPreflight> {
-    return createPreflight.call(this, logicalId, resourceType, properties);
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

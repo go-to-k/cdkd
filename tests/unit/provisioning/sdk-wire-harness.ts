@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
-import type { ResourceProvider, UpdateContext } from '../../../src/types/resource.js';
+import type { CreateContext, ResourceProvider, UpdateContext } from '../../../src/types/resource.js';
 import { MEMBER_RENAMES, type TypeRenames } from './sdk-wire-member-renames.js';
 import { CALL_ROOTS, type CommandRoot } from './sdk-wire-call-roots.js';
 import { SDK_UNMODELLED_NESTED_PATHS } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
@@ -256,6 +256,9 @@ function bodyText(body: unknown): string {
  */
 let abortOnCall = false;
 const ABORTED_AT_FIRST_CALL = 'sdk-wire-harness: aborted at the first call';
+
+/** The context a state replay hands `create()` (and the rollback reversal `refuseCreate`). */
+const REPLAY_CONTEXT: CreateContext = { replayingState: true };
 
 interface Capturable {
   middlewareStack: { add(middleware: never, options: never): void };
@@ -910,13 +913,23 @@ export interface ProbeResult {
  * schema validation refuses before any handler runs) it is ignored, anywhere
  * else it is reported like a refusal, so a crash on an ordinary template
  * cannot pass unseen.
+ *
+ * Bounds (go-to-k/cdkd#7627): the probes remove, vary (to the next enum
+ * member, or another value of the same kind) and re-kind each path, so a
+ * refusal of a value of the RIGHT kind out of its range (a `DelaySeconds`
+ * above 900) is reached only when a bag already carries such a value; the
+ * shared driver's cases cover those per provider. And only AWS calls are
+ * observed: a non-SDK side effect of `refuseCreate` (a module-level cache, an
+ * idempotency token, `reportCreatedResource`) is not, which the pre-flight
+ * contract in docs/provider-rules.md forbids instead.
  */
 export function refuseCreateMismatch(
   p: ResourceProvider,
   resourceType: string,
   bag: Bag,
   outcome: Outcome,
-  crashExempt = false
+  crashExempt = false,
+  context?: CreateContext
 ): string | undefined {
   const preflight = outcome.threw && sends.count === 0;
   let refused: string | undefined;
@@ -924,7 +937,7 @@ export function refuseCreateMismatch(
     calls.length = 0;
     sends.count = 0;
     try {
-      const result: unknown = p.refuseCreate('L', resourceType, structuredClone(bag));
+      const result: unknown = p.refuseCreate('L', resourceType, structuredClone(bag), context);
       if (typeof (result as { then?: unknown } | undefined)?.then === 'function') {
         return 'refuseCreate returned a promise: the replacement arms do not await it';
       }
@@ -1032,14 +1045,33 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   // Every create probe below, recorded and checked against `refuseCreate`.
   const recordCreate = async (label: string, bag: Bag): Promise<Outcome> => {
     const outcome = await record(create(bag));
-    const mismatch = refuseCreateMismatch(
-      p,
-      c.resourceType,
-      bag,
-      outcome,
-      label.startsWith('create-malformed:')
-    );
+    const crashExempt = label.startsWith('create-malformed:');
+    const mismatch = refuseCreateMismatch(p, c.resourceType, bag, outcome, crashExempt);
     if (mismatch !== undefined) refuseCreateMismatches[label] = mismatch;
+    // The same bag replayed from state (`replayingState`, the rollback's
+    // delete-first reversal): a pre-flight exempting the replay must be
+    // exempted on both sides, so a `refuseCreate` that drops its context
+    // fails here. Only its pre-call outcome matters, so it stops at the
+    // first call.
+    const outer = abortOnCall;
+    abortOnCall = true;
+    try {
+      const replayed = await record(() => {
+        armFor(c, {});
+        return p.create('L', c.resourceType, structuredClone(bag), REPLAY_CONTEXT);
+      });
+      const replayMismatch = refuseCreateMismatch(
+        p,
+        c.resourceType,
+        bag,
+        replayed,
+        crashExempt,
+        REPLAY_CONTEXT
+      );
+      if (replayMismatch !== undefined) refuseCreateMismatches[`replay:${label}`] = replayMismatch;
+    } finally {
+      abortOnCall = outer;
+    }
     return outcome;
   };
   const full = await recordCreate('create:', c.bag);

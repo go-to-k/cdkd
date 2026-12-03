@@ -192,15 +192,21 @@ export class LambdaPermissionProvider implements ResourceProvider {
   }
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    this.createPreflight(logicalId, resourceType, properties);
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
   }
 
   /** Every check `create()` makes on the bag before its first AWS call. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    _context?: CreateContext
   ): { functionName: string; action: string; principal: string } {
     const functionName = properties['FunctionName'] as string;
     if (!functionName) {
@@ -258,7 +264,8 @@ export class LambdaPermissionProvider implements ResourceProvider {
     const { functionName, action, principal } = this.createPreflight(
       logicalId,
       resourceType,
-      properties
+      properties,
+      context
     );
     const statementId = permissionStatementId(logicalId);
 

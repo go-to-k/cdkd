@@ -153,8 +153,13 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   }
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    this.createPreflight(logicalId, resourceType, properties);
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
   }
 
   /**
@@ -164,7 +169,8 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    _context?: CreateContext
   ): CreateMicrovmImageRequest {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tagList = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
@@ -205,7 +211,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating MicroVM image ${logicalId}`);
-    const input = this.createPreflight(logicalId, resourceType, properties);
+    const input = this.createPreflight(logicalId, resourceType, properties, context);
 
     let createdArn: string | undefined;
     try {

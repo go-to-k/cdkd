@@ -630,7 +630,14 @@ is synchronous. The SDK wire harness enforces it for every cased provider
 (`refuseCreateMismatch` in `tests/unit/provisioning/sdk-wire-harness.ts`,
 go-to-k/cdkd#7627): each create probe that throws before its first call must
 throw the same message from `refuseCreate`, and `refuseCreate` must throw
-nothing else.
+nothing else, once with the replacement's context and once with
+`replayingState` (the rollback reversal's), so `refuseCreate` passes its
+`context` on. Every arm calls it through `refuseCreateBeforeDelete`
+(`src/provisioning/refuse-create.ts`), which mutes its log lines: `create()`
+prints them. The fence sees AWS calls only, and its probes reach a value of
+the right kind outside its range only when a bag carries one, so keep the
+pre-flight free of any other side effect (no cache, token or
+`reportCreatedResource`) and give a range refusal a driver case.
 
 If a property is merely *unimplemented* rather than undeployable, this is the
 wrong mechanism — move it to `unhandledByDesign`, which converts the silent

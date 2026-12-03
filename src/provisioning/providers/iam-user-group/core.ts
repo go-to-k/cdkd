@@ -84,7 +84,8 @@ export function refuseCreate(
   this: IAMUserGroupProvider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): void {
   if (resourceType === 'AWS::IAM::User') userCreatePreflight(logicalId, resourceType, properties);
   if (resourceType === 'AWS::IAM::UserToGroupAddition') {

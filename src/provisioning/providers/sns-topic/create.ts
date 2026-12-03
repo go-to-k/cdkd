@@ -28,7 +28,8 @@ import { buildDeliveryStatusAttributeMap } from './shared.js';
 export function createPreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { desiredTags: CfnTagEntry[] } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
@@ -63,7 +64,7 @@ export async function create(
   const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));
   this.logger.debug(`Creating SNS topic ${logicalId}`);
-  const { desiredTags } = createPreflight(logicalId, resourceType, properties);
+  const { desiredTags } = createPreflight(logicalId, resourceType, properties, context);
 
   const topicName =
     (properties['TopicName'] as string | undefined) ||

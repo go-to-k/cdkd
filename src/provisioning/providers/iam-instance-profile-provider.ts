@@ -149,15 +149,21 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
   }
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    this.createPreflight(logicalId, resourceType, properties);
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
   }
 
   /** Every check `create()` makes on the bag before any AWS call: the role names it attaches. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    _context?: CreateContext
   ): string[] | undefined {
     // Read before any call (go-to-k/cdkd#3906): a string `Roles` was skipped
     // here but walked by character in `update()`, and a rollback's
@@ -202,7 +208,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     const { value: v } = log;
     log.debug(`Creating IAM instance profile ${logicalId}`);
     const path = (properties['Path'] as string | undefined) || '/';
-    const roles = this.createPreflight(logicalId, resourceType, properties);
+    const roles = this.createPreflight(logicalId, resourceType, properties, context);
     // go-to-k/cdkd#6722: each in-stack role is compared before the profile
     // is created; another holder of a role's name refuses with nothing created.
     try {

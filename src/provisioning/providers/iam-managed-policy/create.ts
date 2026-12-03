@@ -32,7 +32,8 @@ export function createPreflight(
   this: IAMManagedPolicyProvider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): {
   tags: CfnTagEntry[];
   policyDocument: unknown;
@@ -77,7 +78,8 @@ export async function create(
     this,
     logicalId,
     resourceType,
-    properties
+    properties,
+    context
   );
   // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
   // shape), and every bag-derived value masked RAW as well. The ARN is

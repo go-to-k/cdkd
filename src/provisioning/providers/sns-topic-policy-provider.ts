@@ -109,7 +109,12 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
   ]);
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): void {
     this.requiredProperties(logicalId, resourceType, properties);
   }
 

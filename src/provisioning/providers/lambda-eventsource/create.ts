@@ -43,7 +43,8 @@ export function createPreflight(
   this: LambdaEventSourceMappingProvider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; functionName: string } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call. The CFn
   // schema makes a tag's Value optional (nestedRequired.Tags is ["Key"]);
@@ -90,7 +91,8 @@ export async function create(
     this,
     logicalId,
     resourceType,
-    properties
+    properties,
+    context
   );
 
   // The mapping's UUID once CreateEventSourceMapping returned it: a failure

@@ -29,7 +29,8 @@ export function createPreflight(
   this: IAMRoleProvider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { tags: CfnTagEntry[]; assumeRolePolicyDocument: unknown } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
@@ -58,7 +59,8 @@ export async function create(
     this,
     logicalId,
     resourceType,
-    properties
+    properties,
+    context
   );
   // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
   // shape), and every bag-derived value masked RAW as well -- the name, the

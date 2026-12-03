@@ -44,7 +44,8 @@ export function createPreflight(
   this: IAMPolicyProvider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): {
   policyDocument: unknown;
   roles: string[] | undefined;
@@ -110,7 +111,8 @@ export async function create(
     this,
     logicalId,
     resourceType,
-    properties
+    properties,
+    context
   );
 
   // Serialize policy document
