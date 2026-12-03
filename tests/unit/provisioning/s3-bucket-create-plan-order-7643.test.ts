@@ -4,7 +4,9 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
  * go-to-k/cdkd#7643: the ORDER guarantees around `parseCreatePlan`.
  *
  * - `create()` sends what its pre-flight parsed, so a state replay's downgrade
- *   warns ONCE (a send side that re-parsed would warn a second time).
+ *   warns ONCE (a send side that re-parsed would warn a second time), and only
+ *   after `CreateBucket` succeeds: a replay whose `CreateBucket` fails warns
+ *   about no bucket.
  * - The configuration stage (versioning / ownership / encryption) is parsed
  *   before the sub-configuration stage, so with both malformed the
  *   configuration refusal is the one reported, as the old create reached it
@@ -200,6 +202,66 @@ describe('create() sends its pre-flight plan (go-to-k/cdkd#7643)', () => {
       expect(warnsMatching(c.warns)).toBe(1);
     }
   );
+});
+
+describe("a replayed create's downgrade warnings wait for CreateBucket (go-to-k/cdkd#7643)", () => {
+  const replay = (c: ReplayCase): Promise<unknown> =>
+    provider.create(
+      LOGICAL_ID,
+      RESOURCE_TYPE,
+      { BucketName: 'bucket-7643', ...structuredClone(c.bag) },
+      { replayingState: true }
+    );
+
+  it.each(REPLAY_CASES)(
+    '$family: a CreateBucket that fails leaves no warning about the bucket',
+    async (c) => {
+      mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+        if (command.constructor.name === 'CreateBucketCommand') {
+          throw Object.assign(new Error('The specified bucket is not valid.'), {
+            name: 'InvalidBucketName',
+          });
+        }
+        return {};
+      });
+      expect(await messageOf(() => replay(c))).toBeDefined();
+      expect(sentNames()).toContain('CreateBucketCommand');
+      expect(warnsMatching(c.warns)).toBe(0);
+    }
+  );
+
+  it.each(REPLAY_CASES)(
+    '$family: a CreateBucket that succeeds is followed by the warning, once',
+    async (c) => {
+      await replay(c);
+      const createIndex = sentNames().indexOf('CreateBucketCommand');
+      expect(createIndex).toBeGreaterThanOrEqual(0);
+      const createOrder = mockSend.mock.invocationCallOrder[createIndex]!;
+      const warnOrders = childLogger.warn.mock.calls.flatMap(([message], index) =>
+        c.warns.test(String(message)) ? [childLogger.warn.mock.invocationCallOrder[index]!] : []
+      );
+      expect(warnOrders).toHaveLength(1);
+      expect(warnOrders[0]).toBeGreaterThan(createOrder);
+    }
+  );
+
+  it('the warnings print in parse order', async () => {
+    await provider.create(
+      LOGICAL_ID,
+      RESOURCE_TYPE,
+      {
+        BucketName: 'bucket-7643',
+        VersioningConfiguration: { Status: 5 },
+        MetricsConfigurations: [{ Id: 'm', TagFilters: 'x' }],
+      },
+      { replayingState: true }
+    );
+    const messages = childLogger.warn.mock.calls.map(([message]) => String(message));
+    const versioning = messages.findIndex((m) => /VersioningConfiguration\.Status/.test(m));
+    const metrics = messages.findIndex((m) => /MetricsConfigurations\[\]\.TagFilters/.test(m));
+    expect(versioning).toBeGreaterThanOrEqual(0);
+    expect(metrics).toBeGreaterThan(versioning);
+  });
 });
 
 describe('the configuration stage is parsed before the sub-configuration stage (go-to-k/cdkd#7643)', () => {

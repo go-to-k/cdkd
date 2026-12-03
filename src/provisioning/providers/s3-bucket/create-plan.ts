@@ -1,4 +1,4 @@
-import { configStringRefusal, readConfigString, replayWarn } from '../../config-shape.js';
+import { configStringRefusal, readConfigString } from '../../config-shape.js';
 import type { CreateContext } from '../../../types/resource.js';
 import type { S3BucketProvider } from '../s3-bucket-provider.js';
 import type { ParsedConfigItem } from './shared.js';
@@ -52,6 +52,14 @@ export interface SubConfigPlan {
 export interface CreatePlan {
   configuration: ConfigurationPlan;
   subConfigs: SubConfigPlan;
+  /**
+   * A state replay's downgrade warnings, in parse order, NOT yet printed:
+   * `create()` prints each once through its (masking) logger right after
+   * `CreateBucket` succeeds, where the old post-`CreateBucket` appliers
+   * printed them, so a replay whose `CreateBucket` fails warns about no
+   * bucket. `refuseCreate` never prints them. Empty off the replay path.
+   */
+  deferredWarnings: string[];
 }
 
 /** A non-empty item array, or `undefined`: the gate each per-item applier takes. */
@@ -68,7 +76,8 @@ function declaredItems(value: unknown): Array<Record<string, unknown>> | undefin
  * on a destroy-then-create replacement, the old one deleted. The members are
  * parsed in the order `create()` used to reach them after `CreateBucket`, each
  * refusal wrapped as that `create()` wrapped it, and a state replay's
- * downgrades warn here once, before any call.
+ * downgrades are collected into `deferredWarnings` for `create()` to print once
+ * after `CreateBucket`.
  */
 export function parseCreatePlan(
   this: S3BucketProvider,
@@ -82,12 +91,20 @@ export function parseCreatePlan(
   // revives the OLD resource by calling
   // `create(..., previousState.properties, REPLAYING_STATE_CREATE_CONTEXT)`,
   // and a state record written by a pre-fix binary must stay restorable
-  // (issues #1463 / #1605), so the replay downgrades warn and skip.
-  const replayOnUnusable = replayWarn(this.logger, context).onUnusable;
+  // (issues #1463 / #1605), so the replay downgrades warn and skip. The
+  // warnings wait for `CreateBucket` (see `CreatePlan.deferredWarnings`).
+  const deferredWarnings: string[] = [];
+  const replayOnUnusable =
+    context?.replayingState === true
+      ? (message: string): void => {
+          deferredWarnings.push(message);
+        }
+      : undefined;
   try {
     return {
       configuration: parseConfiguration(properties, false, replayOnUnusable),
       subConfigs: parseSubConfigsForCreate.call(this, properties, replayOnUnusable),
+      deferredWarnings,
     };
   } catch (error) {
     throw this.wrapOperationError('create', logicalId, resourceType, undefined, error);

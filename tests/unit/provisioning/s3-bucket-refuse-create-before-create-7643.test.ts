@@ -237,8 +237,13 @@ describe('S3 bucket sub-configuration refusals run before CreateBucket (go-to-k/
     (c) => {
       expect(refuseCreateMessage(provider, bagOf(c), true)).toBeUndefined();
       expect(mockSend).not.toHaveBeenCalled();
-      // The downgrade is announced, not silent.
-      expect(childLogger.warn).toHaveBeenCalled();
+      // The downgrade is held for create() to announce after CreateBucket
+      // (s3-bucket-create-plan-order-7643.test.ts), never printed here.
+      const { plan } = provider.refuseCreate(LOGICAL_ID, RESOURCE_TYPE, bagOf(c), {
+        replayingState: true,
+      });
+      expect(plan.deferredWarnings.length).toBeGreaterThan(0);
+      expect(childLogger.warn).not.toHaveBeenCalled();
     }
   );
 

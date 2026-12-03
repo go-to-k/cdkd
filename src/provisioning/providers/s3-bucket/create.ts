@@ -727,6 +727,10 @@ export async function create(
       }
     }
 
+    // go-to-k/cdkd#7643: the bucket exists now, so a state replay's
+    // downgrade warnings the pre-flight collected print here, once, in order.
+    for (const message of plan.deferredWarnings) this.logger.warn(message);
+
     // Apply additional configuration in an inner try so a wiring
     // failure can be self-healed by issuing a best-effort `DeleteBucket`
     // cleanup. Without this, a sub-config failure leaves an orphan
@@ -772,7 +776,6 @@ export async function create(
         this,
         bucketName,
         properties,
-        context,
         plan.subConfigs
       )) {
         effectiveOverrides.set(key, value);

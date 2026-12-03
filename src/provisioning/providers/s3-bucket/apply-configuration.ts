@@ -133,8 +133,9 @@ export async function applyConfiguration(
   const overrides = new Map<string, unknown>();
   // Issue #1605: this method is reached by the reverse-replacement create as
   // well as the template one, and its versioning read is a refusal. Its
-  // sibling `applyAllSubConfigsForCreate` already took the context for
-  // exactly this reason (#1463); this one did not, so a state record
+  // sibling `applyAllSubConfigsForCreate` took the context for exactly this
+  // reason (#1463; both now take `create()`'s pre-flight plan, go-to-k/cdkd#7643);
+  // this one did not, so a state record
   // carrying a malformed `VersioningConfiguration` made the old bucket
   // unrestorable.
   const plan =

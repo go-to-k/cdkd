@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return */
-import type { CreateContext } from '../../../types/resource.js';
 import { type MaskedLogSinks, maskDeep, maskerOrIdentity } from '../../masked-retry-logger.js';
 import {
   type ParsedConfigItem,
@@ -9,11 +8,11 @@ import {
 } from './shared.js';
 import { S3BucketProvider } from '../s3-bucket-provider.js';
 import { S3Client } from '@aws-sdk/client-s3';
-import { configStringRefusal, replayWarn } from '../../config-shape.js';
+import { configStringRefusal } from '../../config-shape.js';
 import { displaySafe } from '../../../utils/display-safe.js';
 import { effectiveLifecycleConfiguration } from './lifecycle-fold.js';
 import { effectiveNotificationConfiguration } from './effective-items.js';
-import { type SubConfigPlan, parseSubConfigsForCreate } from './create-plan.js';
+import type { SubConfigPlan } from './create-plan.js';
 import {
   putAnalyticsConfigurations,
   putMetricsConfigurations,
@@ -596,14 +595,10 @@ export async function applyAllSubConfigsForCreate(
   this: S3BucketProvider,
   bucketName: string,
   properties: Record<string, unknown>,
-  context?: CreateContext,
   // `create()`'s pre-flight parse (go-to-k/cdkd#7643), which ran every
-  // refusal and replay downgrade below before `CreateBucket`.
-  plan: SubConfigPlan = parseSubConfigsForCreate.call(
-    this,
-    properties,
-    replayWarn(this.logger, context).onUnusable
-  )
+  // refusal and replay downgrade below before `CreateBucket`. Required: a
+  // re-parse here would print the replay warnings a second time.
+  plan: SubConfigPlan
 ): Promise<Map<string, unknown>> {
   const overrides = new Map<string, unknown>();
   /**
