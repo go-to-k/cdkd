@@ -471,6 +471,8 @@ the hunt's cd + relative path|names|cd @R@ && .claude/skills/hunt-bugs/bughunt-t
 cd + absolute path|names|cd @R@ && R=r1 && @R@/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
 cd + $-expanded names|unreadable|cd @R@ && R=r1 && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughunt${R}A CdkdBughunt${R}B
 absolute path, no cd|names|bash @R@/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
+quoted cd path|names|cd "@R@" && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
+cd -- path|names|cd -- @R@ && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
 CASES
   # The cd target outranks a cwd in ANOTHER repo (here the decoy).
   rm -rf "$decoy/.markgate-bughunt-sessions.d"

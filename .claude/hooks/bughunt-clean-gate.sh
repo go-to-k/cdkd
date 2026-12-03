@@ -129,7 +129,8 @@ _bh_ere='(bash[[:space:]]+)?([^[:space:]]*/)?bughunt-track\.sh[[:space:]]+add([[
 # script path resolved against it; the payload cwd; this hook's own repo.
 #
 # _bh_cwds prints "<cwd>TAB<segment>" for every segment naming the tracker;
-# <cwd> is "?" after a `cd` this parse cannot read ($-expanded, quoted, ...).
+# <cwd> is "?" after a `cd` this parse cannot read ($-expanded, a quoted path
+# with spaces, ...). Known miscount: a `case` arm's `x)` closes a `( )` early.
 _bh_cwds() { # _bh_cwds <stripped command> <start cwd>
   printf '%s\n' "$1" | awk -v start="$2" -v home="${HOME:-}" -v ph="$CMD_MATCH_PLACEHOLDER" '
     function flush(term,   s, n, a, t) {
@@ -139,6 +140,7 @@ _bh_cwds() { # _bh_cwds <stripped command> <start cwd>
       if (s ~ /^cd([ \t]|$)/) {
         if (term == "&" || term == "|") return   # a background job or pipe stage is a child
         n = split(s, a, /[ \t]+/); t = a[2]
+        if (t == "--") { n--; t = a[3] }
         if (n < 2) cwd[d] = (home != "" ? home : "?")
         else if (t ~ /[$`*?{[]/ || t ~ /^-/ || index(t, ph)) cwd[d] = "?"
         else if (t ~ /^~\//) cwd[d] = (home != "" ? home substr(t, 2) : "?")
@@ -204,7 +206,12 @@ _bh_record() { # _bh_record <cwd or ?> <add segment>: record one add's stacks
 if [ -n "$session_id" ] && cmd_matches_verb "$cmd" "$_bh_ere"; then
   # Quoted spans and heredoc bodies are neutralised to the matcher's
   # placeholder byte first, so a separator inside one splits nothing.
-  _bh_lines="$(_bh_cwds "$(strip_noncommand_spans "$cmd")" "$hook_cwd")"
+  # A quoted `cd` path holding nothing special is unquoted first: the
+  # stripper would turn it into one unreadable placeholder byte.
+  _bh_unq="$(printf '%s\n' "$cmd" | sed -E \
+    -e "s/(^|[;&|({[:space:]])cd([[:space:]]+--)?[[:space:]]+\"([^\"\$\`\\\\[:space:]]+)\"/\\1cd\\2 \\3/g" \
+    -e "s/(^|[;&|({[:space:]])cd([[:space:]]+--)?[[:space:]]+'([^'[:space:]]+)'/\\1cd\\2 \\3/g")"
+  _bh_lines="$(_bh_cwds "$(strip_noncommand_spans "$_bh_unq")" "$hook_cwd")"
   _bh_tab="$(printf '\t')"
   while IFS="$_bh_tab" read -r _bh_cwd _bh_seg; do
     printf '%s\n' "$_bh_seg" | grep -qE "$_bh_ere" || continue
