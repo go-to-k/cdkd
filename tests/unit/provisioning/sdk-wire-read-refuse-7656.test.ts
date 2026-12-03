@@ -63,6 +63,8 @@ interface ArmCase {
   bag: Bag;
   /** Answers the read with a holder this stack does not own. */
   arm: () => void;
+  /** The same read, plus the answers a create that goes ahead needs. */
+  armCreate?: () => void;
   /** A write a misbehaving hook would send. */
   write: () => Promise<unknown>;
   says: RegExp;
@@ -82,6 +84,15 @@ const CASES: ArmCase[] = [
     arm: () =>
       setOutputOverrides({
         DescribeListenersCommand: () => ({
+          Listeners: [{ Port: 80, ListenerArn: 'arn:listener/foreign' }],
+        }),
+      }),
+    armCreate: () =>
+      setOutputOverrides({
+        DescribeListenersCommand: () => ({
+          Listeners: [{ Port: 80, ListenerArn: 'arn:listener/foreign' }],
+        }),
+        CreateListenerCommand: () => ({
           Listeners: [{ Port: 80, ListenerArn: 'arn:listener/foreign' }],
         }),
       }),
@@ -223,13 +234,13 @@ describe('the wire fence sees a foreign holder create() refuses after a read (#7
       const created = (context: CreateContext | undefined) =>
         withStackRecords(journalHolds(c), () =>
           record(() => {
-            c.arm();
+            (c.armCreate ?? c.arm)();
             return c.provider().create('L', c.resourceType, structuredClone(c.bag), context);
           })
         );
       // The premise: create() takes the replayed write as its own on a replay.
       const createReplay = await created({ replayingState: true });
-      expect((createReplay as { message?: string }).message ?? '').not.toMatch(c.says);
+      expect(createReplay).toMatchObject({ threw: false });
       expect(await hooked({ replayingState: true })).toEqual({ threw: false, wire: '' });
       const template = await hooked(undefined);
       expect(template).toMatchObject({ threw: true });
