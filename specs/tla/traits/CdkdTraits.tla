@@ -40,14 +40,15 @@
                                                                 DestroyDelBudget
      replace  a destroy-then-create replacement of P.  Every arm runs the
               same order: the replacement create's pre-flight
-              (refuseCreateBeforeDelete, refuse-create.ts:13), the delete of
+              (refuseCreateBeforeDelete, refuse-create.ts:13, in the create's
+              resolved-secret scope), the delete of
               the copy the record holds, the create.  Arm (per run):
-              deploy  delete-first.ts (pre :129, delete :154, create :297),
+              deploy  delete-first.ts (pre :132, delete :158, create :301),
                       the update-not-supported fallback
-                      (update-in-place/replace-fallback.ts pre :375,
-                      delete :412, create :562) and
+                      (update-in-place/replace-fallback.ts pre :378,
+                      delete :416, create :566) and
                       `--recreate-via-*` (update-replace/recreate.ts
-                      pre :92, delete :137, create :312): old delete one
+                      pre :95, delete :141, create :316): old delete one
                       call                                  DelFirstOldBudget
                       re-create retried                     DelFirstNewBudget
                       the record keeps P until the create records the new
