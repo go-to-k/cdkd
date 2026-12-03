@@ -662,13 +662,14 @@ describe('LogsLogGroupProvider RetentionInDays coercion (#2521)', () => {
         // them swappable, and a collapse to one string, with nothing red.
         expect((err as Error).message).toMatch(arm(value));
         expect(sent(PutRetentionPolicyCommand)).toBeUndefined();
-        // The refusal fires INSIDE the post-create try, so the log group it
-        // just created must be retired rather than orphaned -- an orphan
-        // fails the NEXT deploy with an already-exists cdkd never recorded.
+        // The refusal fires in the pre-flight, BEFORE CreateLogGroup
+        // (go-to-k/cdkd#7627): nothing is created, so nothing is cleaned up,
+        // and a destroy-then-create replacement refuses before its delete.
         expect(
-          sent(DeleteLogGroupCommand),
-          `RetentionInDays: ${JSON.stringify(value)}: the partially-created log group was not cleaned up`
-        ).toBeDefined();
+          sent(CreateLogGroupCommand),
+          `RetentionInDays: ${JSON.stringify(value)}: a log group was created before the refusal`
+        ).toBeUndefined();
+        expect(sent(DeleteLogGroupCommand)).toBeUndefined();
       }
     });
 
@@ -678,8 +679,8 @@ describe('LogsLogGroupProvider RetentionInDays coercion (#2521)', () => {
       // by type, and `update-stack` rejects `null` outright. Skipping them
       // deployed a log group with no retention on a template CloudFormation
       // refuses — the silent-drop shape this whole family exists to close.
-      // Each lands in its own arm, and the create is retired like every other
-      // refusal here.
+      // Each lands in its own arm, refused before anything is created, like every
+      // other refusal here.
       for (const value of [0, '0', false, null]) {
         vi.clearAllMocks();
         mockSend.mockResolvedValue({});
@@ -692,8 +693,30 @@ describe('LogsLogGroupProvider RetentionInDays coercion (#2521)', () => {
         expect((err as Error).message).toMatch(REFUSAL_PREFIX);
         expect((err as Error).message).toMatch(arm(value));
         expect(sent(PutRetentionPolicyCommand)).toBeUndefined();
-        expect(sent(DeleteLogGroupCommand)).toBeDefined();
+        expect(sent(CreateLogGroupCommand)).toBeUndefined();
+        expect(sent(DeleteLogGroupCommand)).toBeUndefined();
       }
+    });
+
+    it('refuseCreate throws the byte-identical wrapped refusal, and honours a replay (go-to-k/cdkd#7627)', async () => {
+      for (const value of ['abc', 0, -1, '0x1e', null]) {
+        vi.clearAllMocks();
+        const props = { LogGroupName: PHYSICAL_ID, RetentionInDays: value };
+        const fromCreate = await provider.create('Lg', RESOURCE_TYPE, props).catch((e: Error) => e);
+        let fromRefuse: unknown;
+        try {
+          provider.refuseCreate('Lg', RESOURCE_TYPE, props);
+        } catch (e) {
+          fromRefuse = e;
+        }
+        expect(fromRefuse, JSON.stringify(value)).toBeInstanceOf(Error);
+        expect((fromRefuse as Error).message).toBe((fromCreate as Error).message);
+        expect((fromRefuse as Error).message).toMatch(/^Failed to create log group Lg: /);
+        expect(() =>
+          provider.refuseCreate('Lg', RESOURCE_TYPE, props, { replayingState: true })
+        ).not.toThrow();
+      }
+      expect(mockSend).not.toHaveBeenCalledWith(expect.any(CreateLogGroupCommand));
     });
 
     it('DOWNGRADES a refusal to a warn-and-skip on a state-record replay (rollback)', async () => {

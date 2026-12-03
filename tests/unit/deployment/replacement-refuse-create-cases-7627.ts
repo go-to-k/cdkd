@@ -166,6 +166,20 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     says: TAGS_SAY,
   },
   {
+    resourceType: 'AWS::SNS::Topic',
+    provider: () => new SNSTopicProvider(),
+    why: 'an unsupported DeliveryStatusLogging Protocol',
+    refused: { DeliveryStatusLogging: [{ Protocol: 'kinesis' }] },
+    says: /Failed to create SNS topic Res: .*kinesis/,
+  },
+  {
+    resourceType: 'AWS::SNS::Topic',
+    provider: () => new SNSTopicProvider(),
+    why: 'an inline Subscription entry without an Endpoint',
+    refused: { Subscription: [{ Protocol: 'sqs' }] },
+    says: /inline Subscription entry requires string Protocol and Endpoint/,
+  },
+  {
     resourceType: 'AWS::SNS::Subscription',
     provider: () => new SNSSubscriptionProvider(),
     why: 'no TopicArn',
@@ -507,6 +521,13 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     why: 'malformed Tags',
     refused: { Tags: BAD_TAGS },
     says: TAGS_SAY,
+  },
+  {
+    resourceType: 'AWS::Logs::LogGroup',
+    provider: () => new LogsLogGroupProvider(),
+    why: 'a zero RetentionInDays',
+    refused: { RetentionInDays: 0 },
+    says: /Failed to create log group Res: .*RetentionInDays must be a positive/,
   },
   {
     resourceType: 'AWS::Logs::Delivery',

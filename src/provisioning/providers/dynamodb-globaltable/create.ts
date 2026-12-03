@@ -21,7 +21,7 @@ import type { ResourceCreateResult, CreateContext, SecretMasker } from '../../..
 import {
   localReplicaEntry,
   readReplicationMode,
-  replicaSettingsRefusal,
+  replicaPolicyOnCreateRefusal,
   extractLocalDeletionProtection,
   readReplicaKmsMasterKeyId,
   toSdkTableSseSpecification,
@@ -45,7 +45,7 @@ import {
 } from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { createPhaseCommit } from './create-commit.js';
-import { createPreflight } from './create-preflight.js';
+import { createPreflight, wrapReplicaSettingsError } from './create-preflight.js';
 import type { VectorIndex } from '@aws-sdk/client-dynamodb';
 import type { CfnTagEntry } from '../../tag-list.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -514,20 +514,13 @@ export async function create(
   // managed key).
   // An `SSEEnabled` that is not a boolean was refused by `createPreflight`
   // (a replay warned there and takes the fallback below).
-  // go-to-k/cdkd#5365: the per-replica settings the wiring below sends, read
-  // by the write plan's own readers, refused before anything is created. A
-  // replay of a state record (which the user cannot edit) skips an
-  // unreadable block with a warning instead, and tries a policy anyway.
-  const replicaSettingRefusal = replicaSettingsRefusal(properties, undefined, currentRegion);
-  if (replicaSettingRefusal !== undefined && !replayWarn(log, context).onUnusable) {
-    throw new ProvisioningError(
-      log.mask(
-        `AWS::DynamoDB::GlobalTable ${logicalId}: ${replicaSettingRefusal}. Nothing was ` +
-          `created; fix the template value`
-      ),
-      resourceType,
-      logicalId
-    );
+  // go-to-k/cdkd#5365: the per-replica settings blocks were refused by
+  // `createPreflight`; the region half is a replica `ResourcePolicy` on a
+  // create with a cross-region replica. A replay of a state record (which the
+  // user cannot edit) tries the policy anyway.
+  const replicaPolicyRefusal = replicaPolicyOnCreateRefusal(properties, undefined, currentRegion);
+  if (replicaPolicyRefusal !== undefined && !replayWarn(log, context).onUnusable) {
+    throw wrapReplicaSettingsError(log.mask, logicalId, resourceType, replicaPolicyRefusal);
   }
   if (properties['SSESpecification']) {
     createParams.SSESpecification = toSdkTableSseSpecification(

@@ -6,59 +6,12 @@
  */
 /**
  * `AWS::DynamoDB::GlobalTable` probes whose refusal `create()` makes only
- * after `await client.config.region()` (the GSI translation, SSE, the replica
- * settings): a synchronous `refuseCreate` cannot read the region, so these
+ * after `await client.config.region()`: the cross-region create's
+ * ResourcePolicy refusal, which compares a replica's region with the client's. A synchronous `refuseCreate` cannot read the region, so these
  * still refuse after the delete until the async pre-flight hook of
  * go-to-k/cdkd#7632 lands. `<bag> <probe label>`.
  */
-const GLOBAL_TABLE_AFTER_REGION_READ = [
-  'provisioned create-malformed:GlobalSecondaryIndexes',
-  'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification',
-  'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification.Enabled',
-  'provisioned create-malformed:Replicas.0.GlobalSecondaryIndexes.0.ContributorInsightsSpecification.Mode',
-  'provisioned create-malformed:Replicas.0.ContributorInsightsSpecification',
-  'provisioned create-malformed:Replicas.0.ContributorInsightsSpecification.Enabled',
-  'provisioned create-malformed:Replicas.0.ContributorInsightsSpecification.Mode',
-  'provisioned create-malformed:Replicas.0.PointInTimeRecoverySpecification',
-  'provisioned create-malformed:Replicas.0.PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled',
-  'provisioned create-malformed:Replicas.0.PointInTimeRecoverySpecification.RecoveryPeriodInDays',
-  'provisioned create-malformed:Replicas.0.KinesisStreamSpecification',
-  'provisioned create-malformed:Replicas.0.KinesisStreamSpecification.StreamArn',
-  'provisioned create:Replicas.0.KinesisStreamSpecification.StreamArn',
-  'provisioned create-malformed:Replicas.0.KinesisStreamSpecification.ApproximateCreationDateTimePrecision',
-  'on-demand create-malformed:GlobalSecondaryIndexes',
-  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification',
-  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags',
-  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.0',
-  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.0.Key',
-  'on-demand create:Replicas.0.ReplicaStreamSpecification.Tags.0.Key',
-  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.0.Value',
-  'on-demand create:Replicas.0.ReplicaStreamSpecification.Tags.0.Value',
-  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.1',
-  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.1.Key',
-  'on-demand create:Replicas.0.ReplicaStreamSpecification.Tags.1.Key',
-  'on-demand create-malformed:Replicas.0.ReplicaStreamSpecification.Tags.1.Value',
-  'on-demand create:Replicas.0.ReplicaStreamSpecification.Tags.1.Value',
-  'single-region create-vary:Replicas.0.Region',
-  'single-region create-malformed:Replicas.0.ResourcePolicy',
-  'single-region create:Replicas.0.ResourcePolicy.PolicyDocument',
-  'single-region create-malformed:Replicas.0.ReplicaStreamSpecification',
-  'single-region create-malformed:Replicas.0.ReplicaStreamSpecification.ResourcePolicy',
-  'single-region create:Replicas.0.ReplicaStreamSpecification.ResourcePolicy.PolicyDocument',
-  'single-region create-malformed:Replicas.0.GlobalTableSettingsReplicationMode',
-  'table-level create:Replicas',
-  'table-level create-malformed:Replicas.0',
-  'table-level create:Replicas.0',
-  'table-level create-malformed:Replicas.0.GlobalTableSettingsReplicationMode',
-  'table-level create:Replicas.0.GlobalTableSettingsReplicationMode',
-  'table-level create-vary:Replicas.0.GlobalTableSettingsReplicationMode',
-  'table-level provisioned create:Replicas',
-  'table-level provisioned create-malformed:Replicas.0',
-  'table-level provisioned create:Replicas.0',
-  'table-level provisioned create-malformed:Replicas.0.GlobalTableSettingsReplicationMode',
-  'table-level provisioned create:Replicas.0.GlobalTableSettingsReplicationMode',
-  'table-level provisioned create-vary:Replicas.0.GlobalTableSettingsReplicationMode',
-];
+const GLOBAL_TABLE_AFTER_REGION_READ = ['single-region create-vary:Replicas.0.Region'];
 
 export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
   ...Object.fromEntries(

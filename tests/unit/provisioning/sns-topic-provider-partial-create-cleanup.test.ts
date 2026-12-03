@@ -331,13 +331,12 @@ describe('SNSTopicProvider partial-create cleanup (Issue #376)', () => {
     expect(mockSend.mock.calls[0][0].constructor.name).toBe('CreateTopicCommand');
   });
 
-  it('issues DeleteTopicCommand when DeliveryStatusLogging Protocol normalization throws synchronously (inner-catch handles non-mockSend throws)', async () => {
-    // normalizeDeliveryStatusProtocolOrThrow rejects unknown protocols
-    // BEFORE the SetTopicAttributesCommand fires. The throw is
-    // synchronous (not a mockSend rejection). Verifies the inner try
-    // catches both AWS-side rejection AND in-process throws.
-    mockSend.mockResolvedValueOnce({ TopicArn: TOPIC_ARN }); // CreateTopicCommand
-    mockSend.mockResolvedValueOnce({}); // DeleteTopicCommand cleanup
+  it('refuses an unknown DeliveryStatusLogging Protocol before CreateTopic, so nothing is left to clean up (go-to-k/cdkd#7627)', async () => {
+    // normalizeDeliveryStatusProtocolOrThrow rejects unknown protocols in
+    // the pre-flight, so a destroy-then-create replacement refuses before
+    // its delete and a plain create makes no call at all. The refusal keeps
+    // the wrap the post-create path gave it.
+    mockSend.mockResolvedValue({ TopicArn: TOPIC_ARN });
 
     await expect(
       provider.create('MyTopic', RESOURCE_TYPE, {
@@ -351,9 +350,33 @@ describe('SNSTopicProvider partial-create cleanup (Issue #376)', () => {
       })
     ).rejects.toThrow('Failed to create SNS topic');
 
-    const names = mockSend.mock.calls.map((c) => c[0].constructor.name);
-    expect(names).toEqual(['CreateTopicCommand', 'DeleteTopicCommand']);
-    expect(mockSend.mock.calls[1][0].input).toEqual({ TopicArn: TOPIC_ARN });
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('refuseCreate throws the byte-identical wrapped refusal for DeliveryStatusLogging and inline Subscription (go-to-k/cdkd#7627)', async () => {
+    for (const props of [
+      { TopicName: 'MyTopic', DeliveryStatusLogging: [{ Protocol: 'no-such-protocol' }] },
+      { TopicName: 'MyTopic', DeliveryStatusLogging: 'enabled' },
+      {
+        TopicName: 'MyTopic',
+        Subscription: [{ Protocol: 'sqs', Endpoint: 'arn:aws:sqs:us-east-1:1:q' }, { Protocol: 'sqs' }],
+      },
+    ]) {
+      mockSend.mockReset();
+      mockSend.mockResolvedValue({ TopicArn: TOPIC_ARN });
+      const fromCreate = await provider.create('MyTopic', RESOURCE_TYPE, props).catch((e: Error) => e);
+      let fromRefuse: unknown;
+      try {
+        provider.refuseCreate('MyTopic', RESOURCE_TYPE, props);
+      } catch (e) {
+        fromRefuse = e;
+      }
+      expect(fromRefuse, JSON.stringify(props)).toBeInstanceOf(Error);
+      expect((fromRefuse as Error).message).toBe((fromCreate as Error).message);
+      expect((fromRefuse as Error).message).toMatch(/^Failed to create SNS topic MyTopic: /);
+      // Refused before CreateTopic, and before the first entry was subscribed.
+      expect(mockSend).not.toHaveBeenCalled();
+    }
   });
 
   it('re-throws the original error even when DeleteTopicCommand cleanup itself fails', async () => {

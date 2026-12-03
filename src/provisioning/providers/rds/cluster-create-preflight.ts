@@ -32,8 +32,9 @@ import { refuseRestoreFromItself } from '../../restore-source-guard.js';
  * destroy-then-create replacement runs it BEFORE deleting the old cluster
  * (`refuseCreate`, go-to-k/cdkd#7627). A state replay
  * (`context.replayingState`) leaves a malformed value out with a warning
- * instead, exactly as the create does. The restore-source guards
- * (`refuseRestoreFromItself`, the source reads) stay in the create.
+ * instead, exactly as the create does. The self-restore check
+ * (`refuseRestoreFromItself`) runs here, last; only the restore-source read,
+ * which calls AWS, stays in the create.
  */
 export function clusterCreatePreflight(
   this: RDSProvider,

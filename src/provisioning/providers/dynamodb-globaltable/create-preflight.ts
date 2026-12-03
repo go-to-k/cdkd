@@ -10,8 +10,33 @@ import {
 } from '../../config-shape.js';
 import type { CreateContext } from '../../../types/resource.js';
 import type { CfnTagEntry } from '../../tag-list.js';
-import { refuseMalformedReplicaTags, disassociationProtectionRefusal } from './replica-shape.js';
+import {
+  refuseMalformedReplicaTags,
+  disassociationProtectionRefusal,
+  replicaSettingsShapeRefusal,
+} from './replica-shape.js';
+import { unusableGlobalSecondaryIndexes } from './gsi.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+
+/**
+ * The refusal `create()` throws for a per-replica settings refusal, from the
+ * pre-flight's region-free half and `create()`'s region half alike.
+ */
+export function wrapReplicaSettingsError(
+  mask: (text: string) => string,
+  logicalId: string,
+  resourceType: string,
+  refusal: string
+): ProvisioningError {
+  return new ProvisioningError(
+    mask(
+      `AWS::DynamoDB::GlobalTable ${logicalId}: ${refusal}. Nothing was ` +
+        `created; fix the template value`
+    ),
+    resourceType,
+    logicalId
+  );
+}
 
 /** What `createPreflight` read off the bag, for `create()` to use. */
 export interface GlobalTableCreatePreflight {
@@ -30,9 +55,10 @@ export interface GlobalTableCreatePreflight {
  * `create()`'s pre-flight: the checks it makes on the bag before it reads
  * the client's region, run before a destroy-then-create replacement's delete
  * too (`refuseCreate`, go-to-k/cdkd#7627), in `create()`'s own order. The
- * `SSESpecification.SSEEnabled` refusal, region-free, runs here too, so it now
- * precedes the GSI translation's. The refusals that need the region (the
- * replica settings, the GSI translation) stay in `create()` after that read:
+ * region-free refusals that follow it in `create()` (the GSI shape, the
+ * `SSEEnabled` read, the per-replica settings blocks) run here too, in order.
+ * What needs the region (a cross-region create's replica `ResourcePolicy`,
+ * the local replica's GSI capacity) stays in `create()` after that read:
  * a synchronous pre-flight cannot read it (go-to-k/cdkd#7632).
  */
 export function createPreflight(
@@ -258,6 +284,26 @@ export function createPreflight(
     stream = { viewType: streamViewType, substituted: streamSpecSubstituted };
   }
 
+  // The `GlobalSecondaryIndexes` shape guard (issue #1544's replay downgrade
+  // stays `create()`'s: on a replay it warns there and creates no indexes).
+  // Converted to a ProvisioningError as `create()`'s GSI translation catch
+  // converts it.
+  if (!replayWarn(log, context).onUnusable) {
+    try {
+      unusableGlobalSecondaryIndexes(properties, undefined, log.mask);
+    } catch (error) {
+      // A cdkd-authored refusal: masked, never stamped (`wrapMaskedAwsError` is
+      // for relayed AWS text only).
+      throw new ProvisioningError(
+        log.mask(describeAwsFailure(error).detail),
+        resourceType,
+        logicalId,
+        undefined,
+        error instanceof Error ? error : undefined
+      );
+    }
+  }
+
   // An `SSEEnabled` that is not a boolean is refused rather than read: the
   // fallback in `create()` would ENABLE encryption for it. A replay of a state
   // record (which the user cannot edit) warns and takes that fallback.
@@ -279,6 +325,14 @@ export function createPreflight(
       );
     }
     onReplay(`${sseEnabledRefusal}. Encryption is enabled, the block's default.`);
+  }
+  // go-to-k/cdkd#5365: the per-replica settings the wiring sends, read by the
+  // write plan's own readers, refused before anything is created; the
+  // region-free half (`replicaSettingsShapeRefusal`). A replay of a state
+  // record (which the user cannot edit) skips an unreadable block instead.
+  const replicaShapeRefusal = replicaSettingsShapeRefusal(properties, undefined);
+  if (replicaShapeRefusal !== undefined && !replayWarn(log, context).onUnusable) {
+    throw wrapReplicaSettingsError(log.mask, logicalId, resourceType, replicaShapeRefusal);
   }
   return {
     desiredReplicaTags,

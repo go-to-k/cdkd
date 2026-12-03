@@ -241,10 +241,8 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 
   it('create() rejects unknown DeliveryStatusLogging Protocol with a clear error', async () => {
-    // CreateTopic must succeed for both invocations so the rejection
-    // surfaces from the per-protocol normalization, not from a missing
-    // ARN. mockResolvedValue (not Once) keeps every CreateTopic call
-    // returning the ARN.
+    // A CreateTopic would succeed, so the rejection can only surface from
+    // the per-protocol normalization, not from a missing ARN.
     mockSend.mockResolvedValue({ TopicArn: STANDARD_TOPIC_ARN });
 
     const provider = new SNSTopicProvider();
@@ -268,9 +266,10 @@ describe('SNSTopicProvider read-update round-trip', () => {
       })
     ).rejects.toThrow(/kinesis/);
 
-    // Sanity: CreateTopic was attempted but no per-protocol Set call ever fired.
+    // Refused by the pre-flight before CreateTopic (go-to-k/cdkd#7627), so
+    // neither CreateTopic nor any per-protocol Set call ever fired.
     const createCalls = mockSend.mock.calls.filter((c) => c[0] instanceof CreateTopicCommand);
-    expect(createCalls.length).toBeGreaterThan(0);
+    expect(createCalls).toHaveLength(0);
     const setAttrCalls = mockSend.mock.calls.filter(
       (c) => c[0] instanceof SetTopicAttributesCommand
     );

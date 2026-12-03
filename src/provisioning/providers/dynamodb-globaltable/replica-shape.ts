@@ -534,6 +534,22 @@ export function replicaSettingsRefusal(
   previousProperties: Record<string, unknown> | undefined,
   currentRegion?: string
 ): string | undefined {
+  return (
+    replicaSettingsShapeRefusal(properties, previousProperties) ??
+    replicaPolicyOnCreateRefusal(properties, previousProperties, currentRegion)
+  );
+}
+
+/**
+ * The region-free half of {@link replicaSettingsRefusal}: the replication
+ * mode, the table-level settings, the capacity removal, and each changed
+ * replica's settings blocks the write plan cannot read. `create()`'s
+ * synchronous pre-flight runs it before the region read (go-to-k/cdkd#7627).
+ */
+export function replicaSettingsShapeRefusal(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown> | undefined
+): string | undefined {
   // go-to-k/cdkd#5489: refused only when the mode or the replica list changed
   // (an unchanged one is not a pending operation).
   const mode = readReplicationMode(properties);
@@ -559,6 +575,23 @@ export function replicaSettingsRefusal(
   // `BillingMode` keeps the mode (go-to-k/cdkd#7538), so it stays PROVISIONED.
   const capacityRemoval = capacityRemovalRefusal(properties, previousProperties);
   if (capacityRemoval !== undefined) return capacityRemoval;
+  for (const { region, replica } of changedReplicas(properties, previousProperties)) {
+    const [refusal] = replicaSettingRefusals(replica);
+    if (refusal !== undefined) return `The ${region} replica: ${refusal}`;
+  }
+  return undefined;
+}
+
+/**
+ * The region half of {@link replicaSettingsRefusal}: a `ResourcePolicy` on a
+ * replica created in the same deploy. On a create, whether that is every
+ * replica's depends on a cross-region replica, which needs the deploy region.
+ */
+export function replicaPolicyOnCreateRefusal(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown> | undefined,
+  currentRegion?: string
+): string | undefined {
   const desired = Array.isArray(properties['Replicas'])
     ? (properties['Replicas'] as unknown[])
     : [];
@@ -568,18 +601,7 @@ export function replicaSettingsRefusal(
       const region = asRecord(entry)?.['Region'];
       return typeof region === 'string' && region !== currentRegion;
     });
-  for (const entry of desired) {
-    const replica = asRecord(entry);
-    const region = replica?.['Region'];
-    if (typeof region !== 'string') continue;
-    const previous =
-      previousProperties === undefined ? undefined : localReplicaEntry(previousProperties, region);
-    const changed =
-      previous === undefined ||
-      REPLICA_SETTING_MEMBERS.some((member) => !deepEqual(replica?.[member], previous[member]));
-    if (!changed) continue;
-    const [refusal] = replicaSettingRefusals(replica);
-    if (refusal !== undefined) return `The ${region} replica: ${refusal}`;
+  for (const { region, replica, previous } of changedReplicas(properties, previousProperties)) {
     const created = previousProperties === undefined ? crossRegionCreate : previous === undefined;
     if (
       created &&
@@ -598,6 +620,37 @@ export function replicaSettingsRefusal(
     }
   }
   return undefined;
+}
+
+/** The replicas whose settings blocks changed, with a string `Region` (a create: every one). */
+function changedReplicas(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown> | undefined
+): Array<{
+  region: string;
+  replica: Record<string, unknown> | undefined;
+  previous: Record<string, unknown> | undefined;
+}> {
+  const desired = Array.isArray(properties['Replicas'])
+    ? (properties['Replicas'] as unknown[])
+    : [];
+  const out: Array<{
+    region: string;
+    replica: Record<string, unknown> | undefined;
+    previous: Record<string, unknown> | undefined;
+  }> = [];
+  for (const entry of desired) {
+    const replica = asRecord(entry);
+    const region = replica?.['Region'];
+    if (typeof region !== 'string') continue;
+    const previous =
+      previousProperties === undefined ? undefined : localReplicaEntry(previousProperties, region);
+    const changed =
+      previous === undefined ||
+      REPLICA_SETTING_MEMBERS.some((member) => !deepEqual(replica?.[member], previous[member]));
+    if (changed) out.push({ region, replica, previous });
+  }
+  return out;
 }
 
 /**

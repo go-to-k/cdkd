@@ -21,6 +21,56 @@ import {
 } from './throughput.js';
 
 /**
+ * The `GlobalSecondaryIndexes` shape guard of {@link toSdkGlobalSecondaryIndexes}:
+ * throws for a present non-array value, or, with `onUnusableIndexes` (the
+ * replay downgrade), reports it and answers `true`. `false`: usable.
+ */
+export function unusableGlobalSecondaryIndexes(
+  properties: Record<string, unknown>,
+  onUnusableIndexes: ((message: string) => void) | undefined,
+  maskSecrets: MaskerFn = (text) => text
+): boolean {
+  // A NON-ARRAY value (an unresolved `Fn::If`, a malformed template) must not
+  // collapse to "no indexes": that would create the table with ZERO GSIs and
+  // report success, which is the very silent-drop class this function exists
+  // to close, one level up. Absent is legitimately empty; present-but-wrong
+  // is an error, and naming it here beats AWS's opaque 400. Matches the
+  // per-ENTRY policy below, which also refuses to swallow a bad entry.
+  //
+  // `onUnusableIndexes` (issue #1544) is the STATE-REPLAY downgrade, wired
+  // from `replayWarn` at the `create()` call site and — since issue #1551 —
+  // from `update()` too: on the rollback executor's reverse-replacement
+  // replay (create) and on a rollback / `drift --revert` replay (update) the
+  // properties are a cdkd state record the user cannot edit, so the refusal
+  // would leave the old table unrestorable / un-rollbackable. This helper
+  // always returns the well-defined EMPTY list on the downgrade — never a
+  // fabricated value — and the CALLER states the consequence in its warning,
+  // because the two differ: on create an empty list means "a table with no
+  // indexes", while on update it would mean "delete every live index", which
+  // is why `update()` suppresses its GSI diff instead of applying the result.
+  // Any call site that leaves the hook undefined keeps the refusal.
+  const shapeDetail = globalSecondaryIndexesShapeDetail(
+    properties['GlobalSecondaryIndexes'],
+    maskSecrets
+  );
+  if (shapeDetail !== undefined) {
+    if (onUnusableIndexes) {
+      onUnusableIndexes(shapeDetail);
+      return true;
+    }
+    // A plain Error on purpose: this is a module-level pure helper with no
+    // logicalId to build a ProvisioningError from. `update()` runs inside a
+    // wrapping catch that converts it; `create()` does NOT, so its call site
+    // converts it explicitly. Both paths therefore surface a ProvisioningError
+    // carrying the resource context.
+    throw new Error(
+      `${shapeDetail} An unresolved intrinsic here would otherwise deploy a table with no indexes.`
+    );
+  }
+  return false;
+}
+
+/**
  * Translate the CFn `AWS::DynamoDB::GlobalTable` `GlobalSecondaryIndexes[]`
  * blob into the SDK's `GlobalSecondaryIndex[]` shape (Issue #1387).
  *
@@ -70,41 +120,11 @@ export function toSdkGlobalSecondaryIndexes(
   // translation masks by construction rather than per author-memory.
   maskSecrets: MaskerFn = (text) => text
 ): GlobalSecondaryIndex[] {
+  // The shape guard, shared with `create()`'s synchronous pre-flight
+  // (go-to-k/cdkd#7627): on the replay downgrade it returns `true` and the
+  // translation is the EMPTY list.
+  if (unusableGlobalSecondaryIndexes(properties, onUnusableIndexes, maskSecrets)) return [];
   const rawIndexes = properties['GlobalSecondaryIndexes'];
-  // A NON-ARRAY value (an unresolved `Fn::If`, a malformed template) must not
-  // collapse to "no indexes": that would create the table with ZERO GSIs and
-  // report success, which is the very silent-drop class this function exists
-  // to close, one level up. Absent is legitimately empty; present-but-wrong
-  // is an error, and naming it here beats AWS's opaque 400. Matches the
-  // per-ENTRY policy below, which also refuses to swallow a bad entry.
-  //
-  // `onUnusableIndexes` (issue #1544) is the STATE-REPLAY downgrade, wired
-  // from `replayWarn` at the `create()` call site and — since issue #1551 —
-  // from `update()` too: on the rollback executor's reverse-replacement
-  // replay (create) and on a rollback / `drift --revert` replay (update) the
-  // properties are a cdkd state record the user cannot edit, so the refusal
-  // would leave the old table unrestorable / un-rollbackable. This helper
-  // always returns the well-defined EMPTY list on the downgrade — never a
-  // fabricated value — and the CALLER states the consequence in its warning,
-  // because the two differ: on create an empty list means "a table with no
-  // indexes", while on update it would mean "delete every live index", which
-  // is why `update()` suppresses its GSI diff instead of applying the result.
-  // Any call site that leaves the hook undefined keeps the refusal.
-  const shapeDetail = globalSecondaryIndexesShapeDetail(rawIndexes, maskSecrets);
-  if (shapeDetail !== undefined) {
-    if (onUnusableIndexes) {
-      onUnusableIndexes(shapeDetail);
-      return [];
-    }
-    // A plain Error on purpose: this is a module-level pure helper with no
-    // logicalId to build a ProvisioningError from. `update()` runs inside a
-    // wrapping catch that converts it; `create()` does NOT, so its call site
-    // converts it explicitly. Both paths therefore surface a ProvisioningError
-    // carrying the resource context.
-    throw new Error(
-      `${shapeDetail} An unresolved intrinsic here would otherwise deploy a table with no indexes.`
-    );
-  }
   const cfnIndexes = (rawIndexes ?? []) as unknown[];
   if (cfnIndexes.length === 0) return [];
 

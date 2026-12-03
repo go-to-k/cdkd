@@ -115,8 +115,9 @@ describe('SNSTopicProvider create() replay tolerance (issue #1551)', () => {
         })
       ).rejects.toThrow(throwPattern);
 
-      // Pre-flight failure of a wiring step still best-effort-deletes the topic.
-      expect(mockSend.mock.calls.some((c) => c[0] instanceof DeleteTopicCommand)).toBe(true);
+      // Refused by the pre-flight, before any call (go-to-k/cdkd#7627): no
+      // topic is created, so none is deleted.
+      expect(mockSend).not.toHaveBeenCalled();
     });
   }
 
