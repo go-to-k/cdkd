@@ -23,6 +23,9 @@ import {
   INTEGER_BEARING_CONFIGS,
   refuseMalformedLogging,
 } from './shared.js';
+import { createTableBucketPreflight } from './table-bucket.js';
+import { createNamespacePreflight } from './namespace.js';
+import { createTablePreflight } from './table.js';
 
 /**
  * The failure wrap every catch that throws a `ProvisioningError` builds.
@@ -117,6 +120,27 @@ export async function create(
         resourceType,
         logicalId
       );
+  }
+}
+
+/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+export function refuseCreate(
+  this: S3TablesProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  switch (resourceType) {
+    case 'AWS::S3Tables::TableBucket':
+      createTableBucketPreflight.call(this, logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::S3Tables::Namespace':
+      createNamespacePreflight.call(this, logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::S3Tables::Table':
+      createTablePreflight.call(this, logicalId, resourceType, properties, context);
+      return;
   }
 }
 

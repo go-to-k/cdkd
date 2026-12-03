@@ -56,22 +56,14 @@ export function securityConfigurationGetCreateClient(
   return this.createClient as GlueClient;
 }
 
-export async function securityConfigurationCreate(
+/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+export function securityConfigurationCreatePreflight(
   this: GlueSecurityConfigurationProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
-  const log = glueOperationSinks(
-    this.logger,
-    context?.maskSecrets,
-    secretNamePairs([properties['Name']])
-  );
-  const { value: v } = log;
-  log.debug(`Creating Glue SecurityConfiguration ${logicalId}`);
-
+  _context?: CreateContext
+) {
   const name = properties['Name'] as string | undefined;
   if (!name) {
     throw new ProvisioningError(
@@ -91,12 +83,42 @@ export async function securityConfigurationCreate(
       logicalId
     );
   }
+  return { name };
+}
+
+export async function securityConfigurationCreate(
+  this: GlueSecurityConfigurationProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
+  const log = glueOperationSinks(
+    this.logger,
+    context?.maskSecrets,
+    secretNamePairs([properties['Name']])
+  );
+  const { value: v } = log;
+  log.debug(`Creating Glue SecurityConfiguration ${logicalId}`);
+
+  const { name } = securityConfigurationCreatePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   try {
     await this.getCreateClient().send(
       new CreateSecurityConfigurationCommand({
         Name: name,
-        EncryptionConfiguration: buildEncryptionConfiguration(encryptionConfiguration),
+        // Read off the bag here (the pre-flight refused an absent one), where
+        // `gen-nested-key-coverage` follows its nested keys.
+        EncryptionConfiguration: buildEncryptionConfiguration(
+          properties['EncryptionConfiguration'] as Record<string, unknown>
+        ),
       })
     );
 
@@ -288,3 +310,6 @@ export async function securityConfigurationImport(
   // call to reach the same `null` (issue #1134).
   return null;
 }
+
+/** Installed on the provider's prototype (`installMethods`). */
+export const securityConfigurationMethods = { refuseCreate: securityConfigurationCreatePreflight };

@@ -30,16 +30,16 @@ import {
 import type { Refuse, DesiredConfigurations } from './configurations.js';
 
 /**
- * Create an S3 Express Directory Bucket
+ * `create()`'s checks before any AWS call, and the reads it then sends,
+ * shared with `refuseCreate` (go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: S3DirectoryBucketProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating S3 Express Directory Bucket ${logicalId}`);
+): { desiredTags: Tag[]; configs: DesiredConfigurations; dataRedundancy: string } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   // go-to-k/cdkd#2762: the configuration writes after CreateBucket, built
@@ -62,6 +62,27 @@ export async function create(
     'SingleAvailabilityZone',
     'AWS::S3Express::DirectoryBucket DataRedundancy',
     replayWarn(this.logger, context)
+  );
+  return { desiredTags, configs, dataRedundancy };
+}
+
+/**
+ * Create an S3 Express Directory Bucket
+ */
+export async function create(
+  this: S3DirectoryBucketProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating S3 Express Directory Bucket ${logicalId}`);
+  const { desiredTags, configs, dataRedundancy } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
   );
   // CFn LocationName: "us-east-1a--x-s3" → extract AZ name: "us-east-1a"
   const cfnLocationName = properties['LocationName'] as string | undefined;

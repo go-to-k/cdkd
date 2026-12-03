@@ -86,6 +86,7 @@ import {
   securityConfigurationGetAttribute,
   securityConfigurationReadCurrentState,
   securityConfigurationImport,
+  securityConfigurationMethods,
 } from './glue/security-configuration.js';
 import {
   jobWrapMaskedError,
@@ -99,6 +100,7 @@ import {
   jobReadCurrentState,
   jobResourceArn,
   jobImport,
+  jobMethods,
 } from './glue/job.js';
 import {
   connectionWrapMaskedError,
@@ -112,12 +114,14 @@ import {
   connectionGetAttribute,
   connectionReadCurrentState,
   connectionImport,
+  connectionMethods,
 } from './glue/connection.js';
 
 /*
  * Each provider class's methods live in `./glue/*.ts` as `this:`-typed
  * functions. A method other providers also declare (`create`, `getClient`, ...)
- * keeps a delegating method in its class; the rest are installed on the
+ * keeps a delegating method in its class, except `refuseCreate` (installed,
+ * to keep this file under the size cap); the rest are installed on the
  * class's prototype at the bottom of this file (`installMethods`), so they are
  * ordinary prototype methods at runtime, and these interfaces give them their
  * types. The fields the moved bodies read are therefore not `private`.
@@ -132,6 +136,14 @@ export interface GlueWorkflowProvider extends Mixin<typeof workflowMethods> {}
 export interface GlueCrawlerProvider extends Mixin<typeof crawlerMethods> {}
 // eslint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface GlueTriggerProvider extends Mixin<typeof triggerMethods> {}
+// eslint-disable-next-line typescript/no-unsafe-declaration-merging
+export interface GlueJobProvider extends Mixin<typeof jobMethods> {}
+// eslint-disable-next-line typescript/no-unsafe-declaration-merging
+export interface GlueSecurityConfigurationProvider extends Mixin<
+  typeof securityConfigurationMethods
+> {}
+// eslint-disable-next-line typescript/no-unsafe-declaration-merging
+export interface GlueConnectionProvider extends Mixin<typeof connectionMethods> {}
 
 /**
  * SDK Provider for AWS Glue resources
@@ -983,3 +995,6 @@ installMethods(GlueProvider, databaseMethods, tableWriteMethods, tableReadMethod
 installMethods(GlueWorkflowProvider, workflowMethods);
 installMethods(GlueCrawlerProvider, crawlerMethods);
 installMethods(GlueTriggerProvider, triggerMethods);
+installMethods(GlueJobProvider, jobMethods);
+installMethods(GlueSecurityConfigurationProvider, securityConfigurationMethods);
+installMethods(GlueConnectionProvider, connectionMethods);

@@ -17,7 +17,12 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { assertRegionMatch, holderRefusalMask, type DeleteContext } from '../region-check.js';
 import { normalizeAwsTagsToCfn } from '../import-helpers.js';
-import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../tag-list.js';
+import {
+  planTagDiff,
+  tagPlanWarning,
+  refuseMalformedDesiredTags,
+  type CfnTagEntry,
+} from '../tag-list.js';
 import type {
   CreateContext,
   ResourceProvider,
@@ -173,6 +178,18 @@ export class S3VectorsProvider implements ResourceProvider {
           resourceType,
           logicalId
         );
+    }
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    if (resourceType === 'AWS::S3Vectors::VectorBucket') {
+      this.vectorBucketCreatePreflight(logicalId, resourceType, properties, context);
     }
   }
 
@@ -370,6 +387,20 @@ export class S3VectorsProvider implements ResourceProvider {
 
   // ─── AWS::S3Vectors::VectorBucket ─────────────────────────────────
 
+  /**
+   * `createVectorBucket()`'s checks before any AWS call, shared with
+   * `refuseCreate` (go-to-k/cdkd#7627); returns the desired tags.
+   */
+  private vectorBucketCreatePreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): CfnTagEntry[] {
+    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+    return refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  }
+
   private async createVectorBucket(
     logicalId: string,
     resourceType: string,
@@ -377,8 +408,12 @@ export class S3VectorsProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating S3 VectorBucket ${logicalId}`);
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-    const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    const desiredTags = this.vectorBucketCreatePreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     // go-to-k/cdkd#5309: the name is optional, as in CloudFormation, which
     // generates one; so does cdkd, through the shared rule.

@@ -39,6 +39,7 @@ import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import {
   create,
+  createPreflight,
   applyConfigurations,
   deleteItemIdempotently,
 } from './s3-directory-bucket/create.js';
@@ -371,6 +372,16 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   applyConfigurations(

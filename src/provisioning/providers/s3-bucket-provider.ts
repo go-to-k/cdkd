@@ -69,7 +69,6 @@ import {
 import {
   announceCreateEmptyCollectionSkip,
   applyAllSubConfigsForCreate,
-  applyEffectiveOverrides,
   buildEffectiveItemArray,
   declaresEmptyCollection,
   diffArrayConfigById,
@@ -80,7 +79,6 @@ import {
   maskedView,
   noWriteProbe,
   shown,
-  versioningOrLoggingRefusal,
 } from './s3-bucket/sub-config.js';
 import {
   announceUnverifiedBucketIdentity,
@@ -141,7 +139,7 @@ import {
   warnUnappliedBucketObjectLock,
   wrapOperationError,
 } from './s3-bucket/update-delete.js';
-import { create } from './s3-bucket/create.js';
+import { create, createPreflight } from './s3-bucket/create.js';
 import { replacedSurvivorIdentity } from './s3-bucket/survivor-identity.js';
 import {
   type DeclaredLifecycle,
@@ -611,18 +609,6 @@ export class S3BucketProvider implements ResourceProvider {
   maskRaw(text: string): string {
     return maskRaw.call(this, text);
   }
-  static versioningOrLoggingRefusal(
-    properties: Record<string, unknown>,
-    previousProperties: Record<string, unknown>
-  ): string | undefined {
-    return versioningOrLoggingRefusal(properties, previousProperties);
-  }
-  static applyEffectiveOverrides(
-    properties: Record<string, unknown>,
-    overrides: Map<string, unknown>
-  ): Record<string, unknown> | undefined {
-    return applyEffectiveOverrides(properties, overrides);
-  }
   static buildEffectiveItemArray(
     desired: Array<Record<string, unknown>>,
     previous: Array<Record<string, unknown>> | undefined,
@@ -774,6 +760,15 @@ export class S3BucketProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
   update(
     logicalId: string,

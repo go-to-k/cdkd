@@ -14,7 +14,7 @@ For every SDK provider that forwards a nested CFn config blob, compares the SHAP
 
 - Audited targets: **28**
 - Nested CFn key paths under handled top-levels: **1538**
-- Paths delivered whole by a generic hand-off: **630**
+- Paths delivered whole by a generic hand-off: **709**
 - Bare-array pairs clean: **182**
 - Explicitly handled in provider: **50**
 - Allow-listed (does NOT block CI): **8**
@@ -114,12 +114,12 @@ CFn members whose SHAPE diverges from the same-spelled SDK member (bare array vs
 | `AWS::ECS::Service` | `ecs-provider.ts` | `@aws-sdk/client-ecs` | lower-first | 140 | 127 | 5 |
 | `AWS::ECS::TaskDefinition` | `ecs-provider.ts` | `@aws-sdk/client-ecs` | lower-first | 148 | 34 | 4 |
 | `AWS::Events::Rule` | `eventbridge-rule-provider.ts` | `@aws-sdk/client-eventbridge` | exact | 76 | 66 | 0 |
-| `AWS::Glue::Connection` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 37 | 25 | 0 |
+| `AWS::Glue::Connection` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 37 | 37 | 0 |
 | `AWS::Glue::Crawler` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 46 | 45 | 1 |
 | `AWS::Glue::Database` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 15 | 0 | 1 |
-| `AWS::Glue::Job` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 7 | 2 | 2 |
+| `AWS::Glue::Job` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 7 | 6 | 2 |
 | `AWS::Glue::SecurityConfiguration` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 9 | 0 | 0 |
-| `AWS::Glue::Table` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 88 | 24 | 2 |
+| `AWS::Glue::Table` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 88 | 87 | 2 |
 | `AWS::Glue::Trigger` | `glue-provider.ts` | `@aws-sdk/client-glue` | exact | 16 | 7 | 0 |
 | `AWS::Lambda::EventSourceMapping` | `lambda-eventsource-provider.ts` | `@aws-sdk/client-lambda` | exact | 38 | 35 | 6 |
 | `AWS::Lambda::NetworkConnector` | `lambda-network-connector-provider.ts` | `@aws-sdk/client-lambda-core` | exact | 9 | 0 | 3 |

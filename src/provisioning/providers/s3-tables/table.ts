@@ -33,14 +33,17 @@ import {
 
 // ─── AWS::S3Tables::Table ─────────────────────────────────────────
 
-export async function createTable(
+/**
+ * `createTable()`'s checks before any AWS call, and the reads it then sends,
+ * shared with `refuseCreate` (go-to-k/cdkd#7627).
+ */
+export function createTablePreflight(
   this: S3TablesProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating S3 Tables Table ${logicalId}`);
+) {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -147,6 +150,39 @@ export async function createTable(
       }),
     }
   );
+
+  return {
+    tableBucketARN,
+    namespace,
+    name,
+    format,
+    tags,
+    iceberg,
+    storageClass,
+    maintenance,
+    physicalId,
+  };
+}
+
+export async function createTable(
+  this: S3TablesProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating S3 Tables Table ${logicalId}`);
+  const {
+    tableBucketARN,
+    namespace,
+    name,
+    format,
+    tags,
+    iceberg,
+    storageClass,
+    maintenance,
+    physicalId,
+  } = createTablePreflight.call(this, logicalId, resourceType, properties, context);
 
   // go-to-k/cdkd#4583: CreateTable returned, so the table exists under the
   // composite id delete() takes, whatever its response lacked.

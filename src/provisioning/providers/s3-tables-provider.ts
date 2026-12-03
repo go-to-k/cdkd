@@ -25,6 +25,7 @@ import {
   getClient,
   getCreateClient,
   create,
+  refuseCreate,
   update,
   applyUpdate,
   deleteImpl,
@@ -186,6 +187,16 @@ export class S3TablesProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return refuseCreate.call(this, logicalId, resourceType, properties, context);
   }
 
   update(

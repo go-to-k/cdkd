@@ -11,7 +11,7 @@ import {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { compositeIdSkipResult } from '../../composite-id.js';
-import { createMaskedLogSinks } from '../../masked-retry-logger.js';
+import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
   CreateContext,
   ResourceCreateResult,
@@ -52,16 +52,15 @@ import { parameterKeySet } from './job.js';
 
 // ─── AWS::Glue::Table ─────────────────────────────────────────────
 
-export async function createTable(
-  this: GlueProvider,
-  logicalId: string,
-  resourceType: string,
+/** The masked sink `createTable()` and its pre-flight log through. */
+function createTableSinks(
+  provider: GlueProvider,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
+): MaskedLogSinks {
   // Issue #2177 -- see `createDatabase()`.
-  const log = glueOperationSinks(
-    this.logger,
+  return glueOperationSinks(
+    provider.logger,
     context?.maskSecrets,
     secretNamePairs([
       properties['DatabaseName'],
@@ -70,9 +69,20 @@ export async function createTable(
       properties['CatalogId'],
     ])
   );
-  const { value: v } = log;
-  log.debug(`Creating Glue Table ${logicalId}`);
+}
 
+/**
+ * `createTable()`'s checks before any AWS call, and the reads it then sends,
+ * shared with `refuseCreate` (go-to-k/cdkd#7627).
+ */
+export function createTablePreflight(
+  this: GlueProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+) {
+  const log = createTableSinks(this, properties, context);
   const databaseName = properties['DatabaseName'] as string | undefined;
   if (!databaseName) {
     throw new ProvisioningError(
@@ -169,6 +179,29 @@ export async function createTable(
     }
   }
   const physicalId = `${databaseName}|${tableName}`;
+  return {
+    databaseName,
+    tableInput,
+    tableName,
+    catalogId,
+    openTableFormatInput,
+    physicalId,
+  };
+}
+
+export async function createTable(
+  this: GlueProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const log = createTableSinks(this, properties, context);
+  const { value: v } = log;
+  log.debug(`Creating Glue Table ${logicalId}`);
+
+  const { databaseName, tableInput, tableName, catalogId, openTableFormatInput, physicalId } =
+    createTablePreflight.call(this, logicalId, resourceType, properties, context);
 
   try {
     await this.getCreateClient().send(
