@@ -191,6 +191,22 @@ export interface ResourceProvider {
   ): Record<string, unknown>;
 
   /**
+   * Throw what `create(logicalId, resourceType, properties, context)` would
+   * throw from its pre-flight, without any AWS call. A destroy-then-create
+   * replacement (`--recreate-via-*`, the delete-first arm, the
+   * update-not-supported fallback) runs it before
+   * deleting the old resource, so a template the create refuses leaves the
+   * old resource in place (go-to-k/cdkd#7619). Optional: a provider without
+   * it is refused by `create()` itself, after the delete.
+   */
+  refuseCreate?(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void;
+
+  /**
    * Create a new resource
    * @param logicalId Logical ID from template
    * @param resourceType CloudFormation resource type (e.g., "AWS::S3::Bucket")

@@ -501,7 +501,6 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     MaxRecordSizeInKiB: '#7538',
     RecordDistributionStrategy: '#2762',
     StreamEncryption: '#7506',
-    StreamModeDetails: '#7538',
     Tags: '#7538',
   },
   'AWS::KinesisFirehose::DeliveryStream': {

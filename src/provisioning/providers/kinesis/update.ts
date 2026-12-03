@@ -38,6 +38,8 @@ import {
   comparableRecordSize,
   DEFAULT_RECORD_DISTRIBUTION_STRATEGY,
   readDistributionStrategy,
+  declaredStreamMode,
+  SHARD_COUNT_EXPECTED,
 } from './shared.js';
 
 /**
@@ -97,25 +99,31 @@ export async function update(
   // its bag and keeps converging as before; a record that never declared
   // ShardCount is not a removal, so it is left as it was. A malformed
   // StreamModeDetails is left to the shape guard below.
-  const desiredModeDetails = properties['StreamModeDetails'];
-  const desiredProvisioned =
-    desiredModeDetails == null ||
-    (typeof desiredModeDetails === 'object' &&
-      ((desiredModeDetails as Record<string, unknown>)['StreamMode'] ?? 'PROVISIONED') ===
-        'PROVISIONED');
+  // go-to-k/cdkd#7619: a switch from ON_DEMAND to PROVISIONED without
+  // ShardCount fails the same way (measured with StreamModeDetails declared
+  // PROVISIONED and with it removed; the stream stayed ON_DEMAND), where the
+  // `?? 1` below would provision one shard. That record never declared
+  // ShardCount, so the switch is refused on its own.
+  const desiredProvisioned = declaredStreamMode(properties['StreamModeDetails']) === 'PROVISIONED';
+  const switchesFromOnDemand =
+    declaredStreamMode(previousProperties['StreamModeDetails']) === 'ON_DEMAND';
   if (
     desiredProvisioned &&
     properties['ShardCount'] == null &&
-    previousProperties['ShardCount'] != null &&
+    (previousProperties['ShardCount'] != null || switchesFromOnDemand) &&
     context?.replayingState !== true &&
     context?.desiredFromAwsReadback !== true
   ) {
+    const change = switchesFromOnDemand
+      ? 'switches the stream mode from ON_DEMAND to PROVISIONED without ShardCount'
+      : 'removes ShardCount while the stream mode is PROVISIONED';
+    const remedy = switchesFromOnDemand
+      ? 'declare ShardCount, or keep StreamModeDetails.StreamMode ON_DEMAND'
+      : 'declare ShardCount, or set StreamModeDetails.StreamMode to ON_DEMAND';
     throw markNonRetryable(
       new ProvisioningError(
-        `Kinesis stream ${logicalId}: the template removes ShardCount while the stream mode is ` +
-          'PROVISIONED, which CloudFormation refuses (ShardCount is expected when ' +
-          'StreamMode=PROVISIONED). Nothing was changed; declare ShardCount, or set ' +
-          'StreamModeDetails.StreamMode to ON_DEMAND',
+        `Kinesis stream ${logicalId}: the template ${change}, which CloudFormation refuses ` +
+          `(${SHARD_COUNT_EXPECTED}). Nothing was changed; ${remedy}`,
         resourceType,
         logicalId,
         physicalId

@@ -12,9 +12,9 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
-import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { streamAttributes } from './attributes.js';
 import {
   isKmsEncryption,
@@ -23,27 +23,46 @@ import {
   readRetentionHours,
   readEncryptionKeyId,
   readDistributionStrategy,
+  declaredStreamMode,
+  SHARD_COUNT_EXPECTED,
+  type MaxRecordSizeRead,
+  type FollowUpRead,
+  type DistributionStrategyRead,
+  type ShardLevelMetricsRead,
 } from './shared.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+
+/** What `createPreflight` read off the bag, for `create()` to use. */
+export interface KinesisCreatePreflight {
+  mask: MaskerFn;
+  desiredTags: CfnTagEntry[];
+  streamName: string;
+  maxRecordRead: MaxRecordSizeRead;
+  retentionRead: FollowUpRead;
+  strategyRead: DistributionStrategyRead;
+  desiredRead: ShardLevelMetricsRead;
+}
 
 /**
- * Create a Kinesis stream
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old stream
+ * (`refuseCreate`, go-to-k/cdkd#7619): a refusal there leaves the old
+ * stream in place.
  */
-export async function create(
+export function createPreflight(
   this: KinesisStreamProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
+): KinesisCreatePreflight {
   // Issue #2178: the sink for the lines that QUOTE a value read off the bag.
   // `properties` arrives RESOLVED, so a `{{resolve:secretsmanager:...}}`
   // scalar is already plaintext by the time the readers below refuse one.
-  // The remaining `this.logger.debug` lines in this method name the stream
-  // rather than a property value and are part of issue #2177's TIER A sweep.
   const mask = maskerOrIdentity(context?.maskSecrets);
   const warn = (message: string): void => this.logger.warn(mask(message));
 
-  this.logger.debug(`Creating Kinesis stream ${logicalId}`);
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -123,6 +142,56 @@ export async function create(
     );
   }
 
+  // go-to-k/cdkd#7619: CloudFormation fails a PROVISIONED stream (declared,
+  // or StreamModeDetails absent) created without ShardCount, before any
+  // stream exists (real CloudFormation A/B: "ShardCount is expected when
+  // StreamMode=PROVISIONED"), where the `?? 1` below would create one shard.
+  // A state replay re-creates from a record the user cannot edit, so it keeps
+  // the one-shard fallback. A malformed StreamModeDetails is left to the shape
+  // guard in the try.
+  if (
+    declaredStreamMode(properties['StreamModeDetails']) === 'PROVISIONED' &&
+    properties['ShardCount'] == null &&
+    context?.replayingState !== true
+  ) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Kinesis stream ${logicalId}: the template declares a PROVISIONED stream without ` +
+          `ShardCount, which CloudFormation refuses (${SHARD_COUNT_EXPECTED}). Nothing was ` +
+          'created; declare ShardCount, or set StreamModeDetails.StreamMode to ON_DEMAND',
+        resourceType,
+        logicalId,
+        streamName
+      )
+    );
+  }
+  return {
+    mask,
+    desiredTags,
+    streamName,
+    maxRecordRead,
+    retentionRead,
+    strategyRead,
+    desiredRead,
+  };
+}
+
+/**
+ * Create a Kinesis stream
+ */
+export async function create(
+  this: KinesisStreamProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // The remaining `this.logger.debug` lines in this method name the stream
+  // rather than a property value and are part of issue #2177's TIER A sweep.
+  this.logger.debug(`Creating Kinesis stream ${logicalId}`);
+  const { mask, desiredTags, streamName, maxRecordRead, retentionRead, strategyRead, desiredRead } =
+    createPreflight.call(this, logicalId, resourceType, properties, context);
+
   // Set once CreateStream returns. No failure after it is this stream's name
   // collision: it is an auxiliary call's (the retention change,
   // StartStreamEncryption, EnableEnhancedMonitoring) or an ACTIVE wait's,
@@ -140,7 +209,8 @@ export async function create(
       'AWS::Kinesis::Stream StreamModeDetails'
     );
 
-    // ShardCount is required for PROVISIONED mode
+    // ShardCount is required for PROVISIONED mode: the pre-flight above
+    // refuses its absence, so the fallback serves a state replay only.
     const shardCount =
       streamMode === 'PROVISIONED' ? Number(properties['ShardCount'] ?? 1) : undefined;
 

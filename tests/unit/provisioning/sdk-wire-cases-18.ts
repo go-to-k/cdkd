@@ -130,6 +130,12 @@ const STREAM_CASE: TypeCase = {
           why: `a PROVISIONED stream without ShardCount is refused, as CloudFormation fails it (#7538, kinesis/update.ts)`,
           says: /removes ShardCount while the stream mode is PROVISIONED/,
         },
+        // go-to-k/cdkd#7619: CloudFormation fails the create too, before any
+        // stream exists; the pre-flight refuses it instead of creating one shard.
+        'create:ShardCount': {
+          why: `a PROVISIONED stream created without ShardCount is refused, as CloudFormation fails it (#7619, kinesis/create.ts)`,
+          says: /declares a PROVISIONED stream without ShardCount/,
+        },
         'create:StreamEncryption.KeyId': {
           why: `a KMS StreamEncryption with no KeyId is refused before CreateStream (${KINESIS_SRC}, readEncryptionKeyId)`,
           says: /StreamEncryption selects KMS but KeyId is not a non-empty string/,
@@ -139,8 +145,32 @@ const STREAM_CASE: TypeCase = {
     {
       name: 'on-demand',
       bag: fresh(ON_DEMAND_STREAM),
-      expectedSilent: {},
-      expectedRemovalThrows: {},
+      expectedSilent: {
+        'create-vary:StreamModeDetails.StreamMode':
+          'the varied mode is PROVISIONED, which needs the ShardCount this bag does not carry, so create() refuses it before any call (#7619, kinesis/create.ts); the provisioned bag observes the mode reaching the wire',
+      },
+      // go-to-k/cdkd#7619: without StreamModeDetails (or its StreamMode) the
+      // stream reads as PROVISIONED, and this bag declares no ShardCount:
+      // CloudFormation fails that create and that switch from ON_DEMAND, so
+      // both are refused before any call instead of provisioning one shard.
+      expectedRemovalThrows: Object.fromEntries(
+        ['StreamModeDetails', 'StreamModeDetails.StreamMode'].flatMap((p) => [
+          [
+            `create:${p}`,
+            {
+              why: `a PROVISIONED stream created without ShardCount is refused, as CloudFormation fails it (#7619, kinesis/create.ts)`,
+              says: /declares a PROVISIONED stream without ShardCount/,
+            },
+          ],
+          [
+            `update-remove:${p}`,
+            {
+              why: `a switch from ON_DEMAND to PROVISIONED without ShardCount is refused, as CloudFormation fails it (#7619, kinesis/update.ts)`,
+              says: /switches the stream mode from ON_DEMAND to PROVISIONED without ShardCount/,
+            },
+          ],
+        ])
+      ),
     },
   ],
 };

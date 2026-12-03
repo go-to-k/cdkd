@@ -80,6 +80,14 @@ export async function recreateDestroyThenCreate(
     region: engine.stackRegion,
     provider: () => engine.providerRegistry.getProvider(resourceType),
   });
+  // go-to-k/cdkd#7619: the replacement create's own pre-flight, before the
+  // delete below, so a template the create refuses keeps the old resource.
+  const createContext = {
+    maskSecrets: createSecretMasker(updateSecrets),
+    ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+    ...(customResourceStackId !== undefined && { customResourceStackId }),
+  };
+  replaceProvider.refuseCreate?.(logicalId, resourceType, replaceProps, createContext);
   // Destroy-then-create path. Same `UpdateReplacePolicy:
   // Retain` semantics — retained old resources leak (named the
   // same as the new); document via warning. CFn would refuse a
@@ -301,11 +309,7 @@ export async function recreateDestroyThenCreate(
           engine.withRetry(
             () =>
               withCurrentResourceSecrets(updateSecrets, () =>
-                replaceProvider.create(logicalId, resourceType, replaceProps, {
-                  maskSecrets: createSecretMasker(updateSecrets),
-                  ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
-                  ...(customResourceStackId !== undefined && { customResourceStackId }),
-                })
+                replaceProvider.create(logicalId, resourceType, replaceProps, createContext)
               ),
             logicalId,
             undefined,

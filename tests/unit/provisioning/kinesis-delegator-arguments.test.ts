@@ -77,6 +77,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['client', 'waitForStreamActive', 'waitForStreamActive', 2],
   ['client', 'wrapCaughtError', 'wrapCaughtError', 3],
   ['create', 'create', 'create', 4],
+  ['create', 'refuseCreate', 'createPreflight', 4],
   ['delete', 'delete', 'deleteImpl', 5],
   ['identity', 'isSameResource', 'isSameResource', 4],
   ['identity', 'resourceIdentity', 'resourceIdentity', 3],
