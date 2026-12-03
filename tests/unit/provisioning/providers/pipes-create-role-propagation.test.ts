@@ -247,6 +247,19 @@ describe('PipesPipeProvider.create: role-permission CREATE_FAILED (go-to-k/cdkd#
     expect(error.message).toContain('AWS reports CREATE_FAILED');
   });
 
+  it('keeps the re-create note when the deadline expires after a re-create', async () => {
+    let goneReads = 0;
+    pipeAws([PROPAGATION_REASON, PROPAGATION_REASON, undefined], {
+      onGoneRead: () => {
+        goneReads += 1;
+        if (goneReads === 2) deadline.expired = true;
+      },
+    });
+    const error = await failure(provider().create('Pipe', TYPE, PROPS));
+    expect(sent(CreatePipeCommand)).toBe(2);
+    expect(error.message).toContain('cdkd re-created the pipe 1 time(s)');
+  });
+
   describe('on Ctrl-C', () => {
     let baseline: readonly unknown[] = [];
     beforeEach(() => {

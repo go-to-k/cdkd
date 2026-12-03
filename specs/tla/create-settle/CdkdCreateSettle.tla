@@ -18,10 +18,10 @@
                create.ts:112), so a live pipe is never unrecorded
      Settle    create.ts:138 waitForSettled; settle.ts:74 a *_FAILED read
                throws, settle.ts:99 marks the role-permission reason
-     Retire    create.ts:144 retireFailedCreate: DeletePipe (create.ts:242),
-               then the gone wait (create.ts:254); `gone` only on a NotFound
-               read (create.ts:246, :276)
-     Recreate  create.ts:154 only when the reason is the role-permission one,
+     Retire    create.ts:144 retireFailedCreate: DeletePipe (create.ts:244),
+               then the gone wait (create.ts:256); `gone` only on a NotFound
+               read (create.ts:248, :278)
+     Recreate  create.ts:161 only when the reason is the role-permission one,
                the budget is left, and the pipe was confirmed gone
                (RecreateBudget = PIPE_ROLE_PROPAGATION_RECREATES); a latched
                Ctrl-C or an expired resource deadline ends the loop there

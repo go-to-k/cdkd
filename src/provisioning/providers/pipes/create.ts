@@ -150,6 +150,13 @@ export async function create(
         createdIdentity,
         recreate ? cleanup : undefined
       );
+      // Every surfaced failure after a re-create says so (discarded when the
+      // loop re-creates again).
+      if (recreates > 0 && isRolePermissionCreateFailure(error)) {
+        thrown.message +=
+          ` (cdkd re-created the pipe ${recreates} time(s) while waiting for its role's ` +
+          'permissions to propagate; check that the role grants what the source and target need)';
+      }
       // Only a pipe confirmed gone frees the name for the next CreatePipe.
       if (recreate && cleanup.gone) {
         // The engine's deadline is a race that does not stop this loop, and a
@@ -164,11 +171,6 @@ export async function create(
           safeMsg`Pipe ${logicalId}: its role could not yet use a permission it was just granted (IAM propagation); re-creating the pipe (${String(recreates + 1)}/${String(PIPE_ROLE_PROPAGATION_RECREATES)})`
         );
         continue;
-      }
-      if (recreates > 0 && isRolePermissionCreateFailure(error)) {
-        thrown.message +=
-          ` (cdkd re-created the pipe ${recreates} time(s) while waiting for its role's ` +
-          'permissions to propagate; check that the role grants what the source and target need)';
       }
       throw thrown;
     }
