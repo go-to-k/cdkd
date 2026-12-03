@@ -26,11 +26,13 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
+  CreateContext,
   ResourceCreateResult,
   ResourceUpdateResult,
   ResourceNotFound,
 } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import type { CfnTagEntry } from '../../tag-list.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { collectOrphanIds, reportPossibleOrphans } from '../orphan-report.js';
 import {
@@ -42,15 +44,17 @@ import { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
 import { createApiLatch, apisCreatedByThisProcess, ORPHAN_LIST_PAGE_SIZE } from './shared.js';
 
 // ─── AWS::ApiGatewayV2::Api ───────────────────────────────────────
-export async function createApi(
-  this: ApiGatewayV2Provider,
+/**
+ * `createApi()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it BEFORE
+ * deleting the old API (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function apiCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  log.debug(`Creating API Gateway V2 Api ${logicalId}`);
-
+  _context?: CreateContext
+): { name: string; protocolType: string; tags: CfnTagEntry[] } {
   const name = properties['Name'] as string;
   const protocolType = properties['ProtocolType'] as string;
 
@@ -63,6 +67,19 @@ export async function createApi(
   }
   // go-to-k/cdkd#5390: a malformed Tags is refused before any call.
   const tags = ApiGatewayV2Provider.desiredTags(properties['Tags'], resourceType, logicalId);
+  return { name, protocolType, tags };
+}
+
+export async function createApi(
+  this: ApiGatewayV2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  log.debug(`Creating API Gateway V2 Api ${logicalId}`);
+
+  const { name, protocolType, tags } = apiCreatePreflight(logicalId, resourceType, properties);
 
   try {
     // Issue #2080: after an earlier ambiguous attempt, name the API it may

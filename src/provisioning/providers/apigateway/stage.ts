@@ -12,7 +12,11 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
-import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
+import type {
+  CreateContext,
+  ResourceCreateResult,
+  ResourceUpdateResult,
+} from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import {
   STAGE_KEPT_ON_REMOVAL,
@@ -36,16 +40,21 @@ import {
 // ─── AWS::ApiGateway::Stage ──────────────────────────────────────
 
 /**
- * Create an API Gateway Stage
+ * `createStage()`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * BEFORE deleting the old stage (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function createStage(
-  this: ApiGatewayProvider,
+export function createStagePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  log.debug(`Creating API Gateway Stage ${logicalId}`);
+  _context?: CreateContext
+): {
+  desiredTags: ReturnType<typeof refuseMalformedDesiredTags>;
+  restApiId: string;
+  deploymentId: string;
+  stageName: string;
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -89,6 +98,25 @@ export async function createStage(
       );
     }
   }
+  return { desiredTags, restApiId, deploymentId, stageName };
+}
+
+/**
+ * Create an API Gateway Stage
+ */
+export async function createStage(
+  this: ApiGatewayProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  log.debug(`Creating API Gateway Stage ${logicalId}`);
+  const { desiredTags, restApiId, deploymentId, stageName } = createStagePreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   // go-to-k/cdkd#4583: set when the post-create cleanup could not delete the
   // stage, which then exists with no state record.

@@ -245,12 +245,23 @@ export class EventBridgeBusProvider implements ResourceProvider {
     return markRedactedCause(build(`${mask(failure.summary)}${relay}`));
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /** Every check `create()` makes on the bag before any AWS call. */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { tags: ReturnType<typeof refuseMalformedDesiredTags>; name: string } {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
     const name = properties['Name'] as string;
@@ -261,6 +272,16 @@ export class EventBridgeBusProvider implements ResourceProvider {
         logicalId
       );
     }
+    return { tags, name };
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { tags, name } = this.createPreflight(logicalId, resourceType, properties, context);
 
     this.logger.debug(`Creating EventBus ${logicalId}: ${name}`);
 

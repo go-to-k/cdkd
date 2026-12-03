@@ -17,6 +17,7 @@ import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import { markNotGone } from '../../not-gone.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
+  CreateContext,
   ResourceCreateResult,
   ResourceUpdateResult,
   ResourceNotFound,
@@ -25,15 +26,17 @@ import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import type { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
 
 // ─── AWS::ApiGatewayV2::Route ─────────────────────────────────────
-export async function createRoute(
-  this: ApiGatewayV2Provider,
+/**
+ * `createRoute()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it BEFORE
+ * deleting the old route (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function routeCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  log.debug(`Creating API Gateway V2 Route ${logicalId}`);
-
+  _context?: CreateContext
+): { apiId: string; routeKey: string } {
   const apiId = properties['ApiId'] as string;
   const routeKey = properties['RouteKey'] as string;
 
@@ -44,6 +47,19 @@ export async function createRoute(
       logicalId
     );
   }
+  return { apiId, routeKey };
+}
+
+export async function createRoute(
+  this: ApiGatewayV2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  log.debug(`Creating API Gateway V2 Route ${logicalId}`);
+
+  const { apiId, routeKey } = routeCreatePreflight(logicalId, resourceType, properties);
 
   try {
     const response = await this.getClient().send(

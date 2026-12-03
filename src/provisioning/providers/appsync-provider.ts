@@ -92,6 +92,7 @@ import {
   applyResolverConfig,
 } from './appsync/env-resolver-config.js';
 import { applyDataSourceConfig } from './appsync/datasource-config.js';
+import { refuseCreate } from './appsync/create-preflight.js';
 import {
   createGraphQLApi,
   regionArg,
@@ -299,6 +300,15 @@ export class AppSyncProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return refuseCreate.call(this, logicalId, resourceType, properties, context);
   }
   update(
     logicalId: string,

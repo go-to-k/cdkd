@@ -24,6 +24,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
+  CreateContext,
   ResourceCreateResult,
   ResourceUpdateResult,
   UpdateContext,
@@ -42,15 +43,17 @@ import {
 } from './shared.js';
 
 // ─── AWS::ApiGatewayV2::Integration ───────────────────────────────
-export async function createIntegration(
-  this: ApiGatewayV2Provider,
+/**
+ * `createIntegration()`'s pre-flight: every check it makes on the bag before
+ * any AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * BEFORE deleting the old integration (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function integrationCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  log.debug(`Creating API Gateway V2 Integration ${logicalId}`);
-
+  _context?: CreateContext
+): { apiId: string; integrationType: string } {
   const apiId = properties['ApiId'] as string;
   const integrationType = properties['IntegrationType'] as string;
 
@@ -61,6 +64,23 @@ export async function createIntegration(
       logicalId
     );
   }
+  return { apiId, integrationType };
+}
+
+export async function createIntegration(
+  this: ApiGatewayV2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  log.debug(`Creating API Gateway V2 Integration ${logicalId}`);
+
+  const { apiId, integrationType } = integrationCreatePreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   this.warnTlsConfigIgnoredIfPublic(logicalId, properties, log);
 

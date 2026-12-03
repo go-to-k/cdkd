@@ -17,25 +17,29 @@ import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import { markNotGone } from '../../not-gone.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
+  CreateContext,
   ResourceCreateResult,
   ResourceUpdateResult,
   ResourceNotFound,
 } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import type { CfnTagEntry } from '../../tag-list.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
 import { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
 import { stageTagPath } from './shared.js';
 
 // ─── AWS::ApiGatewayV2::Stage ─────────────────────────────────────
-export async function createStage(
-  this: ApiGatewayV2Provider,
+/**
+ * `createStage()`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * BEFORE deleting the old stage (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function stageCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  log.debug(`Creating API Gateway V2 Stage ${logicalId}`);
-
+  _context?: CreateContext
+): { apiId: string; stageName: string; tags: CfnTagEntry[] } {
   const apiId = properties['ApiId'] as string;
   const stageName = properties['StageName'] as string;
 
@@ -48,6 +52,19 @@ export async function createStage(
   }
   // go-to-k/cdkd#5390: a malformed Tags is refused before any call.
   const tags = ApiGatewayV2Provider.desiredTags(properties['Tags'], resourceType, logicalId);
+  return { apiId, stageName, tags };
+}
+
+export async function createStage(
+  this: ApiGatewayV2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  log.debug(`Creating API Gateway V2 Stage ${logicalId}`);
+
+  const { apiId, stageName, tags } = stageCreatePreflight(logicalId, resourceType, properties);
 
   try {
     await this.getClient().send(

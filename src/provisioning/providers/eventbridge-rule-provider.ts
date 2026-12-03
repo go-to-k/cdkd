@@ -30,7 +30,7 @@ import {
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
-import { create } from './eventbridge-rule/create.js';
+import { create, createPreflight } from './eventbridge-rule/create.js';
 import { update } from './eventbridge-rule/update.js';
 import { deleteImpl } from './eventbridge-rule/delete.js';
 
@@ -225,6 +225,16 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   /**

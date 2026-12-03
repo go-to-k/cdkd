@@ -19,7 +19,11 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { stringifyValue } from '../../../utils/stringify.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
-import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
+import type {
+  CreateContext,
+  ResourceCreateResult,
+  ResourceUpdateResult,
+} from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { revertReplacementRefusal } from '../../revert-no-replace.js';
@@ -42,17 +46,16 @@ import {
 // ─── AWS::ApiGateway::Resource ──────────────────────────────────────
 
 /**
- * Create an API Gateway Resource (path part)
+ * `createResource()`'s pre-flight: every check it makes on the bag before
+ * any AWS call. It makes no call, so a destroy-then-create replacement runs
+ * it BEFORE deleting the old resource (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function createResource(
-  this: ApiGatewayProvider,
+export function createResourcePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  log.debug(`Creating API Gateway Resource ${logicalId}`);
-
+  _context?: CreateContext
+): { restApiId: string; parentId: string; pathPart: string } {
   const restApiId = properties['RestApiId'] as string;
   const parentId = properties['ParentId'] as string;
   const pathPart = properties['PathPart'] as string;
@@ -64,6 +67,26 @@ export async function createResource(
       logicalId
     );
   }
+  return { restApiId, parentId, pathPart };
+}
+
+/**
+ * Create an API Gateway Resource (path part)
+ */
+export async function createResource(
+  this: ApiGatewayProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  log.debug(`Creating API Gateway Resource ${logicalId}`);
+
+  const { restApiId, parentId, pathPart } = createResourcePreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   try {
     const response = await this.apiGatewayClient.send(
@@ -288,6 +311,29 @@ export function getResourceAttribute(
 // ─── AWS::ApiGateway::Deployment ───────────────────────────────────
 
 /**
+ * `createDeployment()`'s pre-flight: every check it makes on the bag before
+ * any AWS call. It makes no call, so a destroy-then-create replacement runs
+ * it BEFORE deleting the old deployment (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createDeploymentPreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { restApiId: string } {
+  const restApiId = properties['RestApiId'] as string;
+
+  if (!restApiId) {
+    throw new ProvisioningError(
+      `RestApiId is required for API Gateway Deployment ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { restApiId };
+}
+
+/**
  * Create an API Gateway Deployment
  */
 export async function createDeployment(
@@ -299,15 +345,7 @@ export async function createDeployment(
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating API Gateway Deployment ${logicalId}`);
 
-  const restApiId = properties['RestApiId'] as string;
-
-  if (!restApiId) {
-    throw new ProvisioningError(
-      `RestApiId is required for API Gateway Deployment ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
+  const { restApiId } = createDeploymentPreflight(logicalId, resourceType, properties);
 
   try {
     const description = properties['Description'] as string | undefined;

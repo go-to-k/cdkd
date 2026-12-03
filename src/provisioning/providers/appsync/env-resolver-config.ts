@@ -417,19 +417,25 @@ export async function resolveInlineOrS3Template(
   logicalId: string,
   mask: MaskerFn = maskerOrIdentity(undefined)
 ): Promise<string | undefined> {
-  if (inline !== undefined) {
-    if (s3Location !== undefined) {
-      this.logger.warn(
-        `${resourceType} ${logicalId}: both ${inlineKey} and ${s3Key} are set — ` +
-          `using the inline ${inlineKey} and ignoring ${s3Key} (CFn treats them as alternatives)`
-      );
-    }
-    return inline as string;
-  }
-  if (s3Location !== undefined) {
+  if (fetchesS3Location(inline, s3Location)) {
     return this.fetchS3LocationBody(s3Location, resourceType, logicalId, s3Key, mask);
   }
-  return undefined;
+  if (inline !== undefined && s3Location !== undefined) {
+    this.logger.warn(
+      `${resourceType} ${logicalId}: both ${inlineKey} and ${s3Key} are set — ` +
+        `using the inline ${inlineKey} and ignoring ${s3Key} (CFn treats them as alternatives)`
+    );
+  }
+  return inline as string | undefined;
+}
+
+/**
+ * Whether an inline-or-S3 pair fetches its `*S3Location` (the inline value
+ * wins when both are set). Shared with the Resolver create pre-flight, which
+ * stops at the first pair that fetches (go-to-k/cdkd#7627).
+ */
+export function fetchesS3Location(inline: unknown, s3Location: unknown): boolean {
+  return inline === undefined && s3Location !== undefined;
 }
 
 /**

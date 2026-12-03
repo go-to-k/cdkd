@@ -19,6 +19,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
+  CreateContext,
   ResourceCreateResult,
   ResourceUpdateResult,
   UpdateContext,
@@ -37,6 +38,30 @@ import {
 } from './shared.js';
 
 // ─── AWS::ApiGatewayV2::Authorizer ────────────────────────────────
+/**
+ * `createAuthorizer()`'s pre-flight: every check it makes on the bag before
+ * any AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * BEFORE deleting the old authorizer (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function authorizerCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { apiId: string; authorizerType: string } {
+  const apiId = properties['ApiId'] as string;
+  const authorizerType = properties['AuthorizerType'] as string;
+
+  if (!apiId || !authorizerType) {
+    throw new ProvisioningError(
+      `ApiId and AuthorizerType are required for API Gateway V2 Authorizer ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { apiId, authorizerType };
+}
+
 export async function createAuthorizer(
   this: ApiGatewayV2Provider,
   logicalId: string,
@@ -46,17 +71,8 @@ export async function createAuthorizer(
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating API Gateway V2 Authorizer ${logicalId}`);
 
-  const apiId = properties['ApiId'] as string;
-  const authorizerType = properties['AuthorizerType'] as string;
+  const { apiId, authorizerType } = authorizerCreatePreflight(logicalId, resourceType, properties);
   const name = (properties['Name'] as string) || logicalId;
-
-  if (!apiId || !authorizerType) {
-    throw new ProvisioningError(
-      `ApiId and AuthorizerType are required for API Gateway V2 Authorizer ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
 
   try {
     // Issue #2080: after an earlier ambiguous attempt, name the authorizer

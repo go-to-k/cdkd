@@ -33,6 +33,11 @@ import {
   pasteableAwsCommand,
   type PasteableAwsCommand,
 } from '../../replacement-protection-advice.js';
+import { apiCreatePreflight } from './api.js';
+import { stageCreatePreflight } from './stage.js';
+import { integrationCreatePreflight } from './integration.js';
+import { routeCreatePreflight } from './route.js';
+import { authorizerCreatePreflight } from './authorizer.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import type { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
@@ -170,6 +175,37 @@ export async function create(
         resourceType,
         logicalId
       );
+  }
+}
+
+/**
+ * `create()`'s pre-flight, run before a destroy-then-create replacement's
+ * delete (go-to-k/cdkd#7627): dispatches to the same per-type pre-flight each
+ * `create*()` runs. An unsupported type refuses nothing here.
+ */
+export function refuseCreate(
+  this: ApiGatewayV2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  switch (resourceType) {
+    case 'AWS::ApiGatewayV2::Api':
+      apiCreatePreflight(logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::ApiGatewayV2::Stage':
+      stageCreatePreflight(logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::ApiGatewayV2::Integration':
+      integrationCreatePreflight(logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::ApiGatewayV2::Route':
+      routeCreatePreflight(logicalId, resourceType, properties, context);
+      return;
+    case 'AWS::ApiGatewayV2::Authorizer':
+      authorizerCreatePreflight(logicalId, resourceType, properties, context);
+      return;
   }
 }
 

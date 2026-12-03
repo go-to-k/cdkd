@@ -23,7 +23,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { generatedNameFor } from '../resource-name.js';
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
-import { refuseMalformedDesiredTags } from '../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../tag-list.js';
 import { identityTimestamp } from '../../deployment/recorded-identity-attributes.js';
 import {
   assertRecordedIdentity,
@@ -118,6 +118,41 @@ export class StepFunctionsProvider implements ResourceProvider {
     return this.s3Client;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call. It makes no call, so a destroy-then-create replacement runs it
+   * BEFORE deleting the old state machine (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { desiredTags: CfnTagEntry[]; roleArn: string } {
+    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+    const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    const roleArn = properties['RoleArn'] as string | undefined;
+
+    if (!roleArn) {
+      throw new ProvisioningError(
+        `RoleArn is required for Step Functions state machine ${logicalId}`,
+        resourceType,
+        logicalId
+      );
+    }
+    return { desiredTags, roleArn };
+  }
+
   /**
    * Create a Step Functions state machine
    */
@@ -128,21 +163,16 @@ export class StepFunctionsProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating Step Functions state machine ${logicalId}`);
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-    const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    const { desiredTags, roleArn } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     const stateMachineName =
       (properties['StateMachineName'] as string | undefined) ||
       (this.generatedCreateName(resourceType, logicalId, properties) as string);
-    const roleArn = properties['RoleArn'] as string | undefined;
-
-    if (!roleArn) {
-      throw new ProvisioningError(
-        `RoleArn is required for Step Functions state machine ${logicalId}`,
-        resourceType,
-        logicalId
-      );
-    }
 
     try {
       // Build definition string - handle inline string/object forms AND the
