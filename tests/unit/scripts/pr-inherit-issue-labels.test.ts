@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vite-plus/test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -485,6 +485,37 @@ describe('pr-inherit-issue-labels resolve step', () => {
       ].join('\n'),
     );
     chmodSync(join(stub, 'gh'), 0o755);
+    // GitHub's runners and a developer's machine carry `unzip`, and there the
+    // REAL one runs. A minimal host (the remote test VMs) does not, and the
+    // step then refuses every artifact -- correct for the workflow, useless
+    // for these cases. Only there, a shim reading `unzip -p <zip> <entry>`
+    // for the STORED entries `storedZip` writes stands in.
+    const hasUnzip = spawnSync('sh', ['-c', 'command -v unzip'], { stdio: 'ignore' }).status === 0;
+    if (!hasUnzip) {
+      writeFileSync(
+        join(stub, 'unzip'),
+        [
+          '#!/usr/bin/env node',
+          "const fs = require('node:fs');",
+          'const [, , flag, zip, want] = process.argv;',
+          "if (flag !== '-p') process.exit(2);",
+          'const b = fs.readFileSync(zip);',
+          'let at = 0;',
+          'while (b.readUInt32LE(at) === 0x04034b50) {',
+          '  const size = b.readUInt32LE(at + 18);',
+          '  const nameLen = b.readUInt16LE(at + 26);',
+          '  const extraLen = b.readUInt16LE(at + 28);',
+          "  const name = b.toString('utf8', at + 30, at + 30 + nameLen);",
+          '  const start = at + 30 + nameLen + extraLen;',
+          '  if (name === want) { process.stdout.write(b.subarray(start, start + size)); process.exit(0); }',
+          '  at = start + size;',
+          '}',
+          'process.exit(11);',
+          '',
+        ].join('\n'),
+      );
+      chmodSync(join(stub, 'unzip'), 0o755);
+    }
   });
 
   afterAll(() => {
