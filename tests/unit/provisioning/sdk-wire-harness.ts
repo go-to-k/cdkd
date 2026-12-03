@@ -47,8 +47,11 @@ export const wire: string[] = [];
  */
 export const calls: string[] = [];
 
-/** How many `send`s the run in progress made, including ones the SDK refused before `build`. */
-const sends = { count: 0 };
+/**
+ * How many `send`s the run in progress made, including ones the SDK refused
+ * before `build`, and how many of them were reads (`READ_COMMAND`).
+ */
+const sends = { count: 0, reads: 0 };
 
 /** The write sequence's command inputs, `[command, input]` JSON, beside `wire`. */
 const inputs: string[] = [];
@@ -70,8 +73,11 @@ export function addOutputOverrides(extra: Record<string, OutputOverride>): void 
 
 // A read delivers no property, so it is left out of the comparison: otherwise
 // an update that lists subscriptions but never unsubscribes one still differs
-// from one that does nothing.
-const READ_COMMAND = /^(Get|List|Describe)/;
+// from one that does nothing. The read verbs the providers send: `Get`,
+// `List`, `Describe`, `Head` (S3's HeadBucket / HeadObject) and `BatchGet`
+// (CodeBuild). Not `Batch` alone (`BatchDeleteImage` writes) nor `Check`
+// (License Manager's `CheckoutLicense` writes).
+const READ_COMMAND = /^(Get|List|Describe|Head|BatchGet)/;
 
 // --- Fake outputs from the operation's output schema --------------------------
 //
@@ -250,12 +256,13 @@ function bodyText(body: unknown): string {
 }
 
 /**
- * While set, every request is answered by throwing: a probe that only asks
- * whether a create refuses BEFORE its first call stops at that call instead of
- * running on into waits a malformed value never satisfies.
+ * While set, every WRITE is answered by throwing: a probe that only asks
+ * whether a create refuses BEFORE its first write stops at that write instead
+ * of running on into waits a malformed value never satisfies. Reads answer as
+ * ever, so a refusal made after a read (go-to-k/cdkd#7632) is still reached.
  */
 let abortOnCall = false;
-const ABORTED_AT_FIRST_CALL = 'sdk-wire-harness: aborted at the first call';
+const ABORTED_AT_FIRST_CALL = 'sdk-wire-harness: aborted at the first write';
 
 /** The context a state replay hands `create()` (and the rollback reversal `refuseCreate`). */
 const REPLAY_CONTEXT: CreateContext = { replayingState: true };
@@ -278,8 +285,8 @@ function capturing<T extends Capturable>(client: T): T {
         body?: unknown;
       };
       calls.push(`${command} ${req.path}`);
-      if (abortOnCall) throw new Error(ABORTED_AT_FIRST_CALL);
       if (READ_COMMAND.test(command)) return { output, response: {} };
+      if (abortOnCall) throw new Error(ABORTED_AT_FIRST_CALL);
       // The command INPUT as the provider built it, in SDK member names and
       // before any protocol wrapping (`member.N`, XML, URI labels): what
       // `landingChains` reads to say WHICH member a value went to.
@@ -306,10 +313,12 @@ function capturing<T extends Capturable>(client: T): T {
   client.middlewareStack.add(middleware as never, options as never);
   // Every `send`, counted at its first step: a request the SDK's own
   // serialization refuses never reaches `build`, yet the provider did call.
-  const sent = (next: (args: unknown) => Promise<unknown>) => (args: unknown) => {
-    sends.count++;
-    return next(args);
-  };
+  const sent =
+    (next: (args: unknown) => Promise<unknown>, context: SmithyContext) => (args: unknown) => {
+      sends.count++;
+      if (READ_COMMAND.test(context.commandName ?? '')) sends.reads++;
+      return next(args);
+    };
   client.middlewareStack.add(sent as never, { step: 'initialize', name: 'wireSends' } as never);
   return client;
 }
@@ -824,6 +833,7 @@ export async function record(run: () => Promise<unknown>): Promise<Outcome> {
   wire.length = 0;
   calls.length = 0;
   sends.count = 0;
+  sends.reads = 0;
   inputs.length = 0;
   try {
     await run();
@@ -908,34 +918,56 @@ export interface ProbeResult {
  * while `sends` still counts that create's calls. Undefined when the two
  * agree.
  *
- * A runtime error (`TypeError` & co.) before any call is no refusal to mirror;
- * with `crashExempt` (the wrong-JSON-kind probe, a value CloudFormation's
- * schema validation refuses before any handler runs) it is ignored, anywhere
- * else it is reported like a refusal, so a crash on an ordinary template
- * cannot pass unseen.
+ * go-to-k/cdkd#7632: the arms then await `refuseCreateAfterReads`, so a
+ * refusal `create()` makes after its READS (`READ_COMMAND`, or none: the
+ * client's region) and before its first write must be that hook's, with the
+ * same message: awaited with the same armed reads (`rearm`), it must throw it,
+ * and send no write. Where `create()` reaches a write or succeeds, it must
+ * throw nothing. A refusal before any call may be the hook's when
+ * `refuseCreate` lets it through (a refusal decided by the client's region).
+ *
+ * A runtime error (`TypeError` & co.) before any write is no refusal to
+ * mirror; with `crashExempt` (the wrong-JSON-kind probe, a value
+ * CloudFormation's schema validation refuses before any handler runs) it is
+ * ignored, anywhere else it is reported like a refusal, so a crash on an
+ * ordinary template cannot pass unseen.
  *
  * Bounds (go-to-k/cdkd#7627): the probes remove, vary (to the next enum
  * member, or another value of the same kind) and re-kind each path, so a
  * refusal of a value of the RIGHT kind out of its range (a `DelaySeconds`
  * above 900) is reached only when a bag already carries such a value; the
- * shared driver's cases cover those per provider. And only AWS calls are
- * observed: a non-SDK side effect of `refuseCreate` (a module-level cache, an
- * idempotency token, `reportCreatedResource`) is not, which the pre-flight
+ * shared driver's cases cover those per provider. A read answering what
+ * trips a refusal (another owner holding a name) is reached only where an
+ * arm answers it (`sdk-wire-read-refuse-7632.test.ts`). And only AWS calls
+ * are observed: a non-SDK side effect of either hook (a module-level cache,
+ * an idempotency token, `reportCreatedResource`) is not, which the pre-flight
  * contract in docs/provider-rules.md forbids instead.
  */
-export function refuseCreateMismatch(
+export async function refuseCreateMismatch(
   p: ResourceProvider,
   resourceType: string,
   bag: Bag,
   outcome: Outcome,
   crashExempt = false,
-  context?: CreateContext
-): string | undefined {
-  const preflight = outcome.threw && sends.count === 0;
+  context?: CreateContext,
+  rearm?: () => void
+): Promise<string | undefined> {
+  const createSends = sends.count;
+  const createReads = sends.reads;
+  const createCalls = [...calls];
+  const preflight = outcome.threw && createSends === 0;
+  // Refused after reads alone: a write the harness aborted is a write.
+  const afterReads =
+    outcome.threw &&
+    createSends > 0 &&
+    createReads === createSends &&
+    outcome.message !== ABORTED_AT_FIRST_CALL;
+  const crashed = outcome.threw && isCrash(errorsOf.get(outcome));
   let refused: string | undefined;
   if (p.refuseCreate) {
     calls.length = 0;
     sends.count = 0;
+    sends.reads = 0;
     try {
       const result: unknown = p.refuseCreate('L', resourceType, structuredClone(bag), context);
       if (typeof (result as { then?: unknown } | undefined)?.then === 'function') {
@@ -946,21 +978,62 @@ export function refuseCreateMismatch(
     }
     if (sends.count > 0) return `refuseCreate made ${sends.count} AWS call(s): ${calls.join(', ')}`;
   }
+  // The arms await the read-side hook only once `refuseCreate` let the bag
+  // through.
+  let hookRefused: string | undefined;
+  if (p.refuseCreateAfterReads && refused === undefined) {
+    rearm?.();
+    calls.length = 0;
+    sends.count = 0;
+    sends.reads = 0;
+    const outer = abortOnCall;
+    // A write the hook sends is refused, never answered.
+    abortOnCall = true;
+    try {
+      await p.refuseCreateAfterReads('L', resourceType, structuredClone(bag), context);
+    } catch (error) {
+      hookRefused = (error as Error).message;
+    } finally {
+      abortOnCall = outer;
+    }
+    if (sends.count > sends.reads) {
+      return `refuseCreateAfterReads made a write call: ${calls.join(', ')}`;
+    }
+  }
+  const theirs = (side: string, threw: string | undefined, implemented: boolean): string =>
+    !implemented
+      ? `${side} is not implemented`
+      : threw === undefined
+        ? `${side} did not throw`
+        : `${side} threw ${JSON.stringify(threw)}`;
   if (preflight) {
     const createMessage = (outcome as { message: string }).message;
     if (refused === createMessage) return undefined;
-    const crashed = isCrash(errorsOf.get(outcome));
+    // A refusal decided by the client's region: the read-side hook's.
+    if (refused === undefined && hookRefused === createMessage) return undefined;
     if (crashed && crashExempt) return undefined;
-    const theirs = !p.refuseCreate
-      ? 'refuseCreate is not implemented'
-      : refused === undefined
-        ? 'refuseCreate did not throw'
-        : `refuseCreate threw ${JSON.stringify(refused)}`;
     const kind = crashed ? 'crashed' : 'refused';
-    return `create() ${kind} before any AWS call (${JSON.stringify(createMessage)}); ${theirs}`;
+    return (
+      `create() ${kind} before any AWS call (${JSON.stringify(createMessage)}); ` +
+      theirs('refuseCreate', refused, p.refuseCreate !== undefined)
+    );
   }
   if (refused !== undefined) {
     return `refuseCreate threw ${JSON.stringify(refused)} where create() did not refuse before its first AWS call`;
+  }
+  if (afterReads) {
+    const createMessage = (outcome as { message: string }).message;
+    if (hookRefused === createMessage) return undefined;
+    if (crashed && crashExempt) return undefined;
+    const kind = crashed ? 'crashed' : 'refused';
+    return (
+      `create() ${kind} after ${createReads} read(s) and before any write ` +
+      `(${JSON.stringify(createMessage)}; ${createCalls.join(', ')}); ` +
+      theirs('refuseCreateAfterReads', hookRefused, p.refuseCreateAfterReads !== undefined)
+    );
+  }
+  if (hookRefused !== undefined) {
+    return `refuseCreateAfterReads threw ${JSON.stringify(hookRefused)} where create() did not refuse before its first write`;
   }
   return undefined;
 }
@@ -1046,13 +1119,22 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   const recordCreate = async (label: string, bag: Bag): Promise<Outcome> => {
     const outcome = await record(create(bag));
     const crashExempt = label.startsWith('create-malformed:');
-    const mismatch = refuseCreateMismatch(p, c.resourceType, bag, outcome, crashExempt);
+    const rearm = (): void => armFor(c, {});
+    const mismatch = await refuseCreateMismatch(
+      p,
+      c.resourceType,
+      bag,
+      outcome,
+      crashExempt,
+      undefined,
+      rearm
+    );
     if (mismatch !== undefined) refuseCreateMismatches[label] = mismatch;
     // The same bag replayed from state (`replayingState`, the rollback's
     // delete-first reversal): a pre-flight exempting the replay must be
     // exempted on both sides, so a `refuseCreate` that drops its context
-    // fails here. Only its pre-call outcome matters, so it stops at the
-    // first call.
+    // fails here. Only its outcome before a write matters, so it stops at
+    // the first write.
     const outer = abortOnCall;
     abortOnCall = true;
     try {
@@ -1060,13 +1142,14 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
         armFor(c, {});
         return p.create('L', c.resourceType, structuredClone(bag), REPLAY_CONTEXT);
       });
-      const replayMismatch = refuseCreateMismatch(
+      const replayMismatch = await refuseCreateMismatch(
         p,
         c.resourceType,
         bag,
         replayed,
         crashExempt,
-        REPLAY_CONTEXT
+        REPLAY_CONTEXT,
+        rearm
       );
       if (replayMismatch !== undefined) refuseCreateMismatches[`replay:${label}`] = replayMismatch;
     } finally {
@@ -1506,7 +1589,11 @@ export function describeWireCases(cases: TypeCase[]): void {
         });
         expect(created).toMatchObject({ threw: false });
         expect([...calls], 'create').toEqual(expected.create);
-        expect(refuseCreateMismatch(p, t.resourceType, {}, created)).toBeUndefined();
+        expect(
+          await refuseCreateMismatch(p, t.resourceType, {}, created, false, undefined, () =>
+            armFor(t, {})
+          )
+        ).toBeUndefined();
         const createdId = (createdResult as { physicalId: string }).physicalId;
         const want = t.noProperties!.createdId;
         if (typeof want === 'string') expect(createdId).toBe(want);

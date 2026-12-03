@@ -61,7 +61,7 @@ can say what CloudFormation sends).
 | AWS::DocDB::DBInstance | `CreateDBInstance.DBInstanceIdentifier` | DBInstanceIdentifier | derived | a generated physical name when the template names none |
 | AWS::DocDB::DBInstance | `CreateDBInstance.Engine` | (none) | constant | the only engine of the type |
 | AWS::DocDB::DBSubnetGroup | `CreateDBSubnetGroup.DBSubnetGroupName` | DBSubnetGroupName | derived | a generated physical name when the template names none |
-| AWS::DynamoDB::GlobalTable | `CreateTable.TableName` | TableName | derived | a generated physical name when the template names none (`generatedNameFor`, computed in the call-free pre-flight `dynamodb-globaltable/create-preflight.ts`, go-to-k/cdkd#7627) |
+| AWS::DynamoDB::GlobalTable | `CreateTable.TableName` | TableName | derived | a generated physical name when the template names none (`generatedNameFor`, computed in the call-free pre-flight `dynamodb-globaltable/create-preflight.ts`, go-to-k/cdkd#7627); the request carrying it (`TableName: tableName`) is built by `createRequestPlan` in `dynamodb-globaltable/create-request.ts` (go-to-k/cdkd#7632) |
 | AWS::DynamoDB::Table | `CreateTable.TableName` | TableName | derived | a generated physical name when the template names none |
 | AWS::EC2::Instance | `RunInstances.MaxCount` | (none) | constant | one instance per resource |
 | AWS::EC2::Instance | `RunInstances.MinCount` | (none) | constant | one instance per resource |

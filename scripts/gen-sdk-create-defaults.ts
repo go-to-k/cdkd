@@ -470,7 +470,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::DynamoDB::GlobalTable CreateTable.TableName',
-    { kind: 'derived', evidence: 'TableName: tableName', note: 'a generated physical name when the template names none (`generatedNameFor`, computed in the call-free pre-flight `dynamodb-globaltable/create-preflight.ts`, go-to-k/cdkd#7627)' },
+    { kind: 'derived', evidence: 'createRequestPlan.call(', note: 'a generated physical name when the template names none (`generatedNameFor`, computed in the call-free pre-flight `dynamodb-globaltable/create-preflight.ts`, go-to-k/cdkd#7627); the request carrying it (`TableName: tableName`) is built by `createRequestPlan` in `dynamodb-globaltable/create-request.ts` (go-to-k/cdkd#7632)' },
   ],
   [
     'AWS::DynamoDB::Table CreateTable.TableName',

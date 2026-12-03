@@ -1,25 +1,11 @@
 /**
  * go-to-k/cdkd#7627: the create probes of `sdk-wire-harness.ts` whose
- * `refuseCreate` may disagree with `create()` (`refuseCreateMismatch`), as
+ * `refuseCreate` (or, go-to-k/cdkd#7632, `refuseCreateAfterReads`) may
+ * disagree with `create()` (`refuseCreateMismatch`), as
  * `<resource type> <bag name> <probe label>` -> why. Exact: a key the probe no
  * longer reports fails, so a fixed entry must leave the list.
  */
-/**
- * `AWS::DynamoDB::GlobalTable` probes whose refusal `create()` makes only
- * after `await client.config.region()`: the cross-region create's
- * ResourcePolicy refusal, which compares a replica's region with the client's. A synchronous `refuseCreate` cannot read the region, so these
- * still refuse after the delete until the async pre-flight hook of
- * go-to-k/cdkd#7632 lands. `<bag> <probe label>`.
- */
-const GLOBAL_TABLE_AFTER_REGION_READ = ['single-region create-vary:Replicas.0.Region'];
-
 export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(
-    GLOBAL_TABLE_AFTER_REGION_READ.map((key) => [
-      `AWS::DynamoDB::GlobalTable ${key}`,
-      'refused after the region read, which a synchronous refuseCreate cannot make (go-to-k/cdkd#7632)',
-    ])
-  ),
   'AWS::CloudWatch::Alarm anomaly band create:Metrics.0.MetricStat.Metric':
     'a TypeError reading MetricStat.Metric, not a refusal: Metric is required by the CloudFormation schema inside MetricStat, so no template that validates omits it',
   'AWS::CloudWatch::Alarm anomaly band replay:create:Metrics.0.MetricStat.Metric':

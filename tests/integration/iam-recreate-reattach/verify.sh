@@ -16,6 +16,11 @@
 # role ran without the Deny guardrail and outside its profile, and the group
 # without its policy and member, while state recorded all of them.
 #
+# go-to-k/cdkd#7632 arm (Phase 3b): `--recreate-via-sdk-provider` of the
+# profile onto a role re-made out of band is refused BEFORE the old profile is
+# deleted (the create's role compare reads AWS, so it is awaited through
+# `refuseCreateAfterReads`); the old profile and its record stay.
+#
 # go-to-k/cdkd#6769 arm (Phase 1 / 1c): the UserToGroupAddition reads back, so
 # the stack drifts clean with exit 0 and no drift-unknown row; a user removed
 # from the group out of band is drift on its `Users` (exit 1); put back with
@@ -368,6 +373,66 @@ echo "    OK: role, group and user re-created; every attachment is back"
 # go-to-k/cdkd#6609: the re-attach rewrote the attachments right after the
 # re-create, so their baselines must be the live values too.
 assert_iam_baselines "phase 3 (re-create and re-attach)"
+
+# --- Phase 3b: a re-create refused after a read keeps the old profile (go-to-k/cdkd#7632)
+# `--recreate-via-sdk-provider` deletes the recorded profile, then calls the
+# SDK provider's create, which compares the profile's in-stack role with its
+# recorded RoleId (#6722) and refuses a stranger under the name. That compare
+# needs an AWS read, so before #7632 it ran only inside create(), after the
+# delete: the deploy refused and the profile was gone. Now the arm awaits the
+# provider's `refuseCreateAfterReads` before the delete. The seed puts the
+# profile on Cloud Control (the flag acts on a cc-api record) while its role
+# is still the stack's; the stranger is the role re-made out of band.
+echo "==> Phase 3b: a re-create refused after a read keeps the old profile (#7632)"
+PROFILE_LID=$(jq -r '.Resources | to_entries[] | select(.value.Type == "AWS::IAM::InstanceProfile") | .key' "${TEMPLATE}" | head -1)
+[ -n "${PROFILE_LID}" ] || { echo "FAIL: no instance profile logical id in ${TEMPLATE}" >&2; exit 1; }
+SEED_OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --recreate-via-cc-api "${PROFILE_LID}" --yes 2>&1) || {
+  printf '%s\n' "${SEED_OUT}" >&2
+  echo "FAIL: #7632 seed: the --recreate-via-cc-api deploy of ${PROFILE_LID} failed" >&2
+  exit 1
+}
+[ "$(state_json | jq -r --arg k "${PROFILE_LID}" '.resources[$k].provisionedBy')" = "cc-api" ] ||
+  { echo "FAIL: #7632 premise: ${PROFILE_LID} is not recorded on cc-api after the seed" >&2; exit 1; }
+# The compare reads the role only when its record carries a RoleId.
+RECORDED_ROLE_ID=$(state_json | jq -r --arg k "${ROLE_ID}" '.resources[$k].attributes.RoleId // ""')
+[ -n "${RECORDED_ROLE_ID}" ] ||
+  { echo "FAIL: #7632 premise: ${ROLE_ID}'s record carries no RoleId, so no compare would run" >&2; exit 1; }
+IP_BEFORE=$(aws iam get-instance-profile --instance-profile-name "${PROFILE}" \
+  --query InstanceProfile.InstanceProfileId --output text)
+# The stranger: the role deleted and re-created under its name out of band
+# (its only attachments are the profile and the managed policy).
+aws iam remove-role-from-instance-profile --instance-profile-name "${PROFILE}" --role-name "${ROLE}"
+aws iam detach-role-policy --role-name "${ROLE}" --policy-arn "${POLICY_ARN}"
+aws iam delete-role --role-name "${ROLE}"
+aws iam create-role --role-name "${ROLE}" --assume-role-policy-document \
+  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
+STRANGER_ID=$(role_id)
+[ -n "${STRANGER_ID}" ] && [ "${STRANGER_ID}" != "${RECORDED_ROLE_ID}" ] ||
+  { echo "FAIL: #7632 premise: the out-of-band role kept the recorded RoleId (${RECORDED_ROLE_ID})" >&2; exit 1; }
+# THE ARM.
+REFUSED_LOG="$(mktemp)"
+if node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --recreate-via-sdk-provider "${PROFILE_LID}" --yes >"${REFUSED_LOG}" 2>&1; then
+  tail -30 "${REFUSED_LOG}" >&2
+  echo "FAIL: #7632: the re-create onto a stranger role succeeded; its create refuses it" >&2
+  exit 1
+fi
+grep -qF "IAM role ${ROLE_ID} (its RoleId differs)" "${REFUSED_LOG}" ||
+  { tail -30 "${REFUSED_LOG}" >&2; echo "FAIL: #7632: the failed deploy does not name the stranger role's refusal" >&2; exit 1; }
+rm -f "${REFUSED_LOG}"
+# The discriminator: before #7632 the profile was deleted before the refusal.
+IP_AFTER=$(aws iam get-instance-profile --instance-profile-name "${PROFILE}" \
+  --query InstanceProfile.InstanceProfileId --output text 2>&1) ||
+  { echo "FAIL: #7632: the refused re-create deleted the old profile ${PROFILE}: ${IP_AFTER}" >&2; exit 1; }
+[ "${IP_AFTER}" = "${IP_BEFORE}" ] ||
+  { echo "FAIL: #7632: the profile is not the old copy (InstanceProfileId ${IP_BEFORE} -> ${IP_AFTER})" >&2; exit 1; }
+[ "$(state_json | jq -r --arg k "${PROFILE_LID}" '.resources[$k].physicalId + " " + .resources[$k].provisionedBy')" = "${PROFILE} cc-api" ] ||
+  { echo "FAIL: #7632: the profile's record moved after the refused re-create" >&2; exit 1; }
+echo "    OK: the refused re-create kept ${PROFILE} (${IP_BEFORE}) and its record"
+# The stranger is not the stack's: removed out of band, so the destroy below
+# meets the role gone (its record's delete reads NotFound).
+aws iam delete-role --role-name "${ROLE}"
 
 echo "==> Phase 4: Destroy + gone-probes"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes

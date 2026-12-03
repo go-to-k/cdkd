@@ -109,16 +109,7 @@ export async function createUserToGroupAddition(
   const { groupName, users } = userToGroupAdditionPreflight(logicalId, resourceType, properties);
 
   try {
-    await compareMembershipWrites({
-      client: this.iamClient,
-      owner: MEMBERSHIP_OWNER,
-      logicalId,
-      physicalId: logicalId,
-      adds: users.map((user) => membership(groupName, user)),
-      removes: [],
-      operation: 'update',
-      warn: (message) => log.warn(message),
-    });
+    await compareAdditionCreate.call(this, logicalId, groupName, users, log);
     for (const userName of users) {
       await this.iamClient.send(
         new AddUserToGroupCommand({
@@ -136,21 +127,72 @@ export async function createUserToGroupAddition(
       physicalId: logicalId,
     };
   } catch (error) {
-    // The identity refusals: already worded (no AWS text) and marked.
-    if (error instanceof RecordedIdentityError) throw error;
-    const cause = error instanceof Error ? error : undefined;
-    throw this.wrapMaskedError(
-      log.mask,
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create IAM UserToGroupAddition ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        )
-    );
+    throw wrapAdditionCreateError(this, logicalId, resourceType, log, error);
+  }
+}
+
+/** go-to-k/cdkd#6722: the memberships the create adds, each in-stack principal compared. */
+async function compareAdditionCreate(
+  this: IAMUserGroupProvider,
+  logicalId: string,
+  groupName: string,
+  users: readonly string[],
+  log: MaskedLogSinks
+): Promise<void> {
+  await compareMembershipWrites({
+    client: this.iamClient,
+    owner: MEMBERSHIP_OWNER,
+    logicalId,
+    physicalId: logicalId,
+    adds: users.map((user) => membership(groupName, user)),
+    removes: [],
+    operation: 'update',
+    warn: (message) => log.warn(message),
+  });
+}
+
+/** What `createUserToGroupAddition` throws for `error`, masked. */
+function wrapAdditionCreateError(
+  provider: IAMUserGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  log: MaskedLogSinks,
+  error: unknown
+): Error {
+  // The identity refusals: already worded (no AWS text) and marked.
+  if (error instanceof RecordedIdentityError) return error;
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapMaskedError(
+    log.mask,
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create IAM UserToGroupAddition ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        undefined,
+        cause
+      )
+  );
+}
+
+/**
+ * `createUserToGroupAddition`'s pre-flight and its read-then-refuse compare
+ * (go-to-k/cdkd#6722), awaited by a destroy-then-create replacement before
+ * its delete (go-to-k/cdkd#7632). Reads only.
+ */
+export async function additionCreateReadChecks(
+  this: IAMUserGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<void> {
+  const { groupName, users } = userToGroupAdditionPreflight(logicalId, resourceType, properties);
+  try {
+    await compareAdditionCreate.call(this, logicalId, groupName, users, log);
+  } catch (error) {
+    throw wrapAdditionCreateError(this, logicalId, resourceType, log, error);
   }
 }
 

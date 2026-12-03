@@ -25,6 +25,10 @@ import { markDeleteFirstBlocked, deleteFirstBlocker } from '../../../src/deploym
 import { RollbackInlinePolicyWriters } from '../../../src/deployment/inline-policy-claims.js';
 import { PASTE_PAYLOADS, expectNoCommandBesideDisplay } from '../utils/paste-harness.js';
 import { getCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
+import {
+  currentNameGeneration,
+  getExplicitSkipPrefix,
+} from '../../../src/provisioning/resource-name/stack-scope.js';
 
 // Single-attempt pass-through so a retried create does not sleep.
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -163,6 +167,121 @@ describe('reversing a delete-first replacement (go-to-k/cdkd#4690)', () => {
     expect(result.failures).toBe(1);
     expect(state['Listener']!.physicalId).toBe('listener-new');
     expect([...m.live]).toEqual(['listener-new']);
+  });
+
+  // go-to-k/cdkd#7632: a re-create refused after an AWS read
+  // (`refuseCreateAfterReads`) is awaited before the new resource is deleted.
+  it("awaits the re-create's read-side pre-flight before deleting the new resource", async () => {
+    const m = portModel();
+    const refuseCreateAfterReads = vi.fn(async (..._args: unknown[]) => {
+      await Promise.resolve();
+      m.calls.push('refuseCreateAfterReads');
+      throw new Error('another owner holds the name the old record names');
+    });
+    (m.provider as Record<string, unknown>)['refuseCreateAfterReads'] = refuseCreateAfterReads;
+    const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+    const result = await replayRollback([op(true)], state, 'S', m.ctx);
+    expect(m.calls).toEqual(['refuseCreateAfterReads']);
+    // The replay's context, plus the new copy the reversal deletes next.
+    expect(refuseCreateAfterReads.mock.calls[0]![3]).toMatchObject({
+      replayingState: true,
+      replacedPhysicalId: 'listener-new',
+      replacedResourceType: 'AWS::ElasticLoadBalancingV2::Listener',
+      replacedProperties: PROPS,
+    });
+    expect(result.failures).toBe(1);
+    expect(state['Listener']!.physicalId).toBe('listener-new');
+    expect([...m.live]).toEqual(['listener-new']);
+  });
+
+  it('deletes the new resource once the read-side pre-flight passes, in the create scope', async () => {
+    const m = portModel();
+    const scopes: unknown[] = [];
+    // The name-prefix scope (`inOriginalPrefix`): the OLD record's name
+    // generation and the skip-prefix flag the re-create derives names under.
+    const prefixes: unknown[][] = [];
+    const prefixScope = () => [currentNameGeneration('Listener'), getExplicitSkipPrefix()];
+    (m.provider as Record<string, unknown>)['refuseCreateAfterReads'] = vi.fn(async () => {
+      await Promise.resolve();
+      m.calls.push('refuseCreateAfterReads');
+      scopes.push(getCurrentResourceSecrets());
+      prefixes.push(prefixScope());
+    });
+    const create = m.provider.create.getMockImplementation()!;
+    m.provider.create.mockImplementation(async () => {
+      scopes.push(getCurrentResourceSecrets());
+      prefixes.push(prefixScope());
+      return create();
+    });
+    const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+    // The old record's generation differs from the scope's default (0), so a
+    // hook outside `inOriginalPrefix` reads another one.
+    const replaced = op(true);
+    replaced.previousState = { ...replaced.previousState!, nameGeneration: 3 };
+    const result = await replayRollback([replaced], state, 'S', m.ctx);
+    expect(m.calls).toEqual(['refuseCreateAfterReads', 'delete listener-new', 'create']);
+    expect(result.failures).toBe(0);
+    expect(scopes).toHaveLength(2);
+    expect(scopes[0]).toBeDefined();
+    expect(scopes[0]).toBe(scopes[1]);
+    expect(prefixes).toHaveLength(2);
+    expect(prefixes[1]![0]).toBe(3);
+    expect(prefixes[0]).toEqual(prefixes[1]);
+  });
+
+  // A transient failure on one of its reads is retried (the re-create's own
+  // inner loop) before the new resource is deleted.
+  it("retries the re-create's read-side pre-flight before deleting the new resource", async () => {
+    const m = portModel();
+    let attempts = 0;
+    (m.provider as Record<string, unknown>)['refuseCreateAfterReads'] = vi.fn(async () => {
+      await Promise.resolve();
+      attempts += 1;
+      m.calls.push(`refuseCreateAfterReads ${attempts}`);
+      if (attempts === 1) throw new Error('Rate exceeded');
+    });
+    vi.mocked(withRetry).mockImplementation(async (fn: () => Promise<unknown>) => {
+      try {
+        return await fn();
+      } catch {
+        return await fn();
+      }
+    });
+    try {
+      const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+      const result = await replayRollback([op(true)], state, 'S', m.ctx);
+      expect(m.calls).toEqual([
+        'refuseCreateAfterReads 1',
+        'refuseCreateAfterReads 2',
+        'delete listener-new',
+        'create',
+      ]);
+      expect(result.failures).toBe(0);
+    } finally {
+      vi.mocked(withRetry).mockImplementation((fn: () => Promise<unknown>) => fn());
+    }
+  });
+
+  it("runs the read-side pre-flight once for a provider that opts out of the outer retry, as its create", async () => {
+    const m = portModel();
+    (m.provider as Record<string, unknown>)['disableOuterRetry'] = true;
+    (m.provider as Record<string, unknown>)['refuseCreateAfterReads'] = vi.fn(async () => {
+      await Promise.resolve();
+      m.calls.push('refuseCreateAfterReads');
+      throw new Error('Rate exceeded');
+    });
+    const retried = vi.fn((fn: () => Promise<unknown>) => fn());
+    vi.mocked(withRetry).mockImplementation(retried);
+    try {
+      const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+      const result = await replayRollback([op(true)], state, 'S', m.ctx);
+      // One attempt, no retry loop, and the new resource is kept.
+      expect(m.calls).toEqual(['refuseCreateAfterReads']);
+      expect(retried).not.toHaveBeenCalled();
+      expect(result.failures).toBe(1);
+    } finally {
+      vi.mocked(withRetry).mockImplementation((fn: () => Promise<unknown>) => fn());
+    }
   });
 
   it('deletes the new resource and re-creates the old one when the pre-flight accepts it', async () => {

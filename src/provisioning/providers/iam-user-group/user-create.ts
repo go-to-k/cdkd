@@ -62,15 +62,24 @@ export function userCreatePreflight(
   return { desiredTags, groups };
 }
 
-export async function createUser(
+/**
+ * `createUser`'s pre-flight plus its one read-then-refuse check: the user's
+ * in-stack groups compared (go-to-k/cdkd#6722). Reads only; a
+ * destroy-then-create replacement awaits it before its delete
+ * (`refuseCreateAfterReads`, go-to-k/cdkd#7632). The old user is no holder
+ * the compare asks about: only each group's own record decides.
+ */
+export async function userCreateReadChecks(
   this: IAMUserGroupProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  const { value: v } = log;
-  log.debug(`Creating IAM user ${logicalId}`);
+): Promise<{
+  desiredTags: CfnTagEntry[];
+  groups: ReturnType<typeof userCreatePreflight>['groups'];
+  userName: string;
+}> {
   const { desiredTags, groups } = userCreatePreflight(logicalId, resourceType, properties);
 
   const userName = generateResourceNameWithFallback(
@@ -108,6 +117,25 @@ export async function createUser(
         )
     );
   }
+  return { desiredTags, groups, userName };
+}
+
+export async function createUser(
+  this: IAMUserGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  const { value: v } = log;
+  log.debug(`Creating IAM user ${logicalId}`);
+  const { desiredTags, groups, userName } = await userCreateReadChecks.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    log
+  );
 
   // go-to-k/cdkd#4583: set once CreateUser returns, or a replay adopts its own
   // user (#5660); cleared when the partial-create cleanup deleted the user, so

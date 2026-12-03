@@ -643,6 +643,36 @@ the right kind outside its range only when a bag carries one, so keep the
 pre-flight free of any other side effect (no cache, token or
 `reportCreatedResource`) and give a range refusal a driver case.
 
+A refusal `create()` makes only after an AWS READ (a command whose name starts
+with `Get`, `List`, `Describe`, `Head` or `BatchGet`, or the client's region)
+and before its first write — another owner holding an inline policy's name or
+a principal's recorded name, a region-decided shape — belongs in the optional
+async `refuseCreateAfterReads` instead (go-to-k/cdkd#7632; `IAMPolicyProvider`
+is the reference). Every arm awaits it right after `refuseCreate`, before the
+delete (and before the fallback's snapshot), through
+`refuseCreateAfterReadsBeforeDelete` in the same file: inside the arm's own
+inner retry around its `create()` (a throttled read retries before the delete;
+one that outlasts the retry fails the replacement with the old copy kept), in
+the same resolved-secret scope (and, on the rollback reversal, the same name
+prefix scope), with its log lines muted for the awaited chain only. The
+contract: reads only, never a write; safe to repeat, since `create()` makes the
+same reads again; the read-and-check is ONE function `create()` and the hook
+both call, masked and worded as `create()` throws it, with the same
+`replayingState` exemptions; synchronous refusals stay in `refuseCreate`. Its
+reads run while the copy the replacement deletes next still exists, so an
+ownership check treats that copy as the stack's own: the context carries
+`replacedPhysicalId`, `replacedResourceType` (the old type across a Type
+change) and `replacedProperties`, which a hook reads by that type (an
+`AWS::IAM::RolePolicy` replaced by an `AWS::IAM::Policy` of the same name still
+holds it on the same role). A recorded value the state redacted (a secret
+principal name) matches nothing, so such a copy reads as a foreign holder and
+the replacement is refused with the old copy kept: the safe side. The wire
+fence also covers it, with the same read verbs (any other command counts as a
+write): a create probe that refuses after reads alone must be refused by the
+hook with the same armed reads, and the hook must throw nothing where the
+create reaches a write; the harness's reads never answer a foreign holder, so
+`sdk-wire-read-refuse-7632.test.ts` arms those answers per provider.
+
 If a property is merely *unimplemented* rather than undeployable, this is the
 wrong mechanism — move it to `unhandledByDesign`, which converts the silent
 drop into the Cloud Control auto-route (see [`handledProperties` against the CFn schema](#handledproperties-against-the-cfn-schema)).

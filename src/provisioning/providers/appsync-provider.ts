@@ -22,6 +22,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
 import type {
   CreateContext,
+  RefuseCreateAfterReadsContext,
   ResourceProvider,
   ResourceCreateResult,
   ResourceDeleteResult,
@@ -104,6 +105,7 @@ import {
   deleteDataSource,
   createResolver,
   deleteResolver,
+  refuseResolverCreateAfterReads,
 } from './appsync/children.js';
 import {
   createApiKey,
@@ -308,6 +310,16 @@ export class AppSyncProvider implements ResourceProvider {
     context?: CreateContext
   ): void {
     return refuseCreate.call(this, logicalId, resourceType, properties, context);
+  }
+  /** `create()`'s refusals after a read, before a replacement's delete (go-to-k/cdkd#7632). */
+  async refuseCreateAfterReads(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void> {
+    if (resourceType !== 'AWS::AppSync::Resolver') return;
+    await refuseResolverCreateAfterReads.call(this, logicalId, resourceType, properties, context);
   }
   update(
     logicalId: string,

@@ -712,6 +712,27 @@ export interface CreateContext extends SecretMaskingContext {
   customResourceStackId?: string | undefined;
 }
 
+/**
+ * go-to-k/cdkd#7632: what a destroy-then-create replacement hands
+ * `ResourceProvider.refuseCreateAfterReads`: the replacement create's own
+ * {@link CreateContext}, plus the copy it is about to delete. That copy still
+ * exists while the hook reads (its names, its grants), so a check asking
+ * whether another owner holds a key treats it as this stack's own. ABSENT
+ * outside a replacement.
+ */
+export interface RefuseCreateAfterReadsContext extends CreateContext {
+  /** The physical id of the copy the replacement deletes after the hook. */
+  replacedPhysicalId?: string | undefined;
+  /**
+   * Its resource type: the replacement's own, or the old one across a Type
+   * change (an `AWS::IAM::RolePolicy` replaced by an `AWS::IAM::Policy` of the
+   * same name). Read {@link replacedProperties} by this type.
+   */
+  replacedResourceType?: string | undefined;
+  /** Its recorded properties (what it holds), in {@link replacedResourceType}'s shape. */
+  replacedProperties?: Record<string, unknown> | undefined;
+}
+
 /** {@link UpdateContext.rollingSignals}. */
 export interface RollingSignalWatch {
   /**

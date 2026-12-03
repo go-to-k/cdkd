@@ -1,4 +1,8 @@
-import { refuseCreateBeforeDelete } from '../../../provisioning/refuse-create.js';
+import {
+  refuseCreateAfterReadsBeforeDelete,
+  refuseCreateBeforeDelete,
+  replacedCopy,
+} from '../../../provisioning/refuse-create.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { guardedReplacementCreate } from '../create.js';
@@ -93,6 +97,21 @@ export async function recreateDestroyThenCreate(
   // bag (a custom resource's resolved-secret refusal) must see it here too.
   withCurrentResourceSecrets(updateSecrets, () =>
     refuseCreateBeforeDelete(replaceProvider, logicalId, resourceType, replaceProps, createContext)
+  );
+  // go-to-k/cdkd#7632: and its refusals made after an AWS read, in the same
+  // scope, before the delete too.
+  await withCurrentResourceSecrets(updateSecrets, () =>
+    refuseCreateAfterReadsBeforeDelete(
+      replaceProvider,
+      logicalId,
+      resourceType,
+      replaceProps,
+      createContext,
+      replacedCopy(currentResource, oldResourceType),
+      // The create's own inner retry below, minus its user-only interrupt:
+      // the old resource is still in place here.
+      (operation) => engine.withRetry(operation, logicalId, undefined, undefined, replaceProvider)
+    )
   );
   // Destroy-then-create path. Same `UpdateReplacePolicy:
   // Retain` semantics — retained old resources leak (named the

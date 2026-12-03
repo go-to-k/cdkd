@@ -30,6 +30,7 @@ export type {
   InlinePolicyPrincipalKind,
   InlinePolicyClaimed,
   CreateContext,
+  RefuseCreateAfterReadsContext,
 } from './resource/contexts.js';
 export { RESOURCE_NOT_FOUND, DriftReadRefusedError } from './resource/read-state.js';
 export type {

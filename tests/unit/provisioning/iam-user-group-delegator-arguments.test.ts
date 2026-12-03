@@ -88,6 +88,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['cleanupFailureText', 'core', 'cleanupFailureText', 3],
   ['create', 'core', 'create', 4],
   ['refuseCreate', 'core', 'refuseCreate', 4],
+  ['refuseCreateAfterReads', 'core', 'refuseCreateAfterReads', 4],
   ['update', 'core', 'update', 6],
   ['delete', 'core', 'deleteImpl', 5],
   ['createUser', 'user-create', 'createUser', 4],
