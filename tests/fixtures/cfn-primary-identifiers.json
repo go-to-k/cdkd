@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-01",
+  "generatedAt": "2026-12-03",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -294,6 +294,8 @@
     "AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation": ["ConfiguredModelAlgorithmAssociationArn"],
     "AWS::CleanRoomsML::TrainingDataset": ["TrainingDatasetArn"],
     "AWS::Cloud9::EnvironmentEC2": ["EnvironmentId"],
+    "AWS::CloudExtensions::Profile": ["Arn"],
+    "AWS::CloudExtensions::ProfileEntry": ["Arn"],
     "AWS::CloudFormation::ChangeSet": ["ChangeSetId"],
     "AWS::CloudFormation::GeneratedTemplate": ["GeneratedTemplateId"],
     "AWS::CloudFormation::GuardHook": ["HookArn"],
@@ -350,6 +352,7 @@
     "AWS::CloudWatch::Domain": ["Arn"],
     "AWS::CloudWatch::DomainAccessGrantForOrganization": ["Arn"],
     "AWS::CloudWatch::DomainForOrganization": ["Arn"],
+    "AWS::CloudWatch::Experiment": ["Arn"],
     "AWS::CloudWatch::InsightRule": ["Arn"],
     "AWS::CloudWatch::Integration": ["IntegrationArn"],
     "AWS::CloudWatch::LogAlarm": ["AlarmName"],
@@ -1849,5 +1852,5 @@
     "AWS::XRay::SamplingRule": ["RuleARN"],
     "AWS::XRay::TransactionSearchConfig": ["AccountId"]
   },
-  "absentFromBundle": ["AWS::BedrockAgentCore::Browser","AWS::BedrockAgentCore::CodeInterpreter","AWS::CloudExtensions::Profile","AWS::CloudExtensions::ProfileEntry"]
+  "absentFromBundle": ["AWS::BedrockAgentCore::Browser","AWS::BedrockAgentCore::CodeInterpreter"]
 }

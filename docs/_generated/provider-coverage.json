@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-02T01:17:15.430Z",
+  "generatedAt": "2026-12-03T04:09:01.917Z",
   "summary": {
     "tier1Count": 152,
-    "tier2Count": 1698,
+    "tier2Count": 1699,
     "tier3Count": 325,
-    "totalCount": 2175
+    "totalCount": 2176
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -480,6 +480,7 @@
     "AWS::CloudWatch::Domain",
     "AWS::CloudWatch::DomainAccessGrantForOrganization",
     "AWS::CloudWatch::DomainForOrganization",
+    "AWS::CloudWatch::Experiment",
     "AWS::CloudWatch::InsightRule",
     "AWS::CloudWatch::Integration",
     "AWS::CloudWatch::LogAlarm",
