@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../provisioning/protection-refusal.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -150,7 +151,10 @@ export function carriedSupersededRetrier(
             addSuperseded(host, outcome.replacement);
             changed = true;
           }
-          const detail = maskSecretsInText(describeAwsFailure(outcome.error).detail, bag);
+          // go-to-k/cdkd#7635: cdkd's own clause, appended after the mask.
+          const detail =
+            maskSecretsInText(describeAwsFailure(outcome.error).detail, bag) +
+            protectionRefusalNote(outcome.error, physicalId);
           engine.logger.warn(
             safeMsg`  ⚠ Failed to delete old resource ${logicalId} (${displayPhysicalId(resourceType, physicalId)}): ${detail}. ${SUPERSEDED_KEPT_REMEDY}.`
           );

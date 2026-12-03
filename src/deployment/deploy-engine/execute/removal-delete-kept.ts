@@ -18,6 +18,7 @@
 import type { DeployEngine, ProvisionCounts } from '../../deploy-engine.js';
 import type { ResourceChange, ResourceState } from '../../../types/state.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { deadlineFiredFor } from './helpers.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { getLiveRenderer } from '../../../utils/live-renderer.js';
@@ -107,7 +108,9 @@ export class RemovalDeletesKept {
    * Keep `logicalId` after its template-removal delete threw `error`.
    * `provisionResource` already printed it and recorded `RESOURCE_FAILED`;
    * this adds the warning and the count. The state record is still in
-   * `resources`: the delete threw before it dropped it.
+   * `resources`: the delete threw before it dropped it. A delete AWS refused
+   * for the resource's deletion protection says so (go-to-k/cdkd#7635): the
+   * retry the warning promises fails the same way while the flag is on.
    */
   keepFailure(
     engine: DeployEngine,
@@ -115,7 +118,8 @@ export class RemovalDeletesKept {
     change: ResourceChange,
     error: unknown,
     counts: ProvisionCounts,
-    progress: { current: number; total: number } | undefined
+    progress: { current: number; total: number } | undefined,
+    physicalId?: string
   ): void {
     this.keptBy.set(logicalId, logicalId);
     if (progress) progress.current++;
@@ -125,7 +129,7 @@ export class RemovalDeletesKept {
         ? 'its delete was interrupted, so it may still be in AWS'
         : deadlineFiredFor(error, logicalId)
           ? 'its delete did not finish within --resource-timeout (AWS may still complete it)'
-          : 'its delete failed, so it stays in AWS';
+          : `its delete failed${protectionRefusalNote(error, physicalId)}, so it stays in AWS`;
     engine.logger.warn(
       safeMsg`${logicalId} (${change.resourceType}) was removed from the template, but ${why}, and its cdkd state record was KEPT: the next 'cdkd deploy' retries the delete. The deploy's other changes stay applied, as CloudFormation's cleanup phase leaves them.`
     );

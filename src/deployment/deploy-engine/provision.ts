@@ -20,6 +20,10 @@ import {
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
+import {
+  isRethrownDeleteFailure,
+  protectionRefusalNote,
+} from '../../provisioning/protection-refusal.js';
 import { ProvisioningError, ResourceTimeoutError } from '../../utils/error-handler.js';
 import { resourceDeadlineBudget } from './resource-budget.js';
 import { getLiveRenderer } from '../../utils/live-renderer.js';
@@ -478,11 +482,19 @@ export async function provisionResource(
     // reads only untagged ones, and docs quote lines of this shape.
     const shownMessage = maskForResource(engine.secretsRun, logicalId, message);
     const shownId = safeMsg`${logicalId}`;
+    // go-to-k/cdkd#7635: an UPDATE's replacement fallback deletes the old
+    // resource first and rethrows that refusal unchanged (marked there);
+    // cdkd's own constant clause. A site that already wrote the clause into
+    // its own message never marks, so it is not printed twice.
+    const protectionNote =
+      change.changeType === 'UPDATE' && isRethrownDeleteFailure(error)
+        ? protectionRefusalNote(error, stateResources[logicalId]?.physicalId)
+        : '';
     engine.logger.error(
       maskForResource(
         engine.secretsRun,
         logicalId,
-        `Failed to ${change.changeType.toLowerCase()} ${shownId}: ${shownMessage}`
+        `Failed to ${change.changeType.toLowerCase()} ${shownId}: ${shownMessage}${protectionNote}`
       )
     );
 

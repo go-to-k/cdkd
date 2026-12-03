@@ -1,6 +1,7 @@
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
@@ -465,7 +466,8 @@ export async function finishReverseReplacement(
           mask(
             `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
               `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) failed: ` +
-              `${displaySafe(describeAwsFailure(deleteError).detail)}. ` +
+              // go-to-k/cdkd#7635: cdkd's own constant clause.
+              `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
               (recordSuperseded
                 ? `${SUPERSEDED_KEPT_REMEDY}.`
                 : `Delete it manually — it is no longer tracked in state.`)
@@ -622,6 +624,8 @@ export async function finishReverseReplacement(
             maskedFailureText(
               `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
               finishError,
+              // go-to-k/cdkd#7635: no physical id, so no note: the new copy's
+              // delete failure is caught and reported inside finish().
               mask
             )
           );

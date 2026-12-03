@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../provisioning/protection-refusal.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -16,6 +17,7 @@ import {
 import type { DeploymentEventError } from '../../types/deployment-events.js';
 import { extractDeploymentEventError } from '../../types/deployment-events.js';
 import type { ResourceState } from '../../types/state.js';
+import { journalOpPhysicalId, type JournalOpIdentitySource } from '../../types/rollback-journal.js';
 import type { CreateContext, ResourceDeleteResult } from '../../types/resource.js';
 import { type MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import {
@@ -496,11 +498,40 @@ function isOwnRemedyError(error: unknown): boolean {
 /**
  * The per-op failure text through the op's masker, except for one of this
  * module's own refusals, which {@link maskedRollbackEventError} explains: a
- * short id needle would otherwise cut into their pasteable commands.
+ * short id needle would otherwise cut into their pasteable commands. Given the
+ * op's `physicalId` (stripped from AWS text before matching), a protection
+ * refusal gets cdkd's own clause after the mask (go-to-k/cdkd#7635).
  */
-export function maskedFailureText(prefix: string, error: unknown, mask: MaskerFn): string {
+export function maskedFailureText(
+  prefix: string,
+  error: unknown,
+  mask: MaskerFn,
+  physicalId?: string
+): string {
   const text = rollbackFailureText(error);
-  return prefix + (isOwnRemedyError(error) ? text : mask(text));
+  if (isOwnRemedyError(error)) return prefix + text;
+  const note = physicalId === undefined ? '' : protectionRefusalNote(error, physicalId);
+  return prefix + mask(text) + note;
+}
+
+/**
+ * An op's `Rollback failed for` line. Only a CREATE's rollback is a delete, so
+ * only it passes its physical id and can carry the deletion-protection clause
+ * (go-to-k/cdkd#7635). `label` prefixes the id (`failed-op `).
+ */
+export function rollbackFailedLine(
+  label: string,
+  op: JournalOpIdentitySource,
+  error: unknown,
+  mask: MaskerFn
+): string {
+  const prefix = `  Rollback failed for ${label}${shownLogicalId(op.logicalId)} (${shownChangeType(op.changeType)}): `;
+  return maskedFailureText(
+    prefix,
+    error,
+    mask,
+    op.changeType === 'CREATE' ? journalOpPhysicalId(op) : undefined
+  );
 }
 
 /** Register an error {@link rollbackFailureText} may render per line. */

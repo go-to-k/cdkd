@@ -14,6 +14,7 @@ import {
 import { preparePropertiesForCcApi } from '../routing.js';
 import { replacementNameOrigin } from '../name-collision.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
+import { markRethrownDeleteFailure } from '../../../provisioning/protection-refusal.js';
 import {
   recordedProtectionEvidence,
   recordedProtectionNote,
@@ -466,7 +467,9 @@ export async function replaceFallbackFor(
           safeMsg`Old resource ${logicalId} already gone, proceeding with CREATE`
         );
       } else {
-        throw deleteError;
+        // go-to-k/cdkd#7635: the update's failure line names a protection
+        // refusal of this delete; the error itself is rethrown unchanged.
+        throw markRethrownDeleteFailure(deleteError);
       }
     }
     // Issue #1762: a skip fails the resource here too — the CREATE

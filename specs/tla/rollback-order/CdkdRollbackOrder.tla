@@ -27,13 +27,13 @@
        "inplace"  in-place UPDATE; reverted in place (classify.ts:500)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
-                  reaches (delete-replaced.ts:115 'deferred'); reversed by
+                  reaches (delete-replaced.ts:116 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
                   (replay-reverse-replacement.ts:223, replay-revert.ts:78)
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts:141), which the replay
-                  may split into two steps (replay-completed.ts:358)
+                  may split into two steps (replay-completed.ts:357)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
@@ -348,7 +348,7 @@ RunActs(r) ==
     [] kind[r] = "cfGone"  -> <<Act("recreateOld", r), Act("delNew", r)>>
     [] kind[r] = "df"      -> <<Act("dfReverse", r)>>
 
-\* recreateAhead (replay-completed.ts:361-407): a renamed reversal re-created
+\* recreateAhead (replay-completed.ts:360-406): a renamed reversal re-created
 \* before the first op naming it, unless its own old record names (or, since
 \* #7377, reaches) an op still to revert ahead of its slot that is not renamed.
 Eligible(t, st, so) ==
@@ -364,7 +364,7 @@ RA(refs, st, as, so) ==
        THEN LET inner == RA(SeqAsc(RevRefs(t)), st \cup {t}, as, so) IN
             RA(Tail(refs), inner[1], Append(inner[2], Act("recreateOld", t)), so)
        ELSE RA(Tail(refs), st, as, so)
-\* replay-completed.ts:408-430: each slot; a hoisted op's slot deletes its new copy.
+\* replay-completed.ts:407-429: each slot; a hoisted op's slot deletes its new copy.
 RECURSIVE Exec(_, _, _, _)
 Exec(k, st, as, so) ==
   IF k > Len(so) THEN as
@@ -391,7 +391,7 @@ PlanBefore7556 ==
 \* ------------------------------------------- the one replay order (#7556)
 \* replay-order.ts:85 orderReplaySteps over plan.ts:94 replaySteps's base order;
 \* edges replay-order.ts:231 (1), :259 (3), :281 (4); RKahn replay-order.ts:341;
-\* executed by replay-completed.ts:328.
+\* executed by replay-completed.ts:327.
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>

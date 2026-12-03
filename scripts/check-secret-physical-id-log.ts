@@ -127,6 +127,13 @@ const RECORD_MASKERS = new Set([
 ]);
 /** The module every masker above must be imported from. */
 const MASKER_MODULE = /(^|\/)secret-physical-id\.js$/;
+/**
+ * Take an id only to REMOVE it from AWS text before matching, and return fixed
+ * cdkd text: an id passed to one is not rendered (go-to-k/cdkd#7635).
+ */
+const ID_STRIPPERS = new Set(['protectionRefusalNote', 'protectionRefusalHint']);
+/** The modules the strippers above must be imported from. */
+const STRIPPER_MODULE = /(^|\/)(protection-refusal|protection-refusal-hint)\.js$/;
 
 /**
  * `non-secret-type`: the site sits in a function keyed by a CloudFormation
@@ -205,15 +212,6 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'the raw id is an ARGUMENT of revertReplacementOf, which compares it and masks both ids in ' +
       'the text it returns (its own sites are read as masked); a call is read as rendering its ' +
       'arguments, which this one does not',
-  },
-  {
-    file: 'src/cli/commands/destroy-runner/delete-resource.ts',
-    fn: 'deleteStackResource',
-    count: 1,
-    reason:
-      'the raw id is an ARGUMENT of protectionRefusalHint, which only removes it from AWS text ' +
-      'before matching and returns fixed cdkd text; a call is read as rendering its arguments, ' +
-      'which this one does not (#6855)',
   },
   {
     file: 'src/cli/commands/export/sg-ingress-rule-id.ts',
@@ -345,12 +343,16 @@ function importedAliases(source: ts.SourceFile): Map<string, string> {
     const bindings = stmt.importClause?.namedBindings;
     if (bindings === undefined || !ts.isNamedImports(bindings)) continue;
     // A same-named local function or another module's export is no masker.
-    if (!ts.isStringLiteral(stmt.moduleSpecifier) || !MASKER_MODULE.test(stmt.moduleSpecifier.text)) {
-      continue;
-    }
+    if (!ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    const fromMaskers = MASKER_MODULE.test(stmt.moduleSpecifier.text);
+    const fromStrippers = STRIPPER_MODULE.test(stmt.moduleSpecifier.text);
+    if (!fromMaskers && !fromStrippers) continue;
     for (const el of bindings.elements) {
       const imported = (el.propertyName ?? el.name).text;
-      if (imported === DISPLAY_HELPER || RECORD_MASKERS.has(imported)) {
+      if (
+        (fromMaskers && (imported === DISPLAY_HELPER || RECORD_MASKERS.has(imported))) ||
+        (fromStrippers && ID_STRIPPERS.has(imported))
+      ) {
         aliases.set(el.name.text, imported);
       }
     }
@@ -449,6 +451,9 @@ function isWrapped(node: ts.Node, root: ts.Node, aliases: Map<string, string>): 
         if (!isLiteralType(parent.arguments[0])) return true;
       }
       if (real !== undefined && RECORD_MASKERS.has(real) && parent.arguments.includes(child as ts.Expression)) {
+        return true;
+      }
+      if (real !== undefined && ID_STRIPPERS.has(real) && parent.arguments.includes(child as ts.Expression)) {
         return true;
       }
     }

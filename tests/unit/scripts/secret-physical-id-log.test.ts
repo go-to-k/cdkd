@@ -353,6 +353,27 @@ describe('check-secret-physical-id-log (go-to-k/cdkd#6716)', () => {
       expect(analyzeSource(elsewhere).map((s) => s.verdict)).toEqual(['raw']);
     });
 
+    it('reads an id passed to a protection-refusal stripper as not rendered, only from its own module (go-to-k/cdkd#7635)', () => {
+      const note =
+        "import { protectionRefusalNote } from '../provisioning/protection-refusal.js';\n" +
+        'logger.warn(`x failed${protectionRefusalNote(e, r.physicalId)}`)';
+      expect(analyzeSource(note).map((s) => s.verdict)).toEqual(['masked']);
+      const hint =
+        "import { protectionRefusalHint } from './protection-refusal-hint.js';\n" +
+        'logger.warn(`x ${protectionRefusalHint(e, t, false, r.physicalId)}`)';
+      expect(analyzeSource(hint).map((s) => s.verdict)).toEqual(['masked']);
+      // The id rendered beside the call is still raw.
+      const beside =
+        "import { protectionRefusalNote } from '../provisioning/protection-refusal.js';\n" +
+        'logger.warn(`x ${r.physicalId}${protectionRefusalNote(e, r.physicalId)}`)';
+      expect(analyzeSource(beside).map((s) => s.verdict)).toEqual(['raw', 'masked']);
+      // The right NAME from the wrong place strips nothing.
+      const elsewhere =
+        "import { protectionRefusalNote } from './somewhere-else.js';\n" +
+        'logger.warn(`x failed${protectionRefusalNote(e, r.physicalId)}`)';
+      expect(analyzeSource(elsewhere).map((s) => s.verdict)).toEqual(['raw']);
+    });
+
     it('refuses a file that does not parse instead of reading it as clean', () => {
       expect(() => analyzeSource('function f( {\nlogger.info(`${r.physicalId}`)')).toThrow(
         /does not parse/

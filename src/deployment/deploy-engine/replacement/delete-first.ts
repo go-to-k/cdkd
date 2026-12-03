@@ -6,6 +6,7 @@ import { refuseCreateBeforeDelete } from '../../../provisioning/refuse-create.js
  * re-exports every symbol it exported, so no importer changes.
  */
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import type { NoEchoDeleteValues } from '../../noecho-delete-reresolution.js';
 import { InterruptedError } from '../../deploy-engine.js';
 import { printingSecretsFor, secretNameBagFor } from '../masking.js';
@@ -228,7 +229,10 @@ export async function replaceDeleteFirstAndRecreate(
         // flattened newline inside a secret would no longer match its needle.
         safeMsg`Failed to delete old resource ${maskSecretsInText(logicalId, shownSecrets)} ` +
         safeMsg`(${maskSecretsInText(String(displayPhysicalId(currentResource.resourceType, currentResource.physicalId)), shownSecrets)}) ` +
-        safeMsg`during ${order}: ` +
+        // go-to-k/cdkd#7635: cdkd's own clause, needing no mask.
+        safeMsg`during ${order}` +
+        protectionRefusalNote(deleteError, currentResource.physicalId) +
+        ': ' +
         // go-to-k/cdkd#2676: the wrapped error's (masked) message is embedded
         // as-is and LAST: it can end in cdkd's own remedy command lines.
         safeMsg`${asIsMessage(failure)}`

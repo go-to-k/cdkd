@@ -422,6 +422,16 @@ The outcome depends on whether the replacement deletes first or creates first.
   old resource and its data stay in AWS, no longer tracked by
   cdkd. Delete it yourself once protection is off.
 
+#### Removing a protected resource from the template
+
+A deploy that removes a protected resource from the template completes, keeps
+the resource and its state record, and exits 2. The warning says AWS refused
+the delete because deletion protection is on. Every later deploy retries the
+delete and fails the same way until protection is off, so turn it off with the
+service's own API (the `aws logs put-log-group-deletion-protection` command
+above, for a log group) and deploy again. CloudFormation's cleanup phase fails
+the same delete.
+
 #### Turning protection off in the template takes two deploys
 
 For most types cdkd refuses the immutable change before it applies any

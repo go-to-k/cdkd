@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { cloudControlReplacementRefusal } from '../update-policy.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
@@ -677,6 +678,10 @@ async function retireCreatedAnother(
     return ' The resource this create made under the same id was deleted again.';
   } catch (error) {
     const detail = maskSecretsInText(describeAwsFailure(error).summary, input.updateSecrets);
-    return leftNote(safeMsg`its delete failed (${asIsMessage(detail)})`);
+    // go-to-k/cdkd#7635: cdkd's own clause, after the mask.
+    return leftNote(
+      safeMsg`its delete failed (${asIsMessage(detail)})` +
+        protectionRefusalNote(error, createResult.physicalId)
+    );
   }
 }

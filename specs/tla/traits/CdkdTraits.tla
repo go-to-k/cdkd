@@ -24,7 +24,7 @@
      fwd      create P, C, F (create.ts:348 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:78 sortRollbackCreates), best-effort continue
-              (replay-completed.ts:713); each delete retried by
+              (replay-completed.ts:640); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:308,
               replay-retry.ts:454, budget replay-retry.ts:414)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
@@ -33,7 +33,7 @@
                                                                 DestroyDelBudget
      replace  delete-first replacement of P, then C updated: old delete one
               call (delete-first.ts:153)                    DelFirstOldBudget
-              re-create retried (delete-first.ts:293)       DelFirstNewBudget
+              re-create retried (delete-first.ts:296)       DelFirstNewBudget
               C update (update-in-place.ts:427)                     UpdBudget
 
    AWS traits (per run):

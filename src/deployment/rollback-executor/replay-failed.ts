@@ -48,8 +48,7 @@ import {
   throwIfDeleteSkipped,
   refusalResourceType,
   shownLogicalId,
-  maskedFailureText,
-  shownChangeType,
+  rollbackFailedLine,
   maskedRollbackEventError,
   recordRollbackSkip,
   rollbackCannotAddress,
@@ -938,14 +937,8 @@ export async function replayFailedOperationsUnbound(
         // same plaintext bag, same DEFAULT-verbosity exposure. No registered
         // refusal is thrown on this path, so `rollbackFailureText` always takes
         // its flat arm here; it is called for the one spelling, not for a line.
-        logger.warn(
-          maskedFailureText(
-            // As `replaySingle`'s catch line (go-to-k/cdkd#4214).
-            `  Rollback failed for failed-op ${shownLogicalId(op.logicalId)} (${shownChangeType(op.changeType)}): `,
-            revertError,
-            mask
-          )
-        );
+        // As `replaySingle`'s catch line (go-to-k/cdkd#4214).
+        logger.warn(rollbackFailedLine('failed-op ', op, revertError, mask));
         result.failures++;
         pending.add(op);
         const failedRoute = createRollbackRoute ?? op.provisionedBy;

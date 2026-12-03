@@ -91,6 +91,19 @@ export class RemoveProtectionStack extends cdk.Stack {
     });
     logGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
+    // go-to-k/cdkd#7635: verify.sh steps 2e/2f re-deploy with
+    // CDKD_TEST_7635_REMOVE_LOG_GROUP=true, which REMOVES this protected log
+    // group from the template: AWS refuses the delete, and the deploy's
+    // warning must name the protection.
+    if (process.env.CDKD_TEST_7635_REMOVE_LOG_GROUP !== 'true') {
+      const removed = new logs.CfnLogGroup(this, 'RemovedProtectedLogGroup', {
+        retentionInDays: 1,
+        deletionProtectionEnabled: true,
+      });
+      removed.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      new cdk.CfnOutput(this, 'RemovedLogGroupName', { value: removed.ref });
+    }
+
     // ── AWS::DynamoDB::Table with DeletionProtectionEnabled: true ────
     // go-to-k/cdkd#5354: verify.sh step 2c re-deploys with
     // CDKD_TEST_5354_DROP_TABLE_PROTECTION=true, which REMOVES the property

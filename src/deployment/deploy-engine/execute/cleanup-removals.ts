@@ -199,7 +199,15 @@ async function deleteRemoval(
     if (!finished) {
       // go-to-k/cdkd#6969: kept, as CloudFormation's cleanup phase keeps the
       // update; after success an interrupt or a fired deadline is kept too.
-      kept.keepFailure(engine, logicalId, change, error, counts, progress);
+      kept.keepFailure(
+        engine,
+        logicalId,
+        change,
+        error,
+        counts,
+        progress,
+        previousState?.physicalId
+      );
       return;
     }
     deleteOutcome = undefined;
