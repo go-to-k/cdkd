@@ -40,7 +40,9 @@ const CASES: { type: string; props: Record<string, unknown> }[] = [
 
 describe('EC2 refuseCreate under a state replay (#7627)', () => {
   it.each(CASES)('$type: refused on a deploy', ({ type, props }) => {
-    expect(() => new EC2Provider().refuseCreate('R', type, structuredClone(props))).toThrow();
+    expect(() => new EC2Provider().refuseCreate('R', type, structuredClone(props))).toThrow(
+      /contains '\|'|more than one destination/
+    );
   });
 
   it.each(CASES)('$type: not refused on a replay, as create() warns instead', ({ type, props }) => {
