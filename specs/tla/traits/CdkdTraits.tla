@@ -58,6 +58,12 @@
                       :124, record dropped :142, re-create :165)
                                                                   RbDelBudget
                       re-create retried                     DelFirstNewBudget
+                      The rollback's create-first route deletes the new copy
+                      only after its create collided
+                      (replay-reverse-replacement/recreate.ts:315 -> :633),
+                      so that create already passed both refusals: not a
+                      destroy-then-create arm here.  The arm ends at the
+                      re-create, ended = "replace": P3rb does not apply.
               PreFlight  TRUE on main (#7624 the three deploy arms, #7634 the
                          rollback arm); FALSE = main before #7624, the
                          `-prefix` witness: the create's refusal fired only
@@ -256,6 +262,7 @@ TypeOK ==
   /\ phase \in {"fwd", "rb", "destroy", "replace", "done"}
   /\ aws \in [Res -> {"none", "pending", "active", "deleting"}]
   /\ att \in 0..10
+  /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev"}
 
 \* P1: at the end, everything existing in AWS is recorded.
 P1 == phase = "done" => \A r \in Res : Exists(r) => st[r]
