@@ -445,6 +445,46 @@ assert_eq "RetentionPeriodHours after its removal (kept, CFn parity, go-to-k/cdk
   "48" "${RETENTION_REMOVED}"
 echo "    removal kept the 48h retention"
 
+# --- Phase 2c2: ON_DEMAND -> PROVISIONED without ShardCount is refused (go-to-k/cdkd#7619)
+# CloudFormation fails the switch ("ShardCount is expected when
+# StreamMode=PROVISIONED"), declared and with StreamModeDetails removed, and
+# the stream stays ON_DEMAND. cdkd used to read the missing count as 1, so a
+# pre-fix build switches ${STRATEGY_STREAM_NAME} to a one-shard PROVISIONED
+# stream here. Phase 2c reset its strategy off AUTO, which UpdateStreamMode
+# would refuse for its own reason.
+RDS_SHARDS_BEFORE="$(aws kinesis describe-stream-summary --stream-name "${STRATEGY_STREAM_NAME}" \
+  --region "${REGION}" --query 'StreamDescriptionSummary.OpenShardCount' --output text)"
+assert_eq "#7619 premise: ${STRATEGY_STREAM_NAME} mode before the switch" "ON_DEMAND" \
+  "$(aws kinesis describe-stream-summary --stream-name "${STRATEGY_STREAM_NAME}" --region "${REGION}" \
+    --query 'StreamDescriptionSummary.StreamModeDetails.StreamMode' --output text)"
+for RDS_MODE in provisioned removed; do
+  echo "==> Phase 2c2 (${RDS_MODE}): switch ${STRATEGY_STREAM_NAME} to PROVISIONED without ShardCount (expect a refusal)"
+  CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_RDS_MODE="${RDS_MODE}" \
+    node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+  DECLARED_RDS="$(jq -r --arg n "${STRATEGY_STREAM_NAME}" '[.Resources[] | select(.Type == "AWS::Kinesis::Stream" and .Properties.Name == $n) | .Properties | "\(has("ShardCount")):\(.StreamModeDetails.StreamMode // "ABSENT")"] | join(",")' "cdk.out/${STACK}.template.json")"
+  if [ "${RDS_MODE}" = provisioned ]; then EXPECTED_RDS="false:PROVISIONED"; else EXPECTED_RDS="false:ABSENT"; fi
+  assert_eq "#7619 premise: the ${RDS_MODE} template's ShardCount:StreamMode" "${EXPECTED_RDS}" "${DECLARED_RDS}"
+  DEPLOY_2C2_LOG="$(mktemp)"
+  if CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_RDS_MODE="${RDS_MODE}" \
+    node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_2C2_LOG}" 2>&1; then
+    echo "FAIL: #7619 (${RDS_MODE}): the deploy switching to PROVISIONED without ShardCount succeeded; CloudFormation fails it. Tail:" >&2
+    tail -30 "${DEPLOY_2C2_LOG}" >&2
+    exit 1
+  fi
+  grep -qF "switches the stream mode from ON_DEMAND to PROVISIONED without ShardCount" "${DEPLOY_2C2_LOG}" ||
+    { echo "FAIL: #7619 (${RDS_MODE}): the failed deploy does not name the mode-switch refusal. Tail:" >&2; tail -30 "${DEPLOY_2C2_LOG}" >&2; exit 1; }
+  rm -f "${DEPLOY_2C2_LOG}"
+  assert_eq "#7619 (${RDS_MODE}): ${STRATEGY_STREAM_NAME} mode after the refused switch" "ON_DEMAND" \
+    "$(aws kinesis describe-stream-summary --stream-name "${STRATEGY_STREAM_NAME}" --region "${REGION}" \
+      --query 'StreamDescriptionSummary.StreamModeDetails.StreamMode' --output text)"
+  assert_eq "#7619 (${RDS_MODE}): ${STRATEGY_STREAM_NAME} OpenShardCount after the refused switch" \
+    "${RDS_SHARDS_BEFORE}" \
+    "$(aws kinesis describe-stream-summary --stream-name "${STRATEGY_STREAM_NAME}" --region "${REGION}" \
+      --query 'StreamDescriptionSummary.OpenShardCount' --output text)"
+done
+echo "    both switches refused; ${STRATEGY_STREAM_NAME} stayed ON_DEMAND with ${RDS_SHARDS_BEFORE} shards"
+
 # --- Phase 2r: a rollback keeps the observed metrics (go-to-k/cdkd#7506) ----
 # The restored record no longer names DesiredShardLevelMetrics, so only its
 # observed snapshot (the seven, read after Phase 2c) says what was on before

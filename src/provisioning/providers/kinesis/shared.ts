@@ -302,6 +302,25 @@ export function readDistributionStrategy(value: unknown, mask: MaskerFn): Distri
 export const KINESIS_DELETE_POLL_INTERVAL_MS = 2_000;
 export const KINESIS_DELETE_MAX_WAIT_MS = 5 * 60 * 1000;
 
+/**
+ * The `StreamMode` a `StreamModeDetails` value names: `PROVISIONED` when the
+ * block or its `StreamMode` is absent (the schema's default), `undefined` for a
+ * malformed value, which `readConfigString`'s shape guard refuses instead.
+ */
+export function declaredStreamMode(details: unknown): string | undefined {
+  if (details == null) return 'PROVISIONED';
+  if (typeof details !== 'object' || Array.isArray(details)) return undefined;
+  const mode = (details as Record<string, unknown>)['StreamMode'] ?? 'PROVISIONED';
+  return typeof mode === 'string' ? mode : undefined;
+}
+
+/**
+ * What CloudFormation fails a PROVISIONED stream without `ShardCount` with, on
+ * create and on update alike (real CloudFormation A/Bs, go-to-k/cdkd#7538 and
+ * go-to-k/cdkd#7619; nothing is changed).
+ */
+export const SHARD_COUNT_EXPECTED = 'ShardCount is expected when StreamMode=PROVISIONED';
+
 /** A Kinesis stream name, as `CreateStream` accepts it (never an ARN). */
 export function isStreamName(id: string): boolean {
   return /^[a-zA-Z0-9_.-]{1,128}$/.test(id);

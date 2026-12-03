@@ -16,6 +16,9 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 //                 DesiredShardLevelMetrics (ALL), which CloudFormation keeps
 //                 enabled (go-to-k/cdkd#7506), and its RetentionPeriodHours
 //                 (48), which CloudFormation keeps too (go-to-k/cdkd#7538).
+// Phase 2c2 (+ CDKD_TEST_RDS_MODE=provisioned|removed): the second stream
+//                 switches to PROVISIONED without ShardCount, which cdkd
+//                 refuses as CloudFormation fails it (go-to-k/cdkd#7619).
 // Phase 2r (+ CDKD_TEST_METRICS_ROLLBACK=true): the first stream declares
 //                 [IncomingBytes] and a 72h retention beside a queue SQS
 //                 refuses (created after the stream), so the deploy rolls the
@@ -133,6 +136,20 @@ export class KinesisStreamModeSwitchStack extends cdk.Stack {
     });
     if (process.env.CDKD_TEST_REMOVAL !== 'true') {
       (strategyStream.node.defaultChild as kinesis.CfnStream).recordDistributionStrategy = 'AUTO';
+    }
+    // go-to-k/cdkd#7619: CloudFormation FAILS a switch from ON_DEMAND to
+    // PROVISIONED without ShardCount ("ShardCount is expected when
+    // StreamMode=PROVISIONED"), declared or by removing StreamModeDetails, so
+    // cdkd refuses it before any call. CDKD_TEST_RDS_MODE (verify.sh Phase
+    // 2c2, after Phase 2c reset the strategy off AUTO, which AWS would refuse
+    // a switch on for its own reason) does each through an override: the L2
+    // declares no ShardCount for an ON_DEMAND stream.
+    const strategyMode = process.env.CDKD_TEST_RDS_MODE;
+    const strategyCfn = strategyStream.node.defaultChild as kinesis.CfnStream;
+    if (strategyMode === 'provisioned') {
+      strategyCfn.addPropertyOverride('StreamModeDetails.StreamMode', 'PROVISIONED');
+    } else if (strategyMode === 'removed') {
+      strategyCfn.addPropertyDeletionOverride('StreamModeDetails');
     }
     if (metricsRollback) {
       // Created after the stream's update and refused by SQS (the minimum

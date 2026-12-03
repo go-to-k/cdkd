@@ -23,7 +23,10 @@ import {
   readRetentionHours,
   readEncryptionKeyId,
   readDistributionStrategy,
+  declaredStreamMode,
+  SHARD_COUNT_EXPECTED,
 } from './shared.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
 /**
  * Create a Kinesis stream
@@ -123,6 +126,30 @@ export async function create(
     );
   }
 
+  // go-to-k/cdkd#7619: CloudFormation fails a PROVISIONED stream (declared,
+  // or StreamModeDetails absent) created without ShardCount, before any
+  // stream exists (real CloudFormation A/B: "ShardCount is expected when
+  // StreamMode=PROVISIONED"), where the `?? 1` below would create one shard.
+  // A state replay re-creates from a record the user cannot edit, so it keeps
+  // the one-shard fallback. A malformed StreamModeDetails is left to the shape
+  // guard in the try.
+  if (
+    declaredStreamMode(properties['StreamModeDetails']) === 'PROVISIONED' &&
+    properties['ShardCount'] == null &&
+    context?.replayingState !== true
+  ) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Kinesis stream ${logicalId}: the template declares a PROVISIONED stream without ` +
+          `ShardCount, which CloudFormation refuses (${SHARD_COUNT_EXPECTED}). Nothing was ` +
+          'created; declare ShardCount, or set StreamModeDetails.StreamMode to ON_DEMAND',
+        resourceType,
+        logicalId,
+        streamName
+      )
+    );
+  }
+
   // Set once CreateStream returns. No failure after it is this stream's name
   // collision: it is an auxiliary call's (the retention change,
   // StartStreamEncryption, EnableEnhancedMonitoring) or an ACTIVE wait's,
@@ -140,7 +167,8 @@ export async function create(
       'AWS::Kinesis::Stream StreamModeDetails'
     );
 
-    // ShardCount is required for PROVISIONED mode
+    // ShardCount is required for PROVISIONED mode: the pre-flight above
+    // refuses its absence, so the fallback serves a state replay only.
     const shardCount =
       streamMode === 'PROVISIONED' ? Number(properties['ShardCount'] ?? 1) : undefined;
 
