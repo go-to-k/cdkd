@@ -20,7 +20,7 @@ import { generatedNameFor } from '../../resource-name.js';
 import { isPlainImportValue, VALUE_NOT_SHOWN } from '../../import-helpers.js';
 import { logicalIdShown } from '../../composite-id.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
-import type { ResourceCreateResult } from '../../../types/resource.js';
+import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
 import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
@@ -74,7 +74,8 @@ export function createDesiredCount(properties: Record<string, unknown>): number 
 export function serviceCreatePreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { desiredTags: CfnTagEntry[] } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   return { desiredTags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };

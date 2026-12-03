@@ -36,7 +36,8 @@ import {
 export function createPreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { lists: ReturnType<typeof readLists> } {
   if (resourceType !== 'AWS::AutoScaling::AutoScalingGroup') {
     throw new ProvisioningError(
@@ -109,7 +110,7 @@ export async function create(
   const debug = (message: string): void => this.logger.debug(maskSecrets(message));
   debug(`Creating AutoScalingGroup ${logicalId}: ${maskSecrets(groupName)}`);
 
-  const { lists } = createPreflight(logicalId, resourceType, properties);
+  const { lists } = createPreflight(logicalId, resourceType, properties, context);
 
   // Set only when a failed create-time wiring could not be fully retired.
   let survivorNote: string | undefined;

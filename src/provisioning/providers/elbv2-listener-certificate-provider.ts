@@ -195,8 +195,13 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
   }
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    this.createPreflight(logicalId, resourceType, properties);
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
   }
 
   /**
@@ -208,7 +213,8 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
   private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    _context?: CreateContext
   ): { listenerArn: string; certificates: string[] } {
     this.assertType(resourceType, logicalId);
     const listenerArn = this.requireListenerArn(properties, logicalId);
@@ -232,7 +238,8 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     const { listenerArn, certificates } = this.createPreflight(
       logicalId,
       resourceType,
-      properties
+      properties,
+      context
     );
     const physicalId = `${logicalId}-${randomBytes(6).toString('hex')}`;
     this.logger.debug(safeMsg`Creating ListenerCertificate ${logicalId}`);

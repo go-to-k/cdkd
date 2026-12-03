@@ -20,6 +20,7 @@ import { markNotGone } from '../../not-gone.js';
 import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import type {
   ResourceCreateResult,
+  CreateContext,
   ResourceUpdateResult,
   UpdateContext,
   SecretMasker,
@@ -165,7 +166,8 @@ export async function refuseForeignListener(
 export function listenerCreatePreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { tags: Tag[] } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };

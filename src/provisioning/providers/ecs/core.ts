@@ -242,17 +242,18 @@ export function operationSinks(
 export function createPreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  context?: CreateContext
 ): void {
   switch (resourceType) {
     case 'AWS::ECS::Cluster':
-      clusterCreatePreflight(logicalId, resourceType, properties);
+      clusterCreatePreflight(logicalId, resourceType, properties, context);
       return;
     case 'AWS::ECS::TaskDefinition':
-      taskDefinitionCreatePreflight(logicalId, resourceType, properties);
+      taskDefinitionCreatePreflight(logicalId, resourceType, properties, context);
       return;
     case 'AWS::ECS::Service':
-      serviceCreatePreflight(logicalId, resourceType, properties);
+      serviceCreatePreflight(logicalId, resourceType, properties, context);
       return;
     default:
       return;

@@ -44,7 +44,8 @@ export function createPreflight(
   this: FSxFileSystemProvider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): FSxCreatePreflight {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
@@ -89,7 +90,8 @@ export async function create(
     this,
     logicalId,
     resourceType,
-    properties
+    properties,
+    context
   );
 
   this.logger.debug(`Creating FSx FileSystem ${logicalId}`);

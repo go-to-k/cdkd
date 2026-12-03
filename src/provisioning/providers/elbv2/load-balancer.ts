@@ -23,7 +23,7 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
-import type { ResourceCreateResult, SecretMasker } from '../../../types/resource.js';
+import type { ResourceCreateResult, SecretMasker, CreateContext } from '../../../types/resource.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { deferReadiness } from '../../deferred-readiness.js';
@@ -58,7 +58,8 @@ import {
 export function loadBalancerCreatePreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { tags: Tag[] } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };

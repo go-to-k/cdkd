@@ -214,8 +214,13 @@ export class ECRProvider implements ResourceProvider {
   }
 
   /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
-  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
-    this.createPreflight(logicalId, resourceType, properties);
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
   }
 
   /**
@@ -226,7 +231,8 @@ export class ECRProvider implements ResourceProvider {
   private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    _context?: CreateContext
   ): { desiredTags: CfnTagEntry[] } {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
@@ -243,7 +249,7 @@ export class ECRProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating ECR Repository ${logicalId}`);
-    const { desiredTags } = this.createPreflight(logicalId, resourceType, properties);
+    const { desiredTags } = this.createPreflight(logicalId, resourceType, properties, context);
 
     const repositoryName =
       (properties['RepositoryName'] as string | undefined) ||

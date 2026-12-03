@@ -268,17 +268,18 @@ export function logDeleteTargetGone(
 export function createPreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  context?: CreateContext
 ): void {
   switch (resourceType) {
     case 'AWS::ElasticLoadBalancingV2::LoadBalancer':
-      loadBalancerCreatePreflight(logicalId, resourceType, properties);
+      loadBalancerCreatePreflight(logicalId, resourceType, properties, context);
       return;
     case 'AWS::ElasticLoadBalancingV2::TargetGroup':
-      targetGroupCreatePreflight(logicalId, resourceType, properties);
+      targetGroupCreatePreflight(logicalId, resourceType, properties, context);
       return;
     case 'AWS::ElasticLoadBalancingV2::Listener':
-      listenerCreatePreflight(logicalId, resourceType, properties);
+      listenerCreatePreflight(logicalId, resourceType, properties, context);
       return;
     default:
       return;

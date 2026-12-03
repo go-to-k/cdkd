@@ -27,6 +27,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type {
   ResourceCreateResult,
+  CreateContext,
   ResourceUpdateResult,
   UpdateContext,
 } from '../../../types/resource.js';
@@ -65,7 +66,8 @@ import {
 export function clusterCreatePreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { desiredTags: CfnTagEntry[] } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   return { desiredTags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
@@ -485,7 +487,8 @@ function convertTrustedExecutionConfiguration(
 export function taskDefinitionCreatePreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): {
   desiredTags: CfnTagEntry[];
   trustedExecutionConfiguration: TrustedExecutionConfiguration | undefined;

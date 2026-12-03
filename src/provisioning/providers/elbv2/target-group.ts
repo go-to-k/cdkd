@@ -27,6 +27,7 @@ import { markNotGone } from '../../not-gone.js';
 import { detachKeptServiceHolders } from '../ecs/service-removal-keep.js';
 import type {
   ResourceCreateResult,
+  CreateContext,
   ResourceUpdateResult,
   SecretMasker,
 } from '../../../types/resource.js';
@@ -65,7 +66,8 @@ import {
 export function targetGroupCreatePreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>
+  properties: Record<string, unknown>,
+  _context?: CreateContext
 ): { tags: Tag[]; desiredTargets: Extract<TargetsRead, { kind: 'list' }> } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
