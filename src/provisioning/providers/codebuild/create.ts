@@ -8,7 +8,7 @@ import {
 } from '../../../deployment/retryable-errors.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
-import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import type { CodeBuildProvider } from '../codebuild-provider.js';
@@ -21,14 +21,54 @@ import {
   readTriggers,
 } from './shared.js';
 
-export async function create(
+/**
+ * The wrap `create()`'s catch throws, shared with {@link createPreflight} so a
+ * refusal raised from the pre-flight reads byte-identically. `beforeCreate`:
+ * no `CreateProject` returned yet, so the connection race may read as
+ * retryable.
+ */
+function wrapCreateProjectError(
+  provider: CodeBuildProvider,
+  mask: MaskerFn,
+  error: unknown,
+  logicalId: string,
+  resourceType: string,
+  beforeCreate: boolean
+): ProvisioningError {
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapCaughtError(
+    mask,
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create CodeBuild Project ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        undefined,
+        cause
+      ),
+    beforeCreate
+  );
+}
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old project
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
   this: CodeBuildProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating CodeBuild Project ${logicalId}`);
+): {
+  mask: MaskerFn;
+  visibilityRead: ReturnType<typeof readVisibility>;
+  triggersRead: TriggersRead;
+  input: ReturnType<CodeBuildProvider['mapProperties']>;
+} {
   const mask = maskerOrIdentity(context?.maskSecrets);
 
   // go-to-k/cdkd#2762: the visibility call runs AFTER `CreateProject`, so an
@@ -64,18 +104,41 @@ export async function create(
     );
   }
 
-  // Set once CreateProject returns: a later failure is the webhook or
-  // visibility call's, against a project no state record will hold.
-  let createdName: string | undefined;
+  let input: ReturnType<CodeBuildProvider['mapProperties']>;
   try {
     // go-to-k/cdkd#5095: an un-named project gets the generated name a
     // stack with an instance id gives every type; a legacy stack keeps the
     // bare logical id it always sent.
-    const input = this.mapProperties(
+    input = this.mapProperties(
       () => generatedNameFor('AWS::CodeBuild::Project', logicalId),
       properties
     );
+  } catch (error) {
+    throw wrapCreateProjectError(this, mask, error, logicalId, resourceType, true);
+  }
+  return { mask, visibilityRead, triggersRead, input };
+}
 
+export async function create(
+  this: CodeBuildProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating CodeBuild Project ${logicalId}`);
+  const { mask, visibilityRead, triggersRead, input } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
+
+  // Set once CreateProject returns: a later failure is the webhook or
+  // visibility call's, against a project no state record will hold.
+  let createdName: string | undefined;
+  try {
     const result = await this.getCreateClient().send(new CreateProjectCommand(input));
 
     const projectName = result.project!.name!;
@@ -108,20 +171,14 @@ export async function create(
     };
   } catch (error) {
     if (createdName !== undefined) markAuxiliaryFailure(error, logicalId);
-    const cause = error instanceof Error ? error : undefined;
     // Past `CreateProject` a retry of `create()` collides with the project it
     // made, so only that call's connection race may read as retryable.
-    const thrown = this.wrapCaughtError(
+    const thrown = wrapCreateProjectError(
+      this,
       mask,
       error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create CodeBuild Project ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        ),
+      logicalId,
+      resourceType,
       createdName === undefined
     );
     // The project exists and no state record will hold it, so name it for

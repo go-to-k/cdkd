@@ -11,6 +11,7 @@ import {
   type InstanceFleetType,
   type ManagedScalingPolicy,
   type AutoTerminationPolicy,
+  type RunJobFlowCommandInput,
   type RunJobFlowCommandOutput,
 } from '@aws-sdk/client-emr';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -47,13 +48,46 @@ import {
   clustersCreatedByThisProcess,
 } from './shared.js';
 
-export async function create(
+/**
+ * The wrap `create()`'s catch throws for a failure that is not already a
+ * `ProvisioningError`, shared with {@link createPreflight} so a refusal raised
+ * there reads byte-identically.
+ */
+function wrapEmrClusterCreateError(
+  provider: EMRClusterProvider,
+  context: CreateContext | undefined,
+  error: unknown,
+  logicalId: string,
+  resourceType: string
+): ProvisioningError {
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapCaughtError(
+    context?.maskSecrets,
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create EMR Cluster ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        undefined,
+        cause
+      )
+  );
+}
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the `RunJobFlow` input it then sends. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE terminating the old cluster
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
   this: EMRClusterProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
+): RunJobFlowCommandInput {
   if (resourceType !== 'AWS::EMR::Cluster') {
     throw new ProvisioningError(
       `Unsupported resource type: ${resourceType}`,
@@ -62,19 +96,16 @@ export async function create(
     );
   }
 
-  this.logger.debug(`Creating EMR Cluster ${logicalId}`);
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
-  let clusterId: string | undefined;
-
   try {
-    // Build the RunJobFlow input INSIDE the try so a malformed template value
-    // (e.g. a bad Instances shape) surfaces as a wrapped ProvisioningError
-    // rather than a raw throw.
+    // Build the RunJobFlow input under the create's wrap so a malformed
+    // template value (e.g. a bad Instances shape) surfaces as a wrapped
+    // ProvisioningError rather than a raw throw.
     const tags =
       properties['Tags'] !== undefined && properties['Tags'] !== null ? desiredTags : undefined;
-    const input = {
+    return {
       Name: properties['Name'] as string,
       ReleaseLabel: properties['ReleaseLabel'] as string | undefined,
       ServiceRole: properties['ServiceRole'] as string | undefined,
@@ -144,7 +175,25 @@ export async function create(
         properties['Instances'] as Record<string, unknown> | undefined
       ),
     };
+  } catch (error) {
+    if (error instanceof ProvisioningError) throw error;
+    throw wrapEmrClusterCreateError(this, context, error, logicalId, resourceType);
+  }
+}
 
+export async function create(
+  this: EMRClusterProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const input = createPreflight.call(this, logicalId, resourceType, properties, context);
+  this.logger.debug(`Creating EMR Cluster ${logicalId}`);
+
+  let clusterId: string | undefined;
+
+  try {
     // Issue #2080: after an earlier ambiguous attempt, name the cluster it
     // may have launched before a second RunJobFlow is sent. Detection only
     // -- see `orphan-report.ts`. A duplicate cluster bills per
@@ -282,19 +331,7 @@ export async function create(
       }
       throw error;
     }
-    const cause = error instanceof Error ? error : undefined;
-    const thrown = this.wrapCaughtError(
-      context?.maskSecrets,
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create EMR Cluster ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        )
-    );
+    const thrown = wrapEmrClusterCreateError(this, context, error, logicalId, resourceType);
     if (survivorId !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, survivorId);
       markNonRetryable(thrown);

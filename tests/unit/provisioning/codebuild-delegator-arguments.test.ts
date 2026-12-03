@@ -53,6 +53,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['mapArtifacts', mapProps, 'mapArtifacts', 2],
   ['mapProperties', mapProps, 'mapProperties', 2],
   ['create', create, 'create', 4],
+  ['refuseCreate', create, 'createPreflight', 4],
   ['createWebhook', create, 'createWebhook', 2],
   ['createWebhookOnNewProject', create, 'createWebhookOnNewProject', 2],
   ['reconcileWebhook', update, 'reconcileWebhook', 3],

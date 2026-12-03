@@ -294,13 +294,13 @@ export class ConnectInstanceProvider implements ResourceProvider {
     return read.values;
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    const mask = maskerOrIdentity(context?.maskSecrets);
+    _context?: CreateContext
+  ) {
     const identityType = properties['IdentityManagementType'];
     if (typeof identityType !== 'string' || identityType === '') {
       throw markNonRetryable(
@@ -325,6 +325,22 @@ export class ConnectInstanceProvider implements ResourceProvider {
       input.DirectoryId = properties['DirectoryId'];
     }
     if (tags.length > 0) input.Tags = Object.fromEntries(tags.map((t) => [t.Key, t.Value]));
+    return { input, alias, attributes };
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const mask = maskerOrIdentity(context?.maskSecrets);
+    const { input, alias, attributes } = this.refuseCreate(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     // Memoised per logical id for the deploy, so the engine's own retry of a
     // create whose response was lost resends the SAME token and is handed the

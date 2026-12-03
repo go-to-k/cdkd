@@ -1846,7 +1846,7 @@ function nestedContext(topicProvider: SNSTopicProvider): NestedStackProviderCont
 }
 
 /**
- * The real provider, its create / update run inside the nested-stack context
+ * The real provider, its create / update / refuseCreate run inside the nested-stack context
  * the deploy entry point binds around them (`withNestedStackContext`).
  */
 function nestedProvider(): ResourceProvider {
@@ -1856,6 +1856,9 @@ function nestedProvider(): ResourceProvider {
   const update = p.update.bind(p);
   p.create = (...args) => withNestedStackContext(ctx, () => create(...args));
   p.update = (...args) => withNestedStackContext(ctx, () => update(...args));
+  // go-to-k/cdkd#7627: the replacement arms run refuseCreate in the same scope.
+  const refuseCreate = p.refuseCreate!.bind(p);
+  p.refuseCreate = (...args) => withNestedStackContext(ctx, () => refuseCreate(...args));
   return p;
 }
 

@@ -34,9 +34,13 @@ async function spyAll(load: () => Promise<Record<string, unknown>>) {
 vi.mock('../../../src/provisioning/providers/agentcore-runtime/read-state.js', (io) =>
   spyAll(io as () => Promise<Record<string, unknown>>)
 );
+vi.mock('../../../src/provisioning/providers/agentcore-runtime/create-preflight.js', (io) =>
+  spyAll(io as () => Promise<Record<string, unknown>>)
+);
 
 import { AgentCoreRuntimeProvider } from '../../../src/provisioning/providers/agentcore-runtime-provider.js';
 import * as readState from '../../../src/provisioning/providers/agentcore-runtime/read-state.js';
+import * as createPreflight from '../../../src/provisioning/providers/agentcore-runtime/create-preflight.js';
 
 type Module = Record<string, unknown>;
 
@@ -44,10 +48,11 @@ type Module = Record<string, unknown>;
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['readCurrentState', readState, 'readCurrentState', 3],
   ['import', readState, 'importImpl', 1],
+  ['refuseCreate', createPreflight, 'createPreflight', 4],
 ];
 
 const allSpies = (): ReturnType<typeof vi.fn>[] =>
-  [readState].flatMap((m) =>
+  [readState, createPreflight].flatMap((m) =>
     Object.values(m as Module).filter((v): v is ReturnType<typeof vi.fn> => vi.isMockFunction(v))
   );
 
@@ -79,7 +84,7 @@ describe('AgentCoreRuntimeProvider delegators hand every argument to the moved b
   it('every moved function the companions export is reached by a delegator', () => {
     // A companion function no delegator names would be dead code, or a body
     // reached around the class.
-    for (const mod of [readState] as Module[]) {
+    for (const mod of [readState, createPreflight] as Module[]) {
       const named = DELEGATORS.filter(([, m]) => m === mod).map(([, , fn]) => fn);
       const exported = Object.keys(mod).filter((k) => vi.isMockFunction(mod[k]));
       expect(exported.sort()).toEqual(named.sort());

@@ -76,6 +76,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['getClient', 'core', 'getClient', 0],
   ['getCreateClient', 'core', 'getCreateClient', 0],
   ['create', 'create', 'create', 4],
+  ['refuseCreate', 'create', 'createPreflight', 4],
   ['toJobFlowInstancesConfig', 'create', 'toJobFlowInstancesConfig', 1],
   ['toInstanceGroupConfig', 'create', 'toInstanceGroupConfig', 2],
   ['toInstanceFleetConfig', 'create', 'toInstanceFleetConfig', 2],

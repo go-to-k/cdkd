@@ -245,6 +245,31 @@ export class LightsailAlarmProvider implements ResourceProvider {
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /** Every check `create()` makes on the bag before its first AWS call. */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { alarmName: string; input: PutAlarmCommandInput } {
+    const alarmName =
+      (properties['AlarmName'] as string | undefined) ||
+      (this.generatedCreateName(resourceType, logicalId, properties) as string);
+    // Built before the `try`: its refusal is cdkd's own, not an AWS failure.
+    const input = this.buildPutAlarmInput(logicalId, alarmName, properties);
+    return { alarmName, input };
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
@@ -252,13 +277,8 @@ export class LightsailAlarmProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(safeMsg`Creating Lightsail alarm ${logicalId}`);
-    const alarmName =
-      (properties['AlarmName'] as string | undefined) ||
-      (this.generatedCreateName(resourceType, logicalId, properties) as string);
+    const { alarmName, input } = this.createPreflight(logicalId, resourceType, properties, context);
     const mask = maskerOrIdentity(context?.maskSecrets);
-
-    // Built before the `try`: its refusal is cdkd's own, not an AWS failure.
-    const input = this.buildPutAlarmInput(logicalId, alarmName, properties);
     try {
       await this.send('PutAlarm', logicalId, (client) => client.send(new PutAlarmCommand(input)));
     } catch (error) {

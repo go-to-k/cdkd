@@ -50,6 +50,7 @@ type Module = Record<string, unknown>;
 /** [class method, companion module, moved function, the moved function's arity]. */
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['create', create, 'create', 4],
+  ['refuseCreate', create, 'createPreflight', 4],
   ['update', update, 'update', 6],
   ['readDesiredLists', update, 'readDesiredLists', 4],
   ['addNotificationsOnly', update, 'addNotificationsOnly', 3],

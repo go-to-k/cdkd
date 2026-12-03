@@ -162,14 +162,24 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     });
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /** Every check `create()` makes on the bag before its first AWS call. */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { tags: ReturnType<typeof refuseMalformedDesiredTags>; applicationId: string; name: string } {
     this.assertType(resourceType, logicalId);
-    this.logger.debug(safeMsg`Creating AppConfig Environment ${logicalId}`);
     const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
     const applicationId = properties['ApplicationId'] as string | undefined;
     const name = properties['Name'] as string | undefined;
@@ -182,6 +192,22 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
         )
       );
     }
+    return { tags, applicationId, name };
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { tags, applicationId, name } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
+    this.logger.debug(safeMsg`Creating AppConfig Environment ${logicalId}`);
 
     try {
       const monitors = this.monitorsOf(properties['Monitors']);

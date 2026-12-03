@@ -26,13 +26,19 @@ import { reportCreatedResource } from '../../created-resource-sink.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { addInstanceFleetLatch, fleetsCreatedByThisProcess, toNumber } from './shared.js';
 
-export async function create(
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call; returns the parent cluster id. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE removing the old fleet
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
   this: EMRInstanceFleetConfigProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
+  _context?: CreateContext
+): string {
   if (resourceType !== 'AWS::EMR::InstanceFleetConfig') {
     throw new ProvisioningError(
       `Unsupported resource type: ${resourceType}`,
@@ -49,6 +55,17 @@ export async function create(
       logicalId
     );
   }
+  return clusterId;
+}
+
+export async function create(
+  this: EMRInstanceFleetConfigProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const clusterId = createPreflight.call(this, logicalId, resourceType, properties, context);
 
   this.logger.debug(`Adding EMR instance fleet ${logicalId} to cluster ${clusterId}`);
 

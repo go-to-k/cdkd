@@ -338,10 +338,14 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     return n;
   }
 
-  /** The `CreateGameServerGroup` request for a template bag; refuses a malformed one. */
+  /**
+   * The `CreateGameServerGroup` request for a template bag; refuses a
+   * malformed one. `create()`'s pre-flight: it makes no call.
+   */
   private createInput(
     properties: Record<string, unknown>,
-    logicalId: string
+    logicalId: string,
+    _context?: CreateContext
   ): CreateGameServerGroupCommandInput {
     const name = str(properties['GameServerGroupName']);
     if (name === undefined) this.refuse('GameServerGroupName is required', logicalId);
@@ -401,6 +405,16 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     return input;
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    _resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createInput(properties, logicalId, context);
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
@@ -408,7 +422,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     const mask = maskerOrIdentity(context?.maskSecrets);
-    const input = this.createInput(properties, logicalId);
+    const input = this.createInput(properties, logicalId, context);
 
     this.logger.debug(
       mask(`Creating GameLift game server group ${logicalId}: ${input.GameServerGroupName}`)

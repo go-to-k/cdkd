@@ -244,17 +244,18 @@ export function wrapCaughtError(
 }
 
 /**
- * Create a custom resource by invoking its Lambda handler
+ * `create()`'s pre-flight: every check it makes on the bag before it invokes
+ * the handler; returns the service token. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old resource
+ * (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: CustomResourceProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating custom resource ${logicalId} (${resourceType})`);
-
+  _context?: CreateContext
+): string {
   const serviceToken = properties['ServiceToken'];
 
   if (!serviceToken) {
@@ -275,6 +276,22 @@ export async function create(
   }
 
   this.refuseResolvedSecret(logicalId, resourceType, properties);
+  return serviceToken;
+}
+
+/**
+ * Create a custom resource by invoking its Lambda handler
+ */
+export async function create(
+  this: CustomResourceProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating custom resource ${logicalId} (${resourceType})`);
+
+  const serviceToken = createPreflight.call(this, logicalId, resourceType, properties, context);
 
   try {
     const cfnResponse = await this.invokeCustomResourceWithRetry(
