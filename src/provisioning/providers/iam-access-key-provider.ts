@@ -21,8 +21,9 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
-import { replayWarn, requireConfigString } from '../config-shape.js';
+import { requireConfigString } from '../config-shape.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../masked-retry-logger.js';
+import { accessKeyCreatePreflight } from './iam-access-key-preflight.js';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
 import type { CreateContext, UpdateContext } from '../../types/resource.js';
 import {
@@ -227,25 +228,28 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     // context means identity.
     const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
     log.debug(`Creating IAM access key ${logicalId}`);
-
-    const userName = properties['UserName'] as string | undefined;
-    if (!userName) {
-      throw new ProvisioningError(
-        `AccessKey ${logicalId} requires UserName`,
-        resourceType,
-        logicalId
-      );
-    }
-    const status = requireConfigString(
-      properties['Status'],
-      'Active',
-      'AWS::IAM::AccessKey Status',
-      replayWarn(log, context)
+    const { userName, status } = accessKeyCreatePreflight(
+      logicalId,
+      resourceType,
+      properties,
+      log,
+      context
     );
 
     return this.withUserCreateLock(userName, () =>
       this.createAccessKeyUnderUserLock(logicalId, resourceType, userName, status, log)
     );
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
+    accessKeyCreatePreflight(logicalId, resourceType, properties, log, context);
   }
 
   /**

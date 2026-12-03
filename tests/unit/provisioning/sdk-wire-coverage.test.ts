@@ -60,6 +60,7 @@ import {
 } from './sdk-wire-revert-readback-allowed.js';
 import { READBACK_ARMS } from './sdk-wire-revert-readback-arms.js';
 import { MAX_UNMEASURED, REMOVAL_RESETS, UNMEASURED } from './sdk-wire-removal-resets.js';
+import { REFUSE_CREATE_EXEMPT, REFUSE_CREATE_UNWIRED } from './sdk-wire-refuse-create-exempt.js';
 
 // Every client class a covered provider reaches, wrapped so each instance
 // (shared or provider-built) is captured. A `vi.mock` factory is hoisted, so
@@ -1021,6 +1022,32 @@ describe('the read-back revert check ledger (#7025)', () => {
       expect(cased.has(type) && !(type in REVERT_READBACK_EXEMPT), key).toBe(true);
       expect(why.trim(), key).not.toBe('');
     }
+  });
+});
+
+describe('the refuseCreate ledger (#7627)', () => {
+  // The cased types whose provider implements refuseCreate, plus those listed
+  // unwired: the calibrated population of types whose create() refuses a
+  // template before its first AWS call (with the non-refusing types a wired
+  // multi-type provider also serves). A literal, so a wired provider dropping
+  // refuseCreate, or an unwired row deleted unwired, changes the count instead
+  // of dropping out silently. Wiring a listed type keeps it; a newly refusing
+  // type raises it.
+  const POPULATION = 145;
+  const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
+
+  it('lists only cased types', () => {
+    for (const type of Object.keys(REFUSE_CREATE_UNWIRED)) expect(cased.has(type), type).toBe(true);
+    for (const key of Object.keys(REFUSE_CREATE_EXEMPT)) {
+      expect(cased.has(key.split(' ')[0]!), key).toBe(true);
+    }
+  });
+
+  it('holds the calibrated population: wired plus unwired', () => {
+    const wired = ALL_CASES.filter(
+      (t) => typeof t.provider().refuseCreate === 'function' && !(t.resourceType in REFUSE_CREATE_UNWIRED)
+    ).map((t) => t.resourceType);
+    expect(wired.length + Object.keys(REFUSE_CREATE_UNWIRED).length).toBe(POPULATION);
   });
 });
 

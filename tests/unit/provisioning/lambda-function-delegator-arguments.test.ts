@@ -66,6 +66,7 @@ type Module = Record<string, unknown>;
 /** [class method, companion module, moved function, the moved function's arity]. */
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['create', create, 'create', 4],
+  ['refuseCreate', create, 'createPreflight', 4],
   ['wrapMaskedError', errors, 'wrapMaskedError', 3],
   ['applyPostCreateConfig', create, 'applyPostCreateConfig', 2],
   ['putRuntimeManagementConfig', create, 'putRuntimeManagementConfig', 2],

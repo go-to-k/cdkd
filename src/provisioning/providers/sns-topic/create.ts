@@ -11,7 +11,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { stringifyValue } from '../../../utils/stringify.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type { ResourceCreateResult, CreateContext, SecretMasker } from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
@@ -19,6 +19,22 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { skippedCleanupText, type NameHeldBefore } from '../create-ownership.js';
 import { buildDeliveryStatusAttributeMap } from './shared.js';
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old topic (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { desiredTags: CfnTagEntry[] } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  return { desiredTags };
+}
 
 /**
  * Create an SNS topic
@@ -48,8 +64,7 @@ export async function create(
   const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));
   this.logger.debug(`Creating SNS topic ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { desiredTags } = createPreflight(logicalId, resourceType, properties, context);
 
   const topicName =
     (properties['TopicName'] as string | undefined) ||

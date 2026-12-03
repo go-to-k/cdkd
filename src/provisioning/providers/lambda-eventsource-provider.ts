@@ -28,7 +28,11 @@ import {
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { withoutServerErrorRetries, type AmbiguousCreateWindow } from './ambiguous-create.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { create, reportPossibleMappingOrphans } from './lambda-eventsource/create.js';
+import {
+  create,
+  createPreflight,
+  reportPossibleMappingOrphans,
+} from './lambda-eventsource/create.js';
 import { update, applyUpdate, applyTagDiff } from './lambda-eventsource/update.js';
 import type { MappingReplay } from './lambda-eventsource/kms-restore.js';
 import { deleteImpl } from './lambda-eventsource/delete.js';
@@ -242,6 +246,16 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   reportPossibleMappingOrphans(

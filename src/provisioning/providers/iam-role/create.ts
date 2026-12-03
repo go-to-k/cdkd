@@ -10,7 +10,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generateResourceNameWithFallback } from '../../resource-name.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import { createMaskedLogSinks, withDerivedNameMasks } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
@@ -19,6 +19,31 @@ import { iamEntityLeftByThisCreate } from '../iam-replay-adopt.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { roleIdentityToken } from './shared.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call. It makes no call, so a destroy-then-create replacement runs it before
+ * deleting the old role (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createPreflight(
+  this: IAMRoleProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { tags: CfnTagEntry[]; assumeRolePolicyDocument: unknown } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const assumeRolePolicyDocument = properties['AssumeRolePolicyDocument'];
+  if (!assumeRolePolicyDocument) {
+    throw new ProvisioningError(
+      `AssumeRolePolicyDocument is required for IAM role ${logicalId}`,
+      resourceType,
+      logicalId
+    );
+  }
+  return { tags, assumeRolePolicyDocument };
+}
 
 /**
  * Create an IAM role
@@ -30,8 +55,13 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { tags, assumeRolePolicyDocument } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
   // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
   // shape), and every bag-derived value masked RAW as well -- the name, the
   // attached ARNs and the inline policy names all come out of the resolved
@@ -51,15 +81,6 @@ export async function create(
   );
   const { value: v } = log;
   log.debug(`Creating IAM role ${logicalId}`);
-  const assumeRolePolicyDocument = properties['AssumeRolePolicyDocument'];
-
-  if (!assumeRolePolicyDocument) {
-    throw new ProvisioningError(
-      `AssumeRolePolicyDocument is required for IAM role ${logicalId}`,
-      resourceType,
-      logicalId
-    );
-  }
 
   // go-to-k/cdkd#4583: set once CreateRole returns, or a replay adopts its own
   // role (#5656); cleared when the partial-create cleanup deleted the role, so

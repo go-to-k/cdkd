@@ -621,8 +621,23 @@ A destroy-then-create replacement (`--recreate-via-sdk-provider`, the
 delete-first arm, the update-not-supported fallback) deletes the old resource BEFORE calling `create()`, so a
 create-side pre-flight refusal there leaves no resource at all. A provider
 whose `create()` refuses without any AWS call also implements the optional
-`refuseCreate`, running the same checks: both arms call it before the delete
-(go-to-k/cdkd#7619, `KinesisStreamProvider` is the reference).
+`refuseCreate`: the call-free head of `create()` moves into one pre-flight
+function that `create()` and `refuseCreate` both call (never a copy of the
+predicate), and every arm calls it before the delete (go-to-k/cdkd#7619,
+`KinesisStreamProvider` is the reference). It throws exactly what `create()`
+would, honours the same exemptions (`replayingState`), makes no AWS call and
+is synchronous. The SDK wire harness enforces it for every cased provider
+(`refuseCreateMismatch` in `tests/unit/provisioning/sdk-wire-harness.ts`,
+go-to-k/cdkd#7627): each create probe that throws before its first call must
+throw the same message from `refuseCreate`, and `refuseCreate` must throw
+nothing else, once with the replacement's context and once with
+`replayingState` (the rollback reversal's), so `refuseCreate` passes its
+`context` on. Every arm calls it through `refuseCreateBeforeDelete`
+(`src/provisioning/refuse-create.ts`), which mutes its log lines: `create()`
+prints them. The fence sees AWS calls only, and its probes reach a value of
+the right kind outside its range only when a bag carries one, so keep the
+pre-flight free of any other side effect (no cache, token or
+`reportCreatedResource`) and give a range refusal a driver case.
 
 If a property is merely *unimplemented* rather than undeployable, this is the
 wrong mechanism — move it to `unhandledByDesign`, which converts the silent

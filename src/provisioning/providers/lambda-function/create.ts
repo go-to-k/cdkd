@@ -54,15 +54,24 @@ import {
 } from './shared.js';
 
 /**
- * Create a Lambda function
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old function
+ * (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: LambdaFunctionProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
+): {
+  functionName: string;
+  log: MaskedLogSinks;
+  desiredTags: ReturnType<typeof refuseMalformedDesiredTags>;
+  code: Record<string, unknown>;
+  role: string;
+} {
   const functionName =
     (properties['FunctionName'] as string | undefined) ||
     generatedNameFor('AWS::Lambda::Function', logicalId);
@@ -75,7 +84,6 @@ export async function create(
     properties
   );
 
-  log.debug(`Creating Lambda function ${logicalId}`);
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -106,6 +114,27 @@ export async function create(
     { replayingState: context?.replayingState },
     log.warn
   );
+  return { functionName, log, desiredTags, code, role };
+}
+
+/**
+ * Create a Lambda function
+ */
+export async function create(
+  this: LambdaFunctionProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const { functionName, log, desiredTags, code, role } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
+  log.debug(`Creating Lambda function ${logicalId}`);
 
   // Set once CreateFunction returns: every failure after it is an auxiliary
   // call's and must not classify as this function's name collision (#3826).

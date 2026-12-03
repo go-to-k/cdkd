@@ -1,10 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
-import type { ResourceProvider, UpdateContext } from '../../../src/types/resource.js';
+import type { CreateContext, ResourceProvider, UpdateContext } from '../../../src/types/resource.js';
 import { MEMBER_RENAMES, type TypeRenames } from './sdk-wire-member-renames.js';
 import { CALL_ROOTS, type CommandRoot } from './sdk-wire-call-roots.js';
 import { SDK_UNMODELLED_NESTED_PATHS } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
 import { describeRevertReadback } from './sdk-wire-revert-readback.js';
+import {
+  REFUSE_CREATE_EXEMPT_FILE,
+  REFUSE_CREATE_UNWIRED,
+  refuseCreateExemptFor,
+} from './sdk-wire-refuse-create-exempt.js';
 import {
   REMOVAL_LEDGER_FILE,
   REMOVAL_RESETS,
@@ -41,6 +46,9 @@ export const wire: string[] = [];
  * what a case with no properties pins (`TypeCase.noProperties`).
  */
 export const calls: string[] = [];
+
+/** How many `send`s the run in progress made, including ones the SDK refused before `build`. */
+const sends = { count: 0 };
 
 /** The write sequence's command inputs, `[command, input]` JSON, beside `wire`. */
 const inputs: string[] = [];
@@ -241,6 +249,17 @@ function bodyText(body: unknown): string {
   return normalizeSdkFilled(text);
 }
 
+/**
+ * While set, every request is answered by throwing: a probe that only asks
+ * whether a create refuses BEFORE its first call stops at that call instead of
+ * running on into waits a malformed value never satisfies.
+ */
+let abortOnCall = false;
+const ABORTED_AT_FIRST_CALL = 'sdk-wire-harness: aborted at the first call';
+
+/** The context a state replay hands `create()` (and the rollback reversal `refuseCreate`). */
+const REPLAY_CONTEXT: CreateContext = { replayingState: true };
+
 interface Capturable {
   middlewareStack: { add(middleware: never, options: never): void };
 }
@@ -259,6 +278,7 @@ function capturing<T extends Capturable>(client: T): T {
         body?: unknown;
       };
       calls.push(`${command} ${req.path}`);
+      if (abortOnCall) throw new Error(ABORTED_AT_FIRST_CALL);
       if (READ_COMMAND.test(command)) return { output, response: {} };
       // The command INPUT as the provider built it, in SDK member names and
       // before any protocol wrapping (`member.N`, XML, URI labels): what
@@ -284,6 +304,13 @@ function capturing<T extends Capturable>(client: T): T {
     };
   const options = { step: 'build', name: 'wireCapture', priority: 'low' };
   client.middlewareStack.add(middleware as never, options as never);
+  // Every `send`, counted at its first step: a request the SDK's own
+  // serialization refuses never reaches `build`, yet the provider did call.
+  const sent = (next: (args: unknown) => Promise<unknown>) => (args: unknown) => {
+    sends.count++;
+    return next(args);
+  };
+  client.middlewareStack.add(sent as never, { step: 'initialize', name: 'wireSends' } as never);
   return client;
 }
 
@@ -326,6 +353,17 @@ function parentOf(bag: Bag, path: Path): Record<string | number, unknown> {
   let node: Record<string | number, unknown> = bag;
   for (const seg of path.slice(0, -1)) node = node[seg] as Record<string | number, unknown>;
   return node;
+}
+
+/** `bag` with the value at `path` of another JSON kind: a scalar becomes an object, a container a string. */
+export function malformed(bag: Bag, path: Path): Bag {
+  const copy = structuredClone(bag);
+  const node = parentOf(copy, path);
+  const last = path[path.length - 1]!;
+  const value = node[last];
+  node[last] =
+    value !== null && typeof value === 'object' ? 'cdkd-malformed' : { 'cdkd-malformed': true };
+  return copy;
 }
 
 export function without(bag: Bag, path: Path): Bag {
@@ -768,14 +806,31 @@ export function inputsOfOutcome(outcome: Outcome): readonly string[] {
   return inputsOf.get(outcome) ?? [];
 }
 
+/** What a recorded run threw, beside its outcome (as `inputsOf`). */
+const errorsOf = new WeakMap<Outcome, unknown>();
+
+/** Whether `error` or a cause beneath it is a JavaScript runtime error, not a refusal. */
+function isCrash(error: unknown): boolean {
+  for (let e = error, depth = 0; e instanceof Error && depth < 10; depth++) {
+    if (e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError) {
+      return true;
+    }
+    e = e.cause;
+  }
+  return false;
+}
+
 export async function record(run: () => Promise<unknown>): Promise<Outcome> {
   wire.length = 0;
   calls.length = 0;
+  sends.count = 0;
   inputs.length = 0;
   try {
     await run();
   } catch (error) {
-    return { threw: true, message: (error as Error).message };
+    const thrown: Outcome = { threw: true, message: (error as Error).message };
+    errorsOf.set(thrown, error);
+    return thrown;
   }
   const outcome: Outcome = { threw: false, wire: wire.join('\n') };
   inputsOf.set(outcome, [...inputs]);
@@ -836,6 +891,78 @@ export interface ProbeResult {
    * (`sdk-wire-removal-resets.ts`).
    */
   removalResets: string[];
+  /**
+   * Create probes where `refuseCreate` disagrees with `create()`'s pre-flight
+   * (`refuseCreateMismatch`): probe label -> what each side did.
+   */
+  refuseCreateMismatches: Record<string, string>;
+}
+
+/**
+ * go-to-k/cdkd#7627: a destroy-then-create replacement deletes the old
+ * resource before `create()`, so a template `create()` refuses before its
+ * first AWS call must be refused by `refuseCreate` too, which every
+ * replacement arm runs BEFORE the delete — with the same message, and nothing
+ * else: a `refuseCreate` throwing where `create()` proceeds would block a
+ * replacement the create accepts. Run right after `record(create(bag))`,
+ * while `sends` still counts that create's calls. Undefined when the two
+ * agree.
+ *
+ * A runtime error (`TypeError` & co.) before any call is no refusal to mirror;
+ * with `crashExempt` (the wrong-JSON-kind probe, a value CloudFormation's
+ * schema validation refuses before any handler runs) it is ignored, anywhere
+ * else it is reported like a refusal, so a crash on an ordinary template
+ * cannot pass unseen.
+ *
+ * Bounds (go-to-k/cdkd#7627): the probes remove, vary (to the next enum
+ * member, or another value of the same kind) and re-kind each path, so a
+ * refusal of a value of the RIGHT kind out of its range (a `DelaySeconds`
+ * above 900) is reached only when a bag already carries such a value; the
+ * shared driver's cases cover those per provider. And only AWS calls are
+ * observed: a non-SDK side effect of `refuseCreate` (a module-level cache, an
+ * idempotency token, `reportCreatedResource`) is not, which the pre-flight
+ * contract in docs/provider-rules.md forbids instead.
+ */
+export function refuseCreateMismatch(
+  p: ResourceProvider,
+  resourceType: string,
+  bag: Bag,
+  outcome: Outcome,
+  crashExempt = false,
+  context?: CreateContext
+): string | undefined {
+  const preflight = outcome.threw && sends.count === 0;
+  let refused: string | undefined;
+  if (p.refuseCreate) {
+    calls.length = 0;
+    sends.count = 0;
+    try {
+      const result: unknown = p.refuseCreate('L', resourceType, structuredClone(bag), context);
+      if (typeof (result as { then?: unknown } | undefined)?.then === 'function') {
+        return 'refuseCreate returned a promise: the replacement arms do not await it';
+      }
+    } catch (error) {
+      refused = (error as Error).message;
+    }
+    if (sends.count > 0) return `refuseCreate made ${sends.count} AWS call(s): ${calls.join(', ')}`;
+  }
+  if (preflight) {
+    const createMessage = (outcome as { message: string }).message;
+    if (refused === createMessage) return undefined;
+    const crashed = isCrash(errorsOf.get(outcome));
+    if (crashed && crashExempt) return undefined;
+    const theirs = !p.refuseCreate
+      ? 'refuseCreate is not implemented'
+      : refused === undefined
+        ? 'refuseCreate did not throw'
+        : `refuseCreate threw ${JSON.stringify(refused)}`;
+    const kind = crashed ? 'crashed' : 'refused';
+    return `create() ${kind} before any AWS call (${JSON.stringify(createMessage)}); ${theirs}`;
+  }
+  if (refused !== undefined) {
+    return `refuseCreate threw ${JSON.stringify(refused)} where create() did not refuse before its first AWS call`;
+  }
+  return undefined;
 }
 
 /**
@@ -914,7 +1041,40 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
     );
   };
 
-  const full = await record(create(c.bag));
+  const refuseCreateMismatches: Record<string, string> = {};
+  // Every create probe below, recorded and checked against `refuseCreate`.
+  const recordCreate = async (label: string, bag: Bag): Promise<Outcome> => {
+    const outcome = await record(create(bag));
+    const crashExempt = label.startsWith('create-malformed:');
+    const mismatch = refuseCreateMismatch(p, c.resourceType, bag, outcome, crashExempt);
+    if (mismatch !== undefined) refuseCreateMismatches[label] = mismatch;
+    // The same bag replayed from state (`replayingState`, the rollback's
+    // delete-first reversal): a pre-flight exempting the replay must be
+    // exempted on both sides, so a `refuseCreate` that drops its context
+    // fails here. Only its pre-call outcome matters, so it stops at the
+    // first call.
+    const outer = abortOnCall;
+    abortOnCall = true;
+    try {
+      const replayed = await record(() => {
+        armFor(c, {});
+        return p.create('L', c.resourceType, structuredClone(bag), REPLAY_CONTEXT);
+      });
+      const replayMismatch = refuseCreateMismatch(
+        p,
+        c.resourceType,
+        bag,
+        replayed,
+        crashExempt,
+        REPLAY_CONTEXT
+      );
+      if (replayMismatch !== undefined) refuseCreateMismatches[`replay:${label}`] = replayMismatch;
+    } finally {
+      abortOnCall = outer;
+    }
+    return outcome;
+  };
+  const full = await recordCreate('create:', c.bag);
   const settled = await record(update(c.bag, c.bag));
   // Every create comparison is made against `full`, so a throwing `full` would
   // make them vacuous; `settled` guards that a no-op update succeeds at all.
@@ -963,7 +1123,20 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   for (const path of paths(c.bag)) {
     const label = path.join('.');
     const reduced = without(c.bag, path);
-    const createThrew = compare('create', label, await record(create(reduced)), full);
+    // go-to-k/cdkd#7627: the path's value of the wrong JSON kind, which a
+    // create's shape guards refuse; only `refuseCreate` reads this probe.
+    abortOnCall = true;
+    try {
+      await recordCreate(`create-malformed:${label}`, malformed(c.bag, path));
+    } finally {
+      abortOnCall = false;
+    }
+    const createThrew = compare(
+      'create',
+      label,
+      await recordCreate(`create:${label}`, reduced),
+      full
+    );
     const replaces = touchesCreateOnly(c.createOnly, path, c.bag);
     let updateThrew = false;
     if (!replaces) {
@@ -1009,7 +1182,8 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
       enums[schemaKey(path)]
     );
     if (varyOnCreate) {
-      const altOutcome = alt === undefined ? undefined : await record(create(alt));
+      const altOutcome =
+        alt === undefined ? undefined : await recordCreate(`create-vary:${label}`, alt);
       if (altOutcome === undefined || altOutcome.threw || altOutcome.wire === fullWire) {
         silent.push(`create-vary:${label}`);
       } else {
@@ -1027,7 +1201,16 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
       }
     }
   }
-  return { silent, removalThrows, messages, wrongMembers, usedRenames, repeated, removalResets };
+  return {
+    silent,
+    removalThrows,
+    messages,
+    wrongMembers,
+    usedRenames,
+    repeated,
+    removalResets,
+    refuseCreateMismatches,
+  };
 }
 
 // --- Cases and the suite that runs them ---------------------------------------
@@ -1231,6 +1414,7 @@ export function describeWireCases(cases: TypeCase[]): void {
     const usedRenames = new Set<string>();
     const repeatedSeen = new Set<string>();
     const resetsSeen = new Set<string>();
+    const unwiredSeen = new Set<string>();
     let bagsProbed = 0;
     it('its bags carry every handledProperties entry not exempted', () => {
       const handled = [...(t.provider().handledProperties?.get(t.resourceType) ?? [])].sort();
@@ -1322,6 +1506,7 @@ export function describeWireCases(cases: TypeCase[]): void {
         });
         expect(created).toMatchObject({ threw: false });
         expect([...calls], 'create').toEqual(expected.create);
+        expect(refuseCreateMismatch(p, t.resourceType, {}, created)).toBeUndefined();
         const createdId = (createdResult as { physicalId: string }).physicalId;
         const want = t.noProperties!.createdId;
         if (typeof want === 'string') expect(createdId).toBe(want);
@@ -1339,14 +1524,33 @@ export function describeWireCases(cases: TypeCase[]): void {
     }
 
     it.each(t.bags)('delivers every path of the $name bag', async (b) => {
-      const { silent, removalThrows, messages, wrongMembers, ...rest } = await probe({
-        ...t,
-        bag: b.bag,
-        variants: b.variants,
-        arm: b.arm ?? t.arm,
-        renames,
-        roots: callRoots.roots,
-      });
+      const { silent, removalThrows, messages, wrongMembers, refuseCreateMismatches, ...rest } =
+        await probe({
+          ...t,
+          bag: b.bag,
+          variants: b.variants,
+          arm: b.arm ?? t.arm,
+          renames,
+          roots: callRoots.roots,
+        });
+      // go-to-k/cdkd#7627: every create probe's pre-flight refusal is
+      // `refuseCreate`'s too, and nothing else is. A type still listed as
+      // unwired may only lack `refuseCreate`, and must still need it.
+      if (Object.hasOwn(REFUSE_CREATE_UNWIRED, t.resourceType)) {
+        const wired = Object.values(refuseCreateMismatches).filter(
+          (m) => !m.endsWith('; refuseCreate is not implemented')
+        );
+        expect(wired, `${t.resourceType} implements refuseCreate: leave REFUSE_CREATE_UNWIRED`).toEqual(
+          []
+        );
+        for (const label of Object.keys(refuseCreateMismatches)) unwiredSeen.add(label);
+      } else {
+        expect(
+          Object.keys(refuseCreateMismatches).sort(),
+          `refuseCreate disagrees with create() (refuseCreateMismatch; exemptions in ${REFUSE_CREATE_EXEMPT_FILE}): ` +
+            JSON.stringify(refuseCreateMismatches, null, 2)
+        ).toEqual(Object.keys(refuseCreateExemptFor(t.resourceType, b.name)).sort());
+      }
       for (const r of rest.usedRenames) usedRenames.add(r);
       for (const r of rest.repeated) repeatedSeen.add(r);
       bagsProbed++;
@@ -1439,6 +1643,15 @@ export function describeWireCases(cases: TypeCase[]): void {
         `${t.resourceType}: removing these no longer makes update() send anything; ` +
           `delete their rows from ${REMOVAL_LEDGER_FILE} and lower MAX_UNMEASURED for each UNMEASURED one`
       ).toEqual([]);
+    });
+
+    // After the bag probes: an unwired row whose create refuses nothing any
+    // more before its first call is stale.
+    it('lists as unwired for refuseCreate only a type whose create still refuses before any call', (ctx) => {
+      if (bagsProbed < t.bags.length || !Object.hasOwn(REFUSE_CREATE_UNWIRED, t.resourceType)) {
+        ctx.skip();
+      }
+      expect(unwiredSeen.size, `${t.resourceType}: leave REFUSE_CREATE_UNWIRED`).toBeGreaterThan(0);
     });
 
     describeRevertReadback(t);

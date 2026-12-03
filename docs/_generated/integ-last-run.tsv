@@ -315,7 +315,7 @@ intrinsics-torture	2026-11-29T13:00:54Z	PASS	47	verify.sh	rc ok, orph clean; #72
 intrinsics-torture-2	2026-11-29T13:01:42Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 iot-topic-rule-role	2026-11-29T09:58:34Z	PASS	704	verify.sh	rc ok, orph clean; #7208 full sweep
 kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
-kinesis-stream-mode-switch	2026-12-03T06:48:40Z	PASS	406	verify.sh	rc ok, Phase 2c2 mode-switch refusal arm + Phase 1c/1d pass at 420f9b90f (#7619), orph clean
+kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph clean (#7634)
 kms-encryption	2026-12-02T12:55:06Z	PASS	146	verify.sh	#7604 sha 71c18ae51 plain KMS key delete path; rc ok, orph clean
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-02T05:56:17Z	PASS	121	verify.sh	rc ok, orph clean, #7571 required-prop preflight
@@ -460,13 +460,13 @@ rds-fix-forward-orphan	2026-11-29T19:34:16Z	PASS	1214	verify.sh	rc ok, orph clea
 rds-full-stack	2026-11-29T09:38:13Z	PASS	1012	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-multiaz-cluster	2026-11-28T22:21:21Z	PASS	4171	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 rds-option-group-revert	2026-11-29T11:31:37Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-mixed-direction	2026-11-29T12:45:20Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-nested-logical-id-collision	2026-11-29T12:41:12Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
+recreate-mixed-direction	2026-12-03T09:56:24Z	PASS	145	verify.sh	rc ok, orph clean (#7634)
+recreate-nested-logical-id-collision	2026-12-03T09:56:24Z	PASS	135	verify.sh	rc ok, orph clean (#7634)
 recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-via-cc-api	2026-11-29T11:37:22Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-sdk-provider	2026-11-29T12:41:24Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
+recreate-via-sdk-provider	2026-12-03T09:56:24Z	PASS	120	verify.sh	rc ok, orph clean (#7634)
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep

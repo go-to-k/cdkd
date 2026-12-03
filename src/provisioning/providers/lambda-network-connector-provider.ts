@@ -133,13 +133,26 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     return MAX_POLL_ATTEMPTS * POLL_INTERVAL_MS;
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    this.logger.debug(safeMsg`Creating Lambda network connector ${logicalId}`);
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * Every check `create()` makes on the bag before its first AWS call; returns
+   * the `CreateNetworkConnector` request without its `ClientToken`.
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Omit<CreateNetworkConnectorRequest, 'ClientToken'> {
     // The CFn schema makes a tag's Value optional (nestedRequired.Tags is
     // ["Key"]); an omitted Value is sent as '' like the RDS DBProxy providers.
     const tagList = refuseMalformedDesiredTags(
@@ -157,11 +170,7 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
         : generatedNameFor('AWS::Lambda::NetworkConnector', logicalId);
     const vpc = this.readVpcEgress(properties, logicalId, resourceType, undefined);
     const elasticIp = this.readElasticIp(properties, logicalId, resourceType, undefined, context);
-    // Memoised per logical id for the deploy, so the engine's own retry of a
-    // create whose response was lost resends the SAME token and gets the same
-    // connector back, instead of a new token that collides on the Name.
-    const createToken = acquireIdempotencyToken({ scope: 'CreateNetworkConnector', logicalId });
-    const input: CreateNetworkConnectorRequest = {
+    const input: Omit<CreateNetworkConnectorRequest, 'ClientToken'> = {
       Name: name,
       Configuration: {
         VpcEgressConfiguration: {
@@ -172,7 +181,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
           ...(elasticIp !== undefined ? { ElasticIpConfiguration: elasticIp } : {}),
         },
       },
-      ClientToken: createToken.value,
     };
     const operatorRole = this.readOperatorRole(
       properties,
@@ -183,6 +191,22 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     );
     if (operatorRole !== undefined) input.OperatorRole = operatorRole;
     if (tagList.length > 0) input.Tags = Object.fromEntries(tagList.map((t) => [t.Key, t.Value]));
+    return input;
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    this.logger.debug(safeMsg`Creating Lambda network connector ${logicalId}`);
+    const request = this.createPreflight(logicalId, resourceType, properties, context);
+    // Memoised per logical id for the deploy, so the engine's own retry of a
+    // create whose response was lost resends the SAME token and gets the same
+    // connector back, instead of a new token that collides on the Name.
+    const createToken = acquireIdempotencyToken({ scope: 'CreateNetworkConnector', logicalId });
+    const input: CreateNetworkConnectorRequest = { ...request, ClientToken: createToken.value };
 
     let createdArn: string | undefined;
     try {

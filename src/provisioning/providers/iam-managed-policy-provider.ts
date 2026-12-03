@@ -48,7 +48,7 @@ import {
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
-import { create } from './iam-managed-policy/create.js';
+import { create, createPreflight } from './iam-managed-policy/create.js';
 import { update } from './iam-managed-policy/update.js';
 import { deleteImpl } from './iam-managed-policy/delete.js';
 import { readCurrentState, importImpl } from './iam-managed-policy/read-state.js';
@@ -177,6 +177,16 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
   constructor() {
     const awsClients = getAwsClients();
     this.iamClient = awsClients.iam;
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(
