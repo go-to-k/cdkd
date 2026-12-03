@@ -52,15 +52,16 @@ describe('refuseCreateBeforeDelete', () => {
   });
 
   it('refuses an async refuseCreate instead of letting the delete run', async () => {
-    let rejection: unknown;
-    const pending = Promise.reject(new Error('async refusal'));
-    pending.catch((e: unknown) => (rejection = e));
-    const provider = { refuseCreate: vi.fn(() => pending) };
+    // A thenable that rejects: the helper must attach a handler, or the
+    // rejection would end the process with the provider's unmasked error.
+    const then = vi.fn((_ok: unknown, fail?: (e: unknown) => unknown) => fail?.(new Error('async refusal')));
+    const provider = { refuseCreate: vi.fn(() => ({ then })) };
     expect(() =>
       refuseCreateBeforeDelete(provider as unknown as ResourceProvider, 'L', 'AWS::X::Y', {})
     ).toThrow(/refuseCreate returned a promise; it must be synchronous, so nothing was deleted/);
-    await Promise.resolve();
-    expect(rejection).toBeInstanceOf(Error);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(then).toHaveBeenCalledTimes(1);
+    expect(typeof then.mock.calls[0]![1]).toBe('function');
   });
 
   it('does nothing for a provider without the hook', () => {

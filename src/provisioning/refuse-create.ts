@@ -25,6 +25,8 @@ export function refuseCreateBeforeDelete(
   // An async hook would refuse as an unhandled rejection after the delete
   // went ahead, and keep running muted: refuse the provider instead.
   if (typeof (result as { then?: unknown } | undefined)?.then === 'function') {
+    // Its own rejection would otherwise end the process unmasked.
+    void Promise.resolve(result).catch(() => undefined);
     throw new CdkdError(
       `${resourceType} ${logicalId}: the provider's refuseCreate returned a promise; it must ` +
         'be synchronous, so nothing was deleted (an internal cdkd error)',
