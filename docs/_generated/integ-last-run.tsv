@@ -7,7 +7,7 @@
 # file byte-for-byte instead of appending a duplicate row (issue #1112).
 access-key-cloudmap-fix-forward-orphan	2026-11-29T11:30:20Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 acm-certificate	2026-12-03T15:38:23Z	PASS	190	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-agentcore-tools	2026-12-03T15:38:23Z	PASS	90	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean; run1 Evaluator delete ConflictException (rerun PASS)
+agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-11-29T10:20:04Z	PASS	687	verify.sh	rc ok, orph clean; #7208 full sweep
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
 alb-listener-rule-update	2026-11-29T10:09:39Z	PASS	421	verify.sh	rc ok, orph clean, reorder premise via state reversal (#7271)

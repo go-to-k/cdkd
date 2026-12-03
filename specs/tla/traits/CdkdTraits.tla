@@ -22,6 +22,7 @@
      src/deployment/rollback-executor/replay-retry.ts
      src/cli/commands/destroy-runner/delete-resource.ts
      src/cli/commands/destroy-runner/delete-dag.ts
+     src/provisioning/providers/agentcore-evaluator-provider.ts
 
    Resources: P (producer: role / function / stream / queue), C (consumer of
    P: subscription / ESM / Version / policy user), F (a sibling whose create
@@ -86,6 +87,14 @@
             a call-free refusal of a provider that has no refuseCreate yet
             (#7627's open batches).  Enabled by RefuseRead only: an OPEN
             window on main (config R-7632), not a CI config.      trait 6
+     conf   a delete is refused while a SIBLING's delete of the same type is
+            in flight (Bound ticks from the run's start), with an error no
+            engine retry classifier matches (#7653: AgentCore Evaluator's
+            `ConflictException: Concurrent Modification of Evaluator`).
+            RetryConflict TRUE on main: the provider re-sends the delete
+            (agentcore-evaluator-provider.ts sendDelete), budget
+            ConflictBudget, whatever the engine's budget; FALSE = main
+            before #7653, the `-prefix` witness: surfaced at once.  trait 7
 
    Time: one Tick per retry sleep (every cdkd retry sleeps >= 1 s, and the
    traits are abstracted to Bound ticks <= every non-zero budget), plus up to
@@ -93,19 +102,20 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
-          DelFirstOldBudget, DelFirstNewBudget, PreFlight, RefuseRead
+          DelFirstOldBudget, DelFirstNewBudget, PreFlight, RefuseRead,
+          RetryConflict, ConflictBudget
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
 
 VARIABLES phase, ops, idx, att, aws, tm, pc, st, created,
           prop, asyncC, asyncP, pend, inuse, fFails,
-          refuse, refuseRead, arm,
-          envT, hardFails, p2bad, ended
+          refuse, refuseRead, arm, conf,
+          envT, hardFails, p2bad, ended, cw, catt
 
-traits == <<prop, asyncC, asyncP, pend, inuse, fFails, refuse, refuseRead, arm>>
+traits == <<prop, asyncC, asyncP, pend, inuse, fFails, refuse, refuseRead, arm, conf>>
 vars == <<phase, ops, idx, att, aws, tm, pc, st, created,
-          traits, envT, hardFails, p2bad, ended>>
+          traits, envT, hardFails, p2bad, ended, cw, catt>>
 
 Op(k, r) == [k |-> k, r |-> r]
 
@@ -120,6 +130,7 @@ Init ==
   /\ refuse \in BOOLEAN
   /\ refuseRead \in IF RefuseRead THEN BOOLEAN ELSE {FALSE}
   /\ arm \in {"deploy", "rbRev"}
+  /\ conf \in BOOLEAN /\ cw = (IF conf THEN Bound ELSE 0) /\ catt = 0
   /\ envT = 0 /\ hardFails = {} /\ p2bad = FALSE /\ ended = "none"
 
 Exists(r) == aws[r] \in {"pending", "active"}
@@ -132,6 +143,7 @@ TickAws ==
               ELSE IF tm[r] = 1 /\ aws[r] = "deleting" THEN "none"
               ELSE aws[r]]
   /\ pc' = IF pc > 0 THEN pc - 1 ELSE 0
+  /\ cw' = IF cw > 0 THEN cw - 1 ELSE 0
 
 \* Outcome of one attempt of op o: "ok", "transient" (clears on its own within
 \* Bound ticks), or "perm".
@@ -157,6 +169,7 @@ AwsOutcome(o) ==
 Outcome(o) ==
   IF o.k = "pre" THEN IF refuse THEN "refused" ELSE "ok"
   ELSE IF o.k = "cr" /\ phase = "replace" /\ (refuse \/ refuseRead) THEN "refused"
+  ELSE IF o.k \in {"del", "delOld"} /\ Exists(o.r) /\ cw > 0 THEN "conflict"  \* trait 7
   ELSE AwsOutcome(o)
 
 Budget(o) ==
@@ -217,8 +230,8 @@ Step ==
      LET out == Outcome(o) IN
      \/ /\ out = "ok"
         /\ Apply(o)
-        /\ att' = 0
-        /\ UNCHANGED <<hardFails, p2bad>>
+        /\ att' = 0 /\ catt' = 0
+        /\ UNCHANGED <<hardFails, p2bad, cw>>
         /\ IF phase = "fwd" /\ idx = Len(ops)
              THEN NextPhaseFromFwd(FALSE) /\ idx' = 1
              ELSE IF idx = Len(ops) /\ phase # "fwd"
@@ -227,12 +240,17 @@ Step ==
      \/ /\ out = "transient" /\ att < Budget(o)            \* retry after a sleep
         /\ att' = att + 1
         /\ TickAws
-        /\ UNCHANGED <<phase, ops, idx, st, created, hardFails, p2bad, ended>>
-     \/ /\ (out \in {"perm", "refused"} \/ (out = "transient" /\ att >= Budget(o)))  \* surfaced
+        /\ UNCHANGED <<phase, ops, idx, st, created, hardFails, p2bad, ended, catt>>
+     \/ /\ out = "conflict" /\ RetryConflict /\ catt < ConflictBudget  \* the provider re-sends
+        /\ catt' = catt + 1
+        /\ TickAws
+        /\ UNCHANGED <<phase, ops, idx, att, st, created, hardFails, p2bad, ended>>
+     \/ /\ (out \in {"perm", "refused"} \/ (out = "transient" /\ att >= Budget(o))
+            \/ (out = "conflict" /\ (~RetryConflict \/ catt >= ConflictBudget)))  \* surfaced
         /\ hardFails' = hardFails \cup {[ph |-> phase, op |-> o, cause |-> out]}
-        /\ p2bad' = (p2bad \/ out = "transient")
-        /\ att' = 0
-        /\ UNCHANGED <<aws, tm, pc, st, created>>
+        /\ p2bad' = (p2bad \/ out \in {"transient", "conflict"})
+        /\ att' = 0 /\ catt' = 0
+        /\ UNCHANGED <<aws, tm, pc, st, created, cw>>
         /\ CASE phase = "fwd" ->
                   /\ NextPhaseFromFwd(TRUE) /\ idx' = 1
              [] phase \in {"rb", "destroy"} ->              \* best-effort: continue
@@ -246,13 +264,13 @@ EnvTick ==
   /\ phase # "done" /\ envT < MaxEnv
   /\ envT' = envT + 1
   /\ TickAws
-  /\ UNCHANGED <<phase, ops, idx, att, st, created, traits, hardFails, p2bad, ended>>
+  /\ UNCHANGED <<phase, ops, idx, att, st, created, traits, hardFails, p2bad, ended, catt>>
 
 \* An empty op list (rollback of a run that created nothing).
 Finish ==
   /\ phase \notin {"done", "fwd"} /\ idx > Len(ops)
   /\ phase' = "done" /\ ended' = phase
-  /\ UNCHANGED <<ops, idx, att, aws, tm, pc, st, created, traits, envT, hardFails, p2bad>>
+  /\ UNCHANGED <<ops, idx, att, aws, tm, pc, st, created, traits, envT, hardFails, p2bad, cw, catt>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -262,12 +280,13 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Step) /\ WF_vars(Finish)
 TypeOK ==
   /\ phase \in {"fwd", "rb", "destroy", "replace", "done"}
   /\ aws \in [Res -> {"none", "pending", "active", "deleting"}]
-  /\ att \in 0..10
+  /\ att \in 0..10 /\ catt \in 0..10 /\ conf \in BOOLEAN
   /\ refuse \in BOOLEAN /\ refuseRead \in BOOLEAN /\ arm \in {"deploy", "rbRev"}
 
 \* P1: at the end, everything existing in AWS is recorded.
 P1 == phase = "done" => \A r \in Res : Exists(r) => st[r]
-\* P2: a transient failure within its bound is never surfaced.
+\* P2: a transient failure within its bound is never surfaced (trait 7's
+\* refusal included: it clears within Bound ticks, #7653).
 P2 == ~p2bad
 \* P3 (rollback): no live record references a resource the rollback deleted.
 P3rb == (phase = "done" /\ ended = "rb")

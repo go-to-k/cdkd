@@ -44,7 +44,9 @@ cdkd's raw-CFn template path.
    `RatingScale` (RED on Phase 1, named as #5432 by `verify.sh`).
    The read goes through the repo's own SDK client, not the AWS CLI (an older
    CLI drops the member too).
-4. **Phase 4 (destroy)** — the evaluator is deleted; the AWS-managed default
+4. **Phase 4 (destroy)** — the evaluators are deleted, eight in parallel (six
+   sibling judges, go-to-k/cdkd#7653: AWS refuses a `DeleteEvaluator` landing
+   during another evaluator's delete, and cdkd must re-send it); the AWS-managed default
    browser / code interpreter still exist (`READY`) — the adopt-only providers'
    no-op delete must never touch them; the cdkd state file is removed.
 

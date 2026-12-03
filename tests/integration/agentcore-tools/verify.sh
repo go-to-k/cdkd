@@ -21,6 +21,9 @@
 #   the SDK bump cdkd's client dropped the member: the read was empty.
 #   4. Destroy; assert the evaluator is gone, the AWS-managed defaults are
 #      STILL there (no-op delete must not touch them), and state is removed.
+#      Eight evaluators (six siblings, #7653) are deleted in parallel: a
+#      DeleteEvaluator AWS refuses for another evaluator's in-flight delete
+#      must be re-sent, not fail the destroy.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -67,6 +70,11 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 EVALUATOR_NAME="cdkd_integ_agentcore_evaluator"
 JUDGE_NAME="cdkd_integ_agentcore_judge"
+# go-to-k/cdkd#7653: the stack's parallel-deleted sibling evaluators
+# Keep SIBLING_COUNT equal to SIBLING_EVALUATORS in lib/agentcore-tools-stack.ts.
+SIBLING_COUNT=6
+SIBLING_NAMES=""
+for i in $(seq 0 $((SIBLING_COUNT - 1))); do SIBLING_NAMES="${SIBLING_NAMES} cdkd_integ_agentcore_sibling_${i}"; done
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -92,11 +100,19 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  for name in "${EVALUATOR_NAME}" "${JUDGE_NAME}"; do
+  for name in "${EVALUATOR_NAME}" "${JUDGE_NAME}" ${SIBLING_NAMES}; do
     LEFTOVER_ID="$(find_evaluator_id "${name}")"
     if [ -n "${LEFTOVER_ID}" ]; then
-      aws bedrock-agentcore-control delete-evaluator --evaluator-id "${LEFTOVER_ID}" \
-        --region "${REGION}" >/dev/null 2>&1 || true
+      # Re-sent: AWS refuses a delete landing during another evaluator's
+      # delete with ConflictException (go-to-k/cdkd#7653).
+      for _try in 1 2 3 4 5; do
+        aws bedrock-agentcore-control delete-evaluator --evaluator-id "${LEFTOVER_ID}" \
+          --region "${REGION}" >/dev/null 2>&1 && break
+        sleep 2
+      done
+      if [ -n "$(find_evaluator_id "${name}")" ]; then
+        echo "WARN: cleanup could not delete evaluator ${LEFTOVER_ID}" >&2
+      fi
     fi
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -301,7 +317,24 @@ echo "    evaluator updated in-place (level ${LEVEL_P3}); removed Description ke
 
 # --- Phase 4: destroy --------------------------------------------------
 echo "==> Phase 4: destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# go-to-k/cdkd#7653: eight evaluators are deleted in parallel here, and AWS
+# refuses a DeleteEvaluator that lands during another evaluator's delete. The
+# destroy must re-send it, not fail the row.
+DESTROY_LOG="$(mktemp)"
+set +e
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DESTROY_LOG}"
+DESTROY_RC=${PIPESTATUS[0]}
+set -e
+if [ "${DESTROY_RC}" -ne 0 ]; then
+  if grep -q 'Failed to delete BedrockAgentCore Evaluator .*ConflictException' "${DESTROY_LOG}"; then
+    echo "FAIL: destroy surfaced a DeleteEvaluator ConflictException from the parallel evaluator deletes instead of re-sending it (#7653)" >&2
+  else
+    echo "FAIL: destroy exited ${DESTROY_RC}" >&2
+  fi
+  rm -f "${DESTROY_LOG}"
+  exit 1
+fi
+rm -f "${DESTROY_LOG}"
 
 LEFTOVER_EVALUATOR="$(find_evaluator_id)"
 if [ -n "${LEFTOVER_EVALUATOR}" ]; then
@@ -313,7 +346,13 @@ if [ -n "${LEFTOVER_JUDGE}" ]; then
   echo "FAIL: evaluator ${JUDGE_NAME}-* still exists after destroy" >&2
   exit 1
 fi
-echo "    evaluators deleted"
+for name in ${SIBLING_NAMES}; do
+  if [ -n "$(find_evaluator_id "${name}")" ]; then
+    echo "FAIL: evaluator ${name}-* still exists after destroy" >&2
+    exit 1
+  fi
+done
+echo "    evaluators deleted (8, in parallel)"
 
 # The AWS-managed defaults must be untouched by the no-op deletes.
 BROWSER_STATUS="$(aws bedrock-agentcore-control get-browser --browser-id aws.browser.v1 \
