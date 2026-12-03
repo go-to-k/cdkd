@@ -150,7 +150,7 @@ describe('reversing a delete-first replacement (go-to-k/cdkd#4690)', () => {
   it("runs the re-create's pre-flight before deleting the new resource", async () => {
     const m = portModel();
     const refusal = new Error('Tags of the old record is not a list of tags');
-    const refuseCreate = vi.fn(() => {
+    const refuseCreate = vi.fn((..._args: unknown[]) => {
       m.calls.push('refuseCreate');
       throw refusal;
     });
