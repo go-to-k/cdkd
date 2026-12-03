@@ -500,8 +500,11 @@ describe('tail-c provider wraps withhold AWS text (#2319)', () => {
     const ec2Source = [ec2Path, ...companionFiles(ec2Path)]
       .map((p) => readFileSync(p, 'utf8'))
       .join('\n');
-    // Minus one: `wrapDeleteError`'s own call into `wrapCaughtError`.
-    const ec2Wraps = (ec2Source.match(/this\.wrap(Caught|Delete)Error\(/g) ?? []).length - 1;
+    // Minus one: `wrapDeleteError`'s own call into `wrapCaughtError`. A plain
+    // wrap helper shared by a pre-flight and a catch (`wrapEipCreateError`,
+    // go-to-k/cdkd#7627) calls it as `provider.`.
+    const ec2Wraps =
+      (ec2Source.match(/(this|provider)\.wrap(Caught|Delete)Error\(/g) ?? []).length - 1;
     expect(ec2Wraps).toBe(42);
     expect(new Set(ec2Cases.map((c) => c.wrap)).size).toBe(ec2Wraps - 3);
     expect(ec2Cases).toHaveLength(41);
