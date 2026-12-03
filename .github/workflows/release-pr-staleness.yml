@@ -26,15 +26,25 @@ name: release-pr-staleness
 # is green from an old run. It merges immediately. A push-only check never runs
 # at that moment.
 #
-# `pull_request_target`, not `pull_request`: this needs `pull-requests: write`
-# to disarm, and a `pull_request` token is read-only for forks. It runs only
-# base-controlled code -- `gh` and `git` against refs -- and never checks out or
-# executes anything from the head.
+# THE ARM-TIME TRIGGER IS TWO-STAGE. This needs `pull-requests: write` to
+# disarm, and a `pull_request` token is read-only for forks, so it used to
+# subscribe to `pull_request_target` directly -- until GitHub's default policy
+# began refusing that event on public repositories (go-to-k/cdkd#7628). Now
+# `release-pr-staleness-armed.yml` listens for `auto_merge_enabled` on
+# `pull_request`, does nothing, and its completion fires this file through
+# `workflow_run`, which runs the DEFAULT-BRANCH definition with this file's
+# grant. Nothing from that run is read: the job below finds the release PR by
+# itself, so a forged or fork-added trigger can only cause one more idempotent
+# check. It runs only base-controlled code -- `gh` and `git` against refs --
+# and never checks out or executes anything from the head.
 on:
   push:
     branches: [main]
-  pull_request_target:
-    types: [auto_merge_enabled]
+  workflow_run:
+    # Must equal the stage-1 file's `name:` exactly; a rename there silently
+    # retires the arm-time check.
+    workflows: ['release-pr-staleness (auto-merge armed)']
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}

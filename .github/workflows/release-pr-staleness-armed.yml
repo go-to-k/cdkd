@@ -1,0 +1,21 @@
+name: release-pr-staleness (auto-merge armed)
+
+# STAGE 1 of `release-pr-staleness.yml`'s arm-time trigger: it exists only so
+# that arming auto-merge on a PR completes a run, which fires that workflow
+# through `workflow_run` with the write token it needs. It reads nothing,
+# writes nothing and checks out nothing; that file carries the rationale.
+
+on:
+  pull_request:
+    types: [auto_merge_enabled]
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    # A single echo.
+    timeout-minutes: 5
+    steps:
+      - name: Hand off to release-pr-staleness
+        run: echo "Auto-merge was armed; release-pr-staleness runs on this run's completion."
