@@ -18,6 +18,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { provisionResource } from '../../../src/deployment/deploy-engine/provision.js';
+import { ccUpdateUnsupportedRejection } from '../_cc-unsupported-action.js';
 import { maskedFailureText } from '../../../src/deployment/rollback-executor/messages.js';
 import { protectionRefusalNote } from '../../../src/provisioning/protection-refusal.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
@@ -767,8 +768,32 @@ async function provision(input: ProvisionInput): Promise<string> {
   return '';
 }
 
+/**
+ * The most times the clause appears on any ONE rendered line: every logged
+ * error/warn line and every link of the thrown chain. (A line and the chain
+ * legitimately carry the same text once each; a line carrying it twice is the
+ * double print.)
+ */
+function noteCount(thrown: string): number {
+  const lines = [...printed.error, ...printed.warn, ...thrown.split('\n')];
+  return Math.max(0, ...lines.map((l) => l.split(NOTE_FRAGMENT).length - 1));
+}
+
 describe('site 6: the generic "Failed to update" error line (provisionResource)', () => {
-  const TYPE = 'AWS::Logs::LogGroup';
+  // A type with no data to lose, so the replacement fallback's stateful guard never fires.
+  const TYPE = 'AWS::Glue::SecurityConfiguration';
+  /** An UPDATE the provider refuses as unsupported, so the fallback deletes first and `failure` rejects that delete. */
+  const viaFallback = (failure: Error, physicalId = 'phys-R') =>
+    provision({
+      type: TYPE,
+      changeType: 'UPDATE',
+      old: { physicalId },
+      provider: {
+        update: vi.fn().mockRejectedValue(ccUpdateUnsupportedRejection(TYPE, 'R')),
+        delete: vi.fn().mockRejectedValue(failure),
+        create: vi.fn().mockResolvedValue({ physicalId: 'phys-new', attributes: {} }),
+      },
+    });
   const failedLine = (verb: string): string => {
     const hit = printed.error.find((l) => l.includes(`Failed to ${verb} R:`));
     expect(hit, printed.error.join('\n')).toBeDefined();
@@ -780,14 +805,27 @@ describe('site 6: the generic "Failed to update" error line (provisionResource)'
     printed.error.length = 0;
   });
 
-  it('an UPDATE refused for deletion protection names it in the error line', async () => {
-    await provision({
+  it('a replace-fallback delete refused for deletion protection names it once in the error line', async () => {
+    const thrown = await viaFallback(wrapped(TYPE, 'R', LOG_GROUP()));
+    expect(failedLine('update')).toContain(NOTE_FRAGMENT);
+    expect(noteCount(thrown)).toBe(1);
+  });
+
+  it('a replace-fallback delete refused for another reason adds nothing', async () => {
+    const thrown = await viaFallback(wrapped(TYPE, 'R', OTHER()));
+    expect(failedLine('update')).toContain('Failed to update R:');
+    expect(noteCount(thrown)).toBe(0);
+  });
+
+  it('an update() itself rejected with a protection-phrased AWS error (not the fallback) gets no note', async () => {
+    const thrown = await provision({
       type: TYPE,
       changeType: 'UPDATE',
       old: { physicalId: 'phys-R' },
       provider: { update: vi.fn().mockRejectedValue(wrapped(TYPE, 'R', LOG_GROUP())) },
     });
-    expect(failedLine('update')).toContain(NOTE_FRAGMENT);
+    expect(failedLine('update')).not.toContain(NOTE_FRAGMENT);
+    expect(noteCount(thrown)).toBe(0);
   });
 
   it('an UPDATE failing for another reason adds nothing', async () => {
@@ -802,16 +840,12 @@ describe('site 6: the generic "Failed to update" error line (provisionResource)'
 
   it('an UPDATE whose AWS text carries the phrase only inside the record physical id adds nothing', async () => {
     const echoed = awsError(
-      'ResourceNotFoundException',
-      'Requested resource not found: app-deletion-protection-demo not found'
+      'AccessDeniedException',
+      'User is not authorized to delete app-deletion-protection-demo'
     );
-    await provision({
-      type: TYPE,
-      changeType: 'UPDATE',
-      old: { physicalId: 'app-deletion-protection-demo' },
-      provider: { update: vi.fn().mockRejectedValue(wrapped(TYPE, 'R', echoed)) },
-    });
-    expect(failedLine('update')).not.toContain(NOTE_FRAGMENT);
+    const thrown = await viaFallback(wrapped(TYPE, 'R', echoed), 'app-deletion-protection-demo');
+    expect(failedLine('update')).toContain('Failed to update R:');
+    expect(noteCount(thrown)).toBe(0);
   });
 
   it('a CREATE refused with a protection-phrased AWS error gets no note', async () => {
@@ -855,12 +889,48 @@ describe('site 7: a --recreate-via-* destroy that AWS refuses (provisionResource
     const text = await run(wrapped(TYPE, 'R', LOG_GROUP()));
     expect(text).toContain('Failed to destroy old resource R (phys-R) during --recreate-via-cc-api');
     expect(text).toMatch(/during --recreate-via-cc-api \(AWS refused[^:]*deletion protection[^:]*: /);
+    // Present, and once on any one rendered line.
+    expect(noteCount(text)).toBe(1);
   });
 
   it('adds nothing for another refusal', async () => {
     const text = await run(wrapped(TYPE, 'R', OTHER()));
     expect(text).toContain('Failed to destroy old resource R (phys-R) during --recreate-via-cc-api: ');
     expect(text).not.toContain(NOTE_FRAGMENT);
+    expect(noteCount(text)).toBe(0);
+  });
+});
+
+describe('site 5 via provisionResource: a delete-first replacement whose delete is refused', () => {
+  const LINK = 'AWS::EC2::VPCGatewayAttachment';
+  const run = (failure: Error) =>
+    provision({
+      type: LINK,
+      changeType: 'UPDATE',
+      old: { physicalId: 'link-a' },
+      replacement: true,
+      provider: {
+        create: vi.fn().mockResolvedValue({ physicalId: 'link-b', attributes: {} }),
+        delete: vi.fn().mockRejectedValue(failure),
+      },
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    printed.error.length = 0;
+    printed.warn.length = 0;
+  });
+
+  it('prints the clause once on any rendered line', async () => {
+    const text = await run(wrapped(LINK, 'R', LOG_GROUP()));
+    expect(text).toContain('Failed to delete old resource R (link-a) during');
+    expect(noteCount(text)).toBe(1);
+  });
+
+  it('adds nothing for another refusal', async () => {
+    const text = await run(wrapped(LINK, 'R', OTHER()));
+    expect(text).toContain('Failed to delete old resource R (link-a) during');
+    expect(noteCount(text)).toBe(0);
   });
 });
 
