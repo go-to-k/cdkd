@@ -50,8 +50,8 @@ budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-11-29T12:36:16Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-api-fallback	2026-12-01T13:09:19Z	PASS	216	verify.sh	rc ok, orph clean
-cc-api-fallback-transitions	2026-11-29T12:38:42Z	PASS	85	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-api-fallback	2026-12-03T18:12:02Z	PASS	220	verify.sh	rc ok, orph clean (#7658)
+cc-api-fallback-transitions	2026-12-03T18:12:02Z	PASS	105	verify.sh	rc ok, orph clean (#7658)
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-final-snapshot-handlers	2026-11-29T09:46:57Z	PASS	951	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -162,7 +162,7 @@ docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #72
 drift-cc-read-only-props	2026-11-29T10:57:23Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
-drift-revert	2026-12-03T13:10:28Z	PASS	651	verify.sh	rc ok, orph clean (#7640 b3)
+drift-revert	2026-12-03T18:12:02Z	PASS	651	verify.sh	rc ok, orph clean (#7658)
 drift-revert-arrays	2026-11-29T13:05:18Z	PASS	396	verify.sh	PR7282 561d0f53c us-east-1 rc ok, orph clean
 drift-revert-autoscaling	2026-12-01T13:13:22Z	PASS	341	verify.sh	rc ok, orph clean; 4 phases, #7510 at cd8265bc1 (base not rebased onto origin/main)
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -466,7 +466,7 @@ recreate-nested-logical-id-collision	2026-12-03T09:56:24Z	PASS	135	verify.sh	rc 
 recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-11-29T11:37:22Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
+recreate-via-cc-api	2026-12-03T18:12:02Z	PASS	170	verify.sh	rc ok, orph clean (#7658)
 recreate-via-sdk-provider	2026-12-03T09:56:24Z	PASS	120	verify.sh	rc ok, orph clean (#7634)
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
