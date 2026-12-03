@@ -468,8 +468,6 @@ recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, 
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-via-cc-api	2026-12-03T18:12:02Z	PASS	170	verify.sh	rc ok, orph clean (#7658)
-recreate-via-sdk-provider	2026-12-03T09:56:24Z	PASS	120	verify.sh	rc ok, orph clean (#7634)
-recreate-via-cc-api	2026-11-29T11:37:22Z	PASS	137	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
