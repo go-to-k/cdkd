@@ -230,7 +230,7 @@ eventbridge	2026-12-03T15:38:23Z	PASS	225	verify.sh	PR #7650 sha 0a5090851 (#762
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-archive	2026-12-03T15:38:23Z	PASS	205	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbridge-pipes	2026-12-03T15:38:23Z	PASS	236	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean; run1 CREATE_FAILED (AWS-side, rerun PASS)
+eventbridge-pipes	2026-12-03T17:37:33Z	PASS	346	verify.sh	rc ok, orph clean; #7652 edge+late-grant arms; RED probes both at assertion
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbus-policy	2026-11-30T18:47:33Z	PASS	281	verify.sh	rc ok, orph clean
 eventsourcemapping-race	2026-11-29T12:38:54Z	PASS	90	verify.sh	rc ok, orph clean; #7208 full sweep

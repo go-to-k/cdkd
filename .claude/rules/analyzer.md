@@ -34,11 +34,11 @@ KEPT (absent is not `=== false`).
 `DagBuilder` scans `Ref` / `Fn::GetAtt` / `DependsOn` and topologically sorts a
 graphlib graph. On top:
 
-- **Custom Resource edge** — an IAM policy on a Custom Resource's ServiceToken
-  Lambda role gets an edge to it, so the handler does not run before the
-  attachment returns. Skipped for a policy the resource already reaches (a
-  `DependsOn` chain of `AwsCustomResource`s sharing one handler): it would
-  close a cycle CloudFormation never sees.
+- **Role-policy edge** — an IAM policy on a Custom Resource's handler role,
+  or on a `ROLE_POLICY_DEPENDENT_TYPES` resource's role (#7652), gets an edge
+  to it: nothing runs before the grant. Skipped for a policy the resource
+  already reaches (a `DependsOn` chain of `AwsCustomResource`s sharing a
+  handler): a cycle CloudFormation lacks.
 - **Lambda `VpcConfig` edge** (`lambda-vpc-deps.ts`) — subnets and SGs in
   `VpcConfig` get edges to the Lambda, so the reversed delete removes the
   Lambda first and the async ENI detach finishes before EC2 refuses.

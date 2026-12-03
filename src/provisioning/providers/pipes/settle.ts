@@ -12,7 +12,13 @@ import {
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
-import { PIPE_POLL_INTERVAL_MS, PIPE_SETTLE_MAX_WAIT_MS, SETTLED_STATES } from './shared.js';
+import {
+  PIPE_POLL_INTERVAL_MS,
+  PIPE_SETTLE_MAX_WAIT_MS,
+  SETTLED_STATES,
+  isRolePermissionReason,
+  markRolePermissionCreateFailure,
+} from './shared.js';
 
 /**
  * Poll `DescribePipe` until the pipe rests in `RUNNING` / `STOPPED`.
@@ -79,11 +85,20 @@ export async function waitForSettled(
               name,
               cause
             );
-          if (!reason.redacted) throw markNonRetryable(build(''));
-          this.logger.debug(mask(build(`: ${mask(reason.detail)}`).message));
-          throw markNonRetryable(
-            markRedactedCause(build(`. ${reason.summary}`, new Error(reason.detail)))
-          );
+          const failure = reason.redacted
+            ? markRedactedCause(build(`. ${reason.summary}`, new Error(reason.detail)))
+            : build('');
+          if (reason.redacted) {
+            this.logger.debug(mask(build(`: ${mask(reason.detail)}`).message));
+          }
+          if (
+            phase === 'create' &&
+            state === 'CREATE_FAILED' &&
+            isRolePermissionReason(response.StateReason)
+          ) {
+            markRolePermissionCreateFailure(failure);
+          }
+          throw markNonRetryable(failure);
         }
         this.logger.debug(mask(`Pipe ${name} state: ${state ?? 'unknown'}, waiting to settle`));
       } catch (error) {

@@ -684,7 +684,13 @@ const FLOORS = {
 // reaches `waitForSignals` through its call-free pre-flight (`createPreflight`
 // -> `signalKeyOf`), one hop deeper, so one more value of the same signal fold
 // as #6694 drops past the cap (measured: 59 with the pre-#7627 provider file).
-const DEPTH_DROPPED_CAP = 60;
+// Raised to 63 by go-to-k/cdkd#7652: `pipes/create.ts` now declares `settled`
+// with its `waitForSettled(...)` initializer inside the re-create loop, so the
+// walk follows the recorded `attributesOf(settled)` into the settle wait and
+// drops three past the cap (measured): the wait's `name`, its `DescribePipe`
+// send and the create's `context?.maskSecrets`. A wait's last read, not a
+// fallback (the same shape as #6912).
+const DEPTH_DROPPED_CAP = 63;
 
 /**
  * The fence's verdict over a scan: hits that match no allow-list entry, and

@@ -4,7 +4,6 @@ import {
   CreatePipeCommand,
   DeletePipeCommand,
   NotFoundException,
-  type DescribePipeCommandOutput,
   type PipeEnrichmentParameters,
   type PipeLogConfigurationParameters,
 } from '@aws-sdk/client-pipes';
@@ -12,17 +11,22 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
+import { startInterruptWatch } from '../../interrupt-watch.js';
+import { enclosingDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { orphanCommandRegionArg } from '../orphan-report.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import {
   PIPE_CLEANUP_MAX_WAIT_MS,
   PIPE_POLL_INTERVAL_MS,
+  PIPE_ROLE_PROPAGATION_RECREATES,
   PIPE_TYPE,
+  isRolePermissionCreateFailure,
   deleteFailureClassifier,
   desiredTagMap,
   pipeIdentityToken,
@@ -60,82 +64,126 @@ export async function create(
   const { tags } = createPreflight.call(this, logicalId, resourceType, properties, context);
   this.logger.debug(mask(`Creating Pipe ${logicalId}: ${name}`));
 
-  // go-to-k/cdkd#4606: the token a failed settle's mark carries, from
-  // CreatePipe's own answer: a settle that failed because DescribePipe
-  // cannot run fails the engine's journaling-time read too.
-  let createdIdentity: string | undefined;
-  try {
-    const created = await this.getCreateClient().send(
-      new CreatePipeCommand({
-        Name: name,
-        RoleArn: properties['RoleArn'] as string,
-        Source: properties['Source'] as string,
-        Target: properties['Target'] as string,
-        ...(properties['Description'] !== undefined && {
-          Description: properties['Description'] as string,
-        }),
-        ...(properties['DesiredState'] !== undefined && {
-          DesiredState: properties['DesiredState'] as 'RUNNING' | 'STOPPED',
-        }),
-        ...(properties['SourceParameters'] !== undefined && {
-          SourceParameters: toSdkSourceParameters(properties['SourceParameters']),
-        }),
-        ...(properties['Enrichment'] !== undefined && {
-          Enrichment: properties['Enrichment'] as string,
-        }),
-        ...(properties['EnrichmentParameters'] !== undefined && {
-          EnrichmentParameters: properties['EnrichmentParameters'] as PipeEnrichmentParameters,
-        }),
-        ...(properties['TargetParameters'] !== undefined && {
-          TargetParameters: toSdkTargetParameters(properties['TargetParameters']),
-        }),
-        ...(properties['LogConfiguration'] !== undefined && {
-          LogConfiguration: properties['LogConfiguration'] as PipeLogConfigurationParameters,
-        }),
-        ...(properties['KmsKeyIdentifier'] !== undefined && {
-          KmsKeyIdentifier: properties['KmsKeyIdentifier'] as string,
-        }),
-        ...(Object.keys(tags).length > 0 && { Tags: tags }),
-      })
-    );
-    createdIdentity = pipeIdentityToken(name, created?.Arn, created?.CreationTime);
-    // go-to-k/cdkd#5511: reported before the settle wait.
-    reportCreatedResource(logicalId, resourceType, name, createdIdentity);
-  } catch (error) {
-    const cause = error instanceof Error ? error : undefined;
-    // AWS echoes resolved inputs into its text: masked like the settle
-    // reason (`waitForSettled`).
-    throw this.wrapCaughtError(
-      mask,
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create Pipe ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        )
-    );
-  }
+  // go-to-k/cdkd#7652: a pipe created moments after its role's policy can go
+  // CREATE_FAILED because the role cannot yet use the grant (IAM
+  // propagation). CloudFormation's deploy latency lets IAM settle first;
+  // cdkd deletes that pipe and creates it again, a bounded number of times.
+  for (let recreates = 0; ; recreates++) {
+    // go-to-k/cdkd#4606: the token a failed settle's mark carries, from
+    // CreatePipe's own answer: a settle that failed because DescribePipe
+    // cannot run fails the engine's journaling-time read too.
+    let createdIdentity: string | undefined;
+    try {
+      const created = await this.getCreateClient().send(
+        new CreatePipeCommand({
+          Name: name,
+          RoleArn: properties['RoleArn'] as string,
+          Source: properties['Source'] as string,
+          Target: properties['Target'] as string,
+          ...(properties['Description'] !== undefined && {
+            Description: properties['Description'] as string,
+          }),
+          ...(properties['DesiredState'] !== undefined && {
+            DesiredState: properties['DesiredState'] as 'RUNNING' | 'STOPPED',
+          }),
+          ...(properties['SourceParameters'] !== undefined && {
+            SourceParameters: toSdkSourceParameters(properties['SourceParameters']),
+          }),
+          ...(properties['Enrichment'] !== undefined && {
+            Enrichment: properties['Enrichment'] as string,
+          }),
+          ...(properties['EnrichmentParameters'] !== undefined && {
+            EnrichmentParameters: properties['EnrichmentParameters'] as PipeEnrichmentParameters,
+          }),
+          ...(properties['TargetParameters'] !== undefined && {
+            TargetParameters: toSdkTargetParameters(properties['TargetParameters']),
+          }),
+          ...(properties['LogConfiguration'] !== undefined && {
+            LogConfiguration: properties['LogConfiguration'] as PipeLogConfigurationParameters,
+          }),
+          ...(properties['KmsKeyIdentifier'] !== undefined && {
+            KmsKeyIdentifier: properties['KmsKeyIdentifier'] as string,
+          }),
+          ...(Object.keys(tags).length > 0 && { Tags: tags }),
+        })
+      );
+      createdIdentity = pipeIdentityToken(name, created?.Arn, created?.CreationTime);
+      // go-to-k/cdkd#5511: reported before the settle wait.
+      reportCreatedResource(logicalId, resourceType, name, createdIdentity);
+    } catch (error) {
+      const cause = error instanceof Error ? error : undefined;
+      // AWS echoes resolved inputs into its text: masked like the settle
+      // reason (`waitForSettled`).
+      throw this.wrapCaughtError(
+        mask,
+        error,
+        (text) =>
+          new ProvisioningError(
+            `Failed to create Pipe ${logicalId}: ${text}` +
+              (recreates > 0
+                ? ` (while re-creating it, attempt ${String(recreates)} of ${String(PIPE_ROLE_PROPAGATION_RECREATES)}, after it went CREATE_FAILED because its role could not yet use a permission it was just granted)`
+                : ''),
+            resourceType,
+            logicalId,
+            undefined,
+            cause
+          )
+      );
+    }
 
-  // The pipe now EXISTS. A failed settle (a *_FAILED state, the cap, a
-  // Ctrl-C) would otherwise leave it alive with nothing recorded: invisible
-  // to `cdkd destroy`, and holding the name the next deploy creates.
-  let settled: DescribePipeCommandOutput;
-  try {
-    settled = await this.waitForSettled(name, logicalId, resourceType, 'create', mask);
-  } catch (error) {
-    throw await this.retireFailedCreate(
-      name,
-      logicalId,
-      resourceType,
-      error,
-      mask,
-      createdIdentity
-    );
+    // The pipe now EXISTS. A failed settle (a *_FAILED state, the cap, a
+    // Ctrl-C) would otherwise leave it alive with nothing recorded: invisible
+    // to `cdkd destroy`, and holding the name the next deploy creates.
+    try {
+      const settled = await this.waitForSettled(name, logicalId, resourceType, 'create', mask);
+      return { physicalId: name, attributes: this.attributesOf(settled) };
+    } catch (error) {
+      const recreate =
+        isRolePermissionCreateFailure(error) && recreates < PIPE_ROLE_PROPAGATION_RECREATES;
+      const cleanup = { gone: false };
+      const thrown = await this.retireFailedCreate(
+        name,
+        logicalId,
+        resourceType,
+        error,
+        mask,
+        createdIdentity,
+        recreate ? cleanup : undefined
+      );
+      // Every surfaced failure after a re-create says so (discarded when the
+      // loop re-creates again).
+      if (recreates > 0 && isRolePermissionCreateFailure(error)) {
+        thrown.message +=
+          ` (cdkd re-created the pipe ${recreates} time(s) while waiting for its role's ` +
+          'permissions to propagate; check that the role grants what the source and target need)';
+      }
+      // Only a pipe confirmed gone frees the name for the next CreatePipe.
+      if (recreate && cleanup.gone) {
+        // The engine's deadline is a race that does not stop this loop, and a
+        // Ctrl-C latched during the cleanup: neither may send another
+        // CreatePipe (the pipe is gone and retracted, so nothing is left).
+        const watch = startInterruptWatch(`Pipe ${logicalId} re-create`);
+        try {
+          if (watch.isInterrupted()) {
+            // Keep what ended the attempt: the failure, its note on the deleted
+            // pipe, and AWS's reason on its cause chain.
+            const interrupted = watch.onInterrupted();
+            interrupted.message += ` before re-creating the pipe, after: ${thrown.message}`;
+            interrupted.cause = thrown;
+            throw interrupted;
+          }
+        } finally {
+          watch.dispose();
+        }
+        if (enclosingDeadlineExpired()) throw thrown;
+        this.logger.info(
+          safeMsg`Pipe ${logicalId}: its role could not yet use a permission it was just granted (IAM propagation); re-creating the pipe (${String(recreates + 1)}/${String(PIPE_ROLE_PROPAGATION_RECREATES)})`
+        );
+        continue;
+      }
+      throw thrown;
+    }
   }
-  return { physicalId: name, attributes: this.attributesOf(settled) };
 }
 
 /**
@@ -153,7 +201,8 @@ export async function retireFailedCreate(
   resourceType: string,
   error: unknown,
   mask: MaskerFn,
-  createdIdentity: string | undefined
+  createdIdentity: string | undefined,
+  cleanup?: { gone: boolean }
 ): Promise<Error> {
   // A settle read can rethrow an AWS-authored failure (a denied
   // DescribePipe), whose text names the caller: wrap it like the CreatePipe
@@ -205,6 +254,7 @@ export async function retireFailedCreate(
   } catch (cleanupError) {
     if (cleanupError instanceof NotFoundException) {
       retractCreatedResource(logicalId, resourceType, name);
+      if (cleanup) cleanup.gone = true;
       return original;
     }
     return orphaned(describeAwsFailure(cleanupError).summary);
@@ -234,6 +284,7 @@ export async function retireFailedCreate(
   }
   if (gone) {
     retractCreatedResource(logicalId, resourceType, name);
+    if (cleanup) cleanup.gone = true;
     original.message += ' (cdkd deleted the pipe it had created, so nothing is left behind)';
     return original;
   }

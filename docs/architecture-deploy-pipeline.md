@@ -286,7 +286,7 @@ resource names another in the template. Three things create an edge:
 - a `Ref`,
 - an `Fn::GetAtt`.
 
-The graph also has two kinds of edge that the template does not state:
+The graph also has three kinds of edge that the template does not state:
 
 - An IAM policy attached to a custom resource's handler role gets an edge to
   the custom resource. Without it, the handler could be invoked before the
@@ -294,6 +294,9 @@ The graph also has two kinds of edge that the template does not state:
   before that policy, as with several `AwsCustomResource`s that share one handler
   and run in a chain: each waits for its own policy and the earlier ones, never
   for a later one.
+- An IAM policy attached to an EventBridge pipe's role gets an edge to the
+  pipe. AWS checks the role's permissions while it creates the pipe, and a
+  pipe created before its grant fails.
 - A Lambda function in a VPC gets edges from its subnets and security groups.
   On delete the function then goes first, and its network interfaces have time
   to detach.

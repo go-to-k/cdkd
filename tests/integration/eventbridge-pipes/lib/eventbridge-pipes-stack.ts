@@ -22,11 +22,19 @@ export class EventbridgePipesStack extends cdk.Stack {
     const source2 = new sqs.Queue(this, 'Source2', { queueName: `${this.stackName}-src2` });
     const target = new sns.Topic(this, 'Target', { topicName: `${this.stackName}-tgt` });
 
+    // LATE-GRANT stack (go-to-k/cdkd#7652): the pipe's role has NO source
+    // grant in the template. verify.sh writes it out of band once the first
+    // CreatePipe has gone CREATE_FAILED, so cdkd must delete the pipe and
+    // create it again. The fixed role name lets verify.sh address it.
+    const lateGrant = process.env.CDKD_TEST_LATE_GRANT === 'true';
     const role = new iam.Role(this, 'PipeRole', {
       assumedBy: new iam.ServicePrincipal('pipes.amazonaws.com'),
+      ...(lateGrant && { roleName: `${this.stackName}-pipe-role` }),
     });
-    source.grantConsumeMessages(role);
-    source2.grantConsumeMessages(role);
+    if (!lateGrant) {
+      source.grantConsumeMessages(role);
+      source2.grantConsumeMessages(role);
+    }
     target.grantPublish(role);
 
     // UPDATE phase (issue #960): BatchSize is a MUTABLE sub-property of

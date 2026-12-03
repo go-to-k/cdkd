@@ -17,6 +17,32 @@ const IAM_ROLE_POLICY_TYPES: ReadonlySet<string> = new Set([
   'AWS::IAM::ManagedPolicy',
 ]);
 
+/**
+ * Resource types (besides custom resources) that hand AWS a service role whose
+ * PERMISSIONS AWS checks while it creates the resource, keyed to the property
+ * naming the role. The resource waits for every policy attached to that role
+ * (`addRolePolicyEdges`), as a custom resource waits for its handler's.
+ *
+ * `AWS::Pipes::Pipe` (go-to-k/cdkd#7652): an L1 pipe refers only to its role,
+ * so cdkd created it beside the role's policy, and AWS accepted `CreatePipe`,
+ * then failed the pipe ("The provided customer role does not have permissions
+ * to call ReceiveMessage on SQS") when its check ran before the grant. A pipe
+ * created after `PutRolePolicy` reached RUNNING in every measured run.
+ * CloudFormation has no such edge either. Performance gave way here, narrowly:
+ * such a resource now waits for its role's policies (their create time, no
+ * extra call); a deploy without one is unchanged.
+ *
+ * Not listed: Lambda functions, Step Functions state machines and Firehose
+ * delivery streams already carry a CDK `DependsOn` on their role's default
+ * policy; an event source mapping reaches it through its function; a
+ * CodeBuild project, Glue, IoT, DataSync and Budgets refuse synchronously,
+ * which the engine's IAM-propagation retry covers; EventBridge rule targets
+ * and Scheduler schedules use their role only when they invoke.
+ */
+const ROLE_POLICY_DEPENDENT_TYPES: ReadonlyMap<string, string> = new Map([
+  ['AWS::Pipes::Pipe', 'RoleArn'],
+]);
+
 export interface DagBuilderOptions {
   /**
    * When true, drop the CDK-injected defensive DependsOn edges that block
@@ -232,6 +258,8 @@ export class DagBuilder {
     // inline IAM::Policy that grants the Lambda its runtime permissions. Without this
     // edge the Custom Resource can run before the policy attachment API returns, so
     // the handler hits AccessDenied in the middle of deploy.
+    // The same for a resource whose own role AWS checks at create
+    // (ROLE_POLICY_DEPENDENT_TYPES).
     edgeCount += this.addCustomResourcePolicyEdges(graph, template);
 
     // Defense-in-depth edges for AWS::Lambda::Function VpcConfig: even though
@@ -491,7 +519,8 @@ export class DagBuilder {
 
   /**
    * Add implicit edges from IAM::Policy resources to Custom Resources whose
-   * ServiceToken Lambda's execution role those policies attach to.
+   * ServiceToken Lambda's execution role those policies attach to, and to each
+   * {@link ROLE_POLICY_DEPENDENT_TYPES} resource whose own role they attach to.
    *
    * An edge is skipped when the custom resource already reaches the policy in the
    * graph: the policy then runs after the resource by the template's own edges
@@ -511,21 +540,12 @@ export class DagBuilder {
     let added = 0;
     for (const logicalId of this.parser.getResourceIds(template)) {
       const resource = this.parser.getResource(template, logicalId);
-      if (!resource || !this.isCustomResourceType(resource.Type)) {
-        continue;
-      }
-
-      const serviceToken = (resource.Properties ?? {})['ServiceToken'];
-      const lambdaId = this.extractLogicalIdFromReference(serviceToken);
-      if (!lambdaId) continue;
-
-      const lambdaResource = this.parser.getResource(template, lambdaId);
-      if (!lambdaResource || lambdaResource.Type !== 'AWS::Lambda::Function') {
-        continue;
-      }
-
-      const roleId = this.extractLogicalIdFromReference((lambdaResource.Properties ?? {})['Role']);
+      if (!resource) continue;
+      const roleId = this.roleWhosePoliciesGate(template, resource);
       if (!roleId) continue;
+      const label = this.isCustomResourceType(resource.Type)
+        ? 'custom resource policy'
+        : 'role policy';
 
       const policies = rolePolicies.get(roleId);
       if (!policies) continue;
@@ -540,14 +560,14 @@ export class DagBuilder {
         if (graph.hasEdge(policyId, logicalId)) continue;
         if (downstream.has(policyId)) {
           this.logger.debug(
-            safeMsg`Skipped implicit edge (custom resource policy) from ${displayIdent(policyId)} to ${displayIdent(logicalId)}: it would close a cycle, the policy already runs after the resource`
+            safeMsg`Skipped implicit edge (${label}) from ${displayIdent(policyId)} to ${displayIdent(logicalId)}: it would close a cycle, the policy already runs after the resource`
           );
           continue;
         }
         graph.setEdge(policyId, logicalId);
         added++;
         this.logger.debug(
-          `Added implicit edge (custom resource policy) from ${displayIdent(policyId)} to ${displayIdent(logicalId)}`
+          `Added implicit edge (${label}) from ${displayIdent(policyId)} to ${displayIdent(logicalId)}`
         );
       }
     }
@@ -597,6 +617,28 @@ export class DagBuilder {
       this.logger.debug(`Added ${added} implicit edges for Lambda VpcConfig`);
     }
     return added;
+  }
+
+  /**
+   * The role whose attached policies `resource` waits for: a custom resource's
+   * ServiceToken Lambda's execution role, or a
+   * {@link ROLE_POLICY_DEPENDENT_TYPES} resource's own role (by Ref / GetAtt).
+   */
+  private roleWhosePoliciesGate(
+    template: CloudFormationTemplate,
+    resource: TemplateResource
+  ): string | undefined {
+    const props = resource.Properties ?? {};
+    const roleProperty = ROLE_POLICY_DEPENDENT_TYPES.get(resource.Type);
+    if (roleProperty !== undefined) {
+      return this.extractLogicalIdFromReference(props[roleProperty]);
+    }
+    if (!this.isCustomResourceType(resource.Type)) return undefined;
+    const lambdaId = this.extractLogicalIdFromReference(props['ServiceToken']);
+    if (!lambdaId) return undefined;
+    const lambdaResource = this.parser.getResource(template, lambdaId);
+    if (!lambdaResource || lambdaResource.Type !== 'AWS::Lambda::Function') return undefined;
+    return this.extractLogicalIdFromReference((lambdaResource.Properties ?? {})['Role']);
   }
 
   private isCustomResourceType(type: string): boolean {
