@@ -115,41 +115,109 @@ _bh_append() { # _bh_append <file> <line>: add the line once
 }
 _bh_root() { # _bh_root <dir> -> the shared main-tree root, or nothing
   local common
+  [ -n "$1" ] || return 0   # `git -C ""` would read this process's cwd
   common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
   [ -n "$common" ] && dirname "$common"
 }
 _bh_ere='(bash[[:space:]]+)?([^[:space:]]*/)?bughunt-track\.sh[[:space:]]+add([[:space:]]|$)'
-if [ -n "$session_id" ] && [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ] &&
-  cmd_matches_verb "$cmd" "$_bh_ere"; then
-  _bh_r="$(_bh_root "$hook_cwd")"
-  if [ -n "$_bh_r" ]; then
-    _bh_dir="$_bh_r/.markgate-bughunt-sessions.d"
-    # Every `add` segment of the command (quoted spans and heredoc bodies are
-    # neutralised to the matcher's placeholder byte), then its arguments.
-    _bh_args="$(strip_noncommand_spans "$cmd" | sed -E 's/(&&|\|\||;|\|)/\
-/g' | grep -E "$_bh_ere" | sed -E 's/.*bughunt-track\.sh[[:space:]]+add([[:space:]]+|$)//')"
-    _bh_ok=1
-    _bh_names=""
-    set -f   # split the arguments, never glob them against the cwd
-    for _bh_tok in $_bh_args; do
-      case "$_bh_tok" in
-        '#'*) break ;;                              # a comment ends the args
-        *'<'* | *'>'*) continue ;;                  # a redirection
-        *"$CMD_MATCH_PLACEHOLDER"* | *'$'* | *'`'* | *'*'* | *'?'* | *'['*) _bh_ok=0 ;;
-      esac
-      _bh_tok="${_bh_tok%%[)\}]*}"
-      [ -n "$_bh_tok" ] && _bh_names="$_bh_names $_bh_tok"
-    done
-    if [ "$_bh_ok" -eq 1 ]; then
-      for _bh_tok in $_bh_names; do
-        _bh_append "$_bh_dir/$(_bh_key "$session_id")" "$_bh_tok"
-      done
-      set +f
-    else
-      set +f
-      _bh_append "$_bh_dir/+unreadable" "$session_id"
-    fi
+# go-to-k/cdkd#7622: each add is recorded at the root its TRACKER writes to,
+# which bughunt-track.sh derives from its OWN location -- not at the payload
+# cwd's root (a hunt's shell sits in its non-git /tmp app dir). Per add, the
+# first root found: the script path when absolute; the cwd the shell has at
+# that add (the payload cwd moved by each literal `cd` before it; a `cd` in
+# `( )`, `$( )`, a pipe stage or the background lasts only there), a relative
+# script path resolved against it; the payload cwd; this hook's own repo.
+#
+# _bh_cwds prints "<cwd>TAB<segment>" for every segment naming the tracker;
+# <cwd> is "?" after a `cd` this parse cannot read ($-expanded, a quoted path
+# with spaces, ...). Known miscount: a `case` arm's `x)` closes a `( )` early.
+_bh_cwds() { # _bh_cwds <stripped command> <start cwd>
+  printf '%s\n' "$1" | awk -v start="$2" -v home="${HOME:-}" -v ph="$CMD_MATCH_PLACEHOLDER" '
+    function flush(term,   s, n, a, t) {
+      s = seg; seg = ""
+      sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s)
+      while (match(s, /^(if|then|else|elif|do|while|until|time|!|\{)[ \t]+/)) s = substr(s, RLENGTH + 1)
+      if (s ~ /^cd([ \t]|$)/) {
+        if (term == "&" || term == "|") return   # a background job or pipe stage is a child
+        n = split(s, a, /[ \t]+/); t = a[2]
+        if (t == "--") { n--; t = a[3] }
+        if (n < 2) cwd[d] = (home != "" ? home : "?")
+        else if (t ~ /[$`*?{[]/ || t ~ /^-/ || index(t, ph)) cwd[d] = "?"
+        else if (t ~ /^~\//) cwd[d] = (home != "" ? home substr(t, 2) : "?")
+        else if (t ~ /^~/) cwd[d] = "?"
+        else if (t ~ /^\//) cwd[d] = t
+        else if (cwd[d] != "?") cwd[d] = cwd[d] "/" t
+        return
+      }
+      if (index(s, "bughunt-track.sh")) print cwd[d] "\t" s
+    }
+    BEGIN { d = 0; cwd[0] = (start != "" ? start : "?") }
+    {
+      n = length($0); i = 1
+      while (i <= n) {
+        c = substr($0, i, 1); c2 = substr($0, i, 2)
+        if (c == "#" && (i == 1 || substr($0, i - 1, 1) ~ /[ \t]/)) break
+        if (c2 == "&&" || c2 == "||") { flush(c2); i += 2; continue }
+        if (c == "&" && (substr($0, i - 1, 1) == ">" || substr($0, i + 1, 1) == ">")) { seg = seg c; i++; continue }
+        if (c == ";" || c == "|" || c == "&") { flush(c); i++; continue }
+        if (c == "(") { flush(c); d++; cwd[d] = cwd[d - 1]; i++; continue }
+        if (c == ")") { flush(c); if (d > 0) d--; i++; continue }
+        seg = seg c; i++
+      }
+      flush("\n")
+    }'
+}
+_bh_record() { # _bh_record <cwd or ?> <add segment>: record one add's stacks
+  local cwd="$1" seg="$2" script r tok args ok=1 names=""
+  script="$(printf '%s\n' "$seg" | sed -n -E '1s#^(.*[[:space:]])?([^[:space:]]*bughunt-track\.sh)[[:space:]]+add([[:space:]].*)?$#\2#p')"
+  case "$script" in "~/"*) script="${HOME:-}/${script#\~/}" ;; esac
+  r=""
+  case "$script" in /*) r="$(_bh_root "${script%/*}")" ;; esac
+  if [ -z "$r" ] && [ "$cwd" != "?" ]; then
+    case "$script" in
+      /*) ;;
+      */*) r="$(_bh_root "$cwd/${script%/*}")" ;;
+    esac
+    [ -n "$r" ] || r="$(_bh_root "$cwd")"
   fi
+  [ -n "$r" ] || r="$(_bh_root "$hook_cwd")"
+  [ -n "$r" ] || r="$(_bh_root "$__hook_dir")"
+  [ -n "$r" ] || return 0
+  args="$(printf '%s\n' "$seg" | sed -E 's/.*bughunt-track\.sh[[:space:]]+add([[:space:]]+|$)//')"
+  set -f   # split the arguments, never glob them against the cwd
+  for tok in $args; do
+    case "$tok" in
+      '#'*) break ;;                              # a comment ends the args
+      *'<'* | *'>'*) continue ;;                  # a redirection
+      *"$CMD_MATCH_PLACEHOLDER"* | *'$'* | *'`'* | *'*'* | *'?'* | *'['*) ok=0 ;;
+    esac
+    tok="${tok%%[)\}]*}"
+    [ -n "$tok" ] && names="$names $tok"
+  done
+  if [ "$ok" -eq 1 ]; then
+    for tok in $names; do
+      _bh_append "$r/.markgate-bughunt-sessions.d/$(_bh_key "$session_id")" "$tok"
+    done
+  else
+    _bh_append "$r/.markgate-bughunt-sessions.d/+unreadable" "$session_id"
+  fi
+  set +f
+}
+if [ -n "$session_id" ] && cmd_matches_verb "$cmd" "$_bh_ere"; then
+  # Quoted spans and heredoc bodies are neutralised to the matcher's
+  # placeholder byte first, so a separator inside one splits nothing.
+  # A quoted `cd` path holding nothing special (no quote, `$`, backtick,
+  # backslash, space or leading `~`) is unquoted first: the stripper would
+  # turn it into one unreadable placeholder byte.
+  _bh_unq="$(printf '%s\n' "$cmd" | sed -E \
+    -e "s/(^|[;&|({[:space:]])cd([[:space:]]+--)?[[:space:]]+\"([^~\"\$\`\\\\'[:space:]][^\"\$\`\\\\'[:space:]]*)\"/\\1cd\\2 \\3/g" \
+    -e "s/(^|[;&|({[:space:]])cd([[:space:]]+--)?[[:space:]]+'([^~'\"[:space:]][^'\"[:space:]]*)'/\\1cd\\2 \\3/g")"
+  _bh_lines="$(_bh_cwds "$(strip_noncommand_spans "$_bh_unq")" "$hook_cwd")"
+  _bh_tab="$(printf '\t')"
+  while IFS="$_bh_tab" read -r _bh_cwd _bh_seg; do
+    printf '%s\n' "$_bh_seg" | grep -qE "$_bh_ere" || continue
+    _bh_record "$_bh_cwd" "$_bh_seg"
+  done <<<"$_bh_lines"
 fi
 
 # Matching goes through the SHARED command-position matcher
