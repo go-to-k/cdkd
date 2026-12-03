@@ -71,9 +71,10 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 EVALUATOR_NAME="cdkd_integ_agentcore_evaluator"
 JUDGE_NAME="cdkd_integ_agentcore_judge"
 # go-to-k/cdkd#7653: the stack's parallel-deleted sibling evaluators
-# (SIBLING_EVALUATORS in lib/agentcore-tools-stack.ts).
+# Keep SIBLING_COUNT equal to SIBLING_EVALUATORS in lib/agentcore-tools-stack.ts.
+SIBLING_COUNT=6
 SIBLING_NAMES=""
-for i in 0 1 2 3 4 5; do SIBLING_NAMES="${SIBLING_NAMES} cdkd_integ_agentcore_sibling_${i}"; done
+for i in $(seq 0 $((SIBLING_COUNT - 1))); do SIBLING_NAMES="${SIBLING_NAMES} cdkd_integ_agentcore_sibling_${i}"; done
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -102,8 +103,16 @@ cleanup() {
   for name in "${EVALUATOR_NAME}" "${JUDGE_NAME}" ${SIBLING_NAMES}; do
     LEFTOVER_ID="$(find_evaluator_id "${name}")"
     if [ -n "${LEFTOVER_ID}" ]; then
-      aws bedrock-agentcore-control delete-evaluator --evaluator-id "${LEFTOVER_ID}" \
-        --region "${REGION}" >/dev/null 2>&1 || true
+      # Re-sent: AWS refuses a delete landing during another evaluator's
+      # delete with ConflictException (go-to-k/cdkd#7653).
+      for _try in 1 2 3 4 5; do
+        aws bedrock-agentcore-control delete-evaluator --evaluator-id "${LEFTOVER_ID}" \
+          --region "${REGION}" >/dev/null 2>&1 && break
+        sleep 2
+      done
+      if [ -n "$(find_evaluator_id "${name}")" ]; then
+        echo "WARN: cleanup could not delete evaluator ${LEFTOVER_ID}" >&2
+      fi
     fi
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
