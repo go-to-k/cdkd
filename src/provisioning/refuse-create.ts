@@ -1,5 +1,6 @@
 import type { CreateContext, ResourceProvider } from '../types/resource.js';
 import { withLogMuted } from '../utils/log-mute.js';
+import { CdkdError } from '../utils/error-handler.js';
 
 /**
  * Run the replacement provider's `refuseCreate` (go-to-k/cdkd#7619,
@@ -18,5 +19,16 @@ export function refuseCreateBeforeDelete(
 ): void {
   const refuse = provider.refuseCreate;
   if (refuse === undefined) return;
-  withLogMuted(() => refuse.call(provider, logicalId, resourceType, properties, context));
+  const result: unknown = withLogMuted(() =>
+    refuse.call(provider, logicalId, resourceType, properties, context)
+  );
+  // An async hook would refuse as an unhandled rejection after the delete
+  // went ahead, and keep running muted: refuse the provider instead.
+  if (typeof (result as { then?: unknown } | undefined)?.then === 'function') {
+    throw new CdkdError(
+      `${resourceType} ${logicalId}: the provider's refuseCreate returned a promise; it must ` +
+        'be synchronous, so nothing was deleted (an internal cdkd error)',
+      'REFUSE_CREATE_ASYNC'
+    );
+  }
 }

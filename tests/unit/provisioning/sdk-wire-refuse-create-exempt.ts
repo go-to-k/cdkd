@@ -7,6 +7,8 @@
 export const REFUSE_CREATE_EXEMPT: Readonly<Record<string, string>> = {
   'AWS::Scheduler::Schedule every declared property create:Target':
     'a TypeError reading Target.EcsParameters, not a refusal: Target is required by the CloudFormation schema, so no template that validates omits it',
+  'AWS::Scheduler::Schedule every declared property replay:create:Target':
+    'the same TypeError on the state-replay pass: a record that validated carried Target',
 };
 
 /**

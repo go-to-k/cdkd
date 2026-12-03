@@ -51,6 +51,18 @@ describe('refuseCreateBeforeDelete', () => {
     expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).toContain('after the pre-flight');
   });
 
+  it('refuses an async refuseCreate instead of letting the delete run', async () => {
+    let rejection: unknown;
+    const pending = Promise.reject(new Error('async refusal'));
+    pending.catch((e: unknown) => (rejection = e));
+    const provider = { refuseCreate: vi.fn(() => pending) };
+    expect(() =>
+      refuseCreateBeforeDelete(provider as unknown as ResourceProvider, 'L', 'AWS::X::Y', {})
+    ).toThrow(/refuseCreate returned a promise; it must be synchronous, so nothing was deleted/);
+    await Promise.resolve();
+    expect(rejection).toBeInstanceOf(Error);
+  });
+
   it('does nothing for a provider without the hook', () => {
     expect(() =>
       refuseCreateBeforeDelete({} as unknown as ResourceProvider, 'L', 'AWS::X::Y', {})
