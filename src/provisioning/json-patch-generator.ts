@@ -48,7 +48,8 @@ export class JsonPatchGenerator {
     for (const [key, value] of Object.entries(desiredProperties)) {
       // Own-key read (issue #3515): an inherited `Object.prototype` member
       // (`constructor`, `toString`) is not a previous value, so a NEW key of
-      // that name is an `add`, never a `replace` of a path that does not exist.
+      // that name takes the added branch. Both branches now emit `add`
+      // (#7658); the read keeps the unchanged-key comparison honest.
       const previousValue = Object.hasOwn(previousProperties, key)
         ? previousProperties[key]
         : undefined;
