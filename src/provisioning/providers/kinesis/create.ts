@@ -37,6 +37,7 @@ export interface KinesisCreatePreflight {
   mask: MaskerFn;
   desiredTags: CfnTagEntry[];
   streamName: string;
+  streamMode: string;
   maxRecordRead: MaxRecordSizeRead;
   retentionRead: FollowUpRead;
   strategyRead: DistributionStrategyRead;
@@ -149,6 +150,19 @@ export function createPreflight(
   // A state replay re-creates from a record the user cannot edit, so it keeps
   // the one-shard fallback. A malformed StreamModeDetails is left to the shape
   // guard in the try.
+  // The stream mode's shape guard, wrapped as the create's catch wraps it
+  // (go-to-k/cdkd#7627: it threw from inside that try, after the delete).
+  let streamMode: string;
+  try {
+    streamMode = readConfigString(
+      properties['StreamModeDetails'] as Record<string, unknown> | undefined,
+      'StreamMode',
+      'PROVISIONED',
+      'AWS::Kinesis::Stream StreamModeDetails'
+    );
+  } catch (error) {
+    throw createFailure.call(this, mask, error, resourceType, logicalId, streamName);
+  }
   if (
     declaredStreamMode(properties['StreamModeDetails']) === 'PROVISIONED' &&
     properties['ShardCount'] == null &&
@@ -169,11 +183,37 @@ export function createPreflight(
     mask,
     desiredTags,
     streamName,
+    streamMode,
     maxRecordRead,
     retentionRead,
     strategyRead,
     desiredRead,
   };
+}
+
+/** What a failure of the create surfaces as: its own refusal, or the AWS error wrapped. */
+function createFailure(
+  this: KinesisStreamProvider,
+  mask: MaskerFn,
+  error: unknown,
+  resourceType: string,
+  logicalId: string,
+  streamName: string
+): Error {
+  return error instanceof ProvisioningError
+    ? error
+    : this.wrapCaughtError(
+        mask,
+        error,
+        (text) =>
+          new ProvisioningError(
+            `Failed to create Kinesis stream ${logicalId}: ${text}`,
+            resourceType,
+            logicalId,
+            streamName,
+            error instanceof Error ? error : undefined
+          )
+      );
 }
 
 /**
@@ -189,8 +229,16 @@ export async function create(
   // The remaining `this.logger.debug` lines in this method name the stream
   // rather than a property value and are part of issue #2177's TIER A sweep.
   this.logger.debug(`Creating Kinesis stream ${logicalId}`);
-  const { mask, desiredTags, streamName, maxRecordRead, retentionRead, strategyRead, desiredRead } =
-    createPreflight.call(this, logicalId, resourceType, properties, context);
+  const {
+    mask,
+    desiredTags,
+    streamName,
+    streamMode,
+    maxRecordRead,
+    retentionRead,
+    strategyRead,
+    desiredRead,
+  } = createPreflight.call(this, logicalId, resourceType, properties, context);
 
   // Set once CreateStream returns. No failure after it is this stream's name
   // collision: it is an auxiliary call's (the retention change,
@@ -198,17 +246,6 @@ export async function create(
   // so every one is marked (#3826, #3877).
   let streamCreated = false;
   try {
-    // Determine stream mode
-    const streamModeDetails = properties['StreamModeDetails'] as
-      | Record<string, unknown>
-      | undefined;
-    const streamMode = readConfigString(
-      streamModeDetails,
-      'StreamMode',
-      'PROVISIONED',
-      'AWS::Kinesis::Stream StreamModeDetails'
-    );
-
     // ShardCount is required for PROVISIONED mode: the pre-flight above
     // refuses its absence, so the fallback serves a state replay only.
     const shardCount =
@@ -343,21 +380,7 @@ export async function create(
     };
   } catch (error) {
     if (streamCreated) markAuxiliaryFailure(error, logicalId);
-    const thrown =
-      error instanceof ProvisioningError
-        ? error
-        : this.wrapCaughtError(
-            mask,
-            error,
-            (text) =>
-              new ProvisioningError(
-                `Failed to create Kinesis stream ${logicalId}: ${text}`,
-                resourceType,
-                logicalId,
-                streamName,
-                error instanceof Error ? error : undefined
-              )
-          );
+    const thrown = createFailure.call(this, mask, error, resourceType, logicalId, streamName);
     // go-to-k/cdkd#1710: the stream exists and no state record will hold it,
     // so name it for the failed-CREATE journal. Only once CreateStream has
     // returned: before that, `streamName` may be another owner's stream.
