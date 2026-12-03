@@ -144,6 +144,12 @@ export interface PerItemApplyOutcome {
 }
 
 /**
+ * One per-Id configuration item's call-free parse (go-to-k/cdkd#7643): its Put
+ * request minus `Bucket`, or `undefined` when a replay downgrade SKIPPED it.
+ */
+export type ParsedConfigItem = Record<string, unknown> | undefined;
+
+/**
  * Name a malformed value in a refusal message, the way `config-shape.ts`'s
  * private `describe` does for the string-reading guards. Kept local rather than
  * exported from there because `resolveS3BucketDestination` is an S3-specific

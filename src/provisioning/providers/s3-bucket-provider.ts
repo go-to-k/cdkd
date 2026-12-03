@@ -7,7 +7,6 @@ import {
 } from '@aws-sdk/client-s3';
 import type { BucketRegionProbe, UnverifiedIdentityCause } from './s3-bucket/create-identity.js';
 import type { CfnTagEntry } from '../tag-list.js';
-import type { ConfigStringOptions } from '../config-shape.js';
 import { type ConsoleLogger, getLogger } from '../../utils/logger.js';
 import type {
   CreateContext,
@@ -42,9 +41,7 @@ import {
   readMetadataAttributesAfterWrites,
   readMetadataConfigurationResult,
   readMetadataForDrift,
-  readSubstitutedConfigString,
   replaceAbacBucketTags,
-  skipOnUnusableConfigString,
   waitForMetadataTables,
   warnMetadataTableFailed,
 } from './s3-bucket/apply-core.js';
@@ -68,7 +65,6 @@ import {
 } from './s3-bucket/read-state-lists.js';
 import {
   announceCreateEmptyCollectionSkip,
-  applyAllSubConfigsForCreate,
   buildEffectiveItemArray,
   declaresEmptyCollection,
   diffArrayConfigById,
@@ -111,18 +107,15 @@ import {
   applyAnalyticsConfigurations,
   applyMetricsConfigurations,
   applyNotificationConfiguration,
-  cfnNotifFilterToSdk,
   resolveS3BucketDestination,
 } from './s3-bucket/apply-notification-analytics.js';
 import {
-  applyConfiguration,
   applyIntelligentTieringConfigurations,
   applyInventoryConfigurations,
   applyObjectLockConfiguration,
-  applyOwnershipControls,
   applyReplicationConfiguration,
-  buildReplicationDestination,
 } from './s3-bucket/apply-inventory-replication.js';
+import { applyConfiguration, applyOwnershipControls } from './s3-bucket/apply-configuration.js';
 import { applySubConfigDiffs } from './s3-bucket/apply-diffs.js';
 import {
   canonicalizeDesiredProperties,
@@ -139,7 +132,7 @@ import {
   warnUnappliedBucketObjectLock,
   wrapOperationError,
 } from './s3-bucket/update-delete.js';
-import { create, createPreflight } from './s3-bucket/create.js';
+import { create, createPreflight, refuseCreatePreflight } from './s3-bucket/create.js';
 import { replacedSurvivorIdentity } from './s3-bucket/survivor-identity.js';
 import {
   type DeclaredLifecycle,
@@ -418,33 +411,6 @@ export class S3BucketProvider implements ResourceProvider {
   ): Promise<void> {
     return applyCorsConfiguration.call(this, bucketName, corsConfig);
   }
-  skipOnUnusableConfigString(
-    container: unknown,
-    key: string,
-    fallback: string,
-    containerPath: string,
-    skipClause: string,
-    onUnusable?: (message: string) => void
-  ): boolean {
-    return skipOnUnusableConfigString.call(
-      this,
-      container,
-      key,
-      fallback,
-      containerPath,
-      skipClause,
-      onUnusable
-    );
-  }
-  readSubstitutedConfigString(
-    container: unknown,
-    key: string,
-    fallback: string,
-    containerPath: string,
-    options: ConfigStringOptions
-  ): string {
-    return readSubstitutedConfigString.call(this, container, key, fallback, containerPath, options);
-  }
   applyLifecycleConfiguration(
     bucketName: string,
     lifecycleConfig: {
@@ -490,11 +456,6 @@ export class S3BucketProvider implements ResourceProvider {
     onUnusable?: (message: string) => void
   ): Promise<boolean> {
     return applyNotificationConfiguration.call(this, bucketName, notifConfig, onUnusable);
-  }
-  cfnNotifFilterToSdk(
-    filter: unknown
-  ): { Key: { FilterRules: Array<{ Name: string; Value: string }> } } | undefined {
-    return cfnNotifFilterToSdk.call(this, filter);
   }
   applyMetricsConfigurations(
     bucketName: string,
@@ -545,9 +506,6 @@ export class S3BucketProvider implements ResourceProvider {
     maskSecrets: MaskerFn = (text) => text
   ): Promise<PerItemApplyOutcome> {
     return applyInventoryConfigurations.call(this, bucketName, configs, onUnusable, maskSecrets);
-  }
-  buildReplicationDestination(dest: Record<string, unknown>): Record<string, unknown> {
-    return buildReplicationDestination.call(this, dest);
   }
   applyReplicationConfiguration(
     bucketName: string,
@@ -678,13 +636,6 @@ export class S3BucketProvider implements ResourceProvider {
       refuseUnusable
     );
   }
-  applyAllSubConfigsForCreate(
-    bucketName: string,
-    properties: Record<string, unknown>,
-    context?: CreateContext
-  ): Promise<Map<string, unknown>> {
-    return applyAllSubConfigsForCreate.call(this, bucketName, properties, context);
-  }
   assertExistingBucketRegion(
     logicalId: string,
     resourceType: string,
@@ -768,7 +719,7 @@ export class S3BucketProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     context?: CreateContext
   ): ReturnType<typeof createPreflight> {
-    return createPreflight.call(this, logicalId, resourceType, properties, context);
+    return refuseCreatePreflight.call(this, logicalId, resourceType, properties, context);
   }
   update(
     logicalId: string,
@@ -817,7 +768,7 @@ export class S3BucketProvider implements ResourceProvider {
     operation: 'create' | 'update' | 'delete',
     logicalId: string,
     resourceType: string,
-    physicalId: string,
+    physicalId: string | undefined,
     error: unknown,
     deleteMask?: MaskerFn
   ): ProvisioningError {

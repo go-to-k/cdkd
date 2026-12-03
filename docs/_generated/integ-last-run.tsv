@@ -517,19 +517,19 @@ rollback-sqs-cooldown	2026-11-29T11:35:04Z	PASS	159	verify.sh	rc ok, orph clean;
 route53	2026-12-02T08:18:24Z	PASS	576	verify.sh	rc ok, orph clean; at 9dbcd5cbd (#7589)
 route53-drift-import	2026-11-29T12:33:53Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-analytics-inventory	2026-11-29T12:32:45Z	PASS	143	verify.sh	rc ok, orph clean; #7208 full sweep
+s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-asset-deploy	2026-11-29T12:58:24Z	PASS	54	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-autodelete-objects-disable	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 s3-bucket-policy-existing	2026-11-29T14:33:06Z	PASS	125	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-cloudfront	2026-11-28T19:52:02Z	PASS	357	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 s3-directory-bucket	2026-12-03T13:10:28Z	PASS	215	verify.sh	rc ok, orph clean (#7640 b3)
-s3-event-notification	2026-11-30T15:39:40Z	PASS	471	verify.sh	rc ok, orph clean; #7400 Phase 2b (second consumer, same logical id) keeps the first's notification
+s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-lifecycle	2026-11-29T10:11:21Z	PASS	544	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-object-lock	2026-11-29T12:51:12Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-replication-and-filter	2026-11-29T12:50:24Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
+s3-lifecycle	2026-12-03T15:02:26Z	PASS	601	verify.sh	rc ok, orph clean (#7649 bucket preflight)
+s3-object-lock	2026-12-03T15:02:26Z	PASS	85	verify.sh	rc ok, orph clean (#7649 bucket preflight)
+s3-replication-and-filter	2026-12-03T15:02:26Z	PASS	105	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-subconfig-removal	2026-12-01T14:01:45Z	PASS	371	verify.sh	rc ok, orph clean; #7506 accelerate keep + rollback arm at 6722e6f
+s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-tables	2026-12-03T13:10:28Z	PASS	300	verify.sh	rc ok, orph clean (#7640 b3)
 s3-vectors	2026-12-03T13:10:28Z	PASS	90	verify.sh	rc ok, orph clean (#7640 b3)
 sagemaker-domain-vpc	2026-11-29T10:08:56Z	PASS	555	verify.sh	rc ok, orph clean; #7208 full sweep
