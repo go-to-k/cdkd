@@ -165,13 +165,33 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     return this.createClient as RDSClient;
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    const mask = maskerOrIdentity(context?.maskSecrets);
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call, and the reads the create then uses. It makes no call, so a
+   * destroy-then-create replacement runs it BEFORE deleting the old endpoint
+   * (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): {
+    tags: ReturnType<typeof refuseMalformedDesiredTags>;
+    dbProxyName: string;
+    dbProxyEndpointName: string;
+    vpcSubnetIds: string[];
+  } {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tags = refuseMalformedDesiredTags(
       properties['Tags'],
@@ -201,6 +221,22 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
         logicalId
       );
     }
+    return { tags, dbProxyName, dbProxyEndpointName, vpcSubnetIds };
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const mask = maskerOrIdentity(context?.maskSecrets);
+    const { tags, dbProxyName, dbProxyEndpointName, vpcSubnetIds } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
 
     const client = this.getClient();
     this.logger.debug(`Creating DBProxyEndpoint ${dbProxyEndpointName} (proxy=${dbProxyName})`);

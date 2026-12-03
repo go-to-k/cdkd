@@ -24,7 +24,7 @@ import {
 import { withoutServerErrorRetries } from './ambiguous-create.js';
 import { type AssociatedRole } from './db-associated-roles.js';
 import { GlobalClusterDetachError } from './rds/shared.js';
-import { create, update, deleteImpl, importImpl } from './rds/dispatch.js';
+import { create, refuseCreate, update, deleteImpl, importImpl } from './rds/dispatch.js';
 import {
   createDBSubnetGroup,
   updateDBSubnetGroup,
@@ -475,6 +475,15 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
+  }
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    return refuseCreate.call(this, logicalId, resourceType, properties, context);
   }
   update(
     logicalId: string,

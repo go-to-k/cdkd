@@ -13,6 +13,7 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type {
+  CreateContext,
   ResourceCreateResult,
   ResourceUpdateResult,
   UpdateContext,
@@ -39,6 +40,34 @@ import { deferReadiness } from '../../deferred-readiness.js';
 
 // ─── DBInstance ───────────────────────────────────────────────────
 
+/**
+ * `createDBInstance()`'s pre-flight: every check it makes on the bag before
+ * any AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old instance
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function instanceCreatePreflight(
+  this: NeptuneProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): {
+  tags: ReturnType<typeof refuseMalformedDesiredTags>;
+  publiclyAccessible: ReturnType<NeptuneProvider['readPublicAccess']>;
+} {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const publiclyAccessible = this.readPublicAccess(
+    properties,
+    resourceType,
+    logicalId,
+    undefined,
+    context?.replayingState === true
+  );
+  return { tags, publiclyAccessible };
+}
+
 export async function createDBInstance(
   this: NeptuneProvider,
   logicalId: string,
@@ -48,14 +77,12 @@ export async function createDBInstance(
   replayingState: boolean
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Neptune DBInstance ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-  const publiclyAccessible = this.readPublicAccess(
-    properties,
-    resourceType,
+  const { tags, publiclyAccessible } = instanceCreatePreflight.call(
+    this,
     logicalId,
-    undefined,
-    replayingState
+    resourceType,
+    properties,
+    { replayingState }
   );
 
   const dbInstanceIdentifier =

@@ -20,6 +20,8 @@ import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { wrapDocDBFailure } from '../docdb-shared.js';
 import { isDbIdentifier } from './shared.js';
+import { clusterCreatePreflight } from './cluster-create.js';
+import { instanceCreatePreflight } from './instance.js';
 
 export function getClient(this: DocDBProvider): DocDBClient {
   if (!this.docdbClient) {
@@ -59,6 +61,25 @@ export function getCreateClient(this: DocDBProvider): DocDBClient {
 }
 
 // ─── Dispatch ─────────────────────────────────────────────────────
+/**
+ * `create()`'s pre-flight, run before a destroy-then-create replacement's
+ * delete (go-to-k/cdkd#7627): dispatches to the per-type pre-flight the
+ * create arm runs. A type this provider does not serve refuses nothing here.
+ */
+export function refuseCreate(
+  this: DocDBProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  if (resourceType === 'AWS::DocDB::DBCluster') {
+    clusterCreatePreflight.call(this, logicalId, resourceType, properties, context);
+  } else if (resourceType === 'AWS::DocDB::DBInstance') {
+    instanceCreatePreflight.call(this, logicalId, resourceType, properties, context);
+  }
+}
+
 export async function create(
   this: DocDBProvider,
   logicalId: string,

@@ -24,6 +24,9 @@ import type {
   ResourceNotFound,
 } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import { subnetGroupCreatePreflight } from './subnet-group.js';
+import { clusterCreatePreflight } from './cluster-create.js';
+import { instanceCreatePreflight } from './instance.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
@@ -79,6 +82,27 @@ export function getCreateClient(this: NeptuneProvider): NeptuneClient {
 }
 
 // ─── Dispatch ─────────────────────────────────────────────────────
+
+/**
+ * `create()`'s pre-flight, run before a destroy-then-create replacement's
+ * delete (go-to-k/cdkd#7627): dispatches to the per-type pre-flight the
+ * create arm runs. A type this provider does not serve refuses nothing here.
+ */
+export function refuseCreate(
+  this: NeptuneProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  if (resourceType === 'AWS::Neptune::DBSubnetGroup') {
+    subnetGroupCreatePreflight(logicalId, resourceType, properties, context);
+  } else if (resourceType === 'AWS::Neptune::DBCluster') {
+    clusterCreatePreflight.call(this, logicalId, resourceType, properties, context);
+  } else if (resourceType === 'AWS::Neptune::DBInstance') {
+    instanceCreatePreflight.call(this, logicalId, resourceType, properties, context);
+  }
+}
 
 export async function create(
   this: NeptuneProvider,

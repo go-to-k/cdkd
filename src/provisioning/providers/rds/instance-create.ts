@@ -14,7 +14,7 @@ import { reportCreatedResource } from '../../created-resource-sink.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import type { ResourceCreateResult } from '../../../types/resource.js';
+import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { dbInstanceAttributes } from './instance-attributes.js';
 import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import type { RDSProvider } from '../rds-provider.js';
@@ -59,15 +59,24 @@ import { safeMsg } from '../../../utils/display-safe.js';
 
 // ─── DBInstance ───────────────────────────────────────────────────
 
-export async function createDBInstance(
+/**
+ * `createDBInstance()`'s pre-flight: every check it makes on the bag before
+ * any AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old instance
+ * (`refuseCreate`, go-to-k/cdkd#7627). A state replay
+ * (`context.replayingState`) leaves a malformed value out with a warning
+ * where the create does. It includes the call-free restore-source guard
+ * (`refuseRestoreFromItself`), whose template-only refusal (a point-in-time
+ * restore naming no engine source) is a pre-call refusal of the create.
+ */
+export function instanceCreatePreflight(
   this: RDSProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  mask: ((text: string) => string) | undefined,
-  replaying = false
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating DBInstance ${logicalId}`);
+  context?: CreateContext
+) {
+  const replaying = context?.replayingState === true;
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   // go-to-k/cdkd#5640: likewise a malformed AssociatedRoles.
@@ -114,14 +123,6 @@ export async function createDBInstance(
     pointInTime === undefined && replicaSource === undefined
       ? readInstanceSnapshotRestore(properties, resourceType, logicalId)
       : undefined;
-  if (snapshotRestore === undefined && declaredSnapshotKeys(properties).length > 0) {
-    this.logger.warn(
-      pointInTime !== undefined
-        ? safeMsg`DBInstance ${logicalId}: ${declaredSnapshotKeys(properties).join(', ')} not applied: a point-in-time key makes the create a restore to a point in time, which reads no snapshot, as in CloudFormation.`
-        : safeMsg`DBInstance ${logicalId}: ${declaredSnapshotKeys(properties).join(', ')} not applied: ${replicaSource?.key ?? 'SourceDBInstanceIdentifier'} makes the instance a read replica, which restores no snapshot, as in CloudFormation.`
-    );
-  }
-
   const dbInstanceIdentifier =
     (properties['DBInstanceIdentifier'] as string | undefined) ||
     generatedNameFor('AWS::RDS::DBInstance', logicalId);
@@ -129,6 +130,50 @@ export async function createDBInstance(
   // delete removes; a replacement's name may be generated here.
   if (snapshotRestore !== undefined || pointInTime !== undefined) {
     refuseRestoreFromItself(resourceType, properties, dbInstanceIdentifier, logicalId, {});
+  }
+  return {
+    tags,
+    roles,
+    logExports,
+    processor,
+    volumes,
+    replication,
+    pointInTime,
+    replicaSource,
+    snapshotRestore,
+    dbInstanceIdentifier,
+  };
+}
+
+export async function createDBInstance(
+  this: RDSProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  mask: ((text: string) => string) | undefined,
+  replaying = false
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating DBInstance ${logicalId}`);
+  const {
+    tags,
+    roles,
+    logExports,
+    processor,
+    volumes,
+    replication,
+    pointInTime,
+    replicaSource,
+    snapshotRestore,
+    dbInstanceIdentifier,
+  } = instanceCreatePreflight.call(this, logicalId, resourceType, properties, {
+    replayingState: replaying,
+  });
+  if (snapshotRestore === undefined && declaredSnapshotKeys(properties).length > 0) {
+    this.logger.warn(
+      pointInTime !== undefined
+        ? safeMsg`DBInstance ${logicalId}: ${declaredSnapshotKeys(properties).join(', ')} not applied: a point-in-time key makes the create a restore to a point in time, which reads no snapshot, as in CloudFormation.`
+        : safeMsg`DBInstance ${logicalId}: ${declaredSnapshotKeys(properties).join(', ')} not applied: ${replicaSource?.key ?? 'SourceDBInstanceIdentifier'} makes the instance a read replica, which restores no snapshot, as in CloudFormation.`
+    );
   }
 
   // go-to-k/cdkd#4583: set once CreateDBInstance returned (no self-cleanup).

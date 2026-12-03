@@ -118,16 +118,40 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     return wrapDocDBFailure(this.logger, mask, error, build);
   }
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * `create()`'s pre-flight: every check it makes on the bag before any AWS
+   * call. It makes no call, so a destroy-then-create replacement runs it
+   * BEFORE deleting the old group (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { tags: ReturnType<typeof refuseMalformedDesiredTags> } {
+    this.assertType(resourceType, logicalId);
+    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+    return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+  }
+
   async create(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
-    this.assertType(resourceType, logicalId);
+    const { tags } = this.createPreflight(logicalId, resourceType, properties, context);
     this.logger.debug(safeMsg`Creating DocDB DBSubnetGroup ${logicalId}`);
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-    const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
     const dbSubnetGroupName =
       (properties['DBSubnetGroupName'] as string | undefined) ||

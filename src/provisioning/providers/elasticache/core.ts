@@ -15,6 +15,8 @@ import type {
   CreateContext,
   UpdateContext,
 } from '../../../types/resource.js';
+import { subnetGroupCreatePreflight } from './subnet-group.js';
+import { cacheClusterCreatePreflight } from './cache-cluster.js';
 
 /**
  * The failure wrap every SubnetGroup / CacheCluster create, update and
@@ -64,6 +66,25 @@ export function wrapDeleteError(
 ): ProvisioningError {
   const thrown = this.wrapCaughtError(mask, error, build);
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+}
+
+/**
+ * `create()`'s pre-flight, run before a destroy-then-create replacement's
+ * delete (go-to-k/cdkd#7627): dispatches to the per-type pre-flight the
+ * create arm runs. A type this provider does not serve refuses nothing here.
+ */
+export function refuseCreate(
+  this: ElastiCacheProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): void {
+  if (resourceType === 'AWS::ElastiCache::SubnetGroup') {
+    subnetGroupCreatePreflight(logicalId, resourceType, properties, context);
+  } else if (resourceType === 'AWS::ElastiCache::CacheCluster') {
+    cacheClusterCreatePreflight(logicalId, resourceType, properties, context);
+  }
 }
 
 export async function create(

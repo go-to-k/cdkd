@@ -16,7 +16,7 @@ import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
-import type { ResourceCreateResult } from '../../../types/resource.js';
+import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { isDocDBNotFoundError } from '../docdb-shared.js';
 import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
@@ -39,17 +39,35 @@ import {
 import { deferReadiness } from '../../deferred-readiness.js';
 
 // ─── DBCluster ────────────────────────────────────────────────────
-export async function createDBCluster(
+/** What `clusterCreatePreflight` read off the bag, for `createDBCluster()` to use. */
+export interface DocDBClusterCreatePreflight {
+  tags: ReturnType<typeof refuseMalformedDesiredTags>;
+  logTypes: string[] | undefined;
+  scaling: { MinCapacity: number; MaxCapacity: number } | null | undefined;
+  managedPassword: boolean | undefined;
+  password: string | undefined;
+  globalClusterId: ReturnType<typeof docdbGlobalClusterId>;
+  restore: DocDBClusterRestore | undefined;
+}
+
+/**
+ * `createDBCluster()`'s pre-flight: every check it makes on the bag before
+ * any AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old cluster
+ * (`refuseCreate`, go-to-k/cdkd#7627). A state replay
+ * (`context.replayingState`) leaves an unusable value out with a warning
+ * instead, exactly as the create does.
+ */
+export function clusterCreatePreflight(
   this: DocDBProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  mask: ((text: string) => string) | undefined,
-  replayingState: boolean
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating DocDB DBCluster ${logicalId}`);
+  context?: CreateContext
+): DocDBClusterCreatePreflight {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const replayingState = context?.replayingState === true;
   const origin = { stateBorne: replayingState };
   const { logTypes, scaling } = this.readClusterBlocks(
     properties,
@@ -93,6 +111,20 @@ export async function createDBCluster(
   // go-to-k/cdkd#5628: a restore, refused before any call where CloudFormation
   // refuses its keys.
   const restore = readDocDBClusterRestore(properties, resourceType, logicalId);
+  return { tags, logTypes, scaling, managedPassword, password, globalClusterId, restore };
+}
+
+export async function createDBCluster(
+  this: DocDBProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  mask: ((text: string) => string) | undefined,
+  replayingState: boolean
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating DocDB DBCluster ${logicalId}`);
+  const { tags, logTypes, scaling, managedPassword, password, globalClusterId, restore } =
+    clusterCreatePreflight.call(this, logicalId, resourceType, properties, { replayingState });
   const unused = unusedRestoreKeys(properties, restore);
   if (unused.length > 0) {
     const call =

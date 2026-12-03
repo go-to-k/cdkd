@@ -10,9 +10,29 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
+import type {
+  CreateContext,
+  ResourceCreateResult,
+  ResourceUpdateResult,
+} from '../../../types/resource.js';
 
 // ─── DBSubnetGroup ────────────────────────────────────────────────
+
+/**
+ * `createDBSubnetGroup()`'s pre-flight: every check it makes on the bag
+ * before any AWS call. It makes no call, so a destroy-then-create
+ * replacement runs it BEFORE deleting the old group (`refuseCreate`,
+ * go-to-k/cdkd#7627).
+ */
+export function subnetGroupCreatePreflight(
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): { tags: ReturnType<typeof refuseMalformedDesiredTags> } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+}
 
 export async function createDBSubnetGroup(
   this: NeptuneProvider,
@@ -22,8 +42,7 @@ export async function createDBSubnetGroup(
   mask: ((text: string) => string) | undefined
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Neptune DBSubnetGroup ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { tags } = subnetGroupCreatePreflight(logicalId, resourceType, properties);
 
   const dbSubnetGroupName =
     (properties['DBSubnetGroupName'] as string | undefined) ||

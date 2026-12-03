@@ -22,13 +22,20 @@ import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
 import { waitForProxyTargetsAvailable } from './settle-wait.js';
 
-export async function create(
+/**
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old
+ * registration (`refuseCreate`, go-to-k/cdkd#7627). A state replay
+ * (`context.replayingState`) warns where the create warns instead of refusing.
+ */
+export function createPreflight(
   this: RDSDBProxyTargetGroupProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
+) {
   const dbProxyName = readProxyName(properties['DBProxyName']);
   if (!dbProxyName) {
     throw new ProvisioningError(
@@ -62,7 +69,6 @@ export async function create(
   const connectionPoolConfig = properties['ConnectionPoolConfigurationInfo'] as
     | Record<string, unknown>
     | undefined;
-  const mask = context?.maskSecrets ?? ((t: string) => t);
   // Refused before the first call: a malformed list would otherwise surface
   // only after the targets are registered. A state replay cannot fix its
   // record from the template, so there it warns and skips tagging, and the
@@ -88,6 +94,34 @@ export async function create(
         DBPROXY_TAGS_WHAT,
         DBPROXY_TAG_OPTIONS
       );
+  return {
+    dbProxyName,
+    targetGroupName,
+    dbClusterIdentifiers,
+    dbInstanceIdentifiers,
+    connectionPoolConfig,
+    skipTags,
+    tags,
+  };
+}
+
+export async function create(
+  this: RDSDBProxyTargetGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const {
+    dbProxyName,
+    targetGroupName,
+    dbClusterIdentifiers,
+    dbInstanceIdentifiers,
+    connectionPoolConfig,
+    skipTags,
+    tags,
+  } = createPreflight.call(this, logicalId, resourceType, properties, context);
+  const mask = context?.maskSecrets ?? ((t: string) => t);
 
   const client = this.getClient();
 
