@@ -123,7 +123,7 @@ describe('EventSourceMapping: a removed SourceAccessConfigurations keeps the liv
       { replayingState: true, restoredObservedProperties: { ...SELF, SourceAccessConfigurations: VPC_ACCESS } }
     );
     expect(sentUpdate()!['SourceAccessConfigurations']).toEqual(VPC_ACCESS);
-    expect(lines().join('\n')).not.toMatch(/removed from the template/);
+    expect(lines().join('\n')).not.toMatch(/keeps its current access configuration/);
   });
 
   it('sends nothing on a rollback revert of a kind that takes no list when the snapshot held none', async () => {
@@ -138,7 +138,7 @@ describe('EventSourceMapping: a removed SourceAccessConfigurations keeps the liv
   it('names no template removal on a drift revert', async () => {
     await update(SELF, { ...SELF, SourceAccessConfigurations: NEW_ACCESS }, { desiredFromAwsReadback: true });
     expect('SourceAccessConfigurations' in sentUpdate()!).toBe(false);
-    expect(lines().join('\n')).not.toMatch(/removed from the template/);
+    expect(lines().join('\n')).not.toMatch(/keeps its current access configuration/);
   });
 
   it('clears to [] on a rollback revert when the snapshot held none on a kind that takes a list', async () => {
