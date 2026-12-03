@@ -526,6 +526,10 @@ const TABLE_LEVEL_SETTING_INPUTS = [
  *    (measured the same day: an update adding a replica that declares one is
  *    refused with the same message and rolled back).
  *
+ * Every replica's shape is checked before any replica's `ResourcePolicy`
+ * (the shape half runs in the create's region-free pre-flight,
+ * go-to-k/cdkd#7627), so a bag refused on both reports the shape.
+ *
  * Names the region (an AWS region name, never a secret) and the member path,
  * never a value.
  */
