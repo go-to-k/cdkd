@@ -13,7 +13,10 @@ import type { Construct } from 'constructs';
  * - `nacl`: an association of the subnet with this stack's network ACL;
  * - `renamed`: both under other construct ids, so their new logical ids are
  *   created while the old records still hold the listener and association
- *   (the stack's own holders, which the creates may land on).
+ *   (the stack's own holders, which the creates may land on);
+ * - `port8080`: the listener on port 8080 instead (go-to-k/cdkd#7656);
+ * - `subnetb`: the association of the second subnet (CDKD_INTEG_SUBNET_B)
+ *   instead (go-to-k/cdkd#7656).
  */
 export class ForeignHolderCreatesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -34,7 +37,7 @@ export class ForeignHolderCreatesStack extends cdk.Stack {
     if (modes.includes('listener')) {
       new elbv2.CfnListener(this, `Listener${suffix}`, {
         loadBalancerArn: need('CDKD_INTEG_LB_ARN'),
-        port: 80,
+        port: modes.includes('port8080') ? 8080 : 80,
         protocol: 'HTTP',
         defaultActions: [
           {
@@ -46,7 +49,7 @@ export class ForeignHolderCreatesStack extends cdk.Stack {
     }
     if (modes.includes('nacl')) {
       new ec2.CfnSubnetNetworkAclAssociation(this, `Assoc${suffix}`, {
-        subnetId: need('CDKD_INTEG_SUBNET'),
+        subnetId: need(modes.includes('subnetb') ? 'CDKD_INTEG_SUBNET_B' : 'CDKD_INTEG_SUBNET'),
         networkAclId: acl.ref,
       });
     }
