@@ -118,7 +118,7 @@ pending-after-create, in-use, principal propagation) — also lands its
 counterexample in the relevant `specs/tla/` model in the SAME PR (a new action,
 trait flag or invariant): show the pre-fix config violates, the fixed config
 holds, each by `specs/tla/run.sh one <model>/<config>` (never `ci` / `bugs`
-here: the full set pins Docker, and CI runs `ci`), and add the fixed config to `run.sh`'s `CI_CONFIGS` (MOVE it there
+here; CI runs `ci`), and add the fixed config to `run.sh`'s `CI_CONFIGS` (MOVE it there
 when its issue already has a bug config in `BUG_CONFIGS`, leaving a `-prefix`
 copy with the fix off as the witness)
 ([specs/tla/README.md](../../../../specs/tla/README.md)).

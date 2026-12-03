@@ -244,7 +244,7 @@ inherit its premise. The parent runs its round once the lane's push
 is CI-green, ONCE, on the final sha — brief each reviewer with the maintainer's
 design answers, "what does this break that CFn or the CDK CLI accepts?" and
 "does each fix have the integ arm and §5-c TLA pair the lane report names
-(`implement.md` §5-g)?", a missing one being a finding (#7663) (a
+(`implement.md` §5-g)?", a missing one being a finding, #7663 (a
 recurrence of a closed issue adds "can a THIRD instance of the class land?",
 `implement.md` §5-b, #7037; a
 redaction slice adds: "sweep every helper that returns or mutates the ORIGINAL

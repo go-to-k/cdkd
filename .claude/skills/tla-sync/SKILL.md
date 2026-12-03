@@ -8,14 +8,14 @@ description: Review whether the TLA+ models in specs/tla/ still match the code t
 The `tla-sync` gate (`.markgate.yml`) holds `gh pr merge` while this branch
 changes a file the models cite, until this review passes. Trace validation in
 CI (`specs/tla/run.sh trace`) already checks the lock model against the code
-paths its harness drives; this review is for what it cannot see.
+paths its harness drives; this review covers the rest.
 
 ## Steps
 
 1. **List the in-scope delta**:
    `mise exec -- markgate status tla-sync --explain` (the `scope:` block is on
    stderr). Every file there needs a verdict; step 3 applies to a model file
-   in the list as well.
+   in the list too.
 2. **Map each file to its model**: the "Cited files" block in each model's
    header (`specs/tla/*/Cdkd*.tla`, not `*Trace.tla`; a file may be cited by
    more than one).
@@ -23,10 +23,11 @@ paths its harness drives; this review is for what it cannot see.
    of that file (`git diff origin/main...HEAD -- <file>`) and the model's
    actions that cite it. Answer, with a `file:line`:
    - **Reflected?** Does a changed behavior (an S3 call, its condition, an
-     ordering, an await between two writes, a retry, a give-up path) appear in
-     the model's actions? If the model is now wrong, update it, re-run each
-     changed config by `specs/tla/run.sh one <model>/<config>` (never `ci` /
-     `bugs` locally; CI runs `ci`), and fix each citation line the diff moved.
+     ordering, an await between writes, a retry, a give-up) appear in
+     the model's actions? If the model is now wrong, update it, re-run its
+     configs, `BUG_CONFIGS` witnesses included (CI skips them), by
+     `specs/tla/run.sh one <model>/<config>`, never `ci` / `bugs`, and fix
+     each citation line the diff moved.
    - **Unexercised path?** Does the change add a path the trace harness
      (`tests/unit/state/lock-trace.test.ts`) never drives? Either extend the
      harness or name the path in the verdict.
