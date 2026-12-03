@@ -193,7 +193,9 @@ ANCHORS on AWS's documented constraint or ≥2 samples, `+` where no length is
 documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 `STATEFUL_TYPES` type adds `--force-stateful-recreation` (#6512), and **the REPORT
 SHAPE — the FINAL report IS the deliverable**, since a lane's tool output
-never reaches you. **Name the parent's `SendMessage` address, `main`**, and say a
+never reaches you; it names each fix's WRITTEN integ arm (fixture, commit) or
+the empty `verify.md` §8-c grep ruling one out (#7616's lane pushed four fixes
+with no arm). **Name the parent's `SendMessage` address, `main`**, and say a
 mid-task report ends NOTHING: the lane goes on unless the parent SAYS stop.
 Never wait on a quiet lane: list the agents; send "REPORT ONLY" to any
 `completed`, or running with a frozen tool count and its PR green (#5593); ask
