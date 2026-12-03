@@ -160,6 +160,21 @@ describe('Kinesis ON_DEMAND -> PROVISIONED without ShardCount (go-to-k/cdkd#7619
     expect((shards as UpdateShardCountCommand).input.TargetShardCount).toBe(2);
   });
 
+  it('an unresolved intrinsic StreamModeDetails is left to the shape guard, not this refusal', async () => {
+    const thrown = await thrownBy(() =>
+      provider.update(
+        'L',
+        'mystream',
+        'AWS::Kinesis::Stream',
+        { Name: 'mystream', StreamModeDetails: { Ref: 'ModeParam' } },
+        ON_DEMAND
+      )
+    );
+    expect(thrown).toBeDefined();
+    expect(String(thrown)).not.toMatch(/without ShardCount/);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
   it('an ON_DEMAND stream that stays ON_DEMAND is not refused', async () => {
     await provider.update(
       'L',

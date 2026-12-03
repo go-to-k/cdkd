@@ -305,11 +305,14 @@ export const KINESIS_DELETE_MAX_WAIT_MS = 5 * 60 * 1000;
 /**
  * The `StreamMode` a `StreamModeDetails` value names: `PROVISIONED` when the
  * block or its `StreamMode` is absent (the schema's default), `undefined` for a
- * malformed value, which `readConfigString`'s shape guard refuses instead.
+ * malformed value — an unresolved intrinsic (`{Ref: ...}`, `{'Fn::...': ...}`)
+ * included — which `readConfigString`'s shape guard refuses instead.
  */
 export function declaredStreamMode(details: unknown): string | undefined {
   if (details == null) return 'PROVISIONED';
   if (typeof details !== 'object' || Array.isArray(details)) return undefined;
+  const keys = Object.keys(details);
+  if (keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'))) return undefined;
   const mode = (details as Record<string, unknown>)['StreamMode'] ?? 'PROVISIONED';
   return typeof mode === 'string' ? mode : undefined;
 }

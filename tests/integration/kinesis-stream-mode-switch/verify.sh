@@ -449,8 +449,11 @@ echo "    removal kept the 48h retention"
 # CloudFormation fails the switch ("ShardCount is expected when
 # StreamMode=PROVISIONED"), declared and with StreamModeDetails removed, and
 # the stream stays ON_DEMAND. cdkd used to read the missing count as 1, so a
-# pre-fix build switches ${STRATEGY_STREAM_NAME} to a one-shard PROVISIONED
-# stream here. Phase 2c reset its strategy off AUTO, which UpdateStreamMode
+# pre-fix build calls UpdateStreamMode (PROVISIONED) and then UpdateShardCount
+# to 1, which Kinesis may itself refuse from the ON_DEMAND shard count (below
+# half): either way the deploy is not the refusal, so the refusal-text grep is
+# this arm's discriminator, and the live mode check catches a switch no
+# rollback undid. Phase 2c reset the strategy off AUTO, which UpdateStreamMode
 # would refuse for its own reason.
 RDS_SHARDS_BEFORE="$(aws kinesis describe-stream-summary --stream-name "${STRATEGY_STREAM_NAME}" \
   --region "${REGION}" --query 'StreamDescriptionSummary.OpenShardCount' --output text)"
