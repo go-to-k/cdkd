@@ -1231,9 +1231,12 @@ crawl_start_until_running() { # $1=event log  [$2=attempts, 1 s apart]
   fi
   printf '%s start-crawler pre-destroy\n' "$(date -u +%H:%M:%S)" >>"${events}"
   for _ in $(seq 1 "${attempts}"); do
-    state="$(aws glue get-crawler --name "${CRAWLER_NAME}" --region "${REGION}" \
-      --query 'Crawler.State' --output text)"
-    if [ "${state}" = "RUNNING" ]; then
+    # A failed read (a throttle) is recorded and retried, never read as a state.
+    if ! state="$(aws glue get-crawler --name "${CRAWLER_NAME}" --region "${REGION}" \
+      --query 'Crawler.State' --output text 2>&1)"; then
+      printf '%s get-crawler failed pre-destroy: %s\n' "$(date -u +%H:%M:%S)" "${state}" >>"${events}"
+      state="read-failed"
+    elif [ "${state}" = "RUNNING" ]; then
       at="$(date -u +%H:%M:%S)"
       printf '%s RUNNING pre-destroy\n' "${at}" >>"${events}"
       printf '%s\n' "${at}"
