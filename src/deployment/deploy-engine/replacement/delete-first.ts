@@ -1,3 +1,4 @@
+import { refuseCreateBeforeDelete } from '../../../provisioning/refuse-create.js';
 /**
  * The delete-first replacement (`replaceDeleteFirstAndRecreate`) and its
  * failure-text wraps.
@@ -125,7 +126,7 @@ export async function replaceDeleteFirstAndRecreate(
   };
   // go-to-k/cdkd#7619: the replacement create's own pre-flight, before the
   // delete below, so a template the create refuses keeps the old resource.
-  replaceProvider.refuseCreate?.(logicalId, resourceType, replaceProps, createContext);
+  refuseCreateBeforeDelete(replaceProvider, logicalId, resourceType, replaceProps, createContext);
   // go-to-k/cdkd#2007: the bag this deploy resolved plus the name bag, which
   // covers a physical id derived from a secret: the old resource's delete and
   // its final snapshot's lines log under it.

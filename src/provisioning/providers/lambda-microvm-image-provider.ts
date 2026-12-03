@@ -152,15 +152,28 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     return this.maxPollAttempts * this.pollIntervalMs;
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * Every check `create()` makes on the bag before its first AWS call; returns
+   * the `CreateMicrovmImage` request it builds.
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): CreateMicrovmImageRequest {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tagList = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-    this.logger.debug(`Creating MicroVM image ${logicalId}`);
 
     const name = properties['Name'] as string | undefined;
     const baseImageArn = properties['BaseImageArn'] as string | undefined;
@@ -188,6 +201,17 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       ...buildCommonImageInput(properties),
     };
     if (tagList.length > 0) input.tags = Object.fromEntries(tagList.map((t) => [t.Key, t.Value]));
+    return input;
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    this.logger.debug(`Creating MicroVM image ${logicalId}`);
+    const input = this.createPreflight(logicalId, resourceType, properties, context);
 
     let createdArn: string | undefined;
     try {

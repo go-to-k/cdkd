@@ -4,6 +4,7 @@ import { getLiveRenderer } from './live-renderer.js';
 import { currentLogLineMasker, type LogLineMasker } from './log-line-masker.js';
 import { registerVerboseRunProbe } from './aws-failure-text.js';
 import { getCurrentStackOutputBuffer } from './stack-context.js';
+import { isLogMuted } from './log-mute.js';
 
 /**
  * ANSI color codes
@@ -300,6 +301,7 @@ export class ConsoleLogger implements Logger {
    * {@link reserveStdoutForPayload}.
    */
   private emit(level: LogLevel, formatted: string): void {
+    if (level !== 'error' && isLogMuted()) return;
     const buffer = getCurrentStackOutputBuffer();
     if (buffer) {
       buffer.lines.push(formatted);

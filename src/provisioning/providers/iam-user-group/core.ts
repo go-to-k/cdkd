@@ -21,6 +21,8 @@ import type {
   ResourceDeleteResult,
 } from '../../../types/resource.js';
 import { derivedNamePairs } from './shared.js';
+import { userCreatePreflight } from './user-create.js';
+import { userToGroupAdditionPreflight } from './user-to-group-addition.js';
 
 /**
  * A failure wrap that never quotes AWS's own text (issue #2319). The thrown
@@ -71,6 +73,24 @@ export function cleanupFailureText(
   if (!failure.redacted) return `${log.mask(failure.detail)}.`;
   log.debug(`${head}${log.mask(failure.detail)}`);
   return log.mask(failure.summary);
+}
+
+/**
+ * `create()`'s pre-flight for the type at hand, run before a destroy-then-create
+ * replacement's delete (go-to-k/cdkd#7627): the same per-type checks the
+ * create arms below run first. `AWS::IAM::Group` refuses nothing before a call.
+ */
+export function refuseCreate(
+  this: IAMUserGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  _context?: CreateContext
+): void {
+  if (resourceType === 'AWS::IAM::User') userCreatePreflight(logicalId, resourceType, properties);
+  if (resourceType === 'AWS::IAM::UserToGroupAddition') {
+    userToGroupAdditionPreflight(logicalId, resourceType, properties);
+  }
 }
 
 export async function create(

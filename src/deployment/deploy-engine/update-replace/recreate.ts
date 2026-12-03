@@ -1,3 +1,4 @@
+import { refuseCreateBeforeDelete } from '../../../provisioning/refuse-create.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { guardedReplacementCreate } from '../create.js';
@@ -88,7 +89,7 @@ export async function recreateDestroyThenCreate(
     ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
     ...(customResourceStackId !== undefined && { customResourceStackId }),
   };
-  replaceProvider.refuseCreate?.(logicalId, resourceType, replaceProps, createContext);
+  refuseCreateBeforeDelete(replaceProvider, logicalId, resourceType, replaceProps, createContext);
   // Destroy-then-create path. Same `UpdateReplacePolicy:
   // Retain` semantics — retained old resources leak (named the
   // same as the new); document via warning. CFn would refuse a

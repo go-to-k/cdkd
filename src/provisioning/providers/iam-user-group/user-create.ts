@@ -16,7 +16,7 @@ import {
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generateResourceNameWithFallback } from '../../resource-name.js';
-import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
@@ -34,23 +34,21 @@ import {
   USER_NAME_MAX_LENGTH,
 } from './shared.js';
 
-export async function createUser(
-  this: IAMUserGroupProvider,
+/**
+ * `createUser`'s pre-flight: every check it makes on the bag before any AWS
+ * call, run before a destroy-then-create replacement's delete too
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function userCreatePreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  const { value: v } = log;
-  log.debug(`Creating IAM user ${logicalId}`);
+  properties: Record<string, unknown>
+): {
+  desiredTags: CfnTagEntry[];
+  groups: { lists: ReturnType<typeof readPrincipalLists<'Groups'>>['lists'] };
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-
-  const userName = generateResourceNameWithFallback(
-    properties['UserName'] as string | undefined,
-    logicalId,
-    { maxLength: USER_NAME_MAX_LENGTH }
-  );
   // Read before any call (go-to-k/cdkd#3888): a rollback's
   // reverse-replacement create passes a recorded bag here.
   const groups = readPrincipalLists({ Groups: properties['Groups'] });
@@ -61,6 +59,25 @@ export async function createUser(
       logicalId
     );
   }
+  return { desiredTags, groups };
+}
+
+export async function createUser(
+  this: IAMUserGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  const { value: v } = log;
+  log.debug(`Creating IAM user ${logicalId}`);
+  const { desiredTags, groups } = userCreatePreflight(logicalId, resourceType, properties);
+
+  const userName = generateResourceNameWithFallback(
+    properties['UserName'] as string | undefined,
+    logicalId,
+    { maxLength: USER_NAME_MAX_LENGTH }
+  );
 
   // go-to-k/cdkd#6722: `AddUserToGroup` names each group, so an in-stack
   // group with a recorded GroupId this deploy did not create or replace is

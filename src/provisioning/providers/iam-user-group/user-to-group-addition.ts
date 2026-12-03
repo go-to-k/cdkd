@@ -64,16 +64,16 @@ const membership = (group: string, user: string): MembershipPrincipals => [
   ['user', user],
 ];
 
-export async function createUserToGroupAddition(
-  this: IAMUserGroupProvider,
+/**
+ * `createUserToGroupAddition`'s pre-flight: every check it makes on the bag
+ * before any AWS call, run before a destroy-then-create replacement's delete
+ * too (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function userToGroupAdditionPreflight(
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  log: MaskedLogSinks
-): Promise<ResourceCreateResult> {
-  const { value: v } = log;
-  log.debug(`Creating IAM UserToGroupAddition ${logicalId}`);
-
+  properties: Record<string, unknown>
+): { groupName: string; users: string[] } {
   const groupName = properties['GroupName'] as string;
   const read = readPrincipalLists({ Users: properties['Users'] });
   if ('malformed' in read) {
@@ -93,6 +93,20 @@ export async function createUserToGroupAddition(
   if (!users || users.length === 0) {
     throw new ProvisioningError(`Users is required for ${logicalId}`, resourceType, logicalId);
   }
+  return { groupName, users };
+}
+
+export async function createUserToGroupAddition(
+  this: IAMUserGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  log: MaskedLogSinks
+): Promise<ResourceCreateResult> {
+  const { value: v } = log;
+  log.debug(`Creating IAM UserToGroupAddition ${logicalId}`);
+
+  const { groupName, users } = userToGroupAdditionPreflight(logicalId, resourceType, properties);
 
   try {
     await compareMembershipWrites({

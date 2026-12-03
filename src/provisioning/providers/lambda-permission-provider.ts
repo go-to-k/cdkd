@@ -191,30 +191,23 @@ export class LambdaPermissionProvider implements ResourceProvider {
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
-  /**
-   * Create a Lambda permission.
-   *
-   * `context` is read for its masker only (issue #2177).
-   */
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    // Issue #2177: every create() line and failure goes through this one sink
-    // set.
-    const desiredFunction = stringOrUndefined(properties['FunctionName']);
-    const log = this.operationSinks(context?.maskSecrets, [
-      [properties['FunctionName'], desiredFunction],
-      // The bare name too: AWS may quote the function by name, not by ARN.
-      [
-        properties['FunctionName'],
-        desiredFunction === undefined ? undefined : lambdaFunctionNameForMask(desiredFunction),
-      ],
-    ]);
-    log.debug(`Creating Lambda permission ${logicalId}`);
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
 
+  /** Every check `create()` makes on the bag before its first AWS call. */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    _context?: CreateContext
+  ): { functionName: string; action: string; principal: string } {
     const functionName = properties['FunctionName'] as string;
     if (!functionName) {
       throw new ProvisioningError(
@@ -241,7 +234,39 @@ export class LambdaPermissionProvider implements ResourceProvider {
         logicalId
       );
     }
+    return { functionName, action, principal };
+  }
 
+  /**
+   * Create a Lambda permission.
+   *
+   * `context` is read for its masker only (issue #2177).
+   */
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    // Issue #2177: every create() line and failure goes through this one sink
+    // set.
+    const desiredFunction = stringOrUndefined(properties['FunctionName']);
+    const log = this.operationSinks(context?.maskSecrets, [
+      [properties['FunctionName'], desiredFunction],
+      // The bare name too: AWS may quote the function by name, not by ARN.
+      [
+        properties['FunctionName'],
+        desiredFunction === undefined ? undefined : lambdaFunctionNameForMask(desiredFunction),
+      ],
+    ]);
+    log.debug(`Creating Lambda permission ${logicalId}`);
+
+    const { functionName, action, principal } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
     const statementId = permissionStatementId(logicalId);
 
     try {

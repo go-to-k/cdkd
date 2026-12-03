@@ -115,15 +115,26 @@ export class LambdaUrlProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * Create a Lambda Function URL
-   */
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
-  ): Promise<ResourceCreateResult> {
+  ): void {
+    this.createPreflight(logicalId, resourceType, properties, context);
+  }
+
+  /**
+   * Every check `create()` makes on the bag before its first AWS call, and the
+   * reads the create then uses.
+   */
+  private createPreflight(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): { log: MaskedLogSinks; targetFunctionArn: string; authType: FunctionUrlAuthType } {
     const targetFunctionArn = properties['TargetFunctionArn'] as string;
     // Issue #2177: every create() line and failure goes through this one sink
     // set. The recorded physical id is the ARN `CreateFunctionUrlConfig`
@@ -138,7 +149,6 @@ export class LambdaUrlProvider implements ResourceProvider {
           : undefined,
       ],
     ]);
-    log.debug(`Creating Lambda URL ${logicalId}`);
 
     if (!targetFunctionArn) {
       throw new ProvisioningError(
@@ -182,6 +192,33 @@ export class LambdaUrlProvider implements ResourceProvider {
         logicalId
       );
     }
+    const authType = requireConfigString(
+      properties['AuthType'],
+      'NONE',
+      'AWS::Lambda::Url AuthType',
+      replayWarn(log, context)
+    ) as FunctionUrlAuthType;
+    return { log, targetFunctionArn, authType };
+  }
+
+  /**
+   * Create a Lambda Function URL
+   */
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { log, targetFunctionArn, authType } = this.createPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      context
+    );
+    log.debug(`Creating Lambda URL ${logicalId}`);
+    // The replay arm of `createPreflight`'s absent-AuthType comment: warn
+    // before the URL is created with the default.
     if (context?.replayingState === true && properties['AuthType'] === undefined) {
       log.warn(
         `Lambda URL ${logicalId} is being restored from a cdkd state record that ` +
@@ -191,12 +228,6 @@ export class LambdaUrlProvider implements ResourceProvider {
           `'authType' explicitly in your CDK code if it should be AWS_IAM.`
       );
     }
-    const authType = requireConfigString(
-      properties['AuthType'],
-      'NONE',
-      'AWS::Lambda::Url AuthType',
-      replayWarn(log, context)
-    ) as FunctionUrlAuthType;
 
     try {
       const cors = properties['Cors'] as Record<string, unknown> | undefined;

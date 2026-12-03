@@ -1,0 +1,212 @@
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+/**
+ * go-to-k/cdkd#7627 (after #7619): a destroy-then-create replacement deletes
+ * the old resource and only then calls the replacement's `create()`, so a
+ * template `create()` refuses before its first AWS call left NO resource. Each
+ * arm runs the provider's `refuseCreate` before the delete; this drives every
+ * arm per provider with a template its `create()` refuses, and asserts the
+ * refusal surfaces and the old resource's `delete` is never called. Which
+ * providers must implement `refuseCreate` at all is the wire harness's fence
+ * (`refuseCreateMismatch` in `tests/unit/provisioning/sdk-wire-harness.ts`);
+ * the cases here are the refusals that fence reaches, one per provider.
+ */
+
+const stubLogger = {
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  child: () => stubLogger,
+};
+vi.mock('../../../src/utils/logger.js', () => ({
+  getLogger: () => stubLogger,
+  Logger: class {},
+  LogLevel: { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 },
+}));
+// What runs before the refusal on the update-not-supported fallback and reads
+// AWS or the template: neither decides the refusal under test.
+vi.mock('../../../src/deployment/deploy-engine/replacement.js', async (orig) => ({
+  ...(await orig<typeof import('../../../src/deployment/deploy-engine/replacement.js')>()),
+  checkedReplacementNameChange: vi.fn(async () => undefined),
+}));
+vi.mock('../../../src/deployment/noecho-delete-reresolution.js', () => ({
+  noEchoDeleteValuesFromResolved: vi.fn(async () => undefined),
+}));
+vi.mock('../../../src/deployment/restore-source-identity.js', () => ({
+  verifyRestoreSourceIdentity: vi.fn(async () => undefined),
+}));
+
+import { REFUSE_CREATE_CASES } from './replacement-refuse-create-cases-7627.js';
+import { recreateDestroyThenCreate } from '../../../src/deployment/deploy-engine/update-replace/recreate.js';
+import { replaceDeleteFirstAndRecreate } from '../../../src/deployment/deploy-engine/replacement/delete-first.js';
+import { replaceFallbackFor } from '../../../src/deployment/deploy-engine/update-in-place/replace-fallback.js';
+import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const LOGICAL_ID = 'Res';
+
+function engineFor(provider: ResourceProvider) {
+  const secretsRun = new SecretsRunState();
+  const registry = {
+    getProvider: () => provider,
+    getProviderFor: () => ({ provider, provisionedBy: 'sdk' as const }),
+  };
+  const deps = {
+    stackRegion: 'us-east-1',
+    options: { forceStatefulRecreation: true },
+    logger: stubLogger,
+    secretsRun: () => secretsRun,
+    providerRegistry: () => registry,
+  };
+  const engine = {
+    stackRegion: 'us-east-1',
+    options: { forceStatefulRecreation: true },
+    logger: stubLogger,
+    secretsRun,
+    noEchoRun: { noEchoConditions: undefined },
+    replacementRun: { retainedOldOnReplacement: new Set() },
+    replacementDeps: () => deps,
+    providerRegistry: registry,
+  };
+  return { deps, engine };
+}
+
+/** Each destroy-then-create arm, run to its refusal. */
+const ARMS: Record<
+  string,
+  (args: {
+    provider: ResourceProvider;
+    oldDeleteProvider: ResourceProvider;
+    resourceType: string;
+    record: ResourceState;
+    props: Record<string, unknown>;
+  }) => Promise<unknown>
+> = {
+  '--recreate-via-sdk-provider': ({ provider, oldDeleteProvider, resourceType, record, props }) =>
+    recreateDestroyThenCreate(engineFor(provider).engine as never, {
+      currentResource: record,
+      equalIdIsSameResource: true,
+      logicalId: LOGICAL_ID,
+      noEchoDeleteValues: undefined,
+      oldDeleteProvider,
+      oldDeleteRoute: { provider: oldDeleteProvider, provisionedBy: 'sdk' },
+      oldResourceType: resourceType,
+      replaceDecision: { provider, provisionedBy: 'sdk' },
+      replaceProps: props,
+      replaceProvider: provider,
+      resolvedProps: props,
+      resourceType,
+      stackName: 'MyStack',
+      updateReplacePolicy: undefined,
+      updateSecrets: new Map(),
+      recreateViaCcApi: false,
+    } as never),
+  'the delete-first arm': ({ provider, oldDeleteProvider, resourceType, record, props }) =>
+    replaceDeleteFirstAndRecreate(
+      { retainedOldOnReplacement: new Set() } as never,
+      engineFor(provider).deps as never,
+      LOGICAL_ID,
+      resourceType,
+      resourceType,
+      record,
+      oldDeleteProvider,
+      provider,
+      props,
+      new Map(),
+      undefined,
+      'sdk'
+    ),
+  'the update-not-supported fallback': ({ provider, resourceType, record, props }) => {
+    const { engine } = engineFor(provider);
+    return replaceFallbackFor(engine as never, {
+      currentProps: record.properties,
+      currentResource: record,
+      logicalId: LOGICAL_ID,
+      replaceOptIn: false,
+      resolvedProps: props,
+      resourceType,
+      stackName: 'MyStack',
+      stateResources: {},
+      template: undefined,
+      updateDecision: { provider, provisionedBy: 'sdk' },
+      updateError: new Error('update not supported'),
+      updateProvider: provider,
+      updateReplacePolicy: undefined,
+      updateSecrets: new Map(),
+    } as never);
+  },
+};
+
+describe('a destroy-then-create replacement refuses the create before the delete (#7627)', () => {
+  let oldDelete: ReturnType<typeof vi.fn>;
+  let oldDeleteProvider: ResourceProvider;
+
+  beforeEach(() => {
+    oldDelete = vi.fn().mockResolvedValue(undefined);
+    oldDeleteProvider = {
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: oldDelete,
+    } as unknown as ResourceProvider;
+  });
+
+  const rows = REFUSE_CREATE_CASES.flatMap((c) =>
+    Object.keys(ARMS).map((arm) => ({ ...c, arm }))
+  );
+
+  it.each(rows)('$resourceType ($why), $arm: refused, never deleted', async (c) => {
+    const provider = c.provider();
+    const deleteSpy = vi.spyOn(provider, 'delete').mockResolvedValue(undefined as never);
+    const record = {
+      physicalId: c.physicalId ?? 'old-id',
+      resourceType: c.resourceType,
+      properties: c.recordProps ?? {},
+      attributes: {},
+    } as unknown as ResourceState;
+    await expect(
+      ARMS[c.arm]!({
+        provider,
+        oldDeleteProvider,
+        resourceType: c.resourceType,
+        record,
+        props: structuredClone(c.refused),
+      })
+    ).rejects.toThrow(c.says);
+    expect(oldDelete).not.toHaveBeenCalled();
+    expect(deleteSpy).not.toHaveBeenCalled();
+  });
+
+  // The control: with a pre-flight that passes, each arm does reach the
+  // delete, so a case above passing is the refusal's doing.
+  it.each(Object.keys(ARMS))('%s: a template the pre-flight accepts reaches the delete', async (arm) => {
+    const refuseCreate = vi.fn();
+    const provider = {
+      refuseCreate,
+      create: vi.fn().mockRejectedValue(new Error('stop after the delete')),
+      update: vi.fn(),
+      delete: oldDelete,
+    } as unknown as ResourceProvider;
+    const record = {
+      physicalId: 'old-id',
+      resourceType: 'AWS::SQS::Queue',
+      properties: {},
+      attributes: {},
+    } as unknown as ResourceState;
+    await ARMS[arm]!({
+      provider,
+      oldDeleteProvider: provider,
+      resourceType: 'AWS::SQS::Queue',
+      record,
+      props: {},
+    }).catch(() => undefined);
+    expect(refuseCreate).toHaveBeenCalledTimes(1);
+    expect(oldDelete).toHaveBeenCalled();
+  });
+
+  it('names each case once', () => {
+    const names = REFUSE_CREATE_CASES.map((c) => `${c.resourceType} ${c.why}`);
+    expect(new Set(names).size).toBe(names.length);
+  });
+});

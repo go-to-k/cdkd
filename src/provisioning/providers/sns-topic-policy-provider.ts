@@ -108,6 +108,45 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     ['AWS::SNS::TopicPolicy', new Set(['Topics', 'PolicyDocument'])],
   ]);
 
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    this.requiredProperties(logicalId, resourceType, properties);
+  }
+
+  /**
+   * The checks `create()` and `update()` make on the bag before any AWS call;
+   * `create()`'s pre-flight, so a destroy-then-create replacement runs it
+   * before deleting the old policy (`refuseCreate`, go-to-k/cdkd#7627).
+   */
+  private requiredProperties(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    physicalId?: string
+  ): { topics: string[]; policyDocument: unknown } {
+    const topics = properties['Topics'] as string[] | undefined;
+    const policyDocument = properties['PolicyDocument'];
+
+    if (!topics || topics.length === 0) {
+      throw new ProvisioningError(
+        `Topics is required for SNS topic policy ${logicalId}`,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
+
+    if (!policyDocument) {
+      throw new ProvisioningError(
+        `PolicyDocument is required for SNS topic policy ${logicalId}`,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
+    return { topics, policyDocument };
+  }
+
   /**
    * Create an SNS topic policy
    *
@@ -122,24 +161,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating SNS topic policy ${logicalId}`);
 
-    const topics = properties['Topics'] as string[] | undefined;
-    const policyDocument = properties['PolicyDocument'];
-
-    if (!topics || topics.length === 0) {
-      throw new ProvisioningError(
-        `Topics is required for SNS topic policy ${logicalId}`,
-        resourceType,
-        logicalId
-      );
-    }
-
-    if (!policyDocument) {
-      throw new ProvisioningError(
-        `PolicyDocument is required for SNS topic policy ${logicalId}`,
-        resourceType,
-        logicalId
-      );
-    }
+    const { topics, policyDocument } = this.requiredProperties(logicalId, resourceType, properties);
 
     const policyDoc = serializeResourcePolicy(policyDocument, resourceType, logicalId);
 
@@ -195,26 +217,12 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
   ): Promise<ResourceUpdateResult> {
     this.logger.debug(`Updating SNS topic policy ${logicalId}: ${physicalId}`);
 
-    const topics = properties['Topics'] as string[] | undefined;
-    const policyDocument = properties['PolicyDocument'];
-
-    if (!topics || topics.length === 0) {
-      throw new ProvisioningError(
-        `Topics is required for SNS topic policy ${logicalId}`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
-    }
-
-    if (!policyDocument) {
-      throw new ProvisioningError(
-        `PolicyDocument is required for SNS topic policy ${logicalId}`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
-    }
+    const { topics, policyDocument } = this.requiredProperties(
+      logicalId,
+      resourceType,
+      properties,
+      physicalId
+    );
 
     const policyDoc = serializeResourcePolicy(policyDocument, resourceType, logicalId);
 

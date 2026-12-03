@@ -21,7 +21,7 @@ import type {
   ResourceIdentityVerdict,
 } from '../../types/resource.js';
 import { wrapMaskedError } from './iam-role/shared.js';
-import { create } from './iam-role/create.js';
+import { create, createPreflight } from './iam-role/create.js';
 import {
   update,
   updateManagedPolicies,
@@ -124,6 +124,16 @@ export class IAMRoleProvider implements ResourceProvider {
     // Use global AWS clients manager for better resource management
     const awsClients = getAwsClients();
     this.iamClient = awsClients.iam;
+  }
+
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): ReturnType<typeof createPreflight> {
+    return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

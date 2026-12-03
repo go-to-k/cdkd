@@ -34,19 +34,18 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { MAPPING_STALE_READ_GRACE_POLLS, waitForMappingSettled } from './settle-wait.js';
 
 /**
- * Create a Lambda Event Source Mapping
+ * `create()`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it BEFORE deleting the old mapping
+ * (`refuseCreate`, go-to-k/cdkd#7627).
  */
-export async function create(
+export function createPreflight(
   this: LambdaEventSourceMappingProvider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  // Issue #2177: every create() line and failure goes through this one sink
-  // set.
-  const log = this.operationSinks(context?.maskSecrets, properties);
-  log.debug(`Creating event source mapping ${logicalId}`);
+  _context?: CreateContext
+): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; functionName: string } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call. The CFn
   // schema makes a tag's Value optional (nestedRequired.Tags is ["Key"]);
   // an omitted Value is sent as '' like the RDS DBProxy and Lambda
@@ -71,6 +70,30 @@ export async function create(
       logicalId
     );
   }
+  return { desiredTags, functionName };
+}
+
+/**
+ * Create a Lambda Event Source Mapping
+ */
+export async function create(
+  this: LambdaEventSourceMappingProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  // Issue #2177: every create() line and failure goes through this one sink
+  // set.
+  const log = this.operationSinks(context?.maskSecrets, properties);
+  log.debug(`Creating event source mapping ${logicalId}`);
+  const { desiredTags, functionName } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   // The mapping's UUID once CreateEventSourceMapping returned it: a failure
   // after that (the settle wait) leaves a mapping no state record holds.
