@@ -414,6 +414,14 @@ session_test() {
   rm -rf "$r"
 }
 
+# Parts 3-4 send session ids, so the gate may RECORD: run a COPY of the hooks
+# inside a decoy repo, so no fallback can ever reach this checkout's live
+# sessions dir (go-to-k/cdkd#7622).
+DECOY=$(session_repo)
+mkdir -p "$DECOY/.claude/hooks"
+cp -R "$HERE/." "$DECOY/.claude/hooks/"
+GATE_HOOK="$DECOY/.claude/hooks/bughunt-clean-gate.sh"
+
 session_test
 
 # ---------------------------------------------------------------------------
@@ -421,17 +429,13 @@ session_test
 # (go-to-k/cdkd#7622). A hunt's shell sits in its non-git /tmp app dir, so the
 # record follows the TRACKER's root: an absolute script path's own repo, else
 # the command's cd target, else the payload cwd, else the hook's own repo.
-# Every case runs a COPY of the hooks inside a decoy repo, so the hook-dir
-# fallback can never reach this checkout's live sessions dir; the decoy must
-# stay empty unless the case is that fallback.
+# The decoy (the hook copy's repo) must stay empty unless the case is that
+# fallback.
 # ---------------------------------------------------------------------------
 root_test() {
   local r decoy nogit name want cmd
   nogit=$(mktemp -d)
-  decoy=$(session_repo)
-  mkdir -p "$decoy/.claude/hooks"
-  cp -R "$HERE/." "$decoy/.claude/hooks/"
-  GATE_HOOK="$decoy/.claude/hooks/bughunt-clean-gate.sh"
+  decoy="$DECOY"
   while IFS='|' read -r name want cmd; do
     r=$(session_repo)
     rm -rf "$decoy/.markgate-bughunt-sessions.d"
@@ -461,16 +465,28 @@ CASES
   r=$(session_repo)
   run_quiet "$nogit" "cd $decoy && $r/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A" "sess-root"
   if recorded "$r" sess-root CdkdBughuntr1A && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "an absolute script path outranks the cd target"; else bad "an absolute script path outranks the cd target"; fi
+  # A relative script path resolves against a NON-git cd target; `~/` against $HOME.
+  rm -rf "$decoy/.markgate-bughunt-sessions.d"
+  run_quiet "$decoy" "cd $nogit && ../${r##*/}/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1B" "sess-rel"
+  if recorded "$r" sess-rel CdkdBughuntr1B && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "a relative script path resolves against the cd target"; else bad "a relative script path resolves against the cd target"; fi
+  HOME="${r%/*}" run_quiet "$nogit" "bash ~/${r##*/}/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1C" "sess-home"
+  if recorded "$r" sess-home CdkdBughuntr1C && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "a ~/ script path resolves against HOME"; else bad "a ~/ script path resolves against HOME"; fi
+  rm -rf "$r"
+  # A script at `/` has an EMPTY dir: never let `git -C ""` read the hook
+  # process's own cwd (here another repo, p).
+  r=$(session_repo)
+  (cd "$r" && run_quiet "$nogit" "/bughunt-track.sh add CdkdBughuntr1D" "sess-slash")
+  if [ ! -e "$r/.markgate-bughunt-sessions.d" ] && recorded "$decoy" sess-slash CdkdBughuntr1D; then ok "a script at / never reads the process cwd"; else bad "a script at / never reads the process cwd"; fi
   rm -rf "$r"
   # Neither the command nor the cwd names a repo: the hook's own repo.
   rm -rf "$decoy/.markgate-bughunt-sessions.d"
   run_quiet "$nogit" "bughunt-track.sh add CdkdBughuntr1A" "sess-root"
   if recorded "$decoy" sess-root CdkdBughuntr1A; then ok "no repo in command or cwd -> the hook's own repo"; else bad "no repo in command or cwd -> the hook's own repo"; fi
-  unset GATE_HOOK
-  rm -rf "$nogit" "$decoy"
+  rm -rf "$nogit"
 }
 
 root_test
+rm -rf "$DECOY"
 
 echo
 echo "bughunt-clean-gate: ${PASS} passed, ${FAIL} failed"

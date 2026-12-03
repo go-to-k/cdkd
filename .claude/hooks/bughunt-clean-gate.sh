@@ -131,9 +131,10 @@ if [ -n "$session_id" ] && cmd_matches_verb "$cmd" "$_bh_ere"; then
   # found: the first add's script path when absolute; the command's cd / -C
   # target (a relative script path resolved against it); the payload cwd; this
   # hook's own repo.
+  # One root serves every add in the command: two adds whose trackers live in
+  # DIFFERENT repos record both under the first one's.
   _bh_script="$(printf '%s\n' "$_bh_segs" | sed -n -E '1s#^(.*[[:space:]({])?([^[:space:]({]*bughunt-track\.sh)[[:space:]]+add([[:space:]].*)?$#\2#p')"
   case "$_bh_script" in "~/"*) _bh_script="${HOME:-}/${_bh_script#\~/}" ;; esac
-  case "$_bh_script" in *"$CMD_MATCH_PLACEHOLDER"* | *'$'* | *'`'*) _bh_script="" ;; esac
   _bh_tgt="$(gate_target_dir_strict "$cmd" "${hook_cwd:-$PWD}" "$_bh_ere" 2>/dev/null)" || _bh_tgt=""
   _bh_r=""
   case "$_bh_script" in /*) _bh_r="$(_bh_root "${_bh_script%/*}")" ;; esac
