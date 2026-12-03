@@ -115,19 +115,40 @@ _bh_append() { # _bh_append <file> <line>: add the line once
 }
 _bh_root() { # _bh_root <dir> -> the shared main-tree root, or nothing
   local common
+  [ -n "$1" ] || return 0   # `git -C ""` would read this process's cwd
   common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
   [ -n "$common" ] && dirname "$common"
 }
 _bh_ere='(bash[[:space:]]+)?([^[:space:]]*/)?bughunt-track\.sh[[:space:]]+add([[:space:]]|$)'
-if [ -n "$session_id" ] && [ -n "$hook_cwd" ] && [ -d "$hook_cwd" ] &&
-  cmd_matches_verb "$cmd" "$_bh_ere"; then
-  _bh_r="$(_bh_root "$hook_cwd")"
+if [ -n "$session_id" ] && cmd_matches_verb "$cmd" "$_bh_ere"; then
+  # Every `add` segment of the command (quoted spans and heredoc bodies are
+  # neutralised to the matcher's placeholder byte).
+  _bh_segs="$(strip_noncommand_spans "$cmd" | sed -E 's/(&&|\|\||;|\|)/\
+/g' | grep -E "$_bh_ere")"
+  # go-to-k/cdkd#7622: the record lives at the root the TRACKER writes to,
+  # which bughunt-track.sh derives from its OWN location -- not at the payload
+  # cwd's root (a hunt's shell sits in its non-git /tmp app dir). First root
+  # found: the first add's script path when absolute; the command's cd / -C
+  # target (a relative script path resolved against it); the payload cwd; this
+  # hook's own repo.
+  _bh_script="$(printf '%s\n' "$_bh_segs" | sed -n -E '1s#^(.*[[:space:]({])?([^[:space:]({]*bughunt-track\.sh)[[:space:]]+add([[:space:]].*)?$#\2#p')"
+  case "$_bh_script" in "~/"*) _bh_script="${HOME:-}/${_bh_script#\~/}" ;; esac
+  case "$_bh_script" in *"$CMD_MATCH_PLACEHOLDER"* | *'$'* | *'`'*) _bh_script="" ;; esac
+  _bh_tgt="$(gate_target_dir_strict "$cmd" "${hook_cwd:-$PWD}" "$_bh_ere" 2>/dev/null)" || _bh_tgt=""
+  _bh_r=""
+  case "$_bh_script" in /*) _bh_r="$(_bh_root "${_bh_script%/*}")" ;; esac
+  if [ -z "$_bh_r" ] && [ -n "$_bh_tgt" ]; then
+    case "$_bh_script" in
+      /*) ;;
+      */*) _bh_r="$(_bh_root "$_bh_tgt/${_bh_script%/*}")" ;;
+    esac
+    [ -n "$_bh_r" ] || _bh_r="$(_bh_root "$_bh_tgt")"
+  fi
+  [ -z "$_bh_r" ] && [ -n "$hook_cwd" ] && _bh_r="$(_bh_root "$hook_cwd")"
+  [ -n "$_bh_r" ] || _bh_r="$(_bh_root "$__hook_dir")"
   if [ -n "$_bh_r" ]; then
     _bh_dir="$_bh_r/.markgate-bughunt-sessions.d"
-    # Every `add` segment of the command (quoted spans and heredoc bodies are
-    # neutralised to the matcher's placeholder byte), then its arguments.
-    _bh_args="$(strip_noncommand_spans "$cmd" | sed -E 's/(&&|\|\||;|\|)/\
-/g' | grep -E "$_bh_ere" | sed -E 's/.*bughunt-track\.sh[[:space:]]+add([[:space:]]+|$)//')"
+    _bh_args="$(printf '%s\n' "$_bh_segs" | sed -E 's/.*bughunt-track\.sh[[:space:]]+add([[:space:]]+|$)//')"
     _bh_ok=1
     _bh_names=""
     set -f   # split the arguments, never glob them against the cwd

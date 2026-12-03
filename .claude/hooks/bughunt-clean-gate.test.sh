@@ -18,6 +18,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HOOK="${HERE}/bughunt-clean-gate.sh"
+# run-tests.sh exports HOOK_BASH so the HOOK, not just this suite, runs under
+# each bash it tests (3.2 included).
+HOOK_BASH="${HOOK_BASH:-bash}"
 TRACK="${HERE}/../skills/hunt-bugs/bughunt-track.sh"
 PASS=0
 FAIL=0
@@ -104,7 +107,7 @@ run() {
   # override AND shields the other cases from a value leaked in from the
   # outer environment.
   set +e
-  printf '%s' "$payload" | CDKD_BUGHUNT_OWNER="$hook_env" bash "$HOOK" >/dev/null 2>"$errfile"
+  printf '%s' "$payload" | CDKD_BUGHUNT_OWNER="$hook_env" "$HOOK_BASH" "$HOOK" >/dev/null 2>"$errfile"
   exit_code=$?
   set -e
 
@@ -207,7 +210,7 @@ gate_blocks() {
   local dir="$1" cmd="$2" payload ec
   payload="{\"tool_input\":{\"command\":\"$cmd\"},\"cwd\":\"$dir\"}"
   set +e
-  printf '%s' "$payload" | CDKD_BUGHUNT_OWNER="" bash "$HOOK" >/dev/null 2>&1
+  printf '%s' "$payload" | CDKD_BUGHUNT_OWNER="" "$HOOK_BASH" "$HOOK" >/dev/null 2>&1
   ec=$?
   set -e
   [ "$ec" -eq 2 ]
@@ -300,7 +303,7 @@ gate_s() { # gate_s <repo> <cmd> <session> [stale-minutes] -> rc; stderr in $GAT
   GATE_ERR=$(mktemp)
   set +e
   printf '%s' "$payload" | CDKD_BUGHUNT_OWNER="" CDKD_BUGHUNT_STALE_MINUTES="${4:-}" \
-    bash "$HOOK" >/dev/null 2>"$GATE_ERR"
+    "$HOOK_BASH" "${GATE_HOOK:-$HOOK}" >/dev/null 2>"$GATE_ERR"
   rc=$?
   set -e
   return "$rc"
@@ -412,6 +415,62 @@ session_test() {
 }
 
 session_test
+
+# ---------------------------------------------------------------------------
+# Part 4 — where the record lands when the payload cwd is not a git tree
+# (go-to-k/cdkd#7622). A hunt's shell sits in its non-git /tmp app dir, so the
+# record follows the TRACKER's root: an absolute script path's own repo, else
+# the command's cd target, else the payload cwd, else the hook's own repo.
+# Every case runs a COPY of the hooks inside a decoy repo, so the hook-dir
+# fallback can never reach this checkout's live sessions dir; the decoy must
+# stay empty unless the case is that fallback.
+# ---------------------------------------------------------------------------
+root_test() {
+  local r decoy nogit name want cmd
+  nogit=$(mktemp -d)
+  decoy=$(session_repo)
+  mkdir -p "$decoy/.claude/hooks"
+  cp -R "$HERE/." "$decoy/.claude/hooks/"
+  GATE_HOOK="$decoy/.claude/hooks/bughunt-clean-gate.sh"
+  while IFS='|' read -r name want cmd; do
+    r=$(session_repo)
+    rm -rf "$decoy/.markgate-bughunt-sessions.d"
+    cmd="${cmd//@R@/$r}"
+    run_quiet "$nogit" "$cmd" "sess-root"
+    if [ "$want" = unreadable ]; then
+      grep -qxF sess-root "$r/.markgate-bughunt-sessions.d/+unreadable" 2>/dev/null
+    else
+      recorded "$r" sess-root CdkdBughuntr1A && recorded "$r" sess-root CdkdBughuntr1B
+    fi && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ] && ok "non-git cwd records in the tracker's repo: $name" ||
+      bad "non-git cwd records in the tracker's repo: $name"
+    rm -rf "$r"
+  done <<'CASES'
+the hunt's cd + relative path|names|cd @R@ && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
+cd + absolute path|names|cd @R@ && R=r1 && @R@/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
+cd + $-expanded names|unreadable|cd @R@ && R=r1 && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughunt${R}A CdkdBughunt${R}B
+absolute path, no cd|names|bash @R@/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A CdkdBughuntr1B
+CASES
+  # The cd target outranks a cwd in ANOTHER repo (here the decoy).
+  rm -rf "$decoy/.markgate-bughunt-sessions.d"
+  r=$(session_repo)
+  run_quiet "$decoy" "cd $r && .claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A" "sess-root"
+  if recorded "$r" sess-root CdkdBughuntr1A && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "the cd target outranks a git cwd elsewhere"; else bad "the cd target outranks a git cwd elsewhere"; fi
+  rm -rf "$r"
+  # An absolute script path outranks a cd into ANOTHER repo (the tracker's rule).
+  rm -rf "$decoy/.markgate-bughunt-sessions.d"
+  r=$(session_repo)
+  run_quiet "$nogit" "cd $decoy && $r/.claude/skills/hunt-bugs/bughunt-track.sh add CdkdBughuntr1A" "sess-root"
+  if recorded "$r" sess-root CdkdBughuntr1A && [ ! -e "$decoy/.markgate-bughunt-sessions.d" ]; then ok "an absolute script path outranks the cd target"; else bad "an absolute script path outranks the cd target"; fi
+  rm -rf "$r"
+  # Neither the command nor the cwd names a repo: the hook's own repo.
+  rm -rf "$decoy/.markgate-bughunt-sessions.d"
+  run_quiet "$nogit" "bughunt-track.sh add CdkdBughuntr1A" "sess-root"
+  if recorded "$decoy" sess-root CdkdBughuntr1A; then ok "no repo in command or cwd -> the hook's own repo"; else bad "no repo in command or cwd -> the hook's own repo"; fi
+  unset GATE_HOOK
+  rm -rf "$nogit" "$decoy"
+}
+
+root_test
 
 echo
 echo "bughunt-clean-gate: ${PASS} passed, ${FAIL} failed"
