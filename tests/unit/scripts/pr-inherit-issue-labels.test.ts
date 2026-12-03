@@ -403,12 +403,52 @@ describe('pr-inherit-issue-labels workflow', () => {
 });
 
 /**
+ * A one-entry ZIP with the entry STORED (no compression), built here rather
+ * than with a `zip` binary, which not every host that runs this suite carries.
+ * It is the same container shape `upload-artifact` produces for one file, and
+ * the workflow reads it with the real `unzip`.
+ */
+function storedZip(name: string, content: string): Buffer {
+  const data = Buffer.from(content, 'utf8');
+  const fileName = Buffer.from(name, 'utf8');
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let k = 0; k < 8; k++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  }
+  crc = (crc ^ 0xffffffff) >>> 0;
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(fileName.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(fileName.length, 28);
+  const centralAt = local.length + fileName.length + data.length;
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + fileName.length, 12);
+  end.writeUInt32LE(centralAt, 16);
+  return Buffer.concat([local, fileName, data, central, fileName, end]);
+}
+
+/**
  * The stage-2 step that turns stage 1's artifact into a PR number. The artifact
  * is UNTRUSTED -- a fork controls stage 1's definition, and can add a workflow
  * with stage 1's name -- so every case below is a way a hostile or confused
  * artifact must be refused, or a legitimate one accepted, by the shell as
- * written in the workflow. `gh` is stubbed; `jq`, `zip`/`unzip` and the event
- * file are real.
+ * written in the workflow. `gh` is stubbed; `jq`, `unzip` and the event file
+ * are real.
  */
 describe('pr-inherit-issue-labels resolve step', () => {
   const API = 'https://api.github.com';
@@ -469,9 +509,10 @@ describe('pr-inherit-issue-labels resolve step', () => {
   function resolve(c: Case): { rc: number; out: string; number: string | null; ghCalls: string[] } {
     const fx = join(root, `case-${seq++}`);
     mkdirSync(fx);
-    const entry = join(fx, c.content === null ? 'something-else' : 'pr-number');
-    writeFileSync(entry, c.content ?? '42\n');
-    execFileSync('zip', ['-q', '-j', join(fx, 'artifact.zip'), entry]);
+    writeFileSync(
+      join(fx, 'artifact.zip'),
+      storedZip(c.content === null ? 'something-else' : 'pr-number', c.content ?? '42\n'),
+    );
     writeFileSync(
       join(fx, 'artifacts.json'),
       JSON.stringify({
