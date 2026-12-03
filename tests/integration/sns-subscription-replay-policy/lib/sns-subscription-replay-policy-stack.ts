@@ -33,6 +33,9 @@ export class SnsSubscriptionReplayPolicyStack extends cdk.Stack {
     const archive = process.env.CDKD_TEST_NO_ARCHIVE !== 'true';
 
     const topic = new sns.Topic(this, 'Topic', {
+      // A fixed name, so verify.sh's cleanup can find an archived topic a
+      // failed first deploy left behind.
+      topicName: 'cdkd-integ-replay-policy',
       fifo: true,
       contentBasedDeduplication: true,
       ...(archive && { messageRetentionPeriodInDays: 1 }),

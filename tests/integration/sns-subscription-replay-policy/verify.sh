@@ -64,9 +64,14 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors tolerated)"
-  # SNS refuses to delete a topic that still has an archive.
-  [ -n "${TOPIC_ARN:-}" ] && aws sns set-topic-attributes --region "${AWS_REGION}" --topic-arn "${TOPIC_ARN}" \
-    --attribute-name ArchivePolicy --attribute-value '{}' >/dev/null 2>&1 || true
+  # SNS refuses to delete a topic that still has an archive. The fixture names
+  # its topic, so the cleanup reaches it even when a phase-1 failure left an
+  # archived topic before TOPIC_ARN was read.
+  local topic
+  for topic in ${TOPIC_ARN:-} "arn:aws:sns:${AWS_REGION}:${ACCOUNT_ID}:cdkd-integ-replay-policy.fifo"; do
+    aws sns set-topic-attributes --region "${AWS_REGION}" --topic-arn "${topic}" \
+      --attribute-name ArchivePolicy --attribute-value '{}' >/dev/null 2>&1 || true
+  done
   ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   exit ${rc}
 }

@@ -671,6 +671,7 @@
         "efs-immutable-replacement",
         "elasticache-replicationgroup-getatt",
         "emr-cluster",
+        "emr-instance-configs",
         "fallback-recreate-children",
         "fsx-openzfs",
         "fsx-windows",

@@ -760,8 +760,11 @@ if [ "${DECLARED_INSTANCES}" != "false" ]; then
   exit 1
 fi
 DEPLOY_2E_LOG="$(mktemp)"
+# --force-stateful-recreation: a pre-fix cdkd then carries out the replacement
+# it planned (a new ClusterId), so the arm goes RED on the identity check too;
+# the required-property pre-flight refuses before any call regardless.
 if CDKD_TEST_UPDATE=true,instances-removal node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_2E_LOG}" 2>&1; then
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force-stateful-recreation >"${DEPLOY_2E_LOG}" 2>&1; then
   echo "FAIL [phase 2e]: #7538: the deploy removing Instances succeeded; CloudFormation fails it. Tail:" >&2
   tail -30 "${DEPLOY_2E_LOG}" >&2
   exit 1
