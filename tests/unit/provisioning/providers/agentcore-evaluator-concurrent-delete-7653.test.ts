@@ -17,6 +17,20 @@ vi.mock('../../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
+// The provider's Ctrl-C watch, driven by the test.
+const interrupt = { latched: false };
+vi.mock('../../../../src/provisioning/interrupt-watch.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../src/provisioning/interrupt-watch.js')>();
+  return {
+    ...actual,
+    startInterruptWatch: () => ({
+      isInterrupted: () => interrupt.latched,
+      onInterrupted: () => new Error('Interrupted by Ctrl-C'),
+      dispose: () => undefined,
+    }),
+  };
+});
+
 vi.mock('../../../../src/utils/logger.js', () => {
   const childLogger = {
     debug: vi.fn(),
@@ -40,7 +54,7 @@ vi.mock('../../../../src/utils/logger.js', () => {
 
 import {
   AgentCoreEvaluatorProvider,
-  CONCURRENT_DELETE_RETRY_DELAYS_MS,
+  CONCURRENT_DELETE_RETRY,
   isConcurrentEvaluatorDelete,
 } from '../../../../src/provisioning/providers/agentcore-evaluator-provider.js';
 import {
@@ -70,7 +84,7 @@ const locked = (): ValidationException =>
 class FastProvider extends AgentCoreEvaluatorProvider {
   constructor() {
     super();
-    this.concurrentDeleteRetryDelaysMs = [0, 0, 0];
+    this.concurrentDeleteSleep = () => Promise.resolve();
   }
 }
 
@@ -79,6 +93,7 @@ describe('AgentCoreEvaluatorProvider.delete concurrent-delete refusal (go-to-k/c
 
   beforeEach(() => {
     mockSend.mockReset();
+    interrupt.latched = false;
     provider = new FastProvider();
   });
 
@@ -103,8 +118,21 @@ describe('AgentCoreEvaluatorProvider.delete concurrent-delete refusal (go-to-k/c
     await expect(provider.delete('CodeEvaluator', ARN, TYPE)).rejects.toThrow(
       'Failed to delete BedrockAgentCore Evaluator CodeEvaluator: ConflictException'
     );
-    // The first send plus one per configured delay.
-    expect(mockSend).toHaveBeenCalledTimes(4);
+    // The first send plus one per retry.
+    expect(mockSend).toHaveBeenCalledTimes(1 + CONCURRENT_DELETE_RETRY.maxRetries);
+  });
+
+  it('stops re-sending on Ctrl-C during the wait', async () => {
+    mockSend.mockImplementation(() => {
+      // Ctrl-C arrives while the first refusal's wait is running.
+      interrupt.latched = true;
+      return Promise.reject(concurrent());
+    });
+
+    await expect(provider.delete('CodeEvaluator', ARN, TYPE)).rejects.toThrow(
+      'Interrupted by Ctrl-C'
+    );
+    expect(mockSend).toHaveBeenCalledTimes(1);
   });
 
   it('does not retry a ConflictException that is not a concurrent modification', async () => {
@@ -146,9 +174,11 @@ describe('AgentCoreEvaluatorProvider.delete concurrent-delete refusal (go-to-k/c
     expect(isConcurrentEvaluatorDelete('ConflictException')).toBe(false);
   });
 
-  it('keeps the default budget above the measured 2.7 s window and bounded', () => {
-    const total = CONCURRENT_DELETE_RETRY_DELAYS_MS.reduce((a, b) => a + b, 0);
-    expect(total).toBeGreaterThan(2700);
-    expect(total).toBeLessThanOrEqual(30_000);
+  it('keeps the budget above the measured 13.4 s window (30-way) and bounded', () => {
+    const { initialDelayMs, maxDelayMs, maxRetries } = CONCURRENT_DELETE_RETRY;
+    let total = 0;
+    for (let i = 0; i < maxRetries; i++) total += Math.min(initialDelayMs * 2 ** i, maxDelayMs);
+    expect(total).toBeGreaterThan(13_400);
+    expect(total).toBeLessThanOrEqual(40_000);
   });
 });
