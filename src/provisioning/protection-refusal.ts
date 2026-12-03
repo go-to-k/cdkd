@@ -54,6 +54,25 @@ export function isProtectionRefusal(error: unknown, physicalId?: string): boolea
 }
 
 /**
+ * Errors a caller rethrows unchanged from a DELETE, so a generic failure line
+ * further up knows the operation it reports was a delete (go-to-k/cdkd#7635):
+ * the update fallback's delete-first rethrow. Only that line reads it; a site
+ * that already added {@link protectionRefusalNote} to its own text never marks.
+ */
+const RETHROWN_DELETE_FAILURES = new WeakSet<object>();
+
+/** Mark `error` as a delete failure rethrown unchanged; returns it. */
+export function markRethrownDeleteFailure<E>(error: E): E {
+  if (typeof error === 'object' && error !== null) RETHROWN_DELETE_FAILURES.add(error);
+  return error;
+}
+
+/** Was `error` marked by {@link markRethrownDeleteFailure}? */
+export function isRethrownDeleteFailure(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && RETHROWN_DELETE_FAILURES.has(error);
+}
+
+/**
  * The clause a deploy or rollback appends to a delete failure AWS refused for
  * the resource's deletion protection (issue #7635), or `''` for any other
  * failure. Those paths show only AWS's error code below `--verbose` and say
@@ -61,7 +80,9 @@ export function isProtectionRefusal(error: unknown, physicalId?: string): boolea
  * on, and `cdkd deploy` has no `--remove-protection` (only `cdkd destroy`
  * does: its own hint is `protectionRefusalHint`). The text is cdkd's own and
  * quotes nothing AWS wrote, so it needs no masking. It starts with a space
- * and has no closing period, so it fits after any failure text.
+ * and has no closing period, so it fits after any failure text. It never
+ * renders `physicalId`: `scripts/check-secret-physical-id-log.ts` relies on
+ * that to read an id passed here as not rendered.
  */
 export function protectionRefusalNote(error: unknown, physicalId?: string): string {
   if (!isProtectionRefusal(error, physicalId)) return '';

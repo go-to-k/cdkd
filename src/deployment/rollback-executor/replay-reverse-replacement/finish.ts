@@ -1,7 +1,6 @@
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
-import { journalOpPhysicalId } from '../../../types/rollback-journal.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -628,8 +627,9 @@ export async function finishReverseReplacement(
             maskedFailureText(
               `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
               finishError,
-              mask,
-              journalOpPhysicalId(op)
+              // go-to-k/cdkd#7635: no physical id, so no note: the new copy's
+              // delete failure is caught and reported inside finish().
+              mask
             )
           );
           result.failures++;
