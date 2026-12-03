@@ -500,12 +500,20 @@ function isOwnRemedyError(error: unknown): boolean {
  * short id needle would otherwise cut into their pasteable commands. A delete
  * AWS refused for the resource's deletion protection gets cdkd's own clause,
  * unmasked, saying a re-run fails the same way while the flag is on
- * (go-to-k/cdkd#7635).
+ * (go-to-k/cdkd#7635). Only when the caller names the op's `physicalId`: AWS
+ * text can echo a user-chosen name such as `app-deletion-protection-demo`,
+ * which the classifier strips only when it knows it.
  */
-export function maskedFailureText(prefix: string, error: unknown, mask: MaskerFn): string {
+export function maskedFailureText(
+  prefix: string,
+  error: unknown,
+  mask: MaskerFn,
+  physicalId?: string
+): string {
   const text = rollbackFailureText(error);
   if (isOwnRemedyError(error)) return prefix + text;
-  return prefix + mask(text) + protectionRefusalNote(error);
+  const note = physicalId === undefined ? '' : protectionRefusalNote(error, physicalId);
+  return prefix + mask(text) + note;
 }
 
 /** Register an error {@link rollbackFailureText} may render per line. */

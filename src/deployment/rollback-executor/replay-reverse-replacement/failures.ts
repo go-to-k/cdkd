@@ -6,6 +6,7 @@ import { createdBeforeFailure } from '../../../provisioning/auxiliary-failure.js
 import { deleteSkipReason } from '../../delete-outcome.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure, VERBOSE_POINTER } from '../../../utils/aws-failure-text.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { markRedactedCause } from '../../retryable-errors.js';
 import { refusalResourceType, shownLogicalId } from '../messages.js';
 import type { ReplayOpScope } from '../replay-scope.js';
@@ -121,6 +122,7 @@ export async function deleteMarkedRecreate(
     safeMsg`  Rollback: deleting ${id}, which the failed re-create of ${shown} made before failing`
   );
   let failure: string | undefined;
+  let protectionNote = '';
   try {
     // go-to-k/cdkd#7532: retried as the deploy's delete is.
     const outcome = await deleteWithRollbackRetry(
@@ -144,11 +146,15 @@ export async function deleteMarkedRecreate(
     failure = deleteSkipReason(outcome);
   } catch (deleteError) {
     failure = describeAwsFailure(deleteError).detail;
+    // go-to-k/cdkd#7635: cdkd's own clause, after the mask.
+    protectionNote = protectionRefusalNote(deleteError, madeId);
   }
   if (failure === undefined) return true;
   s.logger.warn(
     safeMsg`  Rollback: could not delete ${id}, which the failed re-create of ${shown} made before ` +
-      safeMsg`failing (${s.mask(failure)}); no record holds it — delete it yourself`
+      safeMsg`failing (${s.mask(failure)})` +
+      protectionNote +
+      '; no record holds it — delete it yourself'
   );
   return false;
 }

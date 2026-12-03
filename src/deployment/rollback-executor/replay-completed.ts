@@ -5,6 +5,7 @@
 
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { journalOpPhysicalId } from '../../types/rollback-journal.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
 import { type ReplayDeferral } from './replay-scope.js';
@@ -641,7 +642,9 @@ export async function replaySingle(
         // builds does (go-to-k/cdkd#4214).
         `  Rollback failed for ${shownLogicalId(op.logicalId)} (${shownChangeType(op.changeType)}): `,
         rollbackError,
-        mask
+        mask,
+        // go-to-k/cdkd#7635: a CREATE's rollback is a delete.
+        op.changeType === 'CREATE' ? journalOpPhysicalId(op) : undefined
       )
     );
     logger.warn('  Continuing with remaining rollback operations...');

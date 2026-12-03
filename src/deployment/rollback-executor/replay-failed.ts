@@ -1,6 +1,7 @@
 /** The failed-op replay, split out of `rollback-executor.ts` (go-to-k/cdkd#5835). */
 
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { journalOpPhysicalId } from '../../types/rollback-journal.js';
 import { identityWarner } from '../../provisioning/recorded-identity.js';
 import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
@@ -943,7 +944,9 @@ export async function replayFailedOperationsUnbound(
             // As `replaySingle`'s catch line (go-to-k/cdkd#4214).
             `  Rollback failed for failed-op ${shownLogicalId(op.logicalId)} (${shownChangeType(op.changeType)}): `,
             revertError,
-            mask
+            mask,
+            // go-to-k/cdkd#7635: a CREATE's rollback is a delete.
+            op.changeType === 'CREATE' ? journalOpPhysicalId(op) : undefined
           )
         );
         result.failures++;

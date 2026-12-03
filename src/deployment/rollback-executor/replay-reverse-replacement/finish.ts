@@ -1,6 +1,8 @@
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { journalOpPhysicalId } from '../../../types/rollback-journal.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
@@ -465,11 +467,15 @@ export async function finishReverseReplacement(
           mask(
             `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
               `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) failed: ` +
-              `${displaySafe(describeAwsFailure(deleteError).detail)}. ` +
-              (recordSuperseded
-                ? `${SUPERSEDED_KEPT_REMEDY}.`
-                : `Delete it manually — it is no longer tracked in state.`)
-          )
+              `${displaySafe(describeAwsFailure(deleteError).detail)}`
+          ) +
+            // go-to-k/cdkd#7635: cdkd's own clause, after the mask; the
+            // remedy after it is constant text.
+            protectionRefusalNote(deleteError, current.physicalId) +
+            '. ' +
+            (recordSuperseded
+              ? `${SUPERSEDED_KEPT_REMEDY}.`
+              : `Delete it manually — it is no longer tracked in state.`)
         );
         // Same class as the `Retain` arm above, and the reason this
         // binding is not named for `Retain` (security review): state
@@ -622,7 +628,8 @@ export async function finishReverseReplacement(
             maskedFailureText(
               `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
               finishError,
-              mask
+              mask,
+              journalOpPhysicalId(op)
             )
           );
           result.failures++;

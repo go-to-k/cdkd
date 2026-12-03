@@ -1,4 +1,5 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { guardedReplacementCreate } from '../create.js';
 import { InterruptedError, type DeployEngine } from '../../deploy-engine.js';
 import { printingSecretsFor, secretNameBagFor } from '../masking.js';
@@ -218,7 +219,10 @@ export async function recreateDestroyThenCreate(
       const destroyFailureText = (text: string): string =>
         // Each value masked BEFORE `safeMsg` flattens it (go-to-k/cdkd#2676).
         safeMsg`Failed to destroy old resource ${maskSecretsInText(logicalId, shownSecrets)} ` +
-        safeMsg`(${maskSecretsInText(String(displayPhysicalId(currentResource.resourceType, currentResource.physicalId)), shownSecrets)}) during ${recreateFlagName}: ` +
+        safeMsg`(${maskSecretsInText(String(displayPhysicalId(currentResource.resourceType, currentResource.physicalId)), shownSecrets)}) during ${recreateFlagName}` +
+        // go-to-k/cdkd#7635: cdkd's own clause, needing no mask.
+        protectionRefusalNote(deleteError, currentResource.physicalId) +
+        ': ' +
         // go-to-k/cdkd#2676: the wrapped error's (masked) message is
         // embedded as-is and last but for the #6589 line, which starts its
         // own: it can end in cdkd's own remedy lines.

@@ -11,6 +11,7 @@
 import type { ResourceProvider, ResourceUpdateResult } from '../../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { protectionRefusalNote } from '../../provisioning/protection-refusal.js';
 import { replacementDeletePolicy } from '../../provisioning/final-snapshot.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -340,11 +341,15 @@ export async function runMovedIdCleanups(
       logger.warn(
         mask(
           `  Rollback: ${shownLogicalId(logicalId)} was restored, but deleting the physical id ` +
-            `it moved off (${shown}) failed: ${displaySafe(describeAwsFailure(deleteError).detail)}. ` +
-            (superseded !== undefined
-              ? `${SUPERSEDED_KEPT_REMEDY}.`
-              : `It is no longer tracked by cdkd; delete what the handler made under it manually.`)
-        )
+            `it moved off (${shown}) failed: ${displaySafe(describeAwsFailure(deleteError).detail)}`
+        ) +
+          // go-to-k/cdkd#7635: cdkd's own clause, after the mask; the remedy
+          // after it is constant text.
+          protectionRefusalNote(deleteError, sent.physicalId) +
+          '. ' +
+          (superseded !== undefined
+            ? `${SUPERSEDED_KEPT_REMEDY}.`
+            : `It is no longer tracked by cdkd; delete what the handler made under it manually.`)
       );
       result.warnings++;
       if (superseded === undefined) untracked('its Delete did not complete');

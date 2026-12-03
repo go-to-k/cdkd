@@ -20,6 +20,7 @@ import {
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
+import { protectionRefusalNote } from '../../provisioning/protection-refusal.js';
 import { ProvisioningError, ResourceTimeoutError } from '../../utils/error-handler.js';
 import { resourceDeadlineBudget } from './resource-budget.js';
 import { getLiveRenderer } from '../../utils/live-renderer.js';
@@ -478,12 +479,19 @@ export async function provisionResource(
     // reads only untagged ones, and docs quote lines of this shape.
     const shownMessage = maskForResource(engine.secretsRun, logicalId, message);
     const shownId = safeMsg`${logicalId}`;
+    // go-to-k/cdkd#7635: an UPDATE's replacement fallback deletes the old
+    // resource first and rethrows that refusal; cdkd's own clause, after the
+    // mask. A removal's DELETE gets it on its kept-removal warning instead.
+    const protectionNote =
+      change.changeType === 'UPDATE'
+        ? protectionRefusalNote(error, stateResources[logicalId]?.physicalId)
+        : '';
     engine.logger.error(
       maskForResource(
         engine.secretsRun,
         logicalId,
         `Failed to ${change.changeType.toLowerCase()} ${shownId}: ${shownMessage}`
-      )
+      ) + protectionNote
     );
 
     // Issue #2901's sibling, #2902: a plain CREATE colliding with a name
