@@ -9,6 +9,7 @@ import type { MaskedLogSinks, MaskerFn } from '../masked-retry-logger.js';
 import type { DeleteProgress } from '../delete-started.js';
 import type {
   CreateContext,
+  RefuseCreateAfterReadsContext,
   UpdateContext,
   InlinePolicyClaimed,
   ResourceProvider,
@@ -27,6 +28,7 @@ import {
   cleanupFailureText,
   create,
   refuseCreate,
+  refuseCreateAfterReads,
   update,
   deleteImpl,
 } from './iam-user-group/core.js';
@@ -151,6 +153,16 @@ export class IAMUserGroupProvider implements ResourceProvider {
     context?: CreateContext
   ): void {
     return refuseCreate.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s read-then-refuse checks, before a replacement's delete (go-to-k/cdkd#7632). */
+  refuseCreateAfterReads(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void> {
+    return refuseCreateAfterReads.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

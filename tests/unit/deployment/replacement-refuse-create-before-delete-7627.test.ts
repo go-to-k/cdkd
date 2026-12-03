@@ -43,6 +43,7 @@ import { replaceDeleteFirstAndRecreate } from '../../../src/deployment/deploy-en
 import { replaceFallbackFor } from '../../../src/deployment/deploy-engine/update-in-place/replace-fallback.js';
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
 import { getCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
+import { isLogMuted } from '../../../src/utils/log-mute.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -245,6 +246,94 @@ describe('a destroy-then-create replacement refuses the create before the delete
     expect(scopes[0]).toBe(secrets);
     expect(oldDelete).toHaveBeenCalled();
   });
+
+  // go-to-k/cdkd#7632: a refusal create() makes after an AWS read is awaited
+  // through `refuseCreateAfterReads` before the delete, in the same scope,
+  // muted, with the copy about to be deleted handed over.
+  it.each(Object.keys(ARMS))(
+    '%s: a read-side refusal (refuseCreateAfterReads) is awaited before the delete',
+    async (arm) => {
+      const order: string[] = [];
+      const refusal = new Error('another owner holds the name (#7632)');
+      const provider = {
+        refuseCreate: vi.fn(() => {
+          order.push('refuseCreate');
+        }),
+        refuseCreateAfterReads: vi.fn(async () => {
+          // Rejects only after a turn, as a real read does.
+          await Promise.resolve();
+          order.push('refuseCreateAfterReads');
+          throw refusal;
+        }),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: oldDelete,
+      } as unknown as ResourceProvider;
+      const record = {
+        physicalId: 'old-id',
+        resourceType: 'AWS::IAM::Policy',
+        properties: { PolicyName: 'pol', Roles: ['r1'] },
+        attributes: {},
+      } as unknown as ResourceState;
+      const error = await ARMS[arm]!({
+        provider,
+        oldDeleteProvider: provider,
+        resourceType: 'AWS::IAM::Policy',
+        record,
+        props: { PolicyName: 'pol', Roles: ['r1'] },
+      }).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect(error).toBe(refusal);
+      expect(order).toEqual(['refuseCreate', 'refuseCreateAfterReads']);
+      expect(oldDelete).not.toHaveBeenCalled();
+      expect(provider.create).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(Object.keys(ARMS))(
+    '%s: a read-side pre-flight that passes runs muted in the scope, then the delete',
+    async (arm) => {
+      const seen: Array<{ scope: unknown; muted: boolean; context: unknown }> = [];
+      const refuseCreateAfterReads = vi.fn(async (...args: unknown[]) => {
+        await Promise.resolve();
+        seen.push({ scope: getCurrentResourceSecrets(), muted: isLogMuted(), context: args[3] });
+      });
+      const provider = {
+        refuseCreate: vi.fn(),
+        refuseCreateAfterReads,
+        create: vi.fn().mockRejectedValue(new Error('stop after the delete')),
+        update: vi.fn(),
+        delete: oldDelete,
+      } as unknown as ResourceProvider;
+      const record = {
+        physicalId: 'old-id',
+        resourceType: 'AWS::IAM::Policy',
+        properties: { PolicyName: 'pol', Roles: ['r1'] },
+        attributes: {},
+      } as unknown as ResourceState;
+      const secrets = new Map<string, string>([[`marker-${arm}`, 'ref']]);
+      await ARMS[arm]!({
+        provider,
+        oldDeleteProvider: provider,
+        resourceType: 'AWS::IAM::Policy',
+        record,
+        props: { PolicyName: 'pol', Roles: ['r2'] },
+        secrets,
+      }).catch(() => undefined);
+      expect(refuseCreateAfterReads).toHaveBeenCalledTimes(1);
+      expect(seen[0]!.scope).toBe(secrets);
+      expect(seen[0]!.muted).toBe(true);
+      expect(seen[0]!.context).toMatchObject({
+        replacedPhysicalId: 'old-id',
+        replacedProperties: { PolicyName: 'pol', Roles: ['r1'] },
+      });
+      expect(oldDelete).toHaveBeenCalled();
+      // The mute ends with the hook: the arm's own lines print.
+      expect(isLogMuted()).toBe(false);
+    }
+  );
 
   it('names each case once', () => {
     const names = REFUSE_CREATE_CASES.map((c) => `${c.resourceType} ${c.why}`);

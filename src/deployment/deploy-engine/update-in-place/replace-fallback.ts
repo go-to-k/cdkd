@@ -1,4 +1,8 @@
-import { refuseCreateBeforeDelete } from '../../../provisioning/refuse-create.js';
+import {
+  refuseCreateAfterReadsBeforeDelete,
+  refuseCreateBeforeDelete,
+  replacedCopy,
+} from '../../../provisioning/refuse-create.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { noEchoDeleteValuesFromResolved } from '../../noecho-delete-reresolution.js';
 import { guardedReplacementCreate } from '../create.js';
@@ -376,6 +380,18 @@ export async function replaceFallbackFor(
     // bag (a custom resource's resolved-secret refusal) must see it here too.
     withCurrentResourceSecrets(updateSecrets, () =>
       refuseCreateBeforeDelete(replProvider, logicalId, resourceType, replProps, createContext)
+    );
+    // go-to-k/cdkd#7632: and its refusals made after an AWS read, in the same
+    // scope, before the snapshot and the delete too.
+    await withCurrentResourceSecrets(updateSecrets, () =>
+      refuseCreateAfterReadsBeforeDelete(
+        replProvider,
+        logicalId,
+        resourceType,
+        replProps,
+        createContext,
+        replacedCopy(currentResource, true)
+      )
     );
     // `UpdateReplacePolicy: Snapshot` (issue #1354): snapshot the
     // old resource before the fallback replacement's delete. The

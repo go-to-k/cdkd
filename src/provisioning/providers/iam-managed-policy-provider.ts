@@ -28,6 +28,7 @@ import { planTagDiff, tagPlanWarning } from '../tag-list.js';
 import { type MaskedLogSinks, type MaskerFn } from '../masked-retry-logger.js';
 import type {
   CreateContext,
+  RefuseCreateAfterReadsContext,
   ReadCurrentStateContext,
   UpdateContext,
   ResourceProvider,
@@ -48,7 +49,7 @@ import {
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
-import { create, createPreflight } from './iam-managed-policy/create.js';
+import { create, createPreflight, refuseCreateAfterReads } from './iam-managed-policy/create.js';
 import { update } from './iam-managed-policy/update.js';
 import { deleteImpl } from './iam-managed-policy/delete.js';
 import { readCurrentState, importImpl } from './iam-managed-policy/read-state.js';
@@ -187,6 +188,16 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     context?: CreateContext
   ): ReturnType<typeof createPreflight> {
     return createPreflight.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s read-then-refuse check, before a replacement's delete (go-to-k/cdkd#7632). */
+  refuseCreateAfterReads(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void> {
+    return refuseCreateAfterReads.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

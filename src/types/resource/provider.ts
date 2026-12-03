@@ -6,7 +6,7 @@ import type {
   ResourceImportResult,
   ResourceUpdateResult,
 } from './results.js';
-import type { CreateContext, UpdateContext } from './contexts.js';
+import type { CreateContext, RefuseCreateAfterReadsContext, UpdateContext } from './contexts.js';
 import type {
   ReadCurrentStateContext,
   ResourceIdentityVerdict,
@@ -205,6 +205,26 @@ export interface ResourceProvider {
     properties: Record<string, unknown>,
     context?: CreateContext
   ): void;
+
+  /**
+   * Throw what `create()` would throw from a refusal it makes after an AWS
+   * READ (a Get/List/Describe, the client's region) and before its first
+   * write: another owner holding a principal's recorded name, an inline
+   * policy name, a region-dependent shape (go-to-k/cdkd#7632). Every
+   * destroy-then-create arm awaits it right after `refuseCreate`, before the
+   * delete. It sends no write, is safe to repeat (`create()` makes the same
+   * reads again), shares each predicate with `create()`, and treats the copy
+   * the replacement is about to delete (`context.replacedPhysicalId` /
+   * `replacedProperties`) as this stack's own. Synchronous refusals stay in
+   * `refuseCreate`. Optional: a provider without it is refused by `create()`
+   * itself, after the delete.
+   */
+  refuseCreateAfterReads?(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void>;
 
   /**
    * Create a new resource

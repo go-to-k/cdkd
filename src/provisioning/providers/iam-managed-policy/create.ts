@@ -9,8 +9,16 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import { generateResourceNameWithFallback } from '../../resource-name.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
-import { createMaskedLogSinks, withDerivedNameMasks } from '../../masked-retry-logger.js';
-import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
+import {
+  createMaskedLogSinks,
+  withDerivedNameMasks,
+  type MaskedLogSinks,
+} from '../../masked-retry-logger.js';
+import type {
+  CreateContext,
+  RefuseCreateAfterReadsContext,
+  ResourceCreateResult,
+} from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
@@ -67,20 +75,13 @@ export function createPreflight(
   return { tags, policyDocument, principals };
 }
 
-export async function create(
+/** The policy name `create()` sends, and its masked sinks. */
+function createSinks(
   this: IAMManagedPolicyProvider,
   logicalId: string,
-  resourceType: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  const { tags, policyDocument, principals } = createPreflight.call(
-    this,
-    logicalId,
-    resourceType,
-    properties,
-    context
-  );
+  context: CreateContext | undefined
+): { policyName: string; log: MaskedLogSinks } {
   // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
   // shape), and every bag-derived value masked RAW as well. The ARN is
   // AWS-minted but EMBEDS the template-chosen name and path, so it is masked
@@ -99,6 +100,60 @@ export async function create(
     createMaskedLogSinks(this.logger, context?.maskSecrets),
     [[properties['ManagedPolicyName'], policyName]]
   );
+  return { policyName, log };
+}
+
+/**
+ * go-to-k/cdkd#7632: `create()`'s read-then-refuse check (its in-stack
+ * principals compared, go-to-k/cdkd#6722), awaited by a destroy-then-create
+ * replacement before its delete. Reads only; the old policy is no holder the
+ * compare asks about.
+ */
+export async function refuseCreateAfterReads(
+  this: IAMManagedPolicyProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: RefuseCreateAfterReadsContext
+): Promise<void> {
+  const { principals } = createPreflight.call(this, logicalId, resourceType, properties, context);
+  const { policyName, log } = createSinks.call(this, logicalId, properties, context);
+  try {
+    await this.assertAttachTargets(logicalId, policyName, principals.lists);
+  } catch (error) {
+    // As `create()`'s catch words a failure before CreatePolicy.
+    if (error instanceof CdkdError) throw error;
+    const cause = error instanceof Error ? error : undefined;
+    throw this.wrapMaskedError(
+      log.mask,
+      error,
+      (text) =>
+        new ProvisioningError(
+          `Failed to create IAM managed policy ${logicalId}: ${text}`,
+          resourceType,
+          logicalId,
+          policyName,
+          cause
+        )
+    );
+  }
+}
+
+export async function create(
+  this: IAMManagedPolicyProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  const { tags, policyDocument, principals } = createPreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
+  const { policyName, log } = createSinks.call(this, logicalId, properties, context);
   const { value: v } = log;
   log.debug(`Creating IAM managed policy ${logicalId}`);
 

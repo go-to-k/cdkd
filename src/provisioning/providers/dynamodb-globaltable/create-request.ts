@@ -1,0 +1,583 @@
+import {
+  type CreateTableCommandInput,
+  type GlobalSecondaryIndex,
+  type GlobalTableSettingsReplicationMode,
+  type LocalSecondaryIndex,
+  type OnDemandThroughput,
+  type StreamSpecification,
+  type Tag,
+  type VectorIndex,
+} from '@aws-sdk/client-dynamodb';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { ProvisioningError } from '../../../utils/error-handler.js';
+import { replayWarn } from '../../config-shape.js';
+import { coerceWarmThroughput } from '../../dynamodb-warm-throughput.js';
+import { vectorIndexesForCreate } from '../../dynamodb-vector-indexes.js';
+import type { CreateContext, SecretMasker } from '../../../types/resource.js';
+import {
+  localReplicaEntry,
+  readReplicationMode,
+  replicaPolicyOnCreateRefusal,
+  extractLocalDeletionProtection,
+  readReplicaKmsMasterKeyId,
+  toSdkTableSseSpecification,
+  extractLocalTableClass,
+} from './replica-shape.js';
+import {
+  derivePerCallProvisionedThroughput,
+  withdrawReplicaIndexBlocks,
+  STREAM_SPECIFICATION_KEY,
+  replicationImpliedStreamSpecification,
+  collectDesiredKeyAttributeNames,
+  asRecord,
+} from './capacity.js';
+import { warmThroughputDiagnostic, type ThroughputDiagnostic } from './throughput.js';
+import { toSdkGlobalSecondaryIndexes, stripProvisionedCapacityKeys } from './gsi.js';
+import {
+  toSdkReplicaGlobalSecondaryIndexes,
+  toSdkReplicaThroughputOverrides,
+  collectTableOnDemandCeilings,
+} from './gsi-diff.js';
+import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { wrapReplicaSettingsError, type GlobalTableCreatePreflight } from './create-preflight.js';
+import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+
+/** What {@link createRequestPlan} hands `create()`: its `CreateTable` request and the bags it records and wires from. */
+export interface CreateRequestPlan {
+  currentRegion: string;
+  replicas: Array<Record<string, unknown>>;
+  createParams: CreateTableCommandInput;
+  effectiveProperties: Record<string, unknown> | undefined;
+  wiringProperties: Record<string, unknown>;
+  wiringReplicas: Array<Record<string, unknown>>;
+  createVectorIndexes: VectorIndex[] | undefined;
+}
+
+/**
+ * `create()`'s work between its pre-flight and `CreateTable`: everything it
+ * derives from the bag once the client's region is read, every refusal that
+ * region decides included (a GSI translation, a cross-region replica
+ * `ResourcePolicy`, the throughput diagnostics). No AWS call. A
+ * destroy-then-create replacement awaits it before its delete
+ * (`refuseCreateAfterReads`, go-to-k/cdkd#7632); `create()` builds its
+ * request from it.
+ */
+export async function createRequestPlan(
+  this: DynamoDBGlobalTableProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context: CreateContext | undefined,
+  log: MaskedLogSinks,
+  preflight: GlobalTableCreatePreflight
+): Promise<CreateRequestPlan> {
+  const maskSecrets: SecretMasker = log.mask;
+  const warn = log.warn;
+  const {
+    tableName,
+    keySchema,
+    attributeDefinitions,
+    billingMode,
+    billingModeSubstituted,
+    billingModeAbsentOnReplay,
+    stream,
+    desiredReplicaTags,
+  } = preflight;
+  const currentRegion = (await this.dynamoDBClient.config.region()) ?? '';
+  const replicas = (properties['Replicas'] as Array<Record<string, unknown>> | undefined) ?? [];
+
+  const createParams: CreateTableCommandInput = {
+    TableName: tableName,
+    KeySchema: keySchema,
+    AttributeDefinitions: attributeDefinitions,
+    BillingMode: billingMode as 'PROVISIONED' | 'PAY_PER_REQUEST',
+  };
+
+  // The DESIRED side, so it collects diagnostics (issues #1428 / #1444 A /
+  // #1511). Declared before the first translation below — every one of them
+  // pushes into it, and they are all emitted BEFORE `CreateTable` (a
+  // translation complaint must never arrive after a real table exists).
+  const diagnostics: ThroughputDiagnostic[] = [];
+
+  // ProvisionedThroughput: GlobalTable's CFn shape uses
+  // `WriteProvisionedThroughputSettings` for write capacity and a
+  // per-replica `ReadProvisionedThroughputSettings` for read capacity.
+  // The base CreateTable call needs `ProvisionedThroughput` when
+  // BillingMode=PROVISIONED. We pull WriteCapacityUnits from
+  // `WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings`
+  // when present, else default to 5/5. Read capacity is per-replica;
+  // we use the deploy-region replica's setting when available.
+  if (billingMode === 'PROVISIONED') {
+    createParams.ProvisionedThroughput = derivePerCallProvisionedThroughput(
+      properties,
+      currentRegion,
+      'min',
+      diagnostics,
+      maskSecrets
+    );
+  }
+
+  // issue #1653: the bag actually delivered, when the replay downgrade above
+  // or below substituted a value for a malformed declared one. `undefined`
+  // (the normal case) means "record the desired properties".
+  //
+  // Two arms can fire in ONE create (a single state record carrying two
+  // malformed values), so the LATER one composes onto whatever the earlier
+  // recorded (`?? properties`) — that composition is live, not decorative,
+  // and a unit test fences it (issue #1683). The FIRST arm assigns directly
+  // because there is nothing yet to compose onto.
+  //
+  // The `needsStream` auto-enable further down is a third, and composes the
+  // same way (issue #1723).
+  let effectiveProperties: Record<string, unknown> | undefined;
+
+  if (billingModeSubstituted) {
+    // The twin question, re-asked here because this arm SUBSTITUTES rather
+    // than skips and `.claude/rules/providers.md` requires it at every
+    // substitute site: no `canonicalizeDesiredProperties` is needed.
+    // `BillingMode` is not create-only, so the next deploy's diff sees a
+    // changed value, classifies an ordinary in-place UPDATE, and the update
+    // path's own guard answers it — no replacement is derived and nothing is
+    // removed. Canonicalizing the desired side would instead make cdkd agree
+    // with a malformed template forever.
+    //
+    // The substitution drops MORE than one key from the wire (issue #1726).
+    // Sending PAY_PER_REQUEST also makes this create skip
+    // `createParams.ProvisionedThroughput`, hand the SUBSTITUTED mode to
+    // `toSdkGlobalSecondaryIndexes` (so every PROVISIONED-only per-index
+    // member is dropped before `CreateTable`), and skip auto-scaling
+    // registration. Recording the desired capacity blocks alongside the
+    // substituted mode would leave the same permanent phantom drift this arm
+    // exists to remove, one key over — so they are STRIPPED here.
+    //
+    // Which keys are safe to strip is answered by what `readCurrentState`
+    // emits for a PAY_PER_REQUEST GlobalTable, per member, and every one of
+    // those emissions is type-discriminator-gated on
+    // `billingMode === 'PROVISIONED'` further down this file: the top-level
+    // `WriteProvisionedThroughputSettings` emits `{}`, and the per-replica /
+    // per-index / per-replica-index blocks are omitted entirely. So the
+    // PROVISIONED-only set is exactly what `stripProvisionedCapacityKeys`
+    // removes. The on-demand ceilings are deliberately NOT stripped: they go
+    // on the wire under this very mode (`OnDemandThroughput` is attached when
+    // `billingMode !== 'PROVISIONED'`), so what was SENT still describes them.
+    //
+    // No `canonicalizeDesiredProperties` twin is needed, and the reason is
+    // the arm's own: this bag ALREADY records a `BillingMode` differing from
+    // the malformed declared one, so the next deploy's diff ALREADY
+    // classifies an in-place UPDATE (see the paragraph above). Stripping the
+    // capacity keys folds into that same UPDATE rather than manufacturing a
+    // new one, and once the template's mode is corrected the update path
+    // re-sends the capacity settings normally. A twin would instead make cdkd
+    // agree with a malformed template forever.
+    effectiveProperties = stripProvisionedCapacityKeys({
+      ...properties,
+      BillingMode: billingMode,
+    });
+  } else if (billingModeAbsentOnReplay) {
+    // The absent-mode replay sibling: same unsent capacity, same strip, but
+    // the bag keeps whatever `BillingMode` the record had (i.e. none). See
+    // the flag's own comment and issue #1733.
+    effectiveProperties = stripProvisionedCapacityKeys(properties);
+  }
+
+  // Stream specification. GlobalTable cross-region replication requires
+  // streams with NEW_AND_OLD_IMAGES. CDK synth always emits
+  // `StreamSpecification: { StreamViewType: 'NEW_AND_OLD_IMAGES' }`
+  // (verified via real `cdk synth` 2026-05-16); cdkd defensively forces
+  // streams on when the template has more than one replica or any
+  // non-local replica, even if the template was hand-authored without.
+  const hasNonLocalReplica = replicas.some((r) => r['Region'] !== currentRegion);
+  const needsStream = hasNonLocalReplica || replicas.length > 1;
+  if (stream !== undefined) {
+    createParams.StreamSpecification = {
+      StreamEnabled: true,
+      StreamViewType: stream.viewType,
+    } as StreamSpecification;
+    if (stream.substituted) {
+      effectiveProperties = {
+        ...(effectiveProperties ?? properties),
+        StreamSpecification: { StreamViewType: stream.viewType },
+      };
+    }
+  } else if (needsStream) {
+    // cdkd deliberately sends MORE than the template asked for: cross-region
+    // replication requires a stream, so one is enabled even where the
+    // template declares no `StreamSpecification` at all — the "arms that do
+    // NOT log a refusal" case.
+    //
+    // Issue #1723: recorded, paired with the `canonicalizeDesiredProperties`
+    // twin through the one shared predicate, so an unchanged template still
+    // diffs NO_CHANGE. Not for phantom drift — there is none either way, the
+    // drift walk descending only into keys a record has — but because a
+    // record without the stream reads a template that LATER declares the
+    // same `{ StreamViewType: NEW_AND_OLD_IMAGES }` as a change, and
+    // `update()` then asks AWS to enable a stream the table already has.
+    // Only the region-independent half is recorded; see the helper.
+    const impliedStream = replicationImpliedStreamSpecification(properties);
+    if (impliedStream) {
+      effectiveProperties = {
+        ...(effectiveProperties ?? properties),
+        [STREAM_SPECIFICATION_KEY]: impliedStream,
+      };
+    }
+    this.logger.info(
+      log.mask(
+        `Auto-enabling streams (NEW_AND_OLD_IMAGES) on ${logicalId} — required for cross-region replication`
+      )
+    );
+    createParams.StreamSpecification = {
+      StreamEnabled: true,
+      StreamViewType: 'NEW_AND_OLD_IMAGES',
+    } as StreamSpecification;
+  }
+
+  // GSIs: the CFn GlobalTable GSI shape models throughput differently
+  // from the SDK's `GlobalSecondaryIndex` (Issue #1387) — translate
+  // rather than cast. Pre-fix a PROVISIONED GlobalTable with a GSI
+  // failed `CreateTable` outright (AWS requires per-GSI
+  // `ProvisionedThroughput`) and per-GSI on-demand limits were dropped.
+  // Called UNCONDITIONALLY (it returns [] for an absent value): a truthiness
+  // gate here would let `null` / `''` / `0` skip the helper's non-array guard
+  // and deploy a zero-GSI table — the very case that guard exists for.
+  // `create()` has no wrapping catch around this point, so the helper's plain
+  // Error is converted to a ProvisioningError here rather than escaping
+  // untyped into the deploy engine's retry loop.
+  let sdkIndexes: GlobalSecondaryIndex[];
+  let indexesOmitted = false;
+  try {
+    // The trailing `onUnusableIndexes` hook is the GSI guard's replay
+    // downgrade (issue #1544): on a reverse-replacement replay a non-array
+    // `GlobalSecondaryIndexes` recorded in state warns and the block is
+    // OMITTED (zero indexes) instead of stranding the rollback; on a
+    // template-path create the hook is `undefined` and the refusal stands.
+    //
+    // This arm DROPS the key from the effective bag (issue #1724), which is
+    // the replay-CREATE+SKIP answer `.claude/rules/providers.md` prescribes:
+    // the helper returns the well-defined EMPTY list, so `CreateTable` goes
+    // out with NO indexes and nothing was applied — there is no value to
+    // vouch for. It is deliberately NOT the SUBSTITUTE shape its two
+    // siblings above take: those APPLY a default (a stream really is
+    // created, the table really is PAY_PER_REQUEST), so what they record is
+    // what they sent, whereas recording the malformed blob here would claim
+    // indexes AWS does not hold — a record `readCurrentState` can never
+    // match, which the NEXT update then reads as its previous side (the
+    // #1552 class). Which arm you are on is a property of the GUARD, not of
+    // the path: ask whether the call went out.
+    const onUnusableCreateIndexes = replayWarn(log, context).onUnusable;
+    sdkIndexes = toSdkGlobalSecondaryIndexes(
+      properties,
+      currentRegion,
+      billingMode,
+      'min',
+      diagnostics,
+      onUnusableCreateIndexes &&
+        ((message) => {
+          indexesOmitted = true;
+          onUnusableCreateIndexes(
+            `${message} Omitting the malformed block, so this create carries NO ` +
+              `indexes; the same value is REFUSED on a template-path create`
+          );
+        }),
+      maskSecrets
+    );
+  } catch (error) {
+    // A cdkd-authored refusal: masked, never stamped (`wrapMaskedAwsError` is
+    // for relayed AWS text only).
+    throw new ProvisioningError(
+      log.mask(describeAwsFailure(error).detail),
+      resourceType,
+      logicalId,
+      undefined,
+      error instanceof Error ? error : undefined
+    );
+  }
+  // What the post-`CreateTable` wiring reads the replicas from. It differs
+  // from `properties` only on the omit arm below, and it is ONE value so the
+  // three consumers of a replica's index block — the pre-flight scan,
+  // `addReplica`, and the autoscaling registration — cannot disagree about
+  // whether that block still exists.
+  let wiringProperties: Record<string, unknown> = properties;
+  if (indexesOmitted) {
+    // Composed onto whatever the earlier arms recorded (`?? properties`) —
+    // a single state record can carry more than one malformed value, and
+    // this is the LAST of the three arms.
+    //
+    // The top-level key is dropped, matching what was actually skipped.
+    effectiveProperties = { ...(effectiveProperties ?? properties) };
+    delete effectiveProperties['GlobalSecondaryIndexes'];
+    // ...and EVERY replica's index block, local and cross-region alike
+    // (issue #1741, second instance). Each one names indexes of THIS table,
+    // and this create builds none, so none of them can be applied:
+    //
+    //  - the LOCAL block is only a CAPACITY SOURCE that
+    //    `toSdkGlobalSecondaryIndexes` reads through `localByName`, and that
+    //    call returned the EMPTY list;
+    //  - a CROSS-REGION block has its own send path (`addReplica`, after
+    //    `CreateTable`), but it is an OVERRIDE of an index the replica
+    //    inherits from the source table, and there is no such index. Before
+    //    this it was kept, sent AND recorded. Measured live on an on-demand
+    //    read ceiling: AWS accepted the replica-add and the re-created
+    //    replica held no override, so the record claimed a value AWS never
+    //    applied. Live coverage: the opt-in cross-region arm of
+    //    `tests/integration/rollback-replay-effective-props`.
+    //
+    // So the omit prunes everything downstream that referenced the indexes —
+    // the same shape as the `AttributeDefinitions` prune below — on the WIRE
+    // (`wiringProperties`) and in the RECORD alike. The RECORD half is the
+    // one with a user-visible consequence: `readCurrentState` attaches a
+    // replica's index block only when the live table has indexes, so on a
+    // zero-index table a retained block is a never-matchable record, which
+    // the next update reads as its previous side (the #1724 class). The WIRE
+    // half keeps the two in agreement — the record describes what was sent —
+    // and stops a request naming an index that does not exist.
+    //
+    // The block is withdrawn from each bag SEPARATELY: the record composes
+    // onto the earlier arms' answer (the billing strip may already have
+    // rewritten `Replicas`), while the wire reads the replay's own bag.
+    const recorded = withdrawReplicaIndexBlocks(effectiveProperties['Replicas']);
+    if (recorded.changed) effectiveProperties['Replicas'] = recorded.replicas;
+    const wired = withdrawReplicaIndexBlocks(properties['Replicas']);
+    if (wired.changed) {
+      wiringProperties = { ...properties, Replicas: wired.replicas };
+      // Announced from HERE rather than folded into the omit warning above:
+      // that one fires from the GSI guard, which never reads a replica's
+      // block, and a withdrawn cross-region override is a separate loss the
+      // user would otherwise have no way to see. The local block needs no
+      // line of its own — it only ever fed the translation that warning
+      // already reports as empty.
+      const crossRegion = wired.withdrawnRegions.filter((region) => region !== currentRegion);
+      if (crossRegion.length > 0) {
+        warn(
+          `DynamoDB GlobalTable ${logicalId}: omitting the GlobalSecondaryIndexes ` +
+            `overrides of replica(s) ${crossRegion.join(', ')}: they name indexes this ` +
+            `create does not build, so there is nothing for them to apply to`
+        );
+      }
+    }
+    // ...and PRUNE `AttributeDefinitions` down to the attributes this call
+    // still keys on (issue #1741). DynamoDB requires the definitions to be
+    // EXACTLY the attributes referenced by `KeySchema` and by the indexes
+    // being created, so omitting the indexes while sending their key
+    // attributes leaves an orphan and AWS rejects the WHOLE call:
+    //
+    //   ValidationException: One or more parameter values were invalid: Some
+    //   AttributeDefinitions are not used. AttributeDefinitions: [pk, gsipk],
+    //   KeySchema: [pk]
+    //
+    // That is the ordinary shape — an index keyed on its own attribute — so
+    // before this the downgrade FAILED on exactly the population it exists
+    // for: a reverse-replacement rollback of a table whose state record an
+    // older binary wrote badly did not re-create the table at all, and the
+    // refusal it replaced at least failed before touching AWS.
+    //
+    // LSI key attributes MUST survive: `LocalSecondaryIndexes` is create-only
+    // and is NOT omitted by this arm (it is sent from `properties` a few
+    // lines below), so a naive "keep only the table KeySchema" would break a
+    // table with an LSI — which is why the scope is passed explicitly rather
+    // than defaulted.
+    const keptKeyAttributes = collectDesiredKeyAttributeNames(properties, {
+      indexListKeys: ['LocalSecondaryIndexes'],
+    });
+    // Fail OPEN on an unreadable key schema OR a non-array definitions bag.
+    // An empty set means no key schema resolved to a name at all (an
+    // intrinsic-valued `KeySchema`, a malformed block), and pruning against
+    // it would strip EVERY definition and turn a template defect into a
+    // different, more confusing AWS error. Leaving the definitions alone is
+    // the pre-fix behavior, and AWS still rejects the genuinely-bad call
+    // loudly.
+    //
+    // The `Array.isArray` half is not defensive padding: `attributeDefinitions`
+    // is a bare cast guarded only by a truthiness test above, so a state
+    // record carrying `{}` / a string / an unresolved intrinsic reaches here
+    // — and this is the REPLAY path, where a malformed record IS the premise.
+    // `.filter` on a non-array throws a raw `TypeError` outside any `try`,
+    // which would escape untyped into the deploy engine instead of the
+    // `ValidationException` AWS returns today.
+    if (keptKeyAttributes.size > 0 && Array.isArray(attributeDefinitions)) {
+      const prunedAttributeDefinitions = attributeDefinitions.filter((definition) => {
+        const name = asRecord(definition)?.['AttributeName'];
+        // An UNPARSEABLE entry is KEPT, not pruned. Only a definition whose
+        // `AttributeName` cdkd can actually read is knowably orphaned;
+        // dropping one it could not parse would be a silent loss decided on
+        // the strength of a value that was never read — the class the
+        // config-shape guards exist to refuse — and it would do so on the
+        // replay path, where malformed records are the premise. Keeping it
+        // reproduces the pre-fix behavior for that entry: AWS rejects the
+        // call loudly and names the field.
+        if (typeof name !== 'string') return true;
+        return keptKeyAttributes.has(name);
+      });
+      if (prunedAttributeDefinitions.length !== attributeDefinitions.length) {
+        createParams.AttributeDefinitions = prunedAttributeDefinitions;
+        // Recorded for the same reason the index key itself is dropped: an
+        // attribute definition that was not SENT is the phantom-drift class
+        // (#1724), so the effective bag has to describe the pruned list.
+        //
+        // NO `canonicalizeDesiredProperties` twin, and the question is asked
+        // here rather than inherited (the `.claude/rules/providers.md` rule
+        // is to re-ask it at every recording site). The twin exists because a
+        // narrowed record makes the next diff read the difference as a
+        // user-made ADD, and for a CREATE-ONLY property that classifies as a
+        // REPLACEMENT. Neither holds: `AWS::DynamoDB::GlobalTable` has no
+        // `ReplacementRulesRegistry` entry and its schema's
+        // `createOnlyProperties` is `TableName` alone, so the un-canonicalized
+        // diff derives an IN-PLACE update — and that update genuinely
+        // converges, because `update()` re-adds the definitions a restored
+        // index needs. Canonicalizing instead would fold the template side
+        // onto the pruned list and leave the re-created table permanently
+        // missing the indexes the record was malformed about, which is the
+        // opposite of the recovery this arm exists to enable.
+        // A distinct array from the one on `createParams`, so a later mutation
+        // of either cannot reach the other (the rollback executor spreads the
+        // effective bag shallowly). Scoped to the PRUNED path deliberately:
+        // on the untouched path both sides still alias the caller's
+        // `properties['AttributeDefinitions']`, exactly as before this change.
+        effectiveProperties['AttributeDefinitions'] = [...prunedAttributeDefinitions];
+      }
+    }
+  }
+  if (sdkIndexes.length > 0) {
+    createParams.GlobalSecondaryIndexes = sdkIndexes;
+  }
+  if (properties['LocalSecondaryIndexes']) {
+    createParams.LocalSecondaryIndexes = properties[
+      'LocalSecondaryIndexes'
+    ] as LocalSecondaryIndex[];
+  }
+  // go-to-k/cdkd#2762: vector indexes ride `CreateTable` (member names shared
+  // with CFn, `Dimensions` on the Integer grammar). Every replica added below
+  // inherits them (measured, us-east-1 + us-east-2, 2026-11-01).
+  const createVectorIndexes = vectorIndexesForCreate(properties['VectorIndexes']);
+  if (createVectorIndexes !== undefined) createParams.VectorIndexes = createVectorIndexes;
+  // go-to-k/cdkd#2762: the table's warm throughput rides `CreateTable` too, on
+  // either billing mode. An unusable block is reported below and not sent.
+  const warmCoercion = coerceWarmThroughput(properties['WarmThroughput']);
+  if (warmCoercion.spec) createParams.WarmThroughput = warmCoercion.spec;
+  const warmDiagnostic = warmThroughputDiagnostic(
+    properties['WarmThroughput'],
+    warmCoercion,
+    undefined
+  );
+  if (warmDiagnostic) diagnostics.push(warmDiagnostic);
+  // go-to-k/cdkd#5489: the settings replication mode rides `CreateTable`, as
+  // CloudFormation sends it; a mode on a table with more than one replica is
+  // refused below (`replicaSettingsRefusal`) before anything is created.
+  const createMode = readReplicationMode(properties);
+  if (createMode.kind === 'usable') {
+    createParams.GlobalTableSettingsReplicationMode =
+      createMode.mode as GlobalTableSettingsReplicationMode;
+  }
+
+  // SSE: GlobalTable's CFn shape is { SSEEnabled, SSEType } with NO
+  // top-level KMSMasterKeyId — the key is per-replica, so the LOCAL table's
+  // comes from its own `Replicas[?Region==<deploy region>]` entry
+  // (go-to-k/cdkd#5355; before it, a CMK table was created under the AWS
+  // managed key).
+  // An `SSEEnabled` that is not a boolean was refused by `createPreflight`
+  // (a replay warned there and takes the fallback below).
+  // go-to-k/cdkd#5365: the per-replica settings blocks were refused by
+  // `createPreflight`; the region half is a replica `ResourcePolicy` on a
+  // create with a cross-region replica. A replay of a state record (which the
+  // user cannot edit) tries the policy anyway.
+  const replicaPolicyRefusal = replicaPolicyOnCreateRefusal(properties, undefined, currentRegion);
+  if (replicaPolicyRefusal !== undefined && !replayWarn(log, context).onUnusable) {
+    throw wrapReplicaSettingsError(log.mask, logicalId, resourceType, replicaPolicyRefusal);
+  }
+  if (properties['SSESpecification']) {
+    createParams.SSESpecification = toSdkTableSseSpecification(
+      properties['SSESpecification'],
+      readReplicaKmsMasterKeyId(localReplicaEntry(properties, currentRegion))
+    );
+  }
+
+  // DeletionProtectionEnabled is per-replica in the CFn schema for
+  // `AWS::DynamoDB::GlobalTable` (just like Tags). CDK 2.x's
+  // `deletionProtection: true` synthesizes to
+  // `Replicas[?Region==<deploy region>].DeletionProtectionEnabled`.
+  // Extract via the shared module-level helper.
+  const dpeResolved = extractLocalDeletionProtection(properties, currentRegion);
+  if (dpeResolved !== undefined) {
+    createParams.DeletionProtectionEnabled = dpeResolved;
+  }
+  // Per-replica in the CFn schema too (`Replicas[].TableClass`, where CDK's
+  // `tableClass` renders) — go-to-k/cdkd#5355.
+  const localTableClass = extractLocalTableClass(properties, currentRegion);
+  if (localTableClass !== undefined) {
+    createParams.TableClass = localTableClass;
+  }
+
+  // Table-level on-demand ceilings. CDK's `Billing.onDemand({ maxRead…,
+  // maxWrite… })` splits the pair across two CFn locations — the write half
+  // at top-level `WriteOnDemandThroughputSettings`, the read half on the
+  // LOCAL replica's `ReadOnDemandThroughputSettings` — and only the write
+  // half was ever wired, so a user who capped read request units got a table
+  // with NO read ceiling and a success report (issue #1436). Both halves go
+  // into the SAME `CreateTable` member.
+  const createCeilings = collectTableOnDemandCeilings(
+    properties,
+    currentRegion,
+    diagnostics,
+    maskSecrets
+  );
+  const createOnDemand: OnDemandThroughput = {
+    ...(createCeilings.read.value !== undefined && {
+      MaxReadRequestUnits: createCeilings.read.value,
+    }),
+    ...(createCeilings.write.value !== undefined && {
+      MaxWriteRequestUnits: createCeilings.write.value,
+    }),
+  };
+  if (billingMode !== 'PROVISIONED' && Object.keys(createOnDemand).length > 0) {
+    createParams.OnDemandThroughput = createOnDemand;
+  }
+
+  // Tags are per-replica in the CFn `AWS::DynamoDB::GlobalTable`
+  // schema (there is NO top-level `Properties.Tags` field — CDK's
+  // `cdk.Tags.of(tableV2).add(...)` puts them in
+  // `Replicas[?Region==<deploy region>].Tags`). For the LOCAL replica
+  // we apply them via `CreateTable`'s top-level `Tags` field (avoids
+  // a separate `TagResource` round-trip). Cross-region replicas'
+  // Tags are propagated AFTER the replicas flip ACTIVE — see the
+  // `applyCrossRegionReplicaTagsDiff` loop further down (Issue #441).
+  const localReplicaForTags = replicas.find((r) => r['Region'] === currentRegion);
+  const localReplicaTags =
+    localReplicaForTags !== undefined ? desiredReplicaTags.get(localReplicaForTags) : undefined;
+  if (localReplicaTags && localReplicaTags.length > 0) {
+    createParams.Tags = localReplicaTags.map((t): Tag => ({ Key: t.Key, Value: t.Value }));
+  }
+
+  // Pre-flight the CROSS-REGION replica blocks through the same translators
+  // the post-`CreateTable` wiring will use, discarding the result and
+  // keeping only the diagnostics. Issue #1428's third rejected design
+  // surfaced its complaint from inside that wiring, which meant a
+  // statically-detectable garbage value created a real table first — and
+  // under `DeletionProtectionEnabled: true` the compensating delete fails,
+  // orphaning a billing table with no state record. Reporting is cheap and
+  // pure, so it happens BEFORE the first mutating call instead.
+  //
+  // Both this scan and the replica-add loop below read `wiringReplicas`, so
+  // a block the omit arm withdrew is neither reported nor sent.
+  const wiringReplicas =
+    (wiringProperties['Replicas'] as Array<Record<string, unknown>> | undefined) ?? [];
+  for (const replica of wiringReplicas) {
+    const replicaRegion = replica['Region'] as string | undefined;
+    if (!replicaRegion || replicaRegion === currentRegion) continue;
+    toSdkReplicaGlobalSecondaryIndexes(
+      replica['GlobalSecondaryIndexes'],
+      billingMode,
+      diagnostics,
+      maskSecrets
+    );
+    toSdkReplicaThroughputOverrides(replica, billingMode, diagnostics, {}, maskSecrets);
+  }
+  this.reportThroughputDiagnostics(diagnostics, logicalId, tableName, maskSecrets);
+  return {
+    currentRegion,
+    replicas,
+    createParams,
+    effectiveProperties,
+    wiringProperties,
+    wiringReplicas,
+    createVectorIndexes,
+  };
+}

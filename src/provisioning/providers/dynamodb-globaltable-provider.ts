@@ -14,6 +14,7 @@ import type {
   ResourceImportInput,
   ResourceImportResult,
   CreateContext,
+  RefuseCreateAfterReadsContext,
   UpdateContext,
 } from '../../types/resource.js';
 import type { CredentialConfig } from '../../utils/ambient-client-defaults.js';
@@ -32,7 +33,7 @@ import {
   kmsClientFor,
   kmsKeyManager,
 } from './dynamodb-globaltable/clients.js';
-import { create } from './dynamodb-globaltable/create.js';
+import { create, refuseCreateAfterReads } from './dynamodb-globaltable/create.js';
 import { createPreflight } from './dynamodb-globaltable/create-preflight.js';
 import {
   rollBackCreatedVectorTable,
@@ -396,6 +397,16 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     context?: CreateContext
   ): void {
     createPreflight.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s refusals once the region is read, before a replacement's delete (go-to-k/cdkd#7632). */
+  refuseCreateAfterReads(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void> {
+    return refuseCreateAfterReads.call(this, logicalId, resourceType, properties, context);
   }
 
   create(

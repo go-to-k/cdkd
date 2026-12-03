@@ -1,4 +1,8 @@
-import { refuseCreateBeforeDelete } from '../../../provisioning/refuse-create.js';
+import {
+  refuseCreateAfterReadsBeforeDelete,
+  refuseCreateBeforeDelete,
+  replacedCopy,
+} from '../../../provisioning/refuse-create.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
@@ -289,6 +293,20 @@ export async function recreateOldResource(
           oldType,
           replayCreateProps(),
           replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId)
+        )
+      )
+    );
+    // go-to-k/cdkd#7632: and its refusals made after an AWS read, in the same
+    // scopes; the new resource it deletes next is this stack's own copy.
+    await inOriginalPrefix(() =>
+      withCurrentResourceSecrets(secrets, () =>
+        refuseCreateAfterReadsBeforeDelete(
+          createProvider,
+          op.logicalId,
+          oldType,
+          replayCreateProps(),
+          replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId),
+          replacedCopy(current, current.resourceType === oldType)
         )
       )
     );

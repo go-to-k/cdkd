@@ -1492,6 +1492,7 @@
       "integs": [
         "alb",
         "codebuild-project",
+        "iam-recreate-reattach",
         "recreate-mixed-direction",
         "recreate-via-sdk-provider",
         "sdk-to-cc-autoroute"

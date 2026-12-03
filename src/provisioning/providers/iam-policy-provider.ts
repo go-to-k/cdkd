@@ -12,6 +12,7 @@ import type { MaskedLogSinks, MaskerFn } from '../masked-retry-logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type {
   CreateContext,
+  RefuseCreateAfterReadsContext,
   UpdateContext,
   ResourceProvider,
   ResourceCreateResult,
@@ -23,7 +24,12 @@ import type {
   ReadCurrentStateContext,
 } from '../../types/resource.js';
 import type { AttachedPrincipals } from './iam-policy/shared.js';
-import { create, createPreflight, detachPartialPolicy } from './iam-policy/create.js';
+import {
+  create,
+  createPreflight,
+  detachPartialPolicy,
+  refuseCreateAfterReads,
+} from './iam-policy/create.js';
 import { update } from './iam-policy/update.js';
 import { deleteImpl } from './iam-policy/delete.js';
 import { readCurrentState, decodePolicyDocument, importImpl } from './iam-policy/read-state.js';
@@ -104,6 +110,16 @@ export class IAMPolicyProvider implements ResourceProvider {
     context?: CreateContext
   ): ReturnType<typeof createPreflight> {
     return createPreflight.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** `create()`'s read-then-refuse checks, before a replacement's delete (go-to-k/cdkd#7632). */
+  refuseCreateAfterReads(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void> {
+    return refuseCreateAfterReads.call(this, logicalId, resourceType, properties, context);
   }
 
   /**

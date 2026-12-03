@@ -165,6 +165,52 @@ describe('reversing a delete-first replacement (go-to-k/cdkd#4690)', () => {
     expect([...m.live]).toEqual(['listener-new']);
   });
 
+  // go-to-k/cdkd#7632: a re-create refused after an AWS read
+  // (`refuseCreateAfterReads`) is awaited before the new resource is deleted.
+  it("awaits the re-create's read-side pre-flight before deleting the new resource", async () => {
+    const m = portModel();
+    const refuseCreateAfterReads = vi.fn(async (..._args: unknown[]) => {
+      await Promise.resolve();
+      m.calls.push('refuseCreateAfterReads');
+      throw new Error('another owner holds the name the old record names');
+    });
+    (m.provider as Record<string, unknown>)['refuseCreateAfterReads'] = refuseCreateAfterReads;
+    const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+    const result = await replayRollback([op(true)], state, 'S', m.ctx);
+    expect(m.calls).toEqual(['refuseCreateAfterReads']);
+    // The replay's context, plus the new copy the reversal deletes next.
+    expect(refuseCreateAfterReads.mock.calls[0]![3]).toMatchObject({
+      replayingState: true,
+      replacedPhysicalId: 'listener-new',
+      replacedProperties: PROPS,
+    });
+    expect(result.failures).toBe(1);
+    expect(state['Listener']!.physicalId).toBe('listener-new');
+    expect([...m.live]).toEqual(['listener-new']);
+  });
+
+  it('deletes the new resource once the read-side pre-flight passes, in the create scope', async () => {
+    const m = portModel();
+    const scopes: unknown[] = [];
+    (m.provider as Record<string, unknown>)['refuseCreateAfterReads'] = vi.fn(async () => {
+      await Promise.resolve();
+      m.calls.push('refuseCreateAfterReads');
+      scopes.push(getCurrentResourceSecrets());
+    });
+    const create = m.provider.create.getMockImplementation()!;
+    m.provider.create.mockImplementation(async () => {
+      scopes.push(getCurrentResourceSecrets());
+      return create();
+    });
+    const state: Record<string, ResourceState> = { Listener: rec('listener-new', { provisionedBy: 'sdk' }) };
+    const result = await replayRollback([op(true)], state, 'S', m.ctx);
+    expect(m.calls).toEqual(['refuseCreateAfterReads', 'delete listener-new', 'create']);
+    expect(result.failures).toBe(0);
+    expect(scopes).toHaveLength(2);
+    expect(scopes[0]).toBeDefined();
+    expect(scopes[0]).toBe(scopes[1]);
+  });
+
   it('deletes the new resource and re-creates the old one when the pre-flight accepts it', async () => {
     const m = portModel();
     // The pre-flight runs in the create's own secret scope (its masking).

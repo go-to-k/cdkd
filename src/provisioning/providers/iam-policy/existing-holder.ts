@@ -15,6 +15,7 @@ import {
 import { isAccessDeniedError } from '../../name-lookup.js';
 import { policyContentKey } from '../../policy-document-content.js';
 import { stackRecordHoldingKey } from '../../foreign-create-holder.js';
+import type { JournaledWrite } from '../../../deployment/stack-records-scope.js';
 import { PRINCIPAL_READ_CONCURRENCY } from './principal-identity.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
@@ -55,7 +56,10 @@ const STANDALONE_TYPE = {
  * - this logical id's own record: the old policy of its own create-first
  *   replacement (or, on a rollback replay, the forward deploy's copy);
  * - on a rollback replay (`replayingState`), also the replayed journal's
- *   writes. Any other holder refuses there too.
+ *   writes. Any other holder refuses there too;
+ * - the copy a destroy-then-create replacement is about to delete
+ *   (`replaced`, go-to-k/cdkd#7632): the check runs before that delete
+ *   through `refuseCreateAfterReads`, while the old copy still holds its name.
  *
  * A read refused with 403 warns and creates, as before this check (the
  * deploying role may lack `iam:Get*Policy`); any other read failure is thrown
@@ -72,6 +76,8 @@ export async function assertNoForeignInlinePolicy(args: {
   principals: readonly InlinePolicyPrincipal[];
   replayingState: boolean;
   log: MaskedLogSinks;
+  /** The copy a replacement deletes after this check (go-to-k/cdkd#7632). */
+  replaced?: JournaledWrite | undefined;
 }): Promise<void> {
   const { logicalId, policyName, log } = args;
   const v = log.value;
@@ -111,6 +117,13 @@ export async function assertNoForeignInlinePolicy(args: {
     if (sibling !== undefined) {
       log.debug(
         `IAM policy ${logicalId}: this stack's ${sibling} already writes inline policy ` +
+          `${v(policyName)} on ${kind} ${v(name)}; putting it`
+      );
+      continue;
+    }
+    if (args.replaced !== undefined && writeHoldsName(args.replaced, principal, policyName)) {
+      log.debug(
+        `IAM policy ${logicalId}: the copy this replacement deletes next holds inline policy ` +
           `${v(policyName)} on ${kind} ${v(name)}; putting it`
       );
       continue;
@@ -248,46 +261,55 @@ function strings(value: unknown): string[] {
  * that way), policy names exactly.
  */
 function stackRecordHoldingName(
-  [kind, name]: InlinePolicyPrincipal,
+  principal: InlinePolicyPrincipal,
   policyName: string,
   replayingState: boolean
 ): string | undefined {
+  return stackRecordHoldingKey(replayingState, (write) =>
+    writeHoldsName(write, principal, policyName)
+  );
+}
+
+/** Whether one record or journaled write puts `policyName` on the principal. */
+function writeHoldsName(
+  write: JournaledWrite,
+  [kind, name]: InlinePolicyPrincipal,
+  policyName: string
+): boolean {
   const target = name.toLowerCase();
   const names = (value: unknown): boolean =>
     strings(value).some((entry) => entry.toLowerCase() === target);
-  return stackRecordHoldingKey(replayingState, (write) => {
-    const properties = write.properties ?? {};
-    const physicalId = typeof write.physicalId === 'string' ? write.physicalId : '';
-    if (write.resourceType === 'AWS::IAM::Policy') {
-      // A pre-#1658 record's id is `<name>:<principal>`.
-      const recorded =
-        typeof properties['PolicyName'] === 'string'
-          ? properties['PolicyName']
-          : physicalId.split(':')[0];
-      return recorded === policyName && names(properties[LIST_KEY[kind]]);
-    }
-    if (write.resourceType === PRINCIPAL_TYPE[kind]) {
-      const policies = Array.isArray(properties['Policies']) ? properties['Policies'] : [];
-      return (
-        physicalId.toLowerCase() === target &&
-        policies.some(
-          (policy) =>
-            policy !== null &&
-            typeof policy === 'object' &&
-            (policy as Record<string, unknown>)['PolicyName'] === policyName
-        )
-      );
-    }
-    if (write.resourceType === STANDALONE_TYPE[kind]) {
-      const principal = properties[NAME_KEY[kind]];
-      return (
-        properties['PolicyName'] === policyName &&
-        typeof principal === 'string' &&
-        principal.toLowerCase() === target
-      );
-    }
-    return false;
-  });
+  const properties = write.properties ?? {};
+  const physicalId = typeof write.physicalId === 'string' ? write.physicalId : '';
+  if (write.resourceType === 'AWS::IAM::Policy') {
+    // A pre-#1658 record's id is `<name>:<principal>`.
+    const recorded =
+      typeof properties['PolicyName'] === 'string'
+        ? properties['PolicyName']
+        : physicalId.split(':')[0];
+    return recorded === policyName && names(properties[LIST_KEY[kind]]);
+  }
+  if (write.resourceType === PRINCIPAL_TYPE[kind]) {
+    const policies = Array.isArray(properties['Policies']) ? properties['Policies'] : [];
+    return (
+      physicalId.toLowerCase() === target &&
+      policies.some(
+        (policy) =>
+          policy !== null &&
+          typeof policy === 'object' &&
+          (policy as Record<string, unknown>)['PolicyName'] === policyName
+      )
+    );
+  }
+  if (write.resourceType === STANDALONE_TYPE[kind]) {
+    const principal = properties[NAME_KEY[kind]];
+    return (
+      properties['PolicyName'] === policyName &&
+      typeof principal === 'string' &&
+      principal.toLowerCase() === target
+    );
+  }
+  return false;
 }
 
 /**

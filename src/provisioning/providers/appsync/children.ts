@@ -220,6 +220,43 @@ export async function deleteDataSource(
 
 // ─── AWS::AppSync::Resolver ────────────────────────────────────────
 
+/**
+ * go-to-k/cdkd#7632: `createResolver`'s refusals made after a `*S3Location`
+ * fetch (a later pair's URL, the mapping past it), awaited by a
+ * destroy-then-create replacement before its delete. Its reads are the
+ * create's own `GetObject`s; it sends no write.
+ */
+export async function refuseResolverCreateAfterReads(
+  this: AppSyncProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<void> {
+  const { apiId, typeName, fieldName } = resolverCreatePreflight.call(
+    this,
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
+  try {
+    // A scratch input: the same mapping `createResolver` runs, whose result
+    // is discarded.
+    await this.applyResolverConfig(
+      { apiId, typeName, fieldName },
+      resourceType,
+      logicalId,
+      properties,
+      undefined,
+      false,
+      maskerOrIdentity(context?.maskSecrets)
+    );
+  } catch (error) {
+    throw wrapAppSyncCreateError(this, context, error, 'Resolver', logicalId, resourceType);
+  }
+}
+
 export async function createResolver(
   this: AppSyncProvider,
   logicalId: string,

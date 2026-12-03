@@ -58,8 +58,9 @@ export interface GlobalTableCreatePreflight {
  * region-free refusals that follow it in `create()` (the GSI shape, the
  * `SSEEnabled` read, the per-replica settings blocks) run here too, in order.
  * What needs the region (a cross-region create's replica `ResourcePolicy`,
- * the local replica's GSI capacity) stays in `create()` after that read:
- * a synchronous pre-flight cannot read it (go-to-k/cdkd#7632).
+ * the local replica's GSI capacity) runs after that read, in
+ * `createRequestPlan`: a synchronous pre-flight cannot read it, so a
+ * replacement awaits it through `refuseCreateAfterReads` (go-to-k/cdkd#7632).
  */
 export function createPreflight(
   this: DynamoDBGlobalTableProvider,

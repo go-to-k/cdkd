@@ -15,14 +15,18 @@ import {
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import type {
   CreateContext,
+  RefuseCreateAfterReadsContext,
   UpdateContext,
   ResourceCreateResult,
   ResourceUpdateResult,
   ResourceDeleteResult,
 } from '../../../types/resource.js';
 import { derivedNamePairs } from './shared.js';
-import { userCreatePreflight } from './user-create.js';
-import { userToGroupAdditionPreflight } from './user-to-group-addition.js';
+import { userCreatePreflight, userCreateReadChecks } from './user-create.js';
+import {
+  additionCreateReadChecks,
+  userToGroupAdditionPreflight,
+} from './user-to-group-addition.js';
 
 /**
  * A failure wrap that never quotes AWS's own text (issue #2319). The thrown
@@ -90,6 +94,35 @@ export function refuseCreate(
   if (resourceType === 'AWS::IAM::User') userCreatePreflight(logicalId, resourceType, properties);
   if (resourceType === 'AWS::IAM::UserToGroupAddition') {
     userToGroupAdditionPreflight(logicalId, resourceType, properties);
+  }
+}
+
+/**
+ * go-to-k/cdkd#7632: `create()`'s read-then-refuse checks, awaited by a
+ * destroy-then-create replacement before its delete: a user's in-stack
+ * groups, a membership's group and users, compared. Reads only; a group's
+ * create reads nothing before its first write.
+ */
+export async function refuseCreateAfterReads(
+  this: IAMUserGroupProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: RefuseCreateAfterReadsContext
+): Promise<void> {
+  if (resourceType !== 'AWS::IAM::User' && resourceType !== 'AWS::IAM::UserToGroupAddition') {
+    return;
+  }
+  // The sink `create()` builds, so a relayed failure is masked the same way.
+  const log = withDerivedNameMasks(
+    this.logger,
+    createMaskedLogSinks(this.logger, context?.maskSecrets),
+    derivedNamePairs(resourceType, logicalId, properties)
+  );
+  if (resourceType === 'AWS::IAM::User') {
+    await userCreateReadChecks.call(this, logicalId, resourceType, properties, log);
+  } else {
+    await additionCreateReadChecks.call(this, logicalId, resourceType, properties, log);
   }
 }
 

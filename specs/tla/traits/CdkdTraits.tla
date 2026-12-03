@@ -5,7 +5,8 @@
    still DELETING was surfaced as a failure, leaving the producer in AWS) and
    #7619 / #7627 (a destroy-then-create replacement deleted the old resource,
    then the replacement's create refused the template: nothing should have
-   changed, the old resource was gone).
+   changed, the old resource was gone) and #7632 (the same, for a refusal the
+   create makes after an AWS read).
 
    Cited files (each short citation below resolves to one of these; the
    tla-sync gate in .markgate.yml covers every one):
@@ -41,28 +42,31 @@
                                                                 DestroyDelBudget
      replace  a destroy-then-create replacement of P.  Every arm runs the
               same order: the replacement create's pre-flight
-              (refuseCreateBeforeDelete, refuse-create.ts:13, in the create's
-              resolved-secret scope), the delete of
-              the copy the record holds, the create.  Arm (per run):
-              deploy  delete-first.ts (pre :132, delete :158, create :301),
-                      the update-not-supported fallback
-                      (update-in-place/replace-fallback.ts pre :378,
-                      delete :416, create :566) and
+              (refuseCreateBeforeDelete, refuse-create.ts:17, in the create's
+              resolved-secret scope), its read-side pre-flight
+              (refuseCreateAfterReadsBeforeDelete, refuse-create.ts:53,
+              awaited in the same scope), the delete of the copy the record
+              holds, the create.  Arm (per run):
+              deploy  delete-first.ts (pre :136, preR :141, delete :174,
+                      create :317), the update-not-supported fallback
+                      (update-in-place/replace-fallback.ts pre :382,
+                      preR :387, delete :432, create :582) and
                       `--recreate-via-*` (update-replace/recreate.ts
-                      pre :95, delete :141, create :316): old delete one
-                      call                                  DelFirstOldBudget
+                      pre :99, preR :104, delete :157, create :332): old
+                      delete one call                       DelFirstOldBudget
                       re-create retried                     DelFirstNewBudget
                       the record keeps P until the create records the new
                       copy; then C updated (update-in-place.ts:427) UpdBudget
               rbRev   the rollback's reversal of a delete-first replacement
-                      (replay-reverse-replacement/recreate.ts pre :286,
-                      delete-new-first :295 via deleteWithRollbackRetry
-                      :124, record dropped :142, re-create :165)
+                      (replay-reverse-replacement/recreate.ts pre :290,
+                      preR :303, delete-new-first :313 via
+                      deleteWithRollbackRetry :128, record dropped :146,
+                      re-create :169)
                                                                   RbDelBudget
                       re-create retried                     DelFirstNewBudget
                       The rollback's create-first route deletes the new copy
                       only after its create collided
-                      (replay-reverse-replacement/recreate.ts:315 -> :633),
+                      (replay-reverse-replacement/recreate.ts:333 -> :651),
                       so that create already passed both refusals: not a
                       destroy-then-create arm here.  The arm ends at the
                       re-create, ended = "replace": P3rb does not apply.
@@ -70,6 +74,10 @@
                          rollback arm); FALSE = main before #7624, the
                          `-prefix` witness: the create's refusal fired only
                          inside create(), after the delete.
+              PreFlightReads  TRUE on main (#7632: every arm awaits the
+                         provider's refuseCreateAfterReads before the
+                         delete); FALSE = main before #7632, the
+                         `R-7632-prefix` witness.
 
    AWS traits (per run):
      prop   C's create/update fails transiently while P's principal propagates
@@ -82,11 +90,11 @@
             call, a refusal the provider mirrors in refuseCreate
             (provider.ts contract, go-to-k/cdkd#7619)                 trait 5
      refuseRead  the replacement create refuses only after an AWS read
-            (an identity / holder check: #7632), which a synchronous,
-            call-free refuseCreate cannot mirror; the same shape stands for
-            a call-free refusal of a provider that has no refuseCreate yet
-            (#7627's open batches).  Enabled by RefuseRead only: an OPEN
-            window on main (config R-7632), not a CI config.      trait 6
+            (an identity / holder check, a region-decided shape: #7632),
+            which a synchronous, call-free refuseCreate cannot mirror; the
+            read-side pre-flight (PreFlightReads) mirrors it, treating the
+            copy about to be deleted as the stack's own.  Enabled by
+            RefuseRead (configs R-7632, R-7632-prefix).           trait 6
      conf   a delete is refused while a SIBLING's delete of the same type is
             in flight (Bound ticks from the run's start), with an error no
             engine retry classifier matches (#7653: AgentCore Evaluator's
@@ -102,8 +110,8 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
-          DelFirstOldBudget, DelFirstNewBudget, PreFlight, RefuseRead,
-          RetryConflict, ConflictBudget
+          DelFirstOldBudget, DelFirstNewBudget, PreFlight, PreFlightReads,
+          RefuseRead, RetryConflict, ConflictBudget
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -165,9 +173,12 @@ AwsOutcome(o) ==
 
 \* "refused": the replacement create's own refusal, raised before its first
 \* write (trait 5 before any call, trait 6 after a read), so it precedes the
-\* name hold.  The pre-flight op refuses trait 5 only.
+\* name hold.  The pre-flight op refuses trait 5 only; the read-side
+\* pre-flight op ("preR") trait 6, whose reads still see the old copy, which
+\* it counts as the stack's own (so the old copy never refuses it).
 Outcome(o) ==
   IF o.k = "pre" THEN IF refuse THEN "refused" ELSE "ok"
+  ELSE IF o.k = "preR" THEN IF refuseRead THEN "refused" ELSE "ok"
   ELSE IF o.k = "cr" /\ phase = "replace" /\ (refuse \/ refuseRead) THEN "refused"
   ELSE IF o.k \in {"del", "delOld"} /\ Exists(o.r) /\ cw > 0 THEN "conflict"  \* trait 7
   ELSE AwsOutcome(o)
@@ -203,7 +214,7 @@ Apply(o) ==
          /\ st' = IF o.k = "del" \/ (o.k = "delOld" /\ arm = "rbRev")
                    THEN [st EXCEPT ![r] = FALSE] ELSE st
          /\ UNCHANGED created
-    [] o.k \in {"upd", "pre"} -> UNCHANGED <<aws, tm, pc, st, created>>
+    [] o.k \in {"upd", "pre", "preR"} -> UNCHANGED <<aws, tm, pc, st, created>>
 
 Rev(s) == [i \in 1..Len(s) |-> s[Len(s) - i + 1]]
 DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
@@ -212,6 +223,7 @@ DelOps(s) == [i \in 1..Len(s) |-> Op("del", s[i])]
 \* re-create: the rollback's other ops do not touch P.
 ReplaceOps ==
   (IF PreFlight THEN << Op("pre","P") >> ELSE << >>)
+  \o (IF PreFlightReads THEN << Op("preR","P") >> ELSE << >>)
   \o << Op("delOld","P"), Op("cr","P") >>
   \o (IF arm = "deploy" THEN << Op("upd","C") >> ELSE << >>)
 
@@ -296,8 +308,8 @@ P3destroy == (phase = "done" /\ ended = "destroy"
               /\ \A h \in hardFails : h.ph # "destroy")
                => \A r \in Res : ~Exists(r)
 \* A refused replacement changed nothing: the copy the record held is still in
-\* AWS and still recorded (go-to-k/cdkd#7619 / #7627; #7632 is the window
-\* RefuseRead opens).  A create that fails for an AWS reason after the delete
+\* AWS and still recorded (go-to-k/cdkd#7619 / #7627; #7632 for a refusal
+\* after a read, which PreFlightReads closes).  A create that fails for an AWS reason after the delete
 \* (a name hold past its budget) is the accepted risk of destroy-then-create,
 \* not a refusal.
 RefusedReplacementKeepsOld ==

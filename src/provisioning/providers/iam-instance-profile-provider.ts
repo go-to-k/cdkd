@@ -44,6 +44,7 @@ import { compareProfileRoleWrites, planProfileRoleChanges } from './iam-instance
 import { readPrincipalLists } from '../iam-policy-targets.js';
 import type {
   CreateContext,
+  RefuseCreateAfterReadsContext,
   UpdateContext,
   ResourceProvider,
   ResourceCreateResult,
@@ -183,15 +184,24 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
   /**
    * Create an IAM instance profile
    */
-  async create(
+  /** `create()`'s role compare, before a replacement's delete (go-to-k/cdkd#7632); reads only. */
+  async refuseCreateAfterReads(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    context?: CreateContext
-  ): Promise<ResourceCreateResult> {
-    // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
-    // shape), and every bag-derived value masked RAW as well. Absent context
-    // means identity.
+    context?: RefuseCreateAfterReadsContext
+  ): Promise<void> {
+    const { instanceProfileName, log } = this.createSinks(logicalId, properties, context);
+    const roles = this.createPreflight(logicalId, resourceType, properties, context);
+    await this.compareCreateRoles(logicalId, resourceType, instanceProfileName, roles, log);
+  }
+
+  /** The profile name `create()` sends, and its masked sinks (issue #2177: one per operation). */
+  private createSinks(
+    logicalId: string,
+    properties: Record<string, unknown>,
+    context: CreateContext | undefined
+  ): { instanceProfileName: string; log: MaskedLogSinks } {
     const instanceProfileName = generateResourceNameWithFallback(
       properties['InstanceProfileName'] as string | undefined,
       logicalId,
@@ -205,12 +215,17 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
       createMaskedLogSinks(this.logger, context?.maskSecrets),
       [[properties['InstanceProfileName'], instanceProfileName]]
     );
-    const { value: v } = log;
-    log.debug(`Creating IAM instance profile ${logicalId}`);
-    const path = (properties['Path'] as string | undefined) || '/';
-    const roles = this.createPreflight(logicalId, resourceType, properties, context);
-    // go-to-k/cdkd#6722: each in-stack role is compared before the profile
-    // is created; another holder of a role's name refuses with nothing created.
+    return { instanceProfileName, log };
+  }
+
+  /** go-to-k/cdkd#6722: each in-stack role compared; another holder refuses, nothing created. */
+  private async compareCreateRoles(
+    logicalId: string,
+    resourceType: string,
+    instanceProfileName: string,
+    roles: string[] | undefined,
+    log: MaskedLogSinks
+  ): Promise<void> {
     try {
       await compareProfileRoleWrites({
         client: this.iamClient,
@@ -236,6 +251,20 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
           )
       );
     }
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { instanceProfileName, log } = this.createSinks(logicalId, properties, context);
+    const { value: v } = log;
+    log.debug(`Creating IAM instance profile ${logicalId}`);
+    const path = (properties['Path'] as string | undefined) || '/';
+    const roles = this.createPreflight(logicalId, resourceType, properties, context);
+    await this.compareCreateRoles(logicalId, resourceType, instanceProfileName, roles, log);
 
     // go-to-k/cdkd#4583: set once CreateInstanceProfile returns, or a replay adopts
     // its own profile (#5660); cleared when the partial-create cleanup deleted the
@@ -289,17 +318,12 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
         log.debug(`Created IAM instance profile: ${v(instanceProfileName)}`);
       }
 
-      // CreateInstanceProfileCommand has succeeded — AWS has now
-      // committed the InstanceProfile. The subsequent
-      // `AddRoleToInstanceProfileCommand` loop wires role attachments
-      // onto it; if any fail, the instance profile exists on AWS but
-      // cdkd state will NOT (the throw aborts before the success-return).
-      // The next redeploy would then re-try CREATE and AWS would reject
-      // with `EntityAlreadyExists: Instance Profile <X> already exists`.
-      // Wrap the role-attach loop in an inner try/catch that issues
-      // `RemoveRoleFromInstanceProfile` per attached role + then
-      // `DeleteInstanceProfileCommand` before re-throwing the original
-      // error; an adopted profile skips this cleanup (see the catch).
+      // CreateInstanceProfileCommand has succeeded — AWS has committed the
+      // InstanceProfile. If the role-attach loop below fails, the profile
+      // exists on AWS but not in cdkd state, and the next redeploy's CREATE
+      // would answer `EntityAlreadyExists`. So the loop's inner try/catch
+      // removes each attached role, then deletes the profile, before
+      // re-throwing; an adopted profile skips this cleanup (see the catch).
       const attachedRoles: string[] = [];
       // go-to-k/cdkd#5660: `AddRoleToInstanceProfile` is not repeatable (the same
       // role added twice answered `LimitExceeded`, measured on real IAM

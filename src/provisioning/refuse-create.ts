@@ -1,4 +1,8 @@
-import type { CreateContext, ResourceProvider } from '../types/resource.js';
+import type {
+  CreateContext,
+  RefuseCreateAfterReadsContext,
+  ResourceProvider,
+} from '../types/resource.js';
 import { withLogMuted } from '../utils/log-mute.js';
 import { CdkdError } from '../utils/error-handler.js';
 
@@ -33,4 +37,45 @@ export function refuseCreateBeforeDelete(
       'REFUSE_CREATE_ASYNC'
     );
   }
+}
+
+/**
+ * Await the replacement provider's `refuseCreateAfterReads`
+ * (go-to-k/cdkd#7632) before a destroy-then-create path deletes anything: the
+ * refusals `create()` makes after an AWS read (another owner holding a
+ * principal or a name, a region-dependent shape) leave the old resource in
+ * place too. Called right after {@link refuseCreateBeforeDelete}, in the same
+ * scopes. Muted for the awaited chain alone: `create()` repeats the reads and
+ * prints their lines once. `replaced` is the copy the arm deletes next, which
+ * the hook's ownership checks treat as this stack's own. A provider without
+ * the hook is refused by `create()` itself, after the delete.
+ */
+export async function refuseCreateAfterReadsBeforeDelete(
+  provider: Pick<ResourceProvider, 'refuseCreateAfterReads'>,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context: CreateContext | undefined,
+  replaced: { physicalId: string; properties: Record<string, unknown> | undefined }
+): Promise<void> {
+  const refuse = provider.refuseCreateAfterReads;
+  if (refuse === undefined) return;
+  const hookContext: RefuseCreateAfterReadsContext = {
+    ...context,
+    replacedPhysicalId: replaced.physicalId,
+    ...(replaced.properties !== undefined && { replacedProperties: replaced.properties }),
+  };
+  await withLogMuted(() => refuse.call(provider, logicalId, resourceType, properties, hookContext));
+}
+
+/**
+ * The copy a replacement arm deletes next, as {@link refuseCreateAfterReadsBeforeDelete}
+ * takes it: its properties only when it is of the replacement's own type (a
+ * type change leaves nothing the new create's ownership checks could match).
+ */
+export function replacedCopy(
+  record: { physicalId: string; properties?: Record<string, unknown> | undefined },
+  sameType: boolean
+): { physicalId: string; properties: Record<string, unknown> | undefined } {
+  return { physicalId: record.physicalId, properties: sameType ? record.properties : undefined };
 }
