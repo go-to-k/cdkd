@@ -46,6 +46,24 @@ import { awaitDeferredResource } from '../../deferred-readiness.js';
 
 // ─── AWS::EC2::InternetGateway ────────────────────────────────────
 
+/**
+ * `createInternetGateway`'s pre-flight: every check it makes on the bag
+ * before any AWS call. It makes no call, so a destroy-then-create
+ * replacement runs it before deleting the old gateway (`refuseCreate`,
+ * go-to-k/cdkd#7627).
+ */
+export function createInternetGatewayPreflight(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>
+): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags> } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  return {
+    desiredTags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId),
+  };
+}
+
 export async function createInternetGateway(
   this: EC2Provider,
   logicalId: string,
@@ -54,8 +72,7 @@ export async function createInternetGateway(
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating InternetGateway ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { desiredTags } = this.createInternetGatewayPreflight(logicalId, resourceType, properties);
 
   try {
     const createClient = await this.getCreateClient();
@@ -272,6 +289,61 @@ export function parseEipPhysicalId(
   return { publicIp: physicalId };
 }
 
+/**
+ * The error `createEip` throws for a failure it caught: one helper, so its
+ * pre-flight's refusal reads byte-identical to the create's.
+ */
+export function wrapEipCreateError(
+  provider: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  error: unknown,
+  context: CreateContext | undefined
+): ProvisioningError {
+  const cause = error instanceof Error ? error : undefined;
+  return provider.wrapCaughtError(
+    maskerOrIdentity(context?.maskSecrets),
+    error,
+    (text) =>
+      new ProvisioningError(
+        `Failed to create EIP ${logicalId}: ${text}`,
+        resourceType,
+        logicalId,
+        undefined,
+        cause
+      )
+  );
+}
+
+/**
+ * `createEip`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old address
+ * (`refuseCreate`, go-to-k/cdkd#7627). The `Domain` refusal is wrapped as the
+ * create's catch wraps it, since the create read it inside its try.
+ */
+export function createEipPreflight(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; domain: 'vpc' | 'standard' } {
+  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
+  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  try {
+    const domain = requireConfigString(
+      properties['Domain'],
+      'vpc',
+      'AWS::EC2::EIP Domain',
+      replayWarn(this.logger, context)
+    ) as 'vpc' | 'standard';
+    return { desiredTags, domain };
+  } catch (error) {
+    throw wrapEipCreateError(this, logicalId, resourceType, error, context);
+  }
+}
+
 export async function createEip(
   this: EC2Provider,
   logicalId: string,
@@ -280,8 +352,12 @@ export async function createEip(
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating EIP ${logicalId}`);
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  const { desiredTags, domain } = this.createEipPreflight(
+    logicalId,
+    resourceType,
+    properties,
+    context
+  );
 
   let allocationId: string;
   let publicIp: string;
@@ -292,12 +368,7 @@ export async function createEip(
   let allocatedId: string | undefined;
   try {
     const input: AllocateAddressCommandInput = {
-      Domain: requireConfigString(
-        properties['Domain'],
-        'vpc',
-        'AWS::EC2::EIP Domain',
-        replayWarn(this.logger, context)
-      ) as 'vpc' | 'standard',
+      Domain: domain,
       NetworkBorderGroup: properties['NetworkBorderGroup'] as string | undefined,
       PublicIpv4Pool: properties['PublicIpv4Pool'] as string | undefined,
     };
@@ -458,19 +529,7 @@ export async function createEip(
         );
       }
     }
-    const cause = error instanceof Error ? error : undefined;
-    const thrown = this.wrapCaughtError(
-      maskerOrIdentity(context?.maskSecrets),
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to create EIP ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          undefined,
-          cause
-        )
-    );
+    const thrown = wrapEipCreateError(this, logicalId, resourceType, error, context);
     if (createdId !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, createdId);
       // go-to-k/cdkd#4945: terminal. AllocateAddress sends no token, so the
@@ -789,6 +848,8 @@ export async function getEipAttribute(
 
 /** The {@link EC2Provider} methods this module defines. */
 export const igwEipMethods = {
+  createInternetGatewayPreflight,
+  createEipPreflight,
   createInternetGateway,
   updateTagsOnly,
   deleteInternetGateway,

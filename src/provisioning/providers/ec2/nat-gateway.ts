@@ -55,14 +55,22 @@ import type { EC2Provider } from '../ec2-provider.js';
 // rely on the gateway being live; with `--no-wait`, AWS continues
 // provisioning asynchronously after the deploy returns.
 
-export async function createNatGateway(
+/**
+ * `createNatGateway`'s pre-flight: every check it makes on the bag before any
+ * AWS call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old gateway
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createNatGatewayPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating NatGateway ${logicalId}`);
+  properties: Record<string, unknown>
+): {
+  desiredTags: ReturnType<typeof refuseMalformedDesiredTags>;
+  subnetId: string | undefined;
+  zoneAddresses: Exclude<ReturnType<typeof readNatZoneAddresses>, { kind: 'unusable' }>;
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -85,6 +93,22 @@ export async function createNatGateway(
       logicalId
     );
   }
+  return { desiredTags, subnetId, zoneAddresses };
+}
+
+export async function createNatGateway(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating NatGateway ${logicalId}`);
+  const { desiredTags, subnetId, zoneAddresses } = this.createNatGatewayPreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   // Issue #2039: same duplicate-create window as `RunInstances`, and a
   // duplicate NAT gateway is the second most expensive orphan on the list.
@@ -744,6 +768,7 @@ export async function deleteNatGateway(
 
 /** The {@link EC2Provider} methods this module defines. */
 export const natGatewayMethods = {
+  createNatGatewayPreflight,
   createNatGateway,
   updateNatGateway,
   planNatGatewayZoneAddresses,

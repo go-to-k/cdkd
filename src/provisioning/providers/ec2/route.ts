@@ -36,14 +36,17 @@ import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace
 
 // ─── AWS::EC2::RouteTable ─────────────────────────────────────────
 
-export async function createRouteTable(
+/**
+ * `createRouteTable`'s pre-flight: every check it makes on the bag before any
+ * AWS call. It makes no call, so a destroy-then-create replacement runs it
+ * before deleting the old table (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createRouteTablePreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating RouteTable ${logicalId}`);
+  properties: Record<string, unknown>
+): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; vpcId: string } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -55,6 +58,22 @@ export async function createRouteTable(
       logicalId
     );
   }
+  return { desiredTags, vpcId };
+}
+
+export async function createRouteTable(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating RouteTable ${logicalId}`);
+  const { desiredTags, vpcId } = this.createRouteTablePreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   // Issue #2039: a replayed create would leave an unstated route table
   // behind. Same release rule as the NAT gateway above.
@@ -152,16 +171,27 @@ export async function deleteRouteTable(
 
 // ─── AWS::EC2::Route ──────────────────────────────────────────────
 
-export async function createRoute(
+/**
+ * `createRoute`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old route
+ * (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createRoutePreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   onMultipleDestinations?: (message: string) => void,
   maskSecrets?: MaskerFn
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating Route ${logicalId}`);
-
+): {
+  routeTableId: string;
+  destinationCidrBlock: string | undefined;
+  destinationIpv6CidrBlock: string | undefined;
+  destinationPrefixListId: string | undefined;
+  physicalId: string;
+  effectiveProperties: Record<string, unknown> | undefined;
+} {
   const routeTableId = properties['RouteTableId'] as string;
   const destinationCidrBlock = properties['DestinationCidrBlock'] as string | undefined;
   const destinationIpv6CidrBlock = properties['DestinationIpv6CidrBlock'] as string | undefined;
@@ -261,6 +291,40 @@ export async function createRoute(
     // reaches, so closing only the create side would have left the reachable
     // half open.
     { maskSecrets, ...(onMultipleDestinations && { onRefusal: onMultipleDestinations }) }
+  );
+  return {
+    routeTableId,
+    destinationCidrBlock,
+    destinationIpv6CidrBlock,
+    destinationPrefixListId,
+    physicalId,
+    effectiveProperties,
+  };
+}
+
+export async function createRoute(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  onMultipleDestinations?: (message: string) => void,
+  maskSecrets?: MaskerFn
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating Route ${logicalId}`);
+
+  const {
+    routeTableId,
+    destinationCidrBlock,
+    destinationIpv6CidrBlock,
+    destinationPrefixListId,
+    physicalId,
+    effectiveProperties,
+  } = this.createRoutePreflight(
+    logicalId,
+    resourceType,
+    properties,
+    onMultipleDestinations,
+    maskSecrets
   );
 
   try {
@@ -570,15 +634,18 @@ export async function deleteRoute(
 
 // ─── AWS::EC2::SubnetRouteTableAssociation ────────────────────────
 
-export async function createSubnetRouteTableAssociation(
+/**
+ * `createSubnetRouteTableAssociation`'s pre-flight: every check it makes on
+ * the bag before any AWS call. It makes no call, so a destroy-then-create
+ * replacement runs it before deleting the old association (`refuseCreate`,
+ * go-to-k/cdkd#7627).
+ */
+export function createSubnetRouteTableAssociationPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating SubnetRouteTableAssociation ${logicalId}`);
-
+  properties: Record<string, unknown>
+): { subnetId: string; routeTableId: string } {
   const subnetId = properties['SubnetId'] as string;
   const routeTableId = properties['RouteTableId'] as string;
 
@@ -589,6 +656,23 @@ export async function createSubnetRouteTableAssociation(
       logicalId
     );
   }
+  return { subnetId, routeTableId };
+}
+
+export async function createSubnetRouteTableAssociation(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating SubnetRouteTableAssociation ${logicalId}`);
+
+  const { subnetId, routeTableId } = this.createSubnetRouteTableAssociationPreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   try {
     const response = await this.ec2Client.send(
@@ -678,6 +762,9 @@ export async function deleteSubnetRouteTableAssociation(
 
 /** The {@link EC2Provider} methods this module defines. */
 export const routeMethods = {
+  createRouteTablePreflight,
+  createRoutePreflight,
+  createSubnetRouteTableAssociationPreflight,
   createRouteTable,
   deleteRouteTable,
   createRoute,

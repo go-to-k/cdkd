@@ -45,14 +45,17 @@ import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 
 // ─── AWS::EC2::SecurityGroup ──────────────────────────────────────
 
-export async function createSecurityGroup(
+/**
+ * `createSecurityGroup`'s pre-flight: every check it makes on the bag before
+ * any AWS call. It makes no call, so a destroy-then-create replacement runs
+ * it before deleting the old group (`refuseCreate`, go-to-k/cdkd#7627).
+ */
+export function createSecurityGroupPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating SecurityGroup ${logicalId}`);
+  properties: Record<string, unknown>
+): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; groupDescription: string } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
@@ -66,6 +69,22 @@ export async function createSecurityGroup(
   }
   // go-to-k/cdkd#7580: never the all-traffic `-1` default for an inline rule.
   refuseInlineRulesWithoutProtocol(properties, undefined, sgRuleDiffKey, logicalId, resourceType);
+  return { desiredTags, groupDescription };
+}
+
+export async function createSecurityGroup(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating SecurityGroup ${logicalId}`);
+  const { desiredTags, groupDescription } = this.createSecurityGroupPreflight(
+    logicalId,
+    resourceType,
+    properties
+  );
 
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // delete the group this call created.
@@ -941,6 +960,7 @@ export async function applySecurityGroupRuleDiff(
 
 /** The {@link EC2Provider} methods this module defines. */
 export const securityGroupMethods = {
+  createSecurityGroupPreflight,
   createSecurityGroup,
   authorizeInlineIngress,
   applyInlineEgress,

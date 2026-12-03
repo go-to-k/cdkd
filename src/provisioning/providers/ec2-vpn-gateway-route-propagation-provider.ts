@@ -241,21 +241,36 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     }
   }
 
-  async create(
+  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    this.createPreflight(logicalId, resourceType, properties);
+  }
+
+  /** Every check `create()` makes on the bag before any AWS call, and what it reads. */
+  private createPreflight(
     logicalId: string,
     resourceType: string,
-    properties: Record<string, unknown>,
-    context?: CreateContext
-  ): Promise<ResourceCreateResult> {
+    properties: Record<string, unknown>
+  ): { gatewayId: string; routeTableIds: string[] } {
     this.assertType(resourceType, logicalId);
-    const { gatewayId, routeTableIds } = this.desired(properties, logicalId);
-    if (routeTableIds.length === 0) {
+    const desired = this.desired(properties, logicalId);
+    if (desired.routeTableIds.length === 0) {
       throw new ProvisioningError(
         `RouteTableIds is required for VPNGatewayRoutePropagation ${logicalId}`,
         resourceType,
         logicalId
       );
     }
+    return desired;
+  }
+
+  async create(
+    logicalId: string,
+    resourceType: string,
+    properties: Record<string, unknown>,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { gatewayId, routeTableIds } = this.createPreflight(logicalId, resourceType, properties);
     const physicalId = `${logicalId}-${randomBytes(6).toString('hex')}`;
     this.logger.debug(safeMsg`Creating VPNGatewayRoutePropagation ${logicalId}`);
     let enabled = false;

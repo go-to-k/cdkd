@@ -43,6 +43,7 @@ import {
   AAAA_MEMBER,
   type SubnetDetachAttribute,
   readSubnetCreateInputs,
+  type SubnetCreateInputs,
   subnetPrivateDnsMemberValue,
   subnetPrivateDnsOptionsRefusal,
 } from './subnet-support.js';
@@ -52,6 +53,56 @@ import type { EC2Provider } from '../ec2-provider.js';
 const SUBNET_POOL_ASSOCIATION_READS = 10;
 
 // ─── AWS::EC2::Subnet ─────────────────────────────────────────────
+
+/** The keys `prepareSubnetProperties` checks, and each one's refusal of `bag`. */
+const SUBNET_PREPARED_KEYS = [
+  'MapPublicIpOnLaunch',
+  'EnableDns64',
+  'Ipv6CidrBlock',
+  'AssignIpv6AddressOnCreation',
+  'Ipv6Native',
+  'PrivateDnsNameOptionsOnLaunch',
+] as const;
+const subnetPreparedRefusal = (
+  bag: Record<string, unknown>,
+  key: (typeof SUBNET_PREPARED_KEYS)[number]
+): string | undefined =>
+  key === 'Ipv6CidrBlock'
+    ? configStringRefusal(bag, key, '<unset>', 'Subnet')
+    : key === 'PrivateDnsNameOptionsOnLaunch'
+      ? subnetPrivateDnsOptionsRefusal(bag[key])
+      : configBooleanRefusal(bag, key, 'Subnet');
+
+/**
+ * The call-free half of `prepareSubnetProperties`: refuses a malformed
+ * template value, or on a state replay warns and drops it (`dropped`, for the
+ * caller to restore from a baseline).
+ */
+export function refuseSubnetProperties(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext | UpdateContext,
+  physicalId?: string
+): { prepared: Record<string, unknown>; dropped: (typeof SUBNET_PREPARED_KEYS)[number][] } {
+  let prepared = properties;
+  const dropped: (typeof SUBNET_PREPARED_KEYS)[number][] = [];
+  for (const key of SUBNET_PREPARED_KEYS) {
+    const message = subnetPreparedRefusal(properties, key);
+    if (message === undefined) continue;
+    if (context?.replayingState !== true) {
+      throw new ProvisioningError(message, resourceType, logicalId, physicalId);
+    }
+    this.logger.warn(
+      safeMsg`${logicalId}: ${message}; leaving ${key} unchanged during state replay`
+    );
+    prepared = { ...prepared };
+    delete prepared[key];
+    dropped.push(key);
+  }
+  return { prepared, dropped };
+}
 
 /** Refuse malformed template values; a state replay keeps the last usable value. */
 export async function prepareSubnetProperties(
@@ -63,31 +114,15 @@ export async function prepareSubnetProperties(
   physicalId?: string,
   previousProperties?: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-  let prepared = properties;
-  for (const key of [
-    'MapPublicIpOnLaunch',
-    'EnableDns64',
-    'Ipv6CidrBlock',
-    'AssignIpv6AddressOnCreation',
-    'Ipv6Native',
-    'PrivateDnsNameOptionsOnLaunch',
-  ]) {
-    const refusal = (bag: Record<string, unknown>) =>
-      key === 'Ipv6CidrBlock'
-        ? configStringRefusal(bag, key, '<unset>', 'Subnet')
-        : key === 'PrivateDnsNameOptionsOnLaunch'
-          ? subnetPrivateDnsOptionsRefusal(bag[key])
-          : configBooleanRefusal(bag, key, 'Subnet');
-    const message = refusal(properties);
-    if (message === undefined) continue;
-    if (context?.replayingState !== true) {
-      throw new ProvisioningError(message, resourceType, logicalId, physicalId);
-    }
-    this.logger.warn(
-      safeMsg`${logicalId}: ${message}; leaving ${key} unchanged during state replay`
-    );
-    prepared = { ...prepared };
-    delete prepared[key];
+  const { prepared, dropped } = this.refuseSubnetProperties(
+    logicalId,
+    resourceType,
+    properties,
+    context,
+    physicalId
+  );
+  for (const key of dropped) {
+    const refusal = (bag: Record<string, unknown>) => subnetPreparedRefusal(bag, key);
     if (previousProperties?.[key] !== undefined) {
       // An absent previous value stays absent. A corrupt recorded value
       // needs the live baseline rather than a default on an existing subnet.
@@ -110,17 +145,30 @@ export async function prepareSubnetProperties(
   return prepared;
 }
 
-export async function createSubnet(
+/**
+ * `createSubnet`'s pre-flight: every check it makes on the bag before any AWS
+ * call, and the reads the create then uses. It makes no call, so a
+ * destroy-then-create replacement runs it before deleting the old subnet
+ * (`refuseCreate`, go-to-k/cdkd#7627). A create has no previous properties,
+ * so `prepareSubnetProperties`'s baseline reads never run on it.
+ */
+export function createSubnetPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   context?: CreateContext
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating Subnet ${logicalId}`);
+): {
+  desiredTags: ReturnType<typeof refuseMalformedDesiredTags>;
+  prepared: Record<string, unknown>;
+  vpcId: string;
+  cidrBlock: string | undefined;
+  ipv6Native: boolean | undefined;
+  inputs: SubnetCreateInputs;
+} {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-  const prepared = await this.prepareSubnetProperties(logicalId, resourceType, properties, context);
+  const { prepared } = this.refuseSubnetProperties(logicalId, resourceType, properties, context);
 
   const vpcId = properties['VpcId'] as string;
   const cidrBlock = properties['CidrBlock'] as string | undefined;
@@ -148,6 +196,19 @@ export async function createSubnet(
       logicalId
     );
   }
+  return { desiredTags, prepared, vpcId, cidrBlock, ipv6Native, inputs };
+}
+
+export async function createSubnet(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  context?: CreateContext
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating Subnet ${logicalId}`);
+  const { desiredTags, prepared, vpcId, cidrBlock, ipv6Native, inputs } =
+    this.createSubnetPreflight(logicalId, resourceType, properties, context);
   // The orphan lookup's key: a CIDR cannot repeat in one VPC, IPv4 or IPv6.
   // go-to-k/cdkd#5632: a pool-allocated subnet has no CIDR to match before
   // the create, so it is matched on the pool's own allocations.
@@ -757,4 +818,10 @@ export async function updateSubnet(
 }
 
 /** The {@link EC2Provider} methods this module defines. */
-export const subnetMethods = { prepareSubnetProperties, createSubnet, updateSubnet };
+export const subnetMethods = {
+  refuseSubnetProperties,
+  prepareSubnetProperties,
+  createSubnetPreflight,
+  createSubnet,
+  updateSubnet,
+};

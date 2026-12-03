@@ -39,37 +39,24 @@ import type { EC2Provider } from '../ec2-provider.js';
 // ─── AWS::EC2::SecurityGroupIngress ───────────────────────────────
 
 /**
- * @param onUnusableProtocol When supplied, a `|` in a composite-id segment
- *   WARNS instead of throwing. Passed by `updateSecurityGroupIngress`, which
- *   reaches this method as the re-create half of a delete-then-create
- *   replacement: by then `RevokeSecurityGroupIngress` has already committed,
- *   so a refusal would leave the rule deleted from AWS with the op failed —
- *   and on a rollback replay the value comes from a STATE record, which no
- *   template edit can fix. Absent (the plain CREATE dispatch) it throws. An
- *   absent or malformed `IpProtocol` refuses either way (go-to-k/cdkd#7580,
- *   `refuseIngressWithoutProtocol`), and the update refuses it before revoking.
- * @param replayingState A rollback replay, whose rule is one this stack
- *   recorded: an identical rule already on the group is adopted
- *   (go-to-k/cdkd#4355, {@link resolveDuplicateIngress}).
- * @param revokedRule Set by `updateSecurityGroupIngress`: the physical id of
- *   the previous rule it has just revoked, which a refusal names.
- * @param onIdLookedUp Called once the "already exists" arm has looked the
- *   rule id up, so a caller wanting the id does not walk the group again
- *   (go-to-k/cdkd#4484).
+ * `createSecurityGroupIngress`'s pre-flight: every check it makes on the bag
+ * before any AWS call, and the reads the create then uses. It makes no call,
+ * so a destroy-then-create replacement runs it before deleting the old rule
+ * (`refuseCreate`, go-to-k/cdkd#7627). The parameters are the create's own.
  */
-export async function createSecurityGroupIngress(
+export function createSecurityGroupIngressPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   onUnusableProtocol?: (message: string) => void,
-  maskSecrets?: MaskerFn,
-  replayingState = false,
-  revokedRule?: string,
-  onIdLookedUp?: () => void
-): Promise<ResourceCreateResult> {
-  this.logger.debug(`Creating SecurityGroupIngress ${logicalId}`);
-
+  maskSecrets?: MaskerFn
+): {
+  groupId: string;
+  ipProtocol: string;
+  effectiveProperties: Record<string, unknown> | undefined;
+  physicalId: string;
+} {
   const groupId = properties['GroupId'] as string;
   if (!groupId) {
     throw new ProvisioningError(
@@ -131,6 +118,49 @@ export async function createSecurityGroupIngress(
     // half open.
     { maskSecrets, ...(onUnusableProtocol && { onRefusal: onUnusableProtocol }) }
   );
+  return { groupId, ipProtocol, effectiveProperties, physicalId };
+}
+
+/**
+ * @param onUnusableProtocol When supplied, a `|` in a composite-id segment
+ *   WARNS instead of throwing. Passed by `updateSecurityGroupIngress`, which
+ *   reaches this method as the re-create half of a delete-then-create
+ *   replacement: by then `RevokeSecurityGroupIngress` has already committed,
+ *   so a refusal would leave the rule deleted from AWS with the op failed —
+ *   and on a rollback replay the value comes from a STATE record, which no
+ *   template edit can fix. Absent (the plain CREATE dispatch) it throws. An
+ *   absent or malformed `IpProtocol` refuses either way (go-to-k/cdkd#7580,
+ *   `refuseIngressWithoutProtocol`), and the update refuses it before revoking.
+ * @param replayingState A rollback replay, whose rule is one this stack
+ *   recorded: an identical rule already on the group is adopted
+ *   (go-to-k/cdkd#4355, {@link resolveDuplicateIngress}).
+ * @param revokedRule Set by `updateSecurityGroupIngress`: the physical id of
+ *   the previous rule it has just revoked, which a refusal names.
+ * @param onIdLookedUp Called once the "already exists" arm has looked the
+ *   rule id up, so a caller wanting the id does not walk the group again
+ *   (go-to-k/cdkd#4484).
+ */
+export async function createSecurityGroupIngress(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  onUnusableProtocol?: (message: string) => void,
+  maskSecrets?: MaskerFn,
+  replayingState = false,
+  revokedRule?: string,
+  onIdLookedUp?: () => void
+): Promise<ResourceCreateResult> {
+  this.logger.debug(`Creating SecurityGroupIngress ${logicalId}`);
+
+  const { groupId, ipProtocol, effectiveProperties, physicalId } =
+    this.createSecurityGroupIngressPreflight(
+      logicalId,
+      resourceType,
+      properties,
+      onUnusableProtocol,
+      maskSecrets
+    );
 
   // go-to-k/cdkd#4355: set once a send of THIS call failed ambiguously and
   // was re-sent below, so a Duplicate on the re-send may be that send's rule.
@@ -522,6 +552,7 @@ export async function listSecurityGroupRules(
 
 /** The {@link EC2Provider} methods this module defines. */
 export const sgIngressCreateMethods = {
+  createSecurityGroupIngressPreflight,
   createSecurityGroupIngress,
   sendAuthorizeIngress,
   resolveDuplicateIngress,

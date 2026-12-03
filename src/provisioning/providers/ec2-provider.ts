@@ -53,6 +53,7 @@ import { readStateMethods } from './ec2/read-state.js';
 import { readNetworkStateMethods } from './ec2/read-network-state.js';
 import { readInstanceStateMethods } from './ec2/read-instance-state.js';
 import { verifyExplicitMethods } from './ec2/verify-explicit.js';
+import { createPreflightMethods, stateReplayRefusalSink } from './ec2/create-preflight.js';
 
 export { narrowRouteDestinations } from './ec2/network-support.js';
 export {
@@ -111,7 +112,8 @@ type EC2ProviderMixins = typeof orphansMethods &
   typeof readStateMethods &
   typeof readNetworkStateMethods &
   typeof readInstanceStateMethods &
-  typeof verifyExplicitMethods;
+  typeof verifyExplicitMethods &
+  typeof createPreflightMethods;
 // The merge is the point: the prototype loop below supplies every member.
 // eslint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface EC2Provider extends EC2ProviderMixins {}
@@ -502,7 +504,7 @@ export class EC2Provider implements ResourceProvider {
           properties,
           // A reverse-replacement rollback creates from a STATE record, so the
           // refusal downgrades here exactly as it does on the update path.
-          context?.replayingState === true ? (message) => this.logger.warn(message) : undefined,
+          stateReplayRefusalSink(this.logger, context),
           context?.maskSecrets
         );
       case 'AWS::EC2::SubnetRouteTableAssociation':
@@ -516,7 +518,7 @@ export class EC2Provider implements ResourceProvider {
           properties,
           // A reverse-replacement rollback creates from a STATE record, so the
           // refusal downgrades here exactly as it does on the update path.
-          context?.replayingState === true ? (message) => this.logger.warn(message) : undefined,
+          stateReplayRefusalSink(this.logger, context),
           context?.maskSecrets,
           context?.replayingState === true
         );
@@ -835,6 +837,7 @@ for (const methods of [
   readNetworkStateMethods,
   readInstanceStateMethods,
   verifyExplicitMethods,
+  createPreflightMethods,
 ]) {
   for (const [name, value] of Object.entries(methods)) {
     Object.defineProperty(EC2Provider.prototype, name, {
