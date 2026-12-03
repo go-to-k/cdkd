@@ -85,7 +85,7 @@ function model(events: string, queryLogLimit?: string): Record<string, unknown> 
   };
 }
 function configOp(value: unknown): JsonPatchOp {
-  return { op: 'replace', path: '/OptionConfigurations', value };
+  return { op: 'add', path: '/OptionConfigurations', value };
 }
 // `IsModifiable: false` for mysql 8.0, as DescribeOptionGroupOptions reports it.
 const NON_MODIFIABLE: NonModifiableOptionSettings = new Map([
@@ -234,7 +234,7 @@ describe('withRdsOptionGroupReadBackSettingsPruned (go-to-k/cdkd#7238)', () => {
   it('reads nothing for a patch without an /OptionConfigurations op, or for another type', async () => {
     const read = vi.fn(() => Promise.resolve(model('CONNECT')));
     const reader = vi.fn(() => Promise.resolve(NON_MODIFIABLE));
-    const tags: JsonPatchOp[] = [{ op: 'replace', path: '/Tags', value: [{ Key: 'k', Value: 'v' }] }];
+    const tags: JsonPatchOp[] = [{ op: 'add', path: '/Tags', value: [{ Key: 'k', Value: 'v' }] }];
     expect(await withRdsOptionGroupReadBackSettingsPruned(OG, tags, read, reader)).toBe(tags);
     const other = [configOp(model('CONNECT,QUERY')['OptionConfigurations'])];
     expect(

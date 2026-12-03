@@ -34,7 +34,7 @@ import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator
 
 const TYPE = 'AWS::OpenSearchService::Domain';
 const POLICY: JsonPatchOp[] = [
-  { op: 'replace', path: '/AccessPolicies', value: { Version: '2012-10-17', Statement: [] } },
+  { op: 'add', path: '/AccessPolicies', value: { Version: '2012-10-17', Statement: [] } },
 ];
 const AIML = {
   S3VectorsEngine: { Enabled: false },
@@ -99,7 +99,7 @@ describe('withCcReadBackDefaultRemovals (go-to-k/cdkd#6676)', () => {
 
   it('leaves a path the patch already touches, at it, above it or below it', () => {
     for (const op of [
-      { op: 'replace', path: '/AdvancedOptions', value: { a: 'b' } },
+      { op: 'add', path: '/AdvancedOptions', value: { a: 'b' } },
       { op: 'remove', path: '/AdvancedOptions' },
       { op: 'add', path: '/AIMLOptions/S3VectorsEngine', value: { Enabled: true } },
     ] as JsonPatchOp[]) {

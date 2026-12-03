@@ -251,7 +251,7 @@ describe('Cloud Control UPDATE leaves it out of both patch sides (go-to-k/cdkd#7
       { LogGroupName: 'lg-1', RetentionInDays: 1 }
     );
 
-    expect(patchSent()).toEqual([{ op: 'replace', path: '/RetentionInDays', value: 3 }]);
+    expect(patchSent()).toEqual([{ op: 'add', path: '/RetentionInDays', value: 3 }]);
     expect(ignoredWarns()).toHaveLength(1);
     expect(result.effectiveProperties).toBeUndefined();
   });
@@ -282,7 +282,7 @@ describe('Cloud Control UPDATE leaves it out of both patch sides (go-to-k/cdkd#7
     );
 
     expect(mockLiveSchema).toHaveBeenCalledTimes(1);
-    expect(patchSent()).toEqual([{ op: 'replace', path: '/RetentionInDays', value: 3 }]);
+    expect(patchSent()).toEqual([{ op: 'add', path: '/RetentionInDays', value: 3 }]);
     // Nothing of the template's reaches AWS unsent: no warn.
     expect(ignoredWarns()).toEqual([]);
     expect(result.effectiveProperties).toBeUndefined();
@@ -298,7 +298,7 @@ describe('Cloud Control UPDATE leaves it out of both patch sides (go-to-k/cdkd#7
       { LogGroupName: 'lg-1', RetentionInDays: 1, [BOGUS]: 'v1' }
     );
 
-    expect(patchSent()).toEqual([{ op: 'replace', path: '/RetentionInDays', value: 3 }]);
+    expect(patchSent()).toEqual([{ op: 'add', path: '/RetentionInDays', value: 3 }]);
     expect(ignoredWarns()).toHaveLength(1);
   });
 
@@ -313,7 +313,7 @@ describe('Cloud Control UPDATE leaves it out of both patch sides (go-to-k/cdkd#7
       { LogGroupName: 'lg-1', [BOGUS]: 'v1' }
     );
 
-    expect(patchSent()).toEqual([{ op: 'replace', path: `/${BOGUS}`, value: 'v2' }]);
+    expect(patchSent()).toEqual([{ op: 'add', path: `/${BOGUS}`, value: 'v2' }]);
     expect(ignoredWarns()).toEqual([]);
   });
 });

@@ -54,7 +54,7 @@ function settings(
 }
 /** The op the patch generator emits: it replaces a top-level property whole. */
 function replaceSettings(value: Record<string, unknown>): JsonPatchOp[] {
-  return [{ op: 'replace', path: DCES, value }];
+  return [{ op: 'add', path: DCES, value }];
 }
 const SSE_KMS = { CatalogEncryptionMode: 'SSE-KMS', SseAwsKmsKeyId: KEY };
 const DISABLED = { CatalogEncryptionMode: 'DISABLED' };

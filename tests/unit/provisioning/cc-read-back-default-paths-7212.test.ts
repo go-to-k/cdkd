@@ -47,7 +47,7 @@ const SA_LIVE = {
   StartTime: '2026-11-28T20:00:00Z',
 };
 const SA_TEMPLATE = { AutoScalingGroupName: 'g', Recurrence: '0 21 * * *', MinSize: 0, MaxSize: 1 };
-const RECURRENCE: JsonPatchOp[] = [{ op: 'replace', path: '/Recurrence', value: '0 21 * * *' }];
+const RECURRENCE: JsonPatchOp[] = [{ op: 'add', path: '/Recurrence', value: '0 21 * * *' }];
 const REMOVE_END: JsonPatchOp = { op: 'remove', path: '/EndTime' };
 const REMOVE_START: JsonPatchOp = { op: 'remove', path: '/StartTime' };
 
@@ -116,7 +116,7 @@ function rhpLive(header: string): Record<string, unknown> {
   };
 }
 function configOp(config: unknown): JsonPatchOp {
-  return { op: 'replace', path: '/ResponseHeadersPolicyConfig', value: config };
+  return { op: 'add', path: '/ResponseHeadersPolicyConfig', value: config };
 }
 
 describe('withCcReadBackDefaultRemovals: AWS::CloudFront::ResponseHeadersPolicy (go-to-k/cdkd#7212)', () => {
@@ -189,7 +189,7 @@ describe('withCcReadBackDefaultRemovals: AWS::CloudFront::ResponseHeadersPolicy 
   });
 
   it('removes a live placeholder by path when no op touches the config', () => {
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Other', value: 1 }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/Other', value: 1 }];
     const out = withCcReadBackDefaultRemovals(RHP, patch, {}, rhpLive('v1'));
     expect(out).toContainEqual({
       op: 'remove',
@@ -206,7 +206,7 @@ describe('withCcReadBackDefaultRemovals: an ancestor op on a real setting (go-to
       AdvancedOptions: { override_main_response_version: 'true' },
     };
     const patch: JsonPatchOp[] = [
-      { op: 'replace', path: '/AdvancedOptions', value: { override_main_response_version: 'false' } },
+      { op: 'add', path: '/AdvancedOptions', value: { override_main_response_version: 'false' } },
     ];
     expect(
       withCcReadBackDefaultRemovals('AWS::OpenSearchService::Domain', patch, {}, live)

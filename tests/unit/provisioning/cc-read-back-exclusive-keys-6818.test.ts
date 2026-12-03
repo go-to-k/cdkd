@@ -76,7 +76,7 @@ describe('withCcReadBackExclusiveKeyRemovals (go-to-k/cdkd#6818, go-to-k/cdkd#68
 
   it('does not read the live model when the patch writes no listed key', async () => {
     const read = reader(ALIAS_LIVE);
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Description', value: 'd' }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/Description', value: 'd' }];
     expect(await withCcReadBackExclusiveKeyRemovals(ALIAS, patch, {}, read)).toBe(patch);
     // A `remove` of the write-only key is not a write of it.
     const removal: JsonPatchOp[] = [{ op: 'remove', path: '/DeploymentPreference' }];
@@ -151,7 +151,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6818, go-to-k/cdkd#68
 
     expect(mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand)).toHaveLength(1);
     expect(sentPatch).toEqual([
-      { op: 'replace', path: '/DeploymentPreference', value: PREFERENCE },
+      { op: 'add', path: '/DeploymentPreference', value: PREFERENCE },
       REMOVE_ROUTING,
     ]);
   });
@@ -169,7 +169,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6818, go-to-k/cdkd#68
       .catch(() => undefined);
 
     expect(mockCcSend.mock.calls.filter(([c]) => c instanceof GetResourceCommand)).toHaveLength(0);
-    expect(sentPatch).toEqual([{ op: 'replace', path: '/Description', value: 'new' }]);
+    expect(sentPatch).toEqual([{ op: 'add', path: '/Description', value: 'new' }]);
   });
 
   it('sends a changed flow DefinitionString with the read-back Definition removed', async () => {
@@ -185,7 +185,7 @@ describe('CloudControlProvider.update wiring (go-to-k/cdkd#6818, go-to-k/cdkd#68
       .catch(() => undefined);
 
     expect(sentPatch).toEqual([
-      { op: 'replace', path: '/DefinitionString', value: '{"Nodes":[1]}' },
+      { op: 'add', path: '/DefinitionString', value: '{"Nodes":[1]}' },
       REMOVE_DEFINITION,
     ]);
   });

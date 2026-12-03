@@ -61,9 +61,13 @@ export class JsonPatchGenerator {
           value,
         });
       } else if (!this.deepEqual(previousValue, value)) {
-        // Property changed
+        // Property changed. `add`, never `replace` (go-to-k/cdkd#7658): Cloud
+        // Control applies the patch to its READ model, which can leave out a
+        // key the record holds (an SSM patch baseline's `RejectedPatches: []`),
+        // and a `replace` of a missing path fails the whole patch. On an object
+        // member `add` sets the value whether or not the member exists.
         patches.push({
-          op: 'replace',
+          op: 'add',
           path: `/${this.escapeJsonPointer(key)}`,
           value,
         });

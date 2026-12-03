@@ -47,7 +47,7 @@ const GP2_LIVE = {
   Tags: [],
 };
 const GP2_TEMPLATE = { AvailabilityZone: 'us-east-1a', Size: 2 };
-const RESIZE: JsonPatchOp[] = [{ op: 'replace', path: '/Size', value: 2 }];
+const RESIZE: JsonPatchOp[] = [{ op: 'add', path: '/Size', value: 2 }];
 const REMOVE_IOPS: JsonPatchOp = { op: 'remove', path: '/Iops' };
 const REMOVE_THROUGHPUT: JsonPatchOp = { op: 'remove', path: '/Throughput' };
 
@@ -85,9 +85,9 @@ describe('withCcReadBackDefaultRemovals: AWS::EC2::Volume (go-to-k/cdkd#7237)', 
   it('keeps a declared Iops (an io1 volume), whatever the live model holds', () => {
     const live = { ...GP2_LIVE, VolumeType: 'io1', Size: 4, Iops: 100 };
     const desired = { AvailabilityZone: 'us-east-1a', Size: 4, VolumeType: 'io1', Iops: 200 };
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Iops', value: 200 }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/Iops', value: 200 }];
     expect(withCcReadBackDefaultRemovals(VOL, patch, desired, live)).toBe(patch);
-    const resize: JsonPatchOp[] = [{ op: 'replace', path: '/Size', value: 8 }];
+    const resize: JsonPatchOp[] = [{ op: 'add', path: '/Size', value: 8 }];
     expect(withCcReadBackDefaultRemovals(VOL, resize, { ...desired, Size: 8, Iops: 100 }, live)).toBe(
       resize
     );
@@ -118,8 +118,8 @@ describe('withCcReadBackDefaultRemovals: AWS::EC2::Volume drift --revert (go-to-
   const OOB_GP3_LIVE = { ...GP2_LIVE, VolumeType: 'gp3', Iops: 3000, Throughput: 125 };
   const BASELINE = { ...GP2_LIVE, Throughput: 125 };
   const REVERT_TYPE: JsonPatchOp[] = [
-    { op: 'replace', path: '/VolumeType', value: 'gp2' },
-    { op: 'replace', path: '/Iops', value: 100 },
+    { op: 'add', path: '/VolumeType', value: 'gp2' },
+    { op: 'add', path: '/Iops', value: 100 },
   ];
 
   it('drops the Iops op and removes Iops and Throughput beside the gp2 it restores', () => {
@@ -132,7 +132,7 @@ describe('withCcReadBackDefaultRemovals: AWS::EC2::Volume drift --revert (go-to-
 
   it('treats a baseline without VolumeType as gp2 (the CloudFormation default)', () => {
     const { VolumeType: _t, ...baseline } = BASELINE;
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/AutoEnableIO', value: false }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/AutoEnableIO', value: false }];
     expect(withCcReadBackDefaultRemovals(VOL, patch, baseline, GP2_LIVE, true)).toEqual([
       ...patch,
       REMOVE_IOPS,
@@ -141,20 +141,20 @@ describe('withCcReadBackDefaultRemovals: AWS::EC2::Volume drift --revert (go-to-
 
   it('returns the same patch when the refused paths are neither in it nor live', () => {
     const { Iops: _i, ...live } = GP2_LIVE;
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/AutoEnableIO', value: false }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/AutoEnableIO', value: false }];
     expect(withCcReadBackDefaultRemovals(VOL, patch, BASELINE, live, true)).toBe(patch);
   });
 
   it('sends a gp3 Iops revert (gp3 supports it)', () => {
     const live = { ...OOB_GP3_LIVE, Size: 8, Iops: 4000 };
     const baseline = { ...live, Iops: 3000 };
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Iops', value: 3000 }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/Iops', value: 3000 }];
     expect(withCcReadBackDefaultRemovals(VOL, patch, baseline, live, true)).toBe(patch);
   });
 
   it('keeps an io1 Iops and drops only the Throughput io1 refuses', () => {
     const live = { ...GP2_LIVE, VolumeType: 'io1', Size: 4, Iops: 100, Throughput: 125 };
-    const patch: JsonPatchOp[] = [{ op: 'replace', path: '/AutoEnableIO', value: false }];
+    const patch: JsonPatchOp[] = [{ op: 'add', path: '/AutoEnableIO', value: false }];
     expect(withCcReadBackDefaultRemovals(VOL, patch, live, live, true)).toEqual([
       ...patch,
       REMOVE_THROUGHPUT,
@@ -215,7 +215,7 @@ describe('CloudControlProvider.update wiring: AWS::EC2::Volume (go-to-k/cdkd#723
       .catch(() => undefined);
 
     expect(sentPatch).toEqual([
-      { op: 'replace', path: '/VolumeType', value: 'gp2' },
+      { op: 'add', path: '/VolumeType', value: 'gp2' },
       REMOVE_IOPS,
       REMOVE_THROUGHPUT,
     ]);
