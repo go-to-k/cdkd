@@ -1256,6 +1256,9 @@ describe('FSxFileSystemProvider getAttribute', () => {
       '10.0.0.1',
       '10.0.1.1',
     ]);
+    expect(provider.buildAttributes(availableFs())).not.toHaveProperty(
+      'OntapInterclusterIpAddresses'
+    );
   });
 
   it('returns undefined for unknown attributes', async () => {
