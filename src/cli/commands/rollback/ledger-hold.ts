@@ -109,6 +109,6 @@ export async function removeFullyRolledBackRecord(
   await recordRetainedForReadoption(stateBackend, stackName, region, [], logger);
   await releaseRegistryMarkerQuietly(stateBackend, stackName, region, logger);
   logger.info(
-    `State for ${stackRegionShown(stackName, region)} removed (stack fully rolled back).`
+    safeMsg`State for ${stackRegionShown(stackName, region)} removed (stack fully rolled back).`
   );
 }

@@ -313,6 +313,9 @@ const ROLLBACK_ORDER = [
   'first-deploy-record.ts',
   // go-to-k/cdkd#7524: the superseded segments `replay.ts` sets aside before its plan.
   'superseded-segments.ts',
+  // go-to-k/cdkd#7704: the create-token ledger's let-go and the first deploy's
+  // record removal, which `replay.ts` calls.
+  'ledger-hold.ts',
   'replay.ts',
   'deferred-readers.ts',
   'preview.ts',
