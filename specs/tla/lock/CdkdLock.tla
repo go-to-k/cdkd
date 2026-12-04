@@ -32,12 +32,12 @@
      Save           deployment/deploy-engine/execute.ts:957  PUT state IfMatch:<currentEtag>
      RetryRead/Save deployment/deploy-engine/execute.ts:973 -> state/state-save-conflict.ts:39
                     RetryMode "own" (main since #7523's fix): readOwnStateWrite
-                    (state/s3-state-backend/state-record.ts:362) GETs the body only
+                    (state/s3-state-backend/state-record.ts:367) GETs the body only
                     when this process has landed a write, and the retry PUTs only
                     over this process's own last write; otherwise it refuses.
                     RetryMode "blind" (before the fix): re-read the ETag only and
                     PUT the SAME in-memory body IfMatch:<fresh etag>.
-                    (state/s3-state-backend/state-record.ts:472 is the PUT itself)
+                    (state/s3-state-backend/state-record.ts:477 is the PUT itself)
 
    Modelling assumptions:
      L1 One S3 call = one atomic step; S3 is strongly consistent per key.
@@ -178,7 +178,7 @@ Save(p) ==
   /\ pc[p] = "working"
   /\ IF state.ver = curEtag[p]
      THEN WriteState(p)
-     \* "own" asks S3 only when this process landed a write (state-record.ts:372).
+     \* "own" asks S3 only when this process landed a write (state-record.ts:377).
      ELSE /\ pc' = [pc EXCEPT ![p] =
                      IF RetryMode = "blind" \/ (RetryMode = "own" /\ savesLeft[p] < Saves)
                      THEN "retryRead" ELSE "releasing"]
