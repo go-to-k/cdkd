@@ -26,7 +26,12 @@ export interface DynamoDBGlobalTableImpliedStreamStackProps extends cdk.StackPro
  *                       (`NEW_AND_OLD_IMAGES`), which must diff as NO change;
  *   - `tag`:            tag the local replica, a second ordinary change so a
  *                       deploy that also declares the stream reaches
- *                       `update()`'s stream arm.
+ *                       `update()`'s stream arm;
+ *   - `pitr7`:          point-in-time recovery on the local replica with a
+ *                       7-day period;
+ *   - `pitr-default`:   (with `pitr7` gone) the same recovery with the period
+ *                       REMOVED, which must land at the default 35 days as
+ *                       CloudFormation's removal leaves it (go-to-k/cdkd#7680).
  */
 export class DynamoDBGlobalTableImpliedStreamStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: DynamoDBGlobalTableImpliedStreamStackProps) {
@@ -43,6 +48,15 @@ export class DynamoDBGlobalTableImpliedStreamStack extends cdk.Stack {
         {
           region: this.region,
           ...(modes.has('tag') && { tags: [{ key: 'Cdkd1723', value: 'tagged' }] }),
+          ...(modes.has('pitr7') && {
+            pointInTimeRecoverySpecification: {
+              pointInTimeRecoveryEnabled: true,
+              recoveryPeriodInDays: 7,
+            },
+          }),
+          ...(modes.has('pitr-default') && {
+            pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+          }),
         },
         { region: props.secondRegion },
       ],

@@ -31,6 +31,10 @@
 #      stream while AWS holds one. Assert the deploy succeeds without
 #      re-enabling the stream (AWS refuses stream changes on a multi-replica
 #      table), the tag reached AWS, and the record carries the stream again.
+#   5b. go-to-k/cdkd#7680: point-in-time recovery on the local replica at 7
+#      days (`pitr7`), then the period removed with recovery still enabled
+#      (`pitr-default`): the replica must land at the default 35 days, as
+#      CloudFormation's removal leaves it (DynamoDB alone keeps the 7).
 #   6. Destroy; assert the table is gone in BOTH regions and the state file is
 #      removed.
 #
@@ -343,6 +347,32 @@ if [ "${LIVE_ENABLED}" != "True" ] || [ "${STREAM_ARN_AFTER_LEGACY}" != "${STREA
 fi
 echo "    tag applied, stream untouched"
 assert_recorded_stream "Phase 5"
+
+# --- Phase 5b: a removed recovery period goes back to 35 days (#7680) -----
+pitr_period() { # prints "<status> <period>" of the local replica
+  aws dynamodb describe-continuous-backups --table-name "${TABLE}" --region "${REGION}" \
+    --query 'ContinuousBackupsDescription.PointInTimeRecoveryDescription.[PointInTimeRecoveryStatus, RecoveryPeriodInDays]' \
+    --output text
+}
+assert_pitr() { # usage: assert_pitr <period> <phase>
+  local got=""
+  for _ in $(seq 1 24); do
+    got="$(pitr_period)" || return 1
+    [ "${got}" = "ENABLED"$'\t'"$1" ] && { echo "    OK ($2): recovery ENABLED at $1 days"; return 0; }
+    sleep 5
+  done
+  echo "FAIL ($2, issue #7680): recovery is '${got}', expected ENABLED at $1 days" >&2
+  exit 1
+}
+echo "==> Phase 5b: recovery at 7 days, then the period removed (go-to-k/cdkd#7680)"
+CDKD_TEST_UPDATE=ttl,declare-stream,tag,pitr7 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+wait_settled
+assert_pitr 7 "Phase 5b premise" || { echo "FAIL (Phase 5b premise): describe-continuous-backups failed" >&2; exit 1; }
+CDKD_TEST_UPDATE=ttl,declare-stream,tag,pitr-default node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+wait_settled
+assert_pitr 35 "Phase 5b" || { echo "FAIL (Phase 5b): describe-continuous-backups failed" >&2; exit 1; }
 
 # --- Phase 6: destroy ---------------------------------------------------
 echo "==> Phase 6: destroy"

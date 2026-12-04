@@ -1182,7 +1182,10 @@ describe('DynamoDB GlobalTable replica settings writes (go-to-k/cdkd#5365)', () 
       expect(writes(regionalSend)).toEqual([
         [
           UpdateContinuousBackupsCommand.name,
-          { TableName: TABLE, PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true } },
+          {
+            TableName: TABLE,
+            PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true, RecoveryPeriodInDays: 35 },
+          },
         ],
       ]);
     });
@@ -1219,6 +1222,27 @@ describe('DynamoDB GlobalTable replica settings writes (go-to-k/cdkd#5365)', () 
         { desiredFromAwsReadback: true } as never
       );
       expect(sent(regionalSend, UpdateContinuousBackupsCommand)).toEqual([]);
+    });
+
+    it('resets a dropped recovery period to 35 days, sent explicitly (go-to-k/cdkd#7680)', async () => {
+      // DynamoDB keeps an enabled replica's old window when an enable carries
+      // no period (measured: 7 stayed 7); CloudFormation's removal leaves 35.
+      setLive({}, { pitr: 'ENABLED', period: 7 });
+      await provider.update(
+        'T',
+        TABLE,
+        RESOURCE_TYPE,
+        base({}, { PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true } }),
+        base({}, {
+          PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true, RecoveryPeriodInDays: 7 },
+        })
+      );
+      expect(sent(regionalSend, UpdateContinuousBackupsCommand)).toEqual([
+        {
+          TableName: TABLE,
+          PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true, RecoveryPeriodInDays: 35 },
+        },
+      ]);
     });
   });
 

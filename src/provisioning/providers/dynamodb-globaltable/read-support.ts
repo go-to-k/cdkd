@@ -112,8 +112,10 @@ export async function readReplicaSubSpecs(
     const description = pitr.ContinuousBackupsDescription?.PointInTimeRecoveryDescription;
     // go-to-k/cdkd#5381: `RecoveryPeriodInDays` is read back, so a
     // `drift --revert` re-sends the recorded period instead of none (which
-    // `UpdateContinuousBackups` reads as DynamoDB's default), and a
-    // transient status reads as its target.
+    // the sender fills with the default 35 days: DynamoDB itself would keep
+    // an enabled table's old window, go-to-k/cdkd#7680,
+    // `pointInTimeRecoveryWireSpec`), and a transient status reads as its
+    // target.
     const block = reverseMapReplicaPitr(
       description?.PointInTimeRecoveryStatus,
       description?.RecoveryPeriodInDays,

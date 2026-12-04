@@ -47,6 +47,25 @@ export const REPLICA_STREAM_KEY = 'ReplicaStreamSpecification';
 /** The point-in-time recovery window DynamoDB applies when none is sent. */
 const DEFAULT_RECOVERY_PERIOD_DAYS = 35;
 
+/**
+ * The `PointInTimeRecoverySpecification` an `UpdateContinuousBackups` sends.
+ * An enable with no declared period carries the default EXPLICITLY: DynamoDB
+ * applies 35 days to a table whose recovery was off, but keeps the previous
+ * window on one where it is already on, so a template that drops its period
+ * would keep, say, 7 days where CloudFormation leaves 35 (go-to-k/cdkd#7680,
+ * measured for both table types). Shared by the Table and GlobalTable senders.
+ */
+export function pointInTimeRecoveryWireSpec(
+  enabled: boolean,
+  recoveryPeriodInDays: number | undefined
+): { PointInTimeRecoveryEnabled: boolean; RecoveryPeriodInDays?: number } {
+  if (!enabled) return { PointInTimeRecoveryEnabled: false };
+  return {
+    PointInTimeRecoveryEnabled: true,
+    RecoveryPeriodInDays: recoveryPeriodInDays ?? DEFAULT_RECOVERY_PERIOD_DAYS,
+  };
+}
+
 /** What DynamoDB streams with when no precision is sent. */
 const DEFAULT_KINESIS_PRECISION = 'MILLISECOND';
 
@@ -305,8 +324,9 @@ export function samePolicyDocument(left: string, right: string): boolean {
  * DISABLED, Kinesis streaming to the previous stream is DISABLED, and either
  * resource policy is DELETED. Two MEMBER removals reset too (measured for
  * go-to-k/cdkd#5381): a removed `RecoveryPeriodInDays` under enabled recovery
- * goes out as an enable without a period, which DynamoDB reads as its default
- * (35 days, what CloudFormation leaves), and a removed
+ * goes out as an enable without a period, which the sender completes with the
+ * default 35 days (what CloudFormation leaves; DynamoDB itself would keep the
+ * old window, go-to-k/cdkd#7680: {@link pointInTimeRecoveryWireSpec}), and a removed
  * `ApproximateCreationDateTimePrecision` on the same stream goes back to
  * `MILLISECOND`. Because the rule is symmetric in its two sides, a
  * rollback — which replays `update()` with the sides swapped — restores the old

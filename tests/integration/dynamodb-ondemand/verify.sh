@@ -486,8 +486,8 @@ assert_provisioned_capacity "${PROV_INITIAL_READ}" "${PROV_INITIAL_WRITE}" "Phas
 # `UpdateContinuousBackups` settles asynchronously, so poll for ENABLED at the
 # declared period. This baseline is what the refusal phases compare against: a
 # period still at 7 after them proves nothing was sent.
-assert_pitr_period() { # usage: assert_pitr_period <expected> <phase>
-  local expected="$1" phase="$2" status="" period=""
+assert_pitr_period() { # usage: assert_pitr_period <expected> <phase> [issue]
+  local expected="$1" phase="$2" issue="${3:-#3255}" status="" period=""
   for _ in $(seq 1 24); do
     status=$(aws dynamodb describe-continuous-backups --table-name "${PROV_TABLE_NAME}" --region "${REGION}" \
       --query 'ContinuousBackupsDescription.PointInTimeRecoveryDescription.PointInTimeRecoveryStatus' --output text) || return 1
@@ -499,7 +499,7 @@ assert_pitr_period() { # usage: assert_pitr_period <expected> <phase>
     fi
     sleep 5
   done
-  echo "FAIL (${phase}, issue #3255): PITR is '${status}' with RecoveryPeriodInDays='${period}', expected ENABLED / ${expected}" >&2
+  echo "FAIL (${phase}, issue ${issue}): PITR is '${status}' with RecoveryPeriodInDays='${period}', expected ENABLED / ${expected}" >&2
   exit 1
 }
 assert_pitr_period "${PITR_PERIOD}" "Phase 1" \
@@ -1120,6 +1120,32 @@ ceiling_refusal_deploy create "GlobalSecondaryIndexes[0].OnDemandThroughput.MaxW
 assert_gone "issue #3286: ${CEILING_REFUSED_TABLE} exists -- the create was not refused before CreateTable" \
   aws dynamodb describe-table --table-name "${CEILING_REFUSED_TABLE}" --region "${REGION}"
 echo "    OK: ${CEILING_REFUSED_TABLE} was never created"
+
+# --- Phase 1.9: the period REMOVED under enabled recovery (go-to-k/cdkd#7680) --
+# The same CDKD_TEST_UPDATE=true template minus the provisioned table's
+# RecoveryPeriodInDays. DynamoDB keeps the 7-day window when an enable carries
+# no period, so the period must go out as the default 35 explicitly, as
+# CloudFormation's removal leaves it (measured A/B). Baseline: 7, asserted in
+# Phase 1 and unchanged by the refused deploys since.
+echo "==> Phase 1.9: remove RecoveryPeriodInDays with point-in-time recovery still enabled"
+assert_pitr_period "${PITR_PERIOD}" "Phase 1.9 premise" \
+  || { echo "FAIL (Phase 1.9 premise): describe-continuous-backups failed for ${PROV_TABLE_NAME}" >&2; exit 1; }
+SYNTH_1_9=$(mktemp -d)
+CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1_9}" >/dev/null
+DROPPED_PERIOD=$(jq -c --arg t "${PROV_TABLE_NAME}" \
+  '[.Resources[] | select(.Type == "AWS::DynamoDB::Table" and .Properties.TableName == $t) | .Properties.PointInTimeRecoverySpecification] | first' \
+  "${SYNTH_1_9}/${STACK}.template.json")
+rm -rf "${SYNTH_1_9}"
+if [ "${DROPPED_PERIOD}" != '{"PointInTimeRecoveryEnabled":true}' ]; then
+  echo "FAIL (Phase 1.9 premise): the synthesized spec is ${DROPPED_PERIOD}, expected recovery enabled with no period" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+assert_pitr_period 35 "Phase 1.9" "#7680" \
+  || { echo "FAIL (Phase 1.9, issue #7680): describe-continuous-backups failed for ${PROV_TABLE_NAME}" >&2; exit 1; }
 
 # --- Phase 2: destroy -------------------------------------------------
 echo "==> Phase 2: destroy"

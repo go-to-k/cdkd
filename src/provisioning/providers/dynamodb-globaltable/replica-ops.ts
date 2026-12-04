@@ -29,6 +29,7 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
+  pointInTimeRecoveryWireSpec,
   settingOf,
   SETTING_MEMBER,
   type ReplicaSettingOp,
@@ -233,12 +234,10 @@ export async function sendReplicaSettingOp(
         client.send(
           new UpdateContinuousBackupsCommand({
             TableName: tableName,
-            PointInTimeRecoverySpecification: {
-              PointInTimeRecoveryEnabled: op.enabled,
-              ...(op.recoveryPeriodInDays !== undefined && {
-                RecoveryPeriodInDays: op.recoveryPeriodInDays,
-              }),
-            },
+            PointInTimeRecoverySpecification: pointInTimeRecoveryWireSpec(
+              op.enabled,
+              op.recoveryPeriodInDays
+            ),
           })
         )
       );
