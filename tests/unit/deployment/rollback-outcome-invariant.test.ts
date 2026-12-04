@@ -1093,6 +1093,52 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
     }
   });
 
+  // go-to-k/cdkd#7441's other save path: an orphan or superseded old copy the
+  // save carries is the previous generation, whatever this deploy resolved
+  // for its logical id. No row's replay leaves one (the rows' orphans are this
+  // deploy's creates), so the save is driven with one directly.
+  it.each(FORM_PAIRS.filter((p) => !p.echo))(
+    'a retained old copy $from -> $to: the save keeps the generation AWS holds',
+    async (pair) => {
+      const v = new Values(pair, 'engine');
+      const s: Scenario = {
+        completed: [
+          {
+            logicalId: 'R',
+            changeType: 'UPDATE',
+            resourceType: TYPE,
+            provisionedBy: 'sdk',
+            physicalId: 'R-new',
+            properties: v.forward(2),
+            previousState: held('R-old', v),
+            oldResourceRetained: true,
+          },
+        ],
+        state: { R: wrote('R-new', v, 2) },
+        seed: () => {},
+      };
+      const engine = engineAfterForwardDeploy(s, v);
+      const saved = engine.withParentInfo({
+        version: 10,
+        stackName: 'S',
+        region: REGION,
+        resources: s.state,
+        orphans: [{ logicalId: 'R', orphanedAt: 0, state: held('R-kept', v) }],
+        supersededResources: [{ logicalId: 'R', supersededAt: 0, state: held('R-old', v) }],
+        outputs: {},
+        lastModified: 0,
+      });
+      const copies = [...(saved.orphans ?? []), ...(saved.supersededResources ?? [])].map((e) => e.state);
+      expect(copies).toHaveLength(2);
+      expect(plaintextsIn([...Object.values(saved.resources), ...copies])).toEqual([]);
+      for (const copy of copies) {
+        for (const bag of [copy.properties, copy.observedProperties!]) {
+          expect(await asDriftResolves('R', copy, bag), copy.physicalId).toEqual(v.live(1));
+        }
+      }
+    }
+  );
+
   for (const [key, row] of Object.entries(ROLLBACK_OUTCOMES) as Array<[OutcomeKey, OutcomeRow]>) {
     describe(key, () => {
       if (row.pipeline !== 'any') {
