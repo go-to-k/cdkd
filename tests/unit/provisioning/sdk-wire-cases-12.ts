@@ -927,7 +927,9 @@ const SERVICE_DEPLOYMENT_CONFIGURATION = {
  * `update-remove` under DeploymentConfiguration: the block is sent whole from
  * the desired bag (`updateService` in ecs/service-update.ts), and only the
  * circuit breaker's two optional members reset on removal
- * (`resolveDeploymentConfiguration` in ecs/convert-service.ts).
+ * (`resolveDeploymentConfiguration` in ecs/convert-service.ts), plus a dropped
+ * `Alarms`, sent detached as CloudFormation leaves it (go-to-k/cdkd#7685,
+ * `resetRemovedDeploymentAlarms` in ecs/convert-service.ts).
  */
 const DEPLOYMENT_CONFIGURATION_SILENT: Record<string, string> = Object.fromEntries([
   [
@@ -938,6 +940,7 @@ const DEPLOYMENT_CONFIGURATION_SILENT: Record<string, string> = Object.fromEntri
     .map((p) => p.join('.'))
     .filter(
       (p) =>
+        p !== 'Alarms' &&
         p !== 'DeploymentCircuitBreaker.ResetOnHealthyTask' &&
         p !== 'DeploymentCircuitBreaker.ThresholdConfiguration'
     )
