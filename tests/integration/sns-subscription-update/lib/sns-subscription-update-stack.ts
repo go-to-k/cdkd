@@ -78,13 +78,17 @@ export class SnsSubscriptionUpdateStack extends cdk.Stack {
     // `filter-c` (with `drop-filter` gone) adds a policy on the message body
     // to the subscription 2b left with neither, which the provider carries out
     // by re-creating the subscription and `cdkd diff` must say so (#6509).
+    // `filter-d` (go-to-k/cdkd#7677) adds a policy with NO scope to a
+    // subscription whose MessageBody filter was dropped: SNS keeps the old
+    // scope hidden, so the policy must still land on the message attributes.
     const dropFilter = modes.includes('drop-filter');
     const filterC = modes.includes('filter-c');
+    const filterD = modes.includes('filter-d');
     const filterPolicy = dropFilter
       ? undefined
-      : { kind: [filterC ? 'c' : modes.includes('filter-b') ? 'b' : 'a'] };
+      : { kind: [filterD ? 'd' : filterC ? 'c' : modes.includes('filter-b') ? 'b' : 'a'] };
     const filterPolicyScope =
-      !dropFilter && (filterC || modes.includes('body-scope')) ? 'MessageBody' : undefined;
+      !dropFilter && !filterD && (filterC || modes.includes('body-scope')) ? 'MessageBody' : undefined;
 
     // BOTH polarities are explicit. Leaving the false arm to the AWS default
     // would make the mode-off deploy indistinguishable from one where cdkd

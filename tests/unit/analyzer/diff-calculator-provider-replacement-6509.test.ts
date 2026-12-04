@@ -209,7 +209,13 @@ describe('planSubscriptionAttributes keeps the provider plan (#4853)', () => {
   it('orders the policy before the scope and resets a dropped scope after a cleared policy', () => {
     expect(
       planSubscriptionAttributes({ FilterPolicy: '{"a":[1]}', FilterPolicyScope: 'MessageBody' }, {})
-    ).toEqual({ kind: 'in-place', calls: [['FilterPolicy', '']] });
+    ).toEqual({
+      kind: 'in-place',
+      calls: [
+        ['FilterPolicy', ''],
+        ['FilterPolicyScope', 'MessageAttributes'],
+      ],
+    });
     expect(
       planSubscriptionAttributes({ FilterPolicy: '{"a":[1]}' }, { FilterPolicy: { a: [1] }, FilterPolicyScope: 'MessageBody' })
     ).toEqual({ kind: 'in-place', calls: [['FilterPolicyScope', 'MessageBody']] });

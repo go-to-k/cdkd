@@ -187,13 +187,14 @@ describe('SNSSubscriptionProvider.update applies a mutable attribute edit in pla
       FilterPolicyScope: 'MessageBody',
       RedrivePolicy: { deadLetterTargetArn: DLQ_ARN },
     });
-    // A scope with no policy filters nothing, and SNS may refuse to set one on
-    // a subscription without a policy: it is left for the next policy.
-    // SNS refuses `RedrivePolicy: ''` and clears it only with the value
-    // omitted (go-to-k/cdkd#6835).
+    // The scope is reset after the policy is cleared: SNS keeps a hidden scope
+    // and applies the next policy under it (go-to-k/cdkd#7677). SNS refuses
+    // `RedrivePolicy: ''` and clears it only with the value omitted
+    // (go-to-k/cdkd#6835).
     expect(setCalls()).toEqual([
       ['RawMessageDelivery', 'false'],
       ['FilterPolicy', ''],
+      ['FilterPolicyScope', 'MessageAttributes'],
       ['RedrivePolicy', undefined],
     ]);
     expect(replaced()).toBe(false);
@@ -277,11 +278,34 @@ describe('SNSSubscriptionProvider.update applies a mutable attribute edit in pla
     expect(replaced()).toBe(false);
   });
 
-  it('leaves the scope of a subscription with no policy left alone', async () => {
+  it('resets a reported scope on a subscription with no policy (go-to-k/cdkd#7677)', async () => {
     route({ get: () => ({ Attributes: live({ FilterPolicyScope: 'MessageBody' }) }) });
     await provider.update('Sub', SUB_ARN, TYPE, { ...BASE }, { ...BASE });
-    expect(setCalls()).toEqual([]);
+    expect(setCalls()).toEqual([['FilterPolicyScope', 'MessageAttributes']]);
     expect(replaced()).toBe(false);
+  });
+
+  it('sets the default scope before a policy added to a subscription with none (go-to-k/cdkd#7677)', async () => {
+    // SNS hides the scope of a subscription with no policy, so a MessageBody
+    // scope left there cannot be read; with no policy held, setting the scope
+    // first filters nothing until the policy lands.
+    for (const declared of [{}, { FilterPolicyScope: 'MessageAttributes' }]) {
+      mockSend.mockReset();
+      route({ get: () => ({ Attributes: live() }) });
+      const result = await provider.update(
+        'Sub',
+        SUB_ARN,
+        TYPE,
+        { ...BASE, FilterPolicy: { kind: ['a'] }, ...declared },
+        { ...BASE }
+      );
+      expect(setCalls()).toEqual([
+        ['FilterPolicyScope', 'MessageAttributes'],
+        ['FilterPolicy', '{"kind":["a"]}'],
+      ]);
+      expect(replaced()).toBe(false);
+      expect(result.physicalId).toBe(SUB_ARN);
+    }
   });
 
   it('treats an attribute AWS omits as its default (RawMessageDelivery on an email subscription)', async () => {
