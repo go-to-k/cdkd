@@ -386,6 +386,8 @@ export class S3StateBackend {
      * takes.
      */
     divergentBodyRegion?: unknown;
+    /** `options.retainBodyText`: the text `state` was parsed from (go-to-k/cdkd#7687). */
+    bodyText?: string;
   } | null> {
     return getState.call(this, stackName, region, options);
   }

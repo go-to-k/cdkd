@@ -794,11 +794,8 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
       conditions: {},
       conditionVerdicts: undefined,
       migrationPending: false,
-      maskedFingerprintsBackfilled: false,
-      orphansChanged: false,
-      terminationProtectionChanged: false,
-      ssmNamesHealed: false,
-      nestedSsmNamesMarked: false,
+      // Nothing rewrote the record before the diff (go-to-k/cdkd#7687).
+      loadedRecord: { serialized: JSON.stringify(currentState, null, 2) },
       resolveStackInstanceId: async () => {},
       startProvenanceCapture: () => {},
       startTime: 0,

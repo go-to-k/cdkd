@@ -10,6 +10,7 @@ import {
   NoSuchKey,
 } from '@aws-sdk/client-s3';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { stateBodyText } from '../../../src/state/state-body-text.js';
 import { registerVerboseRunProbe } from '../../../src/utils/aws-failure-text.js';
 import type { StateBackendConfig } from '../../../src/types/config.js';
 import { STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS, type StackState } from '../../../src/types/state.js';
@@ -422,6 +423,52 @@ describe('S3StateBackend.rewriteRawObjectIfUnchanged (go-to-k/cdkd#7270)', () =>
       .mockResolvedValueOnce(got('{}'))
       .mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'SlowDown' }));
     await expect(backend.rewriteRawObjectIfUnchanged('k', () => 'x')).rejects.toMatchObject({ name: 'SlowDown' });
+  });
+});
+
+describe('S3StateBackend.getState retainBodyText (go-to-k/cdkd#7687)', () => {
+  let s3Client: ReturnType<typeof makeFakeClient>;
+  let backend: S3StateBackend;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    clearBucketRegionCache();
+    const { resolveBucketRegion } = await import('../../../src/utils/aws-region-resolver.js');
+    vi.mocked(resolveBucketRegion).mockResolvedValue('us-east-1');
+    s3Client = makeFakeClient('us-east-1');
+    backend = new S3StateBackend(s3Client as unknown as S3Client, { bucket: 'b', prefix: 'cdkd' }, {
+      region: 'us-east-1',
+    });
+  });
+
+  const record = (extra: Record<string, unknown> = {}) => ({
+    version: 18,
+    stackName: 's',
+    region: 'us-east-1',
+    resources: { Q: { physicalId: 'q', resourceType: 'AWS::SQS::Queue', properties: { N: 'é\n"x"' } } },
+    outputs: {},
+    lastModified: 1,
+    ...extra,
+  });
+  const got = (body: string) => ({ Body: { transformToString: async () => body }, ETag: '"e1"' });
+
+  it('returns the body it parsed, which a record cdkd wrote reproduces byte for byte', async () => {
+    const body = stateBodyText(record());
+    s3Client.send.mockResolvedValueOnce(got(body));
+    const loaded = await backend.getState('s', 'us-east-1', { retainBodyText: true });
+    expect(loaded?.bodyText).toBe(body);
+    expect(stateBodyText(loaded!.state)).toBe(body);
+  });
+
+  it('returns no body unless asked, and none when the record is not the parse itself', async () => {
+    s3Client.send.mockResolvedValueOnce(got(stateBodyText(record())));
+    expect(await backend.getState('s', 'us-east-1')).not.toHaveProperty('bodyText');
+    // A region-less body: `adoptKeyRegion` returns a copy carrying the key's region.
+    const { region: _region, ...regionless } = record();
+    s3Client.send.mockResolvedValueOnce(got(stateBodyText(regionless)));
+    const copy = await backend.getState('s', 'us-east-1', { retainBodyText: true });
+    expect(copy?.state.region).toBe('us-east-1');
+    expect(copy).not.toHaveProperty('bodyText');
   });
 });
 

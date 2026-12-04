@@ -37,6 +37,7 @@ import {
 } from '../../condition-verdicts.js';
 import { buildDisplayOutputs, resolveOutputs } from '../outputs.js';
 import { withTemplateDependencies } from '../record-shape.js';
+import { type LoadedRecordSnapshot, recordRewrittenSinceLoad } from './record-rewrites.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
@@ -60,13 +61,7 @@ export async function deployWithoutChanges(
     conditions,
     conditionVerdicts,
     migrationPending,
-    maskedFingerprintsBackfilled,
-    orphansChanged,
-    terminationProtectionChanged,
-    ssmNamesHealed,
-    zonelessRecordsHealed = false,
-    legacyLiteralsHealed = false,
-    nestedSsmNamesMarked,
+    loadedRecord,
     resolveStackInstanceId,
     startProvenanceCapture,
     startTime,
@@ -82,20 +77,8 @@ export async function deployWithoutChanges(
     conditions: Record<string, boolean>;
     conditionVerdicts: ReturnType<typeof buildConditionVerdictRecord>;
     migrationPending: boolean;
-    maskedFingerprintsBackfilled: boolean;
-    orphansChanged: boolean;
-    terminationProtectionChanged: boolean;
-    /** go-to-k/cdkd#6274: a record's SSM parameter name was re-spelled in memory. */
-    ssmNamesHealed: boolean;
-    /** go-to-k/cdkd#7057: a DBInstance record took its live zone in memory. */
-    zonelessRecordsHealed?: boolean;
-    /**
-     * go-to-k/cdkd#7303: a record leaf an older cdkd spelled as a secret's
-     * reference took the template's text in memory (`healLegacyLiteralSpellings`).
-     */
-    legacyLiteralsHealed?: boolean;
-    /** go-to-k/cdkd#6282: the record newly carries `nestedSsmNamesChecked`. */
-    nestedSsmNamesMarked: boolean;
+    /** The record as the deploy loaded it (`snapshotLoadedRecord`). */
+    loadedRecord: LoadedRecordSnapshot;
     resolveStackInstanceId: () => Promise<void>;
     startProvenanceCapture: () => void;
     startTime: number;
@@ -103,6 +86,11 @@ export async function deployWithoutChanges(
   }
 ): Promise<DeployResult> {
   engine.logger.info('No changes detected. Stack is up to date.');
+  // go-to-k/cdkd#7687: every in-memory rewrite of the record before the diff
+  // (a heal, a backfill, an adoption, a stamp, a mark), derived by comparing
+  // with the loaded record rather than listed per rewrite (go-to-k/cdkd#7303).
+  // Read first: everything below changes the record itself.
+  const recordRewritten = recordRewrittenSinceLoad(loadedRecord, currentState);
   startProvenanceCapture();
 
   // The diff only inspects Resources, so an Outputs-only change (a new
@@ -463,19 +451,13 @@ export async function deployWithoutChanges(
       observedRefresh ||
       refreshedResources !== undefined ||
       outputProvenanceBackfill ||
-      maskedFingerprintsBackfilled ||
+      recordRewritten ||
       conditionVerdictsChanged ||
       outputsChanged ||
       exportSetChanged ||
       skippedOutputsChanged ||
-      orphansChanged ||
       supersededChanged ||
       carriedNoEchoPending ||
-      terminationProtectionChanged ||
-      ssmNamesHealed ||
-      zonelessRecordsHealed ||
-      legacyLiteralsHealed ||
-      nestedSsmNamesMarked ||
       healedAttributesPending ||
       readsAdded ||
       journalStampPending

@@ -31,7 +31,8 @@ const templateParser = (): TemplateParser => (parser ??= new TemplateParser());
  * `cfn-init` metadata, find or create the stack's receiver and record its
  * StackId (`AWS::StackId` resolves to it from here on). A stack that recorded
  * one keeps it even when the template no longer asks. `true` when the record
- * changed (the no-change path must still save it). `--dry-run` makes none.
+ * changed (a no-change deploy saves it as any rewrite of the loaded record,
+ * go-to-k/cdkd#7687). `--dry-run` makes none.
  */
 export async function ensureSignalReceiver(
   engine: DeployEngine,

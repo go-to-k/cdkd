@@ -643,7 +643,8 @@ export function withMaskedPropertyFingerprints(
  * Only a record whose field is absent or a plain object (a malformed one keeps
  * the old comparison and is left alone), whose logical id the template defines
  * with the same type. The RECORD object is replaced, the container updated in
- * place. Returns how many were stamped, so the no-change path knows to save.
+ * place. Returns how many were stamped; a no-change deploy saves them as any
+ * rewrite of the loaded record (go-to-k/cdkd#7687).
  */
 export function backfillMaskedPropertyFingerprints(
   resources: Record<string, ResourceState>,

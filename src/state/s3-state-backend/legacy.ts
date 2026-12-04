@@ -367,6 +367,13 @@ export interface StateReadOptions {
    * load.
    */
   readOnly?: boolean;
+  /**
+   * go-to-k/cdkd#7687: return the body text the record was parsed from
+   * (`bodyText`), so a deploy can tell later whether it rewrote the record
+   * without serializing it up front. Only when the returned record IS that
+   * parse; never logged or persisted by the backend.
+   */
+  retainBodyText?: boolean;
 }
 
 /**

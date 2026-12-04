@@ -21,6 +21,7 @@ import {
 } from '../../types/state.js';
 import type { StateReadOptions } from './legacy.js';
 import { notifyStateSaved } from '../create-token-ledger.js';
+import { stateBodyText } from '../state-body-text.js';
 import {
   displayIdent,
   displaySafe,
@@ -199,6 +200,8 @@ export async function getState(
    * takes.
    */
   divergentBodyRegion?: unknown;
+  /** `options.retainBodyText`: the text `state` was parsed from, unchanged. */
+  bodyText?: string;
 } | null> {
   await this.ensureClientForBucket();
   const newKey = this.getStateKey(stackName, region);
@@ -259,6 +262,8 @@ export async function getState(
       state,
       etag: response.ETag,
       ...(divergentBodyRegion !== undefined && { divergentBodyRegion }),
+      // go-to-k/cdkd#7687: only when `adoptKeyRegion` returned the parse itself.
+      ...(options.retainBodyText === true && state === parsed && { bodyText: bodyString }),
     };
   } catch (error) {
     if (!isNoSuchKey(error)) {
@@ -464,7 +469,7 @@ export async function saveState(
 
     // go-to-k/cdkd#5200: inert unless CDKD_PHASE_TIMINGS=1.
     const bodyString = timePhaseSync('state saves (every stack)', 'serialize', () =>
-      JSON.stringify(body, null, 2)
+      stateBodyText(body)
     );
     bodySent = bodyString;
     const response = await timePhase('state saves (every stack)', 'put state.json', async () =>

@@ -918,9 +918,9 @@ export async function buildObservedCaptureSiblings(
  * diff: every later arm (the in-place rebuild, the metadata-only spread, the
  * NO_CHANGE carry, the auto-refresh) then sees the explicit form and needs
  * no rule of its own, and whatever this deploy saves holds it — the record
- * heals into the form later binaries read directly. Nothing is saved FOR the
- * stamp: a deploy that writes no state (`--dry-run`, no changes) re-derives
- * it next time.
+ * heals into the form later binaries read directly. A no-change deploy saves
+ * it too, as it saves any rewrite of the loaded record (go-to-k/cdkd#7687);
+ * `--dry-run` writes nothing and re-derives it next time.
  *
  * The template is the RAW one `deploy()` was handed (a nested child engine
  * gets its own), which is what the dependence walk needs. A template that
