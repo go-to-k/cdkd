@@ -118,6 +118,63 @@ describe('SNS subscription hidden filter scope (go-to-k/cdkd#7677)', () => {
     expect(failures).toEqual([]);
   });
 
+  it('a deploy that fails between its calls is undone by the rollback, or finished by a redeploy', () => {
+    // An in-place plan of two calls has a window: the first lands, the second
+    // fails. The update throws, the record keeps the previous template, and
+    // either the automatic rollback replays that record as the desired bag, or
+    // (`--no-rollback`) the next deploy re-applies the template. Either way
+    // the following deploy of ANY template must land as declared, so nothing
+    // the window left hidden survives.
+    const failures: string[] = [];
+    const windows: string[] = [];
+    // `from`: the state the deploy started on. A deploy that removes a policy
+    // must also leave the default scope behind, hidden or not.
+    const holds = (live: Live, t: Template, from: Live): boolean => {
+      const want = subscribe(t);
+      const scopeOwed = want.policy !== undefined || from.policy !== undefined;
+      return live.policy === want.policy && (!scopeOwed || live.scope === want.scope);
+    };
+    const befores: Array<[Template, Live]> = TEMPLATES.map((t) => [t, subscribe(t)]);
+    befores.push([TEMPLATES[0]!, { policy: undefined, scope: 'MessageBody' }]);
+    for (const [prev, before] of befores) {
+      for (const next of TEMPLATES) {
+        const plan = planSubscriptionAttributes(readback(before), properties(next));
+        if (plan.kind !== 'in-place') continue;
+        for (let k = 1; k < plan.calls.length; k++) {
+          windows.push(`${pair(before)} -> ${next.name} after ${plan.calls[k - 1]![0]}`);
+          const mid = { ...before };
+          for (const [name, value] of plan.calls.slice(0, k)) {
+            if (name === 'FilterPolicy') mid.policy = value === '' ? undefined : value;
+            else if (name === 'FilterPolicyScope') mid.scope = value as Scope;
+          }
+          for (const [arm, target] of [
+            ['rollback', prev],
+            ['redeploy', next],
+          ] as const) {
+            const path = `${prev.name} -> ${next.name}, failed after call ${k}, ${arm}`;
+            const settled = deploy(mid, target);
+            if (typeof settled === 'string' || !holds(settled, target, mid)) {
+              failures.push(`${path}: ${typeof settled === 'string' ? settled : pair(settled)}`);
+              continue;
+            }
+            for (const after of TEMPLATES) {
+              const final = deploy(settled, after);
+              if (typeof final === 'string' || !holds(final, after, settled)) {
+                failures.push(`${path} -> ${after.name}: ${typeof final === 'string' ? final : pair(final)}`);
+              }
+            }
+          }
+        }
+      }
+    }
+    // Both two-call windows must be reached: a policy removed from a
+    // MessageBody subscription (clear, then reset the scope), and a policy added
+    // to a subscription holding none (scope, then policy).
+    expect(windows.some((w) => w.includes('MessageBody -> none after FilterPolicy'))).toBe(true);
+    expect(windows.some((w) => w.startsWith('undefined|') && w.endsWith('after FilterPolicyScope'))).toBe(true);
+    expect(failures).toEqual([]);
+  });
+
   it('the reported path: MessageBody filter -> no filter -> attribute filter', () => {
     let live = subscribe({ name: 'blue/body', policy: BLUE, scope: 'MessageBody' });
     live = deploy(live, { name: 'none' }) as Live;
