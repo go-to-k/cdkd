@@ -53,7 +53,7 @@ const SITES: Record<string, Site & { count: number }> = {
   // (the loaded baseline). The retry's fresh read supplies its ETag only.
   'src/deployment/deploy-engine/execute.ts#savePartialState#partialState': {
     outputs: 'deploy-state',
-    count: 1,
+    count: 2,
   },
   'src/deployment/deploy-engine/execute.ts#executeDeploymentBody#preRollbackState': {
     outputs: 'deploy-state',

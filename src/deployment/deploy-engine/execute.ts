@@ -61,6 +61,8 @@ import { type ForceQuitFlushRegistrar, withForceQuitFlushScope } from '../force-
 import { forceQuitFlusher } from './execute/force-quit-flush.js';
 import type { AffectedExport } from '../export-change-guard.js';
 import { retryStateSaveOverOwnWrite } from '../../state/state-save-conflict.js';
+import { StateError } from '../../utils/error-handler.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 
 /**
  * Execute deployment by processing resources via event-driven DAG dispatch.
@@ -159,13 +161,23 @@ async function executeDeploymentBody(
   // queued save would write the same records again: a completion that finds a
   // save queued joins it instead of queueing another S3 write.
   let queuedSave: string[] | undefined;
+  // go-to-k/cdkd#7700: the last settled save failed, so state.json may lack a
+  // record the run built (a per-resource save failing only warns).
+  let stateBehind = false;
   // go-to-k/cdkd#7209: once the outputs resolved, a save (the cleanup pass's
   // removal deletes) records them, as the success save will.
   let resolvedOutputFields:
     | Pick<StackState, 'outputs' | 'exportNames' | 'skippedOutputs'>
     | undefined;
   // One per-resource save of the live records; rejects when the save fails.
-  const savePartialState = async (savedFor: string): Promise<void> => {
+  // `ownWriteRetry` (go-to-k/cdkd#7700's re-save): a conditional write that
+  // failed is retried once over this process's own landed write (#7523), as
+  // an earlier save whose PUT landed but whose answer was lost leaves every
+  // later `If-Match` save refused.
+  const savePartialState = async (
+    savedFor: string,
+    { ownWriteRetry = false }: { ownWriteRetry?: boolean } = {}
+  ): Promise<void> => {
     const partialState: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
       region: engine.stackRegion,
@@ -194,14 +206,35 @@ async function executeDeploymentBody(
     // overwrite the new key in-place under optimistic locking.
     const migrate = pendingMigration;
     const expectedEtag = migrate ? undefined : currentEtag;
-    currentEtag = await timePhase(phaseScope, 'per-resource save', () =>
-      engine.stateBackend.saveState(
-        stackName,
-        engine.stackRegion,
-        engine.withParentInfo(partialState),
-        { ...(expectedEtag !== undefined && { expectedEtag }), migrateLegacy: migrate }
-      )
-    );
+    try {
+      currentEtag = await timePhase(phaseScope, 'per-resource save', () =>
+        engine.stateBackend.saveState(
+          stackName,
+          engine.stackRegion,
+          engine.withParentInfo(partialState),
+          { ...(expectedEtag !== undefined && { expectedEtag }), migrateLegacy: migrate }
+        )
+      );
+    } catch (error) {
+      if (!ownWriteRetry || migrate) {
+        stateBehind = true;
+        throw error;
+      }
+      try {
+        currentEtag = await retryStateSaveOverOwnWrite(
+          engine.stateBackend,
+          stackName,
+          engine.stackRegion,
+          engine.withParentInfo(partialState)
+        );
+      } catch (retryError) {
+        // The retry's reason (a refusal names whose record it is) over the
+        // first attempt's, which a lost answer makes a bare ETag mismatch.
+        stateBehind = true;
+        throw retryError;
+      }
+    }
+    stateBehind = false;
     if (migrate) pendingMigration = false;
     engine.logger.debug(safeMsg`State saved after ${savedFor}`);
   };
@@ -672,6 +705,49 @@ async function executeDeploymentBody(
   // below deletes superseded and removed resources, which a segment written
   // over it would not describe, so a force-quit from here on journals nothing;
   // one whose flush already started stops this run before any delete.
+  // go-to-k/cdkd#7700: past the takeOver below a force-quit journals nothing,
+  // and the final save may fail. A record a failed per-resource save left out
+  // of state.json would then be recorded nowhere, so it is saved again first,
+  // while the flush still covers the run. Should that save fail too, the run
+  // journals its ops and throws, as the output-failure path above does.
+  await saveChain;
+  if (stateBehind) {
+    const resave = saveChain.then(() =>
+      savePartialState('every record (a save failed earlier)', { ownWriteRetry: true })
+    );
+    saveChain = resave.catch(() => undefined);
+    try {
+      await resave;
+    } catch (saveError) {
+      if (!(await forceQuit.takeOver())) throw new InterruptedError('user');
+      // As the output-failure path above: no cleanup phase runs.
+      warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), 'failed');
+      nestedCleanups?.abandon('failed');
+      pruneStoppedSiblingMembersBestEffort(
+        engine.logger,
+        currentState.resources,
+        newResources,
+        engine.replacementRun,
+        template
+      );
+      const journaled = await writeRollbackJournalSegment(
+        engine.rollbackDeps(),
+        stackName,
+        completedOperations,
+        failedOperations,
+        'no-rollback-failure',
+        initialDeploy
+      );
+      const rollback = proseQuoted(cdkdRemedy('cdkd rollback'));
+      throw new StateError(
+        safeMsg`State could not be saved after every resource was provisioned: ${asIsMessage(describeAwsFailure(saveError).detail)}. ` +
+          (journaled
+            ? safeMsg`This deploy's operations are recorded in the rollback journal; run ${rollback} to revert them before the next deploy, which does not know the resources this one created and would create them again.`
+            : safeMsg`Writing the rollback journal failed too, so the resources this deploy created are recorded nowhere: check AWS for them before the next deploy, which would create them again.`),
+        saveError instanceof Error ? saveError : undefined
+      );
+    }
+  }
   if (!(await forceQuit.takeOver())) throw new InterruptedError('user');
   // go-to-k/cdkd#7209: the resources removed from the template. A force-quit
   // during their deletes stops the pass and lets the queued saves land.

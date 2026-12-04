@@ -32,9 +32,9 @@
                    (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
                     create-token-ledger.ts:661, generated-name-guard.ts:40) -> constant WriteAhead
      Create/Update execute/provision-node.ts (provider call; record into newResources)
-     SaveState     execute.ts:211-231  per-resource save, async, best-effort
-     Fail          execute.ts:459      a provider op fails
-     FailSave      execute.ts:487-524  pre-rollback save of newResources
+     SaveState     execute.ts:244-264  per-resource save, async, best-effort
+     Fail          execute.ts:492      a provider op fails
+     FailSave      execute.ts:520-557  pre-rollback save of newResources
      FailJournal   execute/rollback-after-failure.ts:173-183 (--no-rollback) appends a segment
                    (s3-state-backend/rollback-journal.ts:54-72)
      FinalSave     deploy-flow.ts:870  success save; deploy-flow.ts:848 stamps the segments read
@@ -152,19 +152,19 @@ Update(r) ==
   /\ UNCHANGED <<aws, pidRes, st, jr, ledger, pc, ep, mem, nextPid, deploysLeft,
                  crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-SaveState ==      \* execute.ts:211-231
+SaveState ==      \* execute.ts:244-264
   /\ pc = "run" /\ unsaved
   /\ st' = mem /\ unsaved' = FALSE
   /\ UNCHANGED <<aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-Fail ==           \* execute.ts:459
+Fail ==           \* execute.ts:492
   /\ pc = "run" /\ todo /= {}
   /\ pc' = "failSave"
   /\ UNCHANGED <<aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailSave ==       \* execute.ts:487-524
+FailSave ==       \* execute.ts:520-557
   /\ pc = "failSave"
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "failJournal"
   /\ UNCHANGED <<aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,

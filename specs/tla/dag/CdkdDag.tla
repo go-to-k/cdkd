@@ -30,8 +30,14 @@
 (*     (constant Reports) reports it to the CreatedResourceSink the moment *)
 (*     the create call returns (provisioning/created-resource-sink.ts).    *)
 (*  A4 S3 state writes are whole-object overwrites, may fail (warn only,   *)
-(*     execute.ts:222-228). The final/pre-rollback save is assumed to      *)
-(*     succeed (its failure is a separate, documented warn path).          *)
+(*     execute.ts:255-261). The pre-rollback save is assumed to succeed    *)
+(*     (the journal written beside it names every op anyway). With         *)
+(*     SuccessTail, the success path's end is modelled step by step: the   *)
+(*     re-save of records a failed save left behind (GuardStateBehind),    *)
+(*     the flush's takeOver, and a final save (deploy-flow.ts) that may    *)
+(*     fail, with a force-quit able to land between any two of them.       *)
+(*     Without it, the success path ends in one step whose final save     *)
+(*     succeeds (EngineFinish).                                            *)
 (*  A5 The approval hold (#7312) and lost-child enqueue are not modelled.  *)
 (*  A6 The force-quit exit budget (5 s) firing before the journal write    *)
 (*     is a documented limitation (deploy/helpers.ts:145-150); gated by    *)
@@ -62,8 +68,12 @@ CONSTANTS
   HaltOnFailure,     \* TRUE on main (#7540's fix): the executor stops new
                      \* dispatch at the first rejection it records
                      \* (dag-executor.ts:244-246, 309), not only on cancelled()
-  FlushRechecks \* TRUE on main (#7528's fix): once its segment is written,
-                \* the flush checks again and adds what settled meanwhile
+  FlushRechecks, \* TRUE on main (#7528's fix): once its segment is written,
+                 \* the flush checks again and adds what settled meanwhile
+  SuccessTail,   \* model the success path's end step by step (A4)
+  GuardStateBehind \* TRUE on main (#7700's fix): before the flush's takeOver,
+                   \* records a failed save left out of state.json are saved
+                   \* again, and journaled when that save fails too
 
 VARIABLES
   st,        \* DagNode.state  (dag-executor.ts:6)
@@ -79,22 +89,23 @@ VARIABLES
   reg,       \* flusher registered (force-quit-journal.ts:84)
   journal,   \* ids journaled WITH a physical id
   persisted, \* ids in state.json on S3
-  queued,    \* queuedSave !== undefined (execute.ts:161)
+  queued,    \* queuedSave !== undefined (execute.ts:163)
   saving,    \* a savePartialState in flight on the chain
   snap,      \* the records the in-flight save carries
   regress,   \* a save wrote fewer records than the last one (history)
   dispAfterFail, \* a node was dispatched after some node failed (history)
-  run,       \* "exec" | "drained" | "done"
+  run,       \* "exec" | "drained" | "resave" | "final" | "done"
   exited,
   snapKnown, \* resources whose create had RETURNED in-process when the
              \* force-quit flusher took its snapshot (a call still in flight
              \* then can complete in AWS after any snapshot: inherently
              \* unrecordable, so not counted -- assumption A7)
-  exitKind   \* "none" | "engine" | "fq"
+  exitKind,  \* "none" | "engine" | "fq"
+  saveFailed \* the last settled save failed (execute.ts `stateBehind`, #7700)
 
 vars == <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
           journal, persisted, queued, saving, snap, regress, dispAfterFail,
-          run, exited, snapKnown, exitKind>>
+          run, exited, snapKnown, exitKind, saveFailed>>
 
 Running == {n \in Nodes : st[n] = "running"}
 AnyFailed == \E n \in Nodes : st[n] = "failed"
@@ -113,7 +124,7 @@ Init ==
   /\ queued = FALSE /\ saving = FALSE /\ snap = {}
   /\ regress = FALSE /\ dispAfterFail = FALSE
   /\ run = "exec" /\ exited = FALSE
-  /\ snapKnown = {} /\ exitKind = "none"
+  /\ snapKnown = {} /\ exitKind = "none" /\ saveFailed = FALSE
 
 -----------------------------------------------------------------------------
 (* DAG executor *)
@@ -135,7 +146,7 @@ Dispatch(n) ==
   /\ st' = [st EXCEPT ![n] = "running"]
   /\ ph' = [ph EXCEPT ![n] = "idle"]
   /\ dispAfterFail' = (dispAfterFail \/ AnyFailed)
-  /\ UNCHANGED <<aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
+  /\ UNCHANGED <<saveFailed, aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
                  journal, persisted, queued, saving, snap, regress, run, exited, snapKnown, exitKind>>
 
 \* dag-executor.ts:262-284
@@ -143,7 +154,7 @@ CanSkip(n) == st[n] = "pending" /\ \E d \in Deps[n] : st[d] \in {"failed", "skip
 Skip(n) ==
   /\ Live /\ run = "exec" /\ CanSkip(n)
   /\ st' = [st EXCEPT ![n] = "skipped"]
-  /\ UNCHANGED <<ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
+  /\ UNCHANGED <<saveFailed, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
                  journal, persisted, queued, saving, snap, regress, dispAfterFail,
                  run, exited, snapKnown, exitKind>>
 
@@ -156,7 +167,7 @@ CallOK(n) ==
   /\ ph' = [ph EXCEPT ![n] = "called"]
   /\ aws' = [aws EXCEPT ![n] = TRUE]
   /\ sink' = [sink EXCEPT ![n] = Reports]
-  /\ UNCHANGED <<st, mem, compl, failedId, interrupted, sigs, fq, reg, journal,
+  /\ UNCHANGED <<saveFailed, st, mem, compl, failedId, interrupted, sigs, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* Create fails (made or did not make the resource), or a post-create wait
@@ -173,10 +184,10 @@ Fail(n) ==
   /\ st' = [st EXCEPT ![n] = "failed"]
   /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:176)
   /\ interrupted' = TRUE
-  /\ UNCHANGED <<ph, mem, compl, sigs, fq, reg, journal, persisted, queued, saving,
+  /\ UNCHANGED <<saveFailed, ph, mem, compl, sigs, fq, reg, journal, persisted, queued, saving,
                  snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* saveStateAfterResource (execute.ts:211-231): join a queued save or queue one.
+\* saveStateAfterResource (execute.ts:244-264): join a queued save or queue one.
 Enqueue == queued' = TRUE
 
 \* create.ts:411 newResources[id] = ...; create.ts:444 clearCreatedReport().
@@ -185,7 +196,7 @@ Record(n) ==
   /\ ph' = [ph EXCEPT ![n] = "recorded"]
   /\ mem' = [mem EXCEPT ![n] = TRUE]
   /\ sink' = [sink EXCEPT ![n] = FALSE]
-  /\ UNCHANGED <<st, aws, compl, failedId, interrupted, sigs, fq, reg, journal,
+  /\ UNCHANGED <<saveFailed, st, aws, compl, failedId, interrupted, sigs, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* provision-node.ts:436 completedOperations.push, :525 saveStateAfterResource,
@@ -198,7 +209,7 @@ Complete(n) ==
   /\ compl' = [compl EXCEPT ![n] = TRUE]
   /\ st' = [st EXCEPT ![n] = "completed"]
   /\ Enqueue
-  /\ UNCHANGED <<ph, aws, failedId, interrupted, sigs, fq, reg, journal, persisted,
+  /\ UNCHANGED <<saveFailed, ph, aws, failedId, interrupted, sigs, fq, reg, journal, persisted,
                  saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* PostFail: the node already pushed completedOperations and queued its save,
@@ -208,27 +219,29 @@ PostRecordFail(n) ==
   /\ Live /\ PostFail /\ st[n] = "completed" /\ compl[n]
   /\ ~(\E m \in Nodes : n \in Deps[m] /\ st[m] # "pending")  \* before dependents could start
   /\ st' = [st EXCEPT ![n] = "failed"]
-  /\ UNCHANGED <<ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
+  /\ UNCHANGED <<saveFailed, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
                  journal, persisted, queued, saving, snap, regress, dispAfterFail,
                  run, exited, snapKnown, exitKind>>
 
 -----------------------------------------------------------------------------
-(* Save chain (execute.ts:154-231) *)
+(* Save chain (execute.ts:156-264) *)
 
 \* Chain starts the queued save: queuedSave = undefined, then build the
-\* state from LIVE newResources (execute.ts:221-224, 168-180).
+\* state from LIVE newResources (execute.ts:254-257, 177-192).
 SaveStart ==
   /\ Live /\ queued /\ ~saving
   /\ queued' = FALSE /\ saving' = TRUE
   /\ snap' = {n \in Nodes : mem[n]}
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
                  reg, journal, persisted, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 SaveEnd ==
   /\ Live /\ saving
   /\ \/ /\ persisted' = snap
         /\ regress' = (regress \/ ~(persisted \subseteq snap))
-     \/ UNCHANGED <<persisted, regress>>          \* save failed: warn only (A4)
+        /\ saveFailed' = FALSE
+     \/ /\ UNCHANGED <<persisted, regress>>   \* save failed: warn only (A4)
+        /\ saveFailed' = TRUE
   /\ saving' = FALSE
   /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
                  reg, journal, queued, snap, dispAfterFail, run, exited, snapKnown, exitKind>>
@@ -241,18 +254,21 @@ Drain ==
   /\ Live /\ run = "exec" /\ Running = {}
   /\ \A n \in Nodes : ~CanDispatch(n) /\ ~CanSkip(n)
   /\ run' = "drained"
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
                  reg, journal, persisted, queued, saving, snap, regress,
                  dispAfterFail, exited, snapKnown, exitKind>>
 
-\* execute.ts:416-420 await saveChain; then on failure/interrupt the
-\* pre-rollback save of newResources (execute.ts:483-524), takeOver
-\* (execute.ts:530) and the journal write (rollback-after-failure.ts:150-183),
+Succeeded == ~interrupted /\ ~AnyFailed
+
+\* execute.ts:449-453 await saveChain; then on failure/interrupt the
+\* pre-rollback save of newResources (execute.ts:516-557), takeOver
+\* (execute.ts:563) and the journal write (rollback-after-failure.ts:150-183),
 \* synchronous up to trackJournalWrite (journal-write.ts:100). On success the
 \* final save records everything. Waits for a started flush (takeOver).
 EngineFinish ==
   /\ Live /\ run = "drained" /\ ~queued /\ ~saving
   /\ fq \in {"none", "done"}
+  /\ ~(SuccessTail /\ Succeeded /\ fq = "none")
   /\ persisted' = {n \in Nodes : mem[n]}
   /\ journal' = IF fq = "none"
                   THEN journal \cup {n \in Nodes : compl[n] \/ failedId[n]}
@@ -260,9 +276,49 @@ EngineFinish ==
   /\ reg' = FALSE
   /\ run' = "done"
   /\ exited' = TRUE
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
                  queued, saving, snap, regress, dispAfterFail, snapKnown>>
   /\ exitKind' = "engine"
+
+
+\* SuccessTail: the success path past the DAG (execute.ts:708-751, the outputs resolved).
+\* GuardStateBehind (#7700's fix): with a record the last save left out, one
+\* more save of the live records runs while the flush is still registered;
+\* without it (main before #7700), takeOver unregisters the flush at once.
+TailCheck ==
+  /\ Live /\ SuccessTail /\ run = "drained" /\ ~queued /\ ~saving
+  /\ fq = "none" /\ Succeeded
+  /\ IF GuardStateBehind /\ saveFailed
+       THEN /\ run' = "resave" /\ saving' = TRUE
+            /\ snap' = {n \in Nodes : mem[n]}
+            /\ UNCHANGED reg
+       ELSE /\ run' = "final" /\ reg' = FALSE /\ UNCHANGED <<saveFailed, saving, snap>>
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+                 journal, persisted, queued, regress, dispAfterFail, exited,
+                 snapKnown, exitKind>>
+
+\* The re-save settled (SaveEnd, either way). Landed: takeOver. Failed: takeOver,
+\* a journal segment of every op (as the output-failure path writes one), and
+\* the deploy throws. A force-quit meanwhile journals instead (the flush).
+ResaveDone ==
+  /\ Live /\ run = "resave" /\ ~saving /\ fq = "none"
+  /\ reg' = FALSE
+  /\ IF saveFailed
+       THEN /\ journal' = journal \cup {n \in Nodes : compl[n] \/ failedId[n]}
+            /\ run' = "done" /\ exited' = TRUE /\ exitKind' = "engine"
+       ELSE /\ run' = "final" /\ UNCHANGED <<saveFailed, journal, exited, exitKind>>
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+                 persisted, queued, saving, snap, regress, dispAfterFail, snapKnown>>
+
+\* deploy-flow.ts: the final save, which may fail (the deploy then throws with
+\* no journal written). A force-quit before it lands exits (Sigint2, no flush).
+FinalSave ==
+  /\ Live /\ run = "final"
+  /\ \/ persisted' = {n \in Nodes : mem[n]}
+     \/ UNCHANGED persisted
+  /\ run' = "done" /\ exited' = TRUE /\ exitKind' = "engine"
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+                 reg, journal, queued, saving, snap, regress, dispAfterFail, snapKnown>>
 
 -----------------------------------------------------------------------------
 (* Signals *)
@@ -271,7 +327,7 @@ EngineFinish ==
 Sigint1 ==
   /\ Live /\ sigs = 0
   /\ sigs' = 1 /\ interrupted' = TRUE
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, fq, reg, journal,
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* cli/commands/deploy/helpers.ts:254 forceQuit -> startForceQuitFlushes
@@ -283,7 +339,7 @@ Sigint2 ==
   /\ sigs' = 2 /\ interrupted' = TRUE
   /\ IF reg THEN fq' = "wait" /\ UNCHANGED exited
             ELSE exited' = TRUE /\ UNCHANGED fq
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, reg, journal,
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, snapKnown>>
   /\ exitKind' = IF reg THEN exitKind ELSE "engine"
 
@@ -293,7 +349,7 @@ FlushWaitDone ==
   /\ \/ ~queued /\ ~saving
      \/ TRUE                                   \* FORCE_QUIT_STATE_WAIT_MS fired
   /\ fq' = "snap"
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
                  journal, persisted, queued, saving, snap, regress, dispAfterFail,
                  run, exited, snapKnown, exitKind>>
 
@@ -318,7 +374,7 @@ FlushWrite ==
   /\ journal' = journal \cup FlushSet
   /\ fq' = IF FlushRechecks THEN "written" ELSE "done"
   /\ snapKnown' = {n \in Nodes : aws[n]}
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, exitKind>>
 
 \* #7528's fix, journalLateOutcomes (force-quit-flush.ts:283-317): build
@@ -331,8 +387,8 @@ FlushRecheck ==
        THEN /\ fq' = "done" /\ exited' = TRUE /\ exitKind' = "fq"
             /\ UNCHANGED journal
        ELSE /\ journal' = journal \cup FlushSet
-            /\ UNCHANGED <<fq, exited, exitKind>>
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
+            /\ UNCHANGED <<saveFailed, fq, exited, exitKind>>
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, snapKnown>>
 
 \* deploy/helpers.ts:155-162 exit after flush; :145-150 budget exit (A6).
@@ -341,7 +397,7 @@ FQExit ==
   /\ \/ fq = "done"
      \/ BudgetExit /\ fq \in {"wait", "snap", "written"}
   /\ exited' = TRUE
-  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+  /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
                  reg, journal, persisted, queued, saving, snap, regress,
                  dispAfterFail, run, snapKnown>>
   /\ exitKind' = "fq"
@@ -352,6 +408,7 @@ Next ==
   \/ \E n \in Nodes : Dispatch(n) \/ Skip(n) \/ CallOK(n) \/ Fail(n)
                       \/ Record(n) \/ Complete(n) \/ PostRecordFail(n)
   \/ SaveStart \/ SaveEnd \/ Drain \/ EngineFinish
+  \/ TailCheck \/ ResaveDone \/ FinalSave
   \/ Sigint1 \/ Sigint2 \/ FlushWaitDone \/ FlushWrite \/ FlushRecheck \/ FQExit
   \/ Done
 
@@ -362,6 +419,7 @@ Fair ==
                       /\ WF_vars(CallOK(n) \/ Fail(n))
   /\ WF_vars(SaveStart) /\ WF_vars(SaveEnd) /\ WF_vars(Drain)
   /\ WF_vars(EngineFinish) /\ WF_vars(FlushWaitDone) /\ WF_vars(FlushWrite)
+  /\ WF_vars(TailCheck) /\ WF_vars(ResaveDone) /\ WF_vars(FinalSave)
   /\ WF_vars(FlushRecheck) /\ WF_vars(FQExit)
 
 Spec == Init /\ [][Next]_vars /\ Fair
@@ -386,7 +444,7 @@ ConcurrencyBound == Cardinality(Running) <= C
 \* P3a dag-executor.ts:24-30 "no new dispatch after first failure".
 NoDispatchAfterFailure == ~dispAfterFail
 
-\* P3b force-quit-journal.ts:5-12 / execute.ts:483-486: at exit, every
+\* P3b force-quit-journal.ts:5-12 / execute.ts:516-519: at exit, every
 \* resource made in AWS is in state.json or in the journal with its id.
 \* Weak form: once a force-quit flush started, only what had returned
 \* in-process at its snapshot must be recorded (A7).
@@ -401,7 +459,7 @@ Learned == {n \in Nodes : aws[n] /\ (ph[n] # "idle" \/ compl[n] \/ failedId[n])}
 NoLostLearnedResource ==
   exited => (Learned \cup snapKnown) \subseteq (persisted \cup journal)
 
-\* P5 execute.ts:154 serialized saves never persist an older record set.
+\* P5 execute.ts:156 serialized saves never persist an older record set.
 SaveMonotone == ~regress
 
 \* P4 every run terminates.

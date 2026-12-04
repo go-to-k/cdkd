@@ -6,13 +6,13 @@
  * the node completions (and the interrupt) in a random order.
  *
  * Model invariant -> what is checked here:
- * - DepsBeforeStart (CdkdDag.tla:379): when a node's fn starts, every
+ * - DepsBeforeStart (CdkdDag.tla:437): when a node's fn starts, every
  *   registered dependency is 'completed'.
- * - ConcurrencyBound (CdkdDag.tla:384): at most `concurrency` nodes are
+ * - ConcurrencyBound (CdkdDag.tla:442): at most `concurrency` nodes are
  *   'running' when a node's fn starts.
- * - NoDispatchAfterFailure (CdkdDag.tla:387): no fn starts once a node is
+ * - NoDispatchAfterFailure (CdkdDag.tla:445): no fn starts once a node is
  *   'failed', unless `continueAfterFailure`; none starts once cancelled().
- * - Termination (CdkdDag.tla:408): `execute` settles within the property's
+ * - Termination (CdkdDag.tla:466): `execute` settles within the property's
  *   timeout (a hang is reported as a shrunk counterexample).
  * The model's NoLostResource / SaveMonotone are about the deploy engine's save
  * chain and force-quit flush, not the executor, and are not checked here.

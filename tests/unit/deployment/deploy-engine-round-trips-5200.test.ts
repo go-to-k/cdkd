@@ -394,7 +394,10 @@ describe("the final save's deferred cleanup on a failing deploy (#5200)", () => 
         _state: StackState,
         options?: { deferCleanup?: (c: Promise<void>) => void }
       ) => {
-        options?.deferCleanup?.(
+        // Only the final save (the one handing a cleanup over) fails: a failed
+        // per-resource save now stops the deploy before it (#7700).
+        if (options?.deferCleanup === undefined) return 'etag-partial';
+        options.deferCleanup(
           cleanupHeld.then(() => {
             cleanupSettled = true;
           })
