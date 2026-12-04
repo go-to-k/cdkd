@@ -3,6 +3,7 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 
 /**
  * ECS Fargate Service create/UPDATE-props example stack (issues #975 / #5004 /
@@ -172,6 +173,19 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
 
     const cfnService = service.node.defaultChild as ecs.CfnService;
 
+    // go-to-k/cdkd#7685: a deployment alarm declared in phase 1 and dropped in
+    // phase 2 (the block stays). Declared in EVERY phase, so only the service's
+    // reference to it changes. Its metric is never emitted, and it does not
+    // read the service's own metrics, which would make a dependency cycle.
+    const deploymentAlarm = new cloudwatch.Alarm(this, 'DeploymentAlarm', {
+      metric: new cloudwatch.Metric({
+        namespace: 'CdkdInteg/EcsSvcUpdateProps',
+        metricName: 'NeverEmitted',
+      }),
+      threshold: 1,
+      evaluationPeriods: 1,
+    });
+
     // issue #609 backfill. DeploymentController / ForceNewDeployment are
     // present in EVERY phase (unchanged across the update deploys, so the
     // change-gated update path must NOT re-send them; only the
@@ -225,6 +239,9 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
           ResetOnHealthyTask: false,
           ThresholdConfiguration: { Type: 'COUNT', Value: 7 },
         },
+        // go-to-k/cdkd#7685: attached and enabled here; phase 2 drops it, and
+        // CloudFormation leaves `{alarmNames: [], enable: false, rollback: false}`.
+        Alarms: { AlarmNames: [deploymentAlarm.alarmName], Enable: true, Rollback: false },
       });
     } else {
       // Phase 2: genuinely REMOVE the fields so cdkd's UpdateService sees an
@@ -258,6 +275,10 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
           Rollback: isCircuitBreakerRollbackFlip,
         },
       });
+      // go-to-k/cdkd#7685: the overrides deep-merge into what the L2 renders,
+      // so delete `Alarms` explicitly: an L2-emitted default would otherwise
+      // be sent verbatim and the removal never reach update().
+      cfnService.addPropertyDeletionOverride('DeploymentConfiguration.Alarms');
     }
 
     // go-to-k/cdkd#5571: the default deploy waits for ECS steady state, and a
@@ -321,6 +342,11 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
       // round-trip AND gives verify.sh the real (cdkd-generated) service name.
       value: service.serviceName,
       description: 'ECS Fargate Service name',
+    });
+
+    new cdk.CfnOutput(this, 'DeploymentAlarmName', {
+      value: deploymentAlarm.alarmName,
+      description: 'CloudWatch alarm attached to Svc in phase 1 only (#7685)',
     });
 
     new cdk.CfnOutput(this, 'VpcId', {

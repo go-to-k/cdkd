@@ -22,6 +22,7 @@ import { unchangedBehindSecretReference } from '../../secret-reference-immutable
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { readConfigString } from '../../config-shape.js';
 import { withKeptServiceRemovals, type ServiceRemovedReferents } from './service-removal-keep.js';
+import { resetRemovedDeploymentAlarms } from './convert-service.js';
 import {
   recordedServiceNames,
   requestedRolloutOf,
@@ -261,7 +262,8 @@ export async function updateService(
   // it names are PARITY (the API default-fills the omitted member), while
   // the sweep of the REST of the tree found a loud AWS refusal for some
   // shapes and ONE genuine DIVERGENCE — see the last two bullets. That
-  // divergence (issue #1861) is FIXED: it is the only shape in this whole
+  // divergence (issue #1861) is FIXED: besides a dropped `Alarms` (#7685,
+  // `resetRemovedDeploymentAlarms`), it is the only shape in this whole
   // property that is NOT a pass-through, and it lives in
   // `resolveDeploymentConfiguration`.
   //   - KEPT block, sub-field dropped (send only `MaximumPercent: 150`):
@@ -383,7 +385,8 @@ export async function updateService(
   //         `clearOnUpdateRemoval` in `resolveDeploymentConfiguration`, so a
   //         declared-then-dropped member is sent as its AWS default. Every
   //         other shape in this comment block still ships as the verbatim
-  //         pass-through the rows above measured as parity.
+  //         pass-through the rows above measured as parity, except a
+  //         dropped `Alarms` (#7685).
   //         What CFn is doing there is applying a REMOVAL, not materializing
   //         defaults wholesale — measured, because the distinction decides
   //         the fix: a member the template NEVER declared (set out of band)
@@ -587,15 +590,27 @@ export async function updateService(
 
   // Verbatim PascalCase->camelCase conversion PLUS the member-level removal
   // reset inside `DeploymentCircuitBreaker` (issue #1861 — the last bullet
-  // of the block above). Everything else in this property stays a
+  // of the block above). Everything else in this property but `Alarms` stays a
   // pass-through, which the same measurement established as parity.
   // A rollback revert also restores a breaker the failed deploy ADDED
   // (go-to-k/cdkd#7278, `restoreRolledBackBreaker`).
-  const deploymentConfigurationInput = this.resolveDeploymentConfiguration(
+  // go-to-k/cdkd#7685: a dropped `Alarms` is detached, as CloudFormation
+  // does; a rollback revert restores the pre-deploy reading instead. Not
+  // under drift --revert: its previous side is an AWS readback.
+  const replay = replayingState ? { restoredObservedProperties, log, logicalId } : undefined;
+  const resolvedDeploymentConfiguration = this.resolveDeploymentConfiguration(
     properties,
     previousProperties,
-    replayingState ? { restoredObservedProperties, log, logicalId } : undefined
+    replay
   );
+  const deploymentConfigurationInput = desiredFromAwsReadback
+    ? resolvedDeploymentConfiguration
+    : resetRemovedDeploymentAlarms(
+        resolvedDeploymentConfiguration,
+        properties,
+        previousProperties,
+        replay
+      );
 
   try {
     const response = await client.send(

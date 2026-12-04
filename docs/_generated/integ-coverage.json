@@ -1375,6 +1375,7 @@
         "codedeploy-lambda-deployment-group",
         "composite-stack",
         "deep-getatt-chains",
+        "ecs-service-update-props",
         "full-stack-demo",
         "log-pipeline",
         "perf-cross-backend-check",
@@ -1396,6 +1397,9 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "ecs-service-update-props": [
+          "l2"
         ],
         "full-stack-demo": [
           "l2"

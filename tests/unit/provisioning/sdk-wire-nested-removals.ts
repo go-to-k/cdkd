@@ -31,7 +31,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1213;
+export const MAX_NESTED_UNMEASURED = 1212;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -574,7 +574,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::ECS::Service': {
     'CapacityProviderStrategy.*': UNMEASURED_NESTED,
-    'DeploymentConfiguration': UNMEASURED_NESTED,
+    'DeploymentConfiguration': '#7685',
     'DeploymentConfiguration.Alarms': UNMEASURED_NESTED,
     'DeploymentConfiguration.CanaryConfiguration': UNMEASURED_NESTED,
     'DeploymentConfiguration.DeploymentCircuitBreaker': UNMEASURED_NESTED,

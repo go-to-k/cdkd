@@ -336,6 +336,23 @@ if [ "${BASE_CB_ENABLE}" != "true" ]; then
 fi
 echo "    OK: base #1165 DeploymentConfiguration on AWS is maximumPercent=150, minimumHealthyPercent=50, circuitBreaker.enable=true"
 
+# Base assertion for go-to-k/cdkd#7685: phase 1 attaches DeploymentAlarm and
+# enables it, so the phase-2 detach assertion cannot pass on a service that
+# never carried the alarm.
+DEPLOYMENT_ALARM_NAME=$(echo "${STATE}" | jq -r '.outputs.DeploymentAlarmName // empty')
+if [ -z "${DEPLOYMENT_ALARM_NAME}" ]; then
+  echo "FAIL: DeploymentAlarmName missing from state outputs (#7685)" >&2
+  exit 1
+fi
+BASE_ALARMS=$(aws ecs describe-services \
+  --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" \
+  --query 'services[0].deploymentConfiguration.alarms' --output json 2>/dev/null | jq -c '{alarmNames, enable, rollback}')
+if [ "${BASE_ALARMS}" != "{\"alarmNames\":[\"${DEPLOYMENT_ALARM_NAME}\"],\"enable\":true,\"rollback\":false}" ]; then
+  echo "FAIL: base deploymentConfiguration.alarms is '${BASE_ALARMS}', expected ${DEPLOYMENT_ALARM_NAME} attached and enabled (#7685 baseline never landed, so the phase-2 detach assertion would be vacuous)" >&2
+  exit 1
+fi
+echo "    OK: base deploymentConfiguration.alarms attaches ${DEPLOYMENT_ALARM_NAME}, enabled (#7685 baseline)"
+
 # Base assertion for issue #1861 (member-level removal reset): phase 1 declares
 # the two OPTIONAL DeploymentCircuitBreaker members with NON-DEFAULT values, so
 # the phase-2 reset assertion below can discriminate. If this baseline were the
@@ -624,6 +641,14 @@ echo "    OK: observedProperties captured AvailabilityZoneRebalancing=DISABLED +
 
 # --- Phase 2: UPDATE pass (issue #975 add-on-update + #5004 retain-on-removal) --
 echo "==> Phase 2: redeploy with CDKD_TEST_UPDATE=true (flip EnableECSManagedTags + PropagateTags; DROP PlatformVersion / grace)"
+# go-to-k/cdkd#7685 premise: the phase-2 template keeps DeploymentConfiguration
+# but declares no Alarms, so the deploy below reaches update() as a removal.
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+ALARMS_DECLARED=$(jq -r '[.Resources[] | select(.Type == "AWS::ECS::Service") | .Properties.DeploymentConfiguration | if type == "object" then (has("Alarms") | tostring) else "no-block" end] | join(",")' "cdk.out/${STACK}.template.json")
+if [ "${ALARMS_DECLARED}" != "false" ]; then
+  echo "FAIL: #7685 premise: the phase-2 service's DeploymentConfiguration declares Alarms or no block ('${ALARMS_DECLARED}', expected 'false')" >&2
+  exit 1
+fi
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -766,6 +791,19 @@ elif [ "${AFTER_CB_TH_TYPE}" != "BOUNDED_PERCENT" ] || [ "$(printf '%s' "${AFTER
   exit 1
 fi
 echo "    OK: after removal, AWS reset circuitBreaker resetOnHealthyTask=true, thresholdConfiguration={BOUNDED_PERCENT,50} (#1861 member-level removal CLOSED)"
+
+# go-to-k/cdkd#7685: phase 2 dropped `Alarms` from a DeploymentConfiguration it
+# still declares. CloudFormation detaches the alarm (measured:
+# `{alarmNames: [], enable: false, rollback: false}`); UpdateService alone keeps
+# an omitted member, so the stale phase-1 alarm is the regression.
+AFTER_ALARMS=$(aws ecs describe-services \
+  --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" \
+  --query 'services[0].deploymentConfiguration.alarms' --output json 2>/dev/null | jq -c '{alarmNames, enable, rollback}')
+if [ "${AFTER_ALARMS}" != '{"alarmNames":[],"enable":false,"rollback":false}' ]; then
+  echo "FAIL: after removal, deploymentConfiguration.alarms is '${AFTER_ALARMS}', expected {\"alarmNames\":[],\"enable\":false,\"rollback\":false} (#7685: CloudFormation detaches a dropped deployment alarm)" >&2
+  exit 1
+fi
+echo "    OK: after removal, AWS detached the deployment alarm (alarmNames=[], enable=false) (#7685 CloudFormation parity)"
 
 # --- Phase 2b: ForceNewDeployment nonce bump forces a fresh rollout (#609) --
 # The phase-2b template is IDENTICAL to phase 2 except the
@@ -1028,4 +1066,4 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 echo ""
-echo "==> ecs-service-update-props test passed (EnableECSManagedTags + PropagateTags UpdateService mapping (#975); PlatformVersion + HealthCheckGracePeriodSeconds retained-on-removal (#5004); DeploymentConfiguration nested-object PascalCase->camelCase on create + update (#1165); DeploymentCircuitBreaker member-level removal reset AND the never-declared arm that discriminates it (#1861); AvailabilityZoneRebalancing + DeploymentController + ForceNewDeployment forced-rollout (#609); AvailabilityZoneRebalancing kept + Monitoring reset on removal (#1160); clean destroy)"
+echo "==> ecs-service-update-props test passed (EnableECSManagedTags + PropagateTags UpdateService mapping (#975); PlatformVersion + HealthCheckGracePeriodSeconds retained-on-removal (#5004); DeploymentConfiguration nested-object PascalCase->camelCase on create + update (#1165); DeploymentCircuitBreaker member-level removal reset AND the never-declared arm that discriminates it (#1861); AvailabilityZoneRebalancing + DeploymentController + ForceNewDeployment forced-rollout (#609); AvailabilityZoneRebalancing kept + Monitoring reset on removal (#1160); dropped deployment Alarms detached (#7685); clean destroy)"
