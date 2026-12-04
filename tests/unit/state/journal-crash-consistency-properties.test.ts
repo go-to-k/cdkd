@@ -57,6 +57,7 @@ import fc from 'fast-check';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { reserveStackCreateToken } from '../../../src/provisioning/providers/create-token-ledger.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
@@ -166,10 +167,13 @@ type Cmd =
       /** Index into RES of the op that fails, or -1. */
       failOn: number;
       /**
-       * The failing create is refused before it reserves its token (a
-       * pre-flight refusal, or a non-token resource): it leaves no ledger entry.
+       * How the failing create fails: `early`, refused before it reserves its
+       * token (a pre-flight refusal, or a non-token resource), so it leaves no
+       * ledger entry; `partial`, after AWS made the resource, its id carried by
+       * the error (a proven orphan the rollback deletes); otherwise after the
+       * reservation, having made nothing.
        */
-      failEarly?: boolean;
+      failMode?: 'early' | 'plain' | 'partial';
       /** Kill after this many steps (0: never). */
       crashAt: number;
       /** The success path's journal DeleteObject fails (the model's DeleteMayFail). */
@@ -350,16 +354,20 @@ function segId(seg: Pick<Segment, 'timestamp' | 'runId'>): string {
 const never = (): Promise<never> => new Promise<never>(() => undefined);
 
 /** The fake AWS, as one process's provider sees it. */
-function providerFor(world: World, proc: RunProc, failOn?: string, failEarly = false) {
+function providerFor(world: World, proc: RunProc, failOn?: string, failMode = 'plain') {
   const after = <T>(value: T): Promise<T> =>
     Promise.resolve().then(() => (proc.dead ? never() : value));
   return {
     create: async (logicalId: string, _type: string, properties: Record<string, unknown>) => {
       if (proc.dead) return never();
-      if (failEarly && logicalId === failOn) throw new Error(`injected create refusal of ${logicalId}`);
+      if (failMode === 'early' && logicalId === failOn) {
+        throw new Error(`injected create refusal of ${logicalId}`);
+      }
       const reserved = await reserveStackCreateToken({ logicalId, immutableInputs: [], maxLength: 64 });
       if (proc.dead) return never();
-      if (logicalId === failOn) throw new Error(`injected create failure of ${logicalId}`);
+      if (logicalId === failOn && failMode !== 'partial') {
+        throw new Error(`injected create failure of ${logicalId}`);
+      }
       const holder = [...world.aws].find(([, l]) => l.token === reserved.value);
       let pid: string;
       if (holder) pid = holder[0];
@@ -368,6 +376,9 @@ function providerFor(world: World, proc: RunProc, failOn?: string, failEarly = f
         world.aws.set(pid, { logicalId, token: reserved.value, gen: Number(properties['Gen']) });
       }
       world.step(proc, `create ${logicalId}=${pid}${holder ? ' (handed back)' : ''}`);
+      if (logicalId === failOn) {
+        throw markCreatedBeforeFailure(new Error(`injected post-create failure of ${logicalId}`), logicalId, TYPE, pid);
+      }
       return after({ physicalId: pid, attributes: {} });
     },
     update: async (
@@ -446,7 +457,7 @@ const lockManager = () => ({
 async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'deploy' }>) {
   const gen = proc.ep;
   const failOn = cmd.failOn >= 0 ? RES[cmd.failOn] : undefined;
-  const provider = providerFor(world, proc, failOn, cmd.failEarly === true);
+  const provider = providerFor(world, proc, failOn, cmd.failMode);
   const backend = backendFor(world, proc);
   const save = backend.saveState.bind(backend);
   backend.saveState = ((...args: Parameters<S3StateBackend['saveState']>) => {
@@ -595,7 +606,7 @@ const cmdArb: fc.Arbitrary<Cmd> = fc.oneof(
       kind: fc.constant('deploy' as const),
       change: fc.array(fc.boolean(), { minLength: RES.length, maxLength: RES.length }),
       failOn: fc.integer({ min: -1, max: RES.length - 1 }),
-      failEarly: fc.boolean(),
+      failMode: fc.constantFrom<'early' | 'plain' | 'partial'>('early', 'plain', 'partial'),
       crashAt: crashArb,
       deleteFails: fc.boolean(),
     }),
@@ -672,19 +683,19 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
   // finds A's CREATE in the segment and let the ledger go, naming the NEW A.
   // Every kill point of both runs, from an empty stack.
   it('a create re-made after a killed rollback stays named (every kill point)', async () => {
-    for (const failEarly of [true, false])
+    for (const failMode of ['early', 'plain', 'partial'] as const)
     for (let k = 1; k <= 12; k++) {
       for (let j = 1; j <= 8; j++) {
         const world = await runWorld(
           [
-            { kind: 'deploy', change: [true, true, false], failOn: 1, failEarly, crashAt: 0, deleteFails: false },
+            { kind: 'deploy', change: [true, true, false], failOn: 1, failMode, crashAt: 0, deleteFails: false },
             { kind: 'rollback', crashAt: k },
             { kind: 'deploy', change: [true, true, false], failOn: -1, crashAt: j, deleteFails: false },
             { kind: 'rollback', crashAt: 0 },
           ],
           false
         );
-        const at = `failEarly ${failEarly}, rollback killed at ${k}, deploy at ${j}`;
+        const at = `failMode ${failMode}, rollback killed at ${k}, deploy at ${j}`;
         expect(world.s3.unexpected, at).toEqual([]);
         expect(world.violations, at).toEqual([]);
       }

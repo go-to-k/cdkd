@@ -281,6 +281,29 @@ export class CreateTokenLedger {
   }
 
   /**
+   * go-to-k/cdkd#7704: a rollback took back these creates' resources. Their
+   * entries go and the nonce rotates, as {@link rotate} does for one kept
+   * resource, so the ledger only ever names creates no rollback undid (a
+   * first deploy's rollback keeps its record while it names any). Answers
+   * whether that persisted; never throws, and a failure only leaves entries.
+   */
+  letGo(logicalIds: readonly string[]): Promise<boolean> {
+    return this.serialized(async () => {
+      try {
+        const doc = await this.current();
+        if (doc === null) return true;
+        doc.nonce = randomUUID();
+        for (const id of logicalIds) delete doc.sent[id];
+        await this.persist(doc);
+        return true;
+      } catch {
+        this.stale = true;
+        return false;
+      }
+    });
+  }
+
+  /**
    * go-to-k/cdkd#4705: the stored `sent` entries (a copy). Throws when the
    * ledger cannot be read; `{}` when the stack has none.
    */
