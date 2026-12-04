@@ -9,6 +9,8 @@ import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 /**
  * Drift-revert E2E test stack.
@@ -65,6 +67,10 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  *    verify.sh attaches a NoChangeNotification policy out of band; the
  *    declared, captured-empty baseline makes it drift, and `--revert` must
  *    clear it (PutParameter keeps policies when `Policies` is omitted).
+ *  - A DynamoDB table with a stream, read by a Lambda event source mapping
+ *    and the `grantStreamRead` policy (issue #7673). Step 6i turns the stream
+ *    off out of band; `--revert` turns it back on under a NEW stream ARN and
+ *    must name the mapping and the policy still on the old one.
  */
 export class DriftRevertStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -226,6 +232,24 @@ export class DriftRevertStack extends cdk.Stack {
       tier: 'Advanced',
       policies: '[]',
     });
+
+    // Issue #7673: a table stream and its two readers.
+    const streamTable = new dynamodb.Table(this, 'StreamTable', {
+      partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      stream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const streamFn = new lambda.Function(this, 'StreamFn', {
+      runtime: lambda.Runtime.PYTHON_3_12,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('def handler(event, context):\n    return None\n'),
+    });
+    streamFn.addEventSourceMapping('StreamEsm', {
+      eventSourceArn: streamTable.tableStreamArn!,
+      startingPosition: lambda.StartingPosition.LATEST,
+    });
+    streamTable.grantStreamRead(streamFn);
 
     new cdk.CfnOutput(this, 'BucketName', {
       value: bucket.bucketName,

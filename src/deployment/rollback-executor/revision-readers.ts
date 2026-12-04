@@ -1,9 +1,12 @@
 import type { ResourceState, StackState } from '../../types/state.js';
 import { type CompletedOperation } from './types.js';
+import { TAKEN_AWAY_MOVED_ATTRS } from '../../analyzer/diff-calculator/moved-attr-lifetime.js';
+import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../provisioning/create-only-snapshot.generated.js';
 import {
-  HAND_IN_PLACE_UPDATE_DERIVED_ATTRS,
-  HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
-} from '../../analyzer/diff-calculator/shared.js';
+  createOnlyChangeRequiresReplacement,
+  withSpecReplacementPaths,
+} from '../../provisioning/create-only-properties.js';
+import { deepEqual, isReplacementOp } from './plan/classify.js';
 import {
   mentionsMask,
   recordedSecrecyOf,
@@ -25,7 +28,8 @@ import { safeMsg } from '../../utils/display-safe.js';
  * after the job definition and sends it the revision the revert recorded.
  *
  * An EC2 instance's stop / start revert gives it a new public address the
- * same way, and the old one is released.
+ * same way, and the old one is released. A DynamoDB table's stream revert
+ * (go-to-k/cdkd#7673) mints a new stream ARN, and AWS disables the old stream.
  *
  * Decided by provenance: a reader is an op whose OLD record depends on the
  * upstream and holds the upstream's old recorded value of a
@@ -37,16 +41,18 @@ import { safeMsg } from '../../utils/display-safe.js';
 /**
  * The attributes an in-place revert can move to a value AWS did not hold
  * before, while AWS takes the old one away: a deregistered job definition
- * revision, a released public address. Each value is a distinctive string, so
- * it is matched as a whole token. Left out on purpose: a launch template's or
- * an AgentCore runtime's version number (the old version stays usable, and a
- * short integer is no token to match), operational statuses, and the
- * generated Cloud Control rows (timestamps).
+ * revision, a released public address, a disabled DynamoDB stream
+ * (go-to-k/cdkd#7673). Derived from the lifetime every in-place
+ * derived-attribute row carries (`moved-attr-lifetime.ts`), never a hand list
+ * a type can be missing from. Each value is matched as a whole token.
  */
-const ROLLBACK_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
-  ...HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
-  'AWS::EC2::Instance': HAND_IN_PLACE_UPDATE_DERIVED_ATTRS['AWS::EC2::Instance']!,
-});
+const ROLLBACK_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = TAKEN_AWAY_MOVED_ATTRS;
+
+/**
+ * A bare number (a port) is no token to match: a reader may hold the same
+ * digits for anything. Bound: its readers are neither moved nor named.
+ */
+const BARE_NUMBER = /^[0-9]+$/;
 
 /** Upstream logical id -> (old recorded value -> the value its revert recorded). */
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
@@ -69,6 +75,7 @@ function revisionValues(
     if (
       typeof value === 'string' &&
       value !== '' &&
+      !BARE_NUMBER.test(value) &&
       recordedSecrecyOf(record, { field: 'attributes', key: attr }) === 'clear'
     ) {
       out.set(attr, value);
@@ -255,6 +262,39 @@ function movesFor(
 }
 
 /**
+ * go-to-k/cdkd#7673: `bag` substituted, but for every top-level key where the
+ * substitution would change a create-only path of `resourceType`. An
+ * in-place revert cannot move such a value (an event source mapping's
+ * `EventSourceArn` on a moved DynamoDB stream: UpdateEventSourceMapping does
+ * not take it), so sending it would record a value AWS does not hold. The
+ * key keeps its old value, and the reader is named as left behind. Read from
+ * the committed snapshot: no lookup on the replay path.
+ */
+function keepCreateOnly<T>(resourceType: string, bag: T, pairs: ReadonlyMap<string, string>): T {
+  const substituted = substituteRevisions(bag, pairs);
+  if (substituted === bag || bag === null || typeof bag !== 'object' || Array.isArray(bag)) {
+    return substituted;
+  }
+  const paths = withSpecReplacementPaths(
+    resourceType,
+    CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []
+  );
+  if (paths.length === 0) return substituted;
+  const before = bag as Record<string, unknown>;
+  const after = { ...(substituted as Record<string, unknown>) };
+  let kept = false;
+  for (const key of Object.keys(after)) {
+    if (after[key] === before[key]) continue;
+    if (createOnlyChangeRequiresReplacement(paths, key, before[key], after[key], deepEqual)) {
+      after[key] = before[key];
+      kept = true;
+    }
+  }
+  if (!kept) return substituted;
+  return (Object.keys(after).every((key) => after[key] === before[key]) ? bag : after) as T;
+}
+
+/**
  * `op` with its old record's moved revisions replaced by what their reverts
  * recorded, for the replay to send and record; `op` itself when its old
  * record depends on no moved upstream or holds none of its old values.
@@ -266,8 +306,13 @@ export function withRevisionReaderProperties(
   if (moves.size === 0 || op.changeType === 'CREATE' || op.previousState === undefined) return op;
   const pairs = movesFor(op.previousState, moves);
   if (pairs.size === 0) return op;
-  const properties = substituteRevisions(op.previousState.properties, pairs);
-  const observed = substituteRevisions(op.previousState.observedProperties, pairs);
+  const inPlace = op.changeType === 'UPDATE' && !isReplacementOp(op);
+  const properties = inPlace
+    ? keepCreateOnly(op.resourceType, op.previousState.properties, pairs)
+    : substituteRevisions(op.previousState.properties, pairs);
+  const observed = inPlace
+    ? keepCreateOnly(op.resourceType, op.previousState.observedProperties, pairs)
+    : substituteRevisions(op.previousState.observedProperties, pairs);
   if (
     properties === op.previousState.properties &&
     observed === op.previousState.observedProperties

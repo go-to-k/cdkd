@@ -1,0 +1,354 @@
+import {
+  HAND_IN_PLACE_UPDATE_DERIVED_ATTRS,
+  HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
+  HAND_IN_PLACE_UPDATE_STATUS_ATTRS,
+  IN_PLACE_UPDATE_ATTRS_MOVED_BY,
+} from './shared.js';
+import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
+
+/**
+ * go-to-k/cdkd#7673 (the class of #7292): what happens to the OLD value of an
+ * attribute an in-place update (or its revert) moves.
+ *
+ *   - `taken-away`   — AWS takes the old value away: a deregistered job
+ *                      definition revision, a released public address, a
+ *                      disabled DynamoDB stream, a renamed principal's ARN.
+ *                      A reader still holding it names nothing usable.
+ *   - `stays-usable` — the old value still names something that works: a
+ *                      launch template version, a state machine revision,
+ *                      another resource the update re-pointed away from.
+ *   - `status`       — a status, timestamp, writer or setting: a reader holds
+ *                      a copy, never a handle to something AWS can remove.
+ *
+ * Every row of the in-place derived-attribute tables carries one, so a type
+ * cannot be silently missing from {@link TAKEN_AWAY_MOVED_ATTRS}, which the
+ * rollback replay and `cdkd drift --revert` read to find (and name) the
+ * readers a move leaves behind. `tests/unit/deployment/moved-attr-lifetime-7673.test.ts`
+ * fails on a row with no verdict.
+ */
+export type MovedAttrLifetime = 'taken-away' | 'stays-usable' | 'status';
+
+interface LifetimeVerdict {
+  readonly lifetime: MovedAttrLifetime;
+  readonly reason: string;
+}
+
+const verdict = (lifetime: MovedAttrLifetime, reason: string): LifetimeVerdict => ({
+  lifetime,
+  reason,
+});
+const takenAway = (reason: string): LifetimeVerdict => verdict('taken-away', reason);
+const staysUsable = (reason: string): LifetimeVerdict => verdict('stays-usable', reason);
+const status = (reason: string): LifetimeVerdict => verdict('status', reason);
+
+const PORT = takenAway('the instance stops listening on the old port');
+const MANAGED_SECRET = takenAway(
+  'turning the managed master password off deletes the secret RDS manages, so turning it on again mints a new one'
+);
+const UPDATE_TIME = status('an update timestamp');
+
+/**
+ * The hand verdicts: every row of `HAND_IN_PLACE_UPDATE_DERIVED_ATTRS`,
+ * `HAND_IN_PLACE_UPDATE_REVISION_ATTRS` and `IN_PLACE_UPDATE_ATTRS_MOVED_BY`,
+ * and any Cloud Control or status row whose shape rule would be wrong.
+ */
+export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
+  Record<string, Readonly<Record<string, LifetimeVerdict>>>
+> = Object.freeze({
+  // HAND_IN_PLACE_UPDATE_DERIVED_ATTRS
+  'AWS::EC2::LaunchTemplate': {
+    LatestVersionNumber: staysUsable('earlier launch template versions stay usable'),
+    DefaultVersionNumber: staysUsable('earlier launch template versions stay usable'),
+  },
+  'AWS::EC2::Instance': {
+    PublicIp: takenAway('a stop / start releases the public address (#5446)'),
+    PublicDnsName: takenAway('the public DNS name follows the released address (#5446)'),
+    PrivateDnsName: takenAway('a HostnameType change renames the private DNS name (#5630)'),
+  },
+  'AWS::BedrockAgentCore::Runtime': {
+    AgentRuntimeVersion: staysUsable('earlier runtime versions stay usable (#6962)'),
+    LastUpdatedAt: UPDATE_TIME,
+  },
+  // HAND_IN_PLACE_UPDATE_REVISION_ATTRS
+  'AWS::Batch::JobDefinition': {
+    JobDefinitionArn: takenAway('an update deregisters the revision it replaced (#7285)'),
+  },
+  // IN_PLACE_UPDATE_ATTRS_MOVED_BY
+  'AWS::RDS::DBCluster': {
+    'MasterUserSecret.SecretArn': MANAGED_SECRET,
+    StorageThroughput: status('a storage setting'),
+    Endpoint: PORT,
+    'Endpoint.Port': PORT,
+  },
+  'AWS::RDS::DBInstance': {
+    'MasterUserSecret.SecretArn': MANAGED_SECRET,
+    Endpoint: PORT,
+    'Endpoint.Port': PORT,
+    ListenerEndpoint: PORT,
+    'ListenerEndpoint.Port': PORT,
+    CertificateDetails: staysUsable('the previous CA stays a valid CA identifier'),
+    'CertificateDetails.CAIdentifier': staysUsable('the previous CA stays a valid CA identifier'),
+    'CertificateDetails.ValidTill': status('a certificate expiry time'),
+    SecondaryAvailabilityZone: status('where the standby runs'),
+  },
+  'AWS::CodeStarConnections::SyncConfiguration': {
+    OwnerId: staysUsable('the previously linked repository still exists'),
+    RepositoryName: staysUsable('the previously linked repository still exists'),
+    ProviderType: staysUsable('the previously linked repository still exists'),
+  },
+  'AWS::DataSync::LocationFSxWindows': {
+    LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
+  },
+  'AWS::DataSync::LocationS3': {
+    LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
+  },
+  'AWS::DataSync::LocationEFS': {
+    LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
+  },
+  'AWS::DataSync::LocationFSxLustre': {
+    LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
+  },
+  'AWS::DataSync::LocationFSxOpenZFS': {
+    LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
+  },
+  'AWS::DataSync::LocationFSxONTAP': {
+    LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
+  },
+  'AWS::DataSync::LocationNFS': {
+    LocationUri: staysUsable(
+      'the location keeps its ARN; the old host and path stay on the storage'
+    ),
+  },
+  'AWS::DataSync::LocationSMB': {
+    LocationUri: staysUsable(
+      'the location keeps its ARN; the old host and path stay on the storage'
+    ),
+  },
+  'AWS::DataSync::LocationHDFS': {
+    LocationUri: staysUsable('the location keeps its ARN; the old name node and path stay'),
+  },
+  'AWS::DataSync::LocationObjectStorage': {
+    LocationUri: staysUsable(
+      'the location keeps its ARN; the old host and path stay on the storage'
+    ),
+  },
+  'AWS::DataSync::LocationAzureBlob': {
+    LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
+  },
+  'AWS::Deadline::Monitor': {
+    Url: takenAway(
+      'UpdateMonitor moves the monitor to the new subdomain; the old URL stops serving it'
+    ),
+  },
+  'AWS::EC2::GatewayRouteTableAssociation': {
+    AssociationId: takenAway('ReplaceRouteTableAssociation ends the old association'),
+  },
+  'AWS::EC2::VPCEndpoint': {
+    NetworkInterfaceIds: takenAway('a removed subnet deletes its interface'),
+    DnsEntries: takenAway('a removed subnet or DNS option drops its DNS names'),
+  },
+  'AWS::DynamoDB::Table': {
+    StreamArn: takenAway(
+      'turning the stream off disables it; turning it on or changing the view type mints a new stream (#6999)'
+    ),
+  },
+  'AWS::DynamoDB::GlobalTable': {
+    StreamArn: takenAway(
+      'turning the stream off disables it; turning it on or changing the view type mints a new stream (#6999)'
+    ),
+  },
+  'AWS::BedrockAgentCore::Evaluator': {
+    EvaluatorType: status('a description of the configuration'),
+    Provider: status('a description of the configuration'),
+    UpdatedAt: UPDATE_TIME,
+  },
+  'AWS::CloudFormation::WaitCondition': {
+    Data: status('a copy of the signals received'),
+  },
+  'AWS::CloudTrail::Trail': {
+    SnsTopicArn: staysUsable('another resource: the previous topic still exists'),
+  },
+  'AWS::CodeCommit::Repository': {
+    Arn: takenAway('UpdateRepositoryName renames it; the old name names nothing'),
+    Name: takenAway('UpdateRepositoryName renames it; the old name names nothing'),
+    CloneUrlHttp: takenAway('UpdateRepositoryName renames it; the old URL names nothing'),
+    CloneUrlSsh: takenAway('UpdateRepositoryName renames it; the old URL names nothing'),
+  },
+  'AWS::DocDB::DBCluster': {
+    ServerlessV2PlatformVersion: status('a platform level'),
+  },
+  'AWS::EC2::Subnet': {
+    Ipv6CidrBlocks: takenAway('a replaced IPv6 block is disassociated from the subnet'),
+  },
+  'AWS::EC2::VPCGatewayAttachment': {
+    AttachmentType: status('which kind of gateway is attached'),
+  },
+  'AWS::IAM::Group': {
+    Arn: takenAway('UpdateGroup moves the group to the new path; the old ARN names nothing'),
+  },
+  'AWS::IAM::User': {
+    Arn: takenAway('UpdateUser moves the user to the new path; the old ARN names nothing'),
+  },
+  'AWS::IAM::ManagedPolicy': {
+    DefaultVersionId: staysUsable('the previous version stays as a non-default version'),
+    UpdateDate: UPDATE_TIME,
+    AttachmentCount: status('a count'),
+  },
+  'AWS::Kinesis::Stream': {
+    WarmThroughputObject: status('a throughput setting'),
+  },
+  'AWS::Lambda::Function': {
+    SnapStartResponse: status('a SnapStart setting and its optimization status'),
+    'SnapStartResponse.ApplyOn': status('a SnapStart setting'),
+    'SnapStartResponse.OptimizationStatus': status('an optimization status'),
+  },
+  'AWS::Lambda::MicrovmImage': {
+    LatestActiveImageVersion: staysUsable('a new image version beside the earlier ones'),
+    LatestFailedImageVersion: staysUsable('a new image version beside the earlier ones'),
+    UpdatedAt: UPDATE_TIME,
+  },
+  'AWS::Lambda::WebFunctionEndpoint': { UpdatedAt: UPDATE_TIME },
+  'AWS::Lambda::NetworkConnector': {
+    LatestVersion: staysUsable('a new connector version beside the earlier ones'),
+    LatestVersionArn: staysUsable('a new connector version beside the earlier ones'),
+  },
+  'AWS::Logs::DeliverySource': {
+    ResourceArns: staysUsable('another resource: the previous source still exists'),
+    Service: status('the service of the source'),
+  },
+  'AWS::Neptune::DBCluster': { Port: PORT },
+  'AWS::Pipes::Pipe': {
+    CurrentState: status('an operational state'),
+    LastModifiedTime: UPDATE_TIME,
+  },
+  'AWS::S3::Bucket': {
+    'MetadataTableConfiguration.S3TablesDestination.TableArn': staysUsable(
+      'deleting a metadata configuration leaves its table in the table bucket'
+    ),
+    'MetadataTableConfiguration.S3TablesDestination.TableNamespace': staysUsable(
+      'deleting a metadata configuration leaves its table in the table bucket'
+    ),
+    'MetadataConfiguration.Destination': staysUsable(
+      'deleting a metadata configuration leaves its tables in the table bucket'
+    ),
+    'MetadataConfiguration.JournalTableConfiguration.TableName': staysUsable(
+      'deleting a metadata configuration leaves its tables in the table bucket'
+    ),
+    'MetadataConfiguration.JournalTableConfiguration.TableArn': staysUsable(
+      'deleting a metadata configuration leaves its tables in the table bucket'
+    ),
+    'MetadataConfiguration.InventoryTableConfiguration.TableName': staysUsable(
+      'deleting a metadata configuration leaves its tables in the table bucket'
+    ),
+    'MetadataConfiguration.InventoryTableConfiguration.TableArn': staysUsable(
+      'deleting a metadata configuration leaves its tables in the table bucket'
+    ),
+    'MetadataConfiguration.AnnotationTableConfiguration.TableName': staysUsable(
+      'deleting a metadata configuration leaves its tables in the table bucket'
+    ),
+    'MetadataConfiguration.AnnotationTableConfiguration.TableArn': staysUsable(
+      'deleting a metadata configuration leaves its tables in the table bucket'
+    ),
+  },
+  'AWS::StepFunctions::StateMachine': {
+    StateMachineRevisionId: staysUsable(
+      'earlier revisions stay addressable by versions and aliases'
+    ),
+  },
+  'AWS::WAFv2::WebACL': { Capacity: status('a computed capacity') },
+});
+
+/** A version or revision: an update appends one, and the earlier ones stay. */
+const VERSIONED_SEGMENT = /Version|Revision/;
+/**
+ * A status, timestamp or writer, as the in-place attribute audit names them
+ * (`scripts/gen-in-place-attr-coverage.ts`'s moving rules).
+ */
+const STATUS_SEGMENT =
+  /(Status|State|Statuses|States)(Message|Reason|Reasons|Detail|Details|Info|Code|Description|Summary|Summaries|SummaryByRegion)?$|^(Last)?(Modification)?(Error|Errors|Failure)(Message|Reason|Reasons|Details|Info|Code)?$|^(Health|Progress)$|Update|Modif|^(LastModified(By|User|Region)|(Last)?UpdatedBy|ETag)$/;
+
+/**
+ * The verdict of a generated Cloud Control row by its name: every one comes
+ * from a MOVING rule of the in-place attribute audit (an update timestamp, a
+ * version or revision, the last writer, an operational status), none of which
+ * names something an update takes away. `undefined` for a name of no such
+ * shape, which the invariant test refuses. A Cloud Control type whose
+ * revision lives in its ARN (`REVISIONED_ARN_TYPES`) takes a hand verdict.
+ */
+export function generatedRowLifetime(attribute: string): MovedAttrLifetime | undefined {
+  const segments = attribute.split('.');
+  if (segments.some((s) => VERSIONED_SEGMENT.test(s))) return 'stays-usable';
+  if (segments.some((s) => STATUS_SEGMENT.test(s))) return 'status';
+  return undefined;
+}
+
+/** Where a derived-attribute row comes from. */
+export type DerivedAttrRowSource = 'hand' | 'status' | 'revision' | 'moved-by' | 'generated';
+
+/** Every in-place derived-attribute row, with the table it comes from. */
+export function derivedAttrRows(): Array<{
+  type: string;
+  attribute: string;
+  source: DerivedAttrRowSource;
+}> {
+  const out: Array<{
+    type: string;
+    attribute: string;
+    source: DerivedAttrRowSource;
+  }> = [];
+  const add = (
+    table: Readonly<Record<string, Iterable<string>>>,
+    source: DerivedAttrRowSource
+  ): void => {
+    for (const [type, attrs] of Object.entries(table)) {
+      for (const attribute of attrs) out.push({ type, attribute, source });
+    }
+  };
+  add(HAND_IN_PLACE_UPDATE_DERIVED_ATTRS, 'hand');
+  add(HAND_IN_PLACE_UPDATE_STATUS_ATTRS, 'status');
+  add(HAND_IN_PLACE_UPDATE_REVISION_ATTRS, 'revision');
+  add(
+    Object.fromEntries(
+      Object.entries(IN_PLACE_UPDATE_ATTRS_MOVED_BY).map(([type, attrs]) => [
+        type,
+        Object.keys(attrs),
+      ])
+    ),
+    'moved-by'
+  );
+  add(CC_IN_PLACE_UPDATE_DERIVED_ATTRS, 'generated');
+  return out;
+}
+
+/**
+ * The lifetime of a row's old value: the hand verdict, else a status-table
+ * row's `status`, else a generated row's shape. `undefined` is unclassified.
+ */
+export function movedAttrLifetime(
+  type: string,
+  attribute: string,
+  source: DerivedAttrRowSource
+): MovedAttrLifetime | undefined {
+  const hand = Object.hasOwn(HAND_MOVED_ATTR_LIFETIMES, type)
+    ? HAND_MOVED_ATTR_LIFETIMES[type]!
+    : undefined;
+  if (hand !== undefined && Object.hasOwn(hand, attribute)) return hand[attribute]!.lifetime;
+  if (source === 'status') return 'status';
+  if (source === 'generated') return generatedRowLifetime(attribute);
+  return undefined;
+}
+
+/**
+ * Per type, the attributes whose old value AWS takes away when an in-place
+ * update or revert moves them: derived from every derived-attribute row.
+ */
+export const TAKEN_AWAY_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze(
+  (() => {
+    const out: Record<string, Set<string>> = {};
+    for (const { type, attribute, source } of derivedAttrRows()) {
+      if (movedAttrLifetime(type, attribute, source) !== 'taken-away') continue;
+      (out[type] ??= new Set()).add(attribute);
+    }
+    return out;
+  })()
+);
