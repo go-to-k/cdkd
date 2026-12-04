@@ -515,7 +515,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'GlobalSecondaryIndexes.*.OnDemandThroughput': '#7683',
     'GlobalSecondaryIndexes.*.ProvisionedThroughput': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.WarmThroughput': UNMEASURED_NESTED,
-    'KinesisStreamSpecification': UNMEASURED_NESTED,
+    'KinesisStreamSpecification': '#7686',
     'OnDemandThroughput': '#7683',
     'PointInTimeRecoverySpecification': '#7680',
     'ProvisionedThroughput': UNMEASURED_NESTED,
