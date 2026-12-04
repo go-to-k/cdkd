@@ -138,8 +138,6 @@ deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane 
 deletion-policy-snapshot-heavy	2026-11-28T19:04:50Z	PASS	816	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 deploy-first-force-quit	2026-12-04T19:12:12Z	PASS	171	verify.sh	rc ok, orph clean
-deploy-force-quit-rollback	2026-12-04T19:12:12Z	PASS	226	verify.sh	rc ok, orph clean
-deploy-first-force-quit	2026-12-01T19:30:56Z	PASS	160	verify.sh	rc ok, orph clean, #7528 @5f4dcc7ea
 deploy-force-quit-rollback	2026-12-04T20:08:50Z	PASS	216	verify.sh	rc ok, orph clean, #7704 @997c1fd52 own bucket
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-11-29T09:35:46Z	PASS	188	verify.sh	#7272 at 0042ac1f9; main 23c704a9b FAILs 3/3 (group back 5 s after destroy); rc ok, orph clean
