@@ -448,7 +448,7 @@ pipes-input-template-removal	2026-12-02T12:55:06Z	PASS	200	verify.sh	#7604 sha 7
 profile-region-default	2026-11-29T11:45:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 raw-cfn-conditions-params	2026-11-29T12:54:59Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-aurora	2026-12-03T19:15:51Z	PASS	4330	verify.sh	#7538 batch 11: 2d DBProxy pool block kept (wire parity, no RED probe); re-run PASS after a first run failed at 2b on a transient aws credential refresh (InvalidCredentials on CC deletes); destroy 0 errors, 0 orphans
+rds-aurora	2026-12-04T19:47:29Z	PASS	4236	verify.sh	rc ok, orph clean
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-backfill	2026-11-29T16:11:48Z	PASS	4828	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)

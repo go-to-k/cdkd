@@ -1855,6 +1855,49 @@ if [ "${POST_TG_CLUSTERS}" != "[\"${AURORA_CLUSTER_ID}\"]" ]; then
 fi
 echo "    OK: #3945: target group update applied MaxConnectionsPercent=90; ${AURORA_CLUSTER_ID} is still the only cluster target"
 
+# go-to-k/cdkd#7697: the same template minus SecondsUntilAutoPause. RDS keeps
+# an omitted delay on ModifyDBCluster, so a pre-fix cdkd leaves 1800 live;
+# CloudFormation's removal resets it to the 300-second default. It runs after
+# phase 2's settle-polled checks, so no other ModifyDBCluster is pending; the
+# later phases deploy without CDKD_TEST_AUTOPAUSE_DROP and put 1800 back, which
+# no later assertion reads.
+echo "==> Phase 2-autopause: drop SecondsUntilAutoPause (expect the 300-second default, #7697)"
+AUTOPAUSE_SYNTH_DIR="$(mktemp -d)"
+CDKD_TEST_UPDATE=true CDKD_TEST_AUTOPAUSE_DROP=true node "${LOCAL_DIST}" synth --region "${REGION}" --output "${AUTOPAUSE_SYNTH_DIR}" >/dev/null
+DROPPED_SCALING=$(jq -cS '[.Resources | to_entries[] | select(.value.Type == "AWS::RDS::DBCluster" and (.key | test("SecurityCluster"))) | .value.Properties.ServerlessV2ScalingConfiguration] | first' \
+  "${AUTOPAUSE_SYNTH_DIR}/${STACK}.template.json")
+rm -rf "${AUTOPAUSE_SYNTH_DIR}"
+if [ "${DROPPED_SCALING}" != '{"MaxCapacity":1,"MinCapacity":0}' ]; then
+  echo "FAIL: #7697 premise: the synthesized SecurityCluster scaling block is ${DROPPED_SCALING}, expected MinCapacity 0 / MaxCapacity 1 with no SecondsUntilAutoPause" >&2
+  exit 1
+fi
+DEPLOY_AP_LOG="$(mktemp)"
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_AUTOPAUSE_DROP=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes >"${DEPLOY_AP_LOG}" 2>&1; then
+  cat "${DEPLOY_AP_LOG}" >&2
+  rm -f "${DEPLOY_AP_LOG}"
+  echo "FAIL: #7697: the SecondsUntilAutoPause removal deploy failed" >&2
+  exit 1
+fi
+rm -f "${DEPLOY_AP_LOG}"
+DROPPED_AUTO_PAUSE=""
+for i in $(seq 1 12); do
+  DROPPED_AUTO_PAUSE=$(aws rds describe-db-clusters --db-cluster-identifier "${DB_CLUSTER_ID}" \
+    --region "${REGION}" \
+    --query 'DBClusters[0].ServerlessV2ScalingConfiguration.SecondsUntilAutoPause' --output text)
+  [ "${DROPPED_AUTO_PAUSE}" = "300" ] && break
+  if [ "${i}" -lt 12 ]; then
+    sleep 10
+  fi
+done
+if [ "${DROPPED_AUTO_PAUSE}" != "300" ]; then
+  echo "FAIL: #7697: after dropping SecondsUntilAutoPause, the SecurityCluster reads '${DROPPED_AUTO_PAUSE}', expected the 300-second default (RDS kept the omitted delay)" >&2
+  exit 1
+fi
+echo "    OK: SecondsUntilAutoPause dropped -> 300 (#7697)"
+
 # --- Phase 2d: the pool block leaves the template (go-to-k/cdkd#7538) -------
 # CloudFormation keeps the live pool settings on this removal (real A/B; no
 # ModifyDBProxyTargetGroup was sent). cdkd used to send `{}`; it now sends

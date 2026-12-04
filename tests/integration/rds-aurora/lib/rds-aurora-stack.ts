@@ -307,10 +307,15 @@ export class RdsAuroraStack extends cdk.Stack {
       // Issue #5466: SecondsUntilAutoPause is 600 in phase 1 and 1800 in
       // phase 2 (AWS default 300; MinCapacity 0 makes the cluster auto-pause).
       // verify.sh asserts each value is live: a pre-fix cdkd never sends it.
+      // go-to-k/cdkd#7697: CDKD_TEST_AUTOPAUSE_DROP=true removes the member,
+      // which must reset the live delay to the 300-second default, as
+      // CloudFormation's removal does (RDS alone keeps an omitted delay).
       serverlessV2ScalingConfiguration: {
         minCapacity: 0,
         maxCapacity: 1,
-        secondsUntilAutoPause: isUpdate ? 1800 : 600,
+        ...(process.env.CDKD_TEST_AUTOPAUSE_DROP === 'true'
+          ? {}
+          : { secondsUntilAutoPause: isUpdate ? 1800 : 600 }),
       },
       // go-to-k/cdkd#5639: `postgresql` in phase 1, swapped for
       // `iam-db-auth-error` in phase 2, so the update's

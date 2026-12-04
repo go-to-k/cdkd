@@ -49,20 +49,35 @@ export interface ServerlessV2ScalingProps {
   SecondsUntilAutoPause?: number;
 }
 
+/** AWS's auto-pause delay when none is sent to a cluster that pauses (`MinCapacity` 0). */
+const DEFAULT_SECONDS_UNTIL_AUTO_PAUSE = 300;
+
 /**
  * The `ServerlessV2ScalingConfiguration` CreateDBCluster / ModifyDBCluster
  * input: every declared member, `SecondsUntilAutoPause` included, as
- * CloudFormation's handler translates the block (issue #5466). A removed
- * `SecondsUntilAutoPause` is simply absent: measured against CloudFormation
- * (us-east-1, 2026-10-28), the block without it resets the live delay to
- * AWS's 300-second default, and this block yields the same.
+ * CloudFormation's handler translates the block (issue #5466).
+ *
+ * A `SecondsUntilAutoPause` the `previous` template declared and this one
+ * drops goes out as the 300-second default while `MinCapacity` is 0
+ * (go-to-k/cdkd#7697, measured on ModifyDBCluster): RDS KEEPS an omitted
+ * delay, where CloudFormation's removal leaves 300. With `MinCapacity` above
+ * 0, RDS refuses the member ("can only be specified when minimum capacity is
+ * 0") and drops the delay itself, so nothing is sent then.
  */
-export function serverlessV2ScalingToSend(config: ServerlessV2ScalingProps): {
+export function serverlessV2ScalingToSend(
+  config: ServerlessV2ScalingProps,
+  previous?: ServerlessV2ScalingProps
+): {
   MinCapacity?: number | undefined;
   MaxCapacity?: number | undefined;
   SecondsUntilAutoPause?: number | undefined;
 } {
-  const seconds = numberOrUndefined(config.SecondsUntilAutoPause);
+  const declared = numberOrUndefined(config.SecondsUntilAutoPause);
+  const removed =
+    declared === undefined &&
+    numberOrUndefined(previous?.SecondsUntilAutoPause) !== undefined &&
+    numberOrUndefined(config.MinCapacity) === 0;
+  const seconds = removed ? DEFAULT_SECONDS_UNTIL_AUTO_PAUSE : declared;
   return {
     MinCapacity: config.MinCapacity,
     MaxCapacity: config.MaxCapacity,
