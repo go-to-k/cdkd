@@ -295,6 +295,8 @@ export class CreateTokenLedger {
         doc.nonce = randomUUID();
         for (const id of logicalIds) delete doc.sent[id];
         await this.persist(doc);
+        // As `rotate`: a let-go that persisted clears an earlier failed one.
+        for (const id of logicalIds) this.unrecordedLetGo.delete(id);
         return true;
       } catch {
         this.stale = true;

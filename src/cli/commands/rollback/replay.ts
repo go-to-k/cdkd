@@ -599,12 +599,14 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       // later deploy re-made. Through the replay's own ledger instance, whose
       // cached copy a Retain or re-create persists later.
       const letGoRolledBackCreates = async (): Promise<void> => {
+        // Taken before the await: a create noted meanwhile goes next time.
+        const through = rolledBackCreates.length;
         const letGo = rolledBackCreates
-          .slice(ledgerLetGo)
+          .slice(ledgerLetGo, through)
           .filter((create) => create.record !== undefined)
           .map((create) => create.logicalId);
         if (letGo.length === 0 || (await createTokenLedger.letGo(letGo))) {
-          ledgerLetGo = rolledBackCreates.length;
+          ledgerLetGo = through;
         }
       };
       try {
