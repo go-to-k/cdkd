@@ -237,6 +237,27 @@ const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>([
   ['providers/eventbridge-rule-provider.ts:resp.EventBusName !== \'default\'', 'elides the default bus, which a template omits'],
   ['providers/lambda-event-invoke-config-provider.ts:qualifier !== \'$LATEST\'', 'shapes the request (unqualified for $LATEST), not a response member'],
   ['providers/scheduler-schedule/read-state.ts:response.GroupName !== \'default\'', 'elides the default group unless the record declares it (documented at the site)'],
+  ['providers/iam-role-provider.ts:sibling.resourceType !== \'AWS::IAM::Policy\'', 'a template resource type, not an SDK response member'],
+  ['providers/apigatewayv2/api.ts:resp.ProtocolType === \'HTTP\'', 'CorsConfiguration exists only on HTTP APIs (AWS refuses it on WEBSOCKET); AWS always reports ProtocolType'],
+  ['providers/apigatewayv2/api.ts:resp.ProtocolType === \'WEBSOCKET\'', 'the selection expressions are WEBSOCKET-only; on HTTP they are AWS-managed defaults'],
+  ['providers/apigatewayv2/authorizer.ts:resp.AuthorizerType === \'JWT\'', 'JWT and REQUEST are every value the SDK names; each arm reads its own members'],
+  ['providers/apigatewayv2/authorizer.ts:resp.AuthorizerType === \'REQUEST\'', 'JWT and REQUEST are every value the SDK names; each arm reads its own members'],
+  ['providers/apigatewayv2/integration.ts:resp.IntegrationType === \'AWS\'', 'IntegrationUri exists for every type but MOCK, the one value left out'],
+  ['providers/apigatewayv2/integration.ts:resp.IntegrationType === \'AWS_PROXY\'', 'IntegrationUri exists for every type but MOCK, the one value left out'],
+  ['providers/apigatewayv2/integration.ts:resp.IntegrationType === \'HTTP\'', 'IntegrationUri exists for every type but MOCK, the one value left out'],
+  ['providers/apigatewayv2/integration.ts:resp.IntegrationType === \'HTTP_PROXY\'', 'IntegrationUri exists for every type but MOCK, the one value left out'],
+  ['providers/apigatewayv2/route.ts:resp.AuthorizationType !== \'NONE\'', 'the excluding form: absent AuthorizationType is NONE, which holds no authorizer'],
+  ['providers/dynamodb-table/warm-throughput.ts:live.Status === \'UPDATING\'', 'chooses which value is read (the declared one while rising), never whether'],
+  ['providers/ec2/sg-rule-by-id.ts:rule.IpProtocol !== \'-1\'', 'the excluding form: only all-protocols (-1) has no ports'],
+  ['providers/ecs/task-definition-to-cfn.ts:c.versionConsistency !== \'enabled\'', 'elides the AWS default enabled; disabled is read'],
+  ['providers/efs/file-system-create.ts:holder.LifeCycleState === \'deleting\'', 'a wait or create-path readiness check reached from a read region by call; gates no member'],
+  ['providers/efs/file-system-create.ts:holder.LifeCycleState === \'deleted\'', 'a wait or create-path readiness check reached from a read region by call; gates no member'],
+  ['providers/efs/file-system-create.ts:fs?.LifeCycleState === \'available\'', 'a wait or create-path readiness check reached from a read region by call; gates no member'],
+  ['providers/efs/mount-target.ts:mountTarget?.LifeCycleState === \'available\'', 'a wait or create-path readiness check reached from a read region by call; gates no member'],
+  ['providers/firehose/shared.ts:status !== \'ENABLED\'', 'encryption in effect: ENABLED, ENABLING, DISABLING_FAILED; any other status has no key in effect'],
+  ['providers/firehose/shared.ts:status !== \'ENABLING\'', 'encryption in effect: ENABLED, ENABLING, DISABLING_FAILED; any other status has no key in effect'],
+  ['providers/firehose/shared.ts:status !== \'DISABLING_FAILED\'', 'encryption in effect: ENABLED, ENABLING, DISABLING_FAILED; any other status has no key in effect'],
+  ['providers/rds/instance-attributes.ts:instance?.DBInstanceStatus === \'available\'', 'marks attributes transient while the instance settles; every attribute is read'],
   ['providers/appsync/read-children.ts:kind === \'PIPELINE\'', 'resolver kind, absent read as UNIT (AppSync\'s default): UNIT reads DataSourceName, PIPELINE reads PipelineConfig; both arms read'],
   ['providers/asg/read-state.ts:t.Type === \'elbv2\'', 'drops traffic sources already read as TargetGroupARNs / LoadBalancerNames (dedup), not a member skip'],
   ['providers/asg/read-state.ts:t.Type === \'elb\'', 'drops traffic sources already read as TargetGroupARNs / LoadBalancerNames (dedup), not a member skip'],
@@ -372,9 +393,21 @@ const NOT_A_METHOD = new Set(['if', 'for', 'while', 'switch', 'catch', 'return',
 function methodsOf(text: string): Map<string, Set<number>> {
   const lines = text.split('\n');
   const out = new Map<string, Set<number>>();
+  // Lines inside a class body: a two-space definition there is a method.
+  const inClass = new Set<number>();
+  let open = false;
+  lines.forEach((line, i) => {
+    if (/^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s/.test(line)) open = true;
+    else if (open && /^\}/.test(line)) open = false;
+    else if (open) inClass.add(i);
+  });
   lines.forEach((line, start) => {
-    const name = METHOD_DEF.exec(line)?.[1];
-    if (name === undefined || NOT_A_METHOD.has(name) || !/^\s{2}\S/.test(line)) return;
+    // A class method (indented two spaces), or a top-level function.
+    const fn = /^(?:export\s+)?(?:async\s+)?function\*?\s+([A-Za-z_]\w*)/.exec(line)?.[1];
+    const method =
+      inClass.has(start) && /^\s{2}\S/.test(line) ? METHOD_DEF.exec(line)?.[1] : undefined;
+    const name = fn ?? method;
+    if (name === undefined || NOT_A_METHOD.has(name)) return;
     const body = new Set<number>();
     let depth = 0;
     let opened = false;
@@ -409,7 +442,8 @@ function familyOf(path: string): string {
  * file whose path says `read` or that defines a `readCurrentState` /
  * `readUnsettled` FUNCTION is read whole; in any other file, the scan takes
  * a `readCurrentState` / `readUnsettled` METHOD body and, to a fixpoint,
- * every method of the same provider that a read region calls as `this.x(`
+ * every method or top-level function of the same provider that a read region
+ * calls as `this.x(` or `x(`
  * (go-to-k/cdkd#7695 review: a provider reading inline in a class method).
  * Then every `src/provisioning/*.ts` module a read path imports, whole.
  */
@@ -448,7 +482,16 @@ function readPaths(): Map<string, Set<number> | undefined> {
     const [path, lines] = queue.shift()!;
     const all = text.get(path)!.split('\n');
     const region = lines === undefined ? all : [...lines].map((i) => all[i]!);
-    const called = new Set(region.flatMap((l) => [...l.matchAll(/this\.(\w+)\s*\(/g)].map((m) => m[1]!)));
+    // `this.x(` and a bare `x(` (a top-level function of the same provider).
+    // Comments and string literals name calls they do not make (`update()`).
+    const code = region
+      .filter((l) => !/^\s*(?:\/\/|\/?\*)/.test(l))
+      .map((l) => l.replace(/\/\/.*$/, '').replace(/'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, "''"));
+    const called = new Set(
+      code.flatMap((l) =>
+        [...l.matchAll(/(?:this\.|(?<![.\w$]))(\w+)\s*\(/g)].map((m) => m[1]!)
+      )
+    );
     for (const other of files) {
       if (familyOf(other) !== familyOf(path)) continue;
       for (const name of called) {
