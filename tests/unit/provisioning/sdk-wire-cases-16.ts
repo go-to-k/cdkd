@@ -422,7 +422,6 @@ const TABLE_CASE: TypeCase = {
         'update-remove:GlobalSecondaryIndexes.0.WarmThroughput.ReadUnitsPerSecond': WARM_KEPT,
         'update-remove:GlobalSecondaryIndexes.0.WarmThroughput.WriteUnitsPerSecond': WARM_KEPT,
         'update-remove:GlobalSecondaryIndexes.0.ProvisionedThroughput': `an index of a PROVISIONED table must carry ProvisionedThroughput, and UpdateTable has no unset for it, so a removed one sends no index update (applyGsiUpdates); CFn unmeasured`,
-        'update-remove:KinesisStreamSpecification.ApproximateCreationDateTimePrecision': `a removed precision leaves the live one as it is, which is what CloudFormation does (measured us-east-1 2026-10-27, ${S}:5185-5198)`,
       },
       expectedRemovalThrows: {
         ...REQUIRED_ON_CREATE,

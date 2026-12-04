@@ -69,11 +69,15 @@ export class DynamodbOndemandStack extends cdk.Stack {
       // (go-to-k/cdkd#5385): MILLISECOND at create, MICROSECOND under
       // CDKD_TEST_UPDATE=true. Same stream, so the change goes through
       // UpdateKinesisStreamingDestination; before the fix it was only warned
-      // about and AWS stayed at MILLISECOND.
+      // about and AWS stayed at MILLISECOND. CDKD_TEST_KDS_PRECISION_DROP=true
+      // (go-to-k/cdkd#7686) then REMOVES it: DynamoDB keeps MICROSECOND when
+      // the update omits it, while CloudFormation's removal leaves MILLISECOND.
       kinesisPrecisionTimestamp:
-        process.env.CDKD_TEST_UPDATE === 'true'
-          ? dynamodb.ApproximateCreationDateTimePrecision.MICROSECOND
-          : dynamodb.ApproximateCreationDateTimePrecision.MILLISECOND,
+        process.env.CDKD_TEST_KDS_PRECISION_DROP === 'true'
+          ? undefined
+          : process.env.CDKD_TEST_UPDATE === 'true'
+            ? dynamodb.ApproximateCreationDateTimePrecision.MICROSECOND
+            : dynamodb.ApproximateCreationDateTimePrecision.MILLISECOND,
       // ContributorInsightsSpecification — synthesizes to
       // ContributorInsightsSpecification.Enabled (+ Mode).
       contributorInsightsSpecification: {

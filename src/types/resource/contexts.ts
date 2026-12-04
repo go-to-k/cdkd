@@ -273,8 +273,9 @@ export interface UpdateContext extends SecretMaskingContext {
    * requires, to put back the pre-deploy value instead of the failed deploy's
    * live one (`AWS::CloudFront::Distribution`'s `OriginSSLProtocols`), or one
    * AWS keeps when omitted while CloudFormation's rollback puts it back
-   * (`AWS::ECS::Service`'s `DeploymentCircuitBreaker`, go-to-k/cdkd#7278).
-   * Those two are the readers. It is persisted state: a leaf can be redacted (`***`, a
+   * (`AWS::ECS::Service`'s `DeploymentCircuitBreaker`, go-to-k/cdkd#7278; also
+   * `AWS::DynamoDB::Table`'s Kinesis precision, go-to-k/cdkd#7686). Those are
+   * examples of its readers, not the full list. It is persisted state: a leaf can be redacted (`***`, a
    * `{{resolve:...}}` expression) or malformed, so a reader validates each
    * value it takes and falls back on anything else, and reads it only when
    * `replayingState` is set. Never a snapshot of another generation.

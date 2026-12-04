@@ -496,15 +496,59 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         });
       });
 
-      it('leaves the live precision alone when the member is removed, as CloudFormation does', async () => {
-        route([destination('ACTIVE', 'MILLISECOND')]);
+      it('resets a removed precision to MILLISECOND, as CloudFormation does (go-to-k/cdkd#7686)', async () => {
+        // Measured: CloudFormation's removal of MICROSECOND reads back
+        // MILLISECOND, while cdkd used to leave MICROSECOND live.
+        route([destination('ACTIVE', 'MICROSECOND'), destination('ACTIVE', 'MILLISECOND')]);
 
-        await runUpdate('MILLISECOND', undefined);
+        await runUpdate('MICROSECOND', undefined);
 
-        expect(commandSent(UpdateKinesisStreamingDestinationCommand)).toBe(false);
-        expect(commandSent(DescribeKinesisStreamingDestinationCommand)).toBe(false);
+        expect(inputOfCommand(UpdateKinesisStreamingDestinationCommand)).toEqual({
+          TableName: 'MyTable',
+          StreamArn: ARN,
+          UpdateKinesisStreamingConfiguration: { ApproximateCreationDateTimePrecision: 'MILLISECOND' },
+        });
         expect(commandSent(EnableKinesisStreamingDestinationCommand)).toBe(false);
         expect(commandSent(DisableKinesisStreamingDestinationCommand)).toBe(false);
+      });
+
+      // A rollback whose restored template omits the precision puts back what
+      // AWS reported for that record, not the default: a table left on
+      // MICROSECOND before the deploy returns to MICROSECOND.
+      const runRollback = (restoredObservedProperties: Record<string, unknown> | undefined) =>
+        provider.update(
+          'MyTable',
+          'MyTable',
+          'AWS::DynamoDB::Table',
+          { ...baseCreateProps, KinesisStreamSpecification: spec(undefined) },
+          { ...baseCreateProps, KinesisStreamSpecification: spec('MILLISECOND') },
+          { replayingState: true, restoredObservedProperties }
+        );
+
+      it('restores the recorded precision on a rollback that omits it (go-to-k/cdkd#7686)', async () => {
+        route([destination('ACTIVE', 'MILLISECOND'), destination('ACTIVE', 'MICROSECOND')]);
+
+        await runRollback({ KinesisStreamSpecification: spec('MICROSECOND') });
+
+        expect(inputOfCommand(UpdateKinesisStreamingDestinationCommand)).toMatchObject({
+          UpdateKinesisStreamingConfiguration: { ApproximateCreationDateTimePrecision: 'MICROSECOND' },
+        });
+      });
+
+      it.each([
+        ['no snapshot', undefined],
+        ['no precision recorded', { KinesisStreamSpecification: spec(undefined) }],
+        [
+          'another stream recorded',
+          { KinesisStreamSpecification: { StreamArn: 'arn:other', ApproximateCreationDateTimePrecision: 'MICROSECOND' } },
+        ],
+        ['a redacted precision', { KinesisStreamSpecification: spec('***') }],
+      ])('sends nothing on a rollback with %s', async (_label, observed) => {
+        route([destination('ACTIVE', 'MILLISECOND')]);
+
+        await runRollback(observed);
+
+        expect(commandSent(UpdateKinesisStreamingDestinationCommand)).toBe(false);
       });
 
       it('treats "Precision is already set to the desired value" as success', async () => {

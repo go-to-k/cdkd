@@ -444,7 +444,10 @@ export async function applyIndexUpdates(
       physicalId,
       properties['KinesisStreamSpecification'],
       previousProperties['KinesisStreamSpecification'],
-      maskSecrets
+      maskSecrets,
+      context?.replayingState === true
+        ? { restoredObservedProperties: context.restoredObservedProperties }
+        : undefined
     );
   }
 

@@ -1205,7 +1205,8 @@ echo "==> Phase 1.9: remove RecoveryPeriodInDays with point-in-time recovery sti
 assert_pitr_period "${PITR_PERIOD}" "Phase 1.9 premise" \
   || { echo "FAIL (Phase 1.9 premise): describe-continuous-backups failed for ${PROV_TABLE_NAME}" >&2; exit 1; }
 SYNTH_1_9=$(mktemp -d)
-CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1_9}" >/dev/null
+CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1_9}" >/dev/null \
+  || { rm -rf "${SYNTH_1_9}"; echo "FAIL (Phase 1.9 premise): synth failed" >&2; exit 1; }
 DROPPED_PERIOD=$(jq -c --arg t "${PROV_TABLE_NAME}" \
   '[.Resources[] | select(.Type == "AWS::DynamoDB::Table" and .Properties.TableName == $t) | .Properties.PointInTimeRecoverySpecification] | first' \
   "${SYNTH_1_9}/${STACK}.template.json")
@@ -1220,6 +1221,46 @@ CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true node "${LOCAL_DIST}" deploy "${ST
   --yes
 assert_pitr_period 35 "Phase 1.9" "#7680" \
   || { echo "FAIL (Phase 1.9, issue #7680): describe-continuous-backups failed for ${PROV_TABLE_NAME}" >&2; exit 1; }
+
+# --- Phase 1.95: the Kinesis precision REMOVED (go-to-k/cdkd#7686) -----------
+# Phase 1.9's template minus the main table's
+# KinesisStreamSpecification.ApproximateCreationDateTimePrecision, on the same
+# stream. DynamoDB keeps MICROSECOND when UpdateKinesisStreamingDestination
+# omits it; CloudFormation's removal leaves MILLISECOND (measured A/B), so the
+# default must go out explicitly. Baseline: MICROSECOND, from Phase 1.5.
+echo "==> Phase 1.95: remove the Kinesis destination's precision"
+KDS_PRECISION_PRE=$(read_kinesis_precision)
+if [ "${KDS_PRECISION_PRE}" != "ACTIVE MICROSECOND" ]; then
+  echo "FAIL (Phase 1.95 premise): Kinesis destination reads '${KDS_PRECISION_PRE}', expected 'ACTIVE MICROSECOND' from Phase 1.5" >&2
+  exit 1
+fi
+SYNTH_1_95=$(mktemp -d)
+CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true CDKD_TEST_KDS_PRECISION_DROP=true \
+  node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1_95}" >/dev/null \
+  || { rm -rf "${SYNTH_1_95}"; echo "FAIL (Phase 1.95 premise): synth failed" >&2; exit 1; }
+DROPPED_KDS=$(jq -c --arg t "${TABLE_NAME}" \
+  '[.Resources[] | select(.Type == "AWS::DynamoDB::Table" and .Properties.TableName == $t) | .Properties.KinesisStreamSpecification | keys] | first' \
+  "${SYNTH_1_95}/${STACK}.template.json")
+rm -rf "${SYNTH_1_95}"
+if [ "${DROPPED_KDS}" != '["StreamArn"]' ]; then
+  echo "FAIL (Phase 1.95 premise): the synthesized KinesisStreamSpecification keys are ${DROPPED_KDS}, expected only StreamArn" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true CDKD_TEST_KDS_PRECISION_DROP=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+KDS_PRECISION_DROPPED=""
+for _ in $(seq 1 12); do
+  KDS_PRECISION_DROPPED=$(read_kinesis_precision)
+  [ "${KDS_PRECISION_DROPPED}" = "ACTIVE MILLISECOND" ] && break
+  sleep 5
+done
+if [ "${KDS_PRECISION_DROPPED}" != "ACTIVE MILLISECOND" ]; then
+  echo "FAIL (Phase 1.95, issue #7686): after removing the precision, the Kinesis destination reads '${KDS_PRECISION_DROPPED}', expected 'ACTIVE MILLISECOND' (DynamoDB kept the omitted precision)" >&2
+  exit 1
+fi
+echo "    OK (Phase 1.95): the removed precision reset to MILLISECOND (issue #7686)"
 
 # --- Phase 2: destroy -------------------------------------------------
 echo "==> Phase 2: destroy"
