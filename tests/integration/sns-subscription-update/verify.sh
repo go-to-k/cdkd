@@ -669,6 +669,10 @@ SUB_ARN_2="${SUB_ARN_2C}"
 # it, and applies the next policy under it. Dropping 2c's MessageBody filter
 # must reset the scope, so a later policy with no declared scope filters the
 # message attributes, as the template (and CloudFormation's default) says.
+# The fix has two halves (reset on removal, default scope sent before a policy
+# added to a subscription holding none); either alone turns this phase green,
+# and the API cannot show a hidden scope, so each half is pinned by unit tests
+# (sns-subscription-hidden-scope-7677, sns-subscription-in-place-update-4853).
 echo "==> Phase 2e: drop 2c's MessageBody filter, then add FilterPolicy d with no scope"
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

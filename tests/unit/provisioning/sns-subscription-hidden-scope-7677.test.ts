@@ -6,9 +6,13 @@
  * attribute filter left the subscription filtering the message BODY.
  *
  * Every sequence of templates is deployed against a fake SNS with that trait,
- * through the plan the provider's `update()` and `cdkd diff` share: after each
- * deploy the live policy and scope must be the template's, and an in-place
- * plan must never evaluate a policy under a pair neither side asked for.
+ * through the plan the provider's `update()` and `cdkd diff` share, starting
+ * from a fresh subscription AND from one already holding a hidden MessageBody
+ * scope: after each deploy the live policy and scope must be the template's (a
+ * deploy that removes a policy must leave the default scope behind, hidden),
+ * and an in-place plan must never evaluate a policy under a pair neither side
+ * asked for. Each half of the fix fails this on its own: the reset on removal
+ * by the hidden-scope check, the scope-first add from the poisoned start.
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { planSubscriptionAttributes } from '../../../src/provisioning/providers/sns-subscription/attribute-plan.js';
@@ -82,22 +86,31 @@ describe('SNS subscription hidden filter scope (go-to-k/cdkd#7677)', () => {
   it('every template sequence ends with the declared policy and scope', () => {
     const failures: string[] = [];
     const all = sequences(4);
-    for (const seq of all) {
-      let live = subscribe(seq[0]!);
-      for (let i = 1; i < seq.length; i++) {
-        const next = seq[i]!;
-        const result = deploy(live, next);
-        const path = seq.slice(0, i + 1).map((t) => t.name).join(' -> ');
-        if (typeof result === 'string') {
-          failures.push(`${path}: ${result}`);
-          break;
-        }
-        live = result;
-        const want = subscribe(next);
-        const filters = want.policy !== undefined;
-        if (live.policy !== want.policy || (filters && live.scope !== want.scope)) {
-          failures.push(`${path}: live ${pair(live)}, template ${pair(want)}`);
-          break;
+    // A subscription an earlier deploy left with a hidden MessageBody scope.
+    const poisoned: Live = { policy: undefined, scope: 'MessageBody' };
+    const starts: Array<[string, (seq: Template[]) => { live: Live; from: number }]> = [
+      ['fresh', (seq) => ({ live: subscribe(seq[0]!), from: 1 })],
+      ['hidden MessageBody', () => ({ live: { ...poisoned }, from: 0 })],
+    ];
+    for (const [startName, start] of starts) {
+      for (const seq of all) {
+        let { live, from } = start(seq);
+        for (let i = from; i < seq.length; i++) {
+          const next = seq[i]!;
+          const removedPolicy = live.policy !== undefined && next.policy === undefined;
+          const result = deploy(live, next);
+          const path = `${startName}: ${seq.slice(0, i + 1).map((t) => t.name).join(' -> ')}`;
+          if (typeof result === 'string') {
+            failures.push(`${path}: ${result}`);
+            break;
+          }
+          live = result;
+          const want = subscribe(next);
+          const scopeOwed = want.policy !== undefined || removedPolicy;
+          if (live.policy !== want.policy || (scopeOwed && live.scope !== want.scope)) {
+            failures.push(`${path}: live ${pair(live)}, template ${pair(want)}`);
+            break;
+          }
         }
       }
     }
@@ -108,7 +121,9 @@ describe('SNS subscription hidden filter scope (go-to-k/cdkd#7677)', () => {
   it('the reported path: MessageBody filter -> no filter -> attribute filter', () => {
     let live = subscribe({ name: 'blue/body', policy: BLUE, scope: 'MessageBody' });
     live = deploy(live, { name: 'none' }) as Live;
+    // SNS no longer lists the scope, but it still holds one: it must be reset.
     expect(readback(live)['FilterPolicyScope']).toBeUndefined();
+    expect(live.scope).toBe('MessageAttributes');
     live = deploy(live, { name: 'red', policy: RED }) as Live;
     expect(live).toEqual({ policy: JSON.stringify(RED), scope: 'MessageAttributes' });
   });
