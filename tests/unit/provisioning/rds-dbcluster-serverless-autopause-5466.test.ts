@@ -37,6 +37,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
+import type { UpdateContext } from '../../../src/types/resource.js';
 
 const TYPE = 'AWS::RDS::DBCluster';
 const LIVE_CLUSTER = {
@@ -190,7 +191,7 @@ describe('RDSProvider DBCluster SecondsUntilAutoPause (issue #5466)', () => {
       TYPE,
       { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1 } },
       { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 1800 } },
-      { replayingState: true } as never
+      { replayingState: true } satisfies UpdateContext
     );
 
     const sent = sentInput('ModifyDBClusterCommand')['ServerlessV2ScalingConfiguration'];
@@ -204,11 +205,28 @@ describe('RDSProvider DBCluster SecondsUntilAutoPause (issue #5466)', () => {
       TYPE,
       { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 600 } },
       { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 900 } },
-      { desiredFromAwsReadback: true } as never
+      { desiredFromAwsReadback: true } satisfies UpdateContext
     );
 
     const sent = sentInput('ModifyDBClusterCommand')['ServerlessV2ScalingConfiguration'];
     expect(sent).toEqual({ MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 600 });
+  });
+
+  it('drift --revert of an undeclared delay sends the default against a readback previous (go-to-k/cdkd#7697)', async () => {
+    // The template never declared the delay (the readback-borne desired bag
+    // lacks it), while the previous bag is the readback, which names it at
+    // MinCapacity 0: the revert puts back the default the template means.
+    await provider.update(
+      'MyCluster',
+      'my-cluster',
+      TYPE,
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1 } },
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 900 } },
+      { desiredFromAwsReadback: true } satisfies UpdateContext
+    );
+
+    const sent = sentInput('ModifyDBClusterCommand')['ServerlessV2ScalingConfiguration'];
+    expect(sent).toEqual({ MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 300 });
   });
 
   it('sends no SecondsUntilAutoPause when neither template declared it (go-to-k/cdkd#7697)', async () => {
