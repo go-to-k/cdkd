@@ -25,6 +25,7 @@ import {
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { maskLeafValue } from './table-helpers.js';
 import { recordTagWrite } from '../../tags-own-write-baseline.js';
+import { pointInTimeRecoveryWireSpec } from '../../dynamodb-replica-settings.js';
 
 /**
  * Apply a diff between old and new CFn-shape Tags arrays via DynamoDB's
@@ -150,9 +151,9 @@ export async function applyPointInTimeRecovery(
       // (the rollback executor's replay arms, `drift --revert`), where a
       // refusal would leave the table un-rollbackable with no template-side
       // remedy, so the member is DROPPED and announced instead —
-      // `UpdateContinuousBackups` goes out carrying only
-      // `PointInTimeRecoveryEnabled`, i.e. PITR is enabled at DynamoDB's own
-      // default period.
+      // `UpdateContinuousBackups` goes out with no declared period, i.e. PITR
+      // is enabled at DynamoDB's default period, sent explicitly
+      // (`pointInTimeRecoveryWireSpec`, go-to-k/cdkd#7680).
       const rawRecoveryPeriod = s['RecoveryPeriodInDays'];
       recoveryPeriodInDays = coerceCfnInteger(rawRecoveryPeriod);
       if (recoveryPeriodInDays === undefined) {
@@ -177,10 +178,10 @@ export async function applyPointInTimeRecovery(
 
   if (enabled === undefined) return;
 
-  const pitrSpec: PointInTimeRecoverySpecification = { PointInTimeRecoveryEnabled: enabled };
-  if (recoveryPeriodInDays !== undefined) {
-    pitrSpec.RecoveryPeriodInDays = recoveryPeriodInDays;
-  }
+  const pitrSpec: PointInTimeRecoverySpecification = pointInTimeRecoveryWireSpec(
+    enabled,
+    recoveryPeriodInDays
+  );
 
   await this.retryOnTransientControlPlane(
     () =>
@@ -194,7 +195,9 @@ export async function applyPointInTimeRecovery(
   );
   this.logger.debug(
     `Set PointInTimeRecoveryEnabled=${enabled}${
-      recoveryPeriodInDays !== undefined ? ` RecoveryPeriodInDays=${recoveryPeriodInDays}` : ''
+      pitrSpec.RecoveryPeriodInDays !== undefined
+        ? ` RecoveryPeriodInDays=${pitrSpec.RecoveryPeriodInDays}`
+        : ''
     } on DynamoDB table ${tableName}`
   );
 }

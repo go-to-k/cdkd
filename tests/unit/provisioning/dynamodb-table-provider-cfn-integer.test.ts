@@ -373,7 +373,8 @@ describe('AWS::DynamoDB::Table Integer forwarders read CloudFormation grammar (#
         const backups = findCalls(UpdateContinuousBackupsCommand)[0];
         expect(backups?.input.PointInTimeRecoverySpecification).toEqual({
           PointInTimeRecoveryEnabled: true,
-          RecoveryPeriodInDays: row.sent,
+          // A dropped period goes out as the default, sent explicitly (#7680).
+          RecoveryPeriodInDays: row.sent ?? 35,
         });
         expect(warnings()).not.toContain('RecoveryPeriodInDays');
       });
@@ -402,7 +403,8 @@ describe('AWS::DynamoDB::Table Integer forwarders read CloudFormation grammar (#
         const backups = findCalls(UpdateContinuousBackupsCommand)[0];
         expect(backups?.input.PointInTimeRecoverySpecification).toEqual({
           PointInTimeRecoveryEnabled: true,
-          RecoveryPeriodInDays: row.sent,
+          // A dropped period goes out as the default, sent explicitly (#7680).
+          RecoveryPeriodInDays: row.sent ?? 35,
         });
       });
     }
@@ -489,9 +491,12 @@ describe('AWS::DynamoDB::Table Integer forwarders read CloudFormation grammar (#
       await createWith('1e1', true);
 
       const backups = findCalls(UpdateContinuousBackupsCommand)[0];
-      // PITR is still ENABLED — the drop is of the period, not of the feature.
+      // PITR is still ENABLED — the drop is of the period, not of the feature,
+      // and the default goes out explicitly (#7680: DynamoDB keeps an enabled
+      // table's old window otherwise; 35 is the maximum, so nothing shortens).
       expect(backups?.input.PointInTimeRecoverySpecification).toEqual({
         PointInTimeRecoveryEnabled: true,
+        RecoveryPeriodInDays: 35,
       });
       expect(warnings()).toContain('RecoveryPeriodInDays');
       expect(warnings()).toContain('decimal digits');
@@ -519,6 +524,7 @@ describe('AWS::DynamoDB::Table Integer forwarders read CloudFormation grammar (#
         const backups = findCalls(UpdateContinuousBackupsCommand)[0];
         expect(backups?.input.PointInTimeRecoverySpecification).toEqual({
           PointInTimeRecoveryEnabled: true,
+          RecoveryPeriodInDays: 35,
         });
         expect(warnings()).toContain('RecoveryPeriodInDays');
       });

@@ -118,8 +118,10 @@ describe('DynamoDBTableProvider PITR / TTL wiring', () => {
       const pitrCalls = findCalls(UpdateContinuousBackupsCommand);
       expect(pitrCalls).toHaveLength(1);
       expect(pitrCalls[0]!.input.TableName).toBe(TABLE_NAME);
+      // No declared period: the default goes out explicitly (#7680).
       expect(pitrCalls[0]!.input.PointInTimeRecoverySpecification).toEqual({
         PointInTimeRecoveryEnabled: true,
+        RecoveryPeriodInDays: 35,
       });
 
       const ttlCalls = findCalls(UpdateTimeToLiveCommand);
@@ -431,8 +433,37 @@ describe('DynamoDBTableProvider PITR / TTL wiring', () => {
 
       const pitrCalls = findCalls(UpdateContinuousBackupsCommand);
       expect(pitrCalls).toHaveLength(1);
+      // No declared period: the default goes out explicitly (#7680).
       expect(pitrCalls[0]!.input.PointInTimeRecoverySpecification).toEqual({
         PointInTimeRecoveryEnabled: true,
+        RecoveryPeriodInDays: 35,
+      });
+    });
+
+    it('resets the recovery period to 35 days when the template drops it (go-to-k/cdkd#7680)', async () => {
+      // DynamoDB keeps an enabled table's old window when an enable carries no
+      // period (measured: 7 stayed 7), while CloudFormation's removal leaves 35.
+      primeDescribeTable();
+      mockSend.mockResolvedValueOnce({}); // UpdateContinuousBackups
+
+      await provider.update(
+        'L',
+        TABLE_NAME,
+        RESOURCE_TYPE,
+        { PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true } },
+        {
+          PointInTimeRecoverySpecification: {
+            PointInTimeRecoveryEnabled: true,
+            RecoveryPeriodInDays: 7,
+          },
+        }
+      );
+
+      const pitrCalls = findCalls(UpdateContinuousBackupsCommand);
+      expect(pitrCalls).toHaveLength(1);
+      expect(pitrCalls[0]!.input.PointInTimeRecoverySpecification).toEqual({
+        PointInTimeRecoveryEnabled: true,
+        RecoveryPeriodInDays: 35,
       });
     });
 

@@ -142,12 +142,20 @@ export class DynamodbOndemandStack extends cdk.Stack {
     //   - `update`: the same table's period is re-spelled `' 14 '`.
     //   - `create`: a table that exists ONLY in this deploy declares `' 14 '`,
     //     so the refusal must land before `CreateTable`.
+    //   - `drop` (go-to-k/cdkd#7680): the period is REMOVED with recovery
+    //     still enabled. DynamoDB keeps an enabled table's old window when an
+    //     enable carries no period; CloudFormation's removal leaves 35.
     const pitrRefuse = process.env.CDKD_TEST_PITR_REFUSE;
     const provisionedCfn = provisionedTable.node.defaultChild as dynamodb.CfnTable;
-    provisionedCfn.addPropertyOverride('PointInTimeRecoverySpecification', {
-      PointInTimeRecoveryEnabled: true,
-      RecoveryPeriodInDays: pitrRefuse === 'update' ? ' 14 ' : 7,
-    });
+    provisionedCfn.addPropertyOverride(
+      'PointInTimeRecoverySpecification',
+      process.env.CDKD_TEST_PITR_DROP === 'true'
+        ? { PointInTimeRecoveryEnabled: true }
+        : {
+            PointInTimeRecoveryEnabled: true,
+            RecoveryPeriodInDays: pitrRefuse === 'update' ? ' 14 ' : 7,
+          }
+    );
     if (pitrRefuse === 'create') {
       const refusedTable = new dynamodb.Table(this, 'PitrRefusedTable', {
         tableName: 'cdkd-ondemand-test-pitr-refused-table',
