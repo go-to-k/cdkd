@@ -18,6 +18,7 @@ import {
   completeTableContributorInsightsBaseline,
 } from '../../dynamodb-contributor-insights.js';
 import { isPlainCapacityBlock } from './table-helpers.js';
+import { withoutOnDemandResetSentinels } from './capacity.js';
 import {
   declaresWarmThroughput,
   desiredBagIsInformative,
@@ -211,18 +212,36 @@ export function canonicalizeDriftProperties(
   if (protection !== undefined && protection !== result['DeletionProtectionEnabled']) {
     result = { ...result, DeletionProtectionEnabled: protection };
   }
+  result = withoutResetSentinelCeiling(result);
   for (const listKey of ['GlobalSecondaryIndexes', 'LocalSecondaryIndexes']) {
     const list = result[listKey];
     if (!Array.isArray(list)) continue;
     let changed = false;
     const canonical = list.map((element) => {
-      const next = canonicalizeStaleIndexDescription(element);
+      let next = canonicalizeStaleIndexDescription(element);
+      if (isPlainCapacityBlock(next)) next = withoutResetSentinelCeiling(next);
       if (next !== element) changed = true;
       return next;
     });
     if (changed) result = { ...result, [listKey]: canonical };
   }
   return result;
+}
+
+/**
+ * go-to-k/cdkd#7690: a bag's `OnDemandThroughput` without the `-1` reset
+ * sentinel, the key dropped when no member is left; the bag by identity when
+ * there is nothing to drop. A record captured right after a ceiling removal
+ * holds `-1` where the live table holds nothing, and an unchanged template
+ * never re-captures it, so the comparison reads past it on both sides.
+ */
+function withoutResetSentinelCeiling(bag: Record<string, unknown>): Record<string, unknown> {
+  const block = bag['OnDemandThroughput'];
+  const ceilings = withoutOnDemandResetSentinels(block);
+  if (ceilings === block) return bag;
+  if (ceilings !== undefined) return { ...bag, OnDemandThroughput: ceilings };
+  const { OnDemandThroughput: _dropped, ...rest } = bag;
+  return rest;
 }
 
 /**

@@ -902,6 +902,31 @@ assert_ceiling_removal "the removal table's retained per-index" "${CEILING_REMOV
   MaxReadRequestUnits "${CEILING_REMOVAL_GSI_READ}"
 echo "    OK (Phase 1.56): the PER-INDEX write ceiling was REMOVED and its read sibling retained"
 
+# go-to-k/cdkd#7690: the post-deploy capture read `DescribeTable` right after
+# the UpdateTable that sent the `-1` reset sentinel and recorded `-1` as the
+# observed value, so every later `cdkd drift` reported `-1` against the live
+# absence. The removal table must read CLEAN at both positions.
+CEILING_REMOVAL_LOGICAL_ID=$(echo "${STATE}" | jq -r --arg p "${CEILING_REMOVAL_TABLE}" \
+  '[.resources | to_entries[] | select(.value.resourceType == "AWS::DynamoDB::Table" and .value.physicalId == $p) | .key] | first // ""')
+if [ -z "${CEILING_REMOVAL_LOGICAL_ID}" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690): no AWS::DynamoDB::Table record for ${CEILING_REMOVAL_TABLE} in state" >&2
+  exit 1
+fi
+CR_DRIFT_JSON=$(mktemp)
+CR_DRIFT_RC=$(ci_drift "${CR_DRIFT_JSON}")
+CR_CLEAN=$(jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
+  '[.[].clean[]? | select(.logicalId == $id)] | length' "${CR_DRIFT_JSON}" 2>/dev/null || echo unparsable)
+CR_DRIFTED=$(jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
+  '[.[].drifted[]? | select(.logicalId == $id)] | length' "${CR_DRIFT_JSON}" 2>/dev/null || echo unparsable)
+if [ "${CR_CLEAN}" != "1" ] || [ "${CR_DRIFTED}" != "0" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690): expected ${CEILING_REMOVAL_LOGICAL_ID} CLEAN in cdkd drift after the ceiling removal (clean=${CR_CLEAN} drifted=${CR_DRIFTED} rc=${CR_DRIFT_RC}) -- the observed baseline kept the -1 reset sentinel:" >&2
+  cat "${CR_DRIFT_JSON}" >&2
+  rm -f "${CR_DRIFT_JSON}"
+  exit 1
+fi
+rm -f "${CR_DRIFT_JSON}"
+echo "    OK (Phase 1.56): drift reads the ceiling-removal table clean (issue go-to-k/cdkd#7690)"
+
 # --- Phase 1.6: BillingMode REMOVAL resets to PROVISIONED (issue #1553) ----
 # The same CDKD_TEST_UPDATE=true deploy REMOVES `BillingMode` from a
 # PAY_PER_REQUEST table (and declares ProvisionedThroughput 3/4 instead).

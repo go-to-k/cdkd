@@ -402,6 +402,27 @@ export function zeroCapacityIndexRefusal(
 export const ON_DEMAND_LIMIT_RESET = -1;
 
 /**
+ * An `OnDemandThroughput` block with every {@link ON_DEMAND_LIMIT_RESET} member
+ * dropped (go-to-k/cdkd#7690): the block itself by identity when it holds
+ * none, `undefined` when nothing is left.
+ *
+ * The settled read-back is absence, but the post-deploy `observedProperties`
+ * capture reads `DescribeTable` right after the `UpdateTable` that sent the
+ * sentinel, and a record captured there held `MaxReadRequestUnits: -1`
+ * (us-east-1, 2026-12-04), so `cdkd drift` reported `-1` against the live
+ * absence on every run. `-1` is never a ceiling (it is AWS's "no maximum"),
+ * so the read-back drops it, and `drift` drops it from both comparison sides,
+ * which also heals records written before this fix: an unchanged template
+ * never re-captures them.
+ */
+export function withoutOnDemandResetSentinels(block: unknown): unknown {
+  if (!isPlainCapacityBlock(block)) return block;
+  const kept = Object.entries(block).filter(([, value]) => value !== ON_DEMAND_LIMIT_RESET);
+  if (kept.length === Object.keys(block).length) return block;
+  return kept.length === 0 ? undefined : Object.fromEntries(kept);
+}
+
+/**
  * Which `OnDemandThroughput` members this update must explicitly REMOVE, as a
  * list of member names (issue #3373).
  *

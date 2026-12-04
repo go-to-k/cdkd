@@ -10,8 +10,10 @@ import {
   completeReplicaDefaults,
   completeAwsManagedReplicaKeys,
   completeLegacyLocalReplica,
+  TABLE_READ_ON_DEMAND_KEY,
   TABLE_READ_PROVISIONED_KEY,
 } from './replica-shape.js';
+import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 import {
   STREAM_SPECIFICATION_KEY,
   replicationImpliedStreamSpecification,
@@ -288,8 +290,12 @@ export async function canonicalizeDriftPair(
   if (resourceType !== 'AWS::DynamoDB::GlobalTable') return { baseline: rawBaseline, aws: rawAws };
   // go-to-k/cdkd#6854: the per-index WarmThroughput, read against the
   // declaration (see the helper), on both bags.
-  const baseline = canonicalizeIndexWarmThroughput(rawBaseline, properties);
-  const aws = canonicalizeIndexWarmThroughput(rawAws, properties);
+  // go-to-k/cdkd#7690: no `-1` reset sentinel on either side -- see the helper.
+  const baseline = canonicalizeIndexWarmThroughput(
+    withoutResetSentinelCeilings(rawBaseline),
+    properties
+  );
+  const aws = canonicalizeIndexWarmThroughput(withoutResetSentinelCeilings(rawAws), properties);
   const localRegion = (await this.dynamoDBClient.config.region()) ?? '';
   const completed = completeLegacyLocalReplica(baseline, aws, localRegion);
   // go-to-k/cdkd#5381: a baseline the pre-#5381 read-back wrote (top-level
@@ -315,6 +321,66 @@ export async function canonicalizeDriftPair(
   // capacity was read takes the declared capacity — see the helper.
   const capacity = completeCapacityBaseline(keyed, aws, properties);
   return capacity === baseline ? { baseline, aws } : { baseline: capacity, aws };
+}
+
+/**
+ * A bag with every on-demand ceiling member holding the `-1` reset sentinel
+ * dropped (go-to-k/cdkd#7690), the bag by identity when there is none. The
+ * read-back reports a cleared ceiling as absence, but a capture taken right
+ * after the `UpdateTable` that sent the sentinel can record `-1`
+ * (`AWS::DynamoDB::Table` did, us-east-1, 2026-12-04), and an unchanged
+ * template never re-captures it. Each block the read-back omits when empty is
+ * dropped when empty; the top-level `WriteOnDemandThroughputSettings`, which
+ * the read-back always emits, stays as `{}`.
+ */
+export function withoutResetSentinelCeilings(
+  bag: Record<string, unknown>
+): Record<string, unknown> {
+  let result = stripCeilingBlock(bag, WRITE_ON_DEMAND_KEY, true);
+  result = stripCeilingBlock(result, TABLE_READ_ON_DEMAND_KEY, false);
+  result = mapEntries(result, 'GlobalSecondaryIndexes', (gsi) =>
+    stripCeilingBlock(gsi, WRITE_ON_DEMAND_KEY, false)
+  );
+  return mapEntries(result, 'Replicas', (replica) =>
+    mapEntries(
+      stripCeilingBlock(replica, TABLE_READ_ON_DEMAND_KEY, false),
+      'GlobalSecondaryIndexes',
+      (gsi) => stripCeilingBlock(gsi, TABLE_READ_ON_DEMAND_KEY, false)
+    )
+  );
+}
+
+const WRITE_ON_DEMAND_KEY = 'WriteOnDemandThroughputSettings';
+
+function stripCeilingBlock(
+  bag: Record<string, unknown>,
+  key: string,
+  keepEmpty: boolean
+): Record<string, unknown> {
+  const block = bag[key];
+  if (!isPlainCapacityBlock(block)) return bag;
+  const kept = Object.entries(block).filter(([, value]) => value !== ON_DEMAND_LIMIT_RESET);
+  if (kept.length === Object.keys(block).length) return bag;
+  if (kept.length > 0 || keepEmpty) return { ...bag, [key]: Object.fromEntries(kept) };
+  const { [key]: _dropped, ...rest } = bag;
+  return rest;
+}
+
+function mapEntries(
+  bag: Record<string, unknown>,
+  key: string,
+  map: (entry: Record<string, unknown>) => Record<string, unknown>
+): Record<string, unknown> {
+  const list = bag[key];
+  if (!Array.isArray(list)) return bag;
+  let changed = false;
+  const next = list.map((entry: unknown) => {
+    if (!isPlainCapacityBlock(entry)) return entry;
+    const mapped = map(entry);
+    if (mapped !== entry) changed = true;
+    return mapped;
+  });
+  return changed ? { ...bag, [key]: next } : bag;
 }
 
 /**
