@@ -1958,6 +1958,7 @@
         "DNSName",
         "Id",
         "LustreMountName",
+        "OntapInterclusterIpAddresses",
         "ResourceARN",
         "RootVolumeId"
       ],
@@ -1977,6 +1978,10 @@
           "status": "gap"
         },
         {
+          "name": "OntapInterclusterIpAddresses",
+          "status": "gap"
+        },
+        {
           "name": "ResourceARN",
           "status": "gap"
         },
@@ -1988,6 +1993,7 @@
       "gaps": [
         "DNSName",
         "LustreMountName",
+        "OntapInterclusterIpAddresses",
         "ResourceARN",
         "RootVolumeId"
       ]
