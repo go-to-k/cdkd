@@ -152,9 +152,9 @@ describe('RDSProvider DBCluster SecondsUntilAutoPause (issue #5466)', () => {
     });
   });
 
-  it('sends the block without SecondsUntilAutoPause when the template drops it, as CloudFormation does', async () => {
-    // Measured (us-east-1): CloudFormation sends the block without the member
-    // and AWS resets the delay to its 300-second default.
+  it('sends the 300-second default when the template drops SecondsUntilAutoPause (go-to-k/cdkd#7697)', async () => {
+    // Measured (us-east-1): RDS keeps an omitted delay on ModifyDBCluster,
+    // while CloudFormation's removal leaves the 300-second default.
     await provider.update(
       'MyCluster',
       'my-cluster',
@@ -164,8 +164,34 @@ describe('RDSProvider DBCluster SecondsUntilAutoPause (issue #5466)', () => {
     );
 
     const sent = sentInput('ModifyDBClusterCommand')['ServerlessV2ScalingConfiguration'];
-    expect(sent).toEqual({ MinCapacity: 0, MaxCapacity: 1 });
-    expect(Object.keys(sent as object)).not.toContain('SecondsUntilAutoPause');
+    expect(sent).toEqual({ MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 300 });
+  });
+
+  it('sends no SecondsUntilAutoPause for a dropped delay once MinCapacity leaves 0 (go-to-k/cdkd#7697)', async () => {
+    // RDS refuses the member above MinCapacity 0 and drops the delay itself.
+    await provider.update(
+      'MyCluster',
+      'my-cluster',
+      TYPE,
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0.5, MaxCapacity: 1 } },
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 1800 } }
+    );
+
+    const sent = sentInput('ModifyDBClusterCommand')['ServerlessV2ScalingConfiguration'];
+    expect(sent).toEqual({ MinCapacity: 0.5, MaxCapacity: 1 });
+  });
+
+  it('sends no SecondsUntilAutoPause when neither template declared it (go-to-k/cdkd#7697)', async () => {
+    await provider.update(
+      'MyCluster',
+      'my-cluster',
+      TYPE,
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 2 } },
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1 } }
+    );
+
+    const sent = sentInput('ModifyDBClusterCommand')['ServerlessV2ScalingConfiguration'];
+    expect(sent).toEqual({ MinCapacity: 0, MaxCapacity: 2 });
   });
 
   it('reads SecondsUntilAutoPause back for drift', async () => {

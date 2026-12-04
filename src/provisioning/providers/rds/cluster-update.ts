@@ -501,7 +501,12 @@ export async function updateDBCluster(
         | boolean
         | undefined,
       ...(hasServerlessV2 && {
-        ServerlessV2ScalingConfiguration: serverlessV2ScalingToSend(serverlessV2Config),
+        ServerlessV2ScalingConfiguration: serverlessV2ScalingToSend(
+          serverlessV2Config,
+          previousProperties['ServerlessV2ScalingConfiguration'] as
+            | ServerlessV2ScalingProps
+            | undefined
+        ),
       }),
       // go-to-k/cdkd#2762: only what changed; a removal keeps the live value.
       ...clusterModifyBackfillMembers(properties, previousProperties, context),

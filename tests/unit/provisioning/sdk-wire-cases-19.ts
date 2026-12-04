@@ -484,9 +484,9 @@ const CLUSTER_CASE: TypeCase = {
         'update-remove:MonitoringRoleArn': KEPT('MonitoringRoleArn'),
         'update-remove:ServerlessV2ScalingConfiguration': KEPT('ServerlessV2ScalingConfiguration'),
         ...Object.fromEntries(
-          ['MinCapacity', 'MaxCapacity', 'SecondsUntilAutoPause'].map((key) => [
+          ['MinCapacity', 'MaxCapacity'].map((key) => [
             `update-remove:ServerlessV2ScalingConfiguration.${key}`,
-            `ModifyDBCluster sends the WHOLE declared block from next, never reading prev (${SRC}), so a member removal is delivered by next alone (update-add observes it); a block without SecondsUntilAutoPause resets the live delay to AWS's 300-second default, as CloudFormation measured (go-to-k/cdkd#5466)`,
+            `ModifyDBCluster sends the WHOLE declared block from next, never reading prev (${SRC}), so a member removal is delivered by next alone (update-add observes it); SecondsUntilAutoPause is the one member whose removal reads prev, since RDS keeps an omitted delay (go-to-k/cdkd#7697)`,
           ])
         ),
         ...Object.fromEntries(
@@ -1595,12 +1595,12 @@ export function describeRdsExtras(): void {
       expect(body).not.toContain('MaxCapacity');
     });
 
-    it('a block without it sends the block without it', async () => {
+    it('a block that drops it at MinCapacity 0 sends the 300-second default (go-to-k/cdkd#7697)', async () => {
       const next = clusterBag();
       delete (next['ServerlessV2ScalingConfiguration'] as Bag)['SecondsUntilAutoPause'];
       const body = bodyOf(await updateCluster(next, clusterBag()), 'ModifyDBClusterCommand');
       expect(body).toContain('ServerlessV2ScalingConfiguration.MinCapacity=0');
-      expect(body).not.toContain('SecondsUntilAutoPause');
+      expect(body).toContain('ServerlessV2ScalingConfiguration.SecondsUntilAutoPause=300');
     });
   });
 
