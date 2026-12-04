@@ -123,7 +123,16 @@ needs expensive/out-of-scope infrastructure this fixture deliberately avoids:
    non-zero with the circuit-breaker verdict (sentinel: the steady-state head
    on the same line) and the stopped-task command, then that the service and
    its state record are back on the phase-2d task definition.
-7. **Phase 3 (destroy)**: destroy and assert the state file is gone.
+7. **Phases 2f-2j (capacity provider strategy, #7711)**: `...,breaker,cps`
+   enables the FARGATE capacity providers and adds `StrategySvc` on the
+   FARGATE launch type; `cps-switch` moves it to a strategy; `cps-change`
+   changes a Weight and drops a Base and a Weight (assert `[FARGATE 3/0,
+   FARGATE_SPOT 0/0]`, CloudFormation's answer); then the Weight is changed
+   out of band and `cdkd drift --revert` must restore it; finally
+   `cps-rollback` changes it beside a queue SQS refuses, and the automatic
+   rollback must restore it. ECS refuses each of these unless UpdateService
+   forces a new deployment.
+8. **Phase 3 (destroy)**: destroy and assert the state file is gone.
 
 ## Run
 

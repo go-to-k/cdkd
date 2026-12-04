@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
  * ECS Fargate Service create/UPDATE-props example stack (issues #975 / #5004 /
@@ -329,6 +330,59 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
       new cdk.CfnOutput(this, 'BreakerServiceName', {
         value: breakerService.serviceName,
         description: 'ECS Fargate Service guarded by the circuit breaker (phases 2d / 2e)',
+      });
+    }
+
+    // go-to-k/cdkd#7711 (phases 2f-2j): ECS refuses a changed capacity
+    // provider strategy, and a switch from a launch type to one, unless the
+    // same UpdateService forces a new deployment. `cps` adds StrategySvc on
+    // the FARGATE launch type, `cps-switch` moves it to a strategy, and
+    // `cps-change` changes a Weight, drops a Base and drops a Weight in one
+    // deploy. `cps-rollback` changes the Weight again beside a queue SQS
+    // refuses (created after the service), so the automatic rollback has to
+    // revert the strategy. Every token contains `cps`, so the service stays
+    // declared (the #1543 monotonic-token rule). Added after phase 2e, so no
+    // earlier phase's by-type state lookup sees a second service.
+    if (updateMode.includes('cps')) {
+      cluster.enableFargateCapacityProviders();
+      const strategyTaskDef = new ecs.FargateTaskDefinition(this, 'StrategyTaskDef', {
+        memoryLimitMiB: 512,
+        cpu: 256,
+      });
+      strategyTaskDef.addContainer('StrategyContainer', {
+        image: ecs.ContainerImage.fromRegistry('public.ecr.aws/amazonlinux/amazonlinux:latest'),
+        memoryLimitMiB: 512,
+        command: ['echo', 'hello'],
+      });
+      const strategies: ecs.CapacityProviderStrategy[] | undefined = updateMode.includes(
+        'cps-rollback'
+      )
+        ? [{ capacityProvider: 'FARGATE', weight: 4 }, { capacityProvider: 'FARGATE_SPOT' }]
+        : updateMode.includes('cps-change')
+          ? [{ capacityProvider: 'FARGATE', weight: 3 }, { capacityProvider: 'FARGATE_SPOT' }]
+          : updateMode.includes('cps-switch')
+            ? [
+                { capacityProvider: 'FARGATE', weight: 2, base: 1 },
+                { capacityProvider: 'FARGATE_SPOT', weight: 1 },
+              ]
+            : undefined;
+      const strategyService = new ecs.FargateService(this, 'StrategySvc', {
+        cluster,
+        taskDefinition: strategyTaskDef,
+        desiredCount: 0,
+        assignPublicIp: true,
+        vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+        ...(strategies && { capacityProviderStrategies: strategies }),
+      });
+      if (updateMode.includes('cps-rollback')) {
+        // SQS refuses a retention under 60 s; the dependency makes the
+        // strategy update land first.
+        const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+        doomed.addDependency(strategyService.node.defaultChild as cdk.CfnResource);
+      }
+      new cdk.CfnOutput(this, 'StrategyServiceName', {
+        value: strategyService.serviceName,
+        description: 'ECS Fargate Service whose capacity provider strategy changes (#7711)',
       });
     }
 

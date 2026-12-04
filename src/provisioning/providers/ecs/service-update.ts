@@ -28,6 +28,7 @@ import {
   requestedRolloutOf,
   controllerSkipsWait,
   gatewayConnectorsGateKey,
+  capacityProviderStrategyChanged,
 } from './shared.js';
 
 export async function updateService(
@@ -439,7 +440,8 @@ export async function updateService(
   // PlacementStrategies / PlatformVersion / HealthCheckGracePeriodSeconds /
   // EnableECSManagedTags / PropagateTags / EnableExecuteCommand sends NOTHING:
   // CloudFormation keeps the live value (real A/B, #5004), and UpdateService
-  // treats an absent member as unchanged.
+  // treats an absent member as unchanged. A changed strategy also forces a
+  // new deployment (go-to-k/cdkd#7711, below).
   const capacityProviderStrategyInput = this.convertCapacityProviderStrategy(
     properties['CapacityProviderStrategy'] as Array<Record<string, unknown>> | undefined
   );
@@ -582,11 +584,42 @@ export async function updateService(
   // CFn ForceNewDeployment `{EnableForceNewDeployment, ForceNewDeploymentNonce}`
   // -> the SDK's plain `forceNewDeployment` boolean (only send `true`; the
   // field is a one-shot trigger, never persisted state).
-  const forceNewDeploymentInput = this.resolveForceNewDeployment(
-    properties,
-    previousProperties,
-    log
-  );
+  // go-to-k/cdkd#7711: a changed CapacityProviderStrategy (a value, a
+  // dropped member, or a switch from LaunchType) is refused by ECS unless the
+  // same call forces a new deployment, which is what CloudFormation applies.
+  // The live side is the previous one: the last record on a deploy, the AWS
+  // readback under drift --revert. On a rollback revert whose failed deploy
+  // had dropped the strategy, nothing was sent, so the service still holds
+  // the pre-deploy reading; an equal restore is no change to ECS and starts
+  // no rollout.
+  const previousStrategy = previousProperties['CapacityProviderStrategy'];
+  const liveStrategy =
+    replayingState && previousStrategy == null
+      ? (restoredObservedProperties?.['CapacityProviderStrategy'] ?? previousStrategy)
+      : previousStrategy;
+  // The reverse of a switch cannot be sent: UpdateService has no launch type
+  // member and ECS keeps the strategy. A rollback revert of a deploy that
+  // moved the service off its launch type therefore leaves the strategy live;
+  // it says so rather than failing the rollback.
+  if (
+    replayingState &&
+    properties['LaunchType'] != null &&
+    previousLaunchType == null &&
+    Array.isArray(previousStrategy) &&
+    previousStrategy.length > 0
+  ) {
+    log.warn(
+      `ECS service ${logicalId}: the rolled-back deploy moved it from launch type ` +
+        `${log.value(properties['LaunchType'])} to a capacity provider strategy, and ` +
+        'UpdateService cannot set a launch type, so the service keeps the strategy. Destroy + ' +
+        'redeploy the stack to restore the launch type.'
+    );
+  }
+  const forceNewDeploymentInput =
+    this.resolveForceNewDeployment(properties, previousProperties, log) ??
+    (capacityProviderStrategyChanged(properties['CapacityProviderStrategy'], liveStrategy)
+      ? true
+      : undefined);
 
   // Verbatim PascalCase->camelCase conversion PLUS the member-level removal
   // reset inside `DeploymentCircuitBreaker` (issue #1861 — the last bullet
