@@ -67,7 +67,7 @@ export function pointInTimeRecoveryWireSpec(
 }
 
 /** What DynamoDB streams with when no precision is sent. */
-const DEFAULT_KINESIS_PRECISION = 'MILLISECOND';
+export const DEFAULT_KINESIS_PRECISION = 'MILLISECOND';
 
 const PITR_PATH = `Replicas[].${PITR_KEY}`;
 const CI_PATH = `Replicas[].${CONTRIBUTOR_INSIGHTS_KEY}`;

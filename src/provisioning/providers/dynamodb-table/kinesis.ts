@@ -13,6 +13,7 @@ import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadl
 import type { SecretMasker } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { waitForKinesisEnableActive } from '../dynamodb-settle-waits.js';
+import { DEFAULT_KINESIS_PRECISION } from '../../dynamodb-replica-settings.js';
 import {
   KINESIS_DESTINATION_PRE_UPDATE_POLLS,
   KINESIS_DESTINATION_SETTLE_POLLS,
@@ -34,10 +35,10 @@ import {
  * the block but it was present before — streaming is disabled to the PREVIOUS
  * stream ARN. A same-ARN change of only the precision goes through
  * `UpdateKinesisStreamingDestination` (go-to-k/cdkd#5385), as CloudFormation
- * does; a REMOVED precision leaves the live one as it is, which is what
- * CloudFormation does too (measured us-east-1, 2026-10-27: a stack update
- * dropping `MILLISECOND` from the template completed with AWS still reading
- * `MILLISECOND`, while one setting `MICROSECOND` changed it in place).
+ * does; a REMOVED precision goes back to the default `MILLISECOND` the same
+ * way, as CloudFormation's removal leaves it (go-to-k/cdkd#7686: removing
+ * `MICROSECOND` reads back `MILLISECOND`; removing the default itself cannot
+ * show the difference).
  */
 export async function applyKinesisStreamingDestination(
   this: DynamoDBTableProvider,
@@ -65,17 +66,15 @@ export async function applyKinesisStreamingDestination(
     const precision = this.extractKinesisPrecision(spec);
     const prevPrecision = this.extractKinesisPrecision(previousSpec);
     if (precision === prevPrecision) return;
-    if (precision === undefined) {
-      // Removed from the template: CloudFormation leaves the live precision
-      // as it is (see the method doc), and so does cdkd.
-      this.logger.debug(
-        maskSecrets(
-          `Kinesis streaming ApproximateCreationDateTimePrecision removed from ${tableName}; the live value is left as it is, as CloudFormation does`
-        )
-      );
-      return;
-    }
-    await this.updateKinesisStreamingPrecision(tableName, newArn, precision, maskSecrets);
+    // Removed from the template: back to the default, as CloudFormation's
+    // removal leaves it (see the method doc). An already-default precision
+    // answers "already set", which the updater treats as success.
+    await this.updateKinesisStreamingPrecision(
+      tableName,
+      newArn,
+      precision ?? DEFAULT_KINESIS_PRECISION,
+      maskSecrets
+    );
     return;
   }
 
@@ -244,7 +243,7 @@ export async function waitForKinesisDisableSettled(
  * the read-back only reports an `ACTIVE` / `ENABLING` destination, so the
  * deploy waits for the new precision to read back `ACTIVE`, as
  * CloudFormation does. A precision AWS already holds (changed out of band,
- * or the default `MICROSECOND` named after it was omitted) is refused with
+ * or the default `MILLISECOND` sent for a removed precision) is refused with
  * "Precision is already set to the desired value", which is success here.
  * "Not in ACTIVE state" after the ACTIVE wait means a retried call whose
  * first attempt landed (the destination is now `UPDATING`), so it falls

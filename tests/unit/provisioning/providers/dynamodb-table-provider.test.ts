@@ -496,13 +496,18 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         });
       });
 
-      it('leaves the live precision alone when the member is removed, as CloudFormation does', async () => {
-        route([destination('ACTIVE', 'MILLISECOND')]);
+      it('resets a removed precision to MILLISECOND, as CloudFormation does (go-to-k/cdkd#7686)', async () => {
+        // Measured: CloudFormation's removal of MICROSECOND reads back
+        // MILLISECOND, while cdkd used to leave MICROSECOND live.
+        route([destination('ACTIVE', 'MICROSECOND'), destination('ACTIVE', 'MILLISECOND')]);
 
-        await runUpdate('MILLISECOND', undefined);
+        await runUpdate('MICROSECOND', undefined);
 
-        expect(commandSent(UpdateKinesisStreamingDestinationCommand)).toBe(false);
-        expect(commandSent(DescribeKinesisStreamingDestinationCommand)).toBe(false);
+        expect(inputOfCommand(UpdateKinesisStreamingDestinationCommand)).toEqual({
+          TableName: 'MyTable',
+          StreamArn: ARN,
+          UpdateKinesisStreamingConfiguration: { ApproximateCreationDateTimePrecision: 'MILLISECOND' },
+        });
         expect(commandSent(EnableKinesisStreamingDestinationCommand)).toBe(false);
         expect(commandSent(DisableKinesisStreamingDestinationCommand)).toBe(false);
       });
