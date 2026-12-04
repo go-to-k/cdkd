@@ -30,8 +30,14 @@
 (*     (constant Reports) reports it to the CreatedResourceSink the moment *)
 (*     the create call returns (provisioning/created-resource-sink.ts).    *)
 (*  A4 S3 state writes are whole-object overwrites, may fail (warn only,   *)
-(*     execute.ts:222-228). The final/pre-rollback save is assumed to      *)
-(*     succeed (its failure is a separate, documented warn path).          *)
+(*     execute.ts:222-228). The pre-rollback save is assumed to succeed    *)
+(*     (the journal written beside it names every op anyway). With         *)
+(*     SuccessTail, the success path's end is modelled step by step: the   *)
+(*     re-save of records a failed save left behind (GuardStateBehind),    *)
+(*     the flush's takeOver, and a final save (deploy-flow.ts) that may    *)
+(*     fail, with a force-quit able to land between any two of them.       *)
+(*     Without it, the success path ends in one step whose final save     *)
+(*     succeeds (EngineFinish).                                            *)
 (*  A5 The approval hold (#7312) and lost-child enqueue are not modelled.  *)
 (*  A6 The force-quit exit budget (5 s) firing before the journal write    *)
 (*     is a documented limitation (deploy/helpers.ts:145-150); gated by    *)
@@ -62,8 +68,12 @@ CONSTANTS
   HaltOnFailure,     \* TRUE on main (#7540's fix): the executor stops new
                      \* dispatch at the first rejection it records
                      \* (dag-executor.ts:244-246, 309), not only on cancelled()
-  FlushRechecks \* TRUE on main (#7528's fix): once its segment is written,
-                \* the flush checks again and adds what settled meanwhile
+  FlushRechecks, \* TRUE on main (#7528's fix): once its segment is written,
+                 \* the flush checks again and adds what settled meanwhile
+  SuccessTail,   \* model the success path's end step by step (A4)
+  GuardStateBehind \* TRUE on main (#7700's fix): before the flush's takeOver,
+                   \* records a failed save left out of state.json are saved
+                   \* again, and journaled when that save fails too
 
 VARIABLES
   st,        \* DagNode.state  (dag-executor.ts:6)
@@ -84,7 +94,7 @@ VARIABLES
   snap,      \* the records the in-flight save carries
   regress,   \* a save wrote fewer records than the last one (history)
   dispAfterFail, \* a node was dispatched after some node failed (history)
-  run,       \* "exec" | "drained" | "done"
+  run,       \* "exec" | "drained" | "resave" | "final" | "done"
   exited,
   snapKnown, \* resources whose create had RETURNED in-process when the
              \* force-quit flusher took its snapshot (a call still in flight
@@ -245,6 +255,9 @@ Drain ==
                  reg, journal, persisted, queued, saving, snap, regress,
                  dispAfterFail, exited, snapKnown, exitKind>>
 
+Succeeded == ~interrupted /\ ~AnyFailed
+StateBehind == ~({n \in Nodes : mem[n]} \subseteq persisted)
+
 \* execute.ts:416-420 await saveChain; then on failure/interrupt the
 \* pre-rollback save of newResources (execute.ts:483-524), takeOver
 \* (execute.ts:530) and the journal write (rollback-after-failure.ts:150-183),
@@ -253,6 +266,7 @@ Drain ==
 EngineFinish ==
   /\ Live /\ run = "drained" /\ ~queued /\ ~saving
   /\ fq \in {"none", "done"}
+  /\ ~(SuccessTail /\ Succeeded /\ fq = "none")
   /\ persisted' = {n \in Nodes : mem[n]}
   /\ journal' = IF fq = "none"
                   THEN journal \cup {n \in Nodes : compl[n] \/ failedId[n]}
@@ -263,6 +277,46 @@ EngineFinish ==
   /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
                  queued, saving, snap, regress, dispAfterFail, snapKnown>>
   /\ exitKind' = "engine"
+
+
+\* SuccessTail: the success path past the DAG (execute.ts, the outputs resolved).
+\* GuardStateBehind (#7700's fix): with a record the last save left out, one
+\* more save of the live records runs while the flush is still registered;
+\* without it (main before #7700), takeOver unregisters the flush at once.
+TailCheck ==
+  /\ Live /\ SuccessTail /\ run = "drained" /\ ~queued /\ ~saving
+  /\ fq = "none" /\ Succeeded
+  /\ IF GuardStateBehind /\ StateBehind
+       THEN /\ run' = "resave" /\ saving' = TRUE
+            /\ snap' = {n \in Nodes : mem[n]}
+            /\ UNCHANGED reg
+       ELSE /\ run' = "final" /\ reg' = FALSE /\ UNCHANGED <<saving, snap>>
+  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+                 journal, persisted, queued, regress, dispAfterFail, exited,
+                 snapKnown, exitKind>>
+
+\* The re-save settled (SaveEnd, either way). Landed: takeOver. Failed: takeOver,
+\* a journal segment of every op (as the output-failure path writes one), and
+\* the deploy throws. A force-quit meanwhile journals instead (the flush).
+ResaveDone ==
+  /\ Live /\ run = "resave" /\ ~saving /\ fq = "none"
+  /\ reg' = FALSE
+  /\ IF StateBehind
+       THEN /\ journal' = journal \cup {n \in Nodes : compl[n] \/ failedId[n]}
+            /\ run' = "done" /\ exited' = TRUE /\ exitKind' = "engine"
+       ELSE /\ run' = "final" /\ UNCHANGED <<journal, exited, exitKind>>
+  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+                 persisted, queued, saving, snap, regress, dispAfterFail, snapKnown>>
+
+\* deploy-flow.ts: the final save, which may fail (the deploy then throws with
+\* no journal written). A force-quit before it lands exits (Sigint2, no flush).
+FinalSave ==
+  /\ Live /\ run = "final"
+  /\ \/ persisted' = {n \in Nodes : mem[n]}
+     \/ UNCHANGED persisted
+  /\ run' = "done" /\ exited' = TRUE /\ exitKind' = "engine"
+  /\ UNCHANGED <<st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, fq,
+                 reg, journal, queued, saving, snap, regress, dispAfterFail, snapKnown>>
 
 -----------------------------------------------------------------------------
 (* Signals *)
@@ -352,6 +406,7 @@ Next ==
   \/ \E n \in Nodes : Dispatch(n) \/ Skip(n) \/ CallOK(n) \/ Fail(n)
                       \/ Record(n) \/ Complete(n) \/ PostRecordFail(n)
   \/ SaveStart \/ SaveEnd \/ Drain \/ EngineFinish
+  \/ TailCheck \/ ResaveDone \/ FinalSave
   \/ Sigint1 \/ Sigint2 \/ FlushWaitDone \/ FlushWrite \/ FlushRecheck \/ FQExit
   \/ Done
 
@@ -362,6 +417,7 @@ Fair ==
                       /\ WF_vars(CallOK(n) \/ Fail(n))
   /\ WF_vars(SaveStart) /\ WF_vars(SaveEnd) /\ WF_vars(Drain)
   /\ WF_vars(EngineFinish) /\ WF_vars(FlushWaitDone) /\ WF_vars(FlushWrite)
+  /\ WF_vars(TailCheck) /\ WF_vars(ResaveDone) /\ WF_vars(FinalSave)
   /\ WF_vars(FlushRecheck) /\ WF_vars(FQExit)
 
 Spec == Init /\ [][Next]_vars /\ Fair
