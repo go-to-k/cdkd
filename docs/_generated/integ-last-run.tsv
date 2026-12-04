@@ -119,10 +119,10 @@ cross-stack-early-delete-consumer	2026-11-29T11:42:12Z	PASS	177	verify.sh	rc ok,
 cross-stack-export-in-use	2026-11-29T10:18:47Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-references	2026-12-01T19:30:56Z	PASS	45	standard	rc ok, orph clean, #7528 @5f4dcc7ea
 cross-stack-replace-consumer-rollback	2026-12-02T02:44:27Z	PASS	206	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
-cross-stack-secret-import	2026-11-30T16:35:07Z	PASS	1147	verify.sh	rc ok, orph clean (#7391)
+cross-stack-secret-import	2026-12-04T19:47:19Z	PASS	741	verify.sh	rc ok, orph clean (PR #7696)
 custom-resource-getatt-data	2026-11-29T10:34:07Z	PASS	305	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
-custom-resource-noecho-nested	2026-11-29T20:15:47Z	PASS	1257	verify.sh	#7330 2e217ae71 rc ok, orph clean
+custom-resource-noecho-nested	2026-12-04T19:47:19Z	PASS	1513	verify.sh	rc ok, orph clean (PR #7696)
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-01T18:37:47Z	PASS	166	verify.sh	rc ok, orph clean, own bucket (#7532)
 custom-resource-provider	2026-12-03T15:38:23Z	PASS	250	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
@@ -322,6 +322,7 @@ kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph c
 kms-encryption	2026-12-02T12:55:06Z	PASS	146	verify.sh	#7604 sha 71c18ae51 plain KMS key delete path; rc ok, orph clean
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-04T19:12:12Z	PASS	115	verify.sh	rc ok, orph clean
+lambda	2026-12-04T19:47:19Z	PASS	125	verify.sh	rc ok, orph clean (PR #7696)
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -408,7 +409,7 @@ migrate-from-cfn	2026-11-30T19:48:41Z	PASS	401	verify.sh	#7402 PR #7406 at 30f01
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
-multi-resource	2026-12-03T10:18:48Z	PASS	105	standard	rc ok, orph clean, #7635 @0185fb7c8
+multi-resource	2026-12-04T19:47:19Z	PASS	92	standard	deploy + unchanged redeploy + destroy, 0 errors (PR #7696)
 multi-stack-deps	2026-12-03T10:18:48Z	PASS	90	standard	rc ok, orph clean, #7635 @0185fb7c8
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -418,7 +419,7 @@ nested-child-first-deploy-failure	2026-11-29T12:26:56Z	PASS	133	verify.sh	rc ok,
 nested-cleanup-at-root	2026-11-29T11:31:19Z	PASS	197	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-old-copy-retry	2026-11-29T11:36:57Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-required-preflight	2026-11-29T13:00:04Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack	2026-12-03T15:38:23Z	PASS	97	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+nested-stack	2026-12-04T19:47:19Z	PASS	85	verify.sh	rc ok, orph clean (PR #7696)
 nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -451,7 +452,7 @@ raw-cfn-conditions-params	2026-11-29T12:54:59Z	PASS	67	verify.sh	rc ok, orph cle
 rds-aurora	2026-12-04T19:47:29Z	PASS	4236	verify.sh	rc ok, orph clean
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-dbinstance-backfill	2026-11-29T16:11:48Z	PASS	4828	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
+rds-dbinstance-backfill	2026-12-04T19:47:19Z	FAIL	1599	verify.sh	phase 2: AddRoleToDBInstance refused while modifying (s3Export message), outside PR #7696; destroy clean
 rds-dbinstance-backup-replication	2026-12-02T19:22:55Z	PASS	1198	verify.sh	rc ok, orph clean, #7538 keyless 2b arm, alias/aws/rds ok
 rds-dbinstance-charset-timezone	2026-11-29T09:28:17Z	PASS	1064	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -557,7 +558,7 @@ sdk-to-cc-autoroute	2026-11-29T11:15:28Z	PASS	207	verify.sh	rc ok, orph clean; #
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-11-29T10:27:57Z	PASS	508	verify.sh	rc ok, orph clean; #7208 full sweep
 secret-derived-immutable-names	2026-11-29T09:33:01Z	PASS	1042	verify.sh	rc ok, orph clean; #7208 full sweep
-secret-substring-literal	2026-11-30T18:52:48Z	PASS	225	verify.sh	rc ok, orph clean (#7441)
+secret-substring-literal	2026-12-04T19:47:19Z	PASS	160	verify.sh	rc ok, orph clean (PR #7696)
 secrets-array-nested	2026-11-29T20:24:38Z	PASS	310	verify.sh	rc ok, orph clean, own bucket, #7330 final sha
 secrets-dynamic-ref	2026-11-30T18:48:08Z	PASS	751	verify.sh	rc ok, orph clean, own bucket (#7441)
 secrets-rotation-schedule	2026-11-28T20:12:42Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
@@ -587,7 +588,7 @@ sqs-cloudwatch	2026-11-29T12:58:27Z	PASS	52	standard	rc ok, orph clean; #7208 fu
 sqs-esm-max-concurrency	2026-12-02T05:09:11Z	PASS	185	verify.sh	rc ok, orph clean; KMS keys PendingDeletion
 sqs-fifo-unnamed	2026-11-29T12:56:49Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 ssm-document-replace	2026-11-29T11:24:00Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
-ssm-generated-name-grant	2026-11-29T14:35:17Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
+ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
 ssm-typed-parameter-not-found	2026-11-29T12:59:21Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-copy-create-tokens	2026-11-29T08:51:03Z	PASS	1872	verify.sh	rc ok, orph clean; #7208 full sweep
