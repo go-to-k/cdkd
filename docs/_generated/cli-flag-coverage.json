@@ -4170,6 +4170,7 @@
     "--stream-arn",
     "--stream-mode-details",
     "--stream-name",
+    "--stream-specification",
     "--strict-overrides",
     "--subnet-id",
     "--subnet-ids",
