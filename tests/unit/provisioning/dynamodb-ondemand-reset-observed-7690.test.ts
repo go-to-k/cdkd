@@ -307,6 +307,43 @@ describe('AWS::DynamoDB::GlobalTable on-demand reset sentinel (#7690)', () => {
     ).toEqual(['WriteOnDemandThroughputSettings.MaxWriteRequestUnits']);
   });
 
+  // The pairing by `IndexName` / `Region` decides what `drift --revert` sends:
+  // nested entries drift as a whole either way, so assert the baseline itself.
+  it('keeps a recorded -1 at a GSI and a replica entry only where AWS holds a ceiling there', async () => {
+    const recorded = {
+      GlobalSecondaryIndexes: [
+        { IndexName: 'held', WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: -1 } },
+        { IndexName: 'cleared', WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: -1 } },
+      ],
+      Replicas: [
+        { Region: 'us-east-1', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: -1 } },
+        { Region: 'us-west-2', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: -1 } },
+      ],
+    };
+    const live = {
+      GlobalSecondaryIndexes: [
+        { IndexName: 'cleared' },
+        { IndexName: 'held', WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: 300 } },
+      ],
+      Replicas: [
+        { Region: 'us-west-2' },
+        { Region: 'us-east-1', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 300 } },
+      ],
+    };
+    const { baseline } = await provider.canonicalizeDriftPair(GLOBAL, recorded, live, undefined);
+    expect(baseline['GlobalSecondaryIndexes']).toEqual([
+      { IndexName: 'held', WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: -1 } },
+      { IndexName: 'cleared' },
+    ]);
+    const replicas = baseline['Replicas'] as Array<Record<string, unknown>>;
+    expect(replicas.find((r) => r['Region'] === 'us-east-1')).toMatchObject({
+      ReadOnDemandThroughputSettings: { MaxReadRequestUnits: -1 },
+    });
+    expect(replicas.find((r) => r['Region'] === 'us-west-2')).not.toHaveProperty(
+      'ReadOnDemandThroughputSettings'
+    );
+  });
+
   it('drift reports a ceiling added outside cdkd where the record holds only -1', async () => {
     const paired = await provider.canonicalizeDriftPair(
       GLOBAL,
