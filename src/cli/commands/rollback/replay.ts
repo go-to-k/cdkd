@@ -4,8 +4,6 @@ import {
   supersededResourcesOf,
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
-import { releaseRegistryMarkerQuietly } from '../registry-release.js';
-import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
 import { applyCrossPrefixScan } from '../../../state/cross-prefix-stack-scan.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import { isIamRoleArn } from '../../../utils/role-arn.js';
@@ -37,6 +35,7 @@ import {
 import { withSkipPrefix, withStackScope } from '../../../provisioning/resource-name.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { recordForReplay } from './first-deploy-record.js';
+import { letGoTakenBackCreates, removeFullyRolledBackRecord } from './ledger-hold.js';
 import {
   nameScopeOf,
   retiredAfterRollback,
@@ -75,7 +74,7 @@ import {
   type SupersededResourceRecord,
 } from '../../../types/state.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
-import { asIsMessage, displayStackName, safeMsg } from '../../../utils/display-safe.js';
+import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import {
   refuseMalformedOrphanRecords,
   refuseMalformedOrphans,
@@ -587,27 +586,13 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
         lastModified: Date.now(),
       });
-      // go-to-k/cdkd#7704: once the record no longer names a create this
-      // replay took back, its ledger entry goes too (the nonce rotates, as
-      // `cdkd orphan` lets a resource go), so the ledger only ever names
-      // creates no rollback undid -- whatever logical id a later deploy
-      // re-creates. A failed rotation leaves the entry, which only keeps the
-      // record below.
-      // Only a create whose RECORD this run took back: a failed create's
-      // re-run with no record (`'gone'`, an id recovered from the error) has
-      // taken nothing back this time, and its entry may name a resource a
-      // later deploy re-made. Through the replay's own ledger instance, whose
-      // cached copy a Retain or re-create persists later.
+      // go-to-k/cdkd#7704: the ledger lets go of each create taken back (ledger-hold.ts).
       const letGoRolledBackCreates = async (): Promise<void> => {
-        // Taken before the await: a create noted meanwhile goes next time.
-        const through = rolledBackCreates.length;
-        const letGo = rolledBackCreates
-          .slice(ledgerLetGo, through)
-          .filter((create) => create.record !== undefined)
-          .map((create) => create.logicalId);
-        if (letGo.length === 0 || (await createTokenLedger.letGo(letGo))) {
-          ledgerLetGo = through;
-        }
+        ledgerLetGo = await letGoTakenBackCreates(
+          createTokenLedger,
+          rolledBackCreates,
+          ledgerLetGo
+        );
       };
       try {
         currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
@@ -923,72 +908,21 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       );
     }
 
-    // 9. Terminal state: an initial-deploy rollback that emptied state
-    // deletes state.json so `cdkd list` shows no ghost stack.
-    //
-    // ...UNLESS this rollback left something in AWS (issue #2934). A
-    // `DeletionPolicy: Retain` resource survives the rollback, and the record
-    // of it is the ONLY thing that lets the next deploy re-adopt it rather
-    // than collide with the deterministic name it still holds. Deleting
-    // state.json here would take that record with it — in exactly the
-    // first-deploy-fails flow the record exists for, since that flow is
-    // precisely where `resources` ends up empty.
-    //
-    // A stack with records is not a ghost: cdkd has left something in the
-    // account and can still say what. The automatic rollback never deletes
-    // state at all, so this also removes a disagreement between the two
-    // paths — though only in the orphan case; with no records this command
-    // still deletes and the automatic one still does not.
+    // 9. Terminal state: an initial-deploy rollback that emptied state deletes
+    // state.json so `cdkd list` shows no ghost stack, unless this rollback
+    // left something in AWS (#2934, #5111, #7704: `removeFullyRolledBackRecord`).
     const survivingOrphans = orphansAfterRollback(baseState, mintedOrphans).orphans ?? [];
-    const deletesState =
+    await removeFullyRolledBackRecord(
+      setup.stateBackend,
+      stackName,
+      region,
+      logger,
       journal.segments.length === 0 &&
-      oldestInitialDeploy &&
-      Object.keys(stateResources).length === 0 &&
-      survivingOrphans.length === 0 &&
-      // go-to-k/cdkd#5111: an old resource still to delete keeps it.
-      !holdsSupersededResources(baseState);
-    // go-to-k/cdkd#7704: `deleteState` deletes the create-token ledger too,
-    // and the ledger can be the ONLY record of a create a later deploy sent
-    // and was killed before saving: no segment names it. The ledger lets go
-    // of every create a rollback took back (above), so the record (and so
-    // the ledger) stays while the ledger names any create, or cannot be read;
-    // the next deploy re-sends that token and gets the resource back, and an
-    // empty record is what `cdkd destroy` removes.
-    let keepsRecord = false;
-    if (deletesState) {
-      const keptBecause = (why: string): void => {
-        keepsRecord = true;
-        logger.warn(
-          safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes such a resource back by its create token; ${proseQuoted(cdkdRemedy('cdkd destroy'))} of this record would drop the ledger, and with it the only record of that resource.`
-        );
-      };
-      try {
-        const ledger = await setup.stateBackend.loadCreateTokenLedger(stackName, region);
-        const unundone = Object.keys(ledger?.sent ?? {});
-        if (unundone.length > 0) {
-          keptBecause(
-            `the create-token ledger names ${unundone.join(', ')}, whose create no rollback undid, so a resource it made may still exist.`
-          );
-        }
-      } catch (error) {
-        logger.debug(safeMsg`Create-token ledger read failed: ${asIsMessage(String(error))}`);
-        keptBecause(
-          'the create-token ledger could not be read, so whether it names a create no rollback undid is unknown.'
-        );
-      }
-    }
-    if (deletesState && !keepsRecord) {
-      await setup.stateBackend.deleteState(stackName, region);
-      // go-to-k/cdkd#4705: the record is gone, so the empty retained.json
-      // (the tombstone that ends an older cdkd's history license) and then
-      // the registry marker follow it -- record, tombstone, marker, as on
-      // every other path that removes a record. Both non-fatal.
-      await recordRetainedForReadoption(setup.stateBackend, stackName, region, [], logger);
-      await releaseRegistryMarkerQuietly(setup.stateBackend, stackName, region, logger);
-      logger.info(
-        `State for ${stackRegionShown(stackName, region)} removed (stack fully rolled back).`
-      );
-    }
+        oldestInitialDeploy &&
+        Object.keys(stateResources).length === 0 &&
+        survivingOrphans.length === 0 &&
+        !holdsSupersededResources(baseState)
+    );
 
     // 10. Exit codes.
     if (declinedRewrite) {

@@ -121,6 +121,8 @@ function install(
       popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
       setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
       deleteState: vi.fn().mockResolvedValue(undefined),
+      // go-to-k/cdkd#7704: no ledger, so nothing holds the emptied record.
+      loadCreateTokenLedger: vi.fn(async () => null),
       releaseRegistryMarker: vi.fn().mockResolvedValue('released'),
       ensureRetainedTombstone: vi.fn().mockResolvedValue(undefined),
       loadRetainedRecord: vi.fn().mockResolvedValue(null),
