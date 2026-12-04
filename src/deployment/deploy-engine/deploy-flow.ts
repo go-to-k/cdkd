@@ -53,6 +53,7 @@ import { resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
+import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import {
   checkNestedSsmNames,
@@ -179,7 +180,7 @@ export async function doDeployWithPrefetch(
     // under this stack's lock, so it adds no wait and cannot be older than the
     // lock: a refactor that started after this run did is seen.
     const [currentStateData, refactorMarker] = await Promise.all([
-      engine.stateBackend.getState(stackName, engine.stackRegion),
+      engine.stateBackend.getState(stackName, engine.stackRegion, { retainBodyText: true }),
       readRefactorMarker(engine.stateBackend),
     ]);
     clock.lap('state load');
@@ -201,19 +202,22 @@ export async function doDeployWithPrefetch(
       lastModified: Date.now(),
     };
     const currentEtag = currentStateData?.etag;
+    // go-to-k/cdkd#7687: the record as loaded (its S3 body when there is one, so
+    // a deploy serializes nothing here), so the no-change save persists every
+    // rewrite below without a flag of its own.
+    const loadedRecord = snapshotLoadedRecord(currentState, currentStateData?.bodyText);
+    // The raw body may hold a pre-scrub plaintext: kept only in the snapshot.
+    if (currentStateData) delete currentStateData.bodyText;
     // go-to-k/cdkd#5238: the record says what the DEPLOYED stack's
     // `terminationProtection` is, so `cdkd state destroy` (no CDK app) can
     // honor it. Set from this synth on the in-memory record, so every save
     // below writes it (the carrier copies it) and a no-change deploy that
     // only toggles it still saves. A nested child takes none: the setting is
     // the root stack's.
-    const loadedTerminationProtection = currentState.terminationProtection === true;
     if (!engine.options.parentStackInfo) {
       if (engine.options.terminationProtection === true) currentState.terminationProtection = true;
       else delete currentState.terminationProtection;
     }
-    const terminationProtectionChanged =
-      (currentState.terminationProtection === true) !== loadedTerminationProtection;
     // go-to-k/cdkd#5064: the scope every generated name of this deploy is
     // derived in -- the record's stack instance id (`undefined` for a legacy
     // record, and for a first deploy until `resolveStackInstanceId` below
@@ -444,9 +448,7 @@ export async function doDeployWithPrefetch(
       template
     );
     setUpRunValueMacs(engine, { template, parameterValues, stackName, currentState });
-    let maskedFingerprintsBackfilled =
-      backfillMaskedPropertyFingerprints(currentState.resources, template, backfillNoEchoValues) >
-      0;
+    backfillMaskedPropertyFingerprints(currentState.resources, template, backfillNoEchoValues);
 
     if (firstDeployIdentityRead !== undefined) {
       firstDeployIdentity = (await firstDeployIdentityRead) ?? {
@@ -498,7 +500,6 @@ export async function doDeployWithPrefetch(
     //
     // `currentState.orphans` is mutated to the surviving set so every save
     // below persists it; the carried-forward spreads read this same object.
-    const orphanCountBeforeAdoption = (currentState.orphans ?? []).length;
     const orphanPlan = await adoptRollbackOrphans(
       engine.rollbackDeps(),
       currentState,
@@ -529,29 +530,11 @@ export async function doDeployWithPrefetch(
       healSsmNames();
       stampReasonlessParameterRefusals(engine.logger, currentState.resources, template);
       // The same re-read for go-to-k/cdkd#4451's backfill.
-      if (
-        backfillMaskedPropertyFingerprints(currentState.resources, template, backfillNoEchoValues) >
-        0
-      ) {
-        maskedFingerprintsBackfilled = true;
-      }
+      backfillMaskedPropertyFingerprints(currentState.resources, template, backfillNoEchoValues);
     }
-    // The no-change save below is gated on a fixed list of triggers, and
-    // adoption trips none of them (issue #2934). Without this, a deploy whose
-    // diff comes out entirely clean persists neither the resource the pre-pass
-    // spliced in nor the record it consumed — so the stack keeps paying an
-    // AWS existence read every run, forever, and `cdkd destroy` cannot delete
-    // a resource that never reached the persisted `resources`.
-    // Compared by COUNT, not by reference: `plan.remaining` is always a
-    // fresh array, so identity would report a change on every deploy of a
-    // stack that merely HOLDS a record — an S3 PUT and a `lastModified` bump
-    // per run, forever, for a set that never moved. A count suffices because
-    // the pre-pass only ADOPTS (which also lands in `plan.adopted`) or DROPS;
-    // it never edits a kept record in place, so the two disjuncts below cover
-    // every way the set can move.
-    const orphansChanged =
-      Object.keys(orphanPlan.adopted).length > 0 ||
-      (currentState.orphans ?? []).length !== orphanCountBeforeAdoption;
+    // A clean diff still saves the adoption (issue #2934): the no-change path
+    // compares the record with the loaded one (go-to-k/cdkd#7687), by value, so
+    // the fresh-but-equal `plan.remaining` array is no change.
 
     const { dag, executionLevels } = await validateAndBuildGraph(engine, {
       currentState,
@@ -573,14 +556,8 @@ export async function doDeployWithPrefetch(
     // go-to-k/cdkd#6705: a stack declaring a CreationPolicy signal or cfn-init
     // metadata has a CloudFormation signal receiver, found or created here,
     // before the diff, so `AWS::StackId` resolves to its real ARN everywhere.
-    const signalReceiverChanged = await ensureSignalReceiver(
-      engine,
-      stackName,
-      effectiveTemplate,
-      currentState
-    );
-    // `healed`: the in-memory record heals a no-change plan must still save.
-    const { diffResolverContext, maskedInputs, changes, expectedChildTags, ...healed } =
+    await ensureSignalReceiver(engine, stackName, effectiveTemplate, currentState);
+    const { diffResolverContext, maskedInputs, changes, expectedChildTags } =
       await calculateDeployDiff(engine, {
         stackName,
         currentState,
@@ -601,14 +578,12 @@ export async function doDeployWithPrefetch(
       const record = currentState.resources[logicalId];
       if (record === undefined) continue;
       currentState.resources[logicalId] = withRebaselinedFingerprints(record, fingerprints);
-      maskedFingerprintsBackfilled = true;
     }
     // go-to-k/cdkd#7050 review: and the passed-secret MACs the plan backfilled.
     for (const [logicalId, members] of maskedInputs?.passedSecretBackfills ?? []) {
       const record = currentState.resources[logicalId];
       if (record === undefined) continue;
       currentState.resources[logicalId] = withPassedSecretBackfill(record, members);
-      maskedFingerprintsBackfilled = true;
     }
 
     const { deferredExports } = await refuseUnsafePlan(engine, {
@@ -702,12 +677,7 @@ export async function doDeployWithPrefetch(
         conditions,
         conditionVerdicts,
         migrationPending,
-        maskedFingerprintsBackfilled,
-        orphansChanged,
-        terminationProtectionChanged: terminationProtectionChanged || signalReceiverChanged,
-        ssmNamesHealed: ssmNameHeals.length > 0,
-        ...healed,
-        nestedSsmNamesMarked: marksNestedCheck,
+        loadedRecord,
         resolveStackInstanceId,
         startProvenanceCapture,
         startTime,

@@ -608,6 +608,28 @@ describe('a deploy over a legacy mixed-fed row record persists no plaintext (#70
     expect(last.outputs['fn-arn-export']).toBe(ARN);
   });
 
+  // go-to-k/cdkd#7687: with no stack output reading the row and a record
+  // already holding its baseline, nothing but the mask itself differs and the
+  // plan is NO_CHANGE; the row's record still loses the plaintext.
+  it('a no-change deploy with no output reading the row still saves the masked record (#7687)', async () => {
+    const template = parentTemplate();
+    delete template.Outputs;
+    const { thrown, saved } = await deploy({ Row: join(dir, 'child.json') }, [], template, (state) => {
+      state.outputs = {};
+      state.exportNames = [];
+      const row = state.resources['Row']!;
+      row.observedProperties = structuredClone(row.properties);
+      // Its provenance too: nothing else is left for the no-change path to save.
+      row.referenceProvenance = { [A]: { region: REGION, versions: ['1'] } } as never;
+    });
+    expect(thrown).toBeUndefined();
+    expect(logged.lines).toContain('No changes detected. Stack is up to date.');
+    expect(saved.length, 'the no-change path saved').toBe(1);
+    expect(saved[0]!.resources['Row']!.attributes!['Outputs.Piece']).toBe('***');
+    expect(saved[0]!.resources['Row']!.attributes!['Outputs.Plain']).toBe('plain-7097');
+    expect(JSON.stringify(saved).includes(`"${PIN}"`)).toBe(false);
+  });
+
   it('refuses the deploy when the child template cannot be read, and saves nothing new', async () => {
     const { thrown, saved } = await deploy({});
     expect(thrown).toBeInstanceOf(Error);

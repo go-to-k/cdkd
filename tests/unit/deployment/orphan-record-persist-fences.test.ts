@@ -140,12 +140,14 @@ describe('orphans carry-through fence (#2934)', () => {
     // The other half of the same defect: carrying the field is useless if the
     // save that would write it never runs. Adoption trips none of the original
     // triggers, so an entirely clean diff persisted neither the spliced-in
-    // resource nor the consumed record.
+    // resource nor the consumed record. An adoption rewrites the loaded record,
+    // which the gate's record comparison saves (go-to-k/cdkd#7687; driven by
+    // `no-change-record-rewrite-invariant-7687.test.ts`).
     // Whitespace-tolerant: moving the method between files re-indents it.
     const gateAt = source.search(/if \(\s*observedRefresh \|\|/);
     const stateAt = source.indexOf('const refreshedState: StackState = {');
     expect(gateAt, 'the no-change save gate moved or was reworded').toBeGreaterThan(-1);
     expect(stateAt).toBeGreaterThan(gateAt);
-    expect(source.slice(gateAt, stateAt)).toContain('orphansChanged');
+    expect(source.slice(gateAt, stateAt)).toContain('recordRewritten');
   });
 });

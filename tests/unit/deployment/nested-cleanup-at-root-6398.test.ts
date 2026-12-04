@@ -824,11 +824,8 @@ describe('a nested child cleanup phase runs at the root (go-to-k/cdkd#6398)', ()
         conditions: {},
         conditionVerdicts: undefined,
         migrationPending: false,
-        maskedFingerprintsBackfilled: false,
-        orphansChanged: false,
-        terminationProtectionChanged: false,
-        ssmNamesHealed: false,
-        nestedSsmNamesMarked: false,
+        // Nothing rewrote the record before the diff (go-to-k/cdkd#7687).
+        loadedRecord: { serialized: JSON.stringify(currentState, null, 2) },
         resolveStackInstanceId: async () => {},
         startProvenanceCapture: () => {},
         startTime: 0,
