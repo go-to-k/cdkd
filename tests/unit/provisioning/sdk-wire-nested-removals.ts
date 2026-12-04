@@ -1153,7 +1153,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::RDS::DBCluster': {
     'AssociatedRoles.*': UNMEASURED_NESTED,
     'MasterUserSecret': UNMEASURED_NESTED,
-    'ServerlessV2ScalingConfiguration': UNMEASURED_NESTED,
+    'ServerlessV2ScalingConfiguration': '#7697',
   },
   'AWS::RDS::DBInstance': {
     'AdditionalStorageVolumes.*': UNMEASURED_NESTED,
