@@ -170,6 +170,7 @@ export function isRoleCallNotAvailableRefusal(error: unknown): boolean {
     error instanceof Error &&
     (error.name === 'InvalidDBClusterStateFault' || error.name === 'InvalidDBInstanceStateFault') &&
     (/is not available for IAM role association, disassociation, or updates/i.test(error.message) ||
-      /is not available for [A-Za-z0-9]+ feature/i.test(error.message))
+      // `[\w-]`: feature names include `S3_INTEGRATION` (Oracle / SQL Server).
+      /is not available for [\w-]+ feature/i.test(error.message))
   );
 }

@@ -871,6 +871,33 @@ describe('RDSProvider AssociatedRoles (go-to-k/cdkd#5639 / #5640)', () => {
       expect(sent('AddRoleToDBInstanceCommand')).toHaveLength(2);
     });
 
+    it('matches the per-feature wording for a feature name with an underscore', () => {
+      const refusal = (message: string, name: string): Error =>
+        Object.assign(new Error(message), { name });
+      expect(
+        isRoleCallNotAvailableRefusal(
+          refusal(
+            'The status for the i-1 DB instance is modifying. The DB instance is not available for S3_INTEGRATION feature.',
+            'InvalidDBInstanceStateFault'
+          )
+        )
+      ).toBe(true);
+      expect(
+        isRoleCallNotAvailableRefusal(
+          refusal(
+            'The DB cluster c-1 is not available for s3Export feature.',
+            'InvalidDBClusterStateFault'
+          )
+        )
+      ).toBe(true);
+      // The class gate: the same wording under another fault stays terminal.
+      expect(
+        isRoleCallNotAvailableRefusal(
+          refusal('The DB instance is not available for s3Export feature.', 'InvalidParameterValue')
+        )
+      ).toBe(false);
+    });
+
     it('keeps any other InvalidDBInstanceStateFault on a role call terminal', async () => {
       arm({
         onRoleCall: (name) => {
