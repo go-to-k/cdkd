@@ -31,7 +31,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1209;
+export const MAX_NESTED_UNMEASURED = 1213;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -41,17 +41,17 @@ const TAG_TOP_LEVELS = /^(Tags|TagSpecifications|UserPoolTags|HostedZoneTags|Res
 /**
  * The ledger key of a removed member's struct, or `undefined` when the path is
  * not a nested struct member (top level, under a tag property, or a list
- * element itself).
+ * element itself). Only a NUMBER segment is a list index (`*`): a map key that
+ * spells a number (`ResponseParameters['200']`) is a member like any other.
  */
 export function nestedRemovalStruct(path: ReadonlyArray<string | number>): string | undefined {
   if (path.length < 2) return undefined;
-  const segments = path.map(String);
-  if (TAG_TOP_LEVELS.test(segments[0]!) || /^\d+$/.test(segments[segments.length - 1]!)) {
+  if (TAG_TOP_LEVELS.test(String(path[0])) || typeof path[path.length - 1] === 'number') {
     return undefined;
   }
-  return segments
+  return path
     .slice(0, -1)
-    .map((s) => (/^\d+$/.test(s) ? '*' : s))
+    .map((s) => (typeof s === 'number' ? '*' : s))
     .join('.');
 }
 
@@ -113,8 +113,11 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::ApiGatewayV2::Integration': {
     'RequestParameters': UNMEASURED_NESTED,
     'RequestTemplates': UNMEASURED_NESTED,
-    'ResponseParameters.*': UNMEASURED_NESTED,
-    'ResponseParameters.*.ResponseParameters.*': UNMEASURED_NESTED,
+    'ResponseParameters': UNMEASURED_NESTED,
+    'ResponseParameters.200': UNMEASURED_NESTED,
+    'ResponseParameters.200.ResponseParameters.*': UNMEASURED_NESTED,
+    'ResponseParameters.404': UNMEASURED_NESTED,
+    'ResponseParameters.404.ResponseParameters.*': UNMEASURED_NESTED,
     'TlsConfig': UNMEASURED_NESTED,
   },
   'AWS::ApiGatewayV2::Route': {
@@ -284,7 +287,8 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Budget.FilterExpression.Or.*': UNMEASURED_NESTED,
     'Budget.FilterExpression.Or.*.Dimensions': UNMEASURED_NESTED,
     'Budget.FilterExpression.Tags': UNMEASURED_NESTED,
-    'Budget.PlannedBudgetLimits.*': UNMEASURED_NESTED,
+    'Budget.PlannedBudgetLimits': UNMEASURED_NESTED,
+    'Budget.PlannedBudgetLimits.1893456000': UNMEASURED_NESTED,
     'Budget.TimePeriod': UNMEASURED_NESTED,
   },
   'AWS::CloudFormation::Stack': {

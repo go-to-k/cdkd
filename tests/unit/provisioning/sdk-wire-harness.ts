@@ -1665,12 +1665,12 @@ export function describeWireCases(cases: TypeCase[]): void {
       // CloudFormation does on the same removal (#7506).
       const ledger = REMOVAL_RESETS[t.resourceType] ?? {};
       for (const key of rest.removalResets) resetsSeen.add(key);
+      for (const key of rest.nestedRemovals) nestedSeen.add(key);
       const unrecorded = rest.removalResets.filter((key) => !Object.hasOwn(ledger, key));
       expect(unrecorded, unrecordedRemovalMessage(t.resourceType, unrecorded)).toEqual([]);
       // A nested member's removal must cite how the API treats the omitted
       // member, measured against CloudFormation (#7683).
       const nestedLedger = NESTED_REMOVALS[t.resourceType] ?? {};
-      for (const key of rest.nestedRemovals) nestedSeen.add(key);
       const unrecordedNested = [...new Set(rest.nestedRemovals)].filter(
         (key) => !Object.hasOwn(nestedLedger, key)
       );
