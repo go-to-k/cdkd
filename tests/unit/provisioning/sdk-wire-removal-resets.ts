@@ -24,7 +24,8 @@
  *   way, lower `MAX_UNMEASURED` by one. Parallel PRs each lowering it
  *   conflict on rebase: keep both sides' rows and set the count the test
  *   reports. The rows still `UNMEASURED` each need input this account
- *   cannot supply (an owned domain, an Outpost, an account enablement);
+ *   cannot supply (an owned domain, an Outpost, an account enablement, a
+ *   feature AWS does not offer here yet);
  *   go-to-k/cdkd#7665 lists them and measures one when its blocker clears.
  *
  * Bounds: only the template-update path is probed. A nested member's
