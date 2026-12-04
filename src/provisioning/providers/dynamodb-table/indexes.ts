@@ -137,7 +137,7 @@ export function reverseMapSecondaryIndex(
       odt['MaxWriteRequestUnits'] = onDemand.MaxWriteRequestUnits;
     }
     // go-to-k/cdkd#7690: never a reset sentinel `-1`, as at the table level.
-    const ceilings = withoutOnDemandResetSentinels(odt) as Record<string, unknown> | undefined;
+    const ceilings = withoutOnDemandResetSentinels(odt);
     if (ceilings !== undefined && Object.keys(ceilings).length > 0) {
       out['OnDemandThroughput'] = ceilings;
     }

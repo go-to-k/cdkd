@@ -162,7 +162,7 @@ export async function readCurrentState(
         odt['MaxWriteRequestUnits'] = table.OnDemandThroughput.MaxWriteRequestUnits;
       }
       // go-to-k/cdkd#7690: never a reset sentinel `-1` -- see the helper.
-      const ceilings = withoutOnDemandResetSentinels(odt) as Record<string, unknown> | undefined;
+      const ceilings = withoutOnDemandResetSentinels(odt);
       if (ceilings !== undefined && Object.keys(ceilings).length > 0) {
         result['OnDemandThroughput'] = ceilings;
       }

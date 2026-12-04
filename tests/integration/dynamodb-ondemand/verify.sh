@@ -912,6 +912,24 @@ if [ -z "${CEILING_REMOVAL_LOGICAL_ID}" ]; then
   echo "FAIL (issue go-to-k/cdkd#7690): no AWS::DynamoDB::Table record for ${CEILING_REMOVAL_TABLE} in state" >&2
   exit 1
 fi
+# The READ-BACK half: drift reads past a recorded -1 on its own, so the clean
+# drift below would pass with the capture still recording one. Read the state
+# the removal deploy wrote and require no -1 at either position. The premise:
+# the record has the observed block the capture fills.
+CR_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+CR_OBSERVED=$(echo "${CR_STATE}" | jq -c --arg id "${CEILING_REMOVAL_LOGICAL_ID}" '.resources[$id].observedProperties // null')
+if [ "${CR_OBSERVED}" = "null" ] || [ "$(echo "${CR_OBSERVED}" | jq 'has("OnDemandThroughput")')" != "true" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690, premise): ${CEILING_REMOVAL_LOGICAL_ID} has no observedProperties.OnDemandThroughput after the removal deploy (the retained read ceiling must be recorded):" >&2
+  echo "${CR_OBSERVED}" | jq . >&2
+  exit 1
+fi
+CR_SENTINELS=$(echo "${CR_OBSERVED}" | jq -c \
+  '[.OnDemandThroughput, (.GlobalSecondaryIndexes // [])[].OnDemandThroughput] | map(select(. != null) | to_entries[] | select(.value == -1))')
+if [ "${CR_SENTINELS}" != "[]" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690): ${CEILING_REMOVAL_LOGICAL_ID} observedProperties records the -1 reset sentinel: ${CR_SENTINELS}" >&2
+  exit 1
+fi
+echo "    OK (Phase 1.56): observedProperties records no -1 at the table level or on any GSI (issue go-to-k/cdkd#7690)"
 CR_DRIFT_JSON=$(mktemp)
 CR_DRIFT_RC=$(ci_drift "${CR_DRIFT_JSON}")
 CR_CLEAN=$(jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \

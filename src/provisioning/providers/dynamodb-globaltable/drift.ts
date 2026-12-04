@@ -13,7 +13,7 @@ import {
   TABLE_READ_ON_DEMAND_KEY,
   TABLE_READ_PROVISIONED_KEY,
 } from './replica-shape.js';
-import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
+import { healedResetSentinels } from '../dynamodb-table/capacity.js';
 import {
   STREAM_SPECIFICATION_KEY,
   replicationImpliedStreamSpecification,
@@ -292,10 +292,10 @@ export async function canonicalizeDriftPair(
   // declaration (see the helper), on both bags.
   // go-to-k/cdkd#7690: no `-1` reset sentinel on either side -- see the helper.
   const baseline = canonicalizeIndexWarmThroughput(
-    withoutResetSentinelCeilings(rawBaseline),
+    withoutResetSentinelCeilings(rawBaseline, rawAws),
     properties
   );
-  const aws = canonicalizeIndexWarmThroughput(withoutResetSentinelCeilings(rawAws), properties);
+  const aws = canonicalizeIndexWarmThroughput(rawAws, properties);
   const localRegion = (await this.dynamoDBClient.config.region()) ?? '';
   const completed = completeLegacyLocalReplica(baseline, aws, localRegion);
   // go-to-k/cdkd#5381: a baseline the pre-#5381 read-back wrote (top-level
@@ -324,61 +324,74 @@ export async function canonicalizeDriftPair(
 }
 
 /**
- * A bag with every on-demand ceiling member holding the `-1` reset sentinel
- * dropped (go-to-k/cdkd#7690), the bag by identity when there is none. The
+ * The baseline's on-demand ceilings healed against the AWS side
+ * (go-to-k/cdkd#7690), the baseline by identity when nothing changes. The
  * read-back reports a cleared ceiling as absence, but a capture taken right
- * after the `UpdateTable` that sent the sentinel can record `-1`
+ * after the `UpdateTable` that sent the `-1` reset sentinel can record `-1`
  * (`AWS::DynamoDB::Table` did, us-east-1, 2026-12-04), and an unchanged
- * template never re-captures it. Each block the read-back omits when empty is
- * dropped when empty; the top-level `WriteOnDemandThroughputSettings`, which
- * the read-back always emits, stays as `{}`.
+ * template never re-captures it. A `-1` member is dropped only where the AWS
+ * side holds no ceiling there (`healedResetSentinels`); entries are paired by
+ * `IndexName` / `Region`. A block left empty is dropped, except the top-level
+ * `WriteOnDemandThroughputSettings`, which the read-back always emits (`{}`).
  */
 export function withoutResetSentinelCeilings(
-  bag: Record<string, unknown>
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
 ): Record<string, unknown> {
-  let result = stripCeilingBlock(bag, WRITE_ON_DEMAND_KEY, true);
-  result = stripCeilingBlock(result, TABLE_READ_ON_DEMAND_KEY, false);
-  result = mapEntries(result, 'GlobalSecondaryIndexes', (gsi) =>
-    stripCeilingBlock(gsi, WRITE_ON_DEMAND_KEY, false)
+  let result = healCeilingBlock(baseline, aws, WRITE_ON_DEMAND_KEY, true);
+  result = healCeilingBlock(result, aws, TABLE_READ_ON_DEMAND_KEY, false);
+  result = healEntries(result, aws, 'GlobalSecondaryIndexes', 'IndexName', (gsi, live) =>
+    healCeilingBlock(gsi, live, WRITE_ON_DEMAND_KEY, false)
   );
-  return mapEntries(result, 'Replicas', (replica) =>
-    mapEntries(
-      stripCeilingBlock(replica, TABLE_READ_ON_DEMAND_KEY, false),
+  return healEntries(result, aws, 'Replicas', 'Region', (replica, live) =>
+    healEntries(
+      healCeilingBlock(replica, live, TABLE_READ_ON_DEMAND_KEY, false),
+      live,
       'GlobalSecondaryIndexes',
-      (gsi) => stripCeilingBlock(gsi, TABLE_READ_ON_DEMAND_KEY, false)
+      'IndexName',
+      (gsi, liveGsi) => healCeilingBlock(gsi, liveGsi, TABLE_READ_ON_DEMAND_KEY, false)
     )
   );
 }
 
 const WRITE_ON_DEMAND_KEY = 'WriteOnDemandThroughputSettings';
 
-function stripCeilingBlock(
+function healCeilingBlock(
   bag: Record<string, unknown>,
+  live: Record<string, unknown>,
   key: string,
   keepEmpty: boolean
 ): Record<string, unknown> {
   const block = bag[key];
-  if (!isPlainCapacityBlock(block)) return bag;
-  const kept = Object.entries(block).filter(([, value]) => value !== ON_DEMAND_LIMIT_RESET);
-  if (kept.length === Object.keys(block).length) return bag;
-  if (kept.length > 0 || keepEmpty) return { ...bag, [key]: Object.fromEntries(kept) };
+  const healed = healedResetSentinels(block, live[key]);
+  if (healed === block) return bag;
+  if (healed !== undefined || keepEmpty) return { ...bag, [key]: healed ?? {} };
   const { [key]: _dropped, ...rest } = bag;
   return rest;
 }
 
-function mapEntries(
+function healEntries(
   bag: Record<string, unknown>,
+  live: Record<string, unknown>,
   key: string,
-  map: (entry: Record<string, unknown>) => Record<string, unknown>
+  nameKey: string,
+  heal: (entry: Record<string, unknown>, live: Record<string, unknown>) => Record<string, unknown>
 ): Record<string, unknown> {
   const list = bag[key];
   if (!Array.isArray(list)) return bag;
+  const liveByName = new Map<unknown, Record<string, unknown>>();
+  const liveList = live[key];
+  if (Array.isArray(liveList)) {
+    for (const entry of liveList) {
+      if (isPlainCapacityBlock(entry)) liveByName.set(entry[nameKey], entry);
+    }
+  }
   let changed = false;
   const next = list.map((entry: unknown) => {
     if (!isPlainCapacityBlock(entry)) return entry;
-    const mapped = map(entry);
-    if (mapped !== entry) changed = true;
-    return mapped;
+    const healed = heal(entry, liveByName.get(entry[nameKey]) ?? {});
+    if (healed !== entry) changed = true;
+    return healed;
   });
   return changed ? { ...bag, [key]: next } : bag;
 }

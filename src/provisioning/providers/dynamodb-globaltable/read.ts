@@ -43,7 +43,7 @@ import {
 } from './replica-shape.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { readDeclaredReplicaIndexInsights, writtenReplicaTags } from './read-support.js';
-import { liveCeiling } from './throughput.js';
+import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 
 /**
  * go-to-k/cdkd#4606: whether the global table a failed CREATE journaled is
@@ -753,14 +753,20 @@ export async function readCurrentState(
           // omitted key is the correct "no ceiling" representation and no
           // `{}` placeholder is emitted: the template omits the block
           // entirely in that case too.
-          if (liveCeiling(gsi.OnDemandThroughput?.MaxWriteRequestUnits) !== undefined) {
+          if (
+            gsi.OnDemandThroughput?.MaxWriteRequestUnits !== undefined &&
+            gsi.OnDemandThroughput.MaxWriteRequestUnits !== ON_DEMAND_LIMIT_RESET
+          ) {
             entry['WriteOnDemandThroughputSettings'] = {
-              MaxWriteRequestUnits: gsi.OnDemandThroughput?.MaxWriteRequestUnits,
+              MaxWriteRequestUnits: gsi.OnDemandThroughput.MaxWriteRequestUnits,
             };
           }
-          if (liveCeiling(gsi.OnDemandThroughput?.MaxReadRequestUnits) !== undefined) {
+          if (
+            gsi.OnDemandThroughput?.MaxReadRequestUnits !== undefined &&
+            gsi.OnDemandThroughput.MaxReadRequestUnits !== ON_DEMAND_LIMIT_RESET
+          ) {
             replicaEntry['ReadOnDemandThroughputSettings'] = {
-              MaxReadRequestUnits: gsi.OnDemandThroughput?.MaxReadRequestUnits,
+              MaxReadRequestUnits: gsi.OnDemandThroughput.MaxReadRequestUnits,
             };
           }
         }
@@ -790,16 +796,25 @@ export async function readCurrentState(
     // emit `{}` placeholder on the write side when on-demand has no
     // override so a console-side ADD on a previously-default table fires
     // drift (PR #145 pattern).
-    if (liveCeiling(table.OnDemandThroughput?.MaxWriteRequestUnits) !== undefined) {
+    // go-to-k/cdkd#7690: a `-1` reset sentinel, read right after the update
+    // that sent it, is no ceiling, at every position here.
+    if (
+      table.OnDemandThroughput?.MaxWriteRequestUnits !== undefined &&
+      table.OnDemandThroughput.MaxWriteRequestUnits !== ON_DEMAND_LIMIT_RESET
+    ) {
       result['WriteOnDemandThroughputSettings'] = {
-        MaxWriteRequestUnits: table.OnDemandThroughput?.MaxWriteRequestUnits,
+        MaxWriteRequestUnits: table.OnDemandThroughput.MaxWriteRequestUnits,
       };
     } else {
       result['WriteOnDemandThroughputSettings'] = {};
     }
-    if (localReplica && liveCeiling(table.OnDemandThroughput?.MaxReadRequestUnits) !== undefined) {
+    if (
+      localReplica &&
+      table.OnDemandThroughput?.MaxReadRequestUnits !== undefined &&
+      table.OnDemandThroughput.MaxReadRequestUnits !== ON_DEMAND_LIMIT_RESET
+    ) {
       localReplica['ReadOnDemandThroughputSettings'] = {
-        MaxReadRequestUnits: table.OnDemandThroughput?.MaxReadRequestUnits,
+        MaxReadRequestUnits: table.OnDemandThroughput.MaxReadRequestUnits,
       };
     }
 
@@ -870,10 +885,11 @@ export async function readCurrentState(
     // A PROVISIONED table created without a mode reports no billing summary.
     if (
       properties?.[TABLE_READ_ON_DEMAND_KEY] !== undefined &&
-      liveCeiling(table.OnDemandThroughput?.MaxReadRequestUnits) !== undefined
+      table.OnDemandThroughput?.MaxReadRequestUnits !== undefined &&
+      table.OnDemandThroughput.MaxReadRequestUnits !== ON_DEMAND_LIMIT_RESET
     ) {
       result[TABLE_READ_ON_DEMAND_KEY] = {
-        MaxReadRequestUnits: table.OnDemandThroughput?.MaxReadRequestUnits,
+        MaxReadRequestUnits: table.OnDemandThroughput.MaxReadRequestUnits,
       };
     }
     if (

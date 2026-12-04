@@ -195,6 +195,42 @@ describe('AWS::DynamoDB::Table OnDemandThroughput reset sentinel (#7690)', () =>
         )
       ).toEqual(['OnDemandThroughput.MaxReadRequestUnits']);
     });
+
+    // The comparator walks only the RECORDED side's top-level keys, so a
+    // recorded block holding nothing but `-1` must not vanish while AWS holds
+    // a ceiling there: that would compare nothing and report clean.
+    it('reports a ceiling added outside cdkd after the only ceiling was removed', async () => {
+      expect(
+        await drift(
+          { OnDemandThroughput: { MaxReadRequestUnits: -1 } },
+          { OnDemandThroughput: { MaxReadRequestUnits: 300 } }
+        )
+      ).toEqual(['OnDemandThroughput.MaxReadRequestUnits']);
+    });
+
+    it('reports nothing when the only recorded member is -1 and the table has none', async () => {
+      expect(await drift({ OnDemandThroughput: { MaxReadRequestUnits: -1 } }, {})).toEqual([]);
+    });
+
+    it('reports a GSI ceiling added outside cdkd after its only ceiling was removed', async () => {
+      const gsi = (odt?: Record<string, unknown>) => ({
+        GlobalSecondaryIndexes: [
+          {
+            IndexName: 'gsi1',
+            KeySchema: GSI_KEY,
+            Projection: GSI_PROJECTION,
+            ...(odt !== undefined && { OnDemandThroughput: odt }),
+          },
+        ],
+      });
+      const paths = await drift(
+        gsi({ MaxReadRequestUnits: -1 }),
+        gsi({ MaxReadRequestUnits: 300 })
+      );
+      // An index list differs as a whole entry, at the list's path.
+      expect(paths).toEqual(['GlobalSecondaryIndexes']);
+      expect(await drift(gsi({ MaxReadRequestUnits: -1 }), gsi())).toEqual([]);
+    });
   });
 });
 
@@ -266,9 +302,30 @@ describe('AWS::DynamoDB::GlobalTable on-demand reset sentinel (#7690)', () => {
       { WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: 100 } },
       undefined
     );
-    expect(calculateResourceDrift(paired.baseline, paired.aws, { unionWalkObjects: true }).map((d) => d.path)
-    ).toEqual([
-      'WriteOnDemandThroughputSettings.MaxWriteRequestUnits',
-    ]);
+    expect(
+      calculateResourceDrift(paired.baseline, paired.aws, { unionWalkObjects: true }).map((d) => d.path)
+    ).toEqual(['WriteOnDemandThroughputSettings.MaxWriteRequestUnits']);
+  });
+
+  it('drift reports a ceiling added outside cdkd where the record holds only -1', async () => {
+    const paired = await provider.canonicalizeDriftPair(
+      GLOBAL,
+      {
+        WriteOnDemandThroughputSettings: {},
+        ReadOnDemandThroughputSettings: { MaxReadRequestUnits: -1 },
+        Replicas: [{ Region: 'us-east-1', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: -1 } }],
+      },
+      {
+        WriteOnDemandThroughputSettings: {},
+        ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 300 },
+        Replicas: [{ Region: 'us-east-1', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 300 } }],
+      },
+      undefined
+    );
+    const paths = calculateResourceDrift(paired.baseline, paired.aws, {
+      unionWalkObjects: true,
+    }).map((d) => d.path);
+    expect(paths).toContain('ReadOnDemandThroughputSettings.MaxReadRequestUnits');
+    expect(paths).toContain('Replicas');
   });
 });

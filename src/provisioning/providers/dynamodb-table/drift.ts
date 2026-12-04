@@ -18,7 +18,7 @@ import {
   completeTableContributorInsightsBaseline,
 } from '../../dynamodb-contributor-insights.js';
 import { isPlainCapacityBlock } from './table-helpers.js';
-import { withoutOnDemandResetSentinels } from './capacity.js';
+import { healedResetSentinels } from './capacity.js';
 import {
   declaresWarmThroughput,
   desiredBagIsInformative,
@@ -212,14 +212,12 @@ export function canonicalizeDriftProperties(
   if (protection !== undefined && protection !== result['DeletionProtectionEnabled']) {
     result = { ...result, DeletionProtectionEnabled: protection };
   }
-  result = withoutResetSentinelCeiling(result);
   for (const listKey of ['GlobalSecondaryIndexes', 'LocalSecondaryIndexes']) {
     const list = result[listKey];
     if (!Array.isArray(list)) continue;
     let changed = false;
     const canonical = list.map((element) => {
-      let next = canonicalizeStaleIndexDescription(element);
-      if (isPlainCapacityBlock(next)) next = withoutResetSentinelCeiling(next);
+      const next = canonicalizeStaleIndexDescription(element);
       if (next !== element) changed = true;
       return next;
     });
@@ -229,15 +227,44 @@ export function canonicalizeDriftProperties(
 }
 
 /**
- * go-to-k/cdkd#7690: a bag's `OnDemandThroughput` without the `-1` reset
- * sentinel, the key dropped when no member is left; the bag by identity when
- * there is nothing to drop. A record captured right after a ceiling removal
- * holds `-1` where the live table holds nothing, and an unchanged template
- * never re-captures it, so the comparison reads past it on both sides.
+ * go-to-k/cdkd#7690: the baseline's table-level and per-GSI (matched by
+ * `IndexName`) `OnDemandThroughput` healed against the AWS side with
+ * {@link healedResetSentinels}, a block left empty dropped; the baseline by
+ * identity when nothing changes. A record captured right after a ceiling
+ * removal holds `-1` where the live table holds nothing, and an unchanged
+ * template never re-captures it.
  */
-function withoutResetSentinelCeiling(bag: Record<string, unknown>): Record<string, unknown> {
+function healResetSentinelCeilings(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  let result = withHealedCeiling(baseline, aws['OnDemandThroughput']);
+  const key = 'GlobalSecondaryIndexes';
+  const indexes = result[key];
+  if (!Array.isArray(indexes)) return result;
+  const awsByName = new Map<string, unknown>();
+  const awsIndexes = aws[key];
+  if (Array.isArray(awsIndexes)) {
+    for (const entry of awsIndexes) {
+      if (isPlainCapacityBlock(entry) && typeof entry['IndexName'] === 'string') {
+        awsByName.set(entry['IndexName'], entry['OnDemandThroughput']);
+      }
+    }
+  }
+  let changed = false;
+  const healed = indexes.map((entry: unknown) => {
+    if (!isPlainCapacityBlock(entry) || typeof entry['IndexName'] !== 'string') return entry;
+    const next = withHealedCeiling(entry, awsByName.get(entry['IndexName']));
+    if (next !== entry) changed = true;
+    return next;
+  });
+  if (changed) result = { ...result, [key]: healed };
+  return result;
+}
+
+function withHealedCeiling(bag: Record<string, unknown>, live: unknown): Record<string, unknown> {
   const block = bag['OnDemandThroughput'];
-  const ceilings = withoutOnDemandResetSentinels(block);
+  const ceilings = healedResetSentinels(block, live);
   if (ceilings === block) return bag;
   if (ceilings !== undefined) return { ...bag, OnDemandThroughput: ceilings };
   const { OnDemandThroughput: _dropped, ...rest } = bag;
@@ -273,11 +300,14 @@ function withoutResetSentinelCeiling(bag: Record<string, unknown>): Record<strin
 export async function canonicalizeDriftPair(
   this: DynamoDBTableProvider,
   resourceType: string,
-  baseline: Record<string, unknown>,
+  rawBaseline: Record<string, unknown>,
   aws: Record<string, unknown>,
   properties?: Record<string, unknown>
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-  if (resourceType !== 'AWS::DynamoDB::Table') return { baseline, aws };
+  if (resourceType !== 'AWS::DynamoDB::Table') return { baseline: rawBaseline, aws };
+  // go-to-k/cdkd#7690: before the declaration gate below, since a record's
+  // `-1` needs healing whatever the recorded declaration says.
+  const baseline = healResetSentinelCeilings(rawBaseline, aws);
   // No recorded declaration to decide with: the readback emitted every
   // member, so there is nothing to trim. An empty bag needs no guard of its
   // own: it declares no block, so every sent set below is empty.

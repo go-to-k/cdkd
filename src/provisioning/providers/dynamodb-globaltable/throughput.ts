@@ -17,17 +17,6 @@ import { isUnresolvedIntrinsicBlock } from './gsi.js';
  */
 export const ON_DEMAND_LIMIT_RESET = -1;
 
-/**
- * A read-back on-demand ceiling, `undefined` for the {@link ON_DEMAND_LIMIT_RESET}
- * sentinel (go-to-k/cdkd#7690). The settled read-back is absence, but the
- * post-deploy capture reads `DescribeTable` right after the `UpdateTable` that
- * sent it, and on `AWS::DynamoDB::Table` such a capture recorded `-1` (us-east-1,
- * 2026-12-04), so drift compared it with the later absence on every run.
- */
-export function liveCeiling(value: number | undefined): number | undefined {
-  return value === ON_DEMAND_LIMIT_RESET ? undefined : value;
-}
-
 // The index-busy DELETE rule — `hasTransitionalIndex`, the message-keyed
 // `isIndexBusyDeleteError` classifier, the two per-type retry budgets /
 // `DELETE_INDEX_BUSY_REARM_MAX_ATTEMPTS`, `DELETE_INDEX_WAIT_PROCEED_NOTE`, the

@@ -402,24 +402,52 @@ export function zeroCapacityIndexRefusal(
 export const ON_DEMAND_LIMIT_RESET = -1;
 
 /**
- * An `OnDemandThroughput` block with every {@link ON_DEMAND_LIMIT_RESET} member
- * dropped (go-to-k/cdkd#7690): the block itself by identity when it holds
- * none, `undefined` when nothing is left.
+ * An `OnDemandThroughput` block with its {@link ON_DEMAND_LIMIT_RESET} members
+ * dropped (go-to-k/cdkd#7690): the block itself by identity when nothing is
+ * dropped, `undefined` when nothing is left. A member `keep` names stays.
  *
  * The settled read-back is absence, but the post-deploy `observedProperties`
  * capture reads `DescribeTable` right after the `UpdateTable` that sent the
  * sentinel, and a record captured there held `MaxReadRequestUnits: -1`
  * (us-east-1, 2026-12-04), so `cdkd drift` reported `-1` against the live
- * absence on every run. `-1` is never a ceiling (it is AWS's "no maximum"),
- * so the read-back drops it, and `drift` drops it from both comparison sides,
- * which also heals records written before this fix: an unchanged template
- * never re-captures them.
+ * absence on every run. `-1` is never a ceiling (it is AWS's "no maximum"):
+ * the read-back drops every one, and drift drops a recorded one where the
+ * live side holds no ceiling either -- see {@link healedResetSentinels}.
  */
-export function withoutOnDemandResetSentinels(block: unknown): unknown {
+export function withoutOnDemandResetSentinels(
+  block: Record<string, unknown>,
+  keep?: (member: string) => boolean
+): Record<string, unknown> | undefined;
+export function withoutOnDemandResetSentinels(
+  block: unknown,
+  keep?: (member: string) => boolean
+): unknown;
+export function withoutOnDemandResetSentinels(
+  block: unknown,
+  keep: (member: string) => boolean = () => false
+): unknown {
   if (!isPlainCapacityBlock(block)) return block;
-  const kept = Object.entries(block).filter(([, value]) => value !== ON_DEMAND_LIMIT_RESET);
+  const kept = Object.entries(block).filter(
+    ([member, value]) => value !== ON_DEMAND_LIMIT_RESET || keep(member)
+  );
   if (kept.length === Object.keys(block).length) return block;
   return kept.length === 0 ? undefined : Object.fromEntries(kept);
+}
+
+/**
+ * A recorded ceiling block healed against the live one (go-to-k/cdkd#7690): a
+ * `-1` member is dropped only where `live` holds no value for it, which is
+ * the same "no maximum" spelled two ways. Where `live` HOLDS a ceiling the
+ * `-1` stays, so a ceiling added outside cdkd after the removal is still
+ * drift (`-1` against the live value) and `drift --revert` sends the `-1`
+ * that removes it -- dropping it there would leave nothing to compare at a
+ * top-level key the comparator walks only on the recorded side.
+ */
+export function healedResetSentinels(recorded: unknown, live: unknown): unknown {
+  return withoutOnDemandResetSentinels(
+    recorded,
+    (member) => isPlainCapacityBlock(live) && live[member] !== undefined
+  );
 }
 
 /**
