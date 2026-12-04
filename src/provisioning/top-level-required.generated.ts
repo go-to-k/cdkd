@@ -1491,6 +1491,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'LustreMountName',
       'NetworkType',
       'OntapConfiguration',
+      'OntapInterclusterIpAddresses',
       'OpenZFSConfiguration',
       'ResourceARN',
       'RootVolumeId',

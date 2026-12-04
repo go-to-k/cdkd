@@ -72,7 +72,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Events::Archive` | `Arn` |
 | `AWS::Events::EventBus` | `Arn` |
 | `AWS::Events::Rule` | `RuleName` |
-| `AWS::FSx::FileSystem` | `DNSName`, `LustreMountName`, `ResourceARN`, `RootVolumeId` |
+| `AWS::FSx::FileSystem` | `DNSName`, `LustreMountName`, `OntapInterclusterIpAddresses`, `ResourceARN`, `RootVolumeId` |
 | `AWS::GameLift::GameServerGroup` | `AutoScalingGroupArn` |
 | `AWS::IAM::AccessKey` | `SecretAccessKey` |
 | `AWS::IAM::Group` | `Arn` |
@@ -200,7 +200,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Events::Archive` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::Events::EventBus` | yes | sdk-fallback-gap | `Arn` (GAP) |
 | `AWS::Events::Rule` | yes | sdk-fallback-gap | `Arn` (allow), `RuleName` (GAP) |
-| `AWS::FSx::FileSystem` | yes | sdk-fallback-gap | `DNSName` (GAP), `Id` (allow), `LustreMountName` (GAP), `ResourceARN` (GAP), `RootVolumeId` (GAP) |
+| `AWS::FSx::FileSystem` | yes | sdk-fallback-gap | `DNSName` (GAP), `Id` (allow), `LustreMountName` (GAP), `OntapInterclusterIpAddresses` (GAP), `ResourceARN` (GAP), `RootVolumeId` (GAP) |
 | `AWS::GameLift::GameServerGroup` | yes | sdk-fallback-gap | `AutoScalingGroupArn` (GAP), `GameServerGroupArn` (allow) |
 | `AWS::Glue::Connection` | yes | enriched | `Name` (allow) |
 | `AWS::Glue::Crawler` | yes | no-computed-attr | _(none)_ |
