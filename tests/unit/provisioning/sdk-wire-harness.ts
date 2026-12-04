@@ -15,6 +15,12 @@ import {
   REMOVAL_RESETS,
   unrecordedRemovalMessage,
 } from './sdk-wire-removal-resets.js';
+import {
+  NESTED_REMOVALS,
+  NESTED_REMOVAL_LEDGER_FILE,
+  nestedRemovalStruct,
+  unrecordedNestedRemovalMessage,
+} from './sdk-wire-nested-removals.js';
 
 /**
  * The differential wire harness behind `sdk-wire-coverage.test.ts` (#3723).
@@ -902,6 +908,12 @@ export interface ProbeResult {
    */
   removalResets: string[];
   /**
+   * Structs (`Parent.Path`, list indices as `*`) a NESTED member's removal
+   * reaches without a throw: the population `sdk-wire-nested-removals.ts`
+   * must cite (#7683).
+   */
+  nestedRemovals: string[];
+  /**
    * Create probes where `refuseCreate` disagrees with `create()`'s pre-flight
    * (`refuseCreateMismatch`): probe label -> what each side did.
    */
@@ -1178,6 +1190,7 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
   const usedRenames = new Set<string>();
   const repeated = new Set<string>();
   const removalResets: string[] = [];
+  const nestedRemovals: string[] = [];
   // Through `traceLanding`, the seam sdk-wire-tracer.test.ts pins.
   const trace = (label: string, path: Path, alt: Bag, from: Outcome, to: Outcome): void => {
     const { wrong, used } = traceLanding(
@@ -1240,6 +1253,11 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
       if (!removed.threw && !kept.threw && path.length === 1 && removed.wire !== kept.wire) {
         removalResets.push(label);
       }
+      // A NESTED member's removal, whatever update() sends for it (#7683): an
+      // API that keeps an omitted member and one that resets it look alike on
+      // the wire, so every such struct must cite its measurement.
+      const struct = nestedRemovalStruct(path);
+      if (!removed.threw && !kept.threw && struct !== undefined) nestedRemovals.push(struct);
     }
     const isLeaf = paths(parentOf(c.bag, [...path, ''])).length === 0;
     const leaf = parentOf(c.bag, path)[path[path.length - 1]!];
@@ -1292,6 +1310,7 @@ export async function probe(c: ProbeCase): Promise<ProbeResult> {
     usedRenames,
     repeated,
     removalResets,
+    nestedRemovals,
     refuseCreateMismatches,
   };
 }
@@ -1497,6 +1516,7 @@ export function describeWireCases(cases: TypeCase[]): void {
     const usedRenames = new Set<string>();
     const repeatedSeen = new Set<string>();
     const resetsSeen = new Set<string>();
+    const nestedSeen = new Set<string>();
     const unwiredSeen = new Set<string>();
     let bagsProbed = 0;
     it('its bags carry every handledProperties entry not exempted', () => {
@@ -1647,6 +1667,17 @@ export function describeWireCases(cases: TypeCase[]): void {
       for (const key of rest.removalResets) resetsSeen.add(key);
       const unrecorded = rest.removalResets.filter((key) => !Object.hasOwn(ledger, key));
       expect(unrecorded, unrecordedRemovalMessage(t.resourceType, unrecorded)).toEqual([]);
+      // A nested member's removal must cite how the API treats the omitted
+      // member, measured against CloudFormation (#7683).
+      const nestedLedger = NESTED_REMOVALS[t.resourceType] ?? {};
+      for (const key of rest.nestedRemovals) nestedSeen.add(key);
+      const unrecordedNested = [...new Set(rest.nestedRemovals)].filter(
+        (key) => !Object.hasOwn(nestedLedger, key)
+      );
+      expect(
+        unrecordedNested,
+        unrecordedNestedRemovalMessage(t.resourceType, unrecordedNested)
+      ).toEqual([]);
       // A varied value must land in its own member (or an accepted rename):
       // probe label -> the members it landed in instead.
       expect(wrongMembers, 'landed in another member; see sdk-wire-member-renames.ts').toEqual({});
@@ -1729,6 +1760,18 @@ export function describeWireCases(cases: TypeCase[]): void {
         stale,
         `${t.resourceType}: removing these no longer makes update() send anything; ` +
           `delete their rows from ${REMOVAL_LEDGER_FILE} and lower MAX_UNMEASURED for each UNMEASURED one`
+      ).toEqual([]);
+    });
+
+    // After the bag probes: a struct no bag reaches any more is stale.
+    it('lists in the nested-removal ledger only structs a nested removal still reaches', (ctx) => {
+      if (bagsProbed < t.bags.length) ctx.skip();
+      const rows = Object.keys(NESTED_REMOVALS[t.resourceType] ?? {});
+      const stale = rows.filter((key) => !nestedSeen.has(key));
+      expect(
+        stale,
+        `${t.resourceType}: no bag removes a member of these any more; delete their rows from ` +
+          `${NESTED_REMOVAL_LEDGER_FILE} and lower MAX_NESTED_UNMEASURED for each unmeasured one`
       ).toEqual([]);
     });
 

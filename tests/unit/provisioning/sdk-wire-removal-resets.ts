@@ -32,7 +32,8 @@
  *   should a user need one of these types.
  *
  * Bounds: only the template-update path is probed. A nested member's
- * removal, and the rollback revert arms (`replayingState`), are not. The
+ * removal is `sdk-wire-nested-removals.ts`'s (go-to-k/cdkd#7683), and the
+ * rollback revert arms (`replayingState`) are not probed. The
  * probe sees a reset only when the wire DIFFERS from the never-declared
  * side: an `update()` that sends one call on every update and fills a
  * removed property with a default that the never-declared side gets too is
