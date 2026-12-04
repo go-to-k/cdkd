@@ -57,7 +57,14 @@ import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
  * `lambda-microvm-image` / `local-start-microvm-from-state` fixtures deploy
  * through cdkd today without five of them (`AdditionalOsCapabilities`,
  * `BaseImageVersion`, `EgressNetworkConnectors`, `Hooks`, `Logging`), so
- * refusing would break working deploys (no-regression over parity). Also measured: an `Fn::If` whose
+ * refusing would break working deploys (no-regression over parity). The same
+ * holds for an UPDATE removing one (go-to-k/cdkd#7538, 2026-12-04: each of the
+ * nine required build properties removed alone failed `Required property [X]
+ * not found` before any build): cdkd rebuilds with the property omitted. A
+ * version is built from what the call sends (a removed KmsKeyIdentifier was
+ * measured to fall back to the AWS owned key), so this reaches the state a
+ * fresh deploy of that template reaches; the nine rebuilt values themselves
+ * were not read back. Also measured: an `Fn::If` whose
  * false condition selects `AWS::NoValue` was refused the same way, the true
  * branch accepted.
  *
