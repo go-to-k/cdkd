@@ -840,6 +840,59 @@ describe('RDSProvider AssociatedRoles (go-to-k/cdkd#5639 / #5640)', () => {
       expect(sent('AddRoleToDBInstanceCommand')).toHaveLength(2);
     });
 
+    // go-to-k/cdkd#7707: the add right after a detach is refused in a
+    // per-feature wording, measured on PostgreSQL (CloudTrail errorMessage).
+    it('waits out the per-feature busy refusal of an add after a detach and resends it', async () => {
+      let refusals = 0;
+      arm({
+        onRoleCall: (name) => {
+          if (name === 'AddRoleToDBInstanceCommand' && refusals === 0) {
+            refusals += 1;
+            throw Object.assign(
+              new Error(
+                'The status for the i-1 DB instance is modifying. The DB instance is not available for s3Export feature.'
+              ),
+              { name: 'InvalidDBInstanceStateFault' }
+            );
+          }
+        },
+      });
+      await provider.update(
+        'L',
+        'i-1',
+        INSTANCE,
+        { ...INSTANCE_BASE, AssociatedRoles: [{ RoleArn: ROLE_B, FeatureName: 's3Export' }] },
+        { ...INSTANCE_BASE, AssociatedRoles: [{ RoleArn: ROLE_A, FeatureName: 's3Export' }] }
+      );
+      const order = names();
+      expect(order.indexOf('RemoveRoleFromDBInstanceCommand')).toBeLessThan(
+        order.indexOf('AddRoleToDBInstanceCommand')
+      );
+      expect(sent('AddRoleToDBInstanceCommand')).toHaveLength(2);
+    });
+
+    it('keeps any other InvalidDBInstanceStateFault on a role call terminal', async () => {
+      arm({
+        onRoleCall: (name) => {
+          if (name === 'AddRoleToDBInstanceCommand') {
+            throw Object.assign(new Error('The DB instance i-1 is in an incompatible state.'), {
+              name: 'InvalidDBInstanceStateFault',
+            });
+          }
+        },
+      });
+      await expect(
+        provider.update(
+          'L',
+          'i-1',
+          INSTANCE,
+          { ...INSTANCE_BASE, AssociatedRoles: [{ RoleArn: ROLE_A, FeatureName: 's3Import' }] },
+          INSTANCE_BASE
+        )
+      ).rejects.toThrow();
+      expect(sent('AddRoleToDBInstanceCommand')).toHaveLength(1);
+    });
+
     it('a rollback re-create with a well-formed list attaches it', async () => {
       arm();
       await provider.create(
