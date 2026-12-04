@@ -14,10 +14,11 @@
  * The generated blocks are fast-check properties over a tape of random
  * numbers (`tapeArb`): the scenario code draws from it as it drew from a
  * seeded PRNG, so a failure shrinks each draw toward 0, i.e. toward the
- * fewest resources and the first choice at every step. A failure prints
+ * fewest resources and the first choice at every step. A failure reports
+ * ONE shrunk counterexample (not every failing run) and prints
  * `{ seed, path, endOnFailure: true }`; paste it into that `fc.assert`'s
- * parameters to replay it. CDKD_PBT_SEED / CDKD_PBT_RUNS explore other seeds
- * and longer runs.
+ * parameters to replay it. CDKD_PBT_SEED explores another seed and
+ * CDKD_PBT_RUNS_FACTOR multiplies the run counts.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -40,30 +41,38 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: vi.fn(),
 }));
 
-function intEnv(name: string, fallback: number): number {
+function intEnv(name: string, fallback: number, min = Number.MIN_SAFE_INTEGER): number {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
   const value = Number(raw);
-  if (!Number.isInteger(value)) throw new Error(`${name} must be an integer, got ${JSON.stringify(raw)}`);
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(`${name} must be an integer of at least ${min}, got ${JSON.stringify(raw)}`);
+  }
   return value;
 }
 const SEED = intEnv('CDKD_PBT_SEED', 7556);
-const RUNS_FACTOR = intEnv('CDKD_PBT_RUNS', 1);
-/** Room for fast-check to shrink a counterexample. */
-const SHRINK_BUDGET_MS = 120_000;
+/** A multiplier on each block's run count (not CDKD_PBT_RUNS, an absolute count elsewhere). */
+const RUNS_FACTOR = intEnv('CDKD_PBT_RUNS_FACTOR', 1, 1);
+/** Room for fast-check to shrink a counterexample, scaled with the runs. */
+const SHRINK_BUDGET_MS = 120_000 * RUNS_FACTOR;
 
 /**
  * Draws in [0, 1), uniform as the PRNG's were. 256 covers every draw either
- * scenario makes (at most about 170); past the end, a draw is 0.
+ * scenario makes (at most about 170); running past the end throws.
  */
 const TAPE_LENGTH = 256;
-const tapeArb = fc.array(fc.integer({ min: 0, max: 2 ** 32 - 1 }), {
+// `noBias`: fast-check otherwise favours the range's ends (measured: 15% of
+// draws under 0.001), which would skew every threshold and `pick`.
+const tapeArb = fc.array(fc.noBias(fc.integer({ min: 0, max: 2 ** 32 - 1 })), {
   minLength: TAPE_LENGTH,
   maxLength: TAPE_LENGTH,
 });
 function tape(values: readonly number[]): () => number {
   let i = 0;
-  return () => (i < values.length ? values[i++]! / 2 ** 32 : 0);
+  return () => {
+    if (i >= values.length) throw new Error(`tape exhausted after ${i} draws: raise TAPE_LENGTH`);
+    return values[i++]! / 2 ** 32;
+  };
 }
 
 const QUEUE = 'AWS::SQS::Queue';
@@ -489,7 +498,7 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
         const r = ids.indexOf(op.logicalId);
         const act = (what: string, ok: boolean, apply: () => void): void => {
           trace.push(`${what} ${op.logicalId}`);
-          expect(ok, `${trace.join(', ')} refused (kinds ${kind.join(',')}; done ${done.map(name).join(',')})`).toBe(true);
+          expect(ok, `${trace.join(', ')} refused (kinds ${kind.join(',')}; done ${done.map(name).join(',')}; edges ${edge.map((row, r) => row.slice(0, r).join('/')).join(' ')}; needs ${needs.map((ds) => ds.map(name).join('+')).join(' ')})`).toBe(true);
           apply();
         };
         switch (kind[r]) {
