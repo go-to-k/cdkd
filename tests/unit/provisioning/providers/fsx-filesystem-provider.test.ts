@@ -1236,6 +1236,28 @@ describe('FSxFileSystemProvider getAttribute', () => {
     await expect(provider.getAttribute(FS_ID, RESOURCE_TYPE, 'ResourceARN')).resolves.toBe(FS_ARN);
   });
 
+  it('resolves OntapInterclusterIpAddresses from the intercluster endpoint, and records it', async () => {
+    const ontapFs = availableFs({
+      FileSystemType: 'ONTAP',
+      OntapConfiguration: {
+        Endpoints: {
+          Intercluster: { DNSName: 'intercluster.example', IpAddresses: ['10.0.0.1', '10.0.1.1'] },
+          Management: { DNSName: 'management.example', IpAddresses: ['10.0.0.9'] },
+        },
+      },
+    });
+    routeSend({ DescribeFileSystemsCommand: { FileSystems: [ontapFs] } });
+
+    const provider = newProvider();
+    await expect(
+      provider.getAttribute(FS_ID, RESOURCE_TYPE, 'OntapInterclusterIpAddresses')
+    ).resolves.toEqual(['10.0.0.1', '10.0.1.1']);
+    expect(provider.buildAttributes(ontapFs)['OntapInterclusterIpAddresses']).toEqual([
+      '10.0.0.1',
+      '10.0.1.1',
+    ]);
+  });
+
   it('returns undefined for unknown attributes', async () => {
     routeSend({ DescribeFileSystemsCommand: { FileSystems: [availableFs()] } });
     await expect(

@@ -27,6 +27,11 @@ export function buildAttributes(
   if (fs.OpenZFSConfiguration?.RootVolumeId !== undefined) {
     attributes['RootVolumeId'] = fs.OpenZFSConfiguration.RootVolumeId;
   }
+  // ONTAP-only: the intercluster endpoint's IPv4 addresses (SnapMirror peering).
+  const interclusterIps = fs.OntapConfiguration?.Endpoints?.Intercluster?.IpAddresses;
+  if (interclusterIps !== undefined) {
+    attributes['OntapInterclusterIpAddresses'] = [...interclusterIps];
+  }
   if (fs.FileSystemId !== undefined) attributes['FileSystemId'] = fs.FileSystemId;
   return attributes;
 }
@@ -55,6 +60,9 @@ export async function getAttribute(
     case 'RootVolumeId':
       // OpenZFS-only attribute; undefined for Lustre file systems.
       return fs.OpenZFSConfiguration?.RootVolumeId;
+    case 'OntapInterclusterIpAddresses':
+      // ONTAP-only attribute; undefined for the other file system types.
+      return fs.OntapConfiguration?.Endpoints?.Intercluster?.IpAddresses;
     default:
       return undefined;
   }
