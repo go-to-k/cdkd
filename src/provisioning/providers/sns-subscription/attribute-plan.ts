@@ -16,7 +16,9 @@ import { stringifyValue } from '../../../utils/stringify.js';
  * The attributes `SetSubscriptionAttributes` changes in place (go-to-k/cdkd#4853),
  * in the order an update applies them: `FilterPolicy` before
  * `FilterPolicyScope`, so a cleared policy is gone before its scope returns to
- * the default. `TopicArn` / `Protocol` / `Endpoint` are create-only.
+ * the default (the one exception, a scope SNS hides, goes first: see
+ * {@link planSubscriptionAttributes}). `TopicArn` / `Protocol` / `Endpoint` are
+ * create-only.
  */
 export const MUTABLE_ATTRIBUTES = [
   'RawMessageDelivery',
@@ -112,17 +114,8 @@ function sameAttributeValue(name: string, desired: string, current: string | und
   }
 }
 
-/**
- * Will the subscription hold no `FilterPolicy` once `plan` is applied? Either
- * the plan clears it, or the plan leaves it and AWS holds none (a desired
- * policy the plan does not set already equals what AWS holds).
- */
-function filterPolicyCleared(
-  plan: ReadonlyArray<readonly [string, string]>,
-  current: Readonly<Record<string, string | undefined>>
-): boolean {
-  const planned = plan.find(([name]) => name === 'FilterPolicy');
-  if (planned !== undefined) return planned[1] === '';
+/** Is no `FilterPolicy` held? AWS omits the attribute; a cleared one reads `''`. */
+function holdsNoFilterPolicy(current: Readonly<Record<string, string | undefined>>): boolean {
   return current['FilterPolicy'] === undefined || current['FilterPolicy'] === '';
 }
 
@@ -149,6 +142,17 @@ export type SubscriptionAttributePlan =
  *   DECLARES is still sent onto a subscription left with no policy (only raw
  *   CloudFormation spells that; CDK pairs a scope with a policy).
  *
+ * SNS keeps a subscription's scope while it holds no policy, but
+ * `GetSubscriptionAttributes` stops listing it, and the next policy is applied
+ * under it (go-to-k/cdkd#7677, measured on real AWS). So a dropped scope is
+ * reset even when the same plan clears the policy (SNS accepts a scope on a
+ * subscription with no policy), and a policy added to a subscription holding
+ * none, wanting the default scope, sends `FilterPolicyScope:
+ * MessageAttributes` FIRST: the hidden scope cannot be read, and with no
+ * policy held the scope filters nothing until the policy lands, so this stays
+ * in place. That also repairs a subscription an earlier cdkd left with a
+ * hidden `MessageBody` scope.
+ *
  * `current` holds attribute strings as `GetSubscriptionAttributes` returns
  * them; an absent key is the attribute's default.
  */
@@ -157,7 +161,15 @@ export function planSubscriptionAttributes(
   properties: Readonly<Record<string, unknown>>
 ): SubscriptionAttributePlan {
   const calls: Array<[string, string]> = [];
+  const desiredPolicy = toAttributeValue('FilterPolicy', properties['FilterPolicy']);
+  const hiddenScopeReset =
+    desiredPolicy !== undefined &&
+    desiredPolicy !== '' &&
+    holdsNoFilterPolicy(current) &&
+    (toAttributeValue('FilterPolicyScope', properties['FilterPolicyScope']) ??
+      RESET_VALUES.FilterPolicyScope) === RESET_VALUES.FilterPolicyScope;
   for (const name of MUTABLE_ATTRIBUTES) {
+    if (name === 'FilterPolicyScope' && hiddenScopeReset) continue;
     const desired = toAttributeValue(name, properties[name]);
     const now = current[name];
     if (desired !== undefined) {
@@ -166,9 +178,6 @@ export function planSubscriptionAttributes(
     }
     // Dropped from the template: clear what AWS still holds.
     if (now === undefined || now === '') continue;
-    // A scope without a policy filters nothing, and SNS may refuse to set
-    // one on a subscription with no policy: leave it for the next policy.
-    if (name === 'FilterPolicyScope' && filterPolicyCleared(calls, current)) continue;
     const reset = resetValueOf(name);
     if (reset === undefined) {
       return { kind: 'replace', reason: UNRESETTABLE_REASONS[name as UnresettableAttribute] };
@@ -183,6 +192,7 @@ export function planSubscriptionAttributes(
   ) {
     return { kind: 'replace', reason: 'FilterPolicy and FilterPolicyScope change together' };
   }
+  if (hiddenScopeReset) calls.unshift(['FilterPolicyScope', RESET_VALUES.FilterPolicyScope]);
   return { kind: 'in-place', calls };
 }
 

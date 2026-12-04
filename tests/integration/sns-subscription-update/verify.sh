@@ -19,14 +19,14 @@
 #     the RedrivePolicy and the DeliveryPolicy removed from the template (the
 #     synthesized template is checked to lack the DeliveryPolicy key): the
 #     policy is cleared on the
-#     live subscription (cdkd sends no scope reset for a subscription left
-#     with no policy; SNS drops the scope with the policy on its own), and so
+#     live subscription and its scope reset (SNS keeps a scope it no longer
+#     lists, #7677), and so
 #     is the RedrivePolicy, which SNS clears only with the value omitted
 #     (#6835), and the DeliveryPolicy, cleared the same way instead of
 #     re-creating the subscription (#7538), same ARN.
 #   Phase 2c (filter-c, drop-filter gone): a FilterPolicy on the message
-#     body added to the subscription 2b left with no policy and no scope (SNS
-#     drops the scope with the policy). `cdkd diff` must report the
+#     body added to the subscription 2b left with no policy and the default
+#     scope. `cdkd diff` must report the
 #     replacement the provider makes (#6509); `--fail-on=destructive` must
 #     fail; the deploy re-creates the subscription (new ARN) with kind=c and
 #     the MessageBody scope.
@@ -34,6 +34,10 @@
 #     that a later resource fails (#6731). The rollback's Subscribe returns the
 #     live new subscription, so it is adopted: state must record its policy c,
 #     and a redeploy of the 2b template must clear it.
+#   Phase 2e (go-to-k/cdkd#7677): 2c's MessageBody filter dropped again, then
+#     a policy with NO scope (filter-d) added: both in place, and the policy
+#     must filter the message ATTRIBUTES (before the fix SNS applied it under
+#     the hidden MessageBody scope the drop left behind).
 #   Phase 3 (unreadable record): the state physicalId is rewritten to a
 #     malformed subscription ARN; the in-place path's readback is refused, so
 #     cdkd fails the deploy WITHOUT unsubscribing or subscribing anything.
@@ -596,8 +600,8 @@ echo "    OK: the rollback adopted ${SUB_ARN_2R} and recorded its policy; the re
 SUB_ARN_1=$(sub_arn)
 
 # --- Phase 2c: a policy and scope change in one deploy (#6509) ---------------
-# After 2b the subscription has no policy and no scope (SNS drops the scope
-# with the policy). A policy on the message body then needs both attributes
+# After 2b the subscription has no policy and the default scope (#7677 resets
+# it). A policy on the message body then needs both attributes
 # set, which the provider does by re-creating the subscription (Subscribe sets
 # the pair together). The diff must say "replacement", not "update".
 echo "==> Phase 2c: FilterPolicy c on the message body added after 2b (diff reports the replacement)"
@@ -659,6 +663,51 @@ echo "    OK: re-created as ${SUB_ARN_2C} with FilterPolicy kind=c, scope Messag
 # Later phases follow the subscription the replacement created.
 SUB_ARN_1="${SUB_ARN_2C}"
 SUB_ARN_2="${SUB_ARN_2C}"
+
+# --- Phase 2e: a scope-less policy after a dropped MessageBody filter (#7677) -
+# SNS keeps a subscription's scope while it holds no policy but stops listing
+# it, and applies the next policy under it. Dropping 2c's MessageBody filter
+# must reset the scope, so a later policy with no declared scope filters the
+# message attributes, as the template (and CloudFormation's default) says.
+# The fix has two halves (reset on removal, default scope sent before a policy
+# added to a subscription holding none); either alone turns this phase green,
+# and the API cannot show a hidden scope, so each half is pinned by unit tests
+# (sns-subscription-hidden-scope-7677, sns-subscription-in-place-update-4853).
+echo "==> Phase 2e: drop 2c's MessageBody filter, then add FilterPolicy d with no scope"
+CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+assert_exactly_one_subscription "phase 2e (drop)"
+if [ "$(sub_arn)" != "${SUB_ARN_2C}" ]; then
+  echo "FAIL: phase 2e: dropping the filter re-created the subscription (expected ${SUB_ARN_2C} kept)" >&2
+  exit 1
+fi
+FILTER_2E_DROP=$(filter_policy_of "${SUB_ARN_2C}")
+if [ "${FILTER_2E_DROP}" != "None" ] && [ -n "${FILTER_2E_DROP}" ]; then
+  echo "FAIL: phase 2e premise: FilterPolicy '${FILTER_2E_DROP}' is still on after it left the template" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=raw-delivery,filter-d node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+assert_exactly_one_subscription "phase 2e"
+if [ "$(sub_arn)" != "${SUB_ARN_2C}" ]; then
+  echo "FAIL: phase 2e: adding a policy re-created the subscription (expected ${SUB_ARN_2C} kept, in place)" >&2
+  exit 1
+fi
+SCOPE_2E=$(aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${SUB_ARN_2C}" \
+  --query 'Attributes.FilterPolicyScope' --output text)
+if [ "$(filter_policy_of "${SUB_ARN_2C}")" != '{"kind":["d"]}' ]; then
+  echo "FAIL: phase 2e: FilterPolicy on ${SUB_ARN_2C} is not kind=d" >&2
+  exit 1
+fi
+if [ "${SCOPE_2E}" != "MessageAttributes" ]; then
+  echo "FAIL: phase 2e: FilterPolicyScope is '${SCOPE_2E}', expected MessageAttributes: the policy filters the message body the template never named (#7677)" >&2
+  exit 1
+fi
+echo "    OK: in place on ${SUB_ARN_2C}; FilterPolicy kind=d filters the message attributes"
 
 # --- Phase 3: an unreadable record ---------------------------------------
 # A malformed subscription ARN makes SNS answer `InvalidParameter` (measured
