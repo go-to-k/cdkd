@@ -60,6 +60,11 @@ import {
 } from './sdk-wire-revert-readback-allowed.js';
 import { READBACK_ARMS } from './sdk-wire-revert-readback-arms.js';
 import { MAX_UNMEASURED, REMOVAL_RESETS, UNMEASURED } from './sdk-wire-removal-resets.js';
+import {
+  MAX_NESTED_UNMEASURED,
+  NESTED_REMOVALS,
+  UNMEASURED_NESTED,
+} from './sdk-wire-nested-removals.js';
 import { REFUSE_CREATE_EXEMPT, REFUSE_CREATE_UNWIRED } from './sdk-wire-refuse-create-exempt.js';
 
 // Every client class a covered provider reaches, wrapped so each instance
@@ -1085,6 +1090,29 @@ describe('the removal-reset ledger (#7506)', () => {
         "A new row cites the issue carrying its CloudFormation A/B ('#<n>', the method of go-to-k/cdkd#5004), " +
         'never UNMEASURED; after measuring or deleting a legacy row, lower MAX_UNMEASURED to match.'
     ).toBe(MAX_UNMEASURED);
+  });
+
+  // go-to-k/cdkd#7683: the same contract for a NESTED member's removal.
+  it('lists only probed types in the nested-removal ledger, each row citing an issue or the marker', () => {
+    for (const [type, rows] of Object.entries(NESTED_REMOVALS)) {
+      expect(cased.has(type), type).toBe(true);
+      expect(Object.keys(rows).length, type).toBeGreaterThan(0);
+      for (const [key, evidence] of Object.entries(rows)) {
+        expect(evidence, `${type}.${key}`).toMatch(new RegExp(`^(#[1-9]\\d*|${UNMEASURED_NESTED})$`));
+      }
+    }
+  });
+
+  it('holds exactly MAX_NESTED_UNMEASURED legacy nested rows: a new one cites its measurement', () => {
+    const unmeasured = Object.values(NESTED_REMOVALS)
+      .flatMap((rows) => Object.values(rows))
+      .filter((evidence) => evidence === UNMEASURED_NESTED).length;
+    expect(
+      unmeasured,
+      `${unmeasured} rows of sdk-wire-nested-removals.ts are unmeasured where MAX_NESTED_UNMEASURED is ` +
+        `${MAX_NESTED_UNMEASURED}. A new row cites the issue carrying its CloudFormation A/B, never the ` +
+        'marker; after measuring a legacy row, lower MAX_NESTED_UNMEASURED to match.'
+    ).toBe(MAX_NESTED_UNMEASURED);
   });
 });
 
