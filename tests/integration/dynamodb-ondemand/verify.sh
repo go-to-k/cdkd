@@ -902,6 +902,80 @@ assert_ceiling_removal "the removal table's retained per-index" "${CEILING_REMOV
   MaxReadRequestUnits "${CEILING_REMOVAL_GSI_READ}"
 echo "    OK (Phase 1.56): the PER-INDEX write ceiling was REMOVED and its read sibling retained"
 
+# go-to-k/cdkd#7690: the post-deploy capture read `DescribeTable` right after
+# the UpdateTable that sent the `-1` reset sentinel and recorded `-1` as the
+# observed value, so every later `cdkd drift` reported `-1` against the live
+# absence. The removal table must read CLEAN at both positions.
+CEILING_REMOVAL_LOGICAL_ID=$(echo "${STATE}" | jq -r --arg p "${CEILING_REMOVAL_TABLE}" \
+  '[.resources | to_entries[] | select(.value.resourceType == "AWS::DynamoDB::Table" and .value.physicalId == $p) | .key] | first // ""')
+if [ -z "${CEILING_REMOVAL_LOGICAL_ID}" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690): no AWS::DynamoDB::Table record for ${CEILING_REMOVAL_TABLE} in state" >&2
+  exit 1
+fi
+# The READ-BACK half: drift reads past a recorded -1 on its own, so the clean
+# drift below would pass with the capture still recording one. Read the state
+# the removal deploy wrote and require no -1 at either position. The premise:
+# the record has the observed block the capture fills.
+CR_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+CR_OBSERVED=$(echo "${CR_STATE}" | jq -c --arg id "${CEILING_REMOVAL_LOGICAL_ID}" '.resources[$id].observedProperties // null')
+if [ "${CR_OBSERVED}" = "null" ] || [ "$(echo "${CR_OBSERVED}" | jq 'has("OnDemandThroughput")')" != "true" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690, premise): ${CEILING_REMOVAL_LOGICAL_ID} has no observedProperties.OnDemandThroughput after the removal deploy (the retained read ceiling must be recorded):" >&2
+  echo "${CR_OBSERVED}" | jq . >&2
+  exit 1
+fi
+CR_SENTINELS=$(echo "${CR_OBSERVED}" | jq -c \
+  '[.OnDemandThroughput, (.GlobalSecondaryIndexes // [])[].OnDemandThroughput] | map(select(. != null) | to_entries[] | select(.value == -1))')
+if [ "${CR_SENTINELS}" != "[]" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690): ${CEILING_REMOVAL_LOGICAL_ID} observedProperties records the -1 reset sentinel: ${CR_SENTINELS}" >&2
+  exit 1
+fi
+echo "    OK (Phase 1.56): observedProperties records no -1 at the table level or on any GSI (issue go-to-k/cdkd#7690)"
+CR_DRIFT_JSON=$(mktemp)
+CR_DRIFT_RC=$(ci_drift "${CR_DRIFT_JSON}")
+CR_CLEAN=$(jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
+  '[.[].clean[]? | select(.logicalId == $id)] | length' "${CR_DRIFT_JSON}" 2>/dev/null || echo unparsable)
+CR_DRIFTED=$(jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
+  '[.[].drifted[]? | select(.logicalId == $id)] | length' "${CR_DRIFT_JSON}" 2>/dev/null || echo unparsable)
+if [ "${CR_CLEAN}" != "1" ] || [ "${CR_DRIFTED}" != "0" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690): expected ${CEILING_REMOVAL_LOGICAL_ID} CLEAN in cdkd drift after the ceiling removal (clean=${CR_CLEAN} drifted=${CR_DRIFTED} rc=${CR_DRIFT_RC}) -- the observed baseline kept the -1 reset sentinel:" >&2
+  cat "${CR_DRIFT_JSON}" >&2
+  rm -f "${CR_DRIFT_JSON}"
+  exit 1
+fi
+rm -f "${CR_DRIFT_JSON}"
+echo "    OK (Phase 1.56): drift reads the ceiling-removal table clean (issue go-to-k/cdkd#7690)"
+
+# The HEAL half, seeded: DescribeTable returns the -1 only for ~2 s after the
+# UpdateTable (us-east-1, 2026-12-05), so whether the capture above records it
+# is a race this fixture cannot win on demand (its pre-fix run read clean).
+# Seed the record a capture inside that window writes -- -1 at the removed
+# member, table level and per index -- and require drift to read past it.
+CR_SEEDED=$(echo "${CR_STATE}" | jq -c --arg id "${CEILING_REMOVAL_LOGICAL_ID}" --arg ix "${CEILING_REMOVAL_INDEX}" '
+  .resources[$id].observedProperties.OnDemandThroughput.MaxWriteRequestUnits = -1
+  | .resources[$id].observedProperties.GlobalSecondaryIndexes |= ((. // []) | map(
+      if .IndexName == $ix then .OnDemandThroughput.MaxWriteRequestUnits = -1 else . end))')
+if [ "$(echo "${CR_SEEDED}" | jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
+  '[.resources[$id].observedProperties | .OnDemandThroughput, (.GlobalSecondaryIndexes // [])[].OnDemandThroughput
+    | select(. != null) | to_entries[] | select(.value == -1)] | length')" != "2" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690, premise): the seed did not place -1 at both the table and the index position" >&2
+  exit 1
+fi
+printf '%s\n' "${CR_SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
+CR_SEED_JSON=$(mktemp)
+CR_SEED_RC=$(ci_drift "${CR_SEED_JSON}")
+CR_SEED_CLEAN=$(jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
+  '[.[].clean[]? | select(.logicalId == $id)] | length' "${CR_SEED_JSON}" 2>/dev/null || echo unparsable)
+if [ "${CR_SEED_CLEAN}" != "1" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690): with -1 seeded into observedProperties, drift did not read ${CEILING_REMOVAL_LOGICAL_ID} clean (clean=${CR_SEED_CLEAN} rc=${CR_SEED_RC}):" >&2
+  cat "${CR_SEED_JSON}" >&2
+  rm -f "${CR_SEED_JSON}"
+  exit 1
+fi
+rm -f "${CR_SEED_JSON}"
+echo "    OK (Phase 1.56): drift reads past a seeded -1 at the table and index positions (issue go-to-k/cdkd#7690)"
+# Put the deployed record back, so the later phases never read the seed.
+printf '%s\n' "${CR_STATE}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
+
 # --- Phase 1.6: BillingMode REMOVAL resets to PROVISIONED (issue #1553) ----
 # The same CDKD_TEST_UPDATE=true deploy REMOVES `BillingMode` from a
 # PAY_PER_REQUEST table (and declares ProvisionedThroughput 3/4 instead).

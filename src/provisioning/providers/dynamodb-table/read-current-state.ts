@@ -41,6 +41,7 @@ import type { ReadCurrentStateContext, ResourceNotFound } from '../../../types/r
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { readbackVectorIndexes } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
+import { withoutOnDemandResetSentinels } from './capacity.js';
 import { desiredIndexEntriesByName, reverseMapSecondaryIndex } from './indexes.js';
 import {
   declaresWarmThroughput,
@@ -160,8 +161,10 @@ export async function readCurrentState(
       if (table.OnDemandThroughput.MaxWriteRequestUnits !== undefined) {
         odt['MaxWriteRequestUnits'] = table.OnDemandThroughput.MaxWriteRequestUnits;
       }
-      if (Object.keys(odt).length > 0) {
-        result['OnDemandThroughput'] = odt;
+      // go-to-k/cdkd#7690: never a reset sentinel `-1` -- see the helper.
+      const ceilings = withoutOnDemandResetSentinels(odt);
+      if (ceilings !== undefined && Object.keys(ceilings).length > 0) {
+        result['OnDemandThroughput'] = ceilings;
       }
     }
     // WarmThroughput — DescribeTable returns it (as a

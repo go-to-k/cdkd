@@ -6,6 +6,7 @@ import type {
 } from '@aws-sdk/client-dynamodb';
 import { configBooleanRefusal } from '../../config-shape.js';
 import { isPlainCapacityBlock } from './table-helpers.js';
+import { withoutOnDemandResetSentinels } from './capacity.js';
 import {
   readbackWarmThroughput,
   sentWarmThroughputMembers,
@@ -135,7 +136,11 @@ export function reverseMapSecondaryIndex(
     if (onDemand.MaxWriteRequestUnits !== undefined) {
       odt['MaxWriteRequestUnits'] = onDemand.MaxWriteRequestUnits;
     }
-    if (Object.keys(odt).length > 0) out['OnDemandThroughput'] = odt;
+    // go-to-k/cdkd#7690: never a reset sentinel `-1`, as at the table level.
+    const ceilings = withoutOnDemandResetSentinels(odt);
+    if (ceilings !== undefined && Object.keys(ceilings).length > 0) {
+      out['OnDemandThroughput'] = ceilings;
+    }
   }
   if (
     'WarmThroughput' in live &&
