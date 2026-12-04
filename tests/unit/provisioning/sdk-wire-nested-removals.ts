@@ -31,7 +31,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1221;
+export const MAX_NESTED_UNMEASURED = 1209;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -400,10 +400,10 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   'AWS::Cognito::UserPool': {
     'AccountRecoverySetting': UNMEASURED_NESTED,
     'AccountRecoverySetting.RecoveryMechanisms.*': UNMEASURED_NESTED,
-    'AdminCreateUserConfig': UNMEASURED_NESTED,
-    'AdminCreateUserConfig.InviteMessageTemplate': UNMEASURED_NESTED,
+    'AdminCreateUserConfig': '#7683',
+    'AdminCreateUserConfig.InviteMessageTemplate': '#7683',
     'DcrConfiguration': UNMEASURED_NESTED,
-    'DeviceConfiguration': UNMEASURED_NESTED,
+    'DeviceConfiguration': '#7683',
     'EmailConfiguration': UNMEASURED_NESTED,
     'IssuerConfiguration': UNMEASURED_NESTED,
     'KeyConfiguration': UNMEASURED_NESTED,
@@ -413,14 +413,14 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'LambdaConfig.InboundFederation': UNMEASURED_NESTED,
     'LambdaConfig.PreTokenGenerationConfig': UNMEASURED_NESTED,
     'Policies': UNMEASURED_NESTED,
-    'Policies.PasswordPolicy': UNMEASURED_NESTED,
+    'Policies.PasswordPolicy': '#7683',
     'Policies.SignInPolicy': UNMEASURED_NESTED,
     'SmsConfiguration': UNMEASURED_NESTED,
     'SmsConfiguration.EumsSms': UNMEASURED_NESTED,
     'UserAttributeUpdateSettings': UNMEASURED_NESTED,
     'UserPoolAddOns': UNMEASURED_NESTED,
     'UserPoolAddOns.AdvancedSecurityAdditionalFlows': UNMEASURED_NESTED,
-    'VerificationMessageTemplate': UNMEASURED_NESTED,
+    'VerificationMessageTemplate': '#7683',
   },
   'AWS::Connect::Instance': {
     'Attributes': UNMEASURED_NESTED,
@@ -505,28 +505,28 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::DynamoDB::Table': {
     'AttributeDefinitions.*': UNMEASURED_NESTED,
-    'ContributorInsightsSpecification': UNMEASURED_NESTED,
+    'ContributorInsightsSpecification': '#7683',
     'GlobalSecondaryIndexes.*': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.ContributorInsightsSpecification': UNMEASURED_NESTED,
-    'GlobalSecondaryIndexes.*.OnDemandThroughput': UNMEASURED_NESTED,
+    'GlobalSecondaryIndexes.*.OnDemandThroughput': '#7683',
     'GlobalSecondaryIndexes.*.ProvisionedThroughput': UNMEASURED_NESTED,
     'GlobalSecondaryIndexes.*.WarmThroughput': UNMEASURED_NESTED,
     'KinesisStreamSpecification': UNMEASURED_NESTED,
-    'OnDemandThroughput': UNMEASURED_NESTED,
+    'OnDemandThroughput': '#7683',
     'PointInTimeRecoverySpecification': '#7680',
     'ProvisionedThroughput': UNMEASURED_NESTED,
     'ResourcePolicy': UNMEASURED_NESTED,
     'ResourcePolicy.PolicyDocument': UNMEASURED_NESTED,
     'ResourcePolicy.PolicyDocument.Statement.*': UNMEASURED_NESTED,
     'ResourcePolicy.PolicyDocument.Statement.*.Principal': UNMEASURED_NESTED,
-    'SSESpecification': UNMEASURED_NESTED,
+    'SSESpecification': '#7683',
     'StreamSpecification': UNMEASURED_NESTED,
     'StreamSpecification.ResourcePolicy.PolicyDocument': UNMEASURED_NESTED,
     'StreamSpecification.ResourcePolicy.PolicyDocument.Statement.*': UNMEASURED_NESTED,
     'StreamSpecification.ResourcePolicy.PolicyDocument.Statement.*.Principal': UNMEASURED_NESTED,
     'StreamSpecification.Tags.*': UNMEASURED_NESTED,
     'TimeToLiveSpecification': UNMEASURED_NESTED,
-    'WarmThroughput': UNMEASURED_NESTED,
+    'WarmThroughput': '#7683',
   },
   'AWS::EC2::Instance': {
     'BlockDeviceMappings.*': UNMEASURED_NESTED,
@@ -592,7 +592,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'Monitoring': UNMEASURED_NESTED,
     'Monitoring.MetricConfigurations.*': UNMEASURED_NESTED,
     'NetworkConfiguration': UNMEASURED_NESTED,
-    'NetworkConfiguration.AwsvpcConfiguration': UNMEASURED_NESTED,
+    'NetworkConfiguration.AwsvpcConfiguration': '#7683',
     'PlacementConstraints.*': UNMEASURED_NESTED,
     'PlacementStrategies.*': UNMEASURED_NESTED,
     'ServiceConnectConfiguration': UNMEASURED_NESTED,
@@ -684,7 +684,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'SubnetMappings.*': UNMEASURED_NESTED,
   },
   'AWS::ElasticLoadBalancingV2::TargetGroup': {
-    'Matcher': UNMEASURED_NESTED,
+    'Matcher': '#7683',
     'TargetGroupAttributes.*': UNMEASURED_NESTED,
     'Targets.*': UNMEASURED_NESTED,
   },
