@@ -90,7 +90,8 @@ export function convertDeploymentConfiguration(
 /**
  * UPDATE-path `DeploymentConfiguration` resolver: the verbatim conversion
  * above, plus the ONE member-level removal reset real AWS measurement found
- * in this property tree (issue #1861).
+ * in this property tree (issue #1861). The other one, a dropped `Alarms`
+ * (#7685), is `resetRemovedDeploymentAlarms`.
  *
  * The rule this keys on is previous-present / current-absent — exactly the
  * semantic `clearOnUpdateRemoval` implements for TOP-LEVEL properties, which
@@ -232,6 +233,42 @@ export function resolveDeploymentConfiguration(
       ...(thresholdConfiguration !== undefined ? { thresholdConfiguration } : {}),
     },
   };
+}
+
+/**
+ * go-to-k/cdkd#7685: `DeploymentConfiguration.Alarms` dropped from a block the
+ * template still declares. `UpdateService` keeps the live alarms when the
+ * member is omitted, while CloudFormation detaches them (measured, us-east-1:
+ * `{alarmNames: [], enable: false, rollback: false}` after the update), so the
+ * removal is sent as that value. Dropping `MaximumPercent` or
+ * `DeploymentCircuitBreaker` the same way keeps the live value under BOTH
+ * engines, so this resets only `Alarms`.
+ *
+ * Previous-present / current-absent, as #1861's members: the previous block
+ * must carry `Alarms` as an object and the desired block must still be
+ * declared without it. A whole-block removal is not a member removal and sends
+ * nothing. A rollback revert takes the same rule (the restored record is the
+ * template being re-applied; one that declares `Alarms` sends it verbatim).
+ * The caller skips `cdkd drift --revert`, whose previous side is an AWS
+ * readback rather than a template, so no removal is read from it.
+ */
+export function resetRemovedDeploymentAlarms(
+  input: DeploymentConfiguration | undefined,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>
+): DeploymentConfiguration | undefined {
+  const desiredBlock = properties['DeploymentConfiguration'];
+  const previousBlock = previousProperties['DeploymentConfiguration'];
+  if (
+    !input ||
+    !isPlainCfnObject(desiredBlock) ||
+    desiredBlock['Alarms'] !== undefined ||
+    !isPlainCfnObject(previousBlock) ||
+    !isPlainCfnObject(previousBlock['Alarms'])
+  ) {
+    return input;
+  }
+  return { ...input, alarms: { alarmNames: [], enable: false, rollback: false } };
 }
 
 const THRESHOLD_TYPES: ReadonlySet<unknown> = new Set(Object.values(ThresholdType));
