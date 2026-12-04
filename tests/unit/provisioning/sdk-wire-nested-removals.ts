@@ -31,7 +31,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 1212;
+export const MAX_NESTED_UNMEASURED = 1211;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
