@@ -16,7 +16,9 @@
  *
  * - A NEW reset: measure it first, then add `Property: '#<issue>'`. Where
  *   CloudFormation keeps the value, make `update()` send nothing for it
- *   instead; the probe is then silent and no row is needed.
+ *   instead; the probe is then silent and no row is needed. Where
+ *   CloudFormation's own update FAILS on the removal, cite the issue
+ *   whose A/B names cdkd's recorded deviation (`SsmAssociations`, #5884).
  * - `UNMEASURED` marks the rows that predate this check. Never add one:
  *   `MAX_UNMEASURED` is their exact count, pinned in
  *   `sdk-wire-coverage.test.ts`, and only goes down. Measuring a row
@@ -43,7 +45,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 8;
+export const MAX_UNMEASURED = 7;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -290,7 +292,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Monitoring: '#7538',
     SecurityGroupIds: '#7538',
     SourceDestCheck: '#7538',
-    SsmAssociations: UNMEASURED,
+    SsmAssociations: '#7665',
     Tags: '#7538',
     UserData: '#7538',
     Volumes: '#7538',
