@@ -142,9 +142,10 @@ Search open and closed issues for earlier findings with the same root cause.
 
 Then, unasked, find the CHECK that should have caught it (a ledger, a
 generated table, a wire-harness probe). A finding inside its stated bounds
-makes the BOUND the class: widen the check to list the whole population, not
-hunt siblings one by one (#7683). Measure each sibling found by reading on
-AWS and by CloudFormation A/B; a comment claiming a measurement is not one.
+makes the BOUND the class: widen the check (or file it, as #7683) to list the
+whole population, not hunt siblings one by one. Measure each sibling found by
+reading, on AWS and by CloudFormation A/B; a code comment claiming a
+measurement is not one.
 
 If the class is real and no issue closes it yet (a cross-type audit, or a
 generated table with a CI gate), file one: the class, every known instance,
