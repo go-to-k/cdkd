@@ -49,15 +49,17 @@ vi.mock('../../../src/utils/logger.js', () => ({
 
 import { DagExecutor, type DagNode } from '../../../src/deployment/dag-executor.js';
 
-function intEnv(name: string, fallback: number): number {
+function intEnv(name: string, fallback: number, min = Number.MIN_SAFE_INTEGER): number {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
   const value = Number(raw);
-  if (!Number.isInteger(value)) throw new Error(`${name} must be an integer, got ${JSON.stringify(raw)}`);
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(`${name} must be an integer of at least ${min}, got ${JSON.stringify(raw)}`);
+  }
   return value;
 }
 const SEED = intEnv('CDKD_PBT_SEED', 7700);
-const NUM_RUNS = intEnv('CDKD_PBT_RUNS', 1000);
+const NUM_RUNS = intEnv('CDKD_PBT_RUNS', 1000, 1);
 /** Per run; a hang in `execute` fails the property instead of the test timeout. */
 const RUN_TIMEOUT_MS = 200;
 /** Room for fast-check to shrink a timed-out counterexample (each attempt waits RUN_TIMEOUT_MS). */

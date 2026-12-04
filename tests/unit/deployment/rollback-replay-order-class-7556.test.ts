@@ -10,8 +10,18 @@
  * Each shape runs through the real `replayRollback` against a provider double
  * that refuses as AWS does; the generated block at the end ports the model's
  * scenario space and its AWS trait, and checks every plan of it.
+ *
+ * The generated blocks are fast-check properties over a tape of random
+ * numbers (`tapeArb`): the scenario code draws from it as it drew from a
+ * seeded PRNG, so a failure shrinks each draw toward 0, i.e. toward the
+ * fewest resources and the first choice at every step. A failure reports
+ * ONE shrunk counterexample (not every failing run) and prints
+ * `{ seed, path, endOnFailure: true }`; paste it into that `fc.assert`'s
+ * parameters to replay it. CDKD_PBT_SEED explores another seed and
+ * CDKD_PBT_RUNS_FACTOR multiplies the run counts.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import fc from 'fast-check';
 import {
   replayRollback,
   type CompletedOperation,
@@ -30,6 +40,40 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   setAwsClients: vi.fn(),
   AwsClients: vi.fn(),
 }));
+
+function intEnv(name: string, fallback: number, min = Number.MIN_SAFE_INTEGER): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(`${name} must be an integer of at least ${min}, got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+const SEED = intEnv('CDKD_PBT_SEED', 7556);
+/** A multiplier on each block's run count (not CDKD_PBT_RUNS, an absolute count elsewhere). */
+const RUNS_FACTOR = intEnv('CDKD_PBT_RUNS_FACTOR', 1, 1);
+/** Room for fast-check to shrink a counterexample, scaled with the runs. */
+const SHRINK_BUDGET_MS = 120_000 * RUNS_FACTOR;
+
+/**
+ * Draws in [0, 1), uniform as the PRNG's were. 256 covers every draw either
+ * scenario makes (at most about 170); running past the end throws.
+ */
+const TAPE_LENGTH = 256;
+// `noBias`: fast-check otherwise favours the range's ends (measured: 15% of
+// draws under 0.001), which would skew every threshold and `pick`.
+const tapeArb = fc.array(fc.noBias(fc.integer({ min: 0, max: 2 ** 32 - 1 })), {
+  minLength: TAPE_LENGTH,
+  maxLength: TAPE_LENGTH,
+});
+function tape(values: readonly number[]): () => number {
+  let i = 0;
+  return () => {
+    if (i >= values.length) throw new Error(`tape exhausted after ${i} draws: raise TAPE_LENGTH`);
+    return values[i++]! / 2 ** 32;
+  };
+}
 
 const QUEUE = 'AWS::SQS::Queue';
 const TOPIC = 'AWS::SNS::Topic';
@@ -325,19 +369,14 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
   const KINDS: Kind[] = ['none', 'inplace', 'cfKeep', 'cfGone', 'df', 'create'];
   const EDGES: Edge[] = ['none', 'none', 'none', 'ref', 'refOld', 'refNew', 'dep', 'depOld', 'depNew'];
 
-  function prng(seed: number): () => number {
-    let s = seed >>> 0;
-    return () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 2 ** 32;
-    };
-  }
 
-  for (let seed = 1; seed <= 3000; seed++) {
-    it(`seed ${seed}`, () => {
-      const rand = prng(seed + 7556);
+  it('every plan of the scenario space holds the trait (3000 runs)', () => {
+    fc.assert(
+      fc.property(tapeArb, (draws) => {
+      const rand = tape(draws);
       const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
-      const n = 2 + Math.floor(rand() * 4);
+      // 2-8 resources: past the model's 3-4, which TLC cannot reach.
+      const n = 2 + Math.floor(rand() * 7);
       const ids = Array.from({ length: n }, (_, i) => `R${i}`);
       const kind = ids.map(() => pick(KINDS));
       const CF = (k: Kind) => k === 'cfKeep' || k === 'cfGone';
@@ -459,7 +498,7 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
         const r = ids.indexOf(op.logicalId);
         const act = (what: string, ok: boolean, apply: () => void): void => {
           trace.push(`${what} ${op.logicalId}`);
-          expect(ok, `${trace.join(', ')} refused (kinds ${kind.join(',')}; done ${done.map(name).join(',')})`).toBe(true);
+          expect(ok, `${trace.join(', ')} refused (kinds ${kind.join(',')}; done ${done.map(name).join(',')}; edges ${edge.map((row, r) => row.slice(0, r).join('/')).join(' ')}; needs ${needs.map((ds) => ds.map(name).join('+')).join(' ')})`).toBe(true);
           apply();
         };
         switch (kind[r]) {
@@ -487,8 +526,10 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
           kind[r] === 'create' ? [] : ['old']
         );
       }
-    });
-  }
+      }),
+      { seed: SEED, numRuns: 3000 * RUNS_FACTOR }
+    );
+  }, SHRINK_BUDGET_MS);
 });
 
 // #4821's wall, which the model leaves out (its assumption A2): over random
@@ -498,16 +539,10 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
 // #5064's hoist was), and every op runs exactly once.
 describe('generated: a standalone inline policy stays a wall (#4821, #7556)', () => {
   const POLICY = 'AWS::IAM::RolePolicy';
-  function prng(seed: number): () => number {
-    let s = seed >>> 0;
-    return () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 2 ** 32;
-    };
-  }
-  for (let seed = 1; seed <= 500; seed++) {
-    it(`seed ${seed}`, () => {
-      const rand = prng(seed + 4821);
+  it('every standalone inline policy keeps its base-order place (500 runs)', () => {
+    fc.assert(
+      fc.property(tapeArb, (draws) => {
+      const rand = tape(draws);
       const n = 3 + Math.floor(rand() * 10);
       const ids = Array.from({ length: n }, (_, i) => `R${i}`);
       const deps = new Map(ids.map((id, i) => [id, ids.slice(0, i).filter(() => rand() < 0.35)]));
@@ -553,6 +588,8 @@ describe('generated: a standalone inline policy stays a wall (#4821, #7556)', ()
           );
         }
       }
-    });
-  }
+      }),
+      { seed: SEED, numRuns: 500 * RUNS_FACTOR }
+    );
+  }, SHRINK_BUDGET_MS);
 });
