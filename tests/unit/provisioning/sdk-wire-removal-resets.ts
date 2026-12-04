@@ -23,7 +23,9 @@
  *   replaces its marker with the issue; a KEEP fix deletes the row. Either
  *   way, lower `MAX_UNMEASURED` by one. Parallel PRs each lowering it
  *   conflict on rebase: keep both sides' rows and set the count the test
- *   reports.
+ *   reports. The rows still `UNMEASURED` each need input this account
+ *   cannot supply (an owned domain, an Outpost, an account enablement);
+ *   go-to-k/cdkd#7665 lists them and measures one when its blocker clears.
  *
  * Bounds: only the template-update path is probed. A nested member's
  * removal, and the rollback revert arms (`replayingState`), are not. The
@@ -40,7 +42,7 @@ export const UNMEASURED = 'unmeasured';
 export type Evidence = `#${number}` | typeof UNMEASURED;
 
 /** The exact number of `UNMEASURED` rows. Lower it with each row measured or removed; never raise it. */
-export const MAX_UNMEASURED = 19;
+export const MAX_UNMEASURED = 8;
 
 /** This file, as a failure message names it. */
 export const REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-removal-resets.ts';
@@ -552,17 +554,17 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     VpcConfig: '#7538',
   },
   'AWS::Lambda::MicrovmImage': {
-    AdditionalOsCapabilities: UNMEASURED,
-    BaseImageVersion: UNMEASURED,
-    CpuConfigurations: UNMEASURED,
-    Description: UNMEASURED,
-    EgressNetworkConnectors: UNMEASURED,
-    EnvironmentVariables: UNMEASURED,
-    Hooks: UNMEASURED,
-    KmsKeyIdentifier: UNMEASURED,
-    Logging: UNMEASURED,
-    Resources: UNMEASURED,
-    Tags: UNMEASURED,
+    AdditionalOsCapabilities: '#7538',
+    BaseImageVersion: '#7538',
+    CpuConfigurations: '#7538',
+    Description: '#7538',
+    EgressNetworkConnectors: '#7538',
+    EnvironmentVariables: '#7538',
+    Hooks: '#7538',
+    KmsKeyIdentifier: '#7538',
+    Logging: '#7538',
+    Resources: '#7538',
+    Tags: '#7538',
   },
   'AWS::Lambda::NetworkConnector': {
     Tags: '#7538',
