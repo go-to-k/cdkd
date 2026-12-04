@@ -8,7 +8,7 @@ afterEach(() => {
   delete process.env['CDKD_NO_WAIT'];
 });
 
-const { mockSend } = vi.hoisted(() => ({ mockSend: vi.fn() }));
+const { mockSend, mockWarn } = vi.hoisted(() => ({ mockSend: vi.fn(), mockWarn: vi.fn() }));
 
 vi.mock('@aws-sdk/client-ecs', async () => {
   const actual = await vi.importActual<typeof import('@aws-sdk/client-ecs')>('@aws-sdk/client-ecs');
@@ -25,7 +25,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   const childLogger = {
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: mockWarn,
     error: vi.fn(),
     child: vi.fn(function (this: unknown) {
       return this;
@@ -36,7 +36,7 @@ vi.mock('../../../src/utils/logger.js', () => {
       child: () => childLogger,
       debug: vi.fn(),
       info: vi.fn(),
-      warn: vi.fn(),
+      warn: mockWarn,
       error: vi.fn(),
     }),
   };
@@ -77,6 +77,7 @@ describe('ECS Service: a dropped DeploymentConfiguration.Alarms is detached (#76
 
   beforeEach(() => {
     mockSend.mockReset();
+    mockWarn.mockReset();
     provider = new ECSProvider();
     mockSend.mockResolvedValue(updateResponse);
   });
@@ -151,15 +152,53 @@ describe('ECS Service: a dropped DeploymentConfiguration.Alarms is detached (#76
     expect(sent).toEqual({ maximumPercent: 200 });
   });
 
-  it('a rollback revert to a record without Alarms detaches the alarms the failed deploy added', async () => {
-    const sent = await sentDeploymentConfiguration(withoutAlarms(), withAlarms(), {
-      replayingState: true,
-    });
-
-    expect(sent).toEqual({ maximumPercent: 200, alarms: DETACHED });
+  /** AWS's reading after the restored record's deploy (the live readback shape). */
+  const observedBefore = (alarms?: unknown): Record<string, unknown> => ({
+    DeploymentConfiguration: {
+      MaximumPercent: 200,
+      DeploymentCircuitBreaker: { Enable: false, Rollback: false },
+      ...(alarms !== undefined ? { Alarms: alarms } : {}),
+    },
   });
 
-  it('a rollback revert to a record without Alarms still restores the breaker the failed deploy added (#7278)', async () => {
+  it('a rollback revert to a record without Alarms restores the pre-deploy reading, not a detach (#7278)', async () => {
+    const sent = await sentDeploymentConfiguration(withoutAlarms(), withAlarms(), {
+      replayingState: true,
+      restoredObservedProperties: observedBefore({
+        AlarmNames: ['OutOfBandAlarm'],
+        Enable: true,
+        Rollback: true,
+      }),
+    });
+
+    expect(sent).toEqual({
+      maximumPercent: 200,
+      alarms: { alarmNames: ['OutOfBandAlarm'], enable: true, rollback: true },
+    });
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no snapshot', undefined],
+    ['a snapshot without Alarms', observedBefore()],
+    ['a redacted Enable', observedBefore({ AlarmNames: [], Enable: '***', Rollback: false })],
+    ['a missing Rollback', observedBefore({ AlarmNames: [], Enable: false })],
+    ['non-string AlarmNames', observedBefore({ AlarmNames: [7], Enable: false, Rollback: false })],
+    ['a malformed DeploymentConfiguration', { DeploymentConfiguration: 'oops' }],
+  ])('a rollback revert with %s warns and sends no alarms', async (_label, snapshot) => {
+    const sent = await sentDeploymentConfiguration(withoutAlarms(), withAlarms(), {
+      replayingState: true,
+      restoredObservedProperties: snapshot as Record<string, unknown> | undefined,
+    });
+
+    expect(sent).toEqual({ maximumPercent: 200 });
+    expect(mockWarn).toHaveBeenCalledTimes(1);
+    const text = String(mockWarn.mock.calls[0]![0]);
+    expect(text).toContain('ECS service Svc');
+    expect(text).toContain('the deployment alarms the failed deploy applied stay');
+  });
+
+  it('a rollback revert restores both the breaker and the alarms the failed deploy added from one snapshot (#7278)', async () => {
     const prev = withAlarms();
     (prev['DeploymentConfiguration'] as Record<string, unknown>)['DeploymentCircuitBreaker'] = {
       Enable: true,
@@ -168,16 +207,19 @@ describe('ECS Service: a dropped DeploymentConfiguration.Alarms is detached (#76
 
     const sent = await sentDeploymentConfiguration(withoutAlarms(), prev, {
       replayingState: true,
-      restoredObservedProperties: {
-        DeploymentConfiguration: { DeploymentCircuitBreaker: { Enable: false, Rollback: false } },
-      },
+      restoredObservedProperties: observedBefore({
+        AlarmNames: ['PreDeployAlarm'],
+        Enable: false,
+        Rollback: false,
+      }),
     });
 
     expect(sent).toEqual({
       maximumPercent: 200,
       deploymentCircuitBreaker: { enable: false, rollback: false },
-      alarms: DETACHED,
+      alarms: { alarmNames: ['PreDeployAlarm'], enable: false, rollback: false },
     });
+    expect(mockWarn).not.toHaveBeenCalled();
   });
 
   it('a rollback revert to a record WITH Alarms restores them as declared', async () => {

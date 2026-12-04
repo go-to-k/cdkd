@@ -247,15 +247,22 @@ export function resolveDeploymentConfiguration(
  * Previous-present / current-absent, as #1861's members: the previous block
  * must carry `Alarms` as an object and the desired block must still be
  * declared without it. A whole-block removal is not a member removal and sends
- * nothing. A rollback revert takes the same rule (the restored record is the
- * template being re-applied; one that declares `Alarms` sends it verbatim).
- * The caller skips `cdkd drift --revert`, whose previous side is an AWS
- * readback rather than a template, so no removal is read from it.
+ * nothing. The caller skips `cdkd drift --revert`, whose previous side is an
+ * AWS readback rather than a template, so no removal is read from it.
+ *
+ * A rollback revert (`replay`) over a failed deploy that ADDED alarms does not
+ * detach: a CloudFormation rollback is not its forward removal for an omitted
+ * member (measured for the circuit breaker, #7278), so, as
+ * `restoreRolledBackBreaker` does, it sends the alarms AWS reported for the
+ * restored record, and without a usable reading warns and sends none. A
+ * restored record that declares `Alarms` sends it verbatim.
  */
 export function resetRemovedDeploymentAlarms(
   input: DeploymentConfiguration | undefined,
   properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>
+  previousProperties: Record<string, unknown>,
+  /** Set only by a rollback revert (`UpdateContext.replayingState`). */
+  replay?: RollbackBreakerRestore
 ): DeploymentConfiguration | undefined {
   const desiredBlock = properties['DeploymentConfiguration'];
   const previousBlock = previousProperties['DeploymentConfiguration'];
@@ -268,7 +275,30 @@ export function resetRemovedDeploymentAlarms(
   ) {
     return input;
   }
-  return { ...input, alarms: { alarmNames: [], enable: false, rollback: false } };
+  if (!replay) return { ...input, alarms: { alarmNames: [], enable: false, rollback: false } };
+
+  const observedBlock = replay.restoredObservedProperties?.['DeploymentConfiguration'];
+  const observed = isPlainCfnObject(observedBlock) ? observedBlock['Alarms'] : undefined;
+  if (
+    !isPlainCfnObject(observed) ||
+    !Array.isArray(observed['AlarmNames']) ||
+    !observed['AlarmNames'].every((name) => typeof name === 'string') ||
+    typeof observed['Enable'] !== 'boolean' ||
+    typeof observed['Rollback'] !== 'boolean'
+  ) {
+    replay.log.warn(
+      `ECS service ${replay.logicalId}: the restored template declares no DeploymentConfiguration.Alarms and cdkd recorded no usable pre-deploy reading of them, so the deployment alarms the failed deploy applied stay. Declare Alarms (CDK: deploymentAlarms) to set them.`
+    );
+    return input;
+  }
+  return {
+    ...input,
+    alarms: {
+      alarmNames: [...(observed['AlarmNames'] as string[])],
+      enable: observed['Enable'],
+      rollback: observed['Rollback'],
+    },
+  };
 }
 
 const THRESHOLD_TYPES: ReadonlySet<unknown> = new Set(Object.values(ThresholdType));

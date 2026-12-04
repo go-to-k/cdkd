@@ -595,15 +595,22 @@ export async function updateService(
   // A rollback revert also restores a breaker the failed deploy ADDED
   // (go-to-k/cdkd#7278, `restoreRolledBackBreaker`).
   // go-to-k/cdkd#7685: a dropped `Alarms` is detached, as CloudFormation
-  // does. Not under drift --revert: its previous side is an AWS readback.
+  // does; a rollback revert restores the pre-deploy reading instead. Not
+  // under drift --revert: its previous side is an AWS readback.
+  const replay = replayingState ? { restoredObservedProperties, log, logicalId } : undefined;
   const resolvedDeploymentConfiguration = this.resolveDeploymentConfiguration(
     properties,
     previousProperties,
-    replayingState ? { restoredObservedProperties, log, logicalId } : undefined
+    replay
   );
   const deploymentConfigurationInput = desiredFromAwsReadback
     ? resolvedDeploymentConfiguration
-    : resetRemovedDeploymentAlarms(resolvedDeploymentConfiguration, properties, previousProperties);
+    : resetRemovedDeploymentAlarms(
+        resolvedDeploymentConfiguration,
+        properties,
+        previousProperties,
+        replay
+      );
 
   try {
     const response = await client.send(
