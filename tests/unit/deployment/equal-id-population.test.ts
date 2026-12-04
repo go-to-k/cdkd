@@ -219,6 +219,45 @@ const NOT_A_SCOPE: ReadonlyMap<string, Readonly<Record<string, string>>> = new M
   ['AWS::S3Vectors::VectorBucket', { VectorBucketName: 'the name the id (bucket ARN) carries' }],
 ]);
 
+/**
+ * A delete-input member that matches no writable template property is either
+ * a delete option or account scope ({@link DELETE_OPTION}) or the id under the
+ * SDK's spelling ({@link ID_SPELLING}). Anything else fails: a scope spelled
+ * differently in the SDK than in the template must not pass unseen.
+ */
+const DELETE_OPTION: ReadonlyMap<string, string> = new Map([
+  ['ForceDelete', 'delete option'],
+  ['force', 'delete option'],
+  ['AllowForceDelete', 'delete option'],
+  ['EnforceConsumerDeletion', 'delete option'],
+  ['SkipFinalSnapshot', 'delete option'],
+  ['FinalDBSnapshotIdentifier', 'delete option (the final snapshot to write)'],
+  ['FinalSnapshotIdentifier', 'delete option (the final snapshot to write)'],
+  ['ExpectedBucketOwner', 'a guard on the caller account, one account'],
+  ['AccountId', 'the caller account, one account'],
+  ['registryId', 'the caller account registry, one account'],
+  ['Qualifier', 'a version selector; the id names the unqualified function'],
+]);
+const ID_SPELLING: ReadonlyMap<string, readonly string[]> = new Map([
+  ['AWS::Budgets::Budget', ['BudgetName']],
+  ['AWS::CloudTrail::Trail', ['Name']],
+  ['AWS::CloudWatch::Alarm', ['AlarmNames']],
+  ['AWS::ECS::Cluster', ['cluster']],
+  ['AWS::ElastiCache::CacheCluster', ['CacheClusterId']],
+  ['AWS::Glue::Connection', ['ConnectionName']],
+  ['AWS::Glue::Database', ['Name']],
+  ['AWS::Glue::Job', ['JobName']],
+  ['AWS::IAM::ManagedPolicy', ['PolicyArn']],
+  ['AWS::Kinesis::Stream', ['StreamName', 'StreamARN', 'StreamId']],
+  ['AWS::S3::Bucket', ['Bucket']],
+  ['AWS::S3Express::DirectoryBucket', ['Bucket']],
+  ['AWS::S3Tables::TableBucket', ['tableBucketARN']],
+  ['AWS::S3Vectors::VectorBucket', ['vectorBucketArn']],
+  ['AWS::SNS::Topic', ['TopicArn']],
+  ['AWS::SQS::Queue', ['QueueUrl']],
+  ['AWS::StepFunctions::StateMachine', ['stateMachineArn']],
+]);
+
 /** A `name` row whose type the provider deletes with no AWS delete call of its own. */
 const NO_DELETE_CALL: ReadonlyMap<string, string> = new Map([
   ['AWS::CloudFormation::Stack', 'a cdkd-managed nested stack: its delete removes the child resources, no stack API call'],
@@ -305,7 +344,9 @@ function schemaOf(type: string): Schema {
 }
 
 /** Writable template properties a delete call of the type sends beside the name. */
-async function scopesOf(type: string): Promise<{ calls: DeleteCall[]; scopes: string[] }> {
+async function scopesOf(
+  type: string
+): Promise<{ calls: DeleteCall[]; scopes: string[]; unmatched: string[] }> {
   const calls = await deleteCallsOf(type);
   const schema = schemaOf(type);
   const writable = new Map(
@@ -315,13 +356,15 @@ async function scopesOf(type: string): Promise<{ calls: DeleteCall[]; scopes: st
   );
   const name = schema.primaryIdentifier.length === 1 ? schema.primaryIdentifier[0] : undefined;
   const scopes = new Set<string>();
+  const unmatched = new Set<string>();
   for (const call of calls) {
     for (const member of call.members) {
       const property = writable.get(member.toLowerCase());
-      if (property !== undefined && property !== name) scopes.add(property);
+      if (property === undefined) unmatched.add(member);
+      else if (property !== name) scopes.add(property);
     }
   }
-  return { calls, scopes: [...scopes].sort() };
+  return { calls, scopes: [...scopes].sort(), unmatched: [...unmatched].sort() };
 }
 
 describe('equal physical ids across a replacement: every SDK type classified (go-to-k/cdkd#7072)', () => {
@@ -362,8 +405,18 @@ describe('equal physical ids across a replacement: every SDK type classified (go
     expect(nameRows.length).toBeGreaterThanOrEqual(56);
     const unrecorded: string[] = [];
     const stale: string[] = [];
+    const unknownMembers: string[] = [];
+    const usedOptions = new Set<string>();
     for (const type of nameRows) {
-      const { calls, scopes } = await scopesOf(type);
+      const { calls, scopes, unmatched } = await scopesOf(type);
+      const spellings = ID_SPELLING.get(type) ?? [];
+      for (const member of unmatched) {
+        if (DELETE_OPTION.has(member)) usedOptions.add(member);
+        else if (!spellings.includes(member)) unknownMembers.push(`${type} ${member}`);
+      }
+      for (const spelling of spellings) {
+        if (!unmatched.includes(spelling)) stale.push(`${type} id spelling ${spelling}`);
+      }
       if (NO_DELETE_CALL.has(type)) {
         expect({ type, calls: calls.map((c) => c.op) }).toEqual({ type, calls: [] });
         continue;
@@ -378,8 +431,10 @@ describe('equal physical ids across a replacement: every SDK type classified (go
       }
     }
     expect(unrecorded).toEqual([]);
+    expect(unknownMembers).toEqual([]);
     expect(stale).toEqual([]);
-    for (const type of [...NOT_A_SCOPE.keys(), ...NO_DELETE_CALL.keys()]) {
+    expect([...DELETE_OPTION.keys()].filter((m) => !usedOptions.has(m))).toEqual([]);
+    for (const type of [...NOT_A_SCOPE.keys(), ...NO_DELETE_CALL.keys(), ...ID_SPELLING.keys()]) {
       expect({ type, row: nameRows.includes(type) }).toEqual({ type, row: true });
     }
   });

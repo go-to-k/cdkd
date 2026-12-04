@@ -222,6 +222,21 @@ const LIVE_ENTRY = 'picks the live entry of a list (a transient or removed entry
 /** `readUnsettled`: names the members AWS is still applying, gates no read. */
 const IN_MOTION = 'readUnsettled: names the members AWS is still applying, gates no read';
 const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>([
+  ['providers/gamelift-game-server-group-provider.ts:group.Status === \'DELETED\'', STATUS],
+  ['providers/rds-dbproxy-targetgroup-provider.ts:target.Type === \'TRACKED_CLUSTER\'', 'files each target under the CFn member naming it (DBClusterIdentifiers / DBInstanceIdentifiers); the SDK\'s third value, a serverless endpoint, has no CFn member'],
+  ['providers/rds-dbproxy-targetgroup-provider.ts:target.Type === \'RDS_INSTANCE\'', 'files each target under the CFn member naming it (DBClusterIdentifiers / DBInstanceIdentifiers); the SDK\'s third value, a serverless endpoint, has no CFn member'],
+  ['providers/s3-vectors-provider.ts:sseType === \'aws:kms\'', 'KmsKeyArn exists only under aws:kms; the SDK names one other value, AES256, which carries no key'],
+  ['providers/apigateway/read-state.ts:authType === \'CUSTOM\'', 'AuthorizerId exists only under CUSTOM / COGNITO_USER_POOLS; absent is NONE, which holds none'],
+  ['providers/apigateway/read-state.ts:authType === \'COGNITO_USER_POOLS\'', 'AuthorizerId / AuthorizationScopes exist only under these types (AWS refuses them on any other)'],
+  ['providers/cloudwatch-alarm-provider.ts:name === \'ResourceNotFoundException\'', 'an error name, not a response member'],
+  ['providers/cloudwatch-alarm-provider.ts:name === \'ResourceNotFound\'', 'an error name, not a response member'],
+  ['providers/elasticache/read-state.ts:cluster.NotificationConfiguration.TopicStatus !== \'inactive\'', 'an inactive topic is AWS removing it (#5004): no topic is configured'],
+  ['providers/elasticache/read-state.ts:cluster.Engine === \'redis\'', 'TransitEncryptionEnabled read only for redis: a valkey or memcached cluster that has it is not read, a candidate defect (go-to-k/cdkd#7689 PR body)'],
+  ['providers/elasticache/read-state.ts:node.CacheNodeStatus !== \'deleting\'', LIVE_ENTRY],
+  ['providers/elbv2/read-state.ts:az !== \'all\'', 'elides the value AWS reports for a target registered in every zone'],
+  ['providers/eventbridge-rule-provider.ts:resp.EventBusName !== \'default\'', 'elides the default bus, which a template omits'],
+  ['providers/lambda-event-invoke-config-provider.ts:qualifier !== \'$LATEST\'', 'shapes the request (unqualified for $LATEST), not a response member'],
+  ['providers/scheduler-schedule/read-state.ts:response.GroupName !== \'default\'', 'elides the default group unless the record declares it (documented at the site)'],
   ['providers/appsync/read-children.ts:kind === \'PIPELINE\'', 'resolver kind, absent read as UNIT (AppSync\'s default): UNIT reads DataSourceName, PIPELINE reads PipelineConfig; both arms read'],
   ['providers/asg/read-state.ts:t.Type === \'elbv2\'', 'drops traffic sources already read as TargetGroupARNs / LoadBalancerNames (dedup), not a member skip'],
   ['providers/asg/read-state.ts:t.Type === \'elb\'', 'drops traffic sources already read as TargetGroupARNs / LoadBalancerNames (dedup), not a member skip'],
@@ -315,7 +330,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 const enumMemberCache = new Map<string, ReadonlySet<string>>();
-/** Every member the package's SDK model types with one of the package's enums. */
+/** Every member the package's SDK model types with one of its enums, or as a string. */
 function enumMembers(pkg: string): ReadonlySet<string> {
   const cached = enumMemberCache.get(pkg);
   if (cached !== undefined) return cached;
@@ -331,7 +346,9 @@ function enumMembers(pkg: string): ReadonlySet<string> {
   const members = new Set<string>();
   for (const text of files) {
     for (const m of text.matchAll(/^\s+(\w+)\??:\s*(\w+)(?:\s*\|\s*undefined)?;/gm)) {
-      if (enums.has(m[2]!)) members.add(m[1]!);
+      // A string member is in too (go-to-k/cdkd#7695 review: ElastiCache
+      // `Engine` is a discriminator the model types `string`).
+      if (enums.has(m[2]!) || m[2] === 'string') members.add(m[1]!);
     }
   }
   enumMemberCache.set(pkg, members);
@@ -347,21 +364,108 @@ interface Discriminator {
   spellings: string[];
 }
 
-function readPaths(): string[] {
+const METHOD_DEF =
+  /^\s*(?:(?:public|private|protected|static|async|override)\s+)*([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(/;
+const NOT_A_METHOD = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'function', 'await', 'new', 'super']);
+
+/** Each method of a file, with the 0-based lines from its definition to its closing brace. */
+function methodsOf(text: string): Map<string, Set<number>> {
+  const lines = text.split('\n');
+  const out = new Map<string, Set<number>>();
+  lines.forEach((line, start) => {
+    const name = METHOD_DEF.exec(line)?.[1];
+    if (name === undefined || NOT_A_METHOD.has(name) || !/^\s{2}\S/.test(line)) return;
+    const body = new Set<number>();
+    let depth = 0;
+    let opened = false;
+    for (let i = start; i < lines.length; i++) {
+      body.add(i);
+      for (const ch of lines[i]!) {
+        if (ch === '{') {
+          depth++;
+          opened = true;
+        } else if (ch === '}') depth--;
+      }
+      if (opened && depth === 0) break;
+      // A call statement (`foo(...);`) is no definition.
+      if (!opened && /;\s*$/.test(lines[i]!)) return;
+    }
+    const merged = out.get(name) ?? new Set<number>();
+    for (const i of body) merged.add(i);
+    out.set(name, merged);
+  });
+  return out;
+}
+
+/** The provider a file belongs to: `providers/<x>/**` and `providers/<x>-provider.ts` share `<x>`. */
+function familyOf(path: string): string {
+  const rel = relative(PROVISIONING, path).split('/');
+  if (rel.length > 2) return `${rel[0]}/${rel[1]}`;
+  return `${rel[0]}/${rel[rel.length - 1]!.replace(/(-provider)?\.ts$/, '')}`;
+}
+
+/**
+ * Each read path, with the lines to scan (`undefined`: the whole file). A
+ * file whose path says `read` or that defines a `readCurrentState` /
+ * `readUnsettled` FUNCTION is read whole; in any other file, the scan takes
+ * a `readCurrentState` / `readUnsettled` METHOD body and, to a fixpoint,
+ * every method of the same provider that a read region calls as `this.x(`
+ * (go-to-k/cdkd#7695 review: a provider reading inline in a class method).
+ * Then every `src/provisioning/*.ts` module a read path imports, whole.
+ */
+function readPaths(): Map<string, Set<number> | undefined> {
   const isReadPath = (path: string, text: string): boolean =>
     /read/i.test(relative(PROVISIONING, path)) ||
     /function\s+(readCurrentState|readUnsettled)\b/.test(text);
-  const direct = ['providers', 'cloud-control']
-    .flatMap((dir) => sourceFiles(join(PROVISIONING, dir)))
-    .filter((path) => isReadPath(path, readFileSync(path, 'utf8')));
-  const helpers = new Set<string>();
-  for (const path of direct) {
-    for (const m of readFileSync(path, 'utf8').matchAll(/from\s+'(\.[^']+)\.js'/g)) {
-      const target = join(dirname(path), `${m[1]}.ts`);
-      if (dirname(target) === PROVISIONING && existsSync(target)) helpers.add(target);
+  const files = ['providers', 'cloud-control'].flatMap((dir) =>
+    sourceFiles(join(PROVISIONING, dir))
+  );
+  const text = new Map(files.map((path) => [path, readFileSync(path, 'utf8')] as const));
+  const methods = new Map(files.map((path) => [path, methodsOf(text.get(path)!)] as const));
+  const out = new Map<string, Set<number> | undefined>();
+  const queue: Array<[string, Set<number> | undefined]> = [];
+  const add = (path: string, lines: Set<number> | undefined): void => {
+    const had = out.get(path);
+    if (out.has(path) && had === undefined) return;
+    if (lines === undefined) out.set(path, undefined);
+    else {
+      const merged = new Set(had ?? []);
+      const before = merged.size;
+      for (const i of lines) merged.add(i);
+      if (out.has(path) && merged.size === before) return;
+      out.set(path, merged);
+    }
+    queue.push([path, lines]);
+  };
+  for (const path of files) {
+    if (isReadPath(path, text.get(path)!)) add(path, undefined);
+    for (const name of ['readCurrentState', 'readUnsettled']) {
+      const body = methods.get(path)!.get(name);
+      if (body !== undefined) add(path, body);
     }
   }
-  return [...direct, ...helpers];
+  while (queue.length > 0) {
+    const [path, lines] = queue.shift()!;
+    const all = text.get(path)!.split('\n');
+    const region = lines === undefined ? all : [...lines].map((i) => all[i]!);
+    const called = new Set(region.flatMap((l) => [...l.matchAll(/this\.(\w+)\s*\(/g)].map((m) => m[1]!)));
+    for (const other of files) {
+      if (familyOf(other) !== familyOf(path)) continue;
+      for (const name of called) {
+        const body = methods.get(other)!.get(name);
+        if (body !== undefined) add(other, body);
+      }
+    }
+  }
+  for (const path of [...out.keys()]) {
+    for (const m of text.get(path)!.matchAll(/from\s+'(\.[^']+)\.js'/g)) {
+      const target = join(dirname(path), `${m[1]}.ts`);
+      if (dirname(target) === PROVISIONING && existsSync(target) && !out.has(target)) {
+        out.set(target, undefined);
+      }
+    }
+  }
+  return out;
 }
 
 function readPathDiscriminators(): {
@@ -377,7 +481,7 @@ function readPathDiscriminators(): {
   const used = new Set<string>();
   let helperCalls = 0;
   const packagesByDir = new Map<string, Set<string>>();
-  for (const path of readPaths()) {
+  for (const [path, only] of readPaths()) {
     const text = readFileSync(path, 'utf8');
     const file = relative(PROVISIONING, path);
     scanned.push(file);
@@ -392,7 +496,11 @@ function readPathDiscriminators(): {
       );
       packagesByDir.set(dir, packages);
     }
-    const members = [...new Set([...packages].flatMap((p) => [...enumMembers(p)]))];
+    // `name` is left out: a read compares `Error.name` wherever it catches a
+    // not-found, and that is no response member.
+    const members = [
+      ...new Set([...packages].flatMap((p) => [...enumMembers(p)].filter((m) => m !== 'name'))),
+    ];
     if (members.length === 0) continue;
     const member = `(?:${members.sort((a, b) => b.length - a.length).map(esc).join('|')})`;
     const access = `[\\w.?\\[\\]']*\\??\\.\\s*${member}\\b(?!\\s*\\()`;
@@ -417,19 +525,27 @@ function readPathDiscriminators(): {
         `|(?:switch\\s*\\(\\s*${subject}\\s*\\))`,
       'g'
     );
-    const spellings = new Set<string>(variables);
+    const spellings = new Set<string>();
     text.split('\n').forEach((line, i) => {
       // A comment quoting a comparison is no gate.
+      if (only !== undefined && !only.has(i)) return;
       if (/^\s*(?:\/\/|\/?\*)/.test(line)) return;
       for (const match of line.matchAll(comparison)) {
+        // A `typeof` test, or one against the empty string, is a presence test.
+        if (/typeof\s+[^=!]*$/.test(line.slice(0, match.index)) || /''/.test(match[0])) continue;
         const key = `${file}:${match[0]}`;
         for (const m of match[0].matchAll(new RegExp(`\\.\\s*(${member})\\b`, 'g'))) {
           spellings.add(m[1]!);
         }
+        for (const v of variables) if (new RegExp(`(?<![.\\w])${esc(v)}\\b`).test(match[0])) spellings.add(v);
         if (ALLOWED.has(key)) used.add(key);
         else gates.push(`${file}:${i + 1}: ${match[0]}`);
       }
     });
+    // A discriminator handed to the helper counts as found too.
+    for (const v of variables) {
+      if (new RegExp(`readUnlessReported\\(\\s*${esc(v)}\\b`).test(text)) spellings.add(v);
+    }
     if (spellings.size > 0) found.push({ file, spellings: [...spellings] });
   }
   return { scanned, found, gates, used, helperCalls };
@@ -461,6 +577,8 @@ describe('the reported-mode gates in the read paths (go-to-k/cdkd#7462 class, go
     );
     // The Cloud Control read path is in the scan, and compares none.
     expect(scan.scanned).toContain('cloud-control/read.ts');
+    // A provider that reads inline, in a `readCurrentState` METHOD (go-to-k/cdkd#7695 review).
+    expect(scan.scanned).toContain('providers/s3-vectors-provider.ts');
     expect(scan.found.map((d) => d.file)).not.toContain('cloud-control/read.ts');
     // Literals: the read paths' gates that go through the helper today
     // (GlobalTable capacity and on-demand ceilings, Kinesis ShardCount), and
