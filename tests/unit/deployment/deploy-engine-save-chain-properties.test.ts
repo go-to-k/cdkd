@@ -3,16 +3,23 @@
  * force-quit flush, driven through the real `DeployEngine.deploy`, checking
  * the invariants the TLA+ model `specs/tla/dag/CdkdDag.tla` checks on its
  * abstraction:
- * - NoLostLearnedResource (CdkdDag.tla:401): when the process exits (the
+ * - NoLostLearnedResource (CdkdDag.tla:457): when the process exits (the
  *   force-quit flush is done, or the deploy settled), every resource whose
  *   create RETURNED in-process -- with its id, or failing with an id it
  *   carries -- and that nothing deleted is in the last saved `state.json` or
  *   in a rollback-journal segment, by its physical id.
- * - SaveMonotone (CdkdDag.tla:405): until the first delete, no successful save
+ * - SaveMonotone (CdkdDag.tla:461): until the first delete, no successful save
  *   persists fewer records than an earlier one.
  * fast-check's scheduler releases each create, each post-create await (the
  * #7525 window), each `state.json` save and the force quit in a random order,
  * over random dependency graphs, failing creates and failing saves.
+ *
+ * The run goes past the DAG to the success path's end (the outputs, the
+ * flush's takeOver and the final save), which the model covers only under
+ * `SuccessTail`. That is where this test found #7700: a record a failed
+ * per-resource save left out of `state.json` was lost when the final save
+ * failed too, or when a force-quit landed after the takeOver (configs
+ * `dag/S10` / `dag/S10-prefix`).
  *
  * Failures print fast-check's `{ seed, path, endOnFailure: true }`. To replay
  * one, paste that object into the failing `fc.assert`'s parameters; the
