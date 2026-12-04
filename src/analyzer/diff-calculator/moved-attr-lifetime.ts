@@ -260,7 +260,7 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   },
   'AWS::StepFunctions::StateMachine': {
     StateMachineRevisionId: staysUsable(
-      'a published version keeps its own ARN; no reader addresses a state machine by revision id'
+      'a published version keeps its own ARN; the one reader of a revision id, `AWS::StepFunctions::StateMachineVersion.StateMachineRevisionId`, is create-only'
     ),
   },
   'AWS::WAFv2::WebACL': { Capacity: status('a computed capacity') },
