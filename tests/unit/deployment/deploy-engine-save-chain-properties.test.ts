@@ -3,12 +3,12 @@
  * force-quit flush, driven through the real `DeployEngine.deploy`, checking
  * the invariants the TLA+ model `specs/tla/dag/CdkdDag.tla` checks on its
  * abstraction:
- * - NoLostLearnedResource (CdkdDag.tla:457): when the process exits (the
+ * - NoLostLearnedResource (CdkdDag.tla:459): when the process exits (the
  *   force-quit flush is done, or the deploy settled), every resource whose
  *   create RETURNED in-process -- with its id, or failing with an id it
  *   carries -- and that nothing deleted is in the last saved `state.json` or
  *   in a rollback-journal segment, by its physical id.
- * - SaveMonotone (CdkdDag.tla:461): until the first delete, no successful save
+ * - SaveMonotone (CdkdDag.tla:463): until the first delete, no successful save
  *   persists fewer records than an earlier one.
  * fast-check's scheduler releases each create, each post-create await (the
  * #7525 window), each `state.json` save and the force quit in a random order,
@@ -111,6 +111,12 @@ interface Scenario {
   window: boolean[];
   /** Indices (in call order) of the `state.json` saves that fail. */
   failingSaves: number[];
+  /**
+   * The index of a save whose PUT lands but whose answer is lost (it throws):
+   * every later save expecting the old ETag is refused (412) until one is
+   * retried over the record this process wrote (#7523).
+   */
+  lostAck: number | null;
   forceQuit: boolean;
   concurrency: number;
 }
@@ -127,6 +133,7 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc.integer({ min: 1, max: 5 }).chain
     }),
     window: fc.array(fc.boolean(), { minLength: n, maxLength: n }),
     failingSaves: fc.subarray(Array.from({ length: 8 }, (_, i) => i), { maxLength: 4 }),
+    lostAck: fc.option(fc.nat(7), { freq: 3 }),
     forceQuit: fc.boolean(),
     concurrency: fc.integer({ min: 1, max: 3 }),
   })
@@ -154,6 +161,9 @@ interface Observed {
   /** Each successful save's records, in completion order, and whether a delete preceded it. */
   saves: Array<{ ids: Set<string>; afterDelete: boolean }>;
   segments: unknown[];
+  /** Saves refused for a reason other than a stale ETag (a real S3 failure). */
+  hardSaveFailures: number;
+  saveCalls: number;
 }
 
 function snapshot(o: Observed): { returned: Set<string>; deleted: Set<string>; persisted: Set<string>; journal: Set<string> } {
@@ -188,14 +198,32 @@ function buildEngine(sc: Scenario, s: fc.Scheduler, o: Observed): DeployEngine {
     }),
   };
   let saveCalls = 0;
-  const saveState = vi.fn(async (_s: string, _r: string, state: StackState) => {
-    const call = saveCalls++;
-    const ids = new Set(Object.values(state.resources).map((r) => r.physicalId));
-    await s.schedule(Promise.resolve(), `save ${call}`);
-    if (sc.failingSaves.includes(call)) throw new Error(`save ${call} failed`);
-    o.saves.push({ ids, afterDelete: o.deleted.size > 0 });
-    return `etag-${call}`;
-  });
+  /** The ETag of `state.json` on S3: `getState`'s until this process writes it. */
+  let storedEtag = 'e0';
+  let ownWrite = false;
+  const saveState = vi.fn(
+    async (_s: string, _r: string, state: StackState, opts: { expectedEtag?: string } = {}) => {
+      const call = saveCalls++;
+      o.saveCalls = saveCalls;
+      const ids = new Set(Object.values(state.resources).map((r) => r.physicalId));
+      await s.schedule(Promise.resolve(), `save ${call}`);
+      if (sc.failingSaves.includes(call)) {
+        o.hardSaveFailures++;
+        throw new Error(`save ${call} failed`);
+      }
+      if (opts.expectedEtag !== undefined && opts.expectedEtag !== storedEtag) {
+        throw Object.assign(new Error('At least one of the pre-conditions you specified did not hold'), {
+          name: 'PreconditionFailed',
+          $metadata: { httpStatusCode: 412 },
+        });
+      }
+      storedEtag = `etag-${call}`;
+      ownWrite = true;
+      o.saves.push({ ids, afterDelete: o.deleted.size > 0 });
+      if (sc.lostAck === call) throw new Error(`save ${call}: the answer was lost`);
+      return storedEtag;
+    }
+  );
   const currentState: StackState = {
     version: 8,
     stackName: STACK,
@@ -223,6 +251,11 @@ function buildEngine(sc: Scenario, s: fc.Scheduler, o: Observed): DeployEngine {
     {
       getState: vi.fn().mockResolvedValue({ state: currentState, etag: 'e0' }),
       saveState,
+      // Every record in this test is this process's own write.
+      readOwnStateWrite: vi.fn(async () =>
+        ownWrite ? { kind: 'own', etag: storedEtag } : { kind: 'foreign' }
+      ),
+      stackRef: vi.fn((name: string, region: string) => `${name} (${region})`),
       stackInstanceIdForFirstWrite: vi.fn().mockResolvedValue('00000000-0000-4000-8000-000000000000'),
       listStacks: vi.fn().mockResolvedValue([]),
       // A create can settle while a segment is being written (#7528).
@@ -297,7 +330,14 @@ describe('deploy engine save chain and force-quit flush properties (specs/tla/da
         void startForceQuitFlushes().done;
         ctl.s = s;
         ctl.windows = new Set(sc.window.flatMap((w, i) => (w ? [lid(i)] : [])));
-        const o: Observed = { returned: new Set(), deleted: new Set(), saves: [], segments: [] };
+        const o: Observed = {
+          returned: new Set(),
+          deleted: new Set(),
+          saves: [],
+          segments: [],
+          hardSaveFailures: 0,
+          saveCalls: 0,
+        };
         const template: CloudFormationTemplate = {
           Resources: Object.fromEntries(
             Array.from({ length: sc.n }, (_, i) => [lid(i), { Type: TYPE, Properties: {} }])
@@ -315,11 +355,15 @@ describe('deploy engine save chain and force-quit flush properties (specs/tla/da
             });
           });
         }
+        let deployError: unknown;
         const deploying = buildEngine(sc, s, o)
           .deploy(STACK, template)
           .then(
             () => true,
-            () => false
+            (error: unknown) => {
+              deployError = error;
+              return false;
+            }
           );
         await s.waitFor(deploying.then(async () => flushDone));
         atExit ??= snapshot(o);
@@ -328,6 +372,22 @@ describe('deploy engine save chain and force-quit flush properties (specs/tla/da
           (p) => !atExit!.deleted.has(p) && !atExit!.persisted.has(p) && !atExit!.journal.has(p)
         );
         expect(lost, 'NoLostLearnedResource: created, never deleted, in neither state.json nor the journal').toEqual([]);
+
+        // A save whose answer was lost is no failure, unless it is the final
+        // save, whose error the deploy reports: with every create made and no
+        // save refused by S3 itself, the deploy succeeds.
+        const finalAnswerLost = sc.lostAck !== null && sc.lostAck === o.saveCalls - 1;
+        if (
+          !sc.forceQuit &&
+          sc.create.every((c) => c === 'ok') &&
+          o.hardSaveFailures === 0 &&
+          !finalAnswerLost
+        ) {
+          expect(
+            await deploying,
+            `a deploy with no failure succeeds; it threw: ${deployError instanceof Error ? deployError.message : String(deployError)}`
+          ).toBe(true);
+        }
 
         const forward = o.saves.filter((x) => !x.afterDelete);
         for (let k = 1; k < forward.length; k++) {
