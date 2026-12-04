@@ -16,7 +16,9 @@
  *
  * - A NEW reset: measure it first, then add `Property: '#<issue>'`. Where
  *   CloudFormation keeps the value, make `update()` send nothing for it
- *   instead; the probe is then silent and no row is needed.
+ *   instead; the probe is then silent and no row is needed. Where
+ *   CloudFormation's own update FAILS on the removal, cite the issue
+ *   whose A/B names cdkd's recorded deviation (`SsmAssociations`, #5884).
  * - `UNMEASURED` marks the rows that predate this check. Never add one:
  *   `MAX_UNMEASURED` is their exact count, pinned in
  *   `sdk-wire-coverage.test.ts`, and only goes down. Measuring a row
