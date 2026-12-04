@@ -75,7 +75,7 @@ import {
   type SupersededResourceRecord,
 } from '../../../types/state.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
-import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
+import { asIsMessage, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import {
   refuseMalformedOrphanRecords,
   refuseMalformedOrphans,
@@ -375,6 +375,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     // go-to-k/cdkd#5064: the CREATEs the replay took back, read by every save as
     // it stands (as `mintedOrphans`), so each retires its generation.
     const rolledBackCreates: RolledBackCreate[] = [];
+    // go-to-k/cdkd#7704: how many of them the create-token ledger has let go.
+    let ledgerLetGo = 0;
     // go-to-k/cdkd#7292: read by every save, so the recorded outputs follow it.
     const revisionMoves: RevisionMoves = new Map();
     // go-to-k/cdkd#5064: the new resources a renamed reversal's deferred
@@ -585,10 +587,27 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
         lastModified: Date.now(),
       });
+      // go-to-k/cdkd#7704: once the record no longer names a create this
+      // replay took back, its ledger entry goes too (the nonce rotates, as
+      // `cdkd orphan` lets a resource go), so the ledger only ever names
+      // creates no rollback undid -- whatever logical id a later deploy
+      // re-creates. A failed rotation leaves the entry, which only keeps the
+      // record below.
+      const letGoRolledBackCreates = async (): Promise<void> => {
+        const letGo = rolledBackCreates.slice(ledgerLetGo).map((create) => create.logicalId);
+        if (letGo.length === 0) return;
+        try {
+          await setup.stateBackend.rotateCreateTokenNonce(stackName, region, letGo);
+          ledgerLetGo = rolledBackCreates.length;
+        } catch (error) {
+          logger.debug(safeMsg`Create-token ledger rotation failed: ${asIsMessage(String(error))}`);
+        }
+      };
       try {
         currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
           ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
         });
+        await letGoRolledBackCreates();
       } catch {
         try {
           currentEtag = await retryStateSaveOverOwnWrite(
@@ -597,6 +616,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
             region,
             next()
           );
+          await letGoRolledBackCreates();
         } catch (retryError) {
           // The record was rewritten under this run (the first save's
           // conditional write lost) and it is not this run's body. Leave it:
@@ -914,14 +934,36 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     // paths — though only in the orphan case; with no records this command
     // still deletes and the automatic one still does not.
     const survivingOrphans = orphansAfterRollback(baseState, mintedOrphans).orphans ?? [];
-    if (
+    const deletesState =
       journal.segments.length === 0 &&
       oldestInitialDeploy &&
       Object.keys(stateResources).length === 0 &&
       survivingOrphans.length === 0 &&
       // go-to-k/cdkd#5111: an old resource still to delete keeps it.
-      !holdsSupersededResources(baseState)
-    ) {
+      !holdsSupersededResources(baseState);
+    // go-to-k/cdkd#7704: `deleteState` deletes the create-token ledger too,
+    // and the ledger can be the ONLY record of a create a later deploy sent
+    // and was killed before saving: no segment names it. The ledger lets go
+    // of every create a rollback took back (above), so the record (and so
+    // the ledger) stays while the ledger names any create, or cannot be read;
+    // the next deploy re-sends that token and gets the resource back, and an
+    // empty record is what `cdkd destroy` removes.
+    let unundoneCreates: string[] = [];
+    if (deletesState) {
+      try {
+        const ledger = await setup.stateBackend.loadCreateTokenLedger(stackName, region);
+        unundoneCreates = Object.keys(ledger?.sent ?? {});
+      } catch (error) {
+        unundoneCreates = ['(the create-token ledger could not be read)'];
+        logger.debug(safeMsg`Create-token ledger read failed: ${asIsMessage(String(error))}`);
+      }
+      if (unundoneCreates.length > 0) {
+        logger.warn(
+          safeMsg`State for ${stackRegionShown(stackName, region)} kept: the create-token ledger names ${unundoneCreates.join(', ')}, whose create this rollback did not undo, so a resource it made may still exist. The next deploy gets it back; ${proseQuoted(cdkdRemedy('cdkd destroy'))} removes the record.`
+        );
+      }
+    }
+    if (deletesState && unundoneCreates.length === 0) {
       await setup.stateBackend.deleteState(stackName, region);
       // go-to-k/cdkd#4705: the record is gone, so the empty retained.json
       // (the tombstone that ends an older cdkd's history license) and then

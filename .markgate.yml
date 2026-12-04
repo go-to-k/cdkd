@@ -319,6 +319,7 @@ gates:
       - "src/state/lock-manager.ts"
       - "src/state/lock-manager/**"
       - "src/state/s3-state-backend/rollback-journal.ts"
+      - "src/state/s3-state-backend/sidecars.ts"
       - "src/state/s3-state-backend/state-record.ts"
       - "src/state/state-save-conflict.ts"
       - "src/types/state/superseded-journal-segments.ts"

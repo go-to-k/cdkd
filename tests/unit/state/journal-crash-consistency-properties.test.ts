@@ -40,11 +40,11 @@
  * Scope, as the model's: one stack, resources of a ledger-token type only
  * (WriteAhead), in-place UPDATEs (no replacement), every deploy changes at
  * least one resource (J3), no nested stacks (J2), the journal read at start
- * never fails (J1), and no automatic rollback (`--no-rollback`). The
- * property also runs a bootstrap deploy that records BASE first, so no segment
- * is a FIRST deploy's: the model has no `initialDeploy` (its RbPop never
- * deletes the record), and from an empty stack the property finds a real bug
- * there -- the `it.fails` case below.
+ * never fails (J1), and no automatic rollback (`--no-rollback`). Half the
+ * runs start with a bootstrap deploy that records BASE, half from an empty
+ * stack, whose first deploy's segment is `initialDeploy`: a rollback that
+ * empties it deletes the record, which the model's RbPop never does. From an
+ * empty stack this property found #7704 -- the case below.
  *
  * Failures print fast-check's `{ seed, path, endOnFailure: true }`. To replay
  * one, paste that object into the `fc.assert` parameters (there is no env knob
@@ -165,6 +165,11 @@ type Cmd =
       change: boolean[];
       /** Index into RES of the op that fails, or -1. */
       failOn: number;
+      /**
+       * The failing create is refused before it reserves its token (a
+       * pre-flight refusal, or a non-token resource): it leaves no ledger entry.
+       */
+      failEarly?: boolean;
       /** Kill after this many steps (0: never). */
       crashAt: number;
       /** The success path's journal DeleteObject fails (the model's DeleteMayFail). */
@@ -345,12 +350,13 @@ function segId(seg: Pick<Segment, 'timestamp' | 'runId'>): string {
 const never = (): Promise<never> => new Promise<never>(() => undefined);
 
 /** The fake AWS, as one process's provider sees it. */
-function providerFor(world: World, proc: RunProc, failOn?: string) {
+function providerFor(world: World, proc: RunProc, failOn?: string, failEarly = false) {
   const after = <T>(value: T): Promise<T> =>
     Promise.resolve().then(() => (proc.dead ? never() : value));
   return {
     create: async (logicalId: string, _type: string, properties: Record<string, unknown>) => {
       if (proc.dead) return never();
+      if (failEarly && logicalId === failOn) throw new Error(`injected create refusal of ${logicalId}`);
       const reserved = await reserveStackCreateToken({ logicalId, immutableInputs: [], maxLength: 64 });
       if (proc.dead) return never();
       if (logicalId === failOn) throw new Error(`injected create failure of ${logicalId}`);
@@ -440,7 +446,7 @@ const lockManager = () => ({
 async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'deploy' }>) {
   const gen = proc.ep;
   const failOn = cmd.failOn >= 0 ? RES[cmd.failOn] : undefined;
-  const provider = providerFor(world, proc, failOn);
+  const provider = providerFor(world, proc, failOn, cmd.failEarly === true);
   const backend = backendFor(world, proc);
   const save = backend.saveState.bind(backend);
   backend.saveState = ((...args: Parameters<S3StateBackend['saveState']>) => {
@@ -589,6 +595,7 @@ const cmdArb: fc.Arbitrary<Cmd> = fc.oneof(
       kind: fc.constant('deploy' as const),
       change: fc.array(fc.boolean(), { minLength: RES.length, maxLength: RES.length }),
       failOn: fc.integer({ min: -1, max: RES.length - 1 }),
+      failEarly: fc.boolean(),
       crashAt: crashArb,
       deleteFails: fc.boolean(),
     }),
@@ -620,8 +627,8 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
     'kill -9 between any two steps keeps NoUntrackedOrphan, NoStaleReplay, PopOnce and NoStaleJournal',
     async () => {
       await fc.assert(
-        fc.asyncProperty(fc.array(cmdArb, { minLength: 1, maxLength: 7 }), async (cmds) => {
-          const world = await runWorld(cmds, true);
+        fc.asyncProperty(fc.array(cmdArb, { minLength: 1, maxLength: 7 }), fc.boolean(), async (cmds, base) => {
+          const world = await runWorld(cmds, base);
           expect(world.s3.unexpected).toEqual([]);
           expect(world.violations).toEqual([]);
         }),
@@ -631,18 +638,19 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
     SHRINK_BUDGET_MS
   );
 
-  // FOUND by this property run from an EMPTY stack (no BASE), at every seed
-  // tried (7524, 1, 2, 3), always shrinking to this shape; a bug, not fixed
-  // here. A failed FIRST deploy journals its segment `initialDeploy`; a later
+  // go-to-k/cdkd#7704, FOUND by this property run from an EMPTY stack (no
+  // BASE), at every seed tried (7524, 1, 2, 3), always shrinking to this
+  // shape. A failed FIRST deploy journals its segment `initialDeploy`; a later
   // deploy (fix-forward) is killed right after it created B, before any save,
   // so only the ledger names B. `cdkd rollback` reverts the first deploy's
   // segment, finds the journal empty and the record without resources, and
   // deletes the record (rollback/replay.ts:925) -- and with it the ledger
   // (s3-state-backend/state-record.ts:607), the one thing naming B. B is
   // left live and untracked; the next deploy mints a new nonce and creates
-  // another. The model misses it: its RbPop never deletes the record or the
-  // ledger. Flip to `it` once fixed.
-  it.fails('a rolled-back first deploy deletes the ledger that alone names a later killed create', async () => {
+  // another. The model missed it: its RbPop never deleted the record or the
+  // ledger. Fixed: the record (and ledger) stays while the ledger names a
+  // create the replay did not undo.
+  it('a rolled-back first deploy keeps the ledger that alone names a later killed create (#7704)', async () => {
     const world = await runWorld(
       [
         // First deploy: A and C created, B fails; the segment is `initialDeploy`.
@@ -656,4 +664,30 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
     expect(world.s3.unexpected).toEqual([]);
     expect(world.violations).toEqual([]);
   });
+
+  // go-to-k/cdkd#7704's first fix kept the record only while the ledger named
+  // a logical id no replayed segment had created. TLC (journal/P1w) found the
+  // hole: a rollback killed after it took A back but before its pop, then a
+  // deploy that re-creates A and is killed before saving -- the next rollback
+  // finds A's CREATE in the segment and let the ledger go, naming the NEW A.
+  // Every kill point of both runs, from an empty stack.
+  it('a create re-made after a killed rollback stays named (every kill point)', async () => {
+    for (const failEarly of [true, false])
+    for (let k = 1; k <= 12; k++) {
+      for (let j = 1; j <= 8; j++) {
+        const world = await runWorld(
+          [
+            { kind: 'deploy', change: [true, true, false], failOn: 1, failEarly, crashAt: 0, deleteFails: false },
+            { kind: 'rollback', crashAt: k },
+            { kind: 'deploy', change: [true, true, false], failOn: -1, crashAt: j, deleteFails: false },
+            { kind: 'rollback', crashAt: 0 },
+          ],
+          false
+        );
+        const at = `failEarly ${failEarly}, rollback killed at ${k}, deploy at ${j}`;
+        expect(world.s3.unexpected, at).toEqual([]);
+        expect(world.violations, at).toEqual([]);
+      }
+    }
+  }, 120_000);
 });
