@@ -68,23 +68,31 @@ export async function update(
             stateMachineArn: physicalId,
           }
         : undefined;
+    //
+    // A template's logging block that declares other members but no `Level`
+    // sends level OFF, as CloudFormation's update does (#7712); a
+    // `drift --revert` readback keeps the placeholder fold.
+    const fromReadback = context?.desiredFromAwsReadback === true;
     const encryptionConfiguration = configToSend(
       'EncryptionConfiguration',
       properties,
       previousProperties,
-      replay
+      replay,
+      fromReadback
     );
     const loggingConfiguration = configToSend(
       'LoggingConfiguration',
       properties,
       previousProperties,
-      replay
+      replay,
+      fromReadback
     );
     const tracingConfiguration = configToSend(
       'TracingConfiguration',
       properties,
       previousProperties,
-      replay
+      replay,
+      fromReadback
     );
 
     const configs = { encryptionConfiguration, loggingConfiguration, tracingConfiguration };

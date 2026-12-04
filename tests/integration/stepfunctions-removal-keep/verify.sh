@@ -7,6 +7,12 @@
 # Phases:
 #   1. Deploy: CUSTOMER_MANAGED_KMS_KEY (the stack's key), logging ALL + the log
 #      group, tracing on, Pass result v1. Assert all three live (the premise).
+#   1b. CDKD_TEST_LEVEL_REMOVAL=true (go-to-k/cdkd#7712): only
+#      LoggingConfiguration.Level deleted (asserted absent in the synthesized
+#      template, the rest of the block kept). Assert the level is OFF, as
+#      CloudFormation's update leaves it, and encryption / tracing unchanged. Pre-fix
+#      cdkd sent no loggingConfiguration and level ALL stayed.
+#   1c. The Phase 1 template again: level ALL back for the phases below.
 #   2. CDKD_TEST_REMOVAL=true: the three properties deleted from the template
 #      (asserted absent in the synthesized template first), the Pass result
 #      changed to v2. Assert the definition holds v2 (the update ran) and all
@@ -153,7 +159,7 @@ assert_baseline_live() { # usage: assert_baseline_live <label>
 
 # --- Phase 1: baseline ----------------------------------------------------
 echo "==> Phase 1: deploy (customer-managed key, logging ALL, tracing on)"
-env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK -u CDKD_TEST_LEVEL_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SM_ARN="$(sm_arn)"
 KEY_ARN="$(key_arn)"
@@ -161,6 +167,38 @@ echo "    state machine: ${SM_ARN}"
 assert_baseline_live "Phase 1"
 grep -qF '"v1"' <<<"$(sm_definition "${SM_ARN}")" ||
   { echo "FAIL: Phase 1: the definition does not carry the v1 result" >&2; exit 1; }
+
+# --- Phase 1b: only LoggingConfiguration.Level removed (go-to-k/cdkd#7712) ---
+echo "==> Phase 1b: synth the Level-removal template and assert Level ABSENT, the block kept"
+SYNTH_1B_DIR="${WORK_DIR}/synth-level-removal"
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK CDKD_TEST_LEVEL_REMOVAL=true \
+  node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1B_DIR}" >/dev/null
+LEVEL_PROPS="$(jq -c '[.Resources[] | select(.Type == "AWS::StepFunctions::StateMachine")
+  | .Properties.LoggingConfiguration | (has("Level"), .IncludeExecutionData, (.Destinations | length))]' \
+  "${SYNTH_1B_DIR}/${STACK}.template.json")"
+[ "${LEVEL_PROPS}" = "[false,true,1]" ] ||
+  { echo "FAIL: Phase 1b premise: expected [has Level, IncludeExecutionData, destinations] = [false,true,1], got ${LEVEL_PROPS}" >&2; exit 1; }
+
+echo "==> Phase 1b: re-deploy with Level removed; the level must reset to OFF, as CloudFormation does"
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK CDKD_TEST_LEVEL_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+# The encryption and tracing fields and the level; what AWS keeps of
+# includeExecutionData and the destinations under OFF is printed, not asserted.
+ALL_1B="$(sm_configs "${SM_ARN}")"
+echo "    Phase 1b: $(tr '\t' ' ' <<<"${ALL_1B}")"
+GOT_1B="$(cut -f1-4,7 <<<"${ALL_1B}")"
+WANT_1B="$(printf 'CUSTOMER_MANAGED_KMS_KEY\t%s\t300\tOFF\ttrue' "${KEY_ARN##*/}")"
+if [ "${GOT_1B}" != "${WANT_1B}" ]; then
+  echo "FAIL: Phase 1b: expected [$(tr '\t' ' ' <<<"${WANT_1B}")], got [$(tr '\t' ' ' <<<"${GOT_1B}")]" >&2
+  echo "      (go-to-k/cdkd#7712: a removed LoggingConfiguration.Level must reset to OFF, as CloudFormation does;" >&2
+  echo "      pre-fix cdkd sent no loggingConfiguration and level ALL stayed)" >&2
+  exit 1
+fi
+
+echo "==> Phase 1c: re-deploy the Phase 1 template (level ALL back) for the phases below"
+env -u CDKD_TEST_REMOVAL -u CDKD_TEST_KEEP_ROLLBACK -u CDKD_TEST_LEVEL_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_baseline_live "Phase 1c"
 
 # --- Phase 2: the three removed, a companion definition change -------------
 echo "==> Phase 2: synth the removal template and assert the three are ABSENT"

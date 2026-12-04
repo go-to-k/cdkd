@@ -5,6 +5,7 @@ import type {
 } from '@aws-sdk/client-sfn';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import {
+  mapDeclaredLoggingConfiguration,
   mapEncryptionConfiguration,
   mapLoggingConfiguration,
   mapTracingConfiguration,
@@ -47,10 +48,27 @@ const ENCRYPTION_TYPES: ReadonlySet<string> = new Set([
 ]);
 const LOG_LEVELS: ReadonlySet<string> = new Set(['ALL', 'ERROR', 'FATAL', 'OFF']);
 
-const MAPPERS: { [K in ConfigKey]: (value: unknown) => SdkConfig<K> | undefined } = {
+type Mappers = { [K in ConfigKey]: (value: unknown) => SdkConfig<K> | undefined };
+
+/**
+ * What a declared value sends: a template's, and a state record's on a
+ * rollback revert (its record is a template recorded earlier). A level-less
+ * `LoggingConfiguration` block sends level OFF (go-to-k/cdkd#7712).
+ */
+const MAPPERS: Mappers = {
   EncryptionConfiguration: mapEncryptionConfiguration,
-  LoggingConfiguration: mapLoggingConfiguration,
+  LoggingConfiguration: mapDeclaredLoggingConfiguration,
   TracingConfiguration: mapTracingConfiguration,
+};
+
+/**
+ * What a `cdkd drift --revert` bag sends: an AWS readback, whose level-less
+ * `LoggingConfiguration` is the `readCurrentState` placeholder and sends
+ * nothing.
+ */
+const READBACK_MAPPERS: Mappers = {
+  ...MAPPERS,
+  LoggingConfiguration: mapLoggingConfiguration,
 };
 
 const RESTORERS: { [K in ConfigKey]: (observed: unknown) => SdkConfig<K> | undefined } = {
@@ -65,6 +83,8 @@ const RESTORERS: { [K in ConfigKey]: (observed: unknown) => SdkConfig<K> | undef
  * @returns the declared value when the desired bag declares one; otherwise,
  *   on a rollback revert of a failed deploy that declared one, the observed
  *   pre-deploy value; otherwise `undefined` (send nothing, AWS keeps it).
+ * @param desiredFromAwsReadback - `UpdateContext.desiredFromAwsReadback`: the
+ *   bag is a `drift --revert` readback, read through {@link READBACK_MAPPERS}.
  */
 export function configToSend<K extends ConfigKey>(
   key: K,
@@ -76,13 +96,19 @@ export function configToSend<K extends ConfigKey>(
         warn: (message: string) => void;
         stateMachineArn: string;
       }
-    | undefined
+    | undefined,
+  desiredFromAwsReadback = false
 ): SdkConfig<K> | undefined {
   const map = MAPPERS[key] as (value: unknown) => SdkConfig<K> | undefined;
-  const declared = map(properties[key]);
+  const mapDesired = (desiredFromAwsReadback ? READBACK_MAPPERS : MAPPERS)[key] as (
+    value: unknown
+  ) => SdkConfig<K> | undefined;
+  const declared = mapDesired(properties[key]);
   if (declared !== undefined) return declared;
   // A template removal, a `readCurrentState` placeholder round-trip, or a
-  // failed record that declared nothing: AWS keeps the live value.
+  // failed record that declared nothing: AWS keeps the live value. The failed
+  // record is a template's, so a level-less logging block there DID send
+  // (level OFF, #7712) and counts as declared.
   if (replay === undefined || map(previousProperties[key]) === undefined) return undefined;
   const observed = replay.restoredObservedProperties?.[key];
   const restore = RESTORERS[key] as (observed: unknown) => SdkConfig<K> | undefined;

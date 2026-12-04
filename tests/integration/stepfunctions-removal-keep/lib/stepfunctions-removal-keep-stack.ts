@@ -22,6 +22,10 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  *
  *   Phase 1: CUSTOMER_MANAGED_KMS_KEY, logging ALL + the log group, tracing on,
  *     Pass result `v1`.
+ *   Phase 1b (CDKD_TEST_LEVEL_REMOVAL=true, go-to-k/cdkd#7712): only
+ *     `LoggingConfiguration.Level` DELETED, the rest of the block kept; the
+ *     level must reset to OFF, as CloudFormation's update does. Phase 1c
+ *     redeploys the Phase 1 template, putting level ALL back for Phase 2.
  *   Phase 2 (CDKD_TEST_REMOVAL=true): the three properties DELETED from the
  *     template; the companion Pass result `v2` makes the update run.
  *   Phase 2r (also CDKD_TEST_KEEP_ROLLBACK=true): AWS_OWNED_KEY, logging OFF
@@ -36,6 +40,7 @@ export class StepfunctionsRemovalKeepStack extends cdk.Stack {
 
     const removal = process.env.CDKD_TEST_REMOVAL === 'true';
     const keepRollback = removal && process.env.CDKD_TEST_KEEP_ROLLBACK === 'true';
+    const levelRemoval = !removal && process.env.CDKD_TEST_LEVEL_REMOVAL === 'true';
 
     const key = new kms.Key(this, 'KeepKey', {
       alias: 'alias/cdkd-stepfunctions-removal-keep',
@@ -80,6 +85,8 @@ export class StepfunctionsRemovalKeepStack extends cdk.Stack {
       cfn.addPropertyDeletionOverride('EncryptionConfiguration');
       cfn.addPropertyDeletionOverride('LoggingConfiguration');
       cfn.addPropertyDeletionOverride('TracingConfiguration');
+    } else if (levelRemoval) {
+      cfn.addPropertyDeletionOverride('LoggingConfiguration.Level');
     }
 
     new cdk.CfnOutput(this, 'StateMachineArn', { value: sm.stateMachineArn });
