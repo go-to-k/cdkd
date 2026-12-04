@@ -127,9 +127,12 @@ describe('SNS subscription hidden filter scope (go-to-k/cdkd#7677)', () => {
     // the window left hidden survives.
     const failures: string[] = [];
     const windows: string[] = [];
-    const holds = (live: Live, t: Template): boolean => {
+    // `from`: the state the deploy started on. A deploy that removes a policy
+    // must also leave the default scope behind, hidden or not.
+    const holds = (live: Live, t: Template, from: Live): boolean => {
       const want = subscribe(t);
-      return live.policy === want.policy && (want.policy === undefined || live.scope === want.scope);
+      const scopeOwed = want.policy !== undefined || from.policy !== undefined;
+      return live.policy === want.policy && (!scopeOwed || live.scope === want.scope);
     };
     const befores: Array<[Template, Live]> = TEMPLATES.map((t) => [t, subscribe(t)]);
     befores.push([TEMPLATES[0]!, { policy: undefined, scope: 'MessageBody' }]);
@@ -150,13 +153,13 @@ describe('SNS subscription hidden filter scope (go-to-k/cdkd#7677)', () => {
           ] as const) {
             const path = `${prev.name} -> ${next.name}, failed after call ${k}, ${arm}`;
             const settled = deploy(mid, target);
-            if (typeof settled === 'string' || !holds(settled, target)) {
+            if (typeof settled === 'string' || !holds(settled, target, mid)) {
               failures.push(`${path}: ${typeof settled === 'string' ? settled : pair(settled)}`);
               continue;
             }
             for (const after of TEMPLATES) {
               const final = deploy(settled, after);
-              if (typeof final === 'string' || !holds(final, after)) {
+              if (typeof final === 'string' || !holds(final, after, settled)) {
                 failures.push(`${path} -> ${after.name}: ${typeof final === 'string' ? final : pair(final)}`);
               }
             }
