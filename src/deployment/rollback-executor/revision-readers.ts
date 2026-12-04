@@ -268,7 +268,9 @@ function movesFor(
  * `EventSourceArn` on a moved DynamoDB stream: UpdateEventSourceMapping does
  * not take it), so sending it would record a value AWS does not hold. The
  * key keeps its old value, and the reader is named as left behind. Read from
- * the committed snapshot: no lookup on the replay path.
+ * the committed snapshot (plus the measured spec-replacement paths): no
+ * lookup on the replay path. Bound: a reader type the snapshot lacks has no
+ * known create-only path, so every key of it is substituted, as before #7673.
  */
 function keepCreateOnly<T>(resourceType: string, bag: T, pairs: ReadonlyMap<string, string>): T {
   const substituted = substituteRevisions(bag, pairs);

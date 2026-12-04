@@ -14,6 +14,11 @@ import {
   movedAttrLifetime,
 } from '../../../src/analyzer/diff-calculator/moved-attr-lifetime.js';
 import {
+  IN_PLACE_UPDATE_ATTRS_MOVED_BY,
+  IN_PLACE_UPDATE_DERIVED_ATTRS,
+} from '../../../src/analyzer/diff-calculator/shared.js';
+import { REVISIONED_ARN_TYPES } from '../../../scripts/gen-in-place-attr-coverage.ts';
+import {
   revertMayMoveRevision,
   revisionMovesOfReRecords,
   type RevisionMoves,
@@ -80,7 +85,7 @@ describe('moved-attribute lifetimes (#7673)', () => {
     expect(generatedRowLifetime('StreamArn')).toBeUndefined();
     expect(generatedRowLifetime('LastUpdatedTime')).toBe('status');
     expect(generatedRowLifetime('Status.Error.Message')).toBe('status');
-    expect(generatedRowLifetime('LatestVersionArn')).toBe('stays-usable');
+    expect(generatedRowLifetime('LatestVersion')).toBe('stays-usable');
     // A hand-table row without a hand verdict is unclassified too.
     expect(movedAttrLifetime('AWS::Example::Thing', 'Arn', 'moved-by')).toBeUndefined();
     expect(movedAttrLifetime('AWS::Example::Thing', 'Arn', 'hand')).toBeUndefined();
@@ -145,6 +150,53 @@ describe('moved-attribute lifetimes (#7673)', () => {
       expect(moves.size).toBe(takenAway ? 1 : 0);
     }
   );
+
+  it('reads every row the merged tables hold, so a new table cannot go unread', () => {
+    const read = new Set(rows.map((r) => key(r.type, r.attribute)));
+    const merged = [
+      ...Object.entries(IN_PLACE_UPDATE_DERIVED_ATTRS).flatMap(([type, attrs]) =>
+        [...attrs].map((attribute) => key(type, attribute))
+      ),
+      ...Object.entries(IN_PLACE_UPDATE_ATTRS_MOVED_BY).flatMap(([type, attrs]) =>
+        Object.keys(attrs).map((attribute) => key(type, attribute))
+      ),
+    ];
+    expect(merged.filter((k) => !read.has(k))).toEqual([]);
+  });
+
+  it('leaves an identity-shaped generated name to a hand verdict', () => {
+    for (const name of [
+      'LatestVersionArn',
+      'Version.Arn',
+      'VersionId',
+      'RevisionId',
+      'Version.DataSetArns',
+    ]) {
+      expect(generatedRowLifetime(name)).toBeUndefined();
+    }
+    // Only an anchored update time is a status: a name merely containing
+    // `Update` is not.
+    expect(generatedRowLifetime('UpdateTargetArn')).toBeUndefined();
+    expect(generatedRowLifetime('UpdatePolicy')).toBeUndefined();
+  });
+
+  it('takes away the revision ARN of every type whose ARN carries its revision', () => {
+    for (const type of REVISIONED_ARN_TYPES) {
+      expect(TAKEN_AWAY_MOVED_ATTRS[type]?.size ?? 0).toBeGreaterThan(0);
+    }
+  });
+
+  it('moves no list value: no token to match (bound)', () => {
+    const type = 'AWS::EC2::VPCEndpoint';
+    expect(TAKEN_AWAY_MOVED_ATTRS[type]?.has('NetworkInterfaceIds')).toBe(true);
+    const ids = (n: number): string[] => [`eni-0000000000000000${n}`];
+    expect(revertMayMoveRevision(updateOp(type, { NetworkInterfaceIds: ids(1) }))).toBe(false);
+    const moves = revisionMovesOfReRecords(
+      { Up: record(type, { NetworkInterfaceIds: ids(1) }) },
+      new Map([['Up', { attributes: { NetworkInterfaceIds: ids(2) } }]])
+    );
+    expect(moves.size).toBe(0);
+  });
 
   it('moves no bare number: no token to match', () => {
     const op = updateOp('AWS::Neptune::DBCluster', { Port: '8182' });

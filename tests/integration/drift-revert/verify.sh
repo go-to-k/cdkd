@@ -706,7 +706,10 @@ if [ "${LIVE_ENABLED_6I}" = "True" ]; then
   exit 1
 fi
 
+# The table is re-enabled in place, never re-created.
+revert_identity_snapshot "${REVERT_WORK}/revert-ids-6i-before" "${STACK}" "${LID_6I_TABLE}" || exit 1
 revert_run 6i
+revert_identity_verify "${REVERT_WORK}/revert-ids-6i-before" "${REVERT_WORK}/revert-ids-6i-after" 1 "${REVERT_WORK}/revert-6i.log" || exit 1
 revert_run_assert 6i || exit 1
 RECORDS_6I="$(stream_records_6i)" || exit 1
 read -r _ STREAM_AFTER_6I ESM_AFTER_6I <<<"${RECORDS_6I}"
@@ -757,16 +760,29 @@ if [ "${deploy_rc}" -ne 0 ]; then
 fi
 RECORDS_6I="$(stream_records_6i)" || exit 1
 read -r _ _ ESM_AFTER_6I <<<"${RECORDS_6I}"
-ESM_ID_6I="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
-  | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;process.stdout.write(r[process.argv[1]].physicalId);})' "${LID_6I_ESM}")"
+# Prints "<mapping uuid> <policy name> <policy role>" from state.
+READERS_6I="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+  | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const m=r[process.argv[1]],p=r[process.argv[2]];const v=[m?.physicalId,p?.properties?.PolicyName,p?.properties?.Roles?.[0]];if(v.some(x=>typeof x!=="string"||x===""))throw new Error(`unreadable reader records: ${JSON.stringify(v)}`);process.stdout.write(v.join(" "));})' \
+    "${LID_6I_ESM}" "${LID_6I_POLICY}")" \
+  || { echo "[verify] FAIL step 6i: could not read the mapping and policy records" >&2; exit 1; }
+read -r ESM_ID_6I POLICY_NAME_6I POLICY_ROLE_6I <<<"${READERS_6I}"
 LIVE_ESM_6I="$(aws lambda get-event-source-mapping --uuid "${ESM_ID_6I}" --query EventSourceArn --output text)" \
   || { echo "[verify] FAIL step 6i: get-event-source-mapping ${ESM_ID_6I} failed" >&2; exit 1; }
 if [ "${ESM_AFTER_6I}" != "${STREAM_AFTER_6I}" ] || [ "${LIVE_ESM_6I}" != "${STREAM_AFTER_6I}" ]; then
   echo "[verify] FAIL step 6i: after the deploy the mapping records ${ESM_AFTER_6I} and reads ${LIVE_ESM_6I}, expected ${STREAM_AFTER_6I}" >&2
   exit 1
 fi
+# The other reader the warning named: the live policy grants the new stream,
+# not the disabled one.
+POLICY_DOC_6I="$(aws iam get-role-policy --role-name "${POLICY_ROLE_6I}" --policy-name "${POLICY_NAME_6I}" \
+  --query PolicyDocument --output json)" \
+  || { echo "[verify] FAIL step 6i: get-role-policy ${POLICY_ROLE_6I}/${POLICY_NAME_6I} failed" >&2; exit 1; }
+if ! grep -qF "${STREAM_AFTER_6I}" <<<"${POLICY_DOC_6I}" || grep -qF "${STREAM_BEFORE_6I}" <<<"${POLICY_DOC_6I}"; then
+  echo "[verify] FAIL step 6i: after the deploy the policy does not grant only the new stream ${STREAM_AFTER_6I}: ${POLICY_DOC_6I}" >&2
+  exit 1
+fi
 rm -f "${STEP6I_DEPLOY_LOG}"
-echo "[verify] step 6i ok: the revert named ${LID_6I_ESM} and ${LID_6I_POLICY}; the deploy moved the mapping to the new stream"
+echo "[verify] step 6i ok: the revert named ${LID_6I_ESM} and ${LID_6I_POLICY}; the deploy moved the mapping and the policy to the new stream"
 
 # Issue #4283: a resource deleted OUTSIDE cdkd is drift. It used to read back
 # as `undefined` and land in `notSupported` ("provider does not support drift

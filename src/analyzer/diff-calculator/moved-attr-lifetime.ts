@@ -46,6 +46,10 @@ const MANAGED_SECRET = takenAway(
   'turning the managed master password off deletes the secret RDS manages, so turning it on again mints a new one'
 );
 const UPDATE_TIME = status('an update timestamp');
+const GREENGRASS_VERSION = staysUsable(
+  'Greengrass keeps every definition version; an update adds one beside them'
+);
+const REVISION_TOKEN = status('an optimistic-concurrency revision token, not a handle');
 
 /**
  * The hand verdicts: every row of `HAND_IN_PLACE_UPDATE_DERIVED_ATTRS`,
@@ -144,6 +148,7 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     AssociationId: takenAway('ReplaceRouteTableAssociation ends the old association'),
   },
   'AWS::EC2::VPCEndpoint': {
+    // A list: no token to match, so its readers are neither moved nor named.
     NetworkInterfaceIds: takenAway('a removed subnet deletes its interface'),
     DnsEntries: takenAway('a removed subnet or DNS option drops its DNS names'),
   },
@@ -178,6 +183,7 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     ServerlessV2PlatformVersion: status('a platform level'),
   },
   'AWS::EC2::Subnet': {
+    // A list: no token to match, so its readers are neither moved nor named.
     Ipv6CidrBlocks: takenAway('a replaced IPv6 block is disassociated from the subnet'),
   },
   'AWS::EC2::VPCGatewayAttachment': {
@@ -190,7 +196,9 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     Arn: takenAway('UpdateUser moves the user to the new path; the old ARN names nothing'),
   },
   'AWS::IAM::ManagedPolicy': {
-    DefaultVersionId: staysUsable('the previous version stays as a non-default version'),
+    DefaultVersionId: staysUsable(
+      "the previous version stays as a non-default one until IAM's five-version limit prunes the oldest; `vN` is no distinctive token"
+    ),
     UpdateDate: UPDATE_TIME,
     AttachmentCount: status('a count'),
   },
@@ -252,10 +260,62 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   },
   'AWS::StepFunctions::StateMachine': {
     StateMachineRevisionId: staysUsable(
-      'earlier revisions stay addressable by versions and aliases'
+      'a published version keeps its own ARN; no reader addresses a state machine by revision id'
     ),
   },
   'AWS::WAFv2::WebACL': { Capacity: status('a computed capacity') },
+  // Generated Cloud Control rows whose name is identity-shaped (`...Arn`,
+  // `...Id`): a reader may hold one as a handle, so the shape rule leaves
+  // them to a hand verdict.
+  'AWS::Greengrass::ConnectorDefinition': { LatestVersionArn: GREENGRASS_VERSION },
+  'AWS::Greengrass::CoreDefinition': { LatestVersionArn: GREENGRASS_VERSION },
+  'AWS::Greengrass::DeviceDefinition': { LatestVersionArn: GREENGRASS_VERSION },
+  'AWS::Greengrass::FunctionDefinition': { LatestVersionArn: GREENGRASS_VERSION },
+  'AWS::Greengrass::Group': { LatestVersionArn: GREENGRASS_VERSION },
+  'AWS::Greengrass::LoggerDefinition': { LatestVersionArn: GREENGRASS_VERSION },
+  'AWS::Greengrass::ResourceDefinition': { LatestVersionArn: GREENGRASS_VERSION },
+  'AWS::Greengrass::SubscriptionDefinition': { LatestVersionArn: GREENGRASS_VERSION },
+  'AWS::ImageBuilder::Image': {
+    'LatestVersion.Arn': staysUsable('earlier image build versions stay until deleted'),
+  },
+  'AWS::Lambda::RuntimeAlias': {
+    RuntimeVersionArn: staysUsable(
+      'the alias moves to another published version; earlier versions stay published'
+    ),
+  },
+  'AWS::QuickSight::Dashboard': {
+    'Version.Arn': staysUsable('earlier dashboard versions stay addressable by version number'),
+    'Version.DataSetArns': staysUsable('other resources: the data sets themselves'),
+    'Version.SourceEntityArn': staysUsable('another resource: the source template or analysis'),
+    'Version.ThemeArn': staysUsable('another resource: the theme'),
+  },
+  'AWS::QuickSight::Template': {
+    'Version.SourceEntityArn': staysUsable('another resource: the source analysis or template'),
+    'Version.ThemeArn': staysUsable('another resource: the theme'),
+  },
+  'AWS::QuickSight::Theme': {
+    'Version.Arn': staysUsable('earlier theme versions stay addressable by version number'),
+    'Version.BaseThemeId': staysUsable('another resource: the base theme'),
+  },
+  'AWS::QuickSight::Brand': {
+    VersionId: staysUsable('a new brand version beside the earlier ones'),
+  },
+  'AWS::Backup::BackupPlan': {
+    VersionId: staysUsable('earlier plan versions stay listed (ListBackupPlanVersions)'),
+  },
+  'AWS::BedrockAgentCore::ConfigurationBundle': {
+    VersionId: staysUsable('a new bundle version beside the earlier ones'),
+  },
+  'AWS::FraudDetector::Detector': {
+    DetectorVersionId: staysUsable('earlier detector versions stay as their own resources'),
+  },
+  'AWS::MPA::ApprovalTeam': {
+    VersionId: status("the team's version marker; readers hold the team ARN"),
+  },
+  'AWS::Bedrock::KnowledgeBasePolicy': { RevisionId: REVISION_TOKEN },
+  'AWS::EventsV2::ResourcePolicy': { RevisionId: REVISION_TOKEN },
+  'AWS::Lex::ResourcePolicy': { RevisionId: REVISION_TOKEN },
+  'AWS::Wisdom::Content': { RevisionId: REVISION_TOKEN },
 });
 
 /** A version or revision: an update appends one, and the earlier ones stay. */
@@ -265,18 +325,24 @@ const VERSIONED_SEGMENT = /Version|Revision/;
  * (`scripts/gen-in-place-attr-coverage.ts`'s moving rules).
  */
 const STATUS_SEGMENT =
-  /(Status|State|Statuses|States)(Message|Reason|Reasons|Detail|Details|Info|Code|Description|Summary|Summaries|SummaryByRegion)?$|^(Last)?(Modification)?(Error|Errors|Failure)(Message|Reason|Reasons|Details|Info|Code)?$|^(Health|Progress)$|Update|Modif|^(LastModified(By|User|Region)|(Last)?UpdatedBy|ETag)$/;
+  /(Status|State|Statuses|States)(Message|Reason|Reasons|Detail|Details|Info|Code|Description|Summary|Summaries|SummaryByRegion)?$|^(Last)?(Modification)?(Error|Errors|Failure)(Message|Reason|Reasons|Details|Info|Code)?$|^(Health|Progress)$|^(Last)?(Update|Updated|Modified|Modification)(At|Time|Date|DateTime|Timestamp|TimeStamp|On|TimeSeconds|By|User|Region)?$|^ETag$/;
+/** An identity-shaped name: a reader may hold it as a handle. */
+const IDENTITY_SEGMENT = /(Arn|Arns|ARN|Id|ID|Ids)$/;
 
 /**
  * The verdict of a generated Cloud Control row by its name: every one comes
  * from a MOVING rule of the in-place attribute audit (an update timestamp, a
- * version or revision, the last writer, an operational status), none of which
- * names something an update takes away. `undefined` for a name of no such
- * shape, which the invariant test refuses. A Cloud Control type whose
- * revision lives in its ARN (`REVISIONED_ARN_TYPES`) takes a hand verdict.
+ * version or revision, the last writer, an operational status). A version
+ * NUMBER or a status names nothing an update takes away. `undefined` for an
+ * identity-shaped name (`...Arn`, `...Id`: a reader may hold it as a handle,
+ * so whether AWS keeps the old one is a hand verdict) and for a name of no
+ * known shape; the invariant test refuses both without a hand verdict. A
+ * Cloud Control type whose revision lives in its ARN
+ * (`REVISIONED_ARN_TYPES`) takes a hand verdict too.
  */
 export function generatedRowLifetime(attribute: string): MovedAttrLifetime | undefined {
   const segments = attribute.split('.');
+  if (segments.some((s) => IDENTITY_SEGMENT.test(s))) return undefined;
   if (segments.some((s) => VERSIONED_SEGMENT.test(s))) return 'stays-usable';
   if (segments.some((s) => STATUS_SEGMENT.test(s))) return 'status';
   return undefined;

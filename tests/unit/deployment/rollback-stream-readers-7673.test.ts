@@ -107,9 +107,25 @@ describe('rollback of a DynamoDB stream move (#7673)', () => {
   });
 
   it('moves a policy reader to the new stream', () => {
-    const reader = op('Pol', POLICY, rec('pol', POLICY, policyProps(PRE), ['Tbl']));
+    const reader = op('Pol', POLICY, {
+      ...rec('pol', POLICY, policyProps(PRE), ['Tbl']),
+      observedProperties: policyProps(PRE),
+    });
     const moved = withRevisionReaderProperties(reader, moves);
     expect(moved.previousState!.properties).toEqual(policyProps(RB));
+    expect(moved.previousState!.observedProperties).toEqual(policyProps(RB));
+  });
+
+  it("keeps the create-only EventSourceArn in an in-place mapping revert's observed baseline too", () => {
+    // The observed baseline records what AWS holds: moving it would hide the
+    // stale mapping from the next drift check.
+    const tags = (v: string): Record<string, unknown> => ({ Tags: [{ Key: 'src', Value: v }] });
+    const reader = op('Esm', ESM, {
+      ...rec('uuid-1', ESM, esmProps(PRE), ['Tbl']),
+      observedProperties: { ...esmProps(PRE), ...tags(PRE) },
+    });
+    const moved = withRevisionReaderProperties(reader, moves);
+    expect(moved.previousState!.observedProperties).toEqual({ ...esmProps(PRE), ...tags(RB) });
   });
 
   it("keeps an in-place mapping revert's create-only EventSourceArn, moving the rest", () => {
