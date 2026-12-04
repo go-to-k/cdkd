@@ -210,6 +210,12 @@ export const CALL_ROOTS: Record<string, CallRoots> = {
       SubscribeCommand: PER_ITEM('Subscription', 'Endpoint'),
     },
   },
+  'AWS::SNS::Subscription': {
+    repeated: {
+      SetSubscriptionAttributesCommand:
+        'one call per attribute (go-to-k/cdkd#7677 sends the scope beside the policy), each naming it in AttributeName, which the keyed-entry match requires the value to land under',
+    },
+  },
   'AWS::SNS::TopicPolicy': {
     repeated: {
       SetTopicAttributesCommand: PER_PRINCIPAL('Topics list'),
