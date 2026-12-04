@@ -181,6 +181,36 @@ describe('RDSProvider DBCluster SecondsUntilAutoPause (issue #5466)', () => {
     expect(sent).toEqual({ MinCapacity: 0.5, MaxCapacity: 1 });
   });
 
+  it('a rollback replay back to a record without the delay restores the default (go-to-k/cdkd#7697)', async () => {
+    // The revert arm hands the pre-deploy RECORD as the desired bag and the
+    // failed deploy's template as the previous one.
+    await provider.update(
+      'MyCluster',
+      'my-cluster',
+      TYPE,
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1 } },
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 1800 } },
+      { replayingState: true } as never
+    );
+
+    const sent = sentInput('ModifyDBClusterCommand')['ServerlessV2ScalingConfiguration'];
+    expect(sent).toEqual({ MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 300 });
+  });
+
+  it('drift --revert sends the delay its readback-borne desired bag names (go-to-k/cdkd#7697)', async () => {
+    await provider.update(
+      'MyCluster',
+      'my-cluster',
+      TYPE,
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 600 } },
+      { ...base, ServerlessV2ScalingConfiguration: { MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 900 } },
+      { desiredFromAwsReadback: true } as never
+    );
+
+    const sent = sentInput('ModifyDBClusterCommand')['ServerlessV2ScalingConfiguration'];
+    expect(sent).toEqual({ MinCapacity: 0, MaxCapacity: 1, SecondsUntilAutoPause: 600 });
+  });
+
   it('sends no SecondsUntilAutoPause when neither template declared it (go-to-k/cdkd#7697)', async () => {
     await provider.update(
       'MyCluster',
