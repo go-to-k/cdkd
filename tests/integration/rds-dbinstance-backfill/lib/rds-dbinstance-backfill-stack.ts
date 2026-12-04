@@ -183,9 +183,10 @@ export class RdsDbInstanceBackfillStack extends cdk.Stack {
     //     phase 2 (CDKD_TEST_UPDATE=true) DROPS the property; CloudFormation
     //     keeps `true` (#5004), so verify.sh asserts it is still true and
     //     the destroy passes --remove-protection.
-    //   * EngineVersion: '17.6' — pinned so verify.sh can assert the
+    //   * EngineVersion: '17.11' — pinned so verify.sh can assert the
     //     literal string. A silent-drop would have AWS pick the default
-    //     for the engine family.
+    //     for the engine family. It must stay orderable on db.t3.micro
+    //     and list a minor upgrade target (phase 1d); AWS retired 17.6.
     //   * MasterUsername: 'postgres' — AWS-required; silent-drop would
     //     fail the create outright.
     //   * Port: 5433 — non-default (Postgres default is 5432); a silent
@@ -225,7 +226,7 @@ export class RdsDbInstanceBackfillStack extends cdk.Stack {
       // verify.sh can prove ModifyDBInstance fired in the removal deploy
       // before it asserts the three dropped fields were KEPT.
       port: isUpdate ? '5434' : '5433',
-      engineVersion: '17.6',
+      engineVersion: '17.11',
       ...(isUpdate ? {} : { deletionProtection: true }),
       storageEncrypted: true,
       kmsKeyId: 'alias/aws/rds',
