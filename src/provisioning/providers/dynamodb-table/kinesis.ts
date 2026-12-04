@@ -53,7 +53,10 @@ export async function applyKinesisStreamingDestination(
   //
   // REQUIRED, with no identity default (issue #3364) — see
   // `applyPointInTimeRecovery` for why the typechecker is the fence.
-  maskSecrets: SecretMasker
+  maskSecrets: SecretMasker,
+  // Set only by a rollback revert (`UpdateContext.replayingState`): the
+  // restored record's `observedProperties`.
+  replay?: { restoredObservedProperties: Readonly<Record<string, unknown>> | undefined }
 ): Promise<void> {
   const newArn = this.extractKinesisStreamArn(spec);
   const prevArn = this.extractKinesisStreamArn(previousSpec);
@@ -68,13 +71,32 @@ export async function applyKinesisStreamingDestination(
     if (precision === prevPrecision) return;
     // Removed from the template: back to the default, as CloudFormation's
     // removal leaves it (see the method doc). An already-default precision
-    // answers "already set", which the updater treats as success.
-    await this.updateKinesisStreamingPrecision(
-      tableName,
-      newArn,
-      precision ?? DEFAULT_KINESIS_PRECISION,
-      maskSecrets
-    );
+    // answers "already set", which the updater treats as success. A rollback
+    // whose restored template omits it puts back what AWS reported for that
+    // record instead (the #7506 class: the pre-deploy value need not be the
+    // default), and without a usable reading warns and sends none.
+    let target = precision ?? DEFAULT_KINESIS_PRECISION;
+    if (precision === undefined && replay) {
+      const observed = replay.restoredObservedProperties?.['KinesisStreamSpecification'];
+      const observedSpec =
+        observed !== null && typeof observed === 'object' && !Array.isArray(observed)
+          ? (observed as Record<string, unknown>)
+          : undefined;
+      const observedPrecision = observedSpec?.['ApproximateCreationDateTimePrecision'];
+      if (
+        observedSpec?.['StreamArn'] !== newArn ||
+        (observedPrecision !== 'MILLISECOND' && observedPrecision !== 'MICROSECOND')
+      ) {
+        this.logger.warn(
+          maskSecrets(
+            `DynamoDB table ${tableName}: the restored template declares no Kinesis ApproximateCreationDateTimePrecision and cdkd recorded no usable pre-deploy reading of it, so the precision the failed deploy applied stays. Declare the precision to set it.`
+          )
+        );
+        return;
+      }
+      target = observedPrecision;
+    }
+    await this.updateKinesisStreamingPrecision(tableName, newArn, target, maskSecrets);
     return;
   }
 

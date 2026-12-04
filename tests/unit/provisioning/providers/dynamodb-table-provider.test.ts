@@ -512,6 +512,45 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         expect(commandSent(DisableKinesisStreamingDestinationCommand)).toBe(false);
       });
 
+      // A rollback whose restored template omits the precision puts back what
+      // AWS reported for that record, not the default: a table left on
+      // MICROSECOND before the deploy returns to MICROSECOND.
+      const runRollback = (restoredObservedProperties: Record<string, unknown> | undefined) =>
+        provider.update(
+          'MyTable',
+          'MyTable',
+          'AWS::DynamoDB::Table',
+          { ...baseCreateProps, KinesisStreamSpecification: spec(undefined) },
+          { ...baseCreateProps, KinesisStreamSpecification: spec('MILLISECOND') },
+          { replayingState: true, restoredObservedProperties }
+        );
+
+      it('restores the recorded precision on a rollback that omits it (go-to-k/cdkd#7686)', async () => {
+        route([destination('ACTIVE', 'MILLISECOND'), destination('ACTIVE', 'MICROSECOND')]);
+
+        await runRollback({ KinesisStreamSpecification: spec('MICROSECOND') });
+
+        expect(inputOfCommand(UpdateKinesisStreamingDestinationCommand)).toMatchObject({
+          UpdateKinesisStreamingConfiguration: { ApproximateCreationDateTimePrecision: 'MICROSECOND' },
+        });
+      });
+
+      it.each([
+        ['no snapshot', undefined],
+        ['no precision recorded', { KinesisStreamSpecification: spec(undefined) }],
+        [
+          'another stream recorded',
+          { KinesisStreamSpecification: { StreamArn: 'arn:other', ApproximateCreationDateTimePrecision: 'MICROSECOND' } },
+        ],
+        ['a redacted precision', { KinesisStreamSpecification: spec('***') }],
+      ])('sends nothing on a rollback with %s', async (_label, observed) => {
+        route([destination('ACTIVE', 'MILLISECOND')]);
+
+        await runRollback(observed);
+
+        expect(commandSent(UpdateKinesisStreamingDestinationCommand)).toBe(false);
+      });
+
       it('treats "Precision is already set to the desired value" as success', async () => {
         const already = Object.assign(
           new Error(

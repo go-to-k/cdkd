@@ -1205,7 +1205,8 @@ echo "==> Phase 1.9: remove RecoveryPeriodInDays with point-in-time recovery sti
 assert_pitr_period "${PITR_PERIOD}" "Phase 1.9 premise" \
   || { echo "FAIL (Phase 1.9 premise): describe-continuous-backups failed for ${PROV_TABLE_NAME}" >&2; exit 1; }
 SYNTH_1_9=$(mktemp -d)
-CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1_9}" >/dev/null
+CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1_9}" >/dev/null \
+  || { rm -rf "${SYNTH_1_9}"; echo "FAIL (Phase 1.9 premise): synth failed" >&2; exit 1; }
 DROPPED_PERIOD=$(jq -c --arg t "${PROV_TABLE_NAME}" \
   '[.Resources[] | select(.Type == "AWS::DynamoDB::Table" and .Properties.TableName == $t) | .Properties.PointInTimeRecoverySpecification] | first' \
   "${SYNTH_1_9}/${STACK}.template.json")
@@ -1235,7 +1236,8 @@ if [ "${KDS_PRECISION_PRE}" != "ACTIVE MICROSECOND" ]; then
 fi
 SYNTH_1_95=$(mktemp -d)
 CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true CDKD_TEST_KDS_PRECISION_DROP=true \
-  node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1_95}" >/dev/null
+  node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_1_95}" >/dev/null \
+  || { rm -rf "${SYNTH_1_95}"; echo "FAIL (Phase 1.95 premise): synth failed" >&2; exit 1; }
 DROPPED_KDS=$(jq -c --arg t "${TABLE_NAME}" \
   '[.Resources[] | select(.Type == "AWS::DynamoDB::Table" and .Properties.TableName == $t) | .Properties.KinesisStreamSpecification | keys] | first' \
   "${SYNTH_1_95}/${STACK}.template.json")
