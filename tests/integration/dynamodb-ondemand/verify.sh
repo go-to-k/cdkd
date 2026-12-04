@@ -486,8 +486,8 @@ assert_provisioned_capacity "${PROV_INITIAL_READ}" "${PROV_INITIAL_WRITE}" "Phas
 # `UpdateContinuousBackups` settles asynchronously, so poll for ENABLED at the
 # declared period. This baseline is what the refusal phases compare against: a
 # period still at 7 after them proves nothing was sent.
-assert_pitr_period() { # usage: assert_pitr_period <expected> <phase>
-  local expected="$1" phase="$2" status="" period=""
+assert_pitr_period() { # usage: assert_pitr_period <expected> <phase> [issue]
+  local expected="$1" phase="$2" issue="${3:-#3255}" status="" period=""
   for _ in $(seq 1 24); do
     status=$(aws dynamodb describe-continuous-backups --table-name "${PROV_TABLE_NAME}" --region "${REGION}" \
       --query 'ContinuousBackupsDescription.PointInTimeRecoveryDescription.PointInTimeRecoveryStatus' --output text) || return 1
@@ -499,7 +499,7 @@ assert_pitr_period() { # usage: assert_pitr_period <expected> <phase>
     fi
     sleep 5
   done
-  echo "FAIL (${phase}, issue #3255): PITR is '${status}' with RecoveryPeriodInDays='${period}', expected ENABLED / ${expected}" >&2
+  echo "FAIL (${phase}, issue ${issue}): PITR is '${status}' with RecoveryPeriodInDays='${period}', expected ENABLED / ${expected}" >&2
   exit 1
 }
 assert_pitr_period "${PITR_PERIOD}" "Phase 1" \
@@ -1144,7 +1144,7 @@ CDKD_TEST_UPDATE=true CDKD_TEST_PITR_DROP=true node "${LOCAL_DIST}" deploy "${ST
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
-assert_pitr_period 35 "Phase 1.9" \
+assert_pitr_period 35 "Phase 1.9" "#7680" \
   || { echo "FAIL (Phase 1.9, issue #7680): describe-continuous-backups failed for ${PROV_TABLE_NAME}" >&2; exit 1; }
 
 # --- Phase 2: destroy -------------------------------------------------
