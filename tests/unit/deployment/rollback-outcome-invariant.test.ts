@@ -158,9 +158,13 @@ const SECRET_STORE: ReadonlyArray<readonly [string, string]> = [
 interface FormPair {
   from: FormName;
   to: FormName;
+  /** Whether the provider echoes what it wrote ({@link FakeAws.echo}). */
+  echo: boolean;
 }
-const PLAIN: FormPair = { from: 'plain', to: 'plain' };
-const FORM_PAIRS: FormPair[] = FORM_NAMES.flatMap((from) => FORM_NAMES.map((to) => ({ from, to })));
+const PLAIN: FormPair = { from: 'plain', to: 'plain', echo: false };
+const FORM_PAIRS: FormPair[] = FORM_NAMES.flatMap((from) =>
+  FORM_NAMES.flatMap((to) => [false, true].map((echo) => ({ from, to, echo })))
+);
 
 /** Which in-memory spelling a caller meets. */
 type Holder = 'engine' | 'persisted';
@@ -225,6 +229,12 @@ class FakeAws {
   private seq = 0;
   /** Calls that throw, by method, to drive the `thrown` row. */
   readonly throwOn = new Set<'create' | 'update' | 'delete'>();
+  /**
+   * The provider returns what AWS now holds as `effectiveProperties` (one that
+   * re-reads AWS after its write): the resolved values reach the record, and
+   * only the replay's redaction keeps them out of the save.
+   */
+  echo = false;
 
   seed(physicalId: string, props: Record<string, unknown>, type = TYPE): void {
     this.live.set(physicalId, { type, props: structuredClone(props) });
@@ -235,7 +245,7 @@ class FakeAws {
       if (this.throwOn.has('create')) throw new Error('create refused');
       const physicalId = `${logicalId}-made-${++this.seq}`;
       this.live.set(physicalId, { type, props: structuredClone(props) });
-      return { physicalId, attributes: {} };
+      return { physicalId, attributes: {}, ...(this.echo && { effectiveProperties: structuredClone(props) }) };
     },
     update: async (
       _logicalId: string,
@@ -246,7 +256,12 @@ class FakeAws {
       if (this.throwOn.has('update')) throw new Error('update refused');
       if (!this.live.has(physicalId)) throw new Error(`Resource ${physicalId} not found`);
       this.live.set(physicalId, { type, props: structuredClone(props) });
-      return { physicalId, wasReplaced: false, attributes: {} };
+      return {
+        physicalId,
+        wasReplaced: false,
+        attributes: {},
+        ...(this.echo && { effectiveProperties: structuredClone(props) }),
+      };
     },
     delete: async (_logicalId: string, physicalId: string) => {
       if (this.throwOn.has('delete')) throw new Error('delete refused');
@@ -290,6 +305,8 @@ interface Scenario {
    * wired, as in production, and answer "no other holder" by default.
    */
   holding?: ForeignHolding;
+  /** The provider echoes what it wrote ({@link FakeAws.echo}). */
+  echo?: boolean;
 }
 
 /**
@@ -743,6 +760,7 @@ function setUp(s: Scenario): { aws: FakeAws; state: Record<string, ResourceState
   const aws = new FakeAws();
   s.seed(aws);
   for (const m of s.throwOn ?? []) aws.throwOn.add(m);
+  aws.echo = s.echo === true;
   return { aws, state: { ...s.state }, events: [] };
 }
 
@@ -1010,8 +1028,8 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
   it('the value forms cover a sub-floor secret and both directions', () => {
     expect(FORMS['sub-floor'](1).resolved.length).toBeLessThan(MIN_NEEDLE_LENGTH);
     for (const name of FORM_NAMES.filter((n) => n !== 'plain')) {
-      expect(FORM_PAIRS).toContainEqual({ from: 'plain', to: name });
-      expect(FORM_PAIRS).toContainEqual({ from: name, to: 'plain' });
+      expect(FORM_PAIRS).toContainEqual({ from: 'plain', to: name, echo: false });
+      expect(FORM_PAIRS).toContainEqual({ from: name, to: 'plain', echo: false });
     }
   });
 
@@ -1030,9 +1048,9 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
       }
 
       for (const caller of Object.keys(CALLERS) as Caller[]) {
-        it.each(FORM_PAIRS)(`${caller} $from -> $to: as the row says, and the record matches AWS or the journal stays`, async (pair) => {
+        it.each(FORM_PAIRS)(`${caller} $from -> $to (echo $echo): as the row says, and the record matches AWS or the journal stays`, async (pair) => {
           const v = new Values(pair, CALLERS[caller].holder);
-          const s = SCENARIOS[key](v);
+          const s = { ...SCENARIOS[key](v), echo: pair.echo };
           const r = await CALLERS[caller].run(s, v);
           const diff = await disagreements(r, s);
           // Rule 5: whatever the outcome, no saved record holds a secret.
