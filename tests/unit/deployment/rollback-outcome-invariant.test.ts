@@ -21,21 +21,24 @@
  *    warning, records the skip event and counts the warning.
  * 4. The journal decisions both callers reach from the result are the ones
  *    the row declares, so the table cannot drift from the replay.
- * 5. No saved record holds a secret's plaintext (go-to-k/cdkd#7688).
+ * 5. No saved record holds a secret's plaintext: resources, orphans and
+ *    superseded copies (go-to-k/cdkd#7688).
  *
  * The same outcome is also checked after a provider throw and after an
  * interrupt (the `thrown` / `interrupted` rows).
  *
  * go-to-k/cdkd#7688: every row also runs under each VALUE FORM of the changed
  * property, in both generations ({@link FORMS}): a plain value, a whole
- * `{{resolve:secretsmanager:...}}` reference, one embedded in a string, and
- * one resolving to a secret shorter than the value scan's needle floor. The
- * fake AWS holds the resolved values. The record compared is the one each
+ * `{{resolve:secretsmanager:...}}` reference, one embedded in a string, and a
+ * secret shorter than the value scan's needle floor, whole and embedded; with
+ * and without the provider echoing what it wrote. The fake AWS holds the
+ * resolved values. The record compared is the one each
  * caller SAVES (the automatic rollback's through the deploy engine's
  * `redactStateForPersist`), resolved the way `cdkd drift` resolves it
  * (`resolveStateSecretExpressions`), so a record re-spelled as a reference
- * AWS does not hold disagrees (#7441). No saved record may hold a secret's
- * plaintext.
+ * AWS does not hold disagrees (#7441). Records carry a readback
+ * (`observedProperties`, drift's baseline), compared the same way. No saved
+ * record may hold a secret's plaintext.
  */
 
 import { readFileSync } from 'node:fs';
@@ -59,7 +62,7 @@ import { deletedOutsideReadDeps } from '../../../src/deployment/deploy-engine/ro
 import { partitionDeletedOutsideCdkd } from '../../../src/deployment/deleted-outside-cdkd.js';
 import type { ForeignHolding } from '../../../src/deployment/rollback-executor/journaled-orphans/foreign-holder-scan.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
-import { markSameGenerationBag, recordResolvedPair } from '../../../src/deployment/secret-redaction.js';
+import { markSameGenerationBag, recordSecretResolution } from '../../../src/deployment/secret-redaction.js';
 import { MIN_NEEDLE_LENGTH } from '../../../src/deployment/secret-redaction/rules.js';
 import { markWrittenFromDeployedTemplate } from '../../../src/deployment/masked-property-fingerprints.js';
 import {
@@ -96,7 +99,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
  */
 vi.mock('../../../src/deployment/intrinsic-resolver/dynamic-refs.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/intrinsic-resolver/dynamic-refs.js')>();
-  const pairs = await import('../../../src/deployment/secret-redaction/pairs.js');
+  const { recordSecretResolution } = await import('../../../src/deployment/secret-redaction/recording.js');
   return {
     ...actual,
     resolveDynamicReferences: vi.fn(
@@ -104,10 +107,7 @@ vi.mock('../../../src/deployment/intrinsic-resolver/dynamic-refs.js', async (imp
         let out = leaf;
         for (const [expr, plain] of SECRET_STORE) {
           if (!out.includes(expr)) continue;
-          if (ctx?.recordedSecretValues) {
-            ctx.recordedSecretValues.set(plain, expr);
-            pairs.recordResolvedPair(ctx.recordedSecretValues, expr, plain);
-          }
+          if (ctx?.recordedSecretValues) recordSecretResolution(ctx.recordedSecretValues, expr, plain, { pairEvidence: true });
           out = out.split(expr).join(plain);
         }
         return out;
@@ -121,7 +121,7 @@ const TYPE = 'AWS::SQS::Queue';
 const REGION = 'us-east-1';
 
 type Gen = 1 | 2;
-type FormName = 'plain' | 'whole' | 'embedded' | 'sub-floor';
+type FormName = 'plain' | 'whole' | 'embedded' | 'sub-floor' | 'sub-floor-embedded';
 interface Spelling {
   /** How the template, and so the saved record, spells the value. */
   spelled: string;
@@ -132,16 +132,19 @@ interface Spelling {
 const ref = (name: string): string => `{{resolve:secretsmanager:${name}:SecretString:k::}}`;
 
 /**
- * The value forms of the changed property, per generation. The sub-floor
- * secret is shorter than the value scan's needle floor (`MIN_NEEDLE_LENGTH`),
- * so only the position pass can write it as its reference; nothing else in a
- * record spells `Z1` / `Z2`, so the plaintext check below cannot misfire.
+ * The value forms of the changed property, per generation. The two sub-floor
+ * secrets are shorter than the value scan's needle floor
+ * (`MIN_NEEDLE_LENGTH`). A WHOLE-leaf one the scan still matches (a leaf equal
+ * to a needle); an EMBEDDED one only the position pass can write as its
+ * reference. Nothing else in a record spells `Z1` / `Z2` / `Q1` / `Q2`, so the
+ * plaintext check below cannot misfire.
  */
 const FORMS: Record<FormName, (g: Gen) => Spelling> = {
   plain: (g) => ({ spelled: `plain-v${g}`, resolved: `plain-v${g}` }),
   whole: (g) => ({ spelled: ref(`inv/whole-${g}`), resolved: `S3cretWholeGen${g}` }),
   embedded: (g) => ({ spelled: `key=${ref(`inv/embedded-${g}`)};`, resolved: `key=S3cretEmbeddedGen${g};` }),
   'sub-floor': (g) => ({ spelled: ref(`inv/pin-${g}`), resolved: `Z${g}` }),
+  'sub-floor-embedded': (g) => ({ spelled: `k=${ref(`inv/pin-embedded-${g}`)};`, resolved: `k=Q${g};` }),
 };
 const FORM_NAMES = Object.keys(FORMS) as FormName[];
 
@@ -151,6 +154,7 @@ const SECRET_STORE: ReadonlyArray<readonly [string, string]> = [
     [ref(`inv/whole-${g}`), `S3cretWholeGen${g}`] as const,
     [ref(`inv/embedded-${g}`), `S3cretEmbeddedGen${g}`] as const,
     [ref(`inv/pin-${g}`), `Z${g}`] as const,
+    [ref(`inv/pin-embedded-${g}`), `Q${g}`] as const,
   ]),
 ];
 
@@ -209,6 +213,15 @@ class Values {
   attempted(g: Gen): Record<string, unknown> {
     if (this.holder === 'persisted') return this.before(g);
     return this.tag({ a: this.spelling(g).resolved }, g);
+  }
+
+  /**
+   * The readback a write of this deploy drained (`observedProperties`): AWS's
+   * resolved values, marked as the same generation the deploy resolved.
+   */
+  observed(g: Gen): Record<string, unknown> {
+    if (this.holder === 'persisted') return this.before(g);
+    return markSameGenerationBag({ a: this.spelling(g).resolved });
   }
 
   /** What AWS holds. */
@@ -287,6 +300,19 @@ function rec(physicalId: string, props: Record<string, unknown>, extra: Partial<
   };
 }
 
+/**
+ * A record of the previous save: generation 1 in the persisted spelling,
+ * with the readback (the drift baseline) that save persisted beside it.
+ */
+function held(physicalId: string, v: Values, extra: Partial<ResourceState> = {}): ResourceState {
+  return rec(physicalId, v.before(1), { observedProperties: v.before(1), ...extra });
+}
+
+/** A record this deploy wrote at generation `g`, with the readback its write drained. */
+function wrote(physicalId: string, v: Values, g: Gen, extra: Partial<ResourceState> = {}): ResourceState {
+  return rec(physicalId, v.forward(g), { observedProperties: v.observed(g), ...extra });
+}
+
 /** What a row runs: the journal segment, the state, and what AWS holds. */
 interface Scenario {
   completed?: CompletedOperation[];
@@ -319,22 +345,22 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
   // ---- completed ops ----
   delete: (v) => ({
     completed: [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'C-1' }],
-    state: { C: rec('C-1', v.forward(1)) },
+    state: { C: wrote('C-1', v, 1) },
     seed: (aws) => aws.seed('C-1', v.live(1)),
   }),
   'delete-with-final-snapshot': (v) => ({
     completed: [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'C-1' }],
-    state: { C: rec('C-1', v.forward(1), { deletionPolicy: 'Snapshot' }) },
+    state: { C: wrote('C-1', v, 1, { deletionPolicy: 'Snapshot' }) },
     seed: (aws) => aws.seed('C-1', v.live(1)),
   }),
   'orphan-retain': (v) => ({
     completed: [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'C-1' }],
-    state: { C: rec('C-1', v.forward(1), { deletionPolicy: 'Retain' }) },
+    state: { C: wrote('C-1', v, 1, { deletionPolicy: 'Retain' }) },
     seed: (aws) => aws.seed('C-1', v.live(1)),
   }),
   'orphan-flag': (v) => ({
     completed: [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'C-1' }],
-    state: { C: rec('C-1', v.forward(1)) },
+    state: { C: wrote('C-1', v, 1) },
     seed: (aws) => aws.seed('C-1', v.live(1)),
     orphanLogicalIds: new Set(['C']),
     unmanaged: ['C-1'],
@@ -348,10 +374,10 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         provisionedBy: 'sdk',
         physicalId: 'U-1',
         properties: v.forward(2),
-        previousState: rec('U-1', v.before(1)),
+        previousState: held('U-1', v),
       },
     ],
-    state: { U: rec('U-1', v.forward(2)) },
+    state: { U: wrote('U-1', v, 2) },
     seed: (aws) => aws.seed('U-1', v.live(2)),
   }),
   'restore-policies': (v) => ({
@@ -363,10 +389,10 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         provisionedBy: 'sdk',
         physicalId: 'U-1',
         properties: v.forward(1),
-        previousState: rec('U-1', v.before(1), { deletionPolicy: 'Delete' }),
+        previousState: held('U-1', v, { deletionPolicy: 'Delete' }),
       },
     ],
-    state: { U: rec('U-1', v.forward(1), { deletionPolicy: 'Retain' }) },
+    state: { U: wrote('U-1', v, 1, { deletionPolicy: 'Retain' }) },
     seed: (aws) => aws.seed('U-1', v.live(1)),
   }),
   'reverse-replacement': (v) => ({
@@ -378,11 +404,11 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         provisionedBy: 'sdk',
         physicalId: 'R-new',
         properties: v.forward(2),
-        previousState: rec('R-old', v.before(1)),
+        previousState: held('R-old', v),
         oldResourceRetained: false,
       },
     ],
-    state: { R: rec('R-new', v.forward(2)) },
+    state: { R: wrote('R-new', v, 2) },
     seed: (aws) => aws.seed('R-new', v.live(2)),
   }),
   'reverse-replacement-readopt': (v) => ({
@@ -394,11 +420,11 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         provisionedBy: 'sdk',
         physicalId: 'R-new',
         properties: v.forward(2),
-        previousState: rec('R-old', v.before(1)),
+        previousState: held('R-old', v),
         oldResourceRetained: true,
       },
     ],
-    state: { R: rec('R-new', v.forward(2)) },
+    state: { R: wrote('R-new', v, 2) },
     seed: (aws) => {
       aws.seed('R-old', v.live(1));
       aws.seed('R-new', v.live(2));
@@ -413,7 +439,7 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
   // attempt's replacement from a leftover, so it must not be the last word.
   'skip-mismatch': (v) => ({
     completed: [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'C-1' }],
-    state: { C: rec('C-2', v.forward(1)) },
+    state: { C: wrote('C-2', v, 1) },
     seed: (aws) => {
       aws.seed('C-1', v.live(1));
       aws.seed('C-2', v.live(1));
@@ -428,7 +454,7 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         provisionedBy: 'sdk',
         physicalId: 'U-1',
         properties: v.forward(2),
-        previousState: rec('U-1', v.before(1)),
+        previousState: held('U-1', v),
       },
     ],
     state: {},
@@ -446,16 +472,16 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         // Two different journaled old types: the replay cannot route the
         // re-create, so it refuses.
         previousResourceType: 'AWS::SNS::Topic',
-        previousState: rec('R-old', v.before(1)),
+        previousState: held('R-old', v),
         oldResourceRetained: false,
       },
     ],
-    state: { R: rec('R-new', v.forward(2)) },
+    state: { R: wrote('R-new', v, 2) },
     seed: (aws) => aws.seed('R-new', v.live(2)),
   }),
   'unrecoverable-delete': (v) => ({
     completed: [
-      { logicalId: 'D', changeType: 'DELETE', resourceType: TYPE, provisionedBy: 'sdk', previousState: rec('D-1', v.before(1)) },
+      { logicalId: 'D', changeType: 'DELETE', resourceType: TYPE, provisionedBy: 'sdk', previousState: held('D-1', v) },
     ],
     state: {},
     seed: () => {},
@@ -472,11 +498,11 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'U-1',
-        previousState: rec('U-1', v.before(1)),
+        previousState: held('U-1', v),
         attemptedProperties: v.attempted(2),
       },
     ],
-    state: { U: rec('U-1', v.before(1)) },
+    state: { U: held('U-1', v) },
     // Partly applied: AWS took the attempted properties before the failure.
     seed: (aws) => aws.seed('U-1', v.live(2)),
   }),
@@ -491,7 +517,7 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         attemptedProperties: v.attempted(1),
       },
     ],
-    state: { C: rec('C-1', v.before(1)) },
+    state: { C: held('C-1', v) },
     seed: (aws) => aws.seed('C-1', v.live(1)),
   }),
   'delete-failed-create-with-final-snapshot': (v) => ({
@@ -505,7 +531,7 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         attemptedProperties: v.attempted(1),
       },
     ],
-    state: { C: rec('C-1', v.before(1), { deletionPolicy: 'Snapshot' }) },
+    state: { C: held('C-1', v, { deletionPolicy: 'Snapshot' }) },
     seed: (aws) => aws.seed('C-1', v.live(1)),
   }),
   'orphan-failed-create-retain': (v) => ({
@@ -519,7 +545,7 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         attemptedProperties: v.attempted(1),
       },
     ],
-    state: { C: rec('C-1', v.before(1), { deletionPolicy: 'Retain' }) },
+    state: { C: held('C-1', v, { deletionPolicy: 'Retain' }) },
     seed: (aws) => aws.seed('C-1', v.live(1)),
   }),
   // The create may have made something before failing; nothing names it.
@@ -532,9 +558,9 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
   }),
   'skip-failed-noop': (v) => ({
     failed: [
-      { logicalId: 'D', changeType: 'DELETE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'D-1', previousState: rec('D-1', v.before(1)) },
+      { logicalId: 'D', changeType: 'DELETE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'D-1', previousState: held('D-1', v) },
     ],
-    state: { D: rec('D-1', v.before(1)) },
+    state: { D: held('D-1', v) },
     seed: (aws) => aws.seed('D-1', v.live(1)),
   }),
   'skip-failed-replaced-deleted': (v) => ({
@@ -545,12 +571,12 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'R-old',
-        previousState: rec('R-old', v.before(1)),
+        previousState: held('R-old', v),
         attemptedProperties: v.attempted(2),
         replacementOrphaned: 'delete-first',
       },
     ],
-    state: { R: rec('R-old', v.before(1)) },
+    state: { R: held('R-old', v) },
     // The delete-first removed the old resource; the new one never came up.
     // Journaled without `oldDeletedBeforeCreate`, which only the stamp says.
     seed: () => {},
@@ -565,13 +591,13 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'R-old',
-        previousState: rec('R-old', v.before(1)),
+        previousState: held('R-old', v),
         attemptedProperties: v.attempted(2),
         replacementOrphaned: 'delete-first',
         oldDeletedBeforeCreate: true,
       },
     ],
-    state: { R: rec('R-old', v.before(1)) },
+    state: { R: held('R-old', v) },
     seed: () => {},
   }),
   'skip-failed-superseded': (v) => ({
@@ -600,7 +626,7 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         attemptedProperties: v.attempted(1),
       },
     ],
-    state: { C: rec('C-2', v.before(1)) },
+    state: { C: held('C-2', v) },
     seed: (aws) => {
       aws.seed('C-1', v.live(1));
       aws.seed('C-2', v.live(1));
@@ -617,7 +643,7 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         attemptedProperties: v.attempted(2),
       },
     ],
-    state: { U: rec('U-1', v.before(1)) },
+    state: { U: held('U-1', v) },
     // Partly applied, as a failed UPDATE may be.
     seed: (aws) => aws.seed('U-1', v.live(2)),
   }),
@@ -629,11 +655,11 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'U-1',
-        previousState: rec('U-1', v.before(1), { resourceType: 'AWS::SNS::Topic' }),
+        previousState: held('U-1', v, { resourceType: 'AWS::SNS::Topic' }),
         attemptedProperties: v.attempted(2),
       },
     ],
-    state: { U: rec('U-1', v.before(1), { resourceType: 'AWS::SNS::Topic' }) },
+    state: { U: held('U-1', v, { resourceType: 'AWS::SNS::Topic' }) },
     // Partly applied, as a failed UPDATE may be.
     seed: (aws) => aws.seed('U-1', v.live(2), 'AWS::SNS::Topic'),
   }),
@@ -648,10 +674,10 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         provisionedBy: 'sdk',
         physicalId: 'U-1',
         properties: v.forward(2),
-        previousState: rec('U-1', v.before(1)),
+        previousState: held('U-1', v),
       },
     ],
-    state: { U: rec('U-1', v.forward(2)) },
+    state: { U: wrote('U-1', v, 2) },
     seed: (aws) => aws.seed('U-1', v.live(2)),
     throwOn: ['update'],
   }),
@@ -663,11 +689,11 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'U-1',
-        previousState: rec('U-1', v.before(1)),
+        previousState: held('U-1', v),
         attemptedProperties: v.attempted(2),
       },
     ],
-    state: { U: rec('U-1', v.before(1)) },
+    state: { U: held('U-1', v) },
     seed: (aws) => aws.seed('U-1', v.live(2)),
     throwOn: ['update'],
   }),
@@ -680,18 +706,18 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: 'U-1',
-        previousState: rec('U-1', v.before(1)),
+        previousState: held('U-1', v),
         attemptedProperties: v.attempted(2),
       },
     ],
-    state: { U: rec('U-1', v.before(1)) },
+    state: { U: held('U-1', v) },
     seed: () => {},
   }),
   // The same stack under another state prefix holds the created resource
   // (go-to-k/cdkd#4705): the automatic rollback keeps it.
   'held-by-another': (v) => ({
     completed: [{ logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'C-1' }],
-    state: { C: rec('C-1', v.forward(1)) },
+    state: { C: wrote('C-1', v, 1) },
     seed: (aws) => aws.seed('C-1', v.live(1)),
     holding: { kind: 'held', by: 'S under prefix other/' },
   }),
@@ -705,7 +731,7 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         provisionedBy: 'sdk',
         physicalId: 'V-1',
         properties: v.forward(2),
-        previousState: rec('V-1', v.before(1)),
+        previousState: held('V-1', v),
       },
       {
         logicalId: 'U',
@@ -714,10 +740,10 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
         provisionedBy: 'sdk',
         physicalId: 'U-1',
         properties: v.forward(2),
-        previousState: rec('U-1', v.before(1)),
+        previousState: held('U-1', v),
       },
     ],
-    state: { U: rec('U-1', v.forward(2)), V: rec('V-1', v.forward(2)) },
+    state: { U: wrote('U-1', v, 2), V: wrote('V-1', v, 2) },
     seed: (aws) => {
       aws.seed('U-1', v.live(2));
       aws.seed('V-1', v.live(2));
@@ -737,6 +763,8 @@ interface Run {
   replayedFailed: FailedOperation[];
   /** Physical ids of the orphan records the replay returned. */
   orphaned: string[];
+  /** The other records the save writes: orphans, and superseded copies (rule 5). */
+  besideResources: ResourceState[];
   /** The automatic rollback warned a failed op's resource deleted outside cdkd. */
   goneWarned: boolean;
   warnings: number;
@@ -791,8 +819,7 @@ function engineAfterForwardDeploy(s: Scenario, v: Values): DeployEngine {
     const secrets = new Map<string, string>();
     for (const [expr, plain] of SECRET_STORE) {
       if (!JSON.stringify(template).includes(expr)) continue;
-      secrets.set(plain, expr);
-      recordResolvedPair(secrets, expr, plain);
+      recordSecretResolution(secrets, expr, plain, { pairEvidence: true });
     }
     engine.secretsRun.perResourceTemplateProps.set(op.logicalId, template);
     engine.secretsRun.perResourceResolvedType.set(op.logicalId, op.resourceType);
@@ -856,8 +883,14 @@ async function runAuto(s: Scenario, v: Values): Promise<Run> {
     ? await partitionDeletedOutsideCdkd(deletedOutsideReadDeps(deps), result.remainingFailedOps)
     : { gone: [], kept: result.remainingFailedOps };
   // What the save after the rollback writes (`execute/rollback-after-failure.ts`,
-  // through `withParentInfo`).
-  const saved = engine.withParentInfo({ ...previous, resources: state });
+  // through `withParentInfo`): the records, the orphans the replay left in AWS,
+  // and the superseded copies still to delete.
+  const saved = engine.withParentInfo({
+    ...previous,
+    resources: state,
+    orphans: result.orphaned,
+    supersededResources: result.superseded,
+  });
   return {
     aws,
     state: saved.resources,
@@ -866,6 +899,10 @@ async function runAuto(s: Scenario, v: Values): Promise<Run> {
     decision: !clean ? 'keep' : kept.length > 0 ? 'keep-failed' : 'drop',
     replayedFailed: failed.filter((op) => !remaining.has(op.logicalId)),
     orphaned: result.orphaned.map((o) => o.state.physicalId),
+    besideResources: [
+      ...(saved.orphans ?? []).map((o) => o.state),
+      ...(saved.supersededResources ?? []).map((o) => o.state),
+    ],
     warnings: result.warnings,
   };
 }
@@ -894,12 +931,14 @@ async function runCli(s: Scenario, revertFailed: boolean): Promise<Run> {
   let interrupted = false;
   let warnings = 0;
   const orphaned: string[] = [];
+  const besideResources: ResourceState[] = [];
   if (toReplay.length > 0) {
     const r = await replayFailedOperations(toReplay, state, 'S', ctx, { isInterrupted });
     failures += r.failures;
     warnings += r.warnings;
     interrupted ||= r.interrupted;
     orphaned.push(...r.orphaned.map((o) => o.state.physicalId));
+    besideResources.push(...r.orphaned.map((o) => o.state));
   }
   if (!interrupted && s.completed) {
     const r = await replayRollback(s.completed, state, 'S', ctx, {
@@ -910,6 +949,7 @@ async function runCli(s: Scenario, revertFailed: boolean): Promise<Run> {
     warnings += r.warnings;
     interrupted ||= r.interrupted;
     orphaned.push(...r.orphaned.map((o) => o.state.physicalId));
+    besideResources.push(...r.orphaned.map((o) => o.state));
   }
   return {
     aws,
@@ -918,6 +958,7 @@ async function runCli(s: Scenario, revertFailed: boolean): Promise<Run> {
     decision: failures === 0 && !interrupted ? 'drop' : 'keep',
     replayedFailed: toReplay,
     orphaned,
+    besideResources,
     goneWarned: false,
     warnings,
   };
@@ -933,9 +974,16 @@ const CALLERS: Record<Caller, { holder: Holder; run: (s: Scenario, v: Values) =>
   cliRevertFailed: { holder: 'persisted', run: (s) => runCli(s, true) },
 };
 
-/** A record's properties as `cdkd drift` compares them: each `{{resolve:...}}` resolved. */
-async function asDriftResolves(id: string, record: ResourceState): Promise<Record<string, unknown>> {
-  return resolveStateSecretExpressions(record.properties, new DriftSecretResolvers(REGION), new Map(), {
+/**
+ * A record bag as `cdkd drift` compares it (`drift/compare.ts`): each
+ * `{{resolve:...}}` resolved. `observedProperties` is drift's baseline.
+ */
+async function asDriftResolves(
+  id: string,
+  record: ResourceState,
+  bag: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  return resolveStateSecretExpressions(bag, new DriftSecretResolvers(REGION), new Map(), {
     logicalId: id,
     consumerRegion: REGION,
     producerRegions: { regions: [], complete: true },
@@ -954,11 +1002,18 @@ async function disagreements(r: Run, s: Scenario): Promise<string[]> {
       out.push(`${id}: record names ${record.physicalId}, which AWS does not hold`);
       continue;
     }
-    const resolved = await asDriftResolves(id, record);
-    if (JSON.stringify(hit.props) !== JSON.stringify(resolved)) {
-      out.push(
-        `${id}: record ${JSON.stringify(record.properties)} (resolved ${JSON.stringify(resolved)}) != AWS ${JSON.stringify(hit.props)}`
-      );
+    const bags: Array<[string, Record<string, unknown> | undefined]> = [
+      ['record', record.properties],
+      ['readback', record.observedProperties],
+    ];
+    for (const [what, bag] of bags) {
+      if (bag === undefined) continue;
+      const resolved = await asDriftResolves(id, record, bag);
+      if (JSON.stringify(hit.props) !== JSON.stringify(resolved)) {
+        out.push(
+          `${id}: ${what} ${JSON.stringify(bag)} (resolved ${JSON.stringify(resolved)}) != AWS ${JSON.stringify(hit.props)}`
+        );
+      }
     }
   }
   // An orphan record the caller saves on `StackState.orphans` names it too.
@@ -975,8 +1030,8 @@ function observed(r: Run, diff: string[]): { decision: JournalDecision; recordMa
 }
 
 /** The secret plaintexts a saved record holds, its references aside (rule 5). */
-function plaintextsIn(state: Record<string, ResourceState>): string[] {
-  let text = JSON.stringify(state);
+function plaintextsIn(records: ResourceState[]): string[] {
+  let text = JSON.stringify(records);
   for (const [expr] of SECRET_STORE) text = text.split(expr).join('');
   return SECRET_STORE.map(([, plain]) => plain).filter((plain) => text.includes(plain));
 }
@@ -1025,8 +1080,13 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
 
   // The value forms reach what the invariant is to see: a secret the value
   // scan cannot find, and a reference in each direction.
-  it('the value forms cover a sub-floor secret and both directions', () => {
+  it('the value forms cover sub-floor secrets, whole and embedded, and both directions', () => {
     expect(FORMS['sub-floor'](1).resolved.length).toBeLessThan(MIN_NEEDLE_LENGTH);
+    // Embedded: the leaf is not the secret, so only the position pass finds it.
+    expect(SECRET_STORE).toContainEqual([ref('inv/pin-embedded-1'), 'Q1']);
+    expect('Q1'.length).toBeLessThan(MIN_NEEDLE_LENGTH);
+    expect(FORMS['sub-floor-embedded'](1).resolved).toContain('Q1');
+    expect(FORMS['sub-floor-embedded'](1).resolved).not.toBe('Q1');
     for (const name of FORM_NAMES.filter((n) => n !== 'plain')) {
       expect(FORM_PAIRS).toContainEqual({ from: 'plain', to: name, echo: false });
       expect(FORM_PAIRS).toContainEqual({ from: name, to: 'plain', echo: false });
@@ -1054,7 +1114,7 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
           const r = await CALLERS[caller].run(s, v);
           const diff = await disagreements(r, s);
           // Rule 5: whatever the outcome, no saved record holds a secret.
-          expect(plaintextsIn(r.state)).toEqual([]);
+          expect(plaintextsIn([...Object.values(r.state), ...r.besideResources])).toEqual([]);
           // Rule 4: the table says what this caller does.
           expect(observed(r, diff), diff.join('\n')).toEqual(row.callers[caller]);
 
