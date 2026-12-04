@@ -54,7 +54,7 @@
      RbSave        replay.ts:598-624 per-op state save
      RbPop         replay.ts:889 -> rollback-journal.ts:257 popRollbackJournalSegment;
                    the last pop of a first deploy's journal: replay.ts:915 -> ledger-hold.ts:94 deleteState
-                   (ledger first, state-record.ts:607), guarded by constant LedgerGuard (#7704)
+                   (ledger first, state-record.ts:612), guarded by constant LedgerGuard (#7704)
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
 
    Abstractions: a resource's properties are one number (the deploy epoch that last
@@ -258,7 +258,7 @@ RbPop ==          \* replay.ts:889 -> rollback-journal.ts:257
      THEN /\ pc' = "idle" /\ rbSeg' = 0 /\ rbOps' = {}
           \* replay.ts:915 -> ledger-hold.ts:94: the last segment was a first deploy's and no record
           \* is left -> deleteState, which deletes the ledger first
-          \* (state-record.ts:607); with LedgerGuard, not while the ledger names a
+          \* (state-record.ts:612); with LedgerGuard, not while the ledger names a
           \* create at all (the replay let go of every one it took back). One step: the record and ledger
           \* deletes are the replay's last writes.
           /\ IF /\ jr[1].initial
