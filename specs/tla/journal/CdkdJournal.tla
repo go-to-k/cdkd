@@ -23,6 +23,7 @@
      src/state/s3-state-backend/rollback-journal.ts
      src/state/s3-state-backend/state-record.ts
      src/cli/commands/rollback/replay.ts
+     src/cli/commands/rollback/ledger-hold.ts
      src/cli/commands/rollback/superseded-segments.ts
      src/types/state/superseded-journal-segments.ts
 
@@ -46,13 +47,13 @@
      SettleDelFail rollback/settle.ts:282-302: DeleteObject failed -> markRollbackJournalSuperseded
                    (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:361,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
-     RbStart       cli/commands/rollback/replay.ts:213 load journal; :368 set aside a
-                   superseded segment's completed ops; :653 newest-first loop
+     RbStart       cli/commands/rollback/replay.ts:212 load journal; :367 set aside a
+                   superseded segment's completed ops; :664 newest-first loop
      RbAct         rollback-executor/plan/classify.ts:330-352 (CREATE: delete iff state record
                    has the op's physical id), :354-437 (in-place UPDATE: revert iff same id)
-     RbSave        replay.ts:613-639 per-op state save
-     RbPop         replay.ts:904 -> rollback-journal.ts:257 popRollbackJournalSegment;
-                   the last pop of a first deploy's journal: replay.ts:943-981 deleteState
+     RbSave        replay.ts:598-624 per-op state save
+     RbPop         replay.ts:889 -> rollback-journal.ts:257 popRollbackJournalSegment;
+                   the last pop of a first deploy's journal: replay.ts:915 -> ledger-hold.ts:94 deleteState
                    (ledger first, state-record.ts:607), guarded by constant LedgerGuard (#7704)
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
 
@@ -215,10 +216,10 @@ SettleDelFail ==  \* settle.ts:282-302: journal survives; supersede ids not read
 
 \* ---------------- cdkd rollback ----------------
 \* A segment the record names as superseded keeps none of its completed ops
-\* (cli/commands/rollback/superseded-segments.ts:23, replay.ts:368).
+\* (cli/commands/rollback/superseded-segments.ts:23, replay.ts:367).
 LoadOps(seg) == IF StampSuperseded /\ seg.ep \in sup THEN {} ELSE seg.ops
 
-RbStart ==        \* replay.ts:213, 679
+RbStart ==        \* replay.ts:212, 664
   /\ pc = "idle" /\ rbLeft > 0 /\ jr /= <<>>
   /\ rbLeft' = rbLeft - 1 /\ pc' = "rb"
   /\ rbSeg' = jr[Len(jr)].ep /\ rbOps' = LoadOps(jr[Len(jr)]) /\ rbPend' = NoOp
@@ -238,7 +239,7 @@ RbAct(op) ==      \* classify.ts:330-352 (CREATE), :425-437 (in-place UPDATE)
   /\ UNCHANGED <<rec, isInit, rbLetGo, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, lastSuccess, popped, dupPop, sup, atStart>>
 
-RbSave ==         \* replay.ts:613-639
+RbSave ==         \* replay.ts:598-624
   /\ pc = "rb" /\ rbPend /= NoOp
   /\ IF rbPend.kind = "C" THEN st' = [st EXCEPT ![rbPend.r] = 0] ELSE st' = st
   /\ rbOps' = rbOps \ {rbPend} /\ rbPend' = NoOp
@@ -247,7 +248,7 @@ RbSave ==         \* replay.ts:613-639
   /\ UNCHANGED <<rec, isInit, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, Ghost, sup, atStart>>
 
-RbPop ==          \* replay.ts:904 -> rollback-journal.ts:257
+RbPop ==          \* replay.ts:889 -> rollback-journal.ts:257
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ rbOps = {}
   /\ LET seg == jr[Len(jr)] IN
      /\ dupPop' = (dupPop \/ seg.ep \in popped)
@@ -255,7 +256,7 @@ RbPop ==          \* replay.ts:904 -> rollback-journal.ts:257
   /\ jr' = SubSeq(jr, 1, Len(jr) - 1)
   /\ IF Len(jr) = 1
      THEN /\ pc' = "idle" /\ rbSeg' = 0 /\ rbOps' = {}
-          \* replay.ts:943-981: the last segment was a first deploy's and no record
+          \* replay.ts:915 -> ledger-hold.ts:94: the last segment was a first deploy's and no record
           \* is left -> deleteState, which deletes the ledger first
           \* (state-record.ts:607); with LedgerGuard, not while the ledger names a
           \* create at all (the replay let go of every one it took back). One step: the record and ledger
@@ -270,7 +271,7 @@ RbPop ==          \* replay.ts:904 -> rollback-journal.ts:257
   /\ UNCHANGED <<isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbPend, lastSuccess, staleAct, atStart>>
 
-RbLetGo ==        \* replay.ts:601-612 letGoRolledBackCreates -> CreateTokenLedger.letGo
+RbLetGo ==        \* replay.ts:590 -> ledger-hold.ts:31 letGoTakenBackCreates -> CreateTokenLedger.letGo
                   \* (providers/create-token-ledger.ts:290); a failed let-go is retried
                   \* after the next save in the code, while here the next RbAct waits:
                   \* a left entry only keeps the record, so the model is the stricter
