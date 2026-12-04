@@ -227,9 +227,11 @@ async function executeDeploymentBody(
           engine.stackRegion,
           engine.withParentInfo(partialState)
         );
-      } catch {
+      } catch (retryError) {
+        // The retry's reason (a refusal names whose record it is) over the
+        // first attempt's, which a lost answer makes a bare ETag mismatch.
         stateBehind = true;
-        throw error;
+        throw retryError;
       }
     }
     stateBehind = false;

@@ -373,9 +373,11 @@ describe('deploy engine save chain and force-quit flush properties (specs/tla/da
         );
         expect(lost, 'NoLostLearnedResource: created, never deleted, in neither state.json nor the journal').toEqual([]);
 
-        // A save whose answer was lost is no failure, unless it is the final
-        // save, whose error the deploy reports: with every create made and no
-        // save refused by S3 itself, the deploy succeeds.
+        // A save whose answer was lost is no failure, unless it is the LAST
+        // save call: the final save (whose error the deploy reports) or the
+        // re-save's own retry (the deploy then journals and fails although
+        // state landed, conservatively). Otherwise, with every create made and
+        // no save refused by S3 itself, the deploy succeeds.
         const finalAnswerLost = sc.lostAck !== null && sc.lostAck === o.saveCalls - 1;
         if (
           !sc.forceQuit &&
