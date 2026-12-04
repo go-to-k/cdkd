@@ -250,6 +250,7 @@ gates:
       - "src/cli/commands/destroy-runner/delete-dag.ts"
       - "src/cli/commands/destroy-runner/delete-resource.ts"
       - "src/cli/commands/rollback/replay.ts"
+      - "src/cli/commands/rollback/ledger-hold.ts"
       - "src/cli/commands/rollback/superseded-segments.ts"
       - "src/deployment/dag-executor.ts"
       - "src/deployment/deploy-engine/create.ts"

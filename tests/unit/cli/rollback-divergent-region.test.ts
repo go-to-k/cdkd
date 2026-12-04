@@ -301,6 +301,8 @@ function install(opts: {
       popRollbackJournalSegment,
       setRollbackJournalFailedOperations,
       deleteState,
+      // go-to-k/cdkd#7704: no ledger, so nothing holds the emptied record.
+      loadCreateTokenLedger: vi.fn(async () => null),
       deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
     },
     lockManager: {

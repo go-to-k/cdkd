@@ -108,7 +108,7 @@ conditions-and-if	2026-11-29T12:47:00Z	PASS	68	verify.sh	rc ok, orph clean; #720
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-instance	2026-12-03T15:38:23Z	PASS	341	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 context-test	2026-11-29T13:02:14Z	PASS	29	standard	rc ok, orph clean; #7208 full sweep
-created-before-failure-revert	2026-12-01T16:27:26Z	PASS	200	verify.sh	rc ok, orph clean (#7523, own bucket)
+created-before-failure-revert	2026-12-04T21:05:01Z	PASS	210	verify.sh	rc ok, orph clean, final SHA f08989cea
 creation-policy-cfn-init	2026-11-29T09:46:48Z	PASS	335	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-backend-same-stack	2026-11-29T10:54:32Z	PASS	313	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-backend-same-stack-migration	2026-11-29T11:12:53Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -137,8 +137,8 @@ deletion-policy-retain	2026-11-29T13:02:16Z	PASS	32	verify.sh	rc ok, orph clean;
 deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 deletion-policy-snapshot-heavy	2026-11-28T19:04:50Z	PASS	816	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
-deploy-first-force-quit	2026-12-04T19:12:12Z	PASS	171	verify.sh	rc ok, orph clean
-deploy-force-quit-rollback	2026-12-04T19:12:12Z	PASS	226	verify.sh	rc ok, orph clean
+deploy-first-force-quit	2026-12-04T21:05:01Z	PASS	155	verify.sh	rc ok, orph clean, final SHA f08989cea
+deploy-force-quit-rollback	2026-12-04T21:05:01Z	PASS	221	verify.sh	rc ok, orph clean, final SHA f08989cea
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-11-29T09:35:46Z	PASS	188	verify.sh	#7272 at 0042ac1f9; main 23c704a9b FAILs 3/3 (group back 5 s after destroy); rc ok, orph clean
 destroy-data-guard	2026-11-29T12:49:20Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -321,7 +321,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph clean (#7634)
 kms-encryption	2026-12-02T12:55:06Z	PASS	146	verify.sh	#7604 sha 71c18ae51 plain KMS key delete path; rc ok, orph clean
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-04T19:47:19Z	PASS	125	verify.sh	rc ok, orph clean (PR #7696)
+lambda	2026-12-04T21:05:01Z	PASS	146	verify.sh	rc ok, orph clean, final SHA f08989cea
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -590,7 +590,7 @@ ssm-document-replace	2026-11-29T11:24:00Z	PASS	188	verify.sh	rc ok, orph clean; 
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
 ssm-typed-parameter-not-found	2026-11-29T12:59:21Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
-stack-copy-create-tokens	2026-11-29T08:51:03Z	PASS	1872	verify.sh	rc ok, orph clean; #7208 full sweep
+stack-copy-create-tokens	2026-12-04T20:49:17Z	PASS	1639	verify.sh	rc ok, orph clean, final SHA 74f1f6792
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-lock-renewal	2026-11-29T10:36:06Z	PASS	262	verify.sh	rc ok, orph clean; #7208 full sweep
 stage-assets	2026-11-29T13:43:27Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep

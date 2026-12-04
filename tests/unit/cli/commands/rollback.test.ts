@@ -183,6 +183,8 @@ function installSetup(backend: Partial<FakeBackend>): FakeBackend {
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
     deleteState: vi.fn().mockResolvedValue(undefined),
+    // go-to-k/cdkd#7704: no ledger, so nothing holds the emptied record.
+    loadCreateTokenLedger: vi.fn(async () => null),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
     // go-to-k/cdkd#7523: a failed save's retry finds this run's own write
     // (the lost-response case), unless a case says otherwise.
