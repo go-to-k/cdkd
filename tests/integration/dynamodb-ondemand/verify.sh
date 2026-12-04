@@ -945,6 +945,35 @@ fi
 rm -f "${CR_DRIFT_JSON}"
 echo "    OK (Phase 1.56): drift reads the ceiling-removal table clean (issue go-to-k/cdkd#7690)"
 
+# The HEAL half, seeded: DescribeTable returns the -1 only for ~2 s after the
+# UpdateTable (us-east-1, 2026-12-05), so whether the capture above records it
+# is a race this fixture cannot win on demand (its pre-fix run read clean).
+# Seed the record a capture inside that window writes -- -1 at the removed
+# member, table level and per index -- and require drift to read past it.
+CR_SEEDED=$(echo "${CR_STATE}" | jq -c --arg id "${CEILING_REMOVAL_LOGICAL_ID}" --arg ix "${CEILING_REMOVAL_INDEX}" '
+  .resources[$id].observedProperties.OnDemandThroughput.MaxWriteRequestUnits = -1
+  | .resources[$id].observedProperties.GlobalSecondaryIndexes |= map(
+      if .IndexName == $ix then .OnDemandThroughput.MaxWriteRequestUnits = -1 else . end)')
+if [ "$(echo "${CR_SEEDED}" | jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
+  '[.resources[$id].observedProperties | .OnDemandThroughput, (.GlobalSecondaryIndexes // [])[].OnDemandThroughput
+    | select(. != null) | to_entries[] | select(.value == -1)] | length')" != "2" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690, premise): the seed did not place -1 at both the table and the index position" >&2
+  exit 1
+fi
+printf '%s\n' "${CR_SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
+CR_SEED_JSON=$(mktemp)
+CR_SEED_RC=$(ci_drift "${CR_SEED_JSON}")
+CR_SEED_CLEAN=$(jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
+  '[.[].clean[]? | select(.logicalId == $id)] | length' "${CR_SEED_JSON}" 2>/dev/null || echo unparsable)
+if [ "${CR_SEED_CLEAN}" != "1" ]; then
+  echo "FAIL (issue go-to-k/cdkd#7690): with -1 seeded into observedProperties, drift did not read ${CEILING_REMOVAL_LOGICAL_ID} clean (clean=${CR_SEED_CLEAN} rc=${CR_SEED_RC}):" >&2
+  cat "${CR_SEED_JSON}" >&2
+  rm -f "${CR_SEED_JSON}"
+  exit 1
+fi
+rm -f "${CR_SEED_JSON}"
+echo "    OK (Phase 1.56): drift reads past a seeded -1 at the table and index positions (issue go-to-k/cdkd#7690)"
+
 # --- Phase 1.6: BillingMode REMOVAL resets to PROVISIONED (issue #1553) ----
 # The same CDKD_TEST_UPDATE=true deploy REMOVES `BillingMode` from a
 # PAY_PER_REQUEST table (and declares ProvisionedThroughput 3/4 instead).
