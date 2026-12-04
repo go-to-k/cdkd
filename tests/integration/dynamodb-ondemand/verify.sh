@@ -952,8 +952,8 @@ echo "    OK (Phase 1.56): drift reads the ceiling-removal table clean (issue go
 # member, table level and per index -- and require drift to read past it.
 CR_SEEDED=$(echo "${CR_STATE}" | jq -c --arg id "${CEILING_REMOVAL_LOGICAL_ID}" --arg ix "${CEILING_REMOVAL_INDEX}" '
   .resources[$id].observedProperties.OnDemandThroughput.MaxWriteRequestUnits = -1
-  | .resources[$id].observedProperties.GlobalSecondaryIndexes |= map(
-      if .IndexName == $ix then .OnDemandThroughput.MaxWriteRequestUnits = -1 else . end)')
+  | .resources[$id].observedProperties.GlobalSecondaryIndexes |= ((. // []) | map(
+      if .IndexName == $ix then .OnDemandThroughput.MaxWriteRequestUnits = -1 else . end))')
 if [ "$(echo "${CR_SEEDED}" | jq --arg id "${CEILING_REMOVAL_LOGICAL_ID}" \
   '[.resources[$id].observedProperties | .OnDemandThroughput, (.GlobalSecondaryIndexes // [])[].OnDemandThroughput
     | select(. != null) | to_entries[] | select(.value == -1)] | length')" != "2" ]; then
@@ -973,6 +973,8 @@ if [ "${CR_SEED_CLEAN}" != "1" ]; then
 fi
 rm -f "${CR_SEED_JSON}"
 echo "    OK (Phase 1.56): drift reads past a seeded -1 at the table and index positions (issue go-to-k/cdkd#7690)"
+# Put the deployed record back, so the later phases never read the seed.
+printf '%s\n' "${CR_STATE}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
 
 # --- Phase 1.6: BillingMode REMOVAL resets to PROVISIONED (issue #1553) ----
 # The same CDKD_TEST_UPDATE=true deploy REMOVES `BillingMode` from a
