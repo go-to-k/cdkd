@@ -13,6 +13,8 @@ import {
   removeFullyRolledBackRecord,
 } from '../../../src/cli/commands/rollback/ledger-hold.js';
 import type { ConsoleLogger } from '../../../src/utils/logger.js';
+import { recordRetainedForReadoption } from '../../../src/deployment/retained-readoption.js';
+import { releaseRegistryMarkerQuietly } from '../../../src/cli/commands/registry-release.js';
 
 /**
  * go-to-k/cdkd#7704: a first deploy's emptied record (and with it the
@@ -99,9 +101,13 @@ describe('removeFullyRolledBackRecord (go-to-k/cdkd#7704)', () => {
     expect(notEmptied.deleteState).not.toHaveBeenCalled();
     expect(notEmptied.loadCreateTokenLedger).not.toHaveBeenCalled();
 
+    vi.mocked(recordRetainedForReadoption).mockClear();
+    vi.mocked(releaseRegistryMarkerQuietly).mockClear();
     const held = backend(['Files']);
     await removeFullyRolledBackRecord(held as never, 'S', 'us-east-1', logger(), true);
     expect(held.deleteState).not.toHaveBeenCalled();
+    expect(recordRetainedForReadoption).not.toHaveBeenCalled();
+    expect(releaseRegistryMarkerQuietly).not.toHaveBeenCalled();
   });
 });
 
