@@ -27,8 +27,9 @@
  *   conflict on rebase: keep both sides' rows and set the count the test
  *   reports. The rows still `UNMEASURED` each need input this account
  *   cannot supply (an owned domain, an Outpost, an account enablement, a
- *   feature AWS does not offer here yet);
- *   go-to-k/cdkd#7665 lists them and measures one when its blocker clears.
+ *   feature AWS does not offer here yet). Measuring them is not planned;
+ *   go-to-k/cdkd#7665 (closed) records each blocker and how to re-check it,
+ *   should a user need one of these types.
  *
  * Bounds: only the template-update path is probed. A nested member's
  * removal, and the rollback revert arms (`replayingState`), are not. The
