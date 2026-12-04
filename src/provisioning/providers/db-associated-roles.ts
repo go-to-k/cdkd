@@ -160,13 +160,17 @@ export function associatedRoleArns(keys: Iterable<string>): string {
  * `modifying` a moment later (measured on Neptune, go-to-k/cdkd#2762). The
  * wording is these calls' own, so the shared not-`available` match does not
  * cover it. The class alone is not enough: anything else it carries stays
- * terminal. The instance-side wording is the cluster's by assumption, not
- * measured.
+ * terminal. An instance refuses an `AddRoleToDBInstance` sent right after a
+ * `RemoveRoleFromDBInstance` in a second, per-feature wording: "The DB
+ * instance is not available for s3Export feature." (measured on PostgreSQL,
+ * go-to-k/cdkd#7707).
  */
 export function isRoleCallNotAvailableRefusal(error: unknown): boolean {
   return (
     error instanceof Error &&
     (error.name === 'InvalidDBClusterStateFault' || error.name === 'InvalidDBInstanceStateFault') &&
-    /is not available for IAM role association, disassociation, or updates/i.test(error.message)
+    (/is not available for IAM role association, disassociation, or updates/i.test(error.message) ||
+      // `[\w-]`: feature names include `S3_INTEGRATION` (Oracle / SQL Server).
+      /is not available for [\w-]+ feature/i.test(error.message))
   );
 }
