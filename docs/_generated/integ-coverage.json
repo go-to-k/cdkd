@@ -1778,6 +1778,7 @@
         "bench-sdk",
         "composite-stack",
         "data-pipeline",
+        "drift-revert",
         "drift-revert-autoscaling",
         "dynamodb-autoscaling",
         "dynamodb-fix-forward-orphan",
@@ -1831,6 +1832,9 @@
           "literal"
         ],
         "data-pipeline": [
+          "l2"
+        ],
+        "drift-revert": [
           "l2"
         ],
         "drift-revert-autoscaling": [
@@ -9119,6 +9123,7 @@
         "destroy-cr-provider-log-group",
         "destroy-interrupt",
         "docker-image-asset",
+        "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
         "dynamodb-stream-filter",
@@ -9371,6 +9376,9 @@
         "docker-image-asset": [
           "l2",
           "literal"
+        ],
+        "drift-revert": [
+          "l2"
         ],
         "drift-revert-firehose": [
           "l2"

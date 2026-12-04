@@ -26,6 +26,9 @@
 #      two records (still template-only, bare names)
 #  6g. issue #6622: a Condition added out of band to an object-form Deny on a
 #      template-only baseline -> drift names it, --revert removes it
+#  6i. issue #7673: turn the table stream off out of band -> --revert turns it
+#      back on under a new ARN and names the event source mapping and the
+#      policy left on the old one; a deploy then moves them
 #  6h. issue #4283: delete the Glue database out of band -> drift exits 1 and
 #      lists it under `deleted`; --revert / --accept refuse it (exit 2)
 #   7. cdkd destroy --force
@@ -154,7 +157,7 @@ cleanup() {
     rm -f "${REVERT_WORK}"/revert-ids-*-before "${REVERT_WORK}"/revert-ids-*-after "${REVERT_WORK}"/revert-*.log
     rmdir "${REVERT_WORK}" 2>/dev/null
   fi
-  rm -f "${BOGUS_DRIFT_LOG:-}" "${DEPLOY_LOG:-}" "${STEP4_LOG:-}" "${STEP6E_ERR:-}" "${STEP6F_JSON:-}" "${STEP6G_JSON:-}" "${STEP6H_OUT:-}"
+  rm -f "${BOGUS_DRIFT_LOG:-}" "${DEPLOY_LOG:-}" "${STEP4_LOG:-}" "${STEP6E_ERR:-}" "${STEP6F_JSON:-}" "${STEP6G_JSON:-}" "${STEP6H_OUT:-}" "${STEP6I_DEPLOY_LOG:-}"
   if [ "${PEER_HOLDS_STACK}" = 1 ]; then
     echo "[verify] FAIL (exit ${rc}) — destroy and log-group sweep SKIPPED: this run deployed nothing to ${STACK}"
     exit "${rc}"
@@ -661,6 +664,125 @@ if [ "${VERDICT}" != "clean " ]; then
 fi
 rm -f "${STEP6G_JSON}"
 echo "[verify] step 6g ok: the added Condition was reported and reverted"
+
+# Issue #7673: turning a table stream back on mints a NEW stream ARN while AWS
+# keeps the old stream disabled. The revert records the new ARN; the event
+# source mapping and the `grantStreamRead` policy are not drifted (AWS holds
+# what their records say), so they stay on the disabled stream until a deploy
+# moves them, and the revert must say so by name. Before the fix it exited 0
+# silently and the next `cdkd drift` was clean. Placed before 6h, which leaves
+# the stack with a deleted resource every later revert refuses.
+echo "[verify] step 6i: issue #7673 — --revert of a disabled stream names the readers left on the old ARN"
+LID_6I_TABLE="$(lid_of AWS::DynamoDB::Table StreamTable)" || exit 1
+LID_6I_ESM="$(lid_of AWS::Lambda::EventSourceMapping StreamFnStreamEsm)" || exit 1
+LID_6I_POLICY="$(lid_of AWS::IAM::Policy StreamFnServiceRoleDefaultPolicy)" || exit 1
+# Prints "<table name> <recorded StreamArn> <recorded mapping EventSourceArn>".
+stream_records_6i() {
+  ${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+    | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const t=r[process.argv[1]],m=r[process.argv[2]];if(!t||!m)throw new Error(`missing ${process.argv[1]} or ${process.argv[2]} in state`);const v=[t.physicalId,t.attributes?.StreamArn,m.properties?.EventSourceArn];if(v.some(x=>typeof x!=="string"||x===""))throw new Error(`unreadable stream records: ${JSON.stringify(v)}`);process.stdout.write(v.join(" "));})' \
+      "${LID_6I_TABLE}" "${LID_6I_ESM}"
+}
+live_stream_6i() { # usage: live_stream_6i <table>; prints LatestStreamArn and StreamEnabled
+  local out
+  out="$(aws dynamodb describe-table --table-name "$1" \
+    --query '[Table.LatestStreamArn, Table.StreamSpecification.StreamEnabled]' --output text)" || return 1
+  printf '%s' "${out}"
+}
+RECORDS_6I="$(stream_records_6i)" || exit 1
+read -r TABLE_6I STREAM_BEFORE_6I ESM_BEFORE_6I <<<"${RECORDS_6I}"
+LIVE_6I="$(live_stream_6i "${TABLE_6I}")" || { echo "[verify] FAIL step 6i: describe-table ${TABLE_6I} failed" >&2; exit 1; }
+read -r LIVE_ARN_6I LIVE_ENABLED_6I <<<"${LIVE_6I}"
+# Premise: the mapping reads the recorded stream, which is the live one.
+if [ "${ESM_BEFORE_6I}" != "${STREAM_BEFORE_6I}" ] || [ "${LIVE_ARN_6I}" != "${STREAM_BEFORE_6I}" ] || [ "${LIVE_ENABLED_6I}" != "True" ]; then
+  echo "[verify] FAIL step 6i: premise: recorded ${STREAM_BEFORE_6I}, mapping ${ESM_BEFORE_6I}, live ${LIVE_ARN_6I} (enabled ${LIVE_ENABLED_6I})" >&2
+  exit 1
+fi
+aws dynamodb update-table --table-name "${TABLE_6I}" --stream-specification StreamEnabled=false >/dev/null
+aws dynamodb wait table-exists --table-name "${TABLE_6I}"
+LIVE_6I="$(live_stream_6i "${TABLE_6I}")" || { echo "[verify] FAIL step 6i: describe-table ${TABLE_6I} failed" >&2; exit 1; }
+read -r _ LIVE_ENABLED_6I <<<"${LIVE_6I}"
+if [ "${LIVE_ENABLED_6I}" = "True" ]; then
+  echo "[verify] FAIL step 6i: the stream of ${TABLE_6I} is still enabled after update-table" >&2
+  exit 1
+fi
+
+# The table is re-enabled in place, never re-created.
+revert_identity_snapshot "${REVERT_WORK}/revert-ids-6i-before" "${STACK}" "${LID_6I_TABLE}" || exit 1
+revert_run 6i
+revert_identity_verify "${REVERT_WORK}/revert-ids-6i-before" "${REVERT_WORK}/revert-ids-6i-after" 1 "${REVERT_WORK}/revert-6i.log" || exit 1
+revert_run_assert 6i || exit 1
+RECORDS_6I="$(stream_records_6i)" || exit 1
+read -r _ STREAM_AFTER_6I ESM_AFTER_6I <<<"${RECORDS_6I}"
+LIVE_6I="$(live_stream_6i "${TABLE_6I}")" || { echo "[verify] FAIL step 6i: describe-table ${TABLE_6I} failed" >&2; exit 1; }
+read -r LIVE_ARN_6I LIVE_ENABLED_6I <<<"${LIVE_6I}"
+# Non-vacuity: the revert re-enabled the stream under a new ARN and recorded it.
+if [ "${LIVE_ENABLED_6I}" != "True" ] || [ "${STREAM_AFTER_6I}" = "${STREAM_BEFORE_6I}" ] || [ "${STREAM_AFTER_6I}" != "${LIVE_ARN_6I}" ]; then
+  echo "[verify] FAIL step 6i: after --revert the live stream is ${LIVE_ARN_6I} (enabled ${LIVE_ENABLED_6I}), recorded ${STREAM_AFTER_6I}, before ${STREAM_BEFORE_6I}" >&2
+  exit 1
+fi
+if [ "${ESM_AFTER_6I}" != "${STREAM_BEFORE_6I}" ]; then
+  echo "[verify] FAIL step 6i: the mapping record moved to ${ESM_AFTER_6I} although the revert did not move the mapping" >&2
+  exit 1
+fi
+PLAIN_6I="$(sed 's/\x1b\[[0-9;]*m//g' "${REVERT_WORK}/revert-6i.log")"
+# The parsed marker names the table; the sentinel is the line's tail. The
+# sentinel without the marker means the wording drifted: fail loudly.
+WARN_6I="$(grep -F "reverting ${LID_6I_TABLE} gave it a new" <<<"${PLAIN_6I}" || true)"
+if [ -z "${WARN_6I}" ]; then
+  if grep -qF "still reference the one recorded before" <<<"${PLAIN_6I}"; then
+    echo "[verify] FAIL step 6i: the reader warning printed without the 'reverting ${LID_6I_TABLE} gave it a new' head this fixture keys on; update verify.sh for the new wording" >&2
+  else
+    echo "[verify] FAIL step 6i: --revert did not warn about the readers left on the disabled stream" >&2
+  fi
+  exit 1
+fi
+for reader in "${LID_6I_ESM}" "${LID_6I_POLICY}"; do
+  if ! grep -qF "${reader}" <<<"${WARN_6I}"; then
+    echo "[verify] FAIL step 6i: the reader warning does not name ${reader}: ${WARN_6I}" >&2
+    exit 1
+  fi
+done
+if ! grep -qF "cdkd deploy" <<<"${WARN_6I}"; then
+  echo "[verify] FAIL step 6i: the reader warning names no remedy: ${WARN_6I}" >&2
+  exit 1
+fi
+
+# The remedy the warning names moves both readers (the mapping by replacement:
+# its EventSourceArn is create-only). Same env as step 2's deploy.
+STEP6I_DEPLOY_LOG="$(mktemp)"
+set +e
+CDKD_PREFIX_USER_SUPPLIED_NAMES=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" 2>&1 | tee -i "${STEP6I_DEPLOY_LOG}"
+deploy_rc=${PIPESTATUS[0]}
+set -e
+if [ "${deploy_rc}" -ne 0 ]; then
+  echo "[verify] FAIL step 6i: the repair deploy exited ${deploy_rc}" >&2
+  exit 1
+fi
+RECORDS_6I="$(stream_records_6i)" || exit 1
+read -r _ _ ESM_AFTER_6I <<<"${RECORDS_6I}"
+# Prints "<mapping uuid> <policy name> <policy role>" from state.
+READERS_6I="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+  | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const m=r[process.argv[1]],p=r[process.argv[2]];const v=[m?.physicalId,p?.properties?.PolicyName,p?.properties?.Roles?.[0]];if(v.some(x=>typeof x!=="string"||x===""))throw new Error(`unreadable reader records: ${JSON.stringify(v)}`);process.stdout.write(v.join(" "));})' \
+    "${LID_6I_ESM}" "${LID_6I_POLICY}")" \
+  || { echo "[verify] FAIL step 6i: could not read the mapping and policy records" >&2; exit 1; }
+read -r ESM_ID_6I POLICY_NAME_6I POLICY_ROLE_6I <<<"${READERS_6I}"
+LIVE_ESM_6I="$(aws lambda get-event-source-mapping --uuid "${ESM_ID_6I}" --query EventSourceArn --output text)" \
+  || { echo "[verify] FAIL step 6i: get-event-source-mapping ${ESM_ID_6I} failed" >&2; exit 1; }
+if [ "${ESM_AFTER_6I}" != "${STREAM_AFTER_6I}" ] || [ "${LIVE_ESM_6I}" != "${STREAM_AFTER_6I}" ]; then
+  echo "[verify] FAIL step 6i: after the deploy the mapping records ${ESM_AFTER_6I} and reads ${LIVE_ESM_6I}, expected ${STREAM_AFTER_6I}" >&2
+  exit 1
+fi
+# The other reader the warning named: the live policy grants the new stream,
+# not the disabled one.
+POLICY_DOC_6I="$(aws iam get-role-policy --role-name "${POLICY_ROLE_6I}" --policy-name "${POLICY_NAME_6I}" \
+  --query PolicyDocument --output json)" \
+  || { echo "[verify] FAIL step 6i: get-role-policy ${POLICY_ROLE_6I}/${POLICY_NAME_6I} failed" >&2; exit 1; }
+if ! grep -qF "${STREAM_AFTER_6I}" <<<"${POLICY_DOC_6I}" || grep -qF "${STREAM_BEFORE_6I}" <<<"${POLICY_DOC_6I}"; then
+  echo "[verify] FAIL step 6i: after the deploy the policy does not grant only the new stream ${STREAM_AFTER_6I}: ${POLICY_DOC_6I}" >&2
+  exit 1
+fi
+rm -f "${STEP6I_DEPLOY_LOG}"
+echo "[verify] step 6i ok: the revert named ${LID_6I_ESM} and ${LID_6I_POLICY}; the deploy moved the mapping and the policy to the new stream"
 
 # Issue #4283: a resource deleted OUTSIDE cdkd is drift. It used to read back
 # as `undefined` and land in `notSupported` ("provider does not support drift
