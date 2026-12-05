@@ -223,10 +223,11 @@ stack, which deletes every resource in the stack along with its data.
 resource alone. The refusals are:
 
 - `AWS::SNS::Subscription`: `FilterPolicy` and `FilterPolicyScope` drifted
-  together, an attribute SNS cannot reset, a `PendingConfirmation`
-  subscription, a `TopicArn` / `Protocol` / `Endpoint` that differs from the
-  live one, or a subscription AWS no longer has or returns no attributes for.
-  A mutable attribute is still reverted in place.
+  together on a confirmed subscription, an attribute SNS cannot reset, a
+  `TopicArn` / `Protocol` / `Endpoint` that differs from the live one, or a
+  subscription AWS no longer has or returns no attributes for. A mutable
+  attribute is still reverted in place, on a `PendingConfirmation`
+  subscription too.
 - `AWS::CertificateManager::Certificate`: a `DomainName`,
   `SubjectAlternativeNames`, `ValidationMethod`, `DomainValidationOptions`,
   `CertificateAuthorityArn`, `CertificateExport` or `KeyAlgorithm` difference.

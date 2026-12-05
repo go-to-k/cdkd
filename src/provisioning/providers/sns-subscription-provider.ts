@@ -386,8 +386,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
    *   attributes can be set on;
    * - a subscription AWS no longer has (`NotFound`), or a readback with no
    *   attributes, so it is created again as before;
-   * - a subscription still `PendingConfirmation` (an email / http(s) endpoint
-   *   not yet confirmed), which has nothing to lose by being re-created;
    * - a create-only field differing from AWS (the engine replaces such a
    *   template change itself, so this is a rollback revert, or a record whose
    *   physical id names a subscription of another topic or endpoint);
@@ -397,6 +395,16 @@ export class SNSSubscriptionProvider implements ResourceProvider {
    *   plan, whether the template declares the scope or dropped it: `Subscribe`
    *   applies them together, two calls would apply one at a time against the
    *   other's old value.
+   *
+   * A subscription still `PendingConfirmation` (an email / http(s) endpoint not
+   * yet confirmed) keeps its ARN like any other (go-to-k/cdkd#7715): SNS sets
+   * every mutable attribute on it, while a re-creation fails, as SNS refuses to
+   * unsubscribe it and refuses the same endpoint subscribed again with
+   * different attributes (all measured on real AWS). Its policy-and-scope
+   * change therefore stays in place too (`planSubscriptionAttributes`), and a
+   * change that still needs a re-creation of the same endpoint is refused with
+   * the reason. A create-only change still replaces: the new endpoint is a new
+   * subscription, and the pending one is left to expire, as on a delete.
    *
    * Any other readback failure is thrown, never answered with a replacement.
    */
@@ -432,9 +440,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       );
     }
     if (current === undefined) return { replace: 'AWS returned no attributes for it' };
-    if (current['PendingConfirmation'] === 'true') {
-      return { replace: 'the subscription is still PendingConfirmation' };
-    }
     for (const field of CREATE_ONLY_FIELDS) {
       const desired = properties[field];
       if (desired !== undefined && stringifyValue(desired) !== current[field]) {
@@ -443,7 +448,21 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     }
     // The attribute half is shared with `cdkd diff` (go-to-k/cdkd#6509), which
     // plans the same change against the state record.
-    const planned = planSubscriptionAttributes(current, properties);
+    const pendingConfirmation = current['PendingConfirmation'] === 'true';
+    const planned = planSubscriptionAttributes(current, properties, { pendingConfirmation });
+    if (planned.kind === 'replace' && pendingConfirmation) {
+      throw markNonRetryable(
+        new ProvisioningError(
+          `Cannot update SNS subscription ${logicalId}: ${planned.reason}, so it must be ` +
+            `re-created, and SNS can neither unsubscribe a subscription still pending ` +
+            `confirmation nor subscribe the same endpoint again with different attributes. ` +
+            `Confirm the subscription, or wait for SNS to expire it (about 3 days), and re-run.`,
+          resourceType,
+          logicalId,
+          physicalId
+        )
+      );
+    }
     return planned.kind === 'replace' ? { replace: planned.reason } : planned.calls;
   }
 

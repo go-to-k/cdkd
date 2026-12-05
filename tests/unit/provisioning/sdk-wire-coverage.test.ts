@@ -431,22 +431,20 @@ const CASES: TypeCase[] = [
         },
       },
       {
-        // An unconfirmed subscription is re-created rather than updated in
-        // place, so every update reaches create() through replace().
+        // go-to-k/cdkd#7715: an unconfirmed subscription is updated in place
+        // like a confirmed one; it cannot be re-created (SNS refuses to
+        // unsubscribe it, and the same endpoint subscribed again).
         name: 'every declared property, pending confirmation',
         bag: SUBSCRIPTION_FULL,
         arm: (id, bag) => armSubscriptionAttributes(id, bag, { PendingConfirmation: 'true' }),
-        // Re-created from next, so prev is never read: a member dropped from
-        // the template is simply not sent to the new subscription.
-        expectedSilent: Object.fromEntries(
-          paths(SUBSCRIPTION_FULL)
-            .filter((p) => !['TopicArn', 'Protocol', 'Endpoint'].includes(String(p[0])))
-            .map((p) => [`update-remove:${p.join('.')}`, REPLACED_FROM_NEXT])
-        ),
         expectedRemovalThrows: {
           'create:TopicArn': SUBSCRIPTION_IDENTITY_REQUIRED,
           'create:Protocol': SUBSCRIPTION_IDENTITY_REQUIRED,
           'create:Endpoint': SUBSCRIPTION_IDENTITY_REQUIRED,
+          'update-remove:SubscriptionRoleArn': {
+            why: 'its removal needs a re-creation, which SNS refuses for a pending subscription',
+            says: /SubscriptionRoleArn removed, which SNS cannot reset, so it must be re-created/,
+          },
         },
       },
     ],

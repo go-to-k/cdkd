@@ -155,10 +155,20 @@ export type SubscriptionAttributePlan =
  *
  * `current` holds attribute strings as `GetSubscriptionAttributes` returns
  * them; an absent key is the attribute's default.
+ *
+ * `pendingConfirmation` (go-to-k/cdkd#7715): the subscription is still
+ * `PendingConfirmation`, so it cannot be re-created (SNS refuses to unsubscribe
+ * it, and refuses the same endpoint subscribed again with different
+ * attributes) and it receives no messages. A new policy with a scope change
+ * then stays in place in three calls: clear the held policy, set the scope,
+ * set the policy (SNS refuses a nested policy under the `MessageAttributes`
+ * scope, so neither two-call order is safe). The filter gap between them
+ * filters nothing, as nothing is delivered. Measured on real AWS.
  */
 export function planSubscriptionAttributes(
   current: Readonly<Record<string, string | undefined>>,
-  properties: Readonly<Record<string, unknown>>
+  properties: Readonly<Record<string, unknown>>,
+  options: { readonly pendingConfirmation?: boolean } = {}
 ): SubscriptionAttributePlan {
   const calls: Array<[string, string]> = [];
   const desiredPolicy = toAttributeValue('FilterPolicy', properties['FilterPolicy']);
@@ -190,10 +200,37 @@ export function planSubscriptionAttributes(
     policy[1] !== '' &&
     calls.some(([name]) => name === 'FilterPolicyScope')
   ) {
-    return { kind: 'replace', reason: 'FilterPolicy and FilterPolicyScope change together' };
+    if (options.pendingConfirmation !== true) {
+      return { kind: 'replace', reason: 'FilterPolicy and FilterPolicyScope change together' };
+    }
+    return { kind: 'in-place', calls: clearPolicyAroundScope(calls, policy[1], current) };
   }
   if (hiddenScopeReset) calls.unshift(['FilterPolicyScope', RESET_VALUES.FilterPolicyScope]);
   return { kind: 'in-place', calls };
+}
+
+/**
+ * A pending subscription's policy-and-scope change as three calls
+ * (go-to-k/cdkd#7715): the held policy is cleared where the plan set the new
+ * one (skipped when none is held), and the new policy is set right after the
+ * scope. `calls` lists `FilterPolicy` before `FilterPolicyScope`
+ * ({@link MUTABLE_ATTRIBUTES}' order).
+ */
+function clearPolicyAroundScope(
+  calls: ReadonlyArray<[string, string]>,
+  policy: string,
+  current: Readonly<Record<string, string | undefined>>
+): Array<[string, string]> {
+  const ordered: Array<[string, string]> = [];
+  for (const call of calls) {
+    if (call[0] === 'FilterPolicy') {
+      if (!holdsNoFilterPolicy(current)) ordered.push(['FilterPolicy', RESET_VALUES.FilterPolicy]);
+      continue;
+    }
+    ordered.push(call);
+    if (call[0] === 'FilterPolicyScope') ordered.push(['FilterPolicy', policy]);
+  }
+  return ordered;
 }
 
 /**

@@ -10,6 +10,10 @@
 #
 #   Phase 1 (create): deploy topic + email subscription; assert the
 #     subscription is listed as PendingConfirmation.
+#   Phase 1b (update, issue #7715): an https subscription (also pending) gets a
+#     DeliveryPolicy member removed and RawMessageDelivery on; the email one a
+#     nested policy under a new MessageBody scope. Both must update IN PLACE
+#     (same ARN, new attributes live); pre-fix the deploy failed.
 #   Phase 2 (destroy): `cdkd destroy --force` must exit 0 (pre-fix it exited
 #     non-zero with PartialFailureError, permanently — every retry failed).
 #   Phase 3 (leak check): topic gone, state file gone. The pending
@@ -152,6 +156,77 @@ if [ "${PENDING_COUNT}" -lt 1 ]; then
   exit 1
 fi
 echo "    OK: email subscription is PendingConfirmation"
+
+# --- Phase 1b: attribute change on the pending subscriptions (issue #7715) --
+# Both subscriptions stay PendingConfirmation. The update removes a
+# DeliveryPolicy member and turns RawMessageDelivery on (https), and sets a
+# nested policy under a new MessageBody scope (email). Each must apply IN PLACE
+# with SetSubscriptionAttributes, keeping the ARN. Pre-fix cdkd re-created a
+# pending subscription: the Unsubscribe was skipped (SNS refuses it) and SNS
+# refused the re-Subscribe, so this deploy failed.
+SUB_TYPE="AWS::SNS::Subscription"
+sub_pid() { # usage: sub_pid <protocol>  -- the recorded physical id
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
+    | jq -r --arg t "${SUB_TYPE}" --arg p "$1" \
+      '[.resources | to_entries[] | select(.value.resourceType == $t and .value.properties.Protocol == $p) | .value.physicalId] | first // ""'
+}
+sub_attr() { # usage: sub_attr <arn> <attribute>
+  aws sns get-subscription-attributes --subscription-arn "$1" --region "${REGION}" \
+    --query "Attributes.$2" --output text
+}
+HTTPS_ARN=$(sub_pid https)
+EMAIL_ARN=$(sub_pid email)
+for arn in "${HTTPS_ARN}" "${EMAIL_ARN}"; do
+  case "${arn}" in arn:aws:sns:*) ;; *)
+    echo "FAIL: expected subscription ARNs in state, got https='${HTTPS_ARN}' email='${EMAIL_ARN}'" >&2
+    exit 1 ;;
+  esac
+  if [ "$(sub_attr "${arn}" PendingConfirmation)" != "true" ]; then
+    echo "FAIL: ${arn} is not PendingConfirmation before the update — the arm would prove nothing" >&2
+    exit 1
+  fi
+done
+if [ "$(sub_attr "${HTTPS_ARN}" DeliveryPolicy | jq -r '.healthyRetryPolicy.numMaxDelayRetries')" != "2" ]; then
+  echo "FAIL: https subscription does not hold numMaxDelayRetries=2 before the update" >&2
+  exit 1
+fi
+echo "    OK: both subscriptions recorded with real ARNs and PendingConfirmation"
+
+echo "==> Phase 1b: update attributes of the pending subscriptions (issue #7715)"
+if ! CDKD_TEST_UPDATE=pending-attrs node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes; then
+  echo "FAIL: attribute update on a PendingConfirmation subscription failed the deploy (issue #7715)" >&2
+  exit 1
+fi
+if [ "$(sub_pid https)" != "${HTTPS_ARN}" ] || [ "$(sub_pid email)" != "${EMAIL_ARN}" ]; then
+  echo "FAIL: a pending subscription was re-created instead of updated in place (issue #7715)" >&2
+  exit 1
+fi
+HTTPS_DP=$(sub_attr "${HTTPS_ARN}" DeliveryPolicy)
+if [ "$(jq -r '.healthyRetryPolicy.numMaxDelayRetries' <<<"${HTTPS_DP}")" != "null" ] \
+  || [ "$(jq -r '.healthyRetryPolicy.numRetries' <<<"${HTTPS_DP}")" != "5" ]; then
+  echo "FAIL: https DeliveryPolicy not updated in place (issue #7715): ${HTTPS_DP}" >&2
+  exit 1
+fi
+if [ "$(sub_attr "${HTTPS_ARN}" RawMessageDelivery)" != "true" ]; then
+  echo "FAIL: https RawMessageDelivery not turned on (issue #7715)" >&2
+  exit 1
+fi
+EMAIL_FP=$(sub_attr "${EMAIL_ARN}" FilterPolicy)
+if [ "$(sub_attr "${EMAIL_ARN}" FilterPolicyScope)" != "MessageBody" ] \
+  || [ "$(jq -c . <<<"${EMAIL_FP}")" != '{"order":{"kind":["x"]}}' ]; then
+  echo "FAIL: email filter policy/scope not updated in place (issue #7715): scope=$(sub_attr "${EMAIL_ARN}" FilterPolicyScope) policy=${EMAIL_FP}" >&2
+  exit 1
+fi
+for arn in "${HTTPS_ARN}" "${EMAIL_ARN}"; do
+  if [ "$(sub_attr "${arn}" PendingConfirmation)" != "true" ]; then
+    echo "FAIL: ${arn} is no longer PendingConfirmation after the update" >&2
+    exit 1
+  fi
+done
+echo "    OK: pending subscriptions updated in place, ARNs kept"
 
 # --- Phase 2: destroy must succeed despite the pending subscription --------
 echo "==> Phase 2: destroy (must skip the pending subscription — issue #1301)"
