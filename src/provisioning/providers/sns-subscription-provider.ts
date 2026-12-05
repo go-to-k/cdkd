@@ -28,7 +28,6 @@ import {
   wireAttributeValue,
 } from './sns-subscription/attribute-plan.js';
 import { confirmTopicMembership } from './sns-subscription/topic-membership.js';
-import { warnIfPolicyLeftCleared } from './sns-subscription/cleared-policy-warning.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import type {
   CreateContext,
@@ -364,17 +363,20 @@ export class SNSSubscriptionProvider implements ResourceProvider {
             plan.slice(index + 1).some(([later, v]) => later === 'FilterPolicy' && v !== '');
         }
       } catch (error) {
-        throw this.attributeCallFailure(
-          this.wrapMaskedAwsCallError(
-            mask,
-            error,
-            `Failed to update SNS subscription ${logicalId} (attribute ${name})`,
-            resourceType,
-            logicalId,
-            physicalId
-          ),
+        // Conditional wording: true whether a retry later sets the policy, an
+        // automatic rollback restores the old one, or nothing runs again.
+        if (policyCleared) {
+          this.logger.warn(
+            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again (a rollback restores the previous policy, a re-run sets the new one)`
+          );
+        }
+        throw this.wrapMaskedAwsCallError(
+          mask,
+          error,
+          `Failed to update SNS subscription ${logicalId} (attribute ${name})`,
+          resourceType,
           logicalId,
-          policyCleared
+          physicalId
         );
       }
     }
@@ -479,16 +481,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       );
     }
     return planned.kind === 'replace' ? { replace: planned.reason } : planned.calls;
-  }
-
-  /** `failure`, after `warnIfPolicyLeftCleared` (go-to-k/cdkd#7715). */
-  private attributeCallFailure(
-    failure: ProvisioningError,
-    logicalId: string,
-    policyCleared: boolean
-  ): ProvisioningError {
-    warnIfPolicyLeftCleared((m) => this.logger.warn(m), failure, logicalId, policyCleared);
-    return failure;
   }
 
   /**

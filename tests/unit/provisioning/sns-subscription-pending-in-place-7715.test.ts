@@ -239,20 +239,19 @@ describe('SNSSubscriptionProvider.update keeps a PendingConfirmation subscriptio
     return childLogger.warn.mock.calls.map((c) => String(c[0]));
   }
 
-  it('warns, for both the rollback and the re-run path, when a terminal failure follows the clear', async () => {
-    const warns = await failAfterClear(
-      Object.assign(new Error('Invalid parameter: FilterPolicyScope'), { name: 'InvalidParameterException' })
-    );
+  // A retry re-plans from AWS, where the policy is already gone, so it plans no
+  // clear and cannot warn: the warning goes out on EVERY failure after the
+  // clear, worded so it holds whether or not a retry later completes.
+  it.each([
+    ['a terminal failure', Object.assign(new Error('Invalid parameter: FilterPolicyScope'), { name: 'InvalidParameterException' })],
+    ['a throttle the engine retries', Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })],
+  ])('warns, conditionally, when %s follows the clear', async (_label, failure) => {
+    const warns = await failAfterClear(failure);
     const cleared = warns.filter((w) => /FilterPolicy was cleared/.test(w));
     expect(cleared).toHaveLength(1);
-    expect(cleared[0]).toMatch(/a rollback restores the previous policy, a re-run sets the new one/);
-  });
-
-  it('does not warn on a throttle the engine retries (a successful retry sets the policy)', async () => {
-    const warns = await failAfterClear(
-      Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+    expect(cleared[0]).toMatch(
+      /FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again \(a rollback restores the previous policy, a re-run sets the new one\)/
     );
-    expect(warns.filter((w) => /FilterPolicy was cleared/.test(w))).toEqual([]);
   });
 
   it('does not warn once the new policy is set, when a later attribute call fails', async () => {
